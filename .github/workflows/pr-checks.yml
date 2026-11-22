@@ -1,0 +1,89 @@
+name: PR checks
+
+# Checks that apply to every pull request before any code exists (CONTRIBUTING.md, "Checks"):
+#   Conventional Commit title   the squash-merged title becomes the commit on main
+#   PR size                     fails a PR too big to review; a maintainer allows an agreed exception
+#                               with the `large-change` label (labelling starts a new run)
+#   Diff hygiene                no focused or skipped tests, open-work markers or debugger statements
+#                               in added code, and no tool attribution (.github/scripts/pr-hygiene.sh)
+# The merge queue only needs each check to report: they were decided on the pull request.
+# Build and test jobs arrive with the first code.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+  merge_group:
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: Conventional Commit title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check the title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # type(scope)!: subject. Scope is lower case, digits, - and /; ! marks a breaking change;
+          # the subject is English (starts with a letter, a digit or a backtick) with no final period.
+          pattern='^(feat|fix|perf|refactor|docs|style|test|build|ci|chore|revert)(\([a-z0-9/-]+\))?!?: [A-Za-z0-9`].*[^.]$'
+          if [[ "$TITLE" =~ $pattern ]]; then
+            echo "ok: $TITLE"
+          else
+            echo "::error::The PR title becomes the commit on main and must be a Conventional Commit, for example 'fix(canvas): keep the selection after undo'. Got: $TITLE"
+            exit 1
+          fi
+
+  size:
+    name: PR size
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      # The label is read now, not from the event, so re-running the job after a maintainer adds it works.
+      - name: Read the large-change label
+        id: label
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          large=$(gh api "repos/${{ github.repository }}/issues/$PR/labels" --jq 'any(.[]; .name == "large-change")')
+          echo "large=$large" >> "$GITHUB_OUTPUT"
+      - name: Measure the change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LARGE: ${{ steps.label.outputs.large }}
+        run: bash .github/scripts/pr-size.sh
+
+  hygiene:
+    name: Diff hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Check added lines, commits and description
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: bash .github/scripts/pr-hygiene.sh
