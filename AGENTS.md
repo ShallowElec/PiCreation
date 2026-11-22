@@ -23,7 +23,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 
 ## Code
 
-- Comments say why, not what. No `TODO`, `FIXME` or commented-out code: a missing piece is an issue.
+- Comments say why, not what. No `TODO`, `FIXME`, commented-out code, or comments that pass off unfinished work ("for now", "in a real implementation"): a missing piece is an issue.
 - Handle an error only where you can do something about it; let the rest propagate. No empty `catch`, no fallback value that hides a failure.
 - Fix the cause. Add a retry, a sleep or a longer timeout only once you know why something fails, and say why.
 - A new dependency needs an agreed issue and a sentence in the PR: what it does that 30 lines of our own code would not.
@@ -43,7 +43,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 
 - Write only what the code cannot say. Conclusion first; every sentence carries information.
 - Each fact has one home; elsewhere, link to it.
-- Docs describe what is built. Plans go in issues; the reasons for a decision stay in its issue or PR.
+- Docs describe what is built. Plans go in issues; the reasons for a decision stay in its issue or PR. Do not add summary, report or notes files: CI only accepts new Markdown as `README` files, the root guides and their `.zh-CN.md` versions, and `.github/`.
 - `ARCHITECTURE.md`, added with the first code, describes the architecture as built; a PR that changes the architecture updates it.
 - `README`, `CONTRIBUTING` and `ARCHITECTURE` are bilingual: English in `X.md`, Chinese in `X.zh-CN.md`. Change both in the same PR (CI checks); English wins when they disagree. `AGENTS.md` is English only.
 - Code, comments and commits are English. UI text is Chinese.
