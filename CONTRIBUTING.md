@@ -90,6 +90,12 @@ PR titles and commits are English. PR descriptions, issues and review comments m
 - Docs hold only what the code cannot say. Conclusion first; every sentence carries information.
 - Reviewers ask of every PR: can this be smaller?
 
+## Errors and fixes
+
+- Handle an error only where you can do something about it; let the rest propagate. No empty `catch`, and no fallback value that hides a failure.
+- Change code in place. No `fooNew` or `foo_v2` beside the old one, and no compatibility code for something that never shipped.
+- Fix the cause. Add a retry, a sleep or a longer timeout only once you know why it fails, and say why in the PR.
+
 ## Tests
 
 A good test checks behaviour through the public interface: it fails when the behaviour breaks and survives a refactor.
