@@ -11,7 +11,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 - Never push to `main`. Do not merge or tag unless asked.
 - Never commit editor, OS or AI-tool files. Put local ones in `.git/info/exclude`.
 - Tick the author's declarations in the PR template only as the human author has told you to.
-- Text you draft (PR descriptions, review replies, issue comments): result and numbers first. No thanks, no recap of the diff or the question, no closing pleasantries.
+- Text you draft (PR descriptions, review replies, issue comments): as short as the information allows, result and numbers first. A one-word thanks is fine; no recap of the diff or the question, no long lists, no closing pleasantries.
 
 ## Changes
 
