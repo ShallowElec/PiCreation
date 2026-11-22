@@ -17,7 +17,7 @@ Writing code with AI takes seconds; reading it carefully still takes a reviewer 
 | A typo, a small fix, a test | Open the PR. |
 | A bug | An issue with steps to reproduce, unless the fix is small and obvious. |
 | A feature, or anything that will not fit in one PR | An issue (template **Proposal**) with what you want to build and how you will slice it. Wait for a maintainer to agree. |
-| A design decision: a new process, protocol, storage format, public API, core abstraction, dependency or changed default | Discussed and agreed first. Architecture decisions are recorded as ADRs in `docs/decisions/` (below) before the code. |
+| A design decision: a new process, protocol, storage format, public API, core abstraction, dependency or changed default | Discussed and agreed in an issue first. |
 | A visible change to a screen | A design (sketch, screenshot or prototype) the maintainer has seen. |
 
 ## Before you open a PR
@@ -105,12 +105,12 @@ An approval means **you read every line and would be comfortable maintaining it*
 - Ask the author to explain any line you do not understand. "The model wrote it" is not an answer.
 - AI review tools are welcome as a first pass. Their output is not an approval, and the reviewer verifies a finding before posting it.
 
-## Docs and decisions
+## Docs
 
 - Developer docs, code, comments and commits are English. UI text and user-facing docs are Chinese.
 - Each fact has one home; other places link to it instead of copying it.
-- A doc describes what is built. Plans live in issues; decisions live in ADRs.
-- An architecture decision is one file, `docs/decisions/NNNN-short-title.md`, in the [MADR](https://adr.github.io/madr/) format: context, options considered, decision, consequences. It lands as `status: proposed`; only a maintainer accepts it. An accepted ADR is never edited; a new ADR supersedes it.
+- A doc describes what is built. Plans live in issues; the reasons for a decision live in the issue or PR that made it.
+- `ARCHITECTURE.md`, added with the first code, describes the architecture as built. A PR that changes the architecture updates it.
 
 ## Checks
 
