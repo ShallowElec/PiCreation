@@ -4,7 +4,7 @@ The one place for how changes reach `main`. Coding agents read [AGENTS.md](AGENT
 
 ## Principles
 
-Writing code with AI takes seconds; reading it carefully still takes a reviewer an hour. Every rule below follows from that, and from three principles borrowed from Datawhale's [编码伦理与开源精神](https://datawhalechina.github.io/zero-to-sglang/ch/part0/Part0-%E7%BC%96%E7%A0%81%E4%BC%A6%E7%90%86%E4%B8%8E%E5%BC%80%E6%BA%90%E7%B2%BE%E7%A5%9E.html):
+Writing code with AI takes seconds; reading it carefully still takes a reviewer an hour. Every rule below follows from that:
 
 1. **Own your code.** You have read every line you submit and know why it is written that way.
 2. **Respect the reviewer's time.** Small PRs, clear descriptions, your own words.
