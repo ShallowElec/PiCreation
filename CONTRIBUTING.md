@@ -1,5 +1,7 @@
 # Contributing to PiCreation
 
+English | [简体中文](CONTRIBUTING.zh-CN.md)
+
 The one place for how changes reach `main`. Coding agents read [AGENTS.md](AGENTS.md) as well, which adds a few rules for them and repeats nothing from here.
 
 ## Principles
@@ -122,7 +124,8 @@ An approval means **you read every line and would be comfortable maintaining it*
 
 ## Docs
 
-- Developer docs, code, comments and commits are English. UI text and user-facing docs are Chinese.
+- `README`, `CONTRIBUTING` and `ARCHITECTURE` are bilingual: English in `X.md`, Chinese in `X.zh-CN.md`. English wins when they disagree. A PR that changes one language changes the other (CI checks). `AGENTS.md` is English only.
+- Code, comments and commits are English. UI text is Chinese.
 - Each fact has one home; other places link to it instead of copying it.
 - A doc describes what is built. Plans live in issues; the reasons for a decision live in the issue or PR that made it.
 - `ARCHITECTURE.md`, added with the first code, describes the architecture as built. A PR that changes the architecture updates it.
@@ -136,12 +139,13 @@ CI on every pull request (`.github/workflows/pr-checks.yml`):
 | `Conventional Commit title` | The PR title format |
 | `PR size` | The size limits above (`.github/scripts/pr-size.sh`) |
 | `Diff hygiene` | No focused tests, skipped tests with a title, `TODO`/`FIXME` or `debugger` in added code; no tool attribution in commits or the PR description (`.github/scripts/pr-hygiene.sh`) |
+| `Doc translations` | Each bilingual doc has both languages, and a PR changes both or neither (`.github/scripts/doc-translations.sh`) |
 
 ## Repository settings
 
 Merging allows squash only, with the PR title as the commit title and an empty message; branches are deleted after merge.
 
-On GitHub's free plan a private repository cannot have branch protection or rulesets, so the checks are advisory and reviewers enforce them by not approving. The ruleset for `main` is ready in `.github/rulesets/main.json` (no direct or force pushes, squash-only PRs with one approval, the three checks required). A maintainer applies it once the repository is public or on a paid plan:
+On GitHub's free plan a private repository cannot have branch protection or rulesets, so the checks are advisory and reviewers enforce them by not approving. The ruleset for `main` is ready in `.github/rulesets/main.json` (no direct or force pushes, squash-only PRs with one approval, the checks above required). A maintainer applies it once the repository is public or on a paid plan:
 
 ```bash
 gh api -X POST repos/ShallowElec/PiCreation/rulesets --input .github/rulesets/main.json

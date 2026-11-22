@@ -6,6 +6,8 @@ name: PR checks
 #                               with the `large-change` label (labelling starts a new run)
 #   Diff hygiene                no focused or skipped tests, open-work markers or debugger statements
 #                               in added code, and no tool attribution (.github/scripts/pr-hygiene.sh)
+#   Doc translations            bilingual docs exist in both languages and change together
+#                               (.github/scripts/doc-translations.sh)
 # The merge queue only needs each check to report: they were decided on the pull request.
 # Build and test jobs arrive with the first code.
 on:
@@ -87,3 +89,19 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: bash .github/scripts/pr-hygiene.sh
+
+  translations:
+    name: Doc translations
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Check both languages change together
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash .github/scripts/doc-translations.sh
