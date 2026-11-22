@@ -21,9 +21,12 @@
 
 <!-- Before/after numbers on named hardware, the command that reproduces them, and the profile that shows why. -->
 
-## Author
+## Author's declaration
+
+<!-- Optional: neither box decides whether this PR merges. Ticking one that is not true is deception: if the change turns out to be slop, the PR is closed and the author is blocked. -->
 
 - [ ] I have read every line of this diff and can explain any of it.
+- [ ] I know what this change does in each file it touches.
 
 ## Notes for the reviewer
 

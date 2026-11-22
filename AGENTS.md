@@ -11,6 +11,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 - When a design decision is missing (a dependency, a layout, an abstraction, a contract), stop and ask. Do not make it inside a code change.
 - Never say a check passed unless you ran it. Report the command and its result, and say what you could not run.
 - Never push to `main`, and do not merge or tag unless asked.
+- Never tick the author's declarations in the PR template. Only the human author may.
 - Never commit editor, OS or AI-tool files. Put local ones in `.git/info/exclude`.
 - Keep PR descriptions short and factual. No filler, no restating the diff.
 

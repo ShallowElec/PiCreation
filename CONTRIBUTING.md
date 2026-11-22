@@ -6,7 +6,7 @@ The one place for how changes reach `main`. Coding agents read [AGENTS.md](AGENT
 
 Writing code with AI takes seconds; reading it carefully still takes a reviewer an hour. Every rule below follows from that:
 
-1. **Own your code.** You have read every line you submit and know why it is written that way.
+1. **Own your code.** You know what every part of your change does and why.
 2. **Respect the reviewer's time.** Small PRs, clear descriptions, your own words.
 3. **Respect the craft.** Measure before you optimise, discuss before you decide, test before you claim.
 
@@ -62,7 +62,8 @@ A maintainer can allow an exception agreed **before** the work started (a genera
 
 You may use any tool to write code, tests or docs, and you do not have to say which. You are the author, which means:
 
-- You have read, run and understood every line, and you can explain any of it in review. A PR whose author cannot answer questions about it may be closed without a detailed review.
+- You can explain what the change does and answer questions about it in review. A PR whose author cannot may be closed without a detailed review.
+- The PR template has two optional declarations: that you read every line, or, lighter, that you know what the change does in each file. Neither is required, and neither decides whether a PR merges. Ticking one that is not true is deception: if the change turns out to be slop, the PR is closed and the author is blocked.
 - You have verified it as the PR template asks. "The tool said it works" is not verification.
 - You have the right to contribute it. (The repository has no licence yet.)
 - Commits and PRs carry no tool attribution: no `Co-Authored-By`, `Assisted-by` or "Generated with" lines for tools. CI rejects them; turn attribution off in your tool's settings.
