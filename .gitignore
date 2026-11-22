@@ -1,0 +1,31 @@
+# Dependencies and build output
+node_modules/
+dist/
+out/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.venv/
+
+# Local data, secrets and logs
+.dev-data/
+.env
+.env.*
+!.env.example
+*.log
+
+# Model weights never enter the repository
+*.safetensors
+*.ckpt
+*.gguf
+*.pt
+*.pth
+*.onnx
+
+# Editor and agent tool state
+.DS_Store
+.idea/
+.vscode/
+.omc/
+.claude/settings.local.json
