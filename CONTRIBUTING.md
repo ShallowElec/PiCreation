@@ -73,11 +73,11 @@ Issues, PR descriptions, review replies and chat messages are written by you, no
 
 Not this:
 
-> Thank you for the review! You raise a very valuable point. Regarding whether to enable the preview stream, I have conducted an in-depth analysis. 1. Performance: ... 2. Memory: ... In conclusion, I believe the current implementation is a reasonable trade-off. I look forward to your further guidance...
+> 感谢您的 review！您提出的观点非常有价值。关于是否开启预览流的问题，我进行了深入的分析：1. 性能方面：…… 2. 显存方面：…… 综上所述，我认为当前的实现是一个合理的权衡。期待您的进一步指导！
 
 This:
 
-> Tried it. With previews on, a run takes 0.3 s longer on my 4090 and uses 180 MB more VRAM. Profile attached. Keeping it on.
+> 试了。开预览后 4090 上每张慢 0.3 s，显存多 180 MB，profile 附在下面。保持开启。
 
 PR titles and commits are English. PR descriptions, issues and review comments may be English or Chinese: whichever you write best in, so the words are yours.
 

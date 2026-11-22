@@ -12,7 +12,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 - Never say a check passed unless you ran it. Report the command and its result, and say what you could not run.
 - Never push to `main`, and do not merge or tag unless asked.
 - Never commit editor, OS or AI-tool files. Put local ones in `.git/info/exclude`.
-- Keep PR descriptions short and factual. No filler, no restating the diff.
+- PR descriptions, review replies and issue comments you draft: result and numbers first. No thanks, no recap of the diff or the question, no closing pleasantries.
 
 ## Commands
 
