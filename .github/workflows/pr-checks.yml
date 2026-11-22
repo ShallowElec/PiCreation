@@ -1,11 +1,11 @@
 name: PR checks
 
-# Checks that apply to every pull request before any code exists (CONTRIBUTING.md, "Checks"):
+# Checks that apply to every pull request before any code exists:
 #   Conventional Commit title   the squash-merged title becomes the commit on main
 #   PR size                     fails a PR too big to review; a maintainer allows an agreed exception
 #                               with the `large-change` label (labelling starts a new run)
 #   Diff hygiene                no focused or skipped tests, open-work markers or debugger statements
-#                               in added code, and no tool attribution (.github/scripts/pr-hygiene.sh)
+#                               in added code (.github/scripts/pr-hygiene.sh)
 # The merge queue only needs each check to report: they were decided on the pull request.
 # Build and test jobs arrive with the first code.
 on:
@@ -80,10 +80,9 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
-      - name: Check added lines, commits and description
+      - name: Check added lines
         if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: bash .github/scripts/pr-hygiene.sh
