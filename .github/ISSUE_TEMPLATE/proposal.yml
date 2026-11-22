@@ -31,17 +31,6 @@ body:
         3. Turn the setting on, E2E
     validations:
       required: true
-  - type: dropdown
-    id: adr
-    attributes:
-      label: Needs an ADR?
-      description: A new process, protocol, storage format, plugin API change or core abstraction needs one.
-      options:
-        - "No"
-        - "Yes, I will draft it"
-        - "Not sure"
-    validations:
-      required: true
   - type: textarea
     id: alternatives
     attributes:

@@ -14,7 +14,7 @@
 
 - [ ] One change only: no unrelated refactors, renames, reformatting, dependency updates or fixes ([Size and scope](https://github.com/ShallowElec/PiCreation/blob/main/CONTRIBUTING.md#size-and-scope))
 - [ ] Over 800 source lines? Say here why it cannot be smaller, or which slice of which plan this is.
-- [ ] No new dependency, abstraction, default value or public contract change, **or** the issue/ADR that agreed it is linked above.
+- [ ] No new dependency, abstraction, default value or public contract change, **or** the issue that agreed it is linked above.
 - [ ] Docs updated (which), or none apply (why).
 
 ## Performance (only for `perf:` PRs)
