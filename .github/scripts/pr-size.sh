@@ -12,18 +12,23 @@
 set -euo pipefail
 
 SOURCE_WARN=800
+TEST_RATIO=2      # warn when test lines exceed this many times the source lines...
+TEST_MIN=100      # ...and are more than this, so a small fix with a few tests stays quiet
 SOURCE_LIMIT=1500
 TOTAL_LIMIT=3000
 NOT_SOURCE='(^|/)(test|tests|e2e|__snapshots__|fixtures)/|\.svg$|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.(go|py)$|^docs/|\.md$|^release/notes/|(^|/)(pnpm-lock\.yaml|uv\.lock)$'
+TESTS='(^|/)(test|tests|e2e|__snapshots__|fixtures)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.(go|py)$'
 NOT_COUNTED='(^|/)(pnpm-lock\.yaml|uv\.lock)$'
 
 source=0
+tests=0
 total=0
 declare -A by_area=()
 count() {
   local lines=$1 path=$2
   [[ "$path" =~ $NOT_COUNTED ]] && return 0
   total=$((total + lines))
+  [[ "$path" =~ $TESTS ]] && tests=$((tests + lines))
   if [[ ! "$path" =~ $NOT_SOURCE ]]; then
     source=$((source + lines))
     local area
@@ -54,6 +59,7 @@ while IFS= read -r -d '' record; do
 done < <(git diff -z --numstat -M "$BASE...$HEAD")
 
 echo "Source lines changed: $source (warn above $SOURCE_WARN, limit $SOURCE_LIMIT)"
+echo "Test lines changed: $tests (warn above $TEST_RATIO x source lines, once over $TEST_MIN)"
 echo "All lines changed except lockfiles: $total (limit $TOTAL_LIMIT)"
 if ((${#by_area[@]})); then
   echo "Source lines by area:"
@@ -67,6 +73,9 @@ if ((source > SOURCE_LIMIT || total > TOTAL_LIMIT)); then
   fi
   echo "::error::This PR changes $source source lines ($total in all). Split it: one change per PR, big features in slices behind a setting (CONTRIBUTING.md, \"Size and scope\"). A maintainer can allow an exception agreed beforehand with the large-change label."
   exit 1
+fi
+if ((tests > TEST_MIN && tests > TEST_RATIO * source)); then
+  echo "::warning::This PR changes $tests test lines for $source source lines. Say in the description why so many tests are needed; merge tests that check the same behaviour (CONTRIBUTING.md, \"Tests\")."
 fi
 if ((source > SOURCE_WARN)); then
   echo "::warning::This PR changes $source source lines. Say in the description why it cannot be smaller."

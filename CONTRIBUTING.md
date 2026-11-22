@@ -81,15 +81,30 @@ This:
 
 PR titles and commits are English. PR descriptions, issues and review comments may be English or Chinese: whichever you write best in, so the words are yours.
 
-## Code
+## Keep it small
 
-- Comments say why, not what. No `TODO`, `FIXME` or commented-out code: a missing piece is an issue or a note in the PR.
-- New behaviour gets a test. A bug fix comes with a test that fails without the fix.
-- Never weaken, skip or delete a test to make it pass. Find out why it changed and say so in the PR.
-- No focused or skipped tests, placeholder tests or debug output.
+- Make the smallest change that solves the task. No drive-by refactors, unused options, or extension points for needs nobody has yet.
+- Reuse before writing. Do not abstract before the second real use. Delete before adding.
 - A new dependency needs a sentence in the PR: what it does that 30 lines of our own code would not, and that it is maintained.
+- Comments say why, not what. No `TODO`, `FIXME` or commented-out code: a missing piece is an issue.
+- Docs hold only what the code cannot say. Conclusion first; every sentence carries information.
+- Reviewers ask of every PR: can this be smaller?
 
-Formatting, lint and test commands arrive with the first code, in [AGENTS.md](AGENTS.md) and here.
+## Tests
+
+A good test checks behaviour through the public interface: it fails when the behaviour breaks and survives a refactor.
+
+- New behaviour gets a test. A bug fix gets a test that fails without the fix.
+- One behaviour per test, named in its title as a sentence. Several inputs for one behaviour are one table-driven test (`it.each`), not copies.
+- Fast and deterministic: no sleeps, network or GPU.
+- Not tests: asserting what a mock returns, testing private functions, restating the implementation, large snapshots instead of assertions.
+- Every test answers "which bug does this catch?" A reviewer deletes one that cannot.
+- Never weaken, skip or delete a test to make it pass. Find out why it changed and say so in the PR.
+- No focused, skipped or placeholder tests, and no debug output.
+- Coverage is a map, not a target: CI reports coverage of the changed lines for the reviewer, with no threshold.
+- `PR size` warns when a PR changes more than twice as many test lines as source lines. Say why in the description.
+
+Formatting, lint, test and coverage commands arrive with the first code, in [AGENTS.md](AGENTS.md) and here.
 
 ## Performance changes
 
