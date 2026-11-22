@@ -26,7 +26,8 @@
         "required_status_checks": [
           { "context": "Conventional Commit title" },
           { "context": "PR size" },
-          { "context": "Diff hygiene" }
+          { "context": "Diff hygiene" },
+          { "context": "Doc translations" }
         ]
       }
     }

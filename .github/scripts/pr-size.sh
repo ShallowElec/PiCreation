@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Measures a pull request and fails when it is too big to review (CONTRIBUTING.md, "Size and scope").
+# Measures a pull request and fails when it is too big to review (CONTRIBUTING.md, "The basics").
 #
 #   BASE   base commit of the pull request
 #   HEAD   head commit of the pull request
@@ -71,11 +71,11 @@ if ((source > SOURCE_LIMIT || total > TOTAL_LIMIT)); then
     echo "::warning::This PR is over the size limit; a maintainer allowed it with the large-change label."
     exit 0
   fi
-  echo "::error::This PR changes $source source lines ($total in all). Split it: one change per PR, big features in slices behind a setting (CONTRIBUTING.md, \"Size and scope\"). A maintainer can allow an exception agreed beforehand with the large-change label."
+  echo "::error::This PR changes $source source lines ($total in all). Split it: one change per PR, big features in slices behind a setting (AGENTS.md, \"Changes\"). A maintainer can allow an exception agreed beforehand with the large-change label."
   exit 1
 fi
 if ((tests > TEST_MIN && tests > TEST_RATIO * source)); then
-  echo "::warning::This PR changes $tests test lines for $source source lines. Say in the description why so many tests are needed; merge tests that check the same behaviour (CONTRIBUTING.md, \"Tests\")."
+  echo "::warning::This PR changes $tests test lines for $source source lines. Say in the description why so many tests are needed; merge tests that check the same behaviour (AGENTS.md, \"Tests\")."
 fi
 if ((source > SOURCE_WARN)); then
   echo "::warning::This PR changes $source source lines. Say in the description why it cannot be smaller."

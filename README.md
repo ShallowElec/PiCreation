@@ -1,7 +1,9 @@
 # PiCreation
 
-本地优先的 AI 图像创作工作台：在一张无限画布上，用节点组织生成、编辑和参考，模型以插件形式接入，内置 Agent 可以完成你在画布上能做的一切。
+English | [简体中文](README.zh-CN.md)
 
-项目处在设计阶段，还没有可以运行的版本。
+A local-first AI image workbench: generation, editing and references are nodes on an infinite canvas, models plug in as plugins, and a built-in agent can do anything you can do on the canvas.
 
-参与开发请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+The project is in design; there is no runnable version yet.
+
+To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
