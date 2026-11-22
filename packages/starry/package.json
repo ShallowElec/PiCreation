@@ -1,0 +1,14 @@
+{
+  "name": "@picreation/starry",
+  "version": "0.0.1",
+  "private": true,
+  "description": "A dark, grayscale, borderless UI kit for AI image tools, with starlight that develops pictures out of noise.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens.css": "./src/tokens.css"
+  },
+  "files": [
+    "src"
+  ]
+}
