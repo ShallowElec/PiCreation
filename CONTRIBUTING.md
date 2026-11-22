@@ -147,7 +147,15 @@ The checks above only bind when GitHub enforces them. A maintainer keeps these s
 | `.github/CODEOWNERS` | The maintainers, as owners of `packages/core/`, `packages/plugin-api/`, `docs/decisions/`, `.github/` |
 | Delete branches after merge | On |
 
-On GitHub's free plan a private repository cannot have branch protection, rulesets or a merge queue. Until the repository is public or on a paid plan, the checks are advisory and reviewers enforce them by not approving.
+On GitHub's free plan a private repository cannot have branch protection, rulesets or a merge queue; creating one, even in evaluate mode, is refused. Until the repository is public or on a paid plan, the checks are advisory and reviewers enforce them by not approving.
+
+The ruleset for `main` is kept ready in `.github/rulesets/main.json`: no direct pushes, deletions or force pushes, linear history, squash-only PRs with one approval (stale approvals dismissed, the last push approved by someone else, threads resolved), and the three checks above required. A maintainer applies it once the plan allows:
+
+```bash
+gh api -X POST repos/ShallowElec/PiCreation/rulesets --input .github/rulesets/main.json
+```
+
+Then add the build jobs to its required checks when the scaffold adds them, and `require_code_owner_review` once `.github/CODEOWNERS` exists.
 
 ## Code and docs standards
 
