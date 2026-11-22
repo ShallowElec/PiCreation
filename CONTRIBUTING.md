@@ -1,5 +1,7 @@
 # Contributing to PiCreation
 
+English | [简体中文](CONTRIBUTING.zh-CN.md)
+
 Work however you like: by hand, with AI, or both. We ask for a few basics, and for honesty.
 
 ## The basics

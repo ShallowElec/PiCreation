@@ -45,6 +45,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 - Each fact has one home; elsewhere, link to it.
 - Docs describe what is built. Plans go in issues; the reasons for a decision stay in its issue or PR.
 - `ARCHITECTURE.md`, added with the first code, describes the architecture as built; a PR that changes the architecture updates it.
+- `README`, `CONTRIBUTING` and `ARCHITECTURE` are bilingual: English in `X.md`, Chinese in `X.zh-CN.md`. Change both in the same PR (CI checks); English wins when they disagree. `AGENTS.md` is English only.
 - Code, comments and commits are English. UI text is Chinese.
 
 ## Commands
