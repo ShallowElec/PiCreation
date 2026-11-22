@@ -10,7 +10,7 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 - **Be honest.** Don't say you tested what you didn't. The declarations at the end of the PR template are voluntary; leaving them all empty is fine. Ticking one that isn't true, on a change that turns out to be slop, gets the PR closed and you blocked.
 - **One change per PR, and keep it small.** CI warns above 800 source lines and fails above 1,500. For bigger work, open an issue first and land it in slices.
 - **Agree on design first.** A new dependency, abstraction, default or file format is discussed in an issue before the code.
-- **Write in your own words, and briefly.** Think about how to say it in the fewest words. A short thanks is fine; long lists and padding are not.
+- **Write in your own words, and briefly.** Think about how to say it in the fewest words. Thanks takes a word or two; no padding, no long AI-style lists.
 
   Not this:
 
