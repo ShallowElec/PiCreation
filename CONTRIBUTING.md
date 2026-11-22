@@ -14,11 +14,11 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 
   Not this:
 
-  > Thank you for the review! You raise a very valuable point. I have conducted an in-depth analysis of the preview stream... In conclusion, I believe the current implementation is a reasonable trade-off. I look forward to your further guidance!
+  > Thank you for your valuable feedback! Regarding canvas performance with many nodes, I have conducted a comprehensive analysis. 1. Rendering: ... 2. Memory: ... In conclusion, the current implementation performs well in most scenarios. I look forward to your further guidance!
 
   This:
 
-  > Tried it. Previews cost 0.3 s per image and 180 MB of VRAM on a 4090. Profile below. Keeping them on.
+  > Tried it: 200 images at 1024² pan at 60 fps; at 300 it drops to 35 fps, because thumbnails are decoded again every frame. Opened an issue for a thumbnail cache.
 
 ## How a change gets in
 
