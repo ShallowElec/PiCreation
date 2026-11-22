@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Write in your own words, English or Chinese. See CONTRIBUTING.md, "Before you start".
+        Write in your own words, English or Chinese. See CONTRIBUTING.md.
   - type: textarea
     id: problem
     attributes:
