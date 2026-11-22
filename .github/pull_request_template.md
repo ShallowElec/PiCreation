@@ -23,7 +23,7 @@
 
 ## Author's declaration
 
-<!-- Optional: no box decides whether this PR merges. Ticking one that is not true is deception: if the change turns out to be slop, the PR is closed and the author is blocked. -->
+<!-- Voluntary: leaving every box empty is fine and changes nothing about how the PR is handled. Ticking one that is not true is deception: if the change turns out to be slop, the PR is closed and the author is blocked. -->
 
 - [ ] I, a person, have read CONTRIBUTING.md.
 - [ ] I have read every line of this diff and can explain any of it.

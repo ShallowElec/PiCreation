@@ -63,7 +63,7 @@ A maintainer can allow an exception agreed **before** the work started (a genera
 You may use any tool to write code, tests or docs, and you do not have to say which. You are the author, which means:
 
 - You can explain what the change does and answer questions about it in review. A PR whose author cannot may be closed without a detailed review.
-- The PR template has optional declarations: that you, a person, have read this guide; that you read every line, or, lighter, that you know what the change does in each file. None is required, and none decides whether a PR merges. Ticking one that is not true is deception: if the change turns out to be slop, the PR is closed and the author is blocked.
+- The PR template has optional declarations: that you, a person, have read this guide; that you read every line, or, lighter, that you know what the change does in each file. All are voluntary: leaving every box empty is fine and changes nothing about how the PR is handled. Ticking one that is not true is deception: if the change turns out to be slop, the PR is closed and the author is blocked.
 - You have verified it as the PR template asks. "The tool said it works" is not verification.
 - You have the right to contribute it. (The repository has no licence yet.)
 - Commits and PRs carry no tool attribution: no `Co-Authored-By`, `Assisted-by` or "Generated with" lines for tools. CI rejects them; turn attribution off in your tool's settings.
