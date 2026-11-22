@@ -1,0 +1,48 @@
+name: Proposal
+description: Plan a feature or change that needs agreement before code, or will not fit in one PR
+labels: [proposal]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in your own words, English or Chinese. See CONTRIBUTING.md, "Before you start".
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or wrong today, and for whom. Link issues or discussions.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you want to build. Name every new dependency, abstraction, default or contract change.
+    validations:
+      required: true
+  - type: textarea
+    id: slices
+    attributes:
+      label: Slices
+      description: The PRs this lands in, in order. Each one works and is tested on its own; say which setting hides the unfinished parts.
+      placeholder: |
+        1. Schema and commands, with unit tests (~300 lines)
+        2. Inspector UI behind a setting that is off by default (~500 lines)
+        3. Turn the setting on, E2E
+    validations:
+      required: true
+  - type: dropdown
+    id: adr
+    attributes:
+      label: Needs an ADR?
+      description: A new process, protocol, storage format, plugin API change or core abstraction needs one.
+      options:
+        - "No"
+        - "Yes, I will draft it"
+        - "Not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

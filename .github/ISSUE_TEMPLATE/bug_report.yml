@@ -1,0 +1,39 @@
+name: 问题反馈
+description: PiCreation 没有按预期工作
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么，看到了什么，原本期望看到什么。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 一步一步写出来，别人照着做就能看到同样的问题。
+      placeholder: |
+        1. 新建一个画布
+        2. 添加一个生成节点，选择模型 …
+        3. 点击运行
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 设置 › 关于 里显示的版本号。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境
+      description: 系统、显卡、使用的模型和后端（本地引擎、Python 还是网络 API）。
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 相关的错误提示、日志片段或截图。请先删掉 API Key 和个人路径。
