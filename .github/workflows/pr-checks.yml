@@ -5,7 +5,8 @@ name: PR checks
 #   PR size                     fails a PR too big to review; a maintainer allows an agreed exception
 #                               with the `large-change` label (labelling starts a new run)
 #   Diff hygiene                no focused or skipped tests, open-work markers or debugger statements
-#                               in added code (.github/scripts/pr-hygiene.sh)
+#                               in added code, comments that pass off unfinished work, new report-style
+#                               Markdown files (.github/scripts/pr-hygiene.sh)
 #   Doc translations            bilingual docs exist in both languages and change together
 #                               (.github/scripts/doc-translations.sh)
 # The merge queue only needs each check to report: they were decided on the pull request.
