@@ -3,6 +3,9 @@
 #   in added lines of code and tests: focused tests (`it.only(`), skipped tests declared with a title
 #     (`it.skip('…'`; Playwright's conditional `test.skip(condition, reason)` stays allowed),
 #   TODO/FIXME markers and `debugger` statements. Markdown and docs/ are not checked: they discuss these words.
+#   In added comments outside tests: phrases that pass off unfinished work ("for now", "in a real
+#   implementation", "placeholder", "simplified version", "for simplicity").
+#   New Markdown files outside the allowlist: summaries and reports do not belong in the repository.
 #
 #   BASE     base commit of the pull request
 #   HEAD     head commit of the pull request
@@ -10,6 +13,9 @@ set -euo pipefail
 
 SKIP_PATHS='^docs/|\.md$|(^|/)(pnpm-lock\.yaml|uv\.lock)$|^\.github/scripts/pr-hygiene\.sh$'
 TEST_FN='\b(it|test|describe|suite|bench)'
+TESTS='(^|/)(test|tests|e2e|__snapshots__|fixtures)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.(go|py)$'
+FAKE_DONE='(//|#|/\*|^[[:space:]]*\*).*\b(in a real (implementation|app|application|world|scenario|system)|in production,? (you|we) would|for now|placeholder|simplified (version|implementation|logic)|for simplicity)\b'
+MARKDOWN_ALLOWED='^(README|CONTRIBUTING|AGENTS|ARCHITECTURE|CLAUDE)(\.zh-CN)?\.md$|(^|/)README(\.zh-CN)?\.md$|^\.github/'
 CODE_MARKERS="$TEST_FN\.only\(|$TEST_FN\.skip\([[:space:]]*['\"\`]|\b(TODO|FIXME)\b|^[[:space:]]*debugger;?[[:space:]]*$"
 
 failed=0
@@ -27,9 +33,20 @@ while IFS= read -r line; do
         echo "::error file=$path::Added line has a focused or skipped test, a TODO/FIXME or a debugger statement: ${added:0:160}"
         failed=1
       fi
+      if [[ ! "$path" =~ $TESTS ]] && grep -qiE "$FAKE_DONE" <<< "$added"; then
+        echo "::error file=$path::Added comment passes off unfinished work (\"for now\", \"in a real implementation\", \"placeholder\"…). Finish it, or leave it out and open an issue: ${added:0:160}"
+        failed=1
+      fi
       ;;
   esac
 done < <(git -c core.quotePath=false diff -U0 --no-color "$BASE...$HEAD")
+
+while IFS= read -r -d '' added_file; do
+  if [[ "$added_file" == *.md && ! "$added_file" =~ $MARKDOWN_ALLOWED ]]; then
+    echo "::error file=$added_file::New Markdown file outside the allowlist. Findings, plans and summaries go in the PR description or an issue."
+    failed=1
+  fi
+done < <(git -c core.quotePath=false diff -z --name-only --diff-filter=A "$BASE...$HEAD")
 
 if ((failed)); then
   echo "Diff hygiene failed. See AGENTS.md."
