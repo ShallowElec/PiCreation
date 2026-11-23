@@ -11,8 +11,15 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 | Path | Package | Holds |
 | --- | --- | --- |
 | `apps/desktop` | `@picreation/desktop` | The Electron app. The main process opens one sandboxed window and starts the plugin host; the renderer (React) draws Starry's star field. No preload or renderer IPC yet. |
+| `packages/core` | `@picreation/core` | The project document, the command bus every change goes through, and undo. Pure TypeScript; nothing uses it yet. |
 | `packages/plugin-api` | `@picreation/plugin-api` | The plugin contract: the manifest format and its validation, the plugin-api version, and the context a plugin's `activate` receives. |
 | `packages/starry` | `@picreation/starry` | The UI kit: tokens, motion, the star field and the noise veil. Framework-free TypeScript. |
+
+## Document and commands
+
+The project document holds `nodes` and `edges`, each a map keyed by id (`packages/core/src/document.ts`). It changes only through `CommandBus.execute`, which takes a command id, its arguments, the actor (`user`, `agent:<session>`, `external:<client>` or `system`), an optional agent turn and an optional base revision. The bus validates the arguments against the command's zod schema, refuses a write whose base revision is not the current one, runs the command on a copy of its arguments in a transaction, and broadcasts the records that changed with their values before and after. The document, its tables and its records are frozen, and so are the change lists in broadcasts and history. A command that throws `CommandError` changes nothing. Broadcasts reach subscribers in revision order, also when a subscriber runs a command, and an error a subscriber throws goes to the bus's `onListenerError`, not to the command's caller, since the change is already made. The built-in commands are `node.create`, `node.move`, `node.setParams`, `node.delete` (which removes the node's edges too), `edge.connect` and `edge.disconnect`.
+
+Undo is one timeline for every actor, and `undo` and `redo` take a base revision like `execute`. Consecutive commands from one agent turn are one step; a person's edit, undo or redo in between ends the turn. Commands from `system` are never undo steps. Undo and redo put a value back only while it still holds what the step gave it, comparing objects such as `params` key by key, so a later write by someone else survives; a step with nothing left to take back is dropped, an edge whose node is gone stays gone, and taking back a node's creation also removes edges others connected to it since.
 
 ## Plugins
 

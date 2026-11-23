@@ -1,0 +1,23 @@
+import type { z } from 'zod'
+import type { Transaction } from './transaction'
+
+/** What a command does to the project, which decides what an actor may run without asking. */
+export type Effect = 'read' | 'edit' | 'run' | 'destructive'
+
+/** Who sent a command. `system` is the app's own bookkeeping and is never an undo step. */
+export type Actor = 'user' | `agent:${string}` | `external:${string}` | 'system'
+
+export interface CommandDef<A = unknown, R = unknown> {
+  /** `area.verb`, e.g. `node.create`. */
+  id: string
+  /** Short label for menus and the undo history. */
+  title: string
+  effect: Effect
+  args: z.ZodType<A>
+  run(tx: Transaction, args: A): R
+}
+
+/** Keeps a command's argument type tied to its schema. */
+export function defineCommand<A, R>(def: CommandDef<A, R>): CommandDef<A, R> {
+  return def
+}

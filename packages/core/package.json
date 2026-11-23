@@ -1,0 +1,19 @@
+{
+  "name": "@picreation/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The project document, the command bus every change goes through, and undo.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}
