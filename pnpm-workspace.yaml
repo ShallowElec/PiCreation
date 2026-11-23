@@ -5,6 +5,3 @@ packages:
 
 catalog:
   typescript: ~6.0.3
-
-minimumReleaseAgeExclude:
-  - knip@6.48.0

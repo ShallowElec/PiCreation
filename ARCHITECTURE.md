@@ -14,7 +14,7 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 
 ## Package boundaries
 
-`eslint.config.mjs` fails any import that crosses these lines. The rules already cover packages that do not exist yet, so they hold from their first file.
+`eslint.config.mjs` fails a package import that crosses these lines; relative paths into another package are left to review. The rules already cover packages that do not exist yet, so they hold from their first file.
 
 | Code in | May import |
 | --- | --- |

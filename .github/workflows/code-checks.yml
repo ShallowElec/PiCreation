@@ -1,7 +1,7 @@
 name: Code checks
 
 # Lint, formatting, types, unit tests and unused code, on every pull request.
-# Duplicated code (jscpd) is reported for the reviewer and never fails the run.
+# Duplicated code (jscpd) is reported for the reviewer; jscpd exits 0 when it finds clones.
 on:
   pull_request:
   merge_group:
@@ -33,4 +33,3 @@ jobs:
       - run: pnpm knip
       - name: Duplicated code (report only)
         run: pnpm dup
-        continue-on-error: true

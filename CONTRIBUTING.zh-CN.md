@@ -22,7 +22,7 @@
 
 ## 准备环境
 
-需要 Node 26 和 pnpm。运行 `pnpm install`；开 PR 前运行 `pnpm check`，它会跑 CI 对代码做的那些检查。
+需要 Node（版本见 `.nvmrc`）和 pnpm。运行 `pnpm install`；开 PR 前运行 `pnpm check`，它会跑 CI 对代码做的那些检查。
 
 ## 改动怎么进入 `main`
 

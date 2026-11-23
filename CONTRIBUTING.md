@@ -22,7 +22,7 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 
 ## Set up
 
-You need Node 26 and pnpm. Run `pnpm install`, then `pnpm check` before opening a PR; it runs what CI runs on the code.
+You need Node (the version in `.nvmrc`) and pnpm. Run `pnpm install`, then `pnpm check` before opening a PR; it runs what CI runs on the code.
 
 ## How a change gets in
 

@@ -55,10 +55,8 @@ pnpm install
 pnpm check          # all of the below except dup
 pnpm lint           # ESLint: bugs, type escapes, package boundaries
 pnpm format         # Prettier; format:check only checks
-pnpm typecheck      # tsc in every package
+pnpm typecheck      # tsc in every package that has a typecheck script
 pnpm test:unit      # Vitest; one file: pnpm test:unit <path>
 pnpm knip           # unused files, exports and dependencies
 pnpm dup            # duplicated code, report only
 ```
-
-Run `pnpm check` before opening a PR.
