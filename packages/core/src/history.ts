@@ -27,8 +27,9 @@ function revertValue(current: unknown, before: unknown, after: unknown): unknown
 }
 
 /**
- * Reverts `changes` against the current document. A record another actor deleted meanwhile stays deleted, and an edge
- * whose node is gone is not brought back. Returns the document and the changes actually made, one per record.
+ * Reverts `changes` against the current document. A record another actor deleted meanwhile stays deleted, an edge
+ * whose node is gone is not brought back, and removing a node removes the edges others connected to it since.
+ * Returns the document and the changes actually made, one per record.
  */
 export function revert(doc: ProjectDocument, changes: Change[]): { doc: ProjectDocument; applied: Change[] } {
   const applied: Change[] = []
@@ -40,6 +41,13 @@ export function revert(doc: ProjectDocument, changes: Change[]): { doc: ProjectD
     else next = revertValue(current, before, after) as AnyRecord
     if (next && table === 'edges' && 'from' in next && !(doc.nodes[next.from.node] && doc.nodes[next.to.node])) continue
     if (equal(current, next)) continue
+    if (table === 'nodes' && current && !next) {
+      for (const edge of Object.values(doc.edges)) {
+        if (edge.from.node !== id && edge.to.node !== id) continue
+        doc = withRecord(doc, 'edges', edge.id, undefined)
+        applied.push({ table: 'edges', id: edge.id, before: edge })
+      }
+    }
     doc = withRecord(doc, table, id, next ? deepFreeze(next) : undefined)
     applied.push({ table, id, ...(current ? { before: current } : {}), ...(next ? { after: next } : {}) })
   }

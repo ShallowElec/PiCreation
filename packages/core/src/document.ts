@@ -83,5 +83,5 @@ export function compact(changes: Change[]): Change[] {
 /** Sets or removes one record, returning a new document that shares every untouched table and record. */
 export function withRecord(doc: ProjectDocument, table: Table, id: string, record: AnyRecord | undefined): ProjectDocument {
   const { [id]: _old, ...rest } = doc[table]
-  return { ...doc, [table]: record ? { ...rest, [id]: record } : rest }
+  return Object.freeze({ ...doc, [table]: Object.freeze(record ? { ...rest, [id]: record } : rest) })
 }

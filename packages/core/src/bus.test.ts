@@ -5,9 +5,14 @@ import { builtinCommands } from './builtins'
 import { defineCommand } from './commands'
 import { emptyDocument } from './document'
 
+/** Tests fail loudly on a subscriber error unless they expect one. */
+const rethrow = (error: unknown) => {
+  throw error
+}
+
 function setup() {
   let n = 0
-  const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}` })
+  const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
   const create = (extra: Partial<Invocation> = {}) => {
     const outcome = run('node.create', { type: 'generate', position: { x: 0, y: 0 } }, extra)
@@ -187,7 +192,7 @@ describe('CommandBus', () => {
   })
 
   it('refuses a new record whose id is already taken', () => {
-    const bus = new CommandBus(builtinCommands, { newId: () => 'same' })
+    const bus = new CommandBus(builtinCommands, { newId: () => 'same', onListenerError: rethrow })
     bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
     expect(() => bus.execute({ command: 'node.create', args: { type: 'b', position: { x: 0, y: 0 } }, actor: 'user' })).toThrow(
       'already has',
@@ -197,7 +202,7 @@ describe('CommandBus', () => {
 
   it('throws when a read command changes the document', () => {
     const write = defineCommand({ id: 'doc.peek', title: 'Peek', effect: 'read', args: z.object({}), run: (tx) => tx.remove('nodes', 'x') })
-    const bus = new CommandBus([...builtinCommands, write], { newId: () => 'x' })
+    const bus = new CommandBus([...builtinCommands, write], { newId: () => 'x', onListenerError: rethrow })
     bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
     expect(() => bus.execute({ command: 'doc.peek', args: {}, actor: 'user' })).toThrow('read command')
   })
@@ -216,6 +221,62 @@ describe('CommandBus', () => {
     bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
     expect(revs).toEqual([1, 2])
     expect(errors).toHaveLength(2)
+  })
+
+  it('does not let an agent turn continue into its step after a person undoes an edit made on top of it', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create(agent)
+    run('node.setParams', { id: a, params: { prompt: 'mine' } })
+    bus.undo({ actor: 'user' })
+    create(agent)
+    bus.undo({ actor: 'user' })
+    expect(Object.keys(bus.document.nodes)).toEqual([a])
+  })
+
+  it('keeps history out of reach of subscribers', () => {
+    const { bus, create } = setup()
+    bus.subscribe((b) => {
+      expect(() => (b.changes as unknown[]).splice(0)).toThrow()
+    })
+    create()
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true })
+  })
+
+  it('freezes the starting document and every table it hands out', () => {
+    const start = { nodes: { n: { id: 'n', type: 'a', position: { x: 0, y: 0 }, params: {} } }, edges: {} }
+    const bus = new CommandBus(builtinCommands, { newId: () => 'x', document: start, onListenerError: rethrow })
+    expect(() => (start.nodes.n.position.x = 99)).toThrow()
+    bus.execute({ command: 'node.create', args: { type: 'b', position: { x: 1, y: 1 } }, actor: 'user' })
+    expect(() => Object.assign(bus.document.nodes, { ghost: start.nodes.n })).toThrow()
+    expect(() => Object.assign(bus.document, { edges: {} })).toThrow()
+  })
+
+  it('copies the arguments of commands whose schema keeps references', () => {
+    const store = defineCommand({
+      id: 'node.store',
+      title: 'Store',
+      effect: 'edit',
+      args: z.object({ params: z.record(z.string(), z.unknown()) }),
+      run: (tx, { params }) => tx.add('nodes', { id: 'n', type: 'a', position: { x: 0, y: 0 }, params }),
+    })
+    const bus = new CommandBus([store], { newId: () => 'x', onListenerError: rethrow })
+    const params = { lora: { name: 'a' } }
+    bus.execute({ command: 'node.store', args: { params }, actor: 'user' })
+    params.lora.name = 'b'
+    expect(bus.document.nodes['n']?.params).toEqual({ lora: { name: 'a' } })
+  })
+
+  it('removes the edges someone else connected to a node when undoing its creation, and redo brings both back', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const b = create()
+    run('edge.connect', { from: { node: a, port: 'out' }, to: { node: b, port: 'in' } }, { actor: 'system' })
+    const connected = bus.document
+    bus.undo({ actor: 'user' })
+    expect(bus.document.edges).toEqual({})
+    bus.redo({ actor: 'user' })
+    expect(bus.document).toEqual(connected)
   })
 
   it('returns to exactly the same documents after undoing everything and redoing everything', () => {

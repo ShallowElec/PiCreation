@@ -1,5 +1,5 @@
 import type { Actor, CommandDef } from './commands'
-import { emptyDocument, type Change, type ProjectDocument } from './document'
+import { deepFreeze, emptyDocument, type Change, type ProjectDocument } from './document'
 import { revert, type HistoryEntry } from './history'
 import { CommandError, Transaction } from './transaction'
 
@@ -42,10 +42,10 @@ export interface BusOptions {
   newId: () => string
   document?: ProjectDocument
   /**
-   * Receives an error a subscriber threw; the other subscribers still get the broadcast. Without it, the errors are
-   * thrown together once every subscriber has been called, after the change was made.
+   * Receives an error a subscriber threw. The change it was told about has already been made, so the error goes here
+   * instead of to the command's caller, and the other subscribers still get the broadcast.
    */
-  onListenerError?: (error: unknown) => void
+  onListenerError: (error: unknown) => void
 }
 
 /** Runs every change to the project document: validates it, applies it, records it for undo and broadcasts it. */
@@ -59,6 +59,8 @@ export class CommandBus {
   #rev = 0
   #undo: HistoryEntry[] = []
   #redo: HistoryEntry[] = []
+  /** Set by undo and redo: the entry on top of the undo stack is closed, so no turn continues into it. */
+  #sealed = false
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -66,7 +68,7 @@ export class CommandBus {
       this.#commands.set(command.id, command)
     }
     this.#options = options
-    this.#doc = options.document ?? emptyDocument()
+    this.#doc = deepFreeze(options.document ?? emptyDocument())
   }
 
   get document(): ProjectDocument {
@@ -132,6 +134,7 @@ export class CommandBus {
       if (applied.length === 0) continue
       // The turn ends here: an agent command after a person's undo or redo is a step of its own.
       to.push({ actor: entry.actor, label: entry.label, changes: applied })
+      this.#sealed = true
       this.#commit(doc, actor, command, applied)
       return { ok: true, result: entry.label, rev: this.#rev }
     }
@@ -140,15 +143,18 @@ export class CommandBus {
 
   #record(entry: HistoryEntry): void {
     const last = this.#undo.at(-1)
-    if (entry.turn && last && last.turn === entry.turn && last.actor === entry.actor) {
-      this.#undo[this.#undo.length - 1] = { ...last, changes: [...last.changes, ...entry.changes] }
+    if (!this.#sealed && entry.turn && last && last.turn === entry.turn && last.actor === entry.actor) {
+      this.#undo[this.#undo.length - 1] = { ...last, changes: deepFreeze([...last.changes, ...entry.changes]) }
     } else {
       this.#undo.push(entry)
     }
+    this.#sealed = false
     this.#redo = []
   }
 
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
+    // The same frozen list goes to history and to subscribers, so no subscriber can rewrite history.
+    deepFreeze(changes)
     this.#doc = doc
     this.#rev += 1
     this.#pending.push({ rev: this.#rev, actor, command, changes })
@@ -159,22 +165,19 @@ export class CommandBus {
   #deliver(): void {
     if (this.#delivering) return
     this.#delivering = true
-    const errors: unknown[] = []
     try {
       for (let broadcast = this.#pending.shift(); broadcast; broadcast = this.#pending.shift()) {
         for (const listener of [...this.#listeners]) {
           try {
             listener(broadcast)
           } catch (error) {
-            if (this.#options.onListenerError) this.#options.onListenerError(error)
-            else errors.push(error)
+            this.#options.onListenerError(error)
           }
         }
       }
     } finally {
       this.#delivering = false
     }
-    if (errors.length > 0) throw new AggregateError(errors, 'a subscriber threw while receiving a broadcast')
   }
 
   #stale(baseRev: number | undefined): boolean {
@@ -192,5 +195,5 @@ export class CommandBus {
 
 const turnOf = ({ turn }: Invocation) => (turn ? { turn } : {})
 
-/** Arguments are JSON by contract (they cross processes), so a JSON round trip is a full copy. */
+/** Arguments are JSON by contract (they cross processes as JSON), so a JSON round trip is a full copy. */
 const jsonCopy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T))
