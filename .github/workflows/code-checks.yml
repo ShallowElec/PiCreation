@@ -1,0 +1,36 @@
+name: Code checks
+
+# Lint, formatting, types, unit tests and unused code, on every pull request.
+# Duplicated code (jscpd) is reported for the reviewer and never fails the run.
+on:
+  pull_request:
+  merge_group:
+
+concurrency:
+  group: code-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Code checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm test:unit
+      - run: pnpm knip
+      - name: Duplicated code (report only)
+        run: pnpm dup
+        continue-on-error: true

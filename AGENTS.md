@@ -2,7 +2,7 @@
 
 Rules for coding agents in this repository. `CLAUDE.md` imports this file. Read [CONTRIBUTING.md](CONTRIBUTING.md) first; this file adds the detail.
 
-PiCreation is a local-first AI image workbench (an Electron app with a node canvas). There is no code yet.
+PiCreation is a local-first AI image workbench (an Electron app with a node canvas). [ARCHITECTURE.md](ARCHITECTURE.md) describes what is built.
 
 ## Working
 
@@ -50,4 +50,15 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 
 ## Commands
 
-None yet. The first code PR adds them here.
+```bash
+pnpm install
+pnpm check          # all of the below except dup
+pnpm lint           # ESLint: bugs, type escapes, package boundaries
+pnpm format         # Prettier; format:check only checks
+pnpm typecheck      # tsc in every package
+pnpm test:unit      # Vitest; one file: pnpm test:unit <path>
+pnpm knip           # unused files, exports and dependencies
+pnpm dup            # duplicated code, report only
+```
+
+Run `pnpm check` before opening a PR.

@@ -20,6 +20,10 @@
 
   > 谢谢。试了：画布上放 200 张 1024² 的图，拖动 60 fps；到 300 张掉到 35 fps，因为缩略图每帧都重新解码。缩略图缓存另开了 issue。
 
+## 准备环境
+
+需要 Node 26 和 pnpm。运行 `pnpm install`；开 PR 前运行 `pnpm check`，它会跑 CI 对代码做的那些检查。
+
 ## 改动怎么进入 `main`
 
 1. 从 `main` 拉分支：`feat/`、`fix/`、`docs/`、`refactor/`、`chore/`、`ci/`、`test/`、`perf/`。
