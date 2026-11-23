@@ -20,9 +20,13 @@
 
   > 谢谢。试了：画布上放 200 张 1024² 的图，拖动 60 fps；到 300 张掉到 35 fps，因为缩略图每帧都重新解码。缩略图缓存另开了 issue。
 
+## 准备环境
+
+需要 Node（版本见 `.nvmrc`）和 pnpm。运行 `pnpm install`；开 PR 前运行 `pnpm check`，它会跑 CI 对代码做的那些检查。
+
 ## 改动怎么进入 `main`
 
-1. 从 `main` 拉分支：`feat/`、`fix/`、`docs/`、`refactor/`、`chore/`、`ci/`、`test/`、`perf/`。
+1. 从 `main` 拉分支：`feat/`、`fix/`、`docs/`、`refactor/`、`chore/`、`build/`、`ci/`、`test/`、`perf/`。
 2. 开 PR。标题用英文 [Conventional Commit](https://www.conventionalcommits.org/)（`fix(canvas): keep the selection after undo`），描述用中文或英文都行。
 3. CI 检查标题、大小和几种常见的 slop。PR 由人和 AI 工具一起审查。
 4. 以 squash 方式合并，标题就是 `main` 上的提交信息。
