@@ -1,0 +1,72 @@
+import {
+  compact,
+  deepFreeze,
+  withRecord,
+  type AnyRecord,
+  type Change,
+  type EdgeRecord,
+  type NodeRecord,
+  type ProjectDocument,
+  type Table,
+} from './document'
+
+/** Thrown by a command to fail with a message the caller sees; the transaction is discarded. */
+export class CommandError extends Error {}
+
+/** The draft a command edits. Records it stores are frozen; its changes are the net effect per record. */
+export class Transaction {
+  #doc: ProjectDocument
+  readonly #changes: Change[] = []
+  readonly newId: () => string
+
+  constructor(doc: ProjectDocument, newId: () => string) {
+    this.#doc = doc
+    this.newId = newId
+  }
+
+  get document(): ProjectDocument {
+    return this.#doc
+  }
+
+  node(id: string): NodeRecord {
+    const node = this.#doc.nodes[id]
+    if (!node) throw new CommandError(`no node ${id}`)
+    return node
+  }
+
+  edge(id: string): EdgeRecord {
+    const edge = this.#doc.edges[id]
+    if (!edge) throw new CommandError(`no edge ${id}`)
+    return edge
+  }
+
+  /** Adds a new record; an id that is already taken is a bug in whoever made it, not a reason to overwrite. */
+  add(table: 'nodes', record: NodeRecord): void
+  add(table: 'edges', record: EdgeRecord): void
+  add(table: Table, record: AnyRecord): void {
+    if (this.#doc[table][record.id]) throw new Error(`${table} already has a record ${record.id}`)
+    this.#set(table, record.id, record)
+  }
+
+  /** Replaces an existing record. */
+  put(table: 'nodes', record: NodeRecord): void
+  put(table: 'edges', record: EdgeRecord): void
+  put(table: Table, record: AnyRecord): void {
+    this.#set(table, record.id, record)
+  }
+
+  remove(table: Table, id: string): void {
+    this.#set(table, id, undefined)
+  }
+
+  changes(): Change[] {
+    return compact(this.#changes)
+  }
+
+  #set(table: Table, id: string, record: AnyRecord | undefined): void {
+    const before = this.#doc[table][id]
+    const after = record ? deepFreeze(record) : undefined
+    this.#doc = withRecord(this.#doc, table, id, after)
+    this.#changes.push({ table, id, ...(before ? { before } : {}), ...(after ? { after } : {}) })
+  }
+}
