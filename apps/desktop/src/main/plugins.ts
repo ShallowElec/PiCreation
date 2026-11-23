@@ -1,0 +1,73 @@
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { readManifest, type Manifest } from '@picreation/plugin-api'
+
+export interface FoundPlugin {
+  manifest: Manifest
+  dir: string
+  /** Absolute path of the host entry, when the plugin has one. */
+  entry?: string
+}
+
+export interface PluginProblem {
+  dir: string
+  reason: string
+}
+
+/** Reads every `<dir>/<plugin>/manifest.json` under the given folders. A folder that does not exist is skipped. */
+export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundPlugin[]; problems: PluginProblem[] }> {
+  const plugins: FoundPlugin[] = []
+  const problems: PluginProblem[] = []
+  for (const parent of dirs) {
+    let names: string[]
+    try {
+      names = (await readdir(parent, { withFileTypes: true })).filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name)
+    } catch {
+      continue // no such folder: nothing installed there
+    }
+    for (const name of names.sort()) {
+      const dir = join(parent, name)
+      if (!(await stat(dir).catch(() => undefined))?.isDirectory()) continue // a link to a file, or a dangling link
+      let json: unknown
+      try {
+        json = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
+      } catch (error) {
+        problems.push({ dir, reason: `manifest.json: ${error instanceof Error ? error.message : String(error)}` })
+        continue
+      }
+      const result = readManifest(json)
+      if (!result.ok) {
+        problems.push({ dir, reason: result.reason })
+        continue
+      }
+      const { manifest } = result
+      const earlier = plugins.find((p) => p.manifest.id === manifest.id)
+      if (earlier) {
+        problems.push({ dir, reason: `id ${manifest.id} is already used by ${earlier.dir}` })
+        continue
+      }
+      let entry: string | undefined
+      if (manifest.host) {
+        entry = await hostEntry(dir, manifest.host)
+        if (!entry) {
+          problems.push({ dir, reason: `host ${manifest.host} does not exist inside the plugin folder` })
+          continue
+        }
+      }
+      plugins.push({ manifest, dir, ...(entry ? { entry } : {}) })
+    }
+  }
+  return { plugins, problems }
+}
+
+/** The real path of a host entry, or undefined when it is missing or lies outside the plugin folder, following links. */
+async function hostEntry(dir: string, host: string): Promise<string | undefined> {
+  try {
+    const [realDir, entry] = await Promise.all([realpath(dir), realpath(resolve(dir, host))])
+    const inside = relative(realDir, entry)
+    const outside = inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)
+    return inside && !outside ? entry : undefined
+  } catch {
+    return undefined // the entry does not exist
+  }
+}
