@@ -1,10 +1,8 @@
-import { fileURLToPath } from 'node:url'
-import { _electron as electron, expect, test } from '@playwright/test'
-
-const appDir = fileURLToPath(new URL('..', import.meta.url))
+import { expect, test } from '@playwright/test'
+import { launch } from './app'
 
 test('opens one window titled PiCreation whose star field resizes its canvas', async () => {
-  const app = await electron.launch({ args: [appDir] })
+  const app = await launch()
   try {
     const window = await app.firstWindow()
     await expect(window).toHaveTitle('PiCreation')
