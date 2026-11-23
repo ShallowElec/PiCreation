@@ -17,9 +17,9 @@
 
 ## 文档和命令
 
-项目文档包含 `nodes` 和 `edges`，各是一个按 id 存放的 map（`packages/core/src/document.ts`）。它只能通过 `CommandBus.execute` 修改：传入命令 id、参数、操作者（`user`、`agent:<会话>`、`external:<客户端>` 或 `system`）、可选的 agent 轮次和可选的基准版本号。命令总线用命令的 zod schema 校验参数，拒绝基准版本号不是当前版本的写操作，在事务上运行命令，然后广播变化了的记录及其前后的值。抛出 `CommandError` 的命令不会改动任何东西。内置命令有 `node.create`、`node.move`、`node.setParams`、`node.delete`（同时删掉节点的连线）、`edge.connect` 和 `edge.disconnect`。
+项目文档包含 `nodes` 和 `edges`，各是一个按 id 存放的 map（`packages/core/src/document.ts`）。它只能通过 `CommandBus.execute` 修改：传入命令 id、参数、操作者（`user`、`agent:<会话>`、`external:<客户端>` 或 `system`）、可选的 agent 轮次和可选的基准版本号。命令总线用命令的 zod schema 校验参数，拒绝基准版本号不是当前版本的写操作，在事务上用参数的副本运行命令，然后广播变化了的记录及其前后的值。文档里的记录都是冻结的。抛出 `CommandError` 的命令不会改动任何东西。广播按版本号顺序送达订阅者，订阅者自己运行命令时也一样；一个订阅者抛错，不影响其他订阅者收到广播。内置命令有 `node.create`、`node.move`、`node.setParams`、`node.delete`（同时删掉节点的连线）、`edge.connect` 和 `edge.disconnect`。
 
-撤销是所有操作者共用的一条时间线。同一 agent 轮次里连续的命令算一步；人在中间改了东西，这一轮就被分开。`system` 的命令不进撤销历史。撤销和重做只在字段仍是那一步写入的值时才改回去，所以别人后来的写入会保留。
+撤销是所有操作者共用的一条时间线，`undo` 和 `redo` 也像 `execute` 一样接受基准版本号。同一 agent 轮次里连续的命令算一步；人在中间修改、撤销或重做，这一轮就结束。`system` 的命令不进撤销历史。撤销和重做只在值仍是那一步写入的值时才改回去，`params` 这类对象逐个 key 比对，所以别人后来的写入会保留；已经没有东西可撤的步骤会被丢掉，端点节点已不在的连线也不会恢复。
 
 ## 插件
 

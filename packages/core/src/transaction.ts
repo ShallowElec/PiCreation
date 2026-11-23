@@ -1,5 +1,6 @@
 import {
-  equal,
+  compact,
+  deepFreeze,
   withRecord,
   type AnyRecord,
   type Change,
@@ -12,10 +13,10 @@ import {
 /** Thrown by a command to fail with a message the caller sees; the transaction is discarded. */
 export class CommandError extends Error {}
 
-/** The draft a command edits. It records each record's first `before` and latest `after`. */
+/** The draft a command edits. Records it stores are frozen; its changes are the net effect per record. */
 export class Transaction {
   #doc: ProjectDocument
-  readonly #changes = new Map<string, Change>()
+  readonly #changes: Change[] = []
   readonly newId: () => string
 
   constructor(doc: ProjectDocument, newId: () => string) {
@@ -39,6 +40,15 @@ export class Transaction {
     return edge
   }
 
+  /** Adds a new record; an id that is already taken is a bug in whoever made it, not a reason to overwrite. */
+  add(table: 'nodes', record: NodeRecord): void
+  add(table: 'edges', record: EdgeRecord): void
+  add(table: Table, record: AnyRecord): void {
+    if (this.#doc[table][record.id]) throw new Error(`${table} already has a record ${record.id}`)
+    this.#set(table, record.id, record)
+  }
+
+  /** Replaces an existing record. */
   put(table: 'nodes', record: NodeRecord): void
   put(table: 'edges', record: EdgeRecord): void
   put(table: Table, record: AnyRecord): void {
@@ -49,15 +59,14 @@ export class Transaction {
     this.#set(table, id, undefined)
   }
 
-  /** The net changes, leaving out records that ended where they started. */
   changes(): Change[] {
-    return [...this.#changes.values()].filter((c) => !equal(c.before, c.after))
+    return compact(this.#changes)
   }
 
   #set(table: Table, id: string, record: AnyRecord | undefined): void {
-    const key = `${table}:${id}`
-    const before = this.#changes.has(key) ? this.#changes.get(key)?.before : this.#doc[table][id]
-    this.#doc = withRecord(this.#doc, table, id, record)
-    this.#changes.set(key, { table, id, ...(before ? { before } : {}), ...(record ? { after: record } : {}) })
+    const before = this.#doc[table][id]
+    const after = record ? deepFreeze(record) : undefined
+    this.#doc = withRecord(this.#doc, table, id, after)
+    this.#changes.push({ table, id, ...(before ? { before } : {}), ...(after ? { after } : {}) })
   }
 }

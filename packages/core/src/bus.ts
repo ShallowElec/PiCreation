@@ -13,11 +13,22 @@ export interface Invocation {
   baseRev?: number
 }
 
+/** An undo or redo request; `baseRev` works as in {@link Invocation}. */
+export interface Travel {
+  actor: Actor
+  baseRev?: number
+}
+
 export type Outcome =
   | { ok: true; result: unknown; rev: number }
-  | { ok: false; code: 'unknown_command' | 'invalid_args' | 'stale' | 'failed' | 'nothing_to_undo'; message: string; rev: number }
+  | {
+      ok: false
+      code: 'unknown_command' | 'invalid_args' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo'
+      message: string
+      rev: number
+    }
 
-/** Sent to every subscriber after each change to the document. */
+/** Sent to every subscriber after each change to the document, in revision order. */
 export interface Broadcast {
   rev: number
   actor: Actor
@@ -26,24 +37,36 @@ export interface Broadcast {
   changes: Change[]
 }
 
+export interface BusOptions {
+  /** Makes record ids; the host passes crypto.randomUUID, tests pass something predictable. */
+  newId: () => string
+  document?: ProjectDocument
+  /**
+   * Receives an error a subscriber threw; the other subscribers still get the broadcast. Without it, the errors are
+   * thrown together once every subscriber has been called, after the change was made.
+   */
+  onListenerError?: (error: unknown) => void
+}
+
 /** Runs every change to the project document: validates it, applies it, records it for undo and broadcasts it. */
 export class CommandBus {
   readonly #commands = new Map<string, CommandDef>()
-  readonly #newId: () => string
+  readonly #options: BusOptions
   readonly #listeners = new Set<(broadcast: Broadcast) => void>()
+  readonly #pending: Broadcast[] = []
+  #delivering = false
   #doc: ProjectDocument
   #rev = 0
   #undo: HistoryEntry[] = []
   #redo: HistoryEntry[] = []
 
-  /** `newId` makes record ids; the host passes crypto.randomUUID, tests pass something predictable. */
-  constructor(commands: CommandDef[], options: { newId: () => string; document?: ProjectDocument }) {
+  constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
       if (this.#commands.has(command.id)) throw new Error(`command ${command.id} is registered twice`)
       this.#commands.set(command.id, command)
     }
+    this.#options = options
     this.#doc = options.document ?? emptyDocument()
-    this.#newId = options.newId
   }
 
   get document(): ProjectDocument {
@@ -71,49 +94,54 @@ export class CommandBus {
   execute(invocation: Invocation): Outcome {
     const command = this.#commands.get(invocation.command)
     if (!command) return this.#fail('unknown_command', `no command ${invocation.command}`)
-    const args = command.args.safeParse(invocation.args)
-    if (!args.success) return this.#fail('invalid_args', args.error.message)
-    if (command.effect !== 'read' && invocation.baseRev !== undefined && invocation.baseRev !== this.#rev) {
-      return this.#fail('stale', `the document is at revision ${this.#rev}, not ${invocation.baseRev}; read it again`)
-    }
-    const tx = new Transaction(this.#doc, this.#newId)
+    const parsed = command.args.safeParse(invocation.args)
+    if (!parsed.success) return this.#fail('invalid_args', parsed.error.message)
+    if (command.effect !== 'read' && this.#stale(invocation.baseRev)) return this.#staleOutcome(invocation.baseRev)
+    const tx = new Transaction(this.#doc, this.#options.newId)
     let result: unknown
     try {
-      result = command.run(tx, args.data)
+      // A copy, so the caller keeps no handle on what ends up in the document.
+      result = command.run(tx, jsonCopy(parsed.data))
     } catch (error) {
       if (error instanceof CommandError) return this.#fail('failed', error.message)
       throw error
     }
     const changes = tx.changes()
     if (changes.length > 0) {
-      if (invocation.actor !== 'system') this.#record({ actor: invocation.actor, label: command.title, changes, ...pick(invocation) })
+      if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
+      if (invocation.actor !== 'system') this.#record({ actor: invocation.actor, label: command.title, changes, ...turnOf(invocation) })
       this.#commit(tx.document, invocation.actor, command.id, changes)
     }
     return { ok: true, result, rev: this.#rev }
   }
 
-  /** Takes back the latest step, whoever made it; history is one timeline. */
-  undo(actor: Actor): Outcome {
-    return this.#travel(actor, this.#undo, this.#redo, 'undo')
+  /** Takes back the latest step that still has an effect, whoever made it; history is one timeline. */
+  undo(travel: Travel): Outcome {
+    return this.#travel(travel, this.#undo, this.#redo, 'undo')
   }
 
-  redo(actor: Actor): Outcome {
-    return this.#travel(actor, this.#redo, this.#undo, 'redo')
+  redo(travel: Travel): Outcome {
+    return this.#travel(travel, this.#redo, this.#undo, 'redo')
   }
 
-  #travel(actor: Actor, from: HistoryEntry[], to: HistoryEntry[], command: 'undo' | 'redo'): Outcome {
-    const entry = from.pop()
-    if (!entry) return this.#fail('nothing_to_undo', `nothing to ${command}`)
-    const { doc, applied } = revert(this.#doc, entry.changes)
-    to.push({ ...entry, changes: applied })
-    if (applied.length > 0) this.#commit(doc, actor, command, applied)
-    return { ok: true, result: entry.label, rev: this.#rev }
+  #travel({ actor, baseRev }: Travel, from: HistoryEntry[], to: HistoryEntry[], command: 'undo' | 'redo'): Outcome {
+    if (this.#stale(baseRev)) return this.#staleOutcome(baseRev)
+    // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
+    for (let entry = from.pop(); entry; entry = from.pop()) {
+      const { doc, applied } = revert(this.#doc, entry.changes)
+      if (applied.length === 0) continue
+      // The turn ends here: an agent command after a person's undo or redo is a step of its own.
+      to.push({ actor: entry.actor, label: entry.label, changes: applied })
+      this.#commit(doc, actor, command, applied)
+      return { ok: true, result: entry.label, rev: this.#rev }
+    }
+    return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
   }
 
   #record(entry: HistoryEntry): void {
     const last = this.#undo.at(-1)
     if (entry.turn && last && last.turn === entry.turn && last.actor === entry.actor) {
-      last.changes = [...last.changes, ...entry.changes]
+      this.#undo[this.#undo.length - 1] = { ...last, changes: [...last.changes, ...entry.changes] }
     } else {
       this.#undo.push(entry)
     }
@@ -123,8 +151,38 @@ export class CommandBus {
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
     this.#doc = doc
     this.#rev += 1
-    const broadcast: Broadcast = { rev: this.#rev, actor, command, changes }
-    for (const listener of this.#listeners) listener(broadcast)
+    this.#pending.push({ rev: this.#rev, actor, command, changes })
+    this.#deliver()
+  }
+
+  /** Delivers queued broadcasts in revision order; a command a subscriber runs is delivered after the current one. */
+  #deliver(): void {
+    if (this.#delivering) return
+    this.#delivering = true
+    const errors: unknown[] = []
+    try {
+      for (let broadcast = this.#pending.shift(); broadcast; broadcast = this.#pending.shift()) {
+        for (const listener of [...this.#listeners]) {
+          try {
+            listener(broadcast)
+          } catch (error) {
+            if (this.#options.onListenerError) this.#options.onListenerError(error)
+            else errors.push(error)
+          }
+        }
+      }
+    } finally {
+      this.#delivering = false
+    }
+    if (errors.length > 0) throw new AggregateError(errors, 'a subscriber threw while receiving a broadcast')
+  }
+
+  #stale(baseRev: number | undefined): boolean {
+    return baseRev !== undefined && baseRev !== this.#rev
+  }
+
+  #staleOutcome(baseRev: number | undefined): Outcome {
+    return this.#fail('stale', `the document is at revision ${this.#rev}, not ${baseRev}; read it again`)
   }
 
   #fail(code: Extract<Outcome, { ok: false }>['code'], message: string): Outcome {
@@ -132,4 +190,7 @@ export class CommandBus {
   }
 }
 
-const pick = ({ turn }: Invocation) => (turn ? { turn } : {})
+const turnOf = ({ turn }: Invocation) => (turn ? { turn } : {})
+
+/** Arguments are JSON by contract (they cross processes), so a JSON round trip is a full copy. */
+const jsonCopy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T))

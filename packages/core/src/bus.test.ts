@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { CommandBus, type Broadcast, type Invocation } from './bus'
 import { builtinCommands } from './builtins'
+import { defineCommand } from './commands'
 import { emptyDocument } from './document'
 
 function setup() {
@@ -33,7 +35,17 @@ describe('CommandBus', () => {
   it.each([
     ['an unknown command', 'node.paint', {}, 'unknown_command'],
     ['arguments that do not match the schema', 'node.create', { type: '' }, 'invalid_args'],
-    ['a command that fails partway', 'node.delete', { ids: ['missing'] }, 'failed'],
+    [
+      'a command that fails after its first write',
+      'node.move',
+      {
+        moves: [
+          { id: 'id1', position: { x: 9, y: 9 } },
+          { id: 'missing', position: { x: 0, y: 0 } },
+        ],
+      },
+      'failed',
+    ],
   ])('refuses %s and leaves the document as it was', (_, command, args, code) => {
     const { bus, run, create } = setup()
     create()
@@ -57,7 +69,7 @@ describe('CommandBus', () => {
     const connected = bus.document
     run('node.delete', { ids: [a] })
     expect(bus.document.edges).toEqual({})
-    bus.undo('user')
+    bus.undo({ actor: 'user' })
     expect(bus.document).toEqual(connected)
   })
 
@@ -78,10 +90,10 @@ describe('CommandBus', () => {
     const b = create(agent)
     run('node.setParams', { id: a, params: { prompt: 'mine' } })
     create(agent)
-    bus.undo('user')
-    bus.undo('user')
+    bus.undo({ actor: 'user' })
+    bus.undo({ actor: 'user' })
     expect(Object.keys(bus.document.nodes).sort()).toEqual([a, b].sort())
-    expect(bus.undo('user')).toMatchObject({ ok: true })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true })
     expect(bus.document).toEqual(emptyDocument())
   })
 
@@ -91,7 +103,7 @@ describe('CommandBus', () => {
     run('node.setParams', { id: a, params: { prompt: 'fox' } })
     run('node.move', { moves: [{ id: a, position: { x: 5, y: 5 } }] }, { actor: 'system' })
     expect(bus.undoLabel).toBe('Change parameters')
-    bus.undo('user')
+    bus.undo({ actor: 'user' })
     expect(bus.document.nodes[a]).toMatchObject({ params: {}, position: { x: 5, y: 5 } })
   })
 
@@ -99,10 +111,111 @@ describe('CommandBus', () => {
     const { bus, run, create } = setup()
     const a = create()
     run('node.setParams', { id: a, params: { steps: 1 } })
-    bus.undo('user')
+    bus.undo({ actor: 'user' })
     expect(bus.redoLabel).toBe('Change parameters')
     run('node.setParams', { id: a, params: { steps: 2 } })
-    expect(bus.redo('user')).toMatchObject({ ok: false, code: 'nothing_to_undo' })
+    expect(bus.redo({ actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_redo' })
+  })
+
+  it('keeps another write to one parameter when undoing a change to a different parameter', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox' } })
+    run('node.setParams', { id: a, params: { result: 'run1' } }, { actor: 'system' })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: 'Change parameters' })
+    expect(bus.document.nodes[a]?.params).toEqual({ result: 'run1' })
+  })
+
+  it('drops a step that has nothing left to take back instead of reporting it undone', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox' } })
+    run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: 'Add node' })
+    expect(bus.document).toEqual(emptyDocument())
+  })
+
+  it('refuses an undo based on an older revision', () => {
+    const { bus, create } = setup()
+    create()
+    create()
+    expect(bus.undo({ actor: 'agent:s1', baseRev: 1 })).toMatchObject({ ok: false, code: 'stale' })
+    expect(bus.undo({ actor: 'agent:s1', baseRev: 2 })).toMatchObject({ ok: true })
+  })
+
+  it('does not let an agent turn continue across an undo and redo', () => {
+    const { bus, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create(agent)
+    bus.undo({ actor: 'user' })
+    bus.redo({ actor: 'user' })
+    create(agent)
+    bus.undo({ actor: 'user' })
+    expect(Object.keys(bus.document.nodes)).toEqual([a])
+  })
+
+  it('does not bring back an edge whose node someone else deleted', () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const b = create()
+    run('edge.connect', { from: { node: a, port: 'out' }, to: { node: b, port: 'in' } })
+    bus.undo({ actor: 'user' })
+    run('node.delete', { ids: [b] }, { actor: 'system' })
+    bus.redo({ actor: 'user' })
+    expect(bus.document.edges).toEqual({})
+  })
+
+  it('lists each record once in the broadcast of an undo', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create(agent)
+    run('node.move', { moves: [{ id: a, position: { x: 1, y: 1 } }] }, agent)
+    const seen: Broadcast[] = []
+    bus.subscribe((b) => seen.push(b))
+    bus.undo({ actor: 'user' })
+    expect(seen[0]?.changes).toHaveLength(1)
+  })
+
+  it('keeps the document out of reach of callers and subscribers', () => {
+    const { bus, run } = setup()
+    const params = { lora: { name: 'a' } }
+    run('node.create', { type: 'generate', position: { x: 0, y: 0 }, params })
+    params.lora.name = 'b'
+    const node = Object.values(bus.document.nodes)[0]
+    expect(node?.params).toEqual({ lora: { name: 'a' } })
+    expect(() => ((node?.params['lora'] as { name: string }).name = 'c')).toThrow()
+  })
+
+  it('refuses a new record whose id is already taken', () => {
+    const bus = new CommandBus(builtinCommands, { newId: () => 'same' })
+    bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
+    expect(() => bus.execute({ command: 'node.create', args: { type: 'b', position: { x: 0, y: 0 } }, actor: 'user' })).toThrow(
+      'already has',
+    )
+    expect(bus.document.nodes['same']?.type).toBe('a')
+  })
+
+  it('throws when a read command changes the document', () => {
+    const write = defineCommand({ id: 'doc.peek', title: 'Peek', effect: 'read', args: z.object({}), run: (tx) => tx.remove('nodes', 'x') })
+    const bus = new CommandBus([...builtinCommands, write], { newId: () => 'x' })
+    bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
+    expect(() => bus.execute({ command: 'doc.peek', args: {}, actor: 'user' })).toThrow('read command')
+  })
+
+  it('delivers broadcasts in order when a subscriber runs a command, and to every subscriber when one throws', () => {
+    const errors: unknown[] = []
+    let n = 0
+    const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: (e) => errors.push(e) })
+    const revs: number[] = []
+    bus.subscribe((b) => {
+      if (b.command === 'node.create' && b.rev === 1)
+        bus.execute({ command: 'node.move', args: { moves: [{ id: 'id1', position: { x: 1, y: 1 } }] }, actor: 'system' })
+      throw new Error('boom')
+    })
+    bus.subscribe((b) => revs.push(b.rev))
+    bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
+    expect(revs).toEqual([1, 2])
+    expect(errors).toHaveLength(2)
   })
 
   it('returns to exactly the same documents after undoing everything and redoing everything', () => {
@@ -125,9 +238,9 @@ describe('CommandBus', () => {
         if (bus.rev > before) steps++
       }
       const end = bus.document
-      for (let i = 0; i < steps; i++) expect(bus.undo('user').ok).toBe(true)
+      for (let i = 0; i < steps; i++) expect(bus.undo({ actor: 'user' }).ok).toBe(true)
       expect(bus.document).toEqual(emptyDocument())
-      for (let i = 0; i < steps; i++) expect(bus.redo('user').ok).toBe(true)
+      for (let i = 0; i < steps; i++) expect(bus.redo({ actor: 'user' }).ok).toBe(true)
       expect(bus.document).toEqual(end)
     }
   })

@@ -50,6 +50,36 @@ export function equal(a: unknown, b: unknown): boolean {
   return keys.every((k) => equal((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
 }
 
+export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Freezes a record and everything in it, so nobody can change the document behind the bus's back. */
+export function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) deepFreeze(child)
+  }
+  return value
+}
+
+/** Combines changes to the same record into one, keeping its first `before` and last `after`, and drops no-ops. */
+export function compact(changes: Change[]): Change[] {
+  const byRecord = new Map<string, Change>()
+  for (const change of changes) {
+    const key = `${change.table}:${change.id}`
+    const first = byRecord.get(key)
+    const before = first ? first.before : change.before
+    byRecord.delete(key)
+    byRecord.set(key, {
+      table: change.table,
+      id: change.id,
+      ...(before ? { before } : {}),
+      ...(change.after ? { after: change.after } : {}),
+    })
+  }
+  return [...byRecord.values()].filter((c) => !equal(c.before, c.after))
+}
+
 /** Sets or removes one record, returning a new document that shares every untouched table and record. */
 export function withRecord(doc: ProjectDocument, table: Table, id: string, record: AnyRecord | undefined): ProjectDocument {
   const { [id]: _old, ...rest } = doc[table]

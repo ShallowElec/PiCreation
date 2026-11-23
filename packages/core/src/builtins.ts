@@ -9,10 +9,10 @@ const createNode = defineCommand({
   id: 'node.create',
   title: 'Add node',
   effect: 'edit',
-  args: z.strictObject({ type: z.string().min(1), position, params: z.record(z.string(), z.unknown()).optional() }),
+  args: z.strictObject({ type: z.string().min(1), position, params: z.record(z.string(), z.json()).optional() }),
   run(tx, { type, position, params }) {
     const id = tx.newId()
-    tx.put('nodes', { id, type, position, params: params ?? {} })
+    tx.add('nodes', { id, type, position, params: params ?? {} })
     return { id }
   },
 })
@@ -31,7 +31,7 @@ const setParams = defineCommand({
   id: 'node.setParams',
   title: 'Change parameters',
   effect: 'edit',
-  args: z.strictObject({ id: z.string(), params: z.record(z.string(), z.unknown()) }),
+  args: z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) }),
   run(tx, { id, params }) {
     const node = tx.node(id)
     tx.put('nodes', { ...node, params: { ...node.params, ...params } })
@@ -66,7 +66,7 @@ const connect = defineCommand({
     )
     if (same) throw new CommandError(`these ports are already connected by edge ${same.id}`)
     const id = tx.newId()
-    tx.put('edges', { id, from, to })
+    tx.add('edges', { id, from, to })
     return { id }
   },
 })
