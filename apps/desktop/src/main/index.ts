@@ -1,5 +1,7 @@
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
+import { startPluginHost } from './pluginHost'
+import { discoverPlugins } from './plugins'
 
 async function openWindow(): Promise<void> {
   const window = new BrowserWindow({
@@ -29,4 +31,16 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) void openWindow()
 })
 
-void app.whenReady().then(openWindow)
+/** Built-in plugins in the workspace's plugins/ folder, then any folders listed in PICREATION_PLUGIN_DIRS. */
+function pluginDirs(): string[] {
+  const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
+  return [join(app.getAppPath(), '..', '..', 'plugins'), ...extra]
+}
+
+async function loadPlugins(): Promise<void> {
+  const { plugins, problems } = await discoverPlugins(pluginDirs())
+  for (const { dir, reason } of problems) console.warn(`[plugins] skipped ${dir}: ${reason}`)
+  startPluginHost(plugins)
+}
+
+void app.whenReady().then(() => Promise.all([openWindow(), loadPlugins()]))

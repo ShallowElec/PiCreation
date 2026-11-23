@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest'
+import { API_VERSION, readManifest, satisfiesCaret } from './manifest'
+
+describe('satisfiesCaret', () => {
+  it.each([
+    ['^1.2.3', '1.2.3', true],
+    ['^1.2.3', '1.9.0', true],
+    ['^1.2.3', '1.2.2', false],
+    ['^1.2.3', '2.0.0', false],
+    ['^0.1.0', '0.1.5', true],
+    ['^0.1.0', '0.2.0', false],
+    ['^0.1.0', '1.1.0', false],
+    ['1.2.3', '1.2.3', false],
+  ])('%s against %s is %s', (range, version, expected) => {
+    expect(satisfiesCaret(range, version)).toBe(expected)
+  })
+})
+
+const valid = {
+  schemaVersion: 1,
+  id: 'picreation.nodes',
+  version: '0.1.0',
+  name: 'Nodes',
+  engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+  host: 'host/index.ts',
+}
+
+describe('readManifest', () => {
+  it('accepts a complete manifest', () => {
+    expect(readManifest(valid)).toEqual({ ok: true, manifest: valid })
+  })
+
+  it.each([
+    ['an id without a publisher', { ...valid, id: 'nodes' }, 'publisher.name'],
+    ['a host entry outside the plugin', { ...valid, host: '../other/index.ts' }, 'inside the plugin folder'],
+    ['an absolute host entry', { ...valid, host: '/etc/index.ts' }, 'inside the plugin folder'],
+    ['a field the format does not know', { ...valid, extra: true }, 'extra'],
+    ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
+  ])('rejects %s and says why', (_, manifest, reason) => {
+    const result = readManifest(manifest)
+    expect(result.ok).toBe(false)
+    expect(result.ok ? '' : result.reason).toContain(reason)
+  })
+})

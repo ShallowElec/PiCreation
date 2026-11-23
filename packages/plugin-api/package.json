@@ -1,0 +1,19 @@
+{
+  "name": "@picreation/plugin-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The contract between PiCreation and its plugins: the manifest format and what a plugin's host code receives.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

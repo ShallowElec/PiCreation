@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "test.crash",
+  "version": "1.0.0",
+  "name": "test.crash",
+  "engines": { "@picreation/plugin-api": "^0.1.0" },
+  "host": "host.ts"
+}
