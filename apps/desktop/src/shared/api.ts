@@ -16,6 +16,8 @@ export interface BackendInfo {
   models: ModelInfo[]
   loras: { id: string; name: string }[]
   samplers: string[]
+  schedulers: string[]
+  vaes: { id: string; name: string }[]
 }
 
 export type RunState =

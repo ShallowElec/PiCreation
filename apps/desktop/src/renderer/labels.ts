@@ -4,7 +4,6 @@ import type { BackendInfo } from '../shared/api'
 const tiers: Record<string, string> = { reference: '精确', high: '高', turbo: '极速' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
-export const modelName = (backend: BackendInfo, id: string): string => backend.models.find((m) => m.id === id)?.name ?? id
 export const loraName = (backend: BackendInfo, id: string): string => backend.loras.find((l) => l.id === id)?.name ?? id
 
 /** The core's command titles, as the undo menu shows them. */

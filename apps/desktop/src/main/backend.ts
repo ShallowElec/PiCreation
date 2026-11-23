@@ -44,6 +44,11 @@ export class MockBackend implements ImageBackend {
       { id: 'watercolor', name: '水彩' },
     ],
     samplers: ['euler', 'ab2', 'dpmpp_2m'],
+    schedulers: ['normal', 'karras', 'exponential'],
+    vaes: [
+      { id: 'auto', name: '跟随模型' },
+      { id: 'clear', name: '清透' },
+    ],
   }
 
   readonly #stepMs: number
@@ -265,7 +270,10 @@ function paint(recipe: Recipe, seed: number): Uint8Array {
   const towerH = H * 0.15
   // Few steps leave noise behind, as a real sampler would; the film LoRA adds grain of its own.
   const grain = 5 + 70 * Math.max(0, (20 - recipe.steps) / 20) + 18 * film
-  const saturation = Math.max(0.4, Math.min(1.7, recipe.cfg / 4.5)) * (1 - 0.35 * watercolor)
+  // Skipping text-encoder layers loosens the hold on the description; the schedule and the VAE shape the tones.
+  const saturation = Math.max(0.4, Math.min(1.7, recipe.cfg / 4.5)) * (1 - 0.35 * watercolor) * (1 - 0.12 * (recipe.clipSkip - 1))
+  const contrast = recipe.scheduler === 'karras' ? 1.15 : recipe.scheduler === 'exponential' ? 0.88 : 1
+  const lift = recipe.vae === 'clear' ? 18 : 0
   const out = new Uint8Array(W * H * 4)
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
@@ -295,7 +303,10 @@ function paint(recipe: Recipe, seed: number): Uint8Array {
       const n = (random() - 0.5) * grain
       const v = 1 - 0.38 * (((x - W / 2) / W) ** 2 + ((y - H / 2) / H) ** 2) * 2
       const i = (y * W + x) * 4
-      for (let k = 0; k < 3; k++) out[i + k] = Math.max(0, Math.min(255, (lum + ((c[k] ?? 0) - lum) * saturation + n) * v))
+      for (let k = 0; k < 3; k++) {
+        const tone = (lum + ((c[k] ?? 0) - lum) * saturation - 128) * contrast + 128
+        out[i + k] = Math.max(0, Math.min(255, (tone + n) * v + lift))
+      }
       out[i + 3] = 255
     }
   }

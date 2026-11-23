@@ -10,7 +10,7 @@ import type { Store } from './store'
 import { toast } from './toast'
 
 /** A new picture's width on the canvas, in world units. */
-const NODE_SIZE = 260
+export const NODE_SIZE = 260
 
 /** A failure in words for the user; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>): string {
@@ -42,13 +42,17 @@ const createdId = (outcome: Outcome): string | null => {
   return typeof result.id === 'string' ? result.id : null
 }
 
-function newRecipe(store: Store, prompt: string): Recipe {
+/** The recipe a new picture starts from: the user's defaults and the backend's first choices. */
+export function newRecipe(store: Store, prompt = ''): Recipe {
   const { settings, backend } = store.state
   return {
     prompt,
     negative: '',
     loras: [],
     sampler: backend.samplers[0] ?? 'euler',
+    scheduler: backend.schedulers[0] ?? 'normal',
+    vae: backend.vaes[0]?.id ?? 'auto',
+    clipSkip: 1,
     steps: 28,
     cfg: 4.5,
     seed: null,
@@ -57,13 +61,22 @@ function newRecipe(store: Store, prompt: string): Recipe {
   }
 }
 
-/** Adds a picture whose middle is at `at` and starts making it. */
-export async function createFromPrompt(store: Store, prompt: string, at: { x: number; y: number }): Promise<string | null> {
-  const recipe = newRecipe(store, prompt)
+/** A picture not made yet: where its middle will be, its recipe, and the pictures that will feed it. */
+export interface Draft {
+  at: { x: number; y: number }
+  recipe: Recipe
+  inputs: { from: string; role: Role }[]
+}
+
+/** Adds the drafted picture with its inputs and, when `start`, starts making it. */
+export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
+  const { recipe, at } = draft
   const h = (NODE_SIZE * recipe.height) / recipe.width
-  const params: ImageParams = { name: nameFromPrompt(prompt), recipe, results: [], current: 0, size: NODE_SIZE }
+  const params: ImageParams = { name: nameFromPrompt(recipe.prompt), recipe, results: [], current: 0, size: NODE_SIZE }
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
-  if (id) await api.run([id]).catch(failed)
+  if (!id) return null
+  for (const input of draft.inputs) await connect(store, input.from, id, input.role)
+  if (start) await api.run([id]).catch(failed)
   return id
 }
 

@@ -1,6 +1,6 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import type { NodeRecord } from '@picreation/core'
-import { currentResult, type ImageParams } from '../../shared/image'
+import { currentResult, roles, type ImageParams, type Role } from '../../shared/image'
 import type { Rect } from './camera'
 
 /** A picture's box in world units: its width is the node's size, its height follows the picture's shape. */
@@ -49,10 +49,20 @@ export function besides(source: Rect, size: { w: number; h: number }, others: Re
   for (let x = source.x + source.w + gap; ; x += size.w + gap) if (free({ x, y: source.y })) return { x, y: source.y }
 }
 
-/** An edge leaves the right side of its source and arrives at the left side of its target. */
-export function edgePath(from: Rect, to: { x: number; y: number; h?: number }): string {
+/**
+ * Which role a point dropped on `target` gives a new input: its top third is a reference, the middle the picture to
+ * redraw, the bottom the layout to follow. Points above or below count as the nearest third.
+ */
+export function zoneAt(target: Rect, y: number): Role {
+  const third = Math.floor(((y - target.y) / target.h) * 3)
+  return roles[Math.min(2, Math.max(0, third))] ?? 'reference'
+}
+
+/** An edge leaves the right side of its source and arrives at the left side of its target, level with its role's third. */
+export function edgePath(from: Rect, to: Rect | { x: number; y: number }, role?: Role): string {
   const a = { x: from.x + from.w, y: from.y + from.h / 2 }
-  const b = { x: to.x, y: to.y + (to.h ?? 0) / 2 }
+  const h = 'h' in to ? to.h : 0
+  const b = { x: to.x, y: to.y + (role ? (h * (roles.indexOf(role) + 0.5)) / 3 : h / 2) }
   const d = Math.max(40, Math.abs(b.x - a.x) * 0.5)
   return `M ${a.x} ${a.y} C ${a.x + d} ${a.y} ${b.x - d} ${b.y} ${b.x} ${b.y}`
 }

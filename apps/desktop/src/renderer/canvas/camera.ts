@@ -48,24 +48,34 @@ export function fit(rect: Rect, view: Viewport, padding = 96, maxZoom = 1): Came
   return { x: view.w / 2 - (rect.x + rect.w / 2) * z, y: view.h / 2 - (rect.y + rect.h / 2) * z, z }
 }
 
-/** How the camera sits when a picture is open: tilted back and turned, the picture left of centre, a fifth of the window wide, so its three sheets fit apart. */
-const DEPTH = { tilt: 52, turn: -20, anchor: { x: 0.34, y: 0.5 }, share: 0.2 }
+/** The width, in CSS pixels, a detail layer of an open picture is laid out at; the camera shows it at about that size. */
+export const LAYER_WIDTH = 440
+
+/** How far apart an open picture's layers sit, in world units: enough that no layer hides the next, plus air. */
+export const layerGap = (rect: Rect): number => Math.max(rect.h, rect.w * 0.8) * 1.2
+
+/**
+ * How the camera sits when a picture is open: tilted back and turned a little, the layer in focus below the
+ * middle of the window, its detail layers about as wide as they are laid out.
+ */
+const DEPTH = { tilt: 50, turn: -14, anchor: { x: 0.46, y: 0.62 } }
 
 /**
  * The CSS transform of the world layer. With `depth` (0–1) and the open picture's rect, the camera swings from the flat
- * view to the tilted one; at 0 the result places every point exactly where the flat camera does.
+ * view to the tilted one; at 0 the result places every point exactly where the flat camera does. `focus` is the layer,
+ * counted from the top of the stack, that sits at the anchor; between whole numbers the camera is between two layers.
  */
-export function worldTransform(cam: Camera, view: Viewport, open?: { rect: Rect; depth: number }): string {
+export function worldTransform(cam: Camera, view: Viewport, open?: { rect: Rect; depth: number; focus: number }): string {
   if (!open || open.depth <= 0) return `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`
-  const { rect, depth: e } = open
+  const { rect, depth: e, focus } = open
   const c = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
   const from = toScreen(cam, c)
   const to = { x: view.w * DEPTH.anchor.x, y: view.h * DEPTH.anchor.y }
-  const zOpen = Math.min((view.w * DEPTH.share) / rect.w, (view.h * 0.5) / rect.h)
-  const z = cam.z + (zOpen - cam.z) * e
+  const z = cam.z + (LAYER_WIDTH / rect.w - cam.z) * e
   const x = from.x + (to.x - from.x) * e
   const y = from.y + (to.y - from.y) * e
-  return `translate(${x}px, ${y}px) rotateX(${DEPTH.tilt * e}deg) rotateZ(${DEPTH.turn * e}deg) scale(${z}) translate(${-c.x}px, ${-c.y}px)`
+  const lift = focus * layerGap(rect) * e
+  return `translate(${x}px, ${y}px) rotateX(${DEPTH.tilt * e}deg) rotateZ(${DEPTH.turn * e}deg) scale3d(${z}, ${z}, ${z}) translateZ(${lift}px) translate(${-c.x}px, ${-c.y}px)`
 }
 
 /** Eases in and out, for the camera's swing. */

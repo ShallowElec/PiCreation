@@ -23,6 +23,11 @@ const recipeSchema = z.object({
   tier: z.string(),
   loras: z.array(z.object({ id: z.string(), strength: z.number() })),
   sampler: z.string(),
+  scheduler: z.string(),
+  /** The VAE that turns the latent into pixels; the backend lists the choices, one of which follows the model. */
+  vae: z.string(),
+  /** How many of the text encoder's last layers to skip, 1 for none. */
+  clipSkip: z.int().min(1).max(4),
   steps: z.int().min(1).max(200),
   cfg: z.number().min(0).max(30),
   /** `null` draws a new seed for every run. */

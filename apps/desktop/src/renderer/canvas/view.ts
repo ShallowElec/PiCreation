@@ -7,10 +7,12 @@ import { ease, type Camera, type Viewport } from './camera'
 
 export interface Open {
   node: string
-  /** 0 is the flat canvas, 1 is fully tilted with the sheets apart. */
+  /** 0 is the flat canvas, 1 is fully tilted with the layers apart. */
   depth: number
-  /** The sheet pulled out for editing. */
-  sheet: number | null
+  /** The layer in front of the camera, counted from the top of the stack; fractional while the camera slides. */
+  focus: number
+  /** The layer the camera is on or sliding to. */
+  layer: number
 }
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -21,6 +23,7 @@ export class View {
   open: Open | null = null
   readonly #listeners = new Set<() => void>()
   #animation = 0
+  #slide = 0
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
@@ -58,10 +61,11 @@ export class View {
     )
   }
 
-  /** Swings the camera into a picture's depth, or back out of it. */
-  openDepth(node: string, ms = 460): void {
-    this.open = { node, depth: this.open?.node === node ? this.open.depth : 0, sheet: null }
-    const start = this.open.depth
+  /** Swings the camera into a picture's depth, facing `layer`, or back out of it. */
+  openDepth(node: string, layer: number, ms = 460): void {
+    cancelAnimationFrame(this.#slide)
+    const start = this.open?.node === node ? this.open.depth : 0
+    this.open = { node, depth: start, focus: layer, layer }
     this.#tween(
       ms * (1 - start),
       () => start,
@@ -71,10 +75,27 @@ export class View {
     )
   }
 
+  /** Slides the camera along the open picture's stack to `layer`. */
+  focusLayer(layer: number, ms = 360): void {
+    if (!this.open || this.open.layer === layer) return
+    const from = this.open.focus
+    this.open = { ...this.open, layer }
+    cancelAnimationFrame(this.#slide)
+    const t0 = performance.now()
+    const duration = reducedMotion() ? 0 : ms
+    const frame = (now: number) => {
+      const t = duration === 0 ? 1 : Math.min(1, (now - t0) / duration)
+      if (this.open) this.open = { ...this.open, focus: from + (layer - from) * ease(t) }
+      if (t < 1) this.#slide = requestAnimationFrame(frame)
+      this.#emit()
+    }
+    this.#slide = requestAnimationFrame(frame)
+  }
+
   closeDepth(ms = 340): void {
     if (!this.open) return
+    cancelAnimationFrame(this.#slide)
     const start = this.open.depth
-    this.open = { ...this.open, sheet: null }
     this.#tween(
       ms * start,
       () => start,

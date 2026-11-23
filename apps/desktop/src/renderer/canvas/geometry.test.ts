@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { besides } from './geometry'
+import { besides, zoneAt } from './geometry'
 
 describe('besides', () => {
   const source = { x: 0, y: 0, w: 200, h: 150 }
@@ -16,5 +16,19 @@ describe('besides', () => {
   it('keeps going right when every place around is taken', () => {
     const taken = [source, { x: 240, y: 0, w: 200, h: 150 }, { x: -500, y: -500, w: 960, h: 520 }, { x: -500, y: 200, w: 940, h: 400 }]
     expect(besides(source, size, taken)).toEqual({ x: 480, y: 0 })
+  })
+})
+
+describe('zoneAt', () => {
+  const target = { x: 0, y: 100, w: 300, h: 300 }
+
+  it.each([
+    [90, 'reference'],
+    [150, 'reference'],
+    [250, 'init'],
+    [350, 'control'],
+    [500, 'control'],
+  ] as const)('gives a drop at y %d the role %s', (y, role) => {
+    expect(zoneAt(target, y)).toBe(role)
   })
 })

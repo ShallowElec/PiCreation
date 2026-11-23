@@ -8,7 +8,7 @@ function controlled() {
   const pending = new Map<string, { resolve: (g: Generated[]) => void; reject: (e: Error) => void }>()
   const started: string[] = []
   const backend: ImageBackend = {
-    info: { id: 't', name: 't', note: '', models: [], loras: [], samplers: [] },
+    info: { id: 't', name: 't', note: '', models: [], loras: [], samplers: [], schedulers: [], vaes: [] },
     generate: (job, signal) =>
       new Promise((resolve, reject) => {
         started.push(job.node)
