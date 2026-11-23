@@ -244,7 +244,7 @@ describe('CommandBus', () => {
   })
 
   it('freezes the starting document and every table it hands out', () => {
-    const start = { nodes: { n: { id: 'n', type: 'a', position: { x: 0, y: 0 }, params: {} } }, edges: {} }
+    const start = Object.freeze({ nodes: { n: { id: 'n', type: 'a', position: { x: 0, y: 0 }, params: {} } }, edges: {} })
     const bus = new CommandBus(builtinCommands, { newId: () => 'x', document: start, onListenerError: rethrow })
     expect(() => (start.nodes.n.position.x = 99)).toThrow()
     bus.execute({ command: 'node.create', args: { type: 'b', position: { x: 1, y: 1 } }, actor: 'user' })

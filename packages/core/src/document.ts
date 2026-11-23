@@ -53,9 +53,12 @@ export function equal(a: unknown, b: unknown): boolean {
 export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** Freezes a record and everything in it, so nobody can change the document behind the bus's back. */
+/**
+ * Freezes a value and everything in it, so nobody can change the document behind the bus's back. It walks into objects
+ * that are already frozen too, because a frozen object can still hold unfrozen ones.
+ */
 export function deepFreeze<T>(value: T): T {
-  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+  if (typeof value === 'object' && value !== null) {
     Object.freeze(value)
     for (const child of Object.values(value)) deepFreeze(child)
   }

@@ -34,7 +34,7 @@ export interface Broadcast {
   actor: Actor
   /** The command id, or `undo` / `redo`. */
   command: string
-  changes: Change[]
+  changes: readonly Change[]
 }
 
 export interface BusOptions {
@@ -43,7 +43,8 @@ export interface BusOptions {
   document?: ProjectDocument
   /**
    * Receives an error a subscriber threw. The change it was told about has already been made, so the error goes here
-   * instead of to the command's caller, and the other subscribers still get the broadcast.
+   * instead of to the command's caller, and the other subscribers still get the broadcast. It must not throw itself:
+   * that would leave the remaining subscribers waiting for the next change.
    */
   onListenerError: (error: unknown) => void
 }
