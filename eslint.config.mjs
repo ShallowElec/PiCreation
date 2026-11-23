@@ -6,8 +6,9 @@ import vitest from '@vitest/eslint-plugin'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
-// Who may import which packages. Patterns are gitignore-style: `!` re-allows a path. They see static imports
-// by specifier only: relative paths into another package, require() and import() are left to review.
+// Who may import which packages. `patterns` are gitignore-style (`!` re-allows a path), so they match a name at any
+// depth; Node builtins are therefore listed as exact `paths`. Only static import specifiers are checked: relative
+// paths into another package, require() and import() are left to review.
 const boundaries = [
   {
     files: ['packages/starry/**'],
@@ -16,12 +17,14 @@ const boundaries = [
   },
   {
     files: ['packages/plugin-api/**'],
-    patterns: ['electron', 'node:*', ...builtinModules, '@picreation/*', '!@picreation/plugin-api'],
+    patterns: ['electron', 'node:*', '@picreation/*', '!@picreation/plugin-api'],
+    builtins: true,
     message: 'plugin-api is the public plugin contract: it imports no workspace package, Node or Electron.',
   },
   {
     files: ['packages/core/**'],
-    patterns: ['electron', 'node:*', ...builtinModules, '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
+    patterns: ['electron', 'node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
+    builtins: true,
     message: 'core is pure TypeScript: no Electron, no Node, and no workspace package except plugin-api.',
   },
   {
@@ -31,7 +34,8 @@ const boundaries = [
   },
   {
     files: ['apps/desktop/src/renderer/**'],
-    patterns: ['electron', '**/main', '**/main/**', '**/plugin-host', '**/plugin-host/**'],
+    patterns: ['electron'],
+    regex: '^(\\.\\./)+(main|plugin-host)(/|$)',
     message: 'The renderer reaches other processes only through the preload bridge.',
   },
 ]
@@ -76,8 +80,16 @@ export default tseslint.config(
       'vitest/no-focused-tests': 'error',
     },
   },
-  ...boundaries.map(({ files, patterns, message }) => ({
+  ...boundaries.map(({ files, patterns, builtins, regex, message }) => ({
     files,
-    rules: { 'no-restricted-imports': ['error', { patterns: [{ group: patterns, message }] }] },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: builtins ? builtinModules.map((name) => ({ name, message })) : [],
+          patterns: [{ group: patterns, message }, ...(regex ? [{ regex, message }] : [])],
+        },
+      ],
+    },
   })),
 )

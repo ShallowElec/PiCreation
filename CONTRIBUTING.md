@@ -26,7 +26,7 @@ You need Node (the version in `.nvmrc`) and pnpm. Run `pnpm install`, then `pnpm
 
 ## How a change gets in
 
-1. Branch from `main`: `feat/`, `fix/`, `docs/`, `refactor/`, `chore/`, `ci/`, `test/`, `perf/`.
+1. Branch from `main`: `feat/`, `fix/`, `docs/`, `refactor/`, `chore/`, `build/`, `ci/`, `test/`, `perf/`.
 2. Open a PR. The title is an English [Conventional Commit](https://www.conventionalcommits.org/) (`fix(canvas): keep the selection after undo`); the description can be English or Chinese.
 3. CI checks the title, the size and a few common slop patterns. People and AI tools review the PR.
 4. It is squash-merged, so the title becomes the commit on `main`.
