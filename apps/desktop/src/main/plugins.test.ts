@@ -64,18 +64,15 @@ describe('discoverPlugins', () => {
     expect((await discoverPlugins([join(root, 'one')])).plugins.map((p) => p.entry)).toEqual([join(dir, '..host.ts')])
   })
 
-  // Linking a file needs Developer Mode or admin rights on Windows.
-  it.skipIf(process.platform === 'win32')(
-    'refuses a host entry that is missing or that a link takes outside the plugin folder',
-    async () => {
-      await plugin('one', 'missing', manifest('test.missing'), false)
-      const escaping = await plugin('one', 'escaping', manifest('test.escaping'), false)
-      await writeFile(join(root, 'outside.ts'), 'export function activate() {}\n')
-      await symlink(join(root, 'outside.ts'), join(escaping, 'host.ts'))
-      expect(await problemsOf('one')).toEqual([
-        [join('one', 'escaping'), 'host host.ts does not exist inside the plugin folder'],
-        [join('one', 'missing'), 'host host.ts does not exist inside the plugin folder'],
-      ])
-    },
-  )
+  it('refuses a host entry that is missing or that a link takes outside the plugin folder', async () => {
+    await plugin('one', 'missing', manifest('test.missing'), false)
+    const escaping = await plugin('one', 'escaping', { ...manifest('test.escaping'), host: 'lib/host.ts' }, false)
+    await mkdir(join(root, 'outside'))
+    await writeFile(join(root, 'outside', 'host.ts'), 'export function activate() {}\n')
+    await symlink(join(root, 'outside'), join(escaping, 'lib'), 'junction')
+    expect(await problemsOf('one')).toEqual([
+      [join('one', 'escaping'), 'host lib/host.ts does not exist inside the plugin folder'],
+      [join('one', 'missing'), 'host host.ts does not exist inside the plugin folder'],
+    ])
+  })
 })

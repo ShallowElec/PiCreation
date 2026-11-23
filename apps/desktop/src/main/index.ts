@@ -20,7 +20,12 @@ async function openWindow(): Promise<void> {
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
   const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
-  await (devServer ? window.loadURL(devServer) : window.loadFile(join(import.meta.dirname, '../renderer/index.html')))
+  try {
+    await (devServer ? window.loadURL(devServer) : window.loadFile(join(import.meta.dirname, '../renderer/index.html')))
+  } finally {
+    // Shown even when the page fails, so the app is never left running with no window.
+    if (!window.isDestroyed()) window.show()
+  }
 }
 
 app.on('window-all-closed', () => {
