@@ -246,6 +246,9 @@ importers:
 
   apps/desktop:
     devDependencies:
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
       '@picreation/starry':
         specifier: workspace:*
         version: link:../../packages/starry
@@ -282,6 +285,16 @@ importers:
       vite:
         specifier: ^8.3.8
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1)
+
+  packages/plugin-api:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
 
   packages/starry:
     devDependencies:

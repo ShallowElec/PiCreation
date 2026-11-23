@@ -10,8 +10,15 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 
 | Path | Package | Holds |
 | --- | --- | --- |
-| `apps/desktop` | `@picreation/desktop` | The Electron app. The main process opens one sandboxed window; the renderer (React) draws Starry's star field. No preload or IPC yet. |
+| `apps/desktop` | `@picreation/desktop` | The Electron app. The main process opens one sandboxed window and starts the plugin host; the renderer (React) draws Starry's star field. No preload or renderer IPC yet. |
+| `packages/plugin-api` | `@picreation/plugin-api` | The plugin contract: the manifest format and its validation, the plugin-api version, and the context a plugin's `activate` receives. |
 | `packages/starry` | `@picreation/starry` | The UI kit: tokens, motion, the star field and the noise veil. Framework-free TypeScript. |
+
+## Plugins
+
+Once the window has loaded, the main process reads `<folder>/<plugin>/manifest.json` from the workspace's `plugins/` folder and from every folder in `PICREATION_PLUGIN_DIRS` (separated like `PATH`). A manifest has `schemaVersion`, an `id` of the form `publisher.name`, a `version`, a `name`, the plugin-api caret range it needs under `engines`, and optionally a `host` entry inside the plugin folder (`packages/plugin-api/src/manifest.ts`). Linked plugin folders count; a host entry that a link takes outside its plugin folder does not. A manifest that is unreadable, invalid, needs another plugin-api version, or reuses an id, or whose host entry is missing, is skipped with its reason in the log.
+
+The plugins' host entries run in one plugin host process (an Electron utility process, `apps/desktop/src/plugin-host/`). It imports each entry and calls its `activate(context)` in turn; an entry that throws, or whose loading and `activate` do not settle within 10 s, is reported and the next one still runs. A synchronous endless loop still stalls the host. Host entries are TypeScript run through Node's type stripping, so only erasable syntax is allowed (`erasableSyntaxOnly` in `tsconfig.base.json`). When the host process exits unexpectedly, main restarts it up to 3 times, then leaves it stopped; a plugin that was activating during two of those crashes stays off from then on, so the others still activate. The blame goes by timing, so a plugin that crashes the host after its own activation can get another plugin a strike. Each strike uses one of the 3 restarts, so two plugins that both crash while activating use them all up and the host stays stopped. The window keeps working either way.
 
 ## Package boundaries
 
