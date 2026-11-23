@@ -9,7 +9,7 @@ import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, type RunState } from '../../shared/api'
 import { currentResult, isStale, roleName, type Freshness, type ImageParams, type Role } from '../../shared/image'
-import type { Rect } from './camera'
+import { LAYER_WIDTH, type Rect } from './camera'
 import { runLabel, statusOf } from './RecipeBar'
 
 export interface NodeActions {
@@ -74,7 +74,13 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
 
   const older = p.results.filter((_, i) => i !== p.current).slice(-PEEK)
   const said = p.recipe ? statusOf(run, freshness) : null
-  const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
+  const style = {
+    transform: `translate(${rect.x}px, ${rect.y}px)`,
+    width: rect.w,
+    height: rect.h,
+    // CSS pixels of a detail card laid out at LAYER_WIDTH, in this picture's world units.
+    '--k': rect.w / LAYER_WIDTH,
+  } as CSSProperties
 
   return (
     <div

@@ -107,14 +107,14 @@ test('undo brings back a deleted picture', async () => {
   }
 })
 
-test('opening a picture spreads its details into layers, and a change made on a layer counts', async () => {
+test('opening a picture stacks its detail layers beside a panel, and a change made in the panel counts', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '海边')
     await node(window, '海边').dblclick()
     await expect(window.locator('.layer')).toHaveCount(4)
-    await window.locator('.layer.focused button', { hasText: 'karras' }).click()
+    await window.locator('.panel button', { hasText: 'karras' }).click()
     await window.keyboard.press('Escape')
     await expect(window.locator('.layer')).toHaveCount(0)
     await expect(window.locator('.bar-status')).toHaveText('过时：描述或参数改了')

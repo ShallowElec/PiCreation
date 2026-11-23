@@ -51,14 +51,14 @@ export function fit(rect: Rect, view: Viewport, padding = 96, maxZoom = 1): Came
 /** The width, in CSS pixels, a detail layer of an open picture is laid out at; the camera shows it at about that size. */
 export const LAYER_WIDTH = 440
 
-/** How far apart an open picture's layers sit, in world units: enough that no layer hides the next, plus air. */
-export const layerGap = (rect: Rect): number => Math.max(rect.h, rect.w * 0.8) * 1.2
+/** How far apart an open picture's layers sit, in world units: enough that, tilted, no layer hides the next, plus air. */
+export const layerGap = (rect: Rect): number => rect.h * 1.9
 
 /**
- * How the camera sits when a picture is open: tilted back and turned a little, the layer in focus below the
- * middle of the window, its detail layers about as wide as they are laid out.
+ * How the camera sits when a picture is open: tilted back and turned a little, the layer in focus left of the detail
+ * panel and a little below the middle, about as wide as its cards are laid out.
  */
-const DEPTH = { tilt: 50, turn: -14, anchor: { x: 0.46, y: 0.62 } }
+const DEPTH = { tilt: 40, turn: -10, anchor: { x: 0.36, y: 0.58 } }
 
 /**
  * The CSS transform of the world layer. With `depth` (0–1) and the open picture's rect, the camera swings from the flat

@@ -12,8 +12,8 @@ import { toast } from '../toast'
 import { fit, toScreen, toWorld, worldTransform, zoomAt, type Point, type Rect } from './camera'
 import { besides, bounds, edgePath, intersects, nodeRect, spanned, zoneAt } from './geometry'
 import { ImageNode, type DropZones, type NodeActions } from './ImageNode'
-import { Layers, LAYERS } from './Layers'
-import { DraftBar, NodeBar, runLabel, statusOf } from './RecipeBar'
+import { DetailPanel, LayerCards, LAYERS } from './Layers'
+import { DraftBar, NodeBar } from './RecipeBar'
 import { useView, type View } from './view'
 
 type Gesture =
@@ -24,7 +24,7 @@ type Gesture =
 
 const NOTHING: ReadonlySet<string> = new Set()
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
-const UI = 'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .hud, .edge-label, .menu'
+const UI = 'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .panel, .edge-label, .menu'
 /** How close, in screen pixels, a dragged line has to come to a picture to land on it. */
 const SNAP = 36
 /** Wheel travel, in pixels, that moves the camera one layer along an open picture's stack. */
@@ -249,7 +249,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     if (!root) return
     let travel = 0
     const wheel = (e: WheelEvent) => {
-      if (e.target instanceof Element && e.target.closest('.flyout, .menu')) return
+      if (e.target instanceof Element && e.target.closest('.flyout, .menu, .panel')) return
       e.preventDefault()
       const unit = e.deltaMode === 1 ? 16 : 1
       const zoom = e.ctrlKey || e.metaKey
@@ -577,7 +577,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
             />
           )
         })}
-        {openItem && layer !== null && <Layers store={store} id={openItem.node.id} rect={openItem.rect} focused={layer} />}
+        {openItem && layer !== null && <LayerCards store={store} id={openItem.node.id} rect={openItem.rect} focused={layer} />}
         {draft && ghost && (
           <>
             <div className="ghost" style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)`, width: ghost.w, height: ghost.h }} />
@@ -623,15 +623,13 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       </div>
       {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
       {openItem && layer !== null && (
-        <DepthHud
-          name={openItem.p.name}
-          status={statusOf(runs.get(openItem.node.id), freshness(doc, openItem.node.id))?.text ?? '画面和配方一致'}
-          busy={['queued', 'running'].includes(runs.get(openItem.node.id)?.state ?? '')}
-          runText={runLabel(runs.get(openItem.node.id), freshness(doc, openItem.node.id))}
+        <DetailPanel
+          store={store}
+          id={openItem.node.id}
           layer={layer}
           onLayer={focusLayer}
-          onRun={() => void act.run(store, [openItem.node.id])}
-          onCancel={() => void window.picreation.cancel(openItem.node.id)}
+          run={runs.get(openItem.node.id)}
+          freshness={freshness(doc, openItem.node.id)}
         />
       )}
       {items.length === 0 && !draft && (
@@ -640,43 +638,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
           <p className="hint">或者把图片拖进来、粘贴进来</p>
         </div>
       )}
-    </div>
-  )
-}
-
-/** What stays put on screen while a picture is open: which picture, its state, its run, and the way along the stack. */
-function DepthHud(props: {
-  name: string
-  status: string
-  busy: boolean
-  runText: string
-  layer: number
-  onLayer(i: number): void
-  onRun(): void
-  onCancel(): void
-}) {
-  return (
-    <div className="hud">
-      <div className="hud-top">
-        <span className="name">{props.name}</span>
-        <span className="quiet-inline">{props.status}</span>
-        {props.busy ? (
-          <button className="pill" onClick={props.onCancel}>
-            取消
-          </button>
-        ) : (
-          <button className="pill primary" onClick={props.onRun}>
-            {props.runText}
-          </button>
-        )}
-      </div>
-      <nav className="hud-layers" aria-label="层">
-        {LAYERS.map((name, i) => (
-          <button key={name} aria-current={i === props.layer} onClick={() => props.onLayer(i)}>
-            <span>{String(i + 1).padStart(2, '0')}</span> {name}
-          </button>
-        ))}
-      </nav>
     </div>
   )
 }

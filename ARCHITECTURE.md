@@ -29,7 +29,7 @@ Every node is a picture (`type: "image"`, `src/shared/image.ts`). Its params hol
 
 The run queue (`src/main/runs.ts`) runs one picture at a time in the order asked, with the recipe and inputs the picture had when queued. A finished run's pictures are added by a `system` command, so undo takes back the edits around a run but never the run on its own. The only backend is a mock (`src/main/backend.ts`) that paints a scene from words in the description and from the parameters; `PICREATION_MOCK_STEP_MS` sets how long a step pretends to take.
 
-The canvas (`src/renderer/canvas/`) is DOM moved by one CSS transform, the camera. A selected picture, and a new one before it is made, has a recipe bar under it with the settings most runs need. Opening a picture tilts the same camera into 3D and spreads the rarely touched settings into layers under the picture (sampling, LoRA, model, inputs); the camera faces one layer at a time, and that layer's controls work in place.
+The canvas (`src/renderer/canvas/`) is DOM moved by one CSS transform, the camera. A selected picture, and a new one before it is made, has a recipe bar under it with the settings most runs need. Opening a picture tilts the same camera into 3D and stacks cards the picture's size under it, one for each group of rarely touched settings (sampling, LoRA, model, inputs), each saying only what it holds. The camera faces one card at a time, and the panel beside the stack edits that card's settings.
 
 ## Plugins
 
