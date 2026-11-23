@@ -11,8 +11,15 @@
 | 路径 | 包名 | 内容 |
 | --- | --- | --- |
 | `apps/desktop` | `@picreation/desktop` | Electron 应用。主进程打开一个沙箱化的窗口并启动插件宿主，渲染进程（React）画出 Starry 的星空背景。还没有 preload 和渲染进程的 IPC。 |
+| `packages/core` | `@picreation/core` | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；目前还没有地方用它。 |
 | `packages/plugin-api` | `@picreation/plugin-api` | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文。 |
 | `packages/starry` | `@picreation/starry` | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。 |
+
+## 文档和命令
+
+项目文档包含 `nodes` 和 `edges`，各是一个按 id 存放的 map（`packages/core/src/document.ts`）。它只能通过 `CommandBus.execute` 修改：传入命令 id、参数、操作者（`user`、`agent:<会话>`、`external:<客户端>` 或 `system`）、可选的 agent 轮次和可选的基准版本号。命令总线用命令的 zod schema 校验参数，拒绝基准版本号不是当前版本的写操作，在事务上运行命令，然后广播变化了的记录及其前后的值。抛出 `CommandError` 的命令不会改动任何东西。内置命令有 `node.create`、`node.move`、`node.setParams`、`node.delete`（同时删掉节点的连线）、`edge.connect` 和 `edge.disconnect`。
+
+撤销是所有操作者共用的一条时间线。同一 agent 轮次里连续的命令算一步；人在中间改了东西，这一轮就被分开。`system` 的命令不进撤销历史。撤销和重做只在字段仍是那一步写入的值时才改回去，所以别人后来的写入会保留。
 
 ## 插件
 
