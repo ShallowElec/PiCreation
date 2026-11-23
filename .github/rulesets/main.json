@@ -27,7 +27,8 @@
           { "context": "Conventional Commit title" },
           { "context": "PR size" },
           { "context": "Diff hygiene" },
-          { "context": "Doc translations" }
+          { "context": "Doc translations" },
+          { "context": "Code checks" }
         ]
       }
     }

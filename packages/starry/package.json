@@ -10,5 +10,11 @@
   },
   "files": [
     "src"
-  ]
+  ],
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
 }

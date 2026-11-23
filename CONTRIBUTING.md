@@ -20,9 +20,13 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 
   > Thanks. Tried it: 200 images at 1024² pan at 60 fps; at 300 it drops to 35 fps, because thumbnails are decoded again every frame. Opened an issue for a thumbnail cache.
 
+## Set up
+
+You need Node (the version in `.nvmrc`) and pnpm. Run `pnpm install`, then `pnpm check` before opening a PR; it runs what CI runs on the code.
+
 ## How a change gets in
 
-1. Branch from `main`: `feat/`, `fix/`, `docs/`, `refactor/`, `chore/`, `ci/`, `test/`, `perf/`.
+1. Branch from `main`: `feat/`, `fix/`, `docs/`, `refactor/`, `chore/`, `build/`, `ci/`, `test/`, `perf/`.
 2. Open a PR. The title is an English [Conventional Commit](https://www.conventionalcommits.org/) (`fix(canvas): keep the selection after undo`); the description can be English or Chinese.
 3. CI checks the title, the size and a few common slop patterns. People and AI tools review the PR.
 4. It is squash-merged, so the title becomes the commit on `main`.

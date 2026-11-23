@@ -1,0 +1,8 @@
+{
+  "path": ["."],
+  "format": ["typescript", "tsx", "javascript"],
+  "ignore": ["**/node_modules/**", "**/dist/**", "**/out/**", "**/coverage/**"],
+  "minLines": 10,
+  "reporters": ["console"],
+  "gitignore": true
+}
