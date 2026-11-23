@@ -54,7 +54,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 pnpm install
 pnpm dev            # the app with hot reload
 pnpm build          # build the app; E2E runs against the build
-pnpm test:e2e       # Playwright E2E; under xvfb on Linux, never on a desktop
+pnpm test:e2e       # Playwright E2E; on Linux under xvfb, so no window opens on the desktop
 pnpm check          # lint, format:check, typecheck, test:unit, knip
 pnpm lint           # ESLint: bugs, type escapes, package boundaries
 pnpm format         # Prettier; format:check only checks

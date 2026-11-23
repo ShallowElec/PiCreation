@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["src/main", "e2e", "electron.vite.config.ts", "playwright.config.ts"]
+  "include": ["src/main", "electron.vite.config.ts", "playwright.config.ts"]
 }

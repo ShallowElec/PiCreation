@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "typecheck": "tsc -p . && tsc -p src/renderer",
+    "typecheck": "tsc -p . && tsc -p src/renderer && tsc -p e2e",
     "test:e2e": "node e2e/run.mjs"
   },
   "devDependencies": {

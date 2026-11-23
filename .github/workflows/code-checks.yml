@@ -1,6 +1,7 @@
 name: Code checks
 
-# Lint, formatting, types, unit tests and unused code, then the built app's E2E tests, on every pull request.
+# On every pull request, two jobs in parallel: lint, formatting, types, unit tests and unused code; and the built
+# app's E2E tests.
 # Duplicated code (jscpd) is reported for the reviewer; jscpd exits 0 when it finds clones.
 on:
   pull_request:

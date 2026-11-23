@@ -35,9 +35,10 @@ const boundaries = [
   },
   {
     files: ['apps/desktop/src/renderer/**'],
-    patterns: [],
+    patterns: ['node:*'],
+    builtins: true,
     regex: '^(\\.\\./)+(main|plugin-host)(/|$)',
-    message: 'The renderer reaches other processes only through the preload bridge.',
+    message: 'The renderer is a sandboxed web page: no Node, and other processes only through the preload bridge.',
   },
 ]
 

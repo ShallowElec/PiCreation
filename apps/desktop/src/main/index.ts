@@ -13,7 +13,11 @@ async function openWindow(): Promise<void> {
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
   window.once('ready-to-show', () => window.show())
-  const devServer = process.env['ELECTRON_RENDERER_URL']
+  // The window only ever shows our own page: no pop-ups, no navigating away.
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
+  const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
   await (devServer ? window.loadURL(devServer) : window.loadFile(join(import.meta.dirname, '../renderer/index.html')))
 }
 

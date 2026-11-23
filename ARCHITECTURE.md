@@ -23,8 +23,8 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 | `packages/plugin-api` | No workspace package, no Node, no Electron |
 | `packages/core` | `@picreation/plugin-api` only; no Node, no Electron |
 | `plugins/*` | `@picreation/plugin-api`, and `@picreation/starry` for UI |
-| `apps/desktop/src/renderer` | No Electron, no main-process or plugin-host code |
+| `apps/desktop/src/renderer` | No Electron, no Node, no main-process or plugin-host code |
 
 ## Toolchain
 
-Node and pnpm versions are pinned in `.nvmrc` and `package.json`. TypeScript stays on 6.0 because typescript-eslint does not support 7 yet. ESLint finds bugs and enforces the boundaries above, Prettier formats, Vitest runs tests next to their source, knip reports unused code and dependencies, jscpd reports duplicated code. electron-vite builds the app, and Playwright drives the built app in E2E tests; `apps/desktop/e2e/run.mjs` runs them under xvfb on Linux so they never open a window on a desktop.
+Node and pnpm versions are pinned in `.nvmrc` and `package.json`. TypeScript stays on 6.0 because typescript-eslint does not support 7 yet. ESLint finds bugs and enforces the boundaries above, Prettier formats, Vitest runs tests next to their source, knip reports unused code and dependencies, jscpd reports duplicated code. electron-vite builds the app, and Playwright drives the built app in E2E tests; `apps/desktop/e2e/run.mjs` runs them under xvfb on Linux, so no window opens on the desktop there.
