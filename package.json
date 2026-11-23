@@ -7,6 +7,8 @@
     "node": ">=26"
   },
   "scripts": {
+    "dev": "pnpm --filter @picreation/desktop dev",
+    "build": "pnpm --filter @picreation/desktop build",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test:unit && pnpm knip",
     "lint": "eslint --no-error-on-unmatched-pattern apps packages plugins tools eslint.config.mjs",
     "format": "prettier --write --no-error-on-unmatched-pattern apps packages plugins tools .github \"*.{json,mjs,yaml}\"",
@@ -14,13 +16,15 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test:unit": "vitest run --passWithNoTests",
     "knip": "knip",
-    "dup": "jscpd"
+    "dup": "jscpd",
+    "test:e2e": "pnpm --filter @picreation/desktop test:e2e"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
     "@eslint/js": "^10.0.1",
     "@vitest/eslint-plugin": "^1.6.28",
     "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "jscpd": "^5.4.3",
     "knip": "^6.47.0",

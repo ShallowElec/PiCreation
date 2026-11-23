@@ -1,6 +1,6 @@
 name: Code checks
 
-# Lint, formatting, types, unit tests and unused code, on every pull request.
+# Lint, formatting, types, unit tests and unused code, then the built app's E2E tests, on every pull request.
 # Duplicated code (jscpd) is reported for the reviewer; jscpd exits 0 when it finds clones.
 on:
   pull_request:
@@ -33,3 +33,19 @@ jobs:
       - run: pnpm knip
       - name: Duplicated code (report only)
         run: pnpm dup
+
+  e2e:
+    name: E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      # Runs under xvfb-run on Linux (apps/desktop/e2e/run.mjs).
+      - run: pnpm test:e2e

@@ -10,6 +10,7 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 
 | Path | Package | Holds |
 | --- | --- | --- |
+| `apps/desktop` | `@picreation/desktop` | The Electron app. The main process opens one sandboxed window; the renderer (React) draws Starry's star field. No preload or IPC yet. |
 | `packages/starry` | `@picreation/starry` | The UI kit: tokens, motion, the star field and the noise veil. Framework-free TypeScript. |
 
 ## Package boundaries
@@ -26,4 +27,4 @@ A pnpm workspace with three kinds of package: `apps/*`, `packages/*` and `plugin
 
 ## Toolchain
 
-Node and pnpm versions are pinned in `.nvmrc` and `package.json`. TypeScript stays on 6.0 because typescript-eslint does not support 7 yet. ESLint finds bugs and enforces the boundaries above, Prettier formats, Vitest runs tests next to their source, knip reports unused code and dependencies, jscpd reports duplicated code.
+Node and pnpm versions are pinned in `.nvmrc` and `package.json`. TypeScript stays on 6.0 because typescript-eslint does not support 7 yet. ESLint finds bugs and enforces the boundaries above, Prettier formats, Vitest runs tests next to their source, knip reports unused code and dependencies, jscpd reports duplicated code. electron-vite builds the app, and Playwright drives the built app in E2E tests; `apps/desktop/e2e/run.mjs` runs them under xvfb on Linux so they never open a window on a desktop.

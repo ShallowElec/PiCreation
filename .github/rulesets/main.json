@@ -28,7 +28,8 @@
           { "context": "PR size" },
           { "context": "Diff hygiene" },
           { "context": "Doc translations" },
-          { "context": "Code checks" }
+          { "context": "Code checks" },
+          { "context": "E2E" }
         ]
       }
     }

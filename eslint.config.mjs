@@ -4,37 +4,38 @@ import js from '@eslint/js'
 import comments from '@eslint-community/eslint-plugin-eslint-comments'
 import vitest from '@vitest/eslint-plugin'
 import globals from 'globals'
+import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 
 // Who may import which packages. `patterns` are gitignore-style (`!` re-allows a path), so they match a name at any
-// depth; Node builtins are therefore listed as exact `paths`. Only static import specifiers are checked: relative
+// depth; Electron and Node builtins are therefore listed as exact `paths`, and every entry blocks Electron. Only static import specifiers are checked: relative
 // paths into another package, require() and import() are left to review.
 const boundaries = [
   {
     files: ['packages/starry/**'],
-    patterns: ['electron', '@picreation/*', '!@picreation/starry'],
+    patterns: ['@picreation/*', '!@picreation/starry'],
     message: 'Starry stands alone: it imports no other workspace package and no Electron.',
   },
   {
     files: ['packages/plugin-api/**'],
-    patterns: ['electron', 'node:*', '@picreation/*', '!@picreation/plugin-api'],
+    patterns: ['node:*', '@picreation/*', '!@picreation/plugin-api'],
     builtins: true,
     message: 'plugin-api is the public plugin contract: it imports no workspace package, Node or Electron.',
   },
   {
     files: ['packages/core/**'],
-    patterns: ['electron', 'node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
+    patterns: ['node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
     builtins: true,
     message: 'core is pure TypeScript: no Electron, no Node, and no workspace package except plugin-api.',
   },
   {
     files: ['plugins/**'],
-    patterns: ['electron', '@picreation/*', '!@picreation/plugin-api', '!@picreation/starry'],
+    patterns: ['@picreation/*', '!@picreation/plugin-api', '!@picreation/starry'],
     message: 'Plugins use only the public API: @picreation/plugin-api, and @picreation/starry for UI.',
   },
   {
     files: ['apps/desktop/src/renderer/**'],
-    patterns: ['electron'],
+    patterns: [],
     regex: '^(\\.\\./)+(main|plugin-host)(/|$)',
     message: 'The renderer reaches other processes only through the preload bridge.',
   },
@@ -71,6 +72,14 @@ export default tseslint.config(
     },
   },
   {
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error',
+    },
+  },
+  {
     files: ['**/*.test.{ts,tsx}'],
     plugins: { vitest },
     rules: {
@@ -86,8 +95,8 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
-          paths: builtins ? builtinModules.map((name) => ({ name, message })) : [],
-          patterns: [{ group: patterns, message }, ...(regex ? [{ regex, message }] : [])],
+          paths: ['electron', ...(builtins ? builtinModules : [])].map((name) => ({ name, message })),
+          patterns: [{ group: ['electron/*', ...patterns], message }, ...(regex ? [{ regex, message }] : [])],
         },
       ],
     },
