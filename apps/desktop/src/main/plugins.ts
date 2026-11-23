@@ -1,5 +1,5 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { readManifest, type Manifest } from '@picreation/plugin-api'
 
 export interface FoundPlugin {
@@ -65,7 +65,8 @@ async function hostEntry(dir: string, host: string): Promise<string | undefined>
   try {
     const [realDir, entry] = await Promise.all([realpath(dir), realpath(resolve(dir, host))])
     const inside = relative(realDir, entry)
-    return inside && !inside.startsWith('..') && !isAbsolute(inside) ? entry : undefined
+    const outside = inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)
+    return inside && !outside ? entry : undefined
   } catch {
     return undefined // the entry does not exist
   }

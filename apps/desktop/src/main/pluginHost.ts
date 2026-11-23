@@ -6,12 +6,17 @@ import type { FoundPlugin } from './plugins'
 /** A host that keeps crashing is left stopped after this many restarts, so a broken plugin cannot loop forever. */
 const MAX_RESTARTS = 3
 
+/** A plugin that was activating during this many host crashes is left out of later starts. */
+const STRIKES = 2
+
 /**
- * Starts the plugin host process, activates the plugins in it, and restarts it when it crashes. A plugin that was
- * activating when the host died is left out of every later start, so one bad plugin cannot keep the others off.
+ * Starts the plugin host process, activates the plugins in it, and restarts it when it crashes. Blame goes by timing:
+ * the plugin activating when the host died gets a strike, and two strikes keep it off, so one bad plugin cannot keep
+ * the others off, and a single unlucky crash does not turn off a healthy plugin.
  */
 export function startPluginHost(plugins: FoundPlugin[]): void {
   const entries = plugins.flatMap((p) => (p.entry ? [{ id: p.manifest.id, entry: p.entry }] : []))
+  const strikes = new Map<string, number>()
   const disabled = new Set<string>()
   let activating: string | undefined
   let restarts = 0
@@ -48,8 +53,12 @@ export function startPluginHost(plugins: FoundPlugin[]): void {
     child.on('exit', (code) => {
       if (quitting) return
       if (activating) {
-        disabled.add(activating)
-        console.warn(`[plugins] ${activating} stopped the plugin host while activating; it stays off`)
+        const count = (strikes.get(activating) ?? 0) + 1
+        strikes.set(activating, count)
+        if (count >= STRIKES) {
+          disabled.add(activating)
+          console.warn(`[plugins] ${activating} was activating during ${count} host crashes; it stays off`)
+        }
         activating = undefined
       }
       if (restarts >= MAX_RESTARTS) {

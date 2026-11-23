@@ -44,4 +44,8 @@ async function loadPlugins(): Promise<void> {
 }
 
 // The window comes first; plugins activate once it has loaded, so start-up is never held up by a plugin.
-void app.whenReady().then(openWindow).then(loadPlugins)
+void app
+  .whenReady()
+  .then(openWindow)
+  .catch((error: unknown) => console.error('[window] the page did not load:', error))
+  .then(loadPlugins)

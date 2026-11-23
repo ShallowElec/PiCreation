@@ -27,12 +27,15 @@ test('activates valid plugins in the plugin host and reports the ones that fail,
   }
 })
 
-test('turns off a plugin that crashes the host while activating, and activates the others after the restart', async () => {
+test('turns off a plugin that crashes the host while activating twice, and activates the others after the restarts', async () => {
   const { app, lines } = await launch(fixtures('crashing'))
   try {
     await expect.poll(() => lines).toContain('[plugins] activated test.good')
-    expect(lines).toContain('[plugins] test.crash stopped the plugin host while activating; it stays off')
-    expect(lines.filter((l) => l.includes('restarting ('))).toEqual(['[plugins] host exited with code 3; restarting (1/3)'])
+    expect(lines).toContain('[plugins] test.crash was activating during 2 host crashes; it stays off')
+    expect(lines.filter((l) => l.includes('restarting ('))).toEqual([
+      '[plugins] host exited with code 3; restarting (1/3)',
+      '[plugins] host exited with code 3; restarting (2/3)',
+    ])
   } finally {
     await app.close()
   }
