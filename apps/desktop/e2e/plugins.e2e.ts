@@ -27,11 +27,22 @@ test('activates valid plugins in the plugin host and reports the ones that fail,
   }
 })
 
-test('restarts a crashing plugin host a few times, then leaves it stopped', async () => {
+test('turns off a plugin that crashes the host while activating, and activates the others after the restart', async () => {
   const { app, lines } = await launch(fixtures('crashing'))
   try {
+    await expect.poll(() => lines).toContain('[plugins] activated test.good')
+    expect(lines).toContain('[plugins] test.crash stopped the plugin host while activating; it stays off')
+    expect(lines.filter((l) => l.includes('restarting ('))).toEqual(['[plugins] host exited with code 3; restarting (1/3)'])
+  } finally {
+    await app.close()
+  }
+})
+
+test('restarts a host that keeps crashing after activation three times, then leaves it stopped', async () => {
+  const { app, lines } = await launch(fixtures('crash-later'))
+  try {
     await expect.poll(() => lines).toContain('[plugins] host exited with code 3; not restarting after 3 restarts')
-    expect(lines).toContain('[plugins] host exited with code 3; restarting (3/3)')
+    expect(lines.filter((l) => l.includes('restarting ('))).toHaveLength(3)
     await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
   } finally {
     await app.close()

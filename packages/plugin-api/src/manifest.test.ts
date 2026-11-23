@@ -10,6 +10,8 @@ describe('satisfiesCaret', () => {
     ['^0.1.0', '0.1.5', true],
     ['^0.1.0', '0.2.0', false],
     ['^0.1.0', '1.1.0', false],
+    ['^0.0.3', '0.0.3', true],
+    ['^0.0.3', '0.0.4', false],
     ['1.2.3', '1.2.3', false],
   ])('%s against %s is %s', (range, version, expected) => {
     expect(satisfiesCaret(range, version)).toBe(expected)
@@ -34,6 +36,9 @@ describe('readManifest', () => {
     ['an id without a publisher', { ...valid, id: 'nodes' }, 'publisher.name'],
     ['a host entry outside the plugin', { ...valid, host: '../other/index.ts' }, 'inside the plugin folder'],
     ['an absolute host entry', { ...valid, host: '/etc/index.ts' }, 'inside the plugin folder'],
+    ['a host entry rooted with a backslash', { ...valid, host: '\\evil\\index.ts' }, 'inside the plugin folder'],
+    ['a host entry on a network share', { ...valid, host: '\\\\server\\share\\index.ts' }, 'inside the plugin folder'],
+    ['a host entry on a drive', { ...valid, host: 'C:index.ts' }, 'inside the plugin folder'],
     ['a field the format does not know', { ...valid, extra: true }, 'extra'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
   ])('rejects %s and says why', (_, manifest, reason) => {

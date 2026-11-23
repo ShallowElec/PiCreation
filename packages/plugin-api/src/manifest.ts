@@ -5,7 +5,7 @@ export const API_VERSION = '0.1.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
-const insidePlugin = (path: string) => !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && !path.split(/[\\/]/).includes('..')
+const insidePlugin = (path: string) => !/^([\\/]|[A-Za-z]:)/.test(path) && !path.split(/[\\/]/).includes('..')
 
 export const manifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -20,12 +20,12 @@ export const manifestSchema = z.strictObject({
 
 export type Manifest = z.infer<typeof manifestSchema>
 
-/** Whether `version` falls in a caret range: `^1.2.3` is >=1.2.3 <2.0.0, and below 1.0.0 the minor is the major. */
+/** Whether `version` falls in a caret range, as npm reads one: `^1.2.3` is >=1.2.3 <2.0.0, `^0.2.3` is >=0.2.3 <0.3.0, `^0.0.3` is 0.0.3. */
 export function satisfiesCaret(range: string, candidate: string): boolean {
   const low = caretRange.exec(range)?.slice(1).map(Number)
   const v = version.exec(candidate)?.slice(1).map(Number)
   if (!low || !v) return false
-  const fixed = low[0] === 0 ? 2 : 1
+  const fixed = low[0] !== 0 ? 1 : low[1] !== 0 ? 2 : 3
   for (let i = 0; i < fixed; i++) if (v[i] !== low[i]) return false
   for (let i = fixed; i < 3; i++) if (v[i] !== low[i]) return (v[i] ?? 0) > (low[i] ?? 0)
   return true

@@ -6,6 +6,9 @@ export interface ActivateRequest {
   plugins: { id: string; entry: string }[]
 }
 
-/** host → main. */
+/** host → main. `activating` comes before a plugin's other messages, so main knows which plugin a crash happened in. */
 export type HostMessage =
-  { type: 'log'; id: string; message: string } | { type: 'activated'; id: string } | { type: 'failed'; id: string; reason: string }
+  | { type: 'activating'; id: string }
+  | { type: 'log'; id: string; message: string }
+  | { type: 'activated'; id: string }
+  | { type: 'failed'; id: string; reason: string }

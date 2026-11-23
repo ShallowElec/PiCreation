@@ -16,9 +16,9 @@
 
 ## 插件
 
-启动时，主进程读取工作区的 `plugins/` 文件夹，以及 `PICREATION_PLUGIN_DIRS`（分隔方式同 `PATH`）里每个文件夹下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。读不出来、不合法、要求别的 plugin-api 版本或 id 重复的 manifest 会被跳过，原因写进日志。
+窗口加载完后，主进程读取工作区的 `plugins/` 文件夹，以及 `PICREATION_PLUGIN_DIRS`（分隔方式同 `PATH`）里每个文件夹下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
 
-插件的 host 入口都在同一个插件宿主进程里运行（Electron utility process，`apps/desktop/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错或超过 10 秒的入口会被报告，后面的照常运行。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，主进程最多重启它 3 次，之后不再重启；窗口始终正常工作。
+插件的 host 入口都在同一个插件宿主进程里运行（Electron utility process，`apps/desktop/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，主进程最多重启它 3 次，之后不再重启；宿主崩溃时正在激活的插件从此停用，其他插件照常激活。窗口始终正常工作。
 
 ## 包边界
 
