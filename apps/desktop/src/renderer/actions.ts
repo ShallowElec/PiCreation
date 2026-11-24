@@ -249,7 +249,7 @@ export async function importPictures(store: Store, sources: Source[], landing: L
 }
 
 export async function connect(store: Store, from: string, to: string, role: Role): Promise<void> {
-  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend.inputs)
+  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend)
   if (blocker) {
     toast(blocker)
     return
@@ -281,7 +281,7 @@ export const runSteps = (id: string) => api.runSteps(id).catch(failed)
 export async function rewire(store: Store, edge: string, to: string, role: Role): Promise<void> {
   const from = store.state.doc.edges[edge]?.from.node
   if (!from) return
-  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend.inputs, edge)
+  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend, edge)
   if (blocker) {
     toast(blocker)
     return

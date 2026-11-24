@@ -1,7 +1,8 @@
 /**
  * The kernel on HTTP, the one way shells and pages reach it: calls as `POST /rpc/<name>` with a JSON array of
- * arguments, pushed events as one Server-Sent Events stream at `GET /events` (event name = channel), pictures at
- * `GET /assets/<id>` and `GET /thumbs/<id>`, a running picture's newest preview at `GET /previews/<node>`, imports as
+ * arguments, pushed events as one Server-Sent Events stream at `GET /events` (event name = channel), pictures, videos
+ * and sound at `GET /assets/<id>` and small pictures at `GET /thumbs/<id>`, a running picture's newest preview at
+ * `GET /previews/<node>`, imports as
  * `POST /assets`, and the web UI itself from `webRoot`.
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`.
@@ -54,6 +55,10 @@ const TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 }

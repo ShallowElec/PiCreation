@@ -9,6 +9,7 @@ import type {
   GenerateRequest,
   LibraryState,
   LogLevel,
+  Made,
   ModelCard,
   ModelEntry,
   ModelKind,
@@ -74,5 +75,5 @@ export type HostMessage =
   /** A plugin queues a download, under the id given unless the file is downloading already; answered by `answered`. */
   | { type: 'enqueue'; request: number; id: string; download: string; wanted: DownloadRequest }
   | { type: 'cancel-download'; id: string; download: string }
-  | { type: 'result'; call: number; ok: true; value: CheckResult | { seed: number } | null }
+  | { type: 'result'; call: number; ok: true; value: CheckResult | Made | null }
   | { type: 'result'; call: number; ok: false; error: string }

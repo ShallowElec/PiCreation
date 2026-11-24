@@ -1,9 +1,11 @@
 /**
- * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture under the hash
- * of its bytes, so a picture used twice is stored once and a file name can never point at the wrong picture.
+ * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture, video and
+ * sound under the hash of its bytes, so a file used twice is stored once and a file name can never point at the wrong
+ * one.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { copyFile, mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
@@ -28,10 +30,21 @@ const fileSchema = z.object({
 /** The image format from the file's first bytes; anything else is not accepted as a picture. */
 function extension(bytes: Uint8Array): string | null {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b)
+  const at = (offset: number, text: string) => [...text].every((c, i) => bytes[offset + i] === c.charCodeAt(0))
   if (starts(0x89, 0x50, 0x4e, 0x47)) return 'png'
   if (starts(0xff, 0xd8, 0xff)) return 'jpg'
-  if (starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'webp'
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'webp'
   return null
+}
+
+/** The format of a picture, video or sound from its first 12 bytes; the ones a browser plays. */
+function mediaExtension(bytes: Uint8Array): string | null {
+  const at = (offset: number, text: string) => [...text].every((c, i) => bytes[offset + i] === c.charCodeAt(0))
+  if (at(4, 'ftyp')) return 'mp4'
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'webm'
+  if (at(0, 'RIFF') && at(8, 'WAVE')) return 'wav'
+  if (at(0, 'ID3') || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0)) return 'mp3'
+  return extension(bytes)
 }
 
 /**
@@ -43,6 +56,12 @@ export async function writeAtomic(path: string, data: string | Uint8Array, mode?
   await writeFile(temp, data, mode === undefined ? {} : { mode })
   await rename(temp, path)
 }
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  )
 
 export class Project {
   readonly dir: string
@@ -108,11 +127,30 @@ export class Project {
     if (!ext) throw new Error('not a PNG, JPEG or WebP picture')
     const id = `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
     const path = join(this.dir, ASSETS, id)
-    const exists = await stat(path).then(
-      () => true,
-      () => false,
-    )
-    if (!exists) await writeAtomic(path, bytes)
+    if (!(await exists(path))) await writeAtomic(path, bytes)
+    return id
+  }
+
+  /** Stores a copy of a picture, video or sound file a run made, read in pieces since a video can be large; returns its asset id. */
+  async putFile(file: string): Promise<string> {
+    const handle = await open(file)
+    const head = new Uint8Array(12)
+    try {
+      await handle.read(head, 0, head.length, 0)
+    } finally {
+      await handle.close()
+    }
+    const ext = mediaExtension(head)
+    if (!ext) throw new Error('后端给出的文件不是可以播放的图片、视频或声音格式')
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+    const id = `${hash.digest('hex')}.${ext}`
+    const path = join(this.dir, ASSETS, id)
+    if (!(await exists(path))) {
+      const temp = `${path}.${randomUUID()}.tmp`
+      await copyFile(file, temp)
+      await rename(temp, path)
+    }
     return id
   }
 

@@ -10,6 +10,8 @@ import {
   currentResult,
   IMAGE,
   imageParamsProblem,
+  isPictureAsset,
+  kindOf,
   readImage,
   runBlocker,
   stepChain,
@@ -18,11 +20,14 @@ import {
   type Result,
 } from './shared/image'
 import { editOf, shown, staleSteps, stepBlocker, stepName, type Output } from './shared/steps'
-import type { CheckResult } from '@picreation/plugin-api'
-import type { Generated, Job, Runner } from './backend'
+import type { CheckResult, Made } from '@picreation/plugin-api'
+import type { Job, Runner } from './backend'
 import { appCommands } from './commands'
 import type { Project } from './project'
 import { RunQueue, type Run } from './runs'
+
+/** Sound has no picture; it shows as a strip of this size. */
+const SOUND_STRIP = { width: 1024, height: 256 }
 
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job before it runs, and the recipe a
@@ -149,7 +154,41 @@ export class Session {
   #generateRun(node: string): Run | string {
     const job = this.#job(node)
     if (typeof job === 'string') return job
-    return async (signal, progress, preview) => this.#done(job, await this.#runner.generate(job, signal, progress, preview), signal)
+    return async (signal, progress, preview) => {
+      const results: Result[] = []
+      await this.#runner.generate(job, {
+        signal,
+        progress,
+        preview,
+        made: async (made) => {
+          results.push(...(await this.#store(job, made)))
+        },
+      })
+      this.#done(job, results, signal)
+    }
+  }
+
+  /** Stores the files one request made as results, with what they were made from; a cost is shared among them. */
+  async #store(job: Job, made: Made & { seed: number }): Promise<Result[]> {
+    const share = made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
+    const results: Result[] = []
+    for (const output of made.outputs) {
+      const asset = await this.project.putFile(output.file)
+      if ((output.kind === 'image') !== isPictureAsset(asset)) throw new Error('后端给出的文件与它说的类型不符')
+      const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster) : undefined
+      if (poster && !isPictureAsset(poster)) throw new Error('后端给出的视频封面不是图片')
+      const size = output.kind === 'audio' ? SOUND_STRIP : { width: output.width, height: output.height }
+      results.push({
+        ...(output.kind === 'image' ? {} : { kind: output.kind }),
+        asset,
+        ...size,
+        ...(output.kind === 'image' ? {} : { duration: output.duration }),
+        ...(output.kind === 'video' ? { fps: output.fps } : {}),
+        ...(poster ? { poster } : {}),
+        made: { recipe: job.recipe, inputs: job.inputs, seed: made.seed, ...(share ? { cost: share } : {}) },
+      })
+    }
+    return results
   }
 
   /**
@@ -162,6 +201,7 @@ export class Session {
     const links = stepChain(p)
     const first = shown(currentResult(p), links)
     if (!first) return '还没有图可以编辑'
+    if (kindOf(first) !== 'image') return '编辑步骤只用于图片'
     const steps = staleSteps(links).map((l) => l.step)
     const recipe = p.recipe ?? this.#backends.newRecipe()
     return async (signal, progress) => {
@@ -194,18 +234,8 @@ export class Session {
     if (!outcome.ok) throw new Error(outcome.message)
   }
 
-  async #done(job: Job, pictures: Generated[], signal: AbortSignal): Promise<void> {
-    const results: Result[] = []
-    for (const picture of pictures) {
-      const asset = await this.project.putAsset(picture.bytes)
-      results.push({
-        asset,
-        width: picture.width,
-        height: picture.height,
-        made: { recipe: job.recipe, inputs: job.inputs, seed: picture.seed },
-      })
-    }
-    // Cancelled while its pictures were being stored, or the node was deleted: the pictures stay in assets/ unused.
+  /** Adds what a run made to its node. Cancelled meanwhile, or the node was deleted: the files stay in assets/ unused. */
+  #done(job: Job, results: Result[], signal: AbortSignal): void {
     const p = readImage(this.bus.document.nodes[job.node])
     if (signal.aborted || this.#closed || !p) return
     this.#system(job.node, { results: [...p.results, ...results], current: p.results.length })

@@ -10,10 +10,12 @@
  * - JPEG and WebP: one XMP packet with the name as `dc:title`, the `parameters` text as `dc:description` and the same
  *   JSON as `picreation:recipe`.
  * An imported picture has no recipe and carries only its name. Without metadata a file has none at all: no EXIF, XMP,
- * ICC profile or text.
+ * ICC profile or text. A video or sound is copied as the backend made it, whatever the format, size and metadata asked
+ * for; a contact sheet shows a video by its poster.
  */
-import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import type { MediaKind } from '@picreation/plugin-api'
 import { crc32 } from 'node:zlib'
 import type { ProjectDocument } from '@picreation/core'
 import sharp, { type OverlayOptions, type Sharp } from 'sharp'
@@ -27,15 +29,20 @@ import {
   type PicturePick,
   type SheetOptions,
 } from './shared/delivery'
-import { currentResult, readImage, shownResult, stepChain, type Recipe } from './shared/image'
+import { currentResult, kindOf, readImage, shownResult, stepChain, type Recipe } from './shared/image'
 import { editOf, type Edit } from './shared/steps'
 import { ZipWriter } from './zip'
 
 /** One picture to write, resolved from the document. */
 export interface Picture {
   name: string
+  kind: MediaKind
   asset: string
   path: string
+  /** A video's poster file. */
+  poster?: string
+  /** A video's or sound's length, in seconds. */
+  duration?: number
   width: number
   height: number
   /** How it was made; null for an imported picture. */
@@ -73,6 +80,7 @@ export async function resolvePictures(
     if (!there) throw new Error(`「${p.name}」的图片文件不在项目文件夹里`)
     const recipe = result?.made?.recipe ?? p.recipe
     const modelName = recipe && models.find((m) => m.id === recipe.model)?.name
+    const poster = 'poster' in file && file.poster ? assetPath(file.poster) : null
     // What it shows went through the steps that are on, up to the first one out of date; a candidate went through none.
     const edits: Edit[] = []
     for (const link of shows ? stepChain(p) : []) {
@@ -82,8 +90,11 @@ export async function resolvePictures(
     }
     found.push({
       name: p.name,
+      kind: kindOf(file),
       asset: file.asset,
       path,
+      ...(poster ? { poster } : {}),
+      ...('duration' in file && file.duration ? { duration: file.duration } : {}),
       width: file.width,
       height: file.height,
       recipe,
@@ -109,15 +120,26 @@ export async function freeName(folder: string, base: string, extension: string):
   return unused(cleanName(base), extension, new Set((await readdir(folder)).map((f) => f.toLowerCase())))
 }
 
+/** The extension a picture's file gets: the format asked for, or a video's or sound's own. */
+const extensionFor = (p: Picture, o: Pick<ExportOptions, 'format'>) =>
+  p.kind === 'image' ? extensionOf[o.format] : extname(p.asset).slice(1)
+
 /**
- * The file names, without extension, that `pattern` gives the pictures, in order (see `fileName`). A name already
- * taken, by an earlier picture or by a file in `taken` (lower case), gets " (2)", " (3)"… before the extension.
+ * The pictures with the file names, extension included, that `naming` gives them, in order (see `fileName`). A name already taken,
+ * by an earlier picture or by a file in `taken` (lower case), gets " (2)", " (3)"… before the extension.
  */
-function fileNames(pictures: Picture[], pattern: string, date: Date, extension: string, taken = new Set<string>()): string[] {
+function named(
+  pictures: Picture[],
+  o: Pick<ExportOptions, 'format' | 'naming'>,
+  date: Date,
+  taken = new Set<string>(),
+): [Picture, string][] {
   const used = new Set(taken)
-  return pictures.map((p, i) =>
-    unused(fileName(pattern, { name: p.name, n: i + 1, total: pictures.length, seed: p.seed, date }), extension, used),
-  )
+  return pictures.map((p, i) => {
+    const extension = extensionFor(p, o)
+    const base = fileName(o.naming, { name: p.name, n: i + 1, total: pictures.length, seed: p.seed, date })
+    return [p, `${unused(base, extension, used)}.${extension}`]
+  })
 }
 
 /** The recipe in the text form other image tools read from a PNG's `parameters`. */
@@ -195,8 +217,9 @@ function sized(image: Sharp, p: Picture, size: ExportOptions['size']): Sharp {
   return image
 }
 
-/** One picture as a file, in the format, size and with the metadata asked for. */
+/** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
 async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>): Promise<Buffer> {
+  if (p.kind !== 'image') return readFile(p.path)
   const image = sized(sharp(p.path), p, o.size)
   if (o.format === 'png') {
     const png = await image.png().toBuffer()
@@ -223,14 +246,12 @@ export async function exportToFolder(
   date = new Date(),
 ): Promise<ExportResult> {
   await mkdir(folder, { recursive: true })
-  const extension = extensionOf[o.format]
   const existing = new Set((await readdir(folder)).map((f) => f.toLowerCase()))
-  const names = fileNames(pictures, o.naming, date, extension, existing)
   let bytes = 0
-  for (const [i, p] of pictures.entries()) {
+  for (const [i, [p, name]] of named(pictures, o, date, existing).entries()) {
     const data = await encode(p, o)
     // The name was free a moment ago; a file that appeared since is still not overwritten.
-    await writeFile(join(folder, `${names[i]}.${extension}`), data, { flag: 'wx' })
+    await writeFile(join(folder, name), data, { flag: 'wx' })
     bytes += data.length
     progress(i + 1)
   }
@@ -244,10 +265,8 @@ export async function exportZip(
   write: (chunk: Uint8Array) => Promise<void>,
   date = new Date(),
 ): Promise<void> {
-  const extension = extensionOf[o.format]
-  const names = fileNames(pictures, o.naming, date, extension)
   const zip = new ZipWriter(write)
-  for (const [i, p] of pictures.entries()) await zip.add(`${names[i]}.${extension}`, await encode(p, o), false, date)
+  for (const [p, name] of named(pictures, o, date)) await zip.add(name, await encode(p, o), false, date)
   await zip.finish()
 }
 
@@ -267,10 +286,16 @@ function fit(text: string, size: number, width: number): string {
   return `${cut.join('')}…`
 }
 
-/** The line under a picture on a sheet: model, steps and seed, or that it was imported. */
+/** The line under a picture on a sheet: model, steps (or a video's length) and seed, or that it was imported. */
 const sheetLine = (p: Picture) =>
   p.recipe
-    ? [p.modelName ?? p.recipe.model, `${p.recipe.steps} 步`, p.seed === undefined ? '' : `种子 ${p.seed}`].filter(Boolean).join(' · ')
+    ? [
+        p.modelName ?? p.recipe.model,
+        p.kind === 'image' ? `${p.recipe.steps} 步` : `${p.kind === 'video' ? '视频' : '声音'} ${Math.round(p.duration ?? 0)} 秒`,
+        p.seed === undefined ? '' : `种子 ${p.seed}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : '导入的图'
 
 /** The largest side a sheet may have: WebP stops at 16383 pixels. */
@@ -324,9 +349,14 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
     }),
   ]
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${text.join('')}</svg>`
+  // A video shows by its poster; one without, and sound, keep the empty frame.
+  const shown = pictures.flatMap((p, i) => {
+    const still = p.kind === 'image' ? p.path : p.poster
+    return still ? [{ still, i }] : []
+  })
   const tiles: OverlayOptions[] = await Promise.all(
-    pictures.map(async (p, i) => {
-      const { data, info } = await sharp(p.path)
+    shown.map(async ({ still, i }) => {
+      const { data, info } = await sharp(still)
         .resize(t, frame, { fit: 'inside', kernel: 'lanczos3' })
         .toBuffer({ resolveWithObject: true })
       const corners = `<svg xmlns="http://www.w3.org/2000/svg" width="${info.width}" height="${info.height}"><rect width="100%" height="100%" rx="${radius}" fill="#fff"/></svg>`

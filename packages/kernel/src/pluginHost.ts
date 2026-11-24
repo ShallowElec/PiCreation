@@ -11,9 +11,11 @@ import type {
   GenerateRequest,
   LibraryState,
   LogLevel,
+  Made,
   ModelEntry,
   Progress,
 } from '@picreation/plugin-api'
+import type { Call } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage } from './plugin-host/protocol'
 import type { LibraryMethod } from './shared/api'
 
@@ -141,8 +143,8 @@ export class PluginHost {
     return this.#call(backend, 'check', request) as Promise<CheckResult>
   }
 
-  generate(backend: string, request: GenerateRequest, signal: AbortSignal, progress: (p: Progress) => void): Promise<{ seed: number }> {
-    return this.#call(backend, 'generate', request, signal, progress) as Promise<{ seed: number }>
+  generate(backend: string, request: GenerateRequest, { signal, progress }: Call): Promise<Made> {
+    return this.#call(backend, 'generate', request, signal, progress) as Promise<Made>
   }
 
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void> {

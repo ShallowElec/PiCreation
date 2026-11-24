@@ -1,10 +1,11 @@
 /**
- * Image nodes: the only kind of node on the canvas. A node is a picture; a generated one carries its recipe, and every
- * run it had is kept as a result, so the node is a stack of pictures with the current one on top. Edges feed one
- * picture into another as a reference, the picture to redraw, or the layout to follow.
+ * Image nodes: the pictures on the canvas, a video being one that moves. A node is a picture; a generated one carries
+ * its recipe, and every run it had is kept as a result, so the node is a stack of pictures with the current one on top.
+ * Edges feed one picture into another as a reference, the picture to redraw, the layout to follow, or the frame a video
+ * starts or ends on.
  */
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import type { BackendCatalog } from '@picreation/plugin-api'
+import type { BackendCatalog, Capability, Cost, MediaKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { chain, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 
@@ -12,13 +13,50 @@ export const IMAGE = 'image'
 /** The port a picture leaves by; the port it arrives at is its role. */
 export const OUT = 'image'
 
-export const roles = ['reference', 'init', 'control'] as const
+export const mediaKinds = ['image', 'video', 'audio'] as const satisfies readonly MediaKind[]
+
+export const roles = ['reference', 'init', 'control', 'first', 'last'] as const
 export type Role = (typeof roles)[number]
-export const roleName: Record<Role, string> = { reference: '参考', init: '重绘', control: '构图' }
-/** A picture can be redrawn from one picture and follow one layout; it can take any number of references. */
-const singleRoles: ReadonlySet<Role> = new Set(['init', 'control'])
+export const roleName: Record<Role, string> = { reference: '参考', init: '重绘', control: '构图', first: '首帧', last: '尾帧' }
+/** A picture can be redrawn from one picture and follow one layout, a video start and end on one each; references are many. */
+const singleRoles: ReadonlySet<Role> = new Set(['init', 'control', 'first', 'last'])
+
+/**
+ * The inputs a picture takes by what it makes, in the order its sockets show top to bottom. A reference keeps its
+ * place in both, so a line to one does not move when the picture turns into a video.
+ */
+export const rolesFor = (output: MediaKind): readonly Role[] =>
+  output === 'image' ? ['reference', 'init', 'control'] : output === 'video' ? ['reference', 'first', 'last'] : []
+
+/** What a model needs to be able to do for each input. */
+const roleNeeds: Record<Role, Capability> = {
+  reference: 'references',
+  init: 'image-to-image',
+  control: 'control',
+  first: 'image-to-video',
+  last: 'last-frame',
+}
+
+/** What a model has to be able to do to make each kind of output. */
+const makers: Record<MediaKind, Capability[]> = {
+  image: ['text-to-image', 'image-to-image'],
+  video: ['text-to-video', 'image-to-video'],
+  audio: ['text-to-audio'],
+}
+
+type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'>
+
+/** What a model can do: its own capabilities, or the backend's. */
+export const capabilitiesOf = (catalog: Catalog, model: string): Capability[] =>
+  catalog.models.find((m) => m.id === model)?.capabilities ?? catalog.capabilities
+
+/** Whether a model can make `output`. */
+export const canMake = (catalog: Catalog, model: string, output: MediaKind): boolean =>
+  capabilitiesOf(catalog, model).some((c) => makers[output].includes(c))
 
 export const recipeSchema = z.object({
+  /** What a run makes. Recipes from before videos read as pictures. */
+  output: z.enum(mediaKinds).default('image'),
   prompt: z.string(),
   negative: z.string(),
   model: z.string(),
@@ -41,6 +79,9 @@ export const recipeSchema = z.object({
   width: z.int().min(64).max(4096),
   height: z.int().min(64).max(4096),
   count: z.int().min(1).max(4),
+  /** For video: how long, in seconds, and frames per second. */
+  duration: z.number().min(1).max(60).default(5),
+  fps: z.int().min(1).max(60).default(24),
   /** How far a redraw may move from its input picture, 0–1. */
   strength: z.number().min(0).max(1),
   /**
@@ -61,18 +102,30 @@ export type Recipe = z.infer<typeof recipeSchema>
  * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a
  * damaged project file can never become a path outside that folder.
  */
-export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp)$/
+export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
+/** Whether an asset is a still picture, by its file type. */
+export const isPictureAsset = (asset: string): boolean => /\.(png|jpg|webp)$/.test(asset)
 const asset = z.string().regex(ASSET_ID)
 
 const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>
 
+const costSchema = z.object({ amount: z.number().min(0), currency: z.string().min(1) })
+
 const resultSchema = z.object({
+  /** Absent for a picture. */
+  kind: z.enum(mediaKinds).optional(),
   asset,
+  /** As it shows; sound shows as a strip. */
   width: z.int().positive(),
   height: z.int().positive(),
-  /** How it was made; an imported picture has none. */
-  made: z.object({ recipe: recipeSchema, inputs: z.array(inputSchema), seed: z.int() }).optional(),
+  /** For video and sound: seconds. */
+  duration: z.number().positive().optional(),
+  fps: z.number().positive().optional(),
+  /** For video: the picture it shows when it is not playing, and in small. */
+  poster: asset.optional(),
+  /** How it was made, and what that cost; an imported picture has none. */
+  made: z.object({ recipe: recipeSchema, inputs: z.array(inputSchema), seed: z.int(), cost: costSchema.optional() }).optional(),
   /** Marked as liked while picking: what comparing, filtering and exporting keep to. */
   liked: z.boolean().optional(),
 })
@@ -114,6 +167,12 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
 }
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
+
+/** What a result is; an edit step's output is always a picture. */
+export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
+
+/** The picture a result shows when small or still: itself, a video's poster, nothing for sound. */
+export const stillOf = (r: Result | Output): string | undefined => (kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined)
 
 /** The picture's edit steps in order, each with the picture it reads, its output and whether that is current. */
 export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, p.steps, p.outputs)
@@ -162,14 +221,23 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   return equal(now, then) ? 'fresh' : 'stale-inputs'
 }
 
+const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
+
 /** Why `node` cannot run now, or null when it can. */
 export function runBlocker(doc: ProjectDocument, node: string): string | null {
   const p = readImage(doc.nodes[node])
   if (!p) return '这不是一张图'
   if (!p.recipe) return '导入的图不需要生成'
   if (!p.recipe.prompt.trim()) return '还没有描述'
-  const missing = currentInputs(doc, node).find((i) => i.asset === null)
-  if (missing) return `输入「${readImage(doc.nodes[missing.node])?.name ?? '?'}」还没有图`
+  const { output } = p.recipe
+  const inputs = currentInputs(doc, node)
+  const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
+  const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
+  if (misplaced) return `输入「${nameOf(misplaced)}」作为${roleName[misplaced.role]}不适用于${outputName[output]}，请改接或断开`
+  const missing = inputs.find((i) => i.asset === null)
+  if (missing) return `输入「${nameOf(missing)}」还没有图`
+  const moving = inputs.find((i) => i.asset !== null && !isPictureAsset(i.asset))
+  if (moving) return `输入「${nameOf(moving)}」不是图片`
   return null
 }
 
@@ -186,38 +254,39 @@ function reaches(doc: ProjectDocument, start: string, goal: string): boolean {
   return false
 }
 
-/** The kinds of input the backend takes; a role it does not take cannot be connected. */
-export interface Accepts {
-  init: boolean
-  references: boolean
-  controls: unknown[]
-}
-
 const notAccepted: Record<Role, string> = {
-  reference: '当前后端用不了参考图（需要一个编辑用的 LoRA）',
-  init: '当前后端不能重绘',
+  reference: '当前模型用不了参考图（需要一个编辑用的 LoRA）',
+  init: '当前模型不能重绘',
   control: '当前后端没有构图用的控制适配器',
+  first: '当前模型不能从图片生成视频',
+  last: '当前模型不能指定尾帧',
 }
 
 /**
  * Why `from` cannot feed `to` in `role`, or null when it can; a `from` of null is a picture not on the canvas yet, such
- * as one being dropped there. `replacing` is a line being moved there, which does not count as already taking its place.
+ * as one being dropped there. With `catalog`, a role the target's model cannot take is refused. `replacing` is a line
+ * being moved there, which does not count as already taking its place.
  */
 export function connectBlocker(
   doc: ProjectDocument,
   from: string | null,
   to: string,
   role: Role,
-  accepts?: Accepts,
+  catalog?: Catalog & Pick<BackendCatalog, 'controls'>,
   replacing?: string,
 ): string | null {
   if (from === to) return '不能连到自己'
-  if (accepts && !(role === 'reference' ? accepts.references : role === 'init' ? accepts.init : accepts.controls.length > 0)) {
+  const target = readImage(doc.nodes[to])
+  const source = from === null ? null : readImage(doc.nodes[from])
+  if (!target || (from !== null && !source)) return '只能连接两张图'
+  if (!target.recipe) return '导入的图不能有输入'
+  const { output, model } = target.recipe
+  if (!rolesFor(output).includes(role)) return `${roleName[role]}不适用于${outputName[output]}`
+  if (catalog && (!capabilitiesOf(catalog, model).includes(roleNeeds[role]) || (role === 'control' && !catalog.controls.length))) {
     return notAccepted[role]
   }
-  const target = readImage(doc.nodes[to])
-  if (!target || (from !== null && !readImage(doc.nodes[from]))) return '只能连接两张图'
-  if (!target.recipe) return '导入的图不能有输入'
+  const feeds = source && shownResult(source)
+  if (feeds && kindOf(feeds) !== 'image') return `只有图片能作为${roleName[role]}`
   const existing = inputEdges(doc, to).filter(({ edge }) => edge.id !== replacing)
   if (existing.some(({ edge }) => edge.from.node === from)) return '已经连过了'
   if (singleRoles.has(role) && existing.some((e) => e.role === role)) return `已经有一张${roleName[role]}的图`
@@ -231,15 +300,17 @@ export function connectBlocker(
  */
 export function defaultRecipe(
   settings: Pick<Recipe, 'model' | 'tier' | 'width' | 'height' | 'count'>,
-  backend: Pick<BackendCatalog, 'models' | 'samplers' | 'schedulers' | 'inputs'>,
+  backend: Pick<BackendCatalog, 'models' | 'capabilities' | 'samplers' | 'schedulers' | 'controls'>,
   prompt = '',
 ): Recipe {
-  const model = backend.models.find((m) => m.id === settings.model) ?? backend.models[0]
+  const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
+  const model = pictures.find((m) => m.id === settings.model) ?? pictures[0]
   // High is fast and close to exact on every GPU MOSS-Image runs on; the exact tier is a choice, not the default.
   const tiers = model?.tiers ?? []
   const tier = tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? settings.tier)
   const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
   return {
+    output: 'image',
     prompt,
     negative: '',
     model: model?.id ?? settings.model,
@@ -255,9 +326,55 @@ export function defaultRecipe(
     width: settings.width,
     height: settings.height,
     count: settings.count,
+    duration: 5,
+    fps: 24,
     strength: 0.6,
-    control: { adapter: '', kind: backend.inputs.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
+    control: { adapter: '', kind: backend.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
   }
+}
+
+/** The value of `options` nearest `value`; `value` itself when there are no options. */
+const nearest = (options: number[] | undefined, value: number): number =>
+  options?.length ? options.reduce((best, o) => (Math.abs(o - value) < Math.abs(best - value) ? o : best)) : value
+
+/**
+ * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a
+ * model that cannot make the output gives way to the first that can, and size, steps, duration and frame rate move to
+ * the nearest the model takes. A size the model does not make gives way to its size of the nearest shape.
+ */
+export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
+  const able = catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
+  const model = able.find((m) => m.id === recipe.model) ?? able[0]
+  if (!model) return recipe
+  const tier = model.tiers.includes(recipe.tier) ? recipe.tier : (model.tiers[0] ?? recipe.tier)
+  const { sizes, steps, durations, fps } = model.limits ?? {}
+  const shape = (s: { width: number; height: number }) => Math.abs(Math.log(s.width / s.height / (recipe.width / recipe.height)))
+  const size =
+    !sizes?.length || sizes.some((s) => s.width === recipe.width && s.height === recipe.height)
+      ? recipe
+      : ([...sizes].sort((a, b) => shape(a) - shape(b))[0] ?? recipe)
+  return {
+    ...recipe,
+    model: model.id,
+    tier,
+    width: size.width,
+    height: size.height,
+    steps: steps ? Math.min(steps.max, Math.max(steps.min, recipe.steps)) : recipe.steps,
+    duration: nearest(durations, recipe.duration),
+    fps: nearest(fps, recipe.fps),
+  }
+}
+
+/** What the project's runs cost, summed per currency, in the order the currencies first appear. */
+export function projectCost(doc: ProjectDocument): Cost[] {
+  const sums = new Map<string, number>()
+  for (const node of Object.values(doc.nodes)) {
+    for (const r of readImage(node)?.results ?? []) {
+      const cost = r.made?.cost
+      if (cost) sums.set(cost.currency, (sums.get(cost.currency) ?? 0) + cost.amount)
+    }
+  }
+  return [...sums].map(([currency, amount]) => ({ amount, currency }))
 }
 
 /** The name a picture gets from its description: the first few characters, at a natural break if there is one. */

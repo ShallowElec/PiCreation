@@ -1,8 +1,22 @@
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
-import { connectBlocker, freshness, IMAGE, nameFromPrompt, OUT, runBlocker, type ImageParams, type Recipe, type Role } from './image'
+import type { BackendCatalog } from '@picreation/plugin-api'
+import {
+  connectBlocker,
+  fitRecipe,
+  freshness,
+  IMAGE,
+  nameFromPrompt,
+  OUT,
+  projectCost,
+  runBlocker,
+  type ImageParams,
+  type Recipe,
+  type Role,
+} from './image'
 
 const recipe: Recipe = {
+  output: 'image',
   prompt: '灯塔',
   negative: '',
   model: 'm',
@@ -18,6 +32,8 @@ const recipe: Recipe = {
   width: 1024,
   height: 768,
   count: 1,
+  duration: 5,
+  fps: 24,
   strength: 0.6,
   control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
 }
@@ -108,6 +124,89 @@ describe('connectBlocker', () => {
     const d = doc([picture('a'), picture('b'), picture('c')], [['a', 'c', 'reference']])
     expect(connectBlocker(d, 'b', 'c', 'reference')).toBeNull()
   })
+
+  const catalog = {
+    models: [
+      { id: 'm', name: 'm', tiers: [] },
+      { id: 'v', name: 'v', tiers: [], capabilities: ['text-to-video', 'image-to-video'] },
+    ],
+    capabilities: ['text-to-image', 'image-to-image'],
+    controls: [],
+  } satisfies Pick<BackendCatalog, 'models' | 'capabilities' | 'controls'>
+  const moving = {
+    ...picture('clip'),
+    params: { ...picture('clip').params, results: [{ kind: 'video' as const, asset: assetId('clip', 0), width: 64, height: 36 }] },
+  }
+  const media = doc([picture('a'), picture('v', { recipe: { ...recipe, output: 'video', model: 'v' } }), moving])
+  it.each([
+    ['a first frame into a picture', 'a', 'clip', 'first' as Role, '首帧不适用于图片'],
+    ['a picture to redraw into a video', 'a', 'v', 'init' as Role, '重绘不适用于视频'],
+    ['a last frame into a video whose model cannot end on one', 'a', 'v', 'last' as Role, '当前模型不能指定尾帧'],
+    ['a video as a first frame', 'clip', 'v', 'first' as Role, '只有图片能作为首帧'],
+  ])('refuses %s', (_, from, to, role, reason) => {
+    expect(connectBlocker(media, from, to, role, catalog)).toBe(reason)
+  })
+
+  it('lets a picture be a video’s first frame when its model can start from one', () => {
+    expect(connectBlocker(media, 'a', 'v', 'first', catalog)).toBeNull()
+  })
+})
+
+describe('fitRecipe', () => {
+  const catalog = {
+    models: [
+      { id: 'm', name: 'm', tiers: ['high'] },
+      {
+        id: 'v',
+        name: 'v',
+        tiers: ['std'],
+        capabilities: ['text-to-video' as const],
+        limits: {
+          sizes: [
+            { width: 1280, height: 720 },
+            { width: 720, height: 1280 },
+          ],
+          durations: [4, 8],
+          fps: [24],
+        },
+      },
+    ],
+    capabilities: ['text-to-image' as const],
+  }
+
+  it('gives a recipe turned into a video the model that makes videos, at its size of the nearest shape and its nearest length', () => {
+    const fitted = fitRecipe({ ...recipe, output: 'video', width: 768, height: 1024, duration: 5, fps: 30 }, catalog)
+    expect(fitted).toMatchObject({ model: 'v', tier: 'std', width: 720, height: 1280, duration: 4, fps: 24 })
+  })
+
+  it('leaves a picture’s size alone when its model makes any size', () => {
+    expect(fitRecipe({ ...recipe, model: 'v', width: 768, height: 1024 }, catalog)).toMatchObject({ model: 'm', width: 768, height: 1024 })
+  })
+})
+
+describe('projectCost', () => {
+  it('sums what every result cost, per currency', () => {
+    const costing = (id: string, costs: [number, string][]) => {
+      const p = picture(id, { results: costs.length })
+      p.params.results = p.params.results.map((r, i) => ({
+        ...r,
+        made: { recipe, inputs: [], seed: i, cost: { amount: costs[i]?.[0] ?? 0, currency: costs[i]?.[1] ?? '' } },
+      }))
+      return p
+    }
+    const d = doc([
+      costing('a', [
+        [0.5, 'CNY'],
+        [0.25, 'CNY'],
+      ]),
+      costing('b', [[0.04, 'USD']]),
+      picture('c'),
+    ])
+    expect(projectCost(d)).toEqual([
+      { amount: 0.75, currency: 'CNY' },
+      { amount: 0.04, currency: 'USD' },
+    ])
+  })
 })
 
 describe('runBlocker', () => {
@@ -120,6 +219,11 @@ describe('runBlocker', () => {
       '输入「src」还没有图',
     ],
     ['a node that is gone', emptyDocument(), '这不是一张图'],
+    [
+      'a video with a picture to redraw, connected while it made pictures',
+      doc([picture('src'), picture('a', { recipe: { ...recipe, output: 'video' } })], [['src', 'a', 'init']]),
+      '输入「src」作为重绘不适用于视频，请改接或断开',
+    ],
   ])('keeps %s from running', (_, d, reason) => {
     expect(runBlocker(d, 'a')).toBe(reason)
   })

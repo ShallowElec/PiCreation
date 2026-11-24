@@ -418,7 +418,7 @@ export interface Hello {
   protocol: number
 }
 
-/** A picture, served by the kernel; ids are hashes of the bytes, so the URL never changes what it shows. */
+/** A picture, video or sound, served by the kernel; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `/assets/${asset}`
 /** A small JPEG of an asset, for pictures shown small; made on first use and kept. */
 export const thumbUrl = (asset: string): string => `/thumbs/${asset}`
