@@ -1,12 +1,11 @@
 import { fileURLToPath } from 'node:url'
-import { _electron as electron, expect, test } from '@playwright/test'
-
-const appDir = fileURLToPath(new URL('..', import.meta.url))
+import { expect, test } from '@playwright/test'
+import { launch as launchApp } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders and collects what the main process logs. */
 async function launch(pluginDir: string) {
-  const app = await electron.launch({ args: [appDir], env: { ...process.env, PICREATION_PLUGIN_DIRS: pluginDir } })
+  const app = await launchApp(undefined, { PICREATION_PLUGIN_DIRS: pluginDir })
   const lines: string[] = []
   const collect = (chunk: Buffer) => lines.push(...chunk.toString().split('\n'))
   app.process().stdout?.on('data', collect)

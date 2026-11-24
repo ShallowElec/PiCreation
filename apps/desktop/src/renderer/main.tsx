@@ -1,23 +1,27 @@
 import '@picreation/starry/tokens.css'
 import './shell.css'
-import { StarField } from '@picreation/starry'
-import { StrictMode, useEffect, useRef } from 'react'
+import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Canvas } from './canvas/Canvas'
+import { View } from './canvas/view'
+import { Corners } from './chrome/Corners'
+import { connect, type Store } from './store'
 
-function Sky() {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    if (!canvas.current) return
-    const field = new StarField(canvas.current)
-    return () => field.destroy()
-  }, [])
-  return <canvas ref={canvas} className="sky" />
+function App({ store }: { store: Store }) {
+  const [view] = useState(() => new View())
+  return (
+    <>
+      <Canvas store={store} view={view} />
+      <Corners store={store} view={view} />
+    </>
+  )
 }
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html has no #root element')
+const store = await connect()
 createRoot(root).render(
   <StrictMode>
-    <Sky />
+    <App store={store} />
   </StrictMode>,
 )
