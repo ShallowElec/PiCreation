@@ -26,6 +26,14 @@ export const preferencesSchema = z.object({
   autoUpdate: z.boolean(),
 })
 
+/** Node sends requests through an http or https proxy only. */
+export const netSchema = z.object({
+  proxy: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
+  bandwidth: z.int().min(0),
+  parallel: z.int().min(1).max(8),
+})
+export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2 }
+
 /** Defaults; a nightly build keeps following nightly builds until the user says otherwise. */
 export function defaultPreferences(version: string): z.infer<typeof preferencesSchema> {
   return {
@@ -53,6 +61,8 @@ const prefsSchema = z.object({
   disabledPlugins: z.array(z.string()).optional(),
   /** Each plugin's settings, by plugin id. */
   plugins: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  /** How downloads reach the network. */
+  net: netSchema.optional(),
 })
 export type Prefs = z.infer<typeof prefsSchema>
 

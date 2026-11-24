@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join, sep } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
 import sharp from 'sharp'
 import { Backends } from './backend'
@@ -13,10 +13,13 @@ import { Components } from './components'
 import { embeddedRecipe } from './embedded'
 import { fetchPicture } from './fetchPicture'
 import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from './delivery'
+import { useProxy } from './download'
+import { Downloads } from './downloads'
 import { folderRoots, listFolder } from './files'
 import { PluginHost } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { Logs } from './logs'
+import { cardSchema, ModelLibrary } from './modelLibrary'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import { Project, writeAtomic } from './project'
 import { Session } from './session'
@@ -44,7 +47,18 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { ASSET_ID, defaultRecipe, readImage } from './shared/image'
-import { defaultPreferences, defaultSettings, NEW_PROJECT, preferencesSchema, settingsSchema, Workspace, type Prefs } from './workspace'
+import type { NetSettings } from './shared/models'
+import {
+  DEFAULT_NET,
+  defaultPreferences,
+  defaultSettings,
+  NEW_PROJECT,
+  netSchema,
+  preferencesSchema,
+  settingsSchema,
+  Workspace,
+  type Prefs,
+} from './workspace'
 
 export interface KernelOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
@@ -97,6 +111,10 @@ const strings = (value: unknown): string[] => {
   return value
 }
 const revOf = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined)
+const text = (value: unknown, what: string): string => {
+  if (typeof value !== 'string') throw new Error(`expected ${what}`)
+  return value
+}
 /** Paths come from pages, which may run on another machine; a relative one would quietly mean the kernel's own folder. */
 const absolute = (value: unknown, what: string): string => {
   if (typeof value !== 'string' || !isAbsolute(value)) throw new Error(`${what}要用完整路径`)
@@ -141,6 +159,27 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.preferences })
   const backends = new Backends(options.backend ?? 'moss', pluginSettings, (info) => emit('backend', info))
   const settings = (): Settings => prefs.settings ?? defaultSettings(backends.info().models)
+  const net = (): NetSettings => prefs.net ?? DEFAULT_NET
+
+  const library = new ModelLibrary(
+    join(dataDir, 'library.json'),
+    join(dataDir, 'models'),
+    (state) => emit('models', state),
+    (message) => logs.add('kernel', 'warn', message),
+  )
+  const queue = new Downloads(join(dataDir, 'downloads.json'), {
+    changed: (downloads) => emit('downloads', { downloads, net: net() }),
+    finished: async ({ file, urls, sha256, model }) => {
+      if (file.startsWith(library.dir + sep)) await library.downloaded(file, { url: urls[0], ...(sha256 ? { sha256 } : {}), ...model })
+    },
+    error: (message) => logs.add('kernel', 'error', message),
+  })
+  /** Puts the network settings to work: in the kernel and the queue. */
+  const applyNet = () => {
+    const n = net()
+    useProxy(n.proxy)
+    queue.limit(n.parallel, n.bandwidth)
+  }
 
   function current(): Session {
     if (!session) throw new Error('no project is open')
@@ -317,6 +356,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         preferences: preferences(),
         plugins: pluginsInfo(),
         components: components.list(),
+        models: library.state(),
+        downloads: { downloads: queue.list(), net: net() },
         unseenLogs: logs.unseen,
         app: { name: 'PiCreation', version, projects: workspace.projects },
         notice,
@@ -420,6 +461,24 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         throw new Error('library calls take a string or a list of strings')
       }
       return backends.libraryCall(method as LibraryMethod, args)
+    },
+    async importModels(paths) {
+      if (!Array.isArray(paths)) throw new Error('expected a list of paths')
+      await library.import(paths.map((p) => absolute(p, '模型位置')))
+    },
+    forgetModels: (path) => library.forget(absolute(path, '模型位置')),
+    removeModel: (id) => library.remove(text(id, 'a model id')),
+    setModelCard: (id, card) => library.setCard(text(id, 'a model id'), cardSchema.parse(card)),
+    rescanModels: () => library.rescan(),
+    pauseDownload: async (id) => queue.pause(text(id, 'a download id')),
+    resumeDownload: async (id) => queue.resume(text(id, 'a download id')),
+    cancelDownload: (id) => queue.cancel(text(id, 'a download id')),
+    clearDownloads: async () => queue.clear(),
+    async saveNetSettings(settings) {
+      prefs = { ...prefs, net: netSchema.parse(settings) }
+      await workspace.savePrefs(prefs)
+      applyNet()
+      emit('downloads', { downloads: queue.list(), net: net() })
     },
     async enablePlugin(id, on) {
       if (!found.plugins.some((p) => p.manifest.id === id) || typeof on !== 'boolean') throw new Error(`no plugin ${String(id)}`)
@@ -526,6 +585,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       clearInterval(checking)
       host?.stop()
       host = null
+      await queue.close()
+      await library.close()
       await session?.close()
       await logs.close()
     },
@@ -548,6 +609,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     }
   }
   if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
+
+  applyNet()
+  await library.load()
+  await queue.load()
 
   void components.detect().then(() => components.check())
   const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)

@@ -13,3 +13,14 @@ export type {
 export type { LogLevel, PluginContext } from './plugin'
 export type { ComponentId, DownloadOptions, PluginServices } from './services'
 export type { FoundFolder, ImportedPath, Library, LibraryItem, LibraryKind, LibraryState } from './library'
+export type {
+  ClassifierRule,
+  DownloadInfo,
+  DownloadRequest,
+  DownloadState,
+  ModelCard,
+  ModelEntry,
+  ModelFormat,
+  ModelKind,
+  ModelSource,
+} from './models'

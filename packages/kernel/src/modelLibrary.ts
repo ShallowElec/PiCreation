@@ -1,0 +1,439 @@
+/**
+ * The app's model library: every model file and folder in the app's own models folder (what it downloaded) and in the
+ * folders and files the user imported, used where they are and never copied. A scan walks
+ * the folders and opens only files that are new or changed: what each one is, and its SHA-256 once worked out, are kept
+ * in library.json by path, size and time of change. Hashes are worked out in the background, smallest file first;
+ * the same bytes in two places are then listed once. Removing deletes only what is in the app's own folder.
+ */
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { readdir, readFile, rm, stat } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
+import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
+import { z } from 'zod'
+import { classifyFile, classifyFolder, FORMATS } from './classify'
+import { writeAtomic } from './project'
+import type { ModelFolder, ModelsState } from './shared/models'
+
+export const cardSchema = z
+  .object({
+    name: z.string(),
+    cover: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
+    triggerWords: z.array(z.string()),
+    settings: z.record(z.string(), z.union([z.string(), z.number()])),
+    licence: z.string(),
+    notes: z.string(),
+  })
+  .partial()
+
+interface Known {
+  size: number
+  modified: number
+  kind: ModelKind
+  architecture?: string
+  format: ModelFormat
+  sha256?: string
+}
+
+interface Saved {
+  /** Folders and single files used in place, with the tool a folder belongs to. */
+  imports: { path: string; tool?: string }[]
+  /** What each file or folder is, by path, while its size and time of change stay the same. */
+  known: Record<string, Known>
+  /** What plugins said a file is, by path; it wins over what the library worked out. */
+  told: Record<string, { kind?: ModelKind; architecture?: string }>
+  /** Cards by SHA-256, or by path for what has none yet. */
+  cards: Record<string, Partial<ModelCard>>
+  /** Where downloaded files came from, by path. */
+  sources: Record<string, ModelSource>
+}
+
+/** A file or folder model a scan came across. */
+interface Seen {
+  path: string
+  folder: boolean
+  size: number
+  modified: number
+  tool?: string
+}
+
+/** How deep a scan goes below each folder. */
+const MAX_DEPTH = 6
+/** Hashing a big folder takes minutes; its progress is passed on at most this often, in ms. */
+const HASHED_EVERY_MS = 1000
+/** File names that say nothing; such a file is named after its folder. */
+const GENERIC = new Set(['model', 'diffusion_pytorch_model', 'pytorch_lora_weights', 'adapter_model', 'lora'])
+
+const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + sep)
+const nameOf = (path: string) => {
+  const stem = basename(path, extname(path))
+  return GENERIC.has(stem) ? basename(dirname(path)) : stem
+}
+
+export class ModelLibrary {
+  /** The app's own models folder, where downloads go. */
+  readonly dir: string
+  readonly #file: string
+  readonly #changed: (state: ModelsState) => void
+  readonly #log: (message: string) => void
+  #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {} }
+  #seen: Seen[] = []
+  #missing = new Set<string>()
+  #rules: ClassifierRule[] = []
+  /** Files to open again: a plugin's rule may name what the app's table could not. */
+  readonly #reread = new Set<string>()
+  /** SHA-256 of files the queue checked as it downloaded them, so they need not be read again. */
+  readonly #hashes = new Map<string, string>()
+  /** Files that could not be read to hash this session. */
+  readonly #unhashable = new Set<string>()
+  #entries: ModelEntry[] = []
+  #running: Promise<void> = Promise.resolve()
+  #queued: Promise<void> | null = null
+  #scanning = false
+  #hashing: Promise<void> | null = null
+  #timer: NodeJS.Timeout | undefined
+  #saving = Promise.resolve()
+  #closed = false
+
+  constructor(file: string, dir: string, changed: (state: ModelsState) => void, log: (message: string) => void) {
+    this.#file = file
+    this.dir = dir
+    this.#changed = changed
+    this.#log = log
+  }
+
+  /** Reads what is kept, then looks through the folders in the background. */
+  async load(): Promise<void> {
+    try {
+      this.#saved = { ...this.#saved, ...(JSON.parse(await readFile(this.#file, 'utf8')) as Partial<Saved>) }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+  }
+
+  state(): ModelsState {
+    const count = (path: string) => this.#seen.filter((s) => inside(s.path, path)).length
+    const scanned = this.#seen.length > 0 || !this.#scanning
+    return {
+      models: this.#entries,
+      folders: [
+        { path: this.dir, own: true, ...(scanned ? { count: count(this.dir) } : {}) },
+        ...this.#saved.imports.map((i): ModelFolder => ({
+          ...i,
+          ...(scanned ? { count: count(i.path) } : {}),
+          ...(this.#missing.has(i.path) ? { problem: '路径不存在，可能已被移动或删除' } : {}),
+        })),
+      ],
+      busy: this.#scanning || this.#hashing !== null,
+    }
+  }
+
+  list(): ModelEntry[] {
+    return this.#entries
+  }
+
+  /**
+   * Looks through the folders again, opening only what is new or changed. A scan asked for while one runs runs once
+   * after it.
+   */
+  rescan(): Promise<void> {
+    if (this.#queued) return this.#queued
+    const scan = () => {
+      this.#queued = null
+      return this.#scan()
+    }
+    const queued = this.#running.then(scan, scan)
+    this.#queued = queued
+    // This chain only puts the scans in order; whoever asked for one hears how it went from `queued`.
+    this.#running = queued.then(
+      () => undefined,
+      () => undefined,
+    )
+    return queued
+  }
+
+  /** Resolves once the scans asked for so far and the hashing after them are done. */
+  async idle(): Promise<void> {
+    await this.#running
+    await this.#hashing
+  }
+
+  /** Uses files or folders where they are; a folder is looked through now and on every start. Nothing is copied. */
+  async import(paths: string[], tool?: string): Promise<void> {
+    for (const path of paths) {
+      if (!isAbsolute(path)) throw new Error('导入的位置要用完整路径')
+      if (!(await stat(path).catch(() => null))) throw new Error(`找不到 ${path}`)
+      if (inside(path, this.dir) || this.#saved.imports.some((i) => inside(path, i.path))) continue
+      // A folder imported around ones imported before covers them.
+      this.#saved.imports = [...this.#saved.imports.filter((i) => !inside(i.path, path)), { path, ...(tool ? { tool } : {}) }]
+    }
+    await this.#save()
+    await this.rescan()
+  }
+
+  /** Stops using an imported folder or file; nothing is deleted. */
+  async forget(path: string): Promise<void> {
+    this.#saved.imports = this.#saved.imports.filter((i) => i.path !== path)
+    await this.#save()
+    await this.rescan()
+  }
+
+  /** Deletes a model the app downloaded, with its copies in the app's folder. Imported models are only ever forgotten. */
+  async remove(id: string): Promise<void> {
+    const entry = this.#entries.find((e) => e.id === id)
+    if (!entry) throw new Error('模型库中没有这个模型')
+    if (!entry.downloaded) throw new Error('只能删除应用下载的模型；导入的模型请在「模型文件夹」中移除其文件夹')
+    for (const path of [entry.path, ...entry.copies]) if (inside(path, this.dir)) await rm(path, { recursive: true, force: true })
+    await this.rescan()
+  }
+
+  /** Adds to a model's card; an empty value clears that field. */
+  async setCard(id: string, card: Partial<ModelCard>): Promise<void> {
+    const entry = this.#entries.find((e) => e.id === id)
+    if (!entry) throw new Error('模型库中没有这个模型')
+    const key = entry.sha256 ?? entry.path
+    const merged: Partial<ModelCard> = { ...this.#saved.cards[key], ...card }
+    for (const [field, value] of Object.entries(merged)) {
+      if (value === '' || (Array.isArray(value) && value.length === 0)) delete merged[field as keyof ModelCard]
+    }
+    this.#saved.cards[key] = merged
+    await this.#save()
+    this.#build()
+  }
+
+  /**
+   * What a plugin knows of a file or folder: listed in place when it is in none of the library's folders, and its kind,
+   * family and card as the plugin says. Saying again what is already known changes nothing.
+   */
+  async register(entry: { path: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> }): Promise<void> {
+    const before = JSON.stringify([this.#saved.told[entry.path], this.#saved.cards])
+    const told = { ...this.#saved.told[entry.path] }
+    if (entry.kind) told.kind = entry.kind
+    if (entry.architecture) told.architecture = entry.architecture
+    if (told.kind || told.architecture) this.#saved.told[entry.path] = told
+    const sha256 = this.#saved.known[entry.path]?.sha256
+    if (entry.card) this.#saved.cards[sha256 ?? entry.path] = { ...this.#saved.cards[sha256 ?? entry.path], ...entry.card }
+    const listed = this.#seen.some((s) => s.path === entry.path)
+    if (!listed) await this.import([entry.path])
+    else if (JSON.stringify([this.#saved.told[entry.path], this.#saved.cards]) !== before) {
+      await this.#save()
+      this.#build()
+    }
+  }
+
+  /** Adds a plugin's rule; folders, and files the app's table could not name, are looked at again, as the rule may name them. */
+  classify(rule: ClassifierRule): void {
+    if (this.#rules.some((r) => JSON.stringify(r) === JSON.stringify(rule))) return
+    this.#rules.push(rule)
+    for (const [path, known] of Object.entries(this.#saved.known)) {
+      const unnamed = known.format === 'safetensors' && !known.architecture
+      if ((rule.folder && known.format === 'folder') || (rule.tensors && unnamed)) this.#reread.add(path)
+    }
+    void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+  }
+
+  /** A download into the app's folder is done: what its asker said of it, and the hash the queue checked. */
+  async downloaded(
+    file: string,
+    meta: {
+      url?: string
+      sha256?: string
+      kind?: ModelKind
+      architecture?: string
+      card?: Partial<ModelCard>
+      site?: string
+      page?: string
+    },
+  ): Promise<void> {
+    const { url, sha256, kind, architecture, card, site, page } = meta
+    this.#saved.sources[file] = { ...(url ? { url } : {}), ...(site ? { site } : {}), ...(page ? { page } : {}) }
+    if (kind || architecture) this.#saved.told[file] = { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) }
+    if (card) this.#saved.cards[sha256 ?? file] = { ...this.#saved.cards[sha256 ?? file], ...card }
+    if (sha256) this.#hashes.set(file, sha256)
+    await this.#save()
+    await this.rescan()
+  }
+
+  /** Stops hashing and waits for the last save. */
+  async close(): Promise<void> {
+    this.#closed = true
+    clearTimeout(this.#timer)
+    await this.#hashing
+    await this.#saving
+  }
+
+  async #scan(): Promise<void> {
+    this.#scanning = true
+    this.#emit()
+    try {
+      const seen: Seen[] = []
+      this.#missing = new Set()
+      for (const root of [{ path: this.dir } as { path: string; tool?: string }, ...this.#saved.imports]) {
+        const info = await stat(root.path).catch(() => null)
+        if (!info) {
+          if (root.path !== this.dir) this.#missing.add(root.path)
+        } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen)
+        else if (FORMATS[extname(root.path).toLowerCase()])
+          seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
+      }
+      const known: Record<string, Known> = {}
+      for (const s of seen) {
+        const kept = this.#saved.known[s.path]
+        const same = kept && kept.size === s.size && kept.modified === s.modified
+        if (same && !this.#reread.has(s.path)) {
+          known[s.path] = kept
+          continue
+        }
+        const what = s.folder ? await this.#folderKind(s.path) : await classifyFile(s.path, this.#rules)
+        if (!what) continue
+        const sha256 = (same ? kept.sha256 : undefined) ?? this.#hashes.get(s.path)
+        known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}) }
+      }
+      this.#reread.clear()
+      this.#saved.known = known
+      this.#seen = seen.filter((s) => known[s.path])
+      await this.#save()
+    } finally {
+      this.#scanning = false
+    }
+    this.#build()
+    this.#hashing ??= this.#hashAll().finally(() => {
+      this.#hashing = null
+      this.#build()
+    })
+  }
+
+  async #folderKind(dir: string) {
+    const names = await readdir(dir)
+    return classifyFolder(dir, names, this.#rules)
+  }
+
+  /** Adds the model files under `dir`, or `dir` itself when it is one model of several files. */
+  async #visit(dir: string, depth: number, tool: string | undefined, seen: Seen[]): Promise<void> {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return // a folder that went away or cannot be read has nothing to offer
+    }
+    if (
+      await classifyFolder(
+        dir,
+        entries.map((e) => e.name),
+        this.#rules,
+      )
+    ) {
+      const files = await readdir(dir, { recursive: true, withFileTypes: true })
+      const sizes = await Promise.all(files.filter((f) => f.isFile()).map((f) => stat(join(f.parentPath, f.name))))
+      seen.push({
+        path: dir,
+        folder: true,
+        size: sizes.reduce((sum, s) => sum + s.size, 0),
+        modified: Math.max(0, ...sizes.map((s) => s.mtimeMs)),
+        ...(tool ? { tool } : {}),
+      })
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const path = join(dir, entry.name)
+      if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen)
+      else if (entry.isFile() && FORMATS[extname(entry.name).toLowerCase()]) {
+        const info = await stat(path).catch(() => null)
+        if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
+      }
+    }
+  }
+
+  /** Works out the files' hashes one at a time, smallest first, until all are known or the library closes. */
+  async #hashAll(): Promise<void> {
+    for (;;) {
+      const next = this.#seen
+        .filter((s) => !s.folder && !this.#saved.known[s.path]?.sha256 && !this.#unhashable.has(s.path))
+        .sort((a, b) => a.size - b.size)[0]
+      if (!next || this.#closed) return
+      const sha256 = await this.#hash(next.path)
+      if (sha256 === null) {
+        if (!this.#closed) this.#unhashable.add(next.path)
+        continue
+      }
+      const known = this.#saved.known[next.path]
+      if (!known || known.size !== next.size || known.modified !== next.modified) continue
+      known.sha256 = sha256
+      const card = this.#saved.cards[next.path]
+      if (card) {
+        this.#saved.cards[sha256] = { ...card, ...this.#saved.cards[sha256] }
+        delete this.#saved.cards[next.path]
+      }
+      await this.#save()
+      this.#timer ??= setTimeout(() => {
+        this.#timer = undefined
+        this.#build()
+      }, HASHED_EVERY_MS)
+    }
+  }
+
+  /** The file's SHA-256; null when it cannot be read, or the library closed meanwhile. */
+  async #hash(path: string): Promise<string | null> {
+    const hash = createHash('sha256')
+    try {
+      for await (const chunk of createReadStream(path)) {
+        if (this.#closed) return null
+        hash.update(chunk as Buffer)
+      }
+    } catch (error) {
+      this.#log(`could not read ${path} to hash it: ${String(error)}`)
+      return null
+    }
+    return hash.digest('hex')
+  }
+
+  /** The entries from what the last scan saw, the same bytes in several places as one; then tells listeners. */
+  #build(): void {
+    const { known, told, cards, sources } = this.#saved
+    const bySha = new Map<string, ModelEntry>()
+    const entries: ModelEntry[] = []
+    // The app's own copy first, so the one listed is the one removing deletes.
+    const seen = [...this.#seen].sort((a, b) => Number(inside(b.path, this.dir)) - Number(inside(a.path, this.dir)))
+    for (const s of seen) {
+      const k = known[s.path]!
+      const same = k.sha256 ? bySha.get(k.sha256) : undefined
+      if (same) {
+        same.copies.push(s.path)
+        continue
+      }
+      const said = told[s.path]
+      const architecture = said?.architecture ?? k.architecture
+      const entry: ModelEntry = {
+        id: k.sha256 ? `sha256:${k.sha256}` : `path:${s.path}`,
+        ...(k.sha256 ? { sha256: k.sha256 } : {}),
+        path: s.path,
+        copies: [],
+        kind: said?.kind ?? k.kind,
+        ...(architecture ? { architecture } : {}),
+        format: k.format,
+        size: s.size,
+        modified: s.modified,
+        downloaded: inside(s.path, this.dir),
+        source: { ...(s.tool ? { tool: s.tool } : {}), ...sources[s.path] },
+        card: { name: nameOf(s.path), ...cards[s.path], ...(k.sha256 ? cards[k.sha256] : {}) },
+      }
+      if (k.sha256) bySha.set(k.sha256, entry)
+      entries.push(entry)
+    }
+    this.#entries = entries.sort((a, b) => a.card.name.localeCompare(b.card.name))
+    this.#emit()
+  }
+
+  #emit(): void {
+    this.#changed(this.state())
+  }
+
+  #save(): Promise<void> {
+    const write = () => writeAtomic(this.#file, JSON.stringify(this.#saved))
+    // Saves run one after another; one that failed was reported to its caller and does not stop the next.
+    this.#saving = this.#saving.then(write, write)
+    return this.#saving
+  }
+}

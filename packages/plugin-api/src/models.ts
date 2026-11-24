@@ -1,0 +1,114 @@
+/**
+ * The app's model library and download queue, one of each for every plugin. The library lists the model files and
+ * folders on this machine that the app downloaded or the user pointed it at; a file is listed once, whichever folder or
+ * plugin it came from, and used where it is, never copied. The queue downloads everything big, in order of priority, a
+ * few at a time, through the user's proxy and within their bandwidth limit, and carries on after the app restarts.
+ */
+
+/**
+ * What a model file is for. `model` is an image model, a whole checkpoint or a diffusion model on its own; `video` is
+ * a video model; `control` a ControlNet or other control adapter; `lora` takes in LyCORIS and the like.
+ */
+export type ModelKind = 'model' | 'video' | 'text-encoder' | 'vae' | 'lora' | 'control' | 'embedding' | 'upscaler' | 'other'
+
+/** How it is stored. A `folder` is one model of several files, such as a diffusers folder. */
+export type ModelFormat = 'safetensors' | 'gguf' | 'ckpt' | 'folder'
+
+/** What the user or a plugin wrote down about a model. */
+export interface ModelCard {
+  name: string
+  /** The http(s) address of a picture it made. */
+  cover?: string
+  /** Words a prompt needs for a LoRA or embedding to show. */
+  triggerWords?: string[]
+  /** Settings it works best with, e.g. `{ steps: 28, cfg: 3.5 }`. */
+  settings?: Record<string, string | number>
+  licence?: string
+  notes?: string
+}
+
+/** Where a model came from. */
+export interface ModelSource {
+  /** The address it was downloaded from. */
+  url?: string
+  /** The site it was found on, e.g. Hugging Face, and its page there. */
+  site?: string
+  page?: string
+  /** The tool whose folder it is in, e.g. ComfyUI. */
+  tool?: string
+}
+
+export interface ModelEntry {
+  /** `sha256:<hex>` of its bytes once worked out, `path:<path>` until then and for folders. */
+  id: string
+  sha256?: string
+  /** Where it is used from. */
+  path: string
+  /** Other places holding the same bytes, which are not listed on their own. */
+  copies: string[]
+  kind: ModelKind
+  /** The family it is or is made for: sd1, sd2, sdxl, sd3, flux, moss-image, wan, hunyuan-video, ltx…; absent when unknown. */
+  architecture?: string
+  format: ModelFormat
+  /** Bytes; a folder's files together. */
+  size: number
+  /** When it last changed, in ms since the epoch. */
+  modified: number
+  /** The app downloaded it, so removing it deletes it. Anything else is only ever forgotten. */
+  downloaded: boolean
+  source: ModelSource
+  card: ModelCard
+}
+
+/**
+ * Teaches the library a kind of file or folder. Plugins' rules are tried before the app's own, the first that matches
+ * wins. A rule gives `tensors`, `folder` or both.
+ */
+export interface ClassifierRule {
+  kind: ModelKind
+  architecture?: string
+  /** A safetensors file matches when, for each of these, one of its tensor names contains it. */
+  tensors?: string[]
+  /** A folder matches when it holds all of these; it is then one model, and the files in it are not listed. */
+  folder?: string[]
+}
+
+/** `paused` and `queued` downloads keep what they have and carry on; `failed` ones say why in `problem`. */
+export type DownloadState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
+
+export interface DownloadRequest {
+  /** Mirrors of the same file, tried in turn when one fails. */
+  urls: string[]
+  /** Where it goes, as a relative path: in the library's folder (`models.dir`) for `models`, else the plugin's data folder. */
+  file: string
+  into: 'models' | 'data'
+  /** What the queue shows. */
+  name: string
+  /** Bytes; asked of the server when not given. */
+  size?: number
+  /** The file's SHA-256 in hex; a file that does not match is deleted and the download fails. */
+  sha256?: string
+  /** Higher goes first; 0 when left out. */
+  priority?: number
+  /** Sent with every request for it, e.g. Authorization or Cookie. Kept with the queue, never logged or shown. */
+  headers?: Record<string, string>
+  /** For a download `into` the models: what the library should know of it once it is there. */
+  model?: { kind?: ModelKind; architecture?: string; card?: Partial<ModelCard>; site?: string; page?: string }
+}
+
+export interface DownloadInfo {
+  id: string
+  name: string
+  /** The plugin that asked for it. */
+  owner: string
+  /** Where it goes, as an absolute path. */
+  file: string
+  state: DownloadState
+  priority: number
+  /** Bytes on disk so far. */
+  bytes: number
+  size?: number
+  bytesPerSecond?: number
+  etaSeconds?: number
+  problem?: string
+}

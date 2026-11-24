@@ -3,11 +3,13 @@
  * chunks, a few at a time, into `<target>.part`, and the chunks already written are listed in `<target>.part.json`, so
  * a new attempt fetches only what is missing. Every URL must serve the same bytes (mirrors of one file); a chunk that
  * fails is tried again from the next URL. The finished file is checked against its SHA-256 before it takes its name.
- * Shared by the kernel and the plugin host; plugins reach it through their context's `net.download`.
+ * Shared by the kernel, whose download queue runs it, and the plugin host, where plugins reach it through their
+ * context's `net.download`.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { setGlobalProxyFromEnv } from 'node:http'
 import { dirname } from 'node:path'
 
 export interface FileToFetch {
@@ -17,6 +19,15 @@ export interface FileToFetch {
   /** Bytes; asked of the server when not given. */
   size?: number
   sha256?: string
+  /** Sent with every request, e.g. Authorization. */
+  headers?: Record<string, string>
+}
+
+export interface DownloadOptions {
+  /** Bytes per Range request; the part file's map is only reused by a download with the same. */
+  chunk?: number
+  /** Waits as long as receiving `bytes` more should take, to keep within a bandwidth limit. */
+  throttle?(bytes: number): Promise<void>
 }
 
 const CHUNK = 16 * 2 ** 20
@@ -31,22 +42,40 @@ interface Progress {
   done: number[]
 }
 
-async function sha256Of(path: string): Promise<string> {
+export async function sha256Of(path: string): Promise<string> {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
   return hash.digest('hex')
 }
 
-/** The file's size from the server, or null when it does not say. */
-async function sizeOf(url: string, signal: AbortSignal): Promise<number | null> {
-  const response = await fetch(url, { method: 'HEAD', redirect: 'follow', signal })
-  const length = Number(response.headers.get('content-length'))
-  return response.ok && length > 0 ? length : null
+/** The file's size from the first mirror that answers, or null when it does not say. */
+async function sizeOf(file: FileToFetch, signal: AbortSignal): Promise<number | null> {
+  for (const [i, url] of file.urls.entries()) {
+    try {
+      const response = await fetch(url, { method: 'HEAD', headers: file.headers ?? {}, redirect: 'follow', signal })
+      const length = Number(response.headers.get('content-length'))
+      return response.ok && length > 0 ? length : null
+    } catch (error) {
+      if (signal.aborted || i === file.urls.length - 1) throw error
+    }
+  }
+  return null
+}
+
+let unsetProxy: (() => void) | undefined
+
+/**
+ * Sends every request this process makes through `proxy` (an http or https address), or straight out when it is
+ * empty. Requests to this machine never go through it.
+ */
+export function useProxy(proxy: string): void {
+  unsetProxy?.()
+  unsetProxy = proxy ? setGlobalProxyFromEnv({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1,::1' }) : undefined
 }
 
 /** A file of unknown size cannot be fetched in chunks; it comes in one piece and starts over when interrupted. */
-async function whole(file: FileToFetch, signal: AbortSignal, received: (bytes: number) => void): Promise<void> {
-  const response = await fetch(file.urls[0]!, { redirect: 'follow', signal })
+async function whole(file: FileToFetch, signal: AbortSignal, received: (bytes: number) => void, options: DownloadOptions): Promise<void> {
+  const response = await fetch(file.urls[0]!, { headers: file.headers ?? {}, redirect: 'follow', signal })
   if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
   const handle = await open(`${file.target}.part`, 'w')
   let bytes = 0
@@ -55,6 +84,7 @@ async function whole(file: FileToFetch, signal: AbortSignal, received: (bytes: n
       await handle.write(piece)
       bytes += piece.byteLength
       received(bytes)
+      await options.throttle?.(piece.byteLength)
     }
   } finally {
     await handle.close()
@@ -69,14 +99,14 @@ export async function download(
   file: FileToFetch,
   signal: AbortSignal,
   received: (bytes: number, total?: number) => void,
-  chunk = CHUNK,
+  options: DownloadOptions = {},
 ): Promise<void> {
   const part = `${file.target}.part`
   const map = `${part}.json`
   await mkdir(dirname(file.target), { recursive: true })
-  const size = file.size ?? (await sizeOf(file.urls[0]!, signal))
-  if (size === null) await whole(file, signal, received)
-  else await chunked({ ...file, size }, signal, (bytes) => received(bytes, size), chunk)
+  const size = file.size ?? (await sizeOf(file, signal))
+  if (size === null) await whole(file, signal, received, options)
+  else await chunked({ ...file, size }, signal, (bytes) => received(bytes, size), options)
   if (file.sha256 && (await sha256Of(part)) !== file.sha256) {
     await rm(part, { force: true })
     await rm(map, { force: true })
@@ -90,8 +120,9 @@ async function chunked(
   file: FileToFetch & { size: number },
   signal: AbortSignal,
   received: (bytes: number) => void,
-  chunk: number,
+  options: DownloadOptions,
 ): Promise<void> {
+  const chunk = options.chunk ?? CHUNK
   const part = `${file.target}.part`
   const map = `${part}.json`
   const kept = await readFile(map, 'utf8')
@@ -111,7 +142,7 @@ async function chunked(
     const fetchChunk = async (i: number, url: string) => {
       const start = i * chunk
       const end = start + length(i) - 1
-      const response = await fetch(url, { headers: { range: `bytes=${start}-${end}` }, redirect: 'follow', signal })
+      const response = await fetch(url, { headers: { ...file.headers, range: `bytes=${start}-${end}` }, redirect: 'follow', signal })
       // A server may answer a range that covers the whole file with the whole file.
       const whole = response.status === 200 && start === 0 && end === file.size - 1
       if ((response.status !== 206 && !whole) || !response.body) {
@@ -126,6 +157,7 @@ async function chunked(
           at += piece.byteLength
           bytes += piece.byteLength
           received(bytes)
+          await options.throttle?.(piece.byteLength)
         }
         if (at !== end + 1) throw new Error('连接断了，这一段没下完')
       } catch (error) {

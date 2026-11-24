@@ -42,7 +42,7 @@ describe('download', () => {
     const target = join(dir, 'model.safetensors')
     await writeFile(`${target}.part`, Buffer.concat([content.subarray(0, 16), Buffer.alloc(content.length - 16)]))
     await writeFile(`${target}.part.json`, JSON.stringify({ size: content.length, chunk: CHUNK, sha256, done: [0, 1] }))
-    await download({ urls: [url], target, size: content.length, sha256 }, new AbortController().signal, () => {}, CHUNK)
+    await download({ urls: [url], target, size: content.length, sha256 }, new AbortController().signal, () => {}, { chunk: CHUNK })
     expect(ranges.sort()).toEqual(['16-23', '24-31', '32-35'])
     expect(await readFile(target)).toEqual(content)
     await expect(stat(`${target}.part.json`)).rejects.toThrow()
@@ -51,7 +51,7 @@ describe('download', () => {
   it('asks the server for the size when it is not given', async () => {
     const target = join(dir, 'uv.tar.gz')
     const totals: (number | undefined)[] = []
-    await download({ urls: [url], target, sha256 }, new AbortController().signal, (_, total) => totals.push(total), CHUNK)
+    await download({ urls: [url], target, sha256 }, new AbortController().signal, (_, total) => totals.push(total), { chunk: CHUNK })
     expect(await readFile(target)).toEqual(content)
     expect(totals.at(-1)).toBe(content.length)
   })
@@ -60,7 +60,7 @@ describe('download', () => {
     const target = join(dir, 'model.safetensors')
     const wrong = 'f'.repeat(64)
     await expect(
-      download({ urls: [url], target, size: content.length, sha256: wrong }, new AbortController().signal, () => {}, CHUNK),
+      download({ urls: [url], target, size: content.length, sha256: wrong }, new AbortController().signal, () => {}, { chunk: CHUNK }),
     ).rejects.toThrow('SHA-256')
     for (const path of [target, `${target}.part`, `${target}.part.json`]) await expect(stat(path)).rejects.toThrow()
   })
