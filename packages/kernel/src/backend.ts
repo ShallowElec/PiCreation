@@ -6,8 +6,19 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import type { BackendCatalog, CheckResult, GenerateRequest, JobState, LibraryState, Made, Output, Progress } from '@picreation/plugin-api'
-import type { BackendInfo, LibraryMethod, PluginSetting } from './shared/api'
+import type {
+  BackendCatalog,
+  CheckResult,
+  Cost,
+  Credentials,
+  GenerateRequest,
+  JobState,
+  LibraryState,
+  Made,
+  Output,
+  Progress,
+} from '@picreation/plugin-api'
+import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
 import type { Input, Recipe } from './shared/image'
 import type { Size, Step } from './shared/steps'
 import { runEdit, type Bitmap, type Codec, type Engine } from './edits'
@@ -56,6 +67,7 @@ export interface Runner {
 
 /** One call to a backend's `generate` (or its `resume`, with `state`). */
 export interface Call {
+  credentials: Credentials
   signal: AbortSignal
   progress(progress: Progress): void
   submitted(state: JobState): void
@@ -64,8 +76,9 @@ export interface Call {
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
 export interface BackendCalls {
-  check(backend: string, request: GenerateRequest): Promise<CheckResult>
+  check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult>
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
+  balance(backend: string, credentials: Credentials): Promise<Cost | null>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
 }
 
@@ -81,6 +94,14 @@ interface Ready {
   backend: string
   catalog: BackendCatalog
   calls: BackendCalls
+  credentials: Credentials
+}
+
+/** A plugin's credentials as the page sees them, their values, and the title of the first one it needs that is missing. */
+export interface PluginCredentials {
+  fields: CredentialInfo[]
+  values: Credentials
+  missing?: string
 }
 
 const nothing = (problem: string): BackendCatalog => ({
@@ -196,13 +217,20 @@ export class Backends {
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
   readonly #settings: (plugin: string) => PluginSetting[]
+  readonly #credentials: (plugin: string) => PluginCredentials
   #declared: DeclaredBackend[] = []
   #calls: BackendCalls | null = null
   #active: string
 
-  constructor(active: string, settings: (plugin: string) => PluginSetting[], changed: (info: BackendInfo) => void) {
+  constructor(
+    active: string,
+    settings: (plugin: string) => PluginSetting[],
+    credentials: (plugin: string) => PluginCredentials,
+    changed: (info: BackendInfo) => void,
+  ) {
     this.#active = active
     this.#settings = settings
+    this.#credentials = credentials
     this.#changed = changed
   }
 
@@ -258,8 +286,15 @@ export class Backends {
       name: declared?.name ?? this.#active,
       backends: this.#declared.map((d) => ({ id: d.id, name: d.name, ready: this.#catalogs.get(d.id)?.ready ?? false })),
       settings: declared ? this.#settings(declared.plugin) : [],
+      credentials: declared ? this.#credentials(declared.plugin).fields : [],
       ...(library ? { library } : {}),
     }
+  }
+
+  /** What is left on the active backend's account; null when it does not tell. */
+  async balance(): Promise<Cost | null> {
+    const { backend, calls, credentials } = this.#ready()
+    return calls.balance(backend, credentials)
   }
 
   /** A runner that reads input pictures from a project's assets, and decodes them with `codec` for edit steps. */
@@ -285,14 +320,17 @@ export class Backends {
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
-    const { backend, catalog, calls } = this.#ready()
-    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')))
+    const { backend, catalog, calls, credentials } = this.#ready()
+    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
   }
 
   #ready(): Ready {
     const info = this.info()
     if (!info.ready || !this.#calls) throw new Error(info.problem ?? '后端还没准备好')
-    return { backend: this.#active, catalog: info, calls: this.#calls }
+    const plugin = this.#declared.find((d) => d.id === this.#active)?.plugin
+    const credentials = plugin ? this.#credentials(plugin) : { fields: [], values: {} }
+    if (credentials.missing) throw new Error(`请先在「设置 › 插件」中填写「${info.name}」的${credentials.missing}`)
+    return { backend: this.#active, catalog: info, calls: this.#calls, credentials: credentials.values }
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
@@ -316,7 +354,7 @@ export class Backends {
 
   async #generate(job: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
     const { signal } = hooks
-    const { backend, catalog, calls } = await this.#started(signal)
+    const { backend, catalog, calls, credentials } = await this.#started(signal)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {
@@ -327,6 +365,7 @@ export class Backends {
         let last = 0
         const state = i === hooks.from?.index ? hooks.from.state : undefined
         const made = await calls.generate(backend, request, {
+          credentials,
           signal,
           ...(state === undefined ? {} : { state }),
           submitted: (s) => hooks.submitted(i, s),
@@ -359,7 +398,7 @@ export class Backends {
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
   ): Promise<{ bitmap: Bitmap; seed: number }> {
-    const { backend, catalog, calls } = await this.#started(signal)
+    const { backend, catalog, calls, credentials } = await this.#started(signal)
     const needs = mask ? 'inpaint' : 'image-to-image'
     const can = catalog.models.find((m) => m.id === recipe.model)?.capabilities ?? catalog.capabilities
     if (!can.includes(needs)) throw new Error(mask ? '当前模型不能局部重绘' : '当前模型不能重绘')
@@ -384,6 +423,7 @@ export class Backends {
       let last = 0
       const made = validOutputs(
         await calls.generate(backend, request, {
+          credentials,
           signal,
           // An edit step runs again after a restart rather than being picked up, so there is nothing to keep.
           submitted: () => undefined,

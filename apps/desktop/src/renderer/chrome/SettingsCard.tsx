@@ -19,6 +19,7 @@ import {
   thumbUrl,
   type AnimationId,
   type ComponentInfo,
+  type CredentialInfo,
   type PluginInfo,
   type PluginSetting,
   type Preferences,
@@ -30,8 +31,9 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice } from '../canvas/controls'
 import { CancelButton, Heart } from '../icons'
+import { canMake } from '@picreation/kernel/shared/image'
 import { isEnter } from '../keys'
-import { MOD, tierName } from '../labels'
+import { MOD, money, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkle, sparkleOutline } from '../sparkle'
 import type { Shell } from '../../shared/shell'
@@ -61,7 +63,7 @@ const NAV: { title: string; sections: { id: Section; name: string; intro: string
   {
     title: '生成',
     sections: [
-      { id: 'engine', name: '引擎', intro: '用于生成图片的后端与推理引擎。' },
+      { id: 'engine', name: '引擎', intro: '用于生成图片和视频的后端与推理引擎，以及后端的账户。' },
       {
         id: 'models',
         name: '模型',
@@ -464,7 +466,7 @@ function NewPictures({ store }: { store: Store }) {
         {backend.models.length ? (
           <Choice
             value={settings.model}
-            options={backend.models.map((m) => ({ value: m.id, label: m.name }))}
+            options={backend.models.filter((m) => canMake(backend, m.id, 'image')).map((m) => ({ value: m.id, label: m.name }))}
             onChange={(id) => {
               const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
               save({ model: id, tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? '') })
@@ -628,6 +630,14 @@ function Engine({ store }: { store: Store }) {
           {backend.busy && <span className="quiet">{backend.busy}</span>}
         </Row>
       </Group>
+      {backend.credentials.length > 0 && (
+        <Group title="账户" note="凭据加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
+          {backend.credentials.map((c) => (
+            <CredentialRow key={c.key} c={c} />
+          ))}
+          <Balance />
+        </Group>
+      )}
       {engines.length > 0 && (
         <Group title="引擎版本" note="已根据本机显卡推荐合适的版本。安装后将自动检查新版本。">
           <ul className="library">
@@ -1085,9 +1095,9 @@ function PluginList({ store }: { store: Store }) {
                     {[PLUGIN_STATE[p.state], p.reason, p.builtIn ? `v${p.version}` : p.id].filter(Boolean).join(' · ')}
                   </small>
                   <span className="links">
-                    {p.settings.length > 0 && (
+                    {p.settings.length + p.credentials.length > 0 && (
                       <button className="link" onClick={() => setOpen(open === p.id ? null : p.id)}>
-                        {open === p.id ? '收起设置' : `设置（${p.settings.length}）`}
+                        {open === p.id ? '收起设置' : `设置（${p.settings.length + p.credentials.length}）`}
                       </button>
                     )}
                     {shell && (
@@ -1115,6 +1125,9 @@ function PluginList({ store }: { store: Store }) {
                 <div className="plugin-settings">
                   {p.settings.map((setting) => (
                     <PluginSettingRow key={setting.key} setting={setting} />
+                  ))}
+                  {p.credentials.map((c) => (
+                    <CredentialRow key={c.key} c={c} />
                   ))}
                 </div>
               )}
@@ -1233,6 +1246,65 @@ function ComponentList({ store }: { store: Store }) {
         </button>
       </Foot>
     </>
+  )
+}
+
+/**
+ * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
+ * and pressing Enter replaces it.
+ */
+function CredentialRow({ c }: { c: CredentialInfo }) {
+  const [draft, setDraft] = useState(c.value ?? '')
+  const save = (value: string) =>
+    void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
+  const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
+  return (
+    <Row label={c.title} note={c.description}>
+      <span className="credential">
+        <input
+          type={c.type === 'secret' ? 'password' : 'text'}
+          value={draft}
+          aria-label={c.title}
+          placeholder={c.type === 'secret' && c.saved ? '•••••••• 已保存' : c.optional ? '选填' : '必填'}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && changed && save(draft)}
+        />
+        {changed ? (
+          <button className="link" onClick={() => save(draft)}>
+            保存
+          </button>
+        ) : (
+          c.saved && (
+            <button
+              className="link quiet-link"
+              onClick={() => {
+                setDraft('')
+                save('')
+              }}
+            >
+              清除
+            </button>
+          )
+        )}
+      </span>
+    </Row>
+  )
+}
+
+/** What is left on the account of the backend in use, asked for on request since it costs the provider a call. */
+function Balance() {
+  const [said, setSaid] = useState<string | null>(null)
+  return (
+    <Row label="账户余额">
+      <span className="links">
+        {said && <span>{said}</span>}
+        <button className="link" onClick={() => void api.balance().then((b) => setSaid(b ? money(b) : '该后端不提供余额查询'), act.failed)}>
+          查询
+        </button>
+      </span>
+    </Row>
   )
 }
 

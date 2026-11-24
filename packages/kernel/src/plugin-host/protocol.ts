@@ -4,6 +4,8 @@ import type {
   CheckResult,
   ClassifierRule,
   ComponentId,
+  Cost,
+  Credentials,
   DownloadInfo,
   DownloadRequest,
   GenerateRequest,
@@ -38,8 +40,17 @@ export type KernelMessage =
    * Ask a backend something; the answer comes back as a `result` with the same `call`. A `generate` with `state` picks
    * up a job submitted before a restart, by the backend's `resume`.
    */
-  | { type: 'call'; call: number; backend: string; method: 'check'; request: GenerateRequest }
-  | { type: 'call'; call: number; backend: string; method: 'generate'; request: GenerateRequest; state?: JobState }
+  | { type: 'call'; call: number; backend: string; method: 'check'; request: GenerateRequest; credentials: Credentials }
+  | {
+      type: 'call'
+      call: number
+      backend: string
+      method: 'generate'
+      request: GenerateRequest
+      credentials: Credentials
+      state?: JobState
+    }
+  | { type: 'call'; call: number; backend: string; method: 'balance'; credentials: Credentials }
   /** Ask a backend's library to do something; answered by a `result` with the same `call`. */
   | { type: 'library-call'; call: number; backend: string; method: LibraryMethod; args: unknown[] }
   | { type: 'cancel'; call: number }
@@ -82,5 +93,5 @@ export type HostMessage =
   /** A plugin queues a download, under the id given unless the file is downloading already; answered by `answered`. */
   | { type: 'enqueue'; request: number; id: string; download: string; wanted: DownloadRequest }
   | { type: 'cancel-download'; id: string; download: string }
-  | { type: 'result'; call: number; ok: true; value: CheckResult | Made | null }
+  | { type: 'result'; call: number; ok: true; value: CheckResult | Made | Cost | null }
   | { type: 'result'; call: number; ok: false; error: string }

@@ -6,6 +6,8 @@ import type {
   CheckResult,
   ClassifierRule,
   ComponentId,
+  Cost,
+  Credentials,
   DownloadInfo,
   DownloadRequest,
   GenerateRequest,
@@ -140,12 +142,25 @@ export class PluginHost {
     this.#send({ type: 'settings', id, settings })
   }
 
-  check(backend: string, request: GenerateRequest): Promise<CheckResult> {
-    return this.#call({ type: 'call', call: 0, backend, method: 'check', request }) as Promise<CheckResult>
+  check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult> {
+    return this.#call({ type: 'call', call: 0, backend, method: 'check', request, credentials }) as Promise<CheckResult>
   }
 
-  generate(backend: string, request: GenerateRequest, { signal, progress, submitted, state }: Call): Promise<Made> {
-    const message = { type: 'call', call: 0, backend, method: 'generate', request, ...(state === undefined ? {} : { state }) } as const
+  /** A `null` answer is a backend that does not tell. */
+  balance(backend: string, credentials: Credentials): Promise<Cost | null> {
+    return this.#call({ type: 'call', call: 0, backend, method: 'balance', credentials }) as Promise<Cost | null>
+  }
+
+  generate(backend: string, request: GenerateRequest, { credentials, signal, progress, submitted, state }: Call): Promise<Made> {
+    const message = {
+      type: 'call',
+      call: 0,
+      backend,
+      method: 'generate',
+      request,
+      credentials,
+      ...(state === undefined ? {} : { state }),
+    } as const
     return this.#call(message, signal, progress, submitted) as Promise<Made>
   }
 

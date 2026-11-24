@@ -204,7 +204,12 @@ async function call(message: Extract<KernelMessage, { type: 'call' }>): Promise<
   }
   try {
     if (message.method === 'check') {
-      const value = backend.check ? await backend.check(message.request) : { ok: true }
+      const value = backend.check ? await backend.check(message.request, message.credentials) : { ok: true }
+      send({ type: 'result', call: message.call, ok: true, value })
+      return
+    }
+    if (message.method === 'balance') {
+      const value = backend.balance ? await backend.balance(message.credentials) : null
       send({ type: 'result', call: message.call, ok: true, value })
       return
     }
@@ -212,6 +217,7 @@ async function call(message: Extract<KernelMessage, { type: 'call' }>): Promise<
     calls.set(message.call, abort)
     const job = {
       signal: abort.signal,
+      credentials: message.credentials,
       progress: (progress: Progress) => send({ type: 'progress', call: message.call, progress }),
       submitted: (state: JobState) => send({ type: 'submitted', call: message.call, state }),
     }

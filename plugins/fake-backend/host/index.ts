@@ -123,6 +123,10 @@ export function activate(context: PluginContext): void {
         ? { ok: false, reason: `显存不足：${r.width}×${r.height} 超过 ${BUDGET_MP} MP` }
         : { ok: true, seconds: ((r.steps + 3) * stepMs) / 1000 }
     },
+    balance: async (credentials) => {
+      if (!credentials['apiKey']) throw new Error('填写 API 密钥后才能查看余额')
+      return { amount: 100, currency: PRICE.currency }
+    },
     resume: (r, state, job) => collect(r, videoJob(state), job),
     async generate(r, job) {
       const seed = r.seed ?? Math.floor(Math.random() * 2 ** 31)
