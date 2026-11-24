@@ -23,7 +23,7 @@
 内核（`packages/kernel`）就是应用本身。`createKernel(options)`（`src/kernel.ts`）打开项目，返回一个对象，带有 `Api`（`src/shared/api.ts`）的调用和事件；测试在进程内直接调用它。`serve`（`src/http.ts`）把它放到 HTTP 上，这是其他一切访问它的唯一途径：
 
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入；返回结果的 JSON，或带 4xx、5xx 状态码的 `{ error }`。
-- 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`）。
+- 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`）。
 - 图片是 `GET /assets/<id>` 和 `GET /thumbs/<id>`（384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里）；id 是字节的哈希，所以可以永久缓存。`POST /assets` 存下请求体，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
 - 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
@@ -74,6 +74,14 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 插件的 host 入口都在同一个插件宿主进程里运行，由内核 fork 出来（`packages/kernel/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，内核最多重启它 3 次，之后不再重启；有两次崩溃时都正在激活的插件从此停用，其他插件照常激活。这是按时间判断的，所以一个在激活之后才把宿主弄崩的插件，可能让另一个插件背锅。每记一次都用掉 3 次重启中的一次，所以如果有两个插件都在激活时弄崩宿主，重启次数会用完，宿主就此停下。窗口始终正常工作。
 
 插件用 `context.log(message, level)` 写应用日志，级别为 `info`、`warn` 或 `error`（`packages/kernel/src/logs.ts`）。内核以 `kernel` 为来源记下自己的重要事件：插件激活、失败或被停用，宿主重启，跳过的插件文件夹，运行和保存失败。它在内存里保留最新的 1000 行供 `logs()` 读取，新行在 `log` 上最多每 250 ms 推送一次，并统计警告和错误，直到页面调用 `markLogsSeen()`；每一行都打印到内核的控制台，并追加到数据文件夹的 `logs/kernel.log`，超过 2 MB 后重新开始，上一份保留为 `kernel.1.log`。moss 插件记下 moss-server 的 stderr 和 `log` 事件、生成结束时 `done` 报告的警告（前面是描述的开头），以及引擎无法启动或退出。页面在角落图标行打开的面板里显示日志（`apps/desktop/src/renderer/chrome/LogPanel.tsx`），图标上标出未读的数量。
+
+## 模型与下载
+
+内核为所有后端和插件只维护一个模型库和一个下载队列。
+
+模型库（`packages/kernel/src/modelLibrary.ts`）列出数据文件夹里应用自己的 `models/`（下载都放在这里），以及用户导入的文件夹和文件中的每个模型文件（`.safetensors`、`.sft`、`.gguf`、`.ckpt`、`.pt`、`.pth`）和模型文件夹；导入的内容在原处使用，从不复制。扫描最深进入六层文件夹，在启动时、模型库每次变动后以及页面请求时进行。每一项（`packages/plugin-api/src/models.ts` 里的 `ModelEntry`）有种类（图像模型、视频模型、文本编码器、VAE、LoRA、构图适配器、文本嵌入、放大模型或其他）、能判断时的所属系列、大小、来源，以及由插件和用户填写的资料卡（名称、封面地址、触发词、推荐设置、许可、备注）。文件是什么由它的 safetensors 文件头判断：`classify.ts` 把张量名和元数据与一张系列表（SD 1.5、SD 2、SDXL、SD 3、Flux、Wan、HunyuanVideo、LTX-Video）对照，表认不出的文件和文件夹可由插件添加规则。diffusers 文件夹（`model_index.json`）或插件规则描述的文件夹算作一个模型。GGUF 和 pickle 文件不打开，由所在的工具文件夹（`loras/`、`vae/` 等）确定种类，否则为 `other`。每个文件是什么、以及在后台从最小的文件开始算出的 SHA-256，按路径、大小和修改时间记在 `library.json` 里，所以重新扫描只打开新增或改动过的文件。多处相同的内容只算一项，应用自己的那份排在前面，其余作为 `copies`；算出哈希后 id 为 `sha256:<hex>`，之前为 `path:<路径>`。只有应用自己文件夹里的模型可以删除；导入的文件夹和文件只会被移除，不会被删除。
+
+下载队列（`downloads.ts`）按优先级、同级按请求顺序运行，默认同时两个，用户可设为 1 到 4 个；每个下载都走分块下载器（`download.ts`）：用 Range 请求写入 `<文件>.part`，完成的块记在 `<文件>.part.json`，镜像依次尝试，校验 SHA-256 后文件才改为正式名称。下载可以暂停、继续和取消（取消会删除部分文件），每秒数次报告已下载字节、速度和剩余时间。队列保存在 `downloads.json` 里，只有用户本人可读，连同每个请求的请求头（登录凭据、Cookie），请求头从不写入日志，也不发给页面；重启后，进行中的下载从部分文件继续。所有下载共用带宽限制；内核发出的每个请求都经过用户设置的代理（`setGlobalProxyFromEnv`；本机地址除外）。下载到模型库文件夹的文件完成后加入模型库，带上请求方给出的来源和资料卡。运行环境（`components.ts`）仍自行下载。
 
 ## 包边界
 
