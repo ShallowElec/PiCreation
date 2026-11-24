@@ -1,6 +1,17 @@
 /** What the kernel offers a page: the calls it answers and the events it pushes, as in-process types and over HTTP. */
 import type { Broadcast, Invocation, Outcome, ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, CheckResult, ComponentId, Cost, Library, LibraryState, LogLevel, ModelCard } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  Capability,
+  CheckResult,
+  ComponentId,
+  Cost,
+  Library,
+  LibraryState,
+  LogLevel,
+  ModelCard,
+  ModelChoice,
+} from '@picreation/plugin-api'
 import type { ExportOptions, ExportProgress, ExportResult, PicturePick, SheetOptions, ShareInfo } from './delivery'
 import type { Recipe } from './image'
 import type { DownloadsState, ModelsState, NetSettings } from './models'
@@ -37,11 +48,22 @@ export interface CredentialInfo {
 export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 export const LIBRARY_METHODS: readonly LibraryMethod[] = ['download', 'cancel', 'remove', 'use', 'refresh']
 
-/** The backend that makes pictures now, what it offers, and the others the user could pick. */
-export interface BackendInfo extends BackendCatalog {
+/** A model with the backend that runs it, and what it can do spelled out. */
+export interface BackendModel extends ModelChoice {
+  backend: string
+  capabilities: Capability[]
+}
+
+/**
+ * The backend that makes pictures now and what it offers, with the models of every other backend that is ready after
+ * its own, since a run goes to the backend whose model it uses; and the backends the user could pick.
+ */
+export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
   id: string
   name: string
-  backends: { id: string; name: string; ready: boolean }[]
+  models: BackendModel[]
+  /** `missing` is the title of the first credential the backend's plugin needs that is not filled in. */
+  backends: { id: string; name: string; plugin: string; ready: boolean; cloud?: boolean; missing?: string }[]
   /** The settings of the plugin the backend comes from. */
   settings: PluginSetting[]
   /** The credentials that plugin asks for. */
