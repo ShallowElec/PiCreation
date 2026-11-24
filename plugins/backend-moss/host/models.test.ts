@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { choicesFrom, walk, type Inspected } from './models.ts'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { choicesFrom, fromLibrary, type Inspected } from './models.ts'
 
 let dir: string
 beforeEach(async () => {
@@ -12,22 +13,35 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-describe('walk', () => {
-  it('finds bundles by their parts, and the weight files that are not a bundle’s parts', async () => {
+/** A library entry; only what `fromLibrary` reads matters. */
+const entry = (path: string, rest: Partial<ModelEntry>): ModelEntry => ({
+  id: `path:${path}`,
+  path,
+  copies: [],
+  kind: 'other',
+  format: 'safetensors',
+  size: 1,
+  modified: 1,
+  downloaded: false,
+  source: {},
+  card: { name: path },
+  ...rest,
+})
+
+describe('fromLibrary', () => {
+  it('takes MOSS bundles and the weight files of no other family from the library, whichever folder they are in', async () => {
     for (const part of ['transformer', 'text_encoder', 'tokenizer', 'vae'])
       await mkdir(join(dir, 'MOSS-Image/sft', part), { recursive: true })
     await writeFile(join(dir, 'MOSS-Image/sft/transformer/model.safetensors'), '')
-    await mkdir(join(dir, 'loras/film'), { recursive: true })
-    await writeFile(join(dir, 'loras/film/pytorch_lora_weights.safetensors'), '')
-    await writeFile(join(dir, 'loras/readme.txt'), '')
-    const found = await walk([dir])
+    const found = await fromLibrary([
+      entry(join(dir, 'MOSS-Image/sft'), { format: 'folder', kind: 'model', architecture: 'moss-image' }),
+      entry('/comfy/loras/film.safetensors', { kind: 'lora' }),
+      entry('/comfy/loras/sdxl-style.safetensors', { kind: 'lora', architecture: 'sdxl' }),
+      entry('/comfy/vae/flux2-vae.safetensors', { kind: 'vae', architecture: 'flux' }),
+      entry('/comfy/unet/flux-q4.gguf', { format: 'gguf', kind: 'model' }),
+    ])
     expect(found.bundles).toEqual([{ path: join(dir, 'MOSS-Image/sft'), complete: false }])
-    expect(found.files.map((f) => f.path)).toEqual([join(dir, 'loras/film/pytorch_lora_weights.safetensors')])
-  })
-
-  it('takes a weight file named on its own as a file to look at', async () => {
-    await writeFile(join(dir, 'vae.safetensors'), '')
-    expect((await walk([join(dir, 'vae.safetensors')])).files.map((f) => f.path)).toEqual([join(dir, 'vae.safetensors')])
+    expect(found.files.map((f) => f.path)).toEqual(['/comfy/loras/film.safetensors', '/comfy/vae/flux2-vae.safetensors'])
   })
 })
 

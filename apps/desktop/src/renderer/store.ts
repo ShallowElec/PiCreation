@@ -16,6 +16,7 @@ import type {
   Settings,
   Update,
 } from '@picreation/kernel/shared/api'
+import type { ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, onConnection, start } from './bridge'
 import { shell } from './shell'
@@ -35,6 +36,8 @@ export interface State {
   plugins: Plugins
   /** The runtimes the app provides to plugins (uv, Python, CUDA libraries). */
   components: ComponentInfo[]
+  /** The app's model library: every model file and folder it downloaded or was pointed at. */
+  models: ModelsState
   /** Warnings and errors in the log the user has not seen. */
   unseenLogs: number
   /** False while the connection to the kernel is lost and the page tries again. */
@@ -125,6 +128,8 @@ export async function connect(): Promise<Store> {
   api.on('plugins', (plugins) => (store ? store.set({ plugins }) : (earlyPlugins = plugins)))
   let earlyComponents: State['components'] | null = null
   api.on('components', (components) => (store ? store.set({ components }) : (earlyComponents = components)))
+  let earlyModels: ModelsState | null = null
+  api.on('models', (models) => (store ? store.set({ models }) : (earlyModels = models)))
   let earlyUnseen: number | null = null
   api.on('log', ({ unseen }) => (store ? store.set({ unseenLogs: unseen }) : (earlyUnseen = unseen)))
   onConnection((online) => {
@@ -142,6 +147,7 @@ export async function connect(): Promise<Store> {
   if (earlyPlugins) ready.set({ plugins: earlyPlugins })
   if (earlyComponents) ready.set({ components: earlyComponents })
   if (earlyUnseen !== null) ready.set({ unseenLogs: earlyUnseen })
+  if (earlyModels) ready.set({ models: earlyModels })
   store = ready
   return ready
 }

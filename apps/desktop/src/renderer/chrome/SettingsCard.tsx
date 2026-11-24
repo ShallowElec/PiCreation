@@ -644,6 +644,7 @@ const KINDS: { kind: LibraryKind; label: string }[] = [
 
 function Models({ store }: { store: Store }) {
   const backend = useStore(store, (s) => s.backend)
+  const models = useStore(store, (s) => s.models)
   const library = backend.library
   if (!library) {
     return (
@@ -656,25 +657,27 @@ function Models({ store }: { store: Store }) {
     <>
       <Group title="本机模型文件夹" note="仅记录文件位置，不复制文件。其他工具的模型文件夹可直接共用。">
         <ul className="library">
-          {library.imports.map((i) => (
-            <li key={i.path} className="library-item">
-              <div className="library-text">
-                <span className="library-name">
-                  {i.tool && <span className="badge">{i.tool}</span>}
-                  <span className="path">{i.path}</span>
+          {models.folders
+            .filter((f) => !f.own)
+            .map((i) => (
+              <li key={i.path} className="library-item">
+                <div className="library-text">
+                  <span className="library-name">
+                    {i.tool && <span className="badge">{i.tool}</span>}
+                    <span className="path">{i.path}</span>
+                  </span>
+                  <small className={i.problem ? 'bad' : ''}>
+                    {i.problem ?? (i.count === undefined ? '正在扫描…' : `已导入 · ${i.count} 个可用文件`)}
+                  </small>
+                </div>
+                <span className="links">
+                  <button className="link quiet-link" onClick={() => void act.models.forget(i.path)}>
+                    移除
+                  </button>
                 </span>
-                <small className={i.problem ? 'bad' : ''}>
-                  {i.problem ?? (i.count === undefined ? '正在扫描…' : `已导入 · ${i.count} 个可用文件`)}
-                </small>
-              </div>
-              <span className="links">
-                <button className="link quiet-link" onClick={() => void act.library.forget(i.path)}>
-                  移除
-                </button>
-              </span>
-            </li>
-          ))}
-          {library.found.map((f) => (
+              </li>
+            ))}
+          {models.found.map((f) => (
             <li key={f.path} className="library-item found-folder">
               <div className="library-text">
                 <span className="library-name">
@@ -684,7 +687,7 @@ function Models({ store }: { store: Store }) {
                 <small>在本机发现，尚未导入</small>
               </div>
               <span className="links">
-                <button className="link" onClick={() => void act.library.import([f.path])}>
+                <button className="link" onClick={() => void act.models.import([f.path])}>
                   导入
                 </button>
               </span>
@@ -692,10 +695,10 @@ function Models({ store }: { store: Store }) {
           ))}
         </ul>
         <span className="library-more links">
-          <button className="link" onClick={() => void act.library.importPaths('folder')}>
+          <button className="link" onClick={() => void act.models.importPaths('folder')}>
             导入文件夹…
           </button>
-          <button className="link" onClick={() => void act.library.importPaths('file')}>
+          <button className="link" onClick={() => void act.models.importPaths('file')}>
             导入文件…
           </button>
         </span>

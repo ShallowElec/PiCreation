@@ -82,7 +82,7 @@ describe('Backends', () => {
       ],
       { libraryCall } as unknown as BackendCalls,
     )
-    const state: LibraryState = { items: [], imports: [], found: [] }
+    const state: LibraryState = { items: [] }
     backends.library('fake', state)
     expect(backends.info().library).toBeUndefined()
     backends.library('moss', state)

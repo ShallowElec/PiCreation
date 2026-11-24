@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, sep } from 'node:path'
+import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
 import sharp from 'sharp'
 import { Backends } from './backend'
@@ -14,12 +14,12 @@ import { embeddedRecipe } from './embedded'
 import { fetchPicture } from './fetchPicture'
 import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from './delivery'
 import { useProxy } from './download'
-import { Downloads } from './downloads'
+import { Downloads, requestSchema } from './downloads'
 import { folderRoots, listFolder } from './files'
 import { PluginHost } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { Logs } from './logs'
-import { cardSchema, ModelLibrary } from './modelLibrary'
+import { cardSchema, ModelLibrary, ruleSchema, toldSchema } from './modelLibrary'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import { Project, writeAtomic } from './project'
 import { Session } from './session'
@@ -164,20 +164,27 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
     join(dataDir, 'models'),
-    (state) => emit('models', state),
+    (state) => {
+      emit('models', state)
+      host?.models(library.dir, state.models)
+    },
     (message) => logs.add('kernel', 'warn', message),
   )
   const queue = new Downloads(join(dataDir, 'downloads.json'), {
-    changed: (downloads) => emit('downloads', { downloads, net: net() }),
+    changed: (downloads) => {
+      emit('downloads', { downloads, net: net() })
+      host?.downloads(downloads)
+    },
     finished: async ({ file, urls, sha256, model }) => {
       if (file.startsWith(library.dir + sep)) await library.downloaded(file, { url: urls[0], ...(sha256 ? { sha256 } : {}), ...model })
     },
     error: (message) => logs.add('kernel', 'error', message),
   })
-  /** Puts the network settings to work: in the kernel and the queue. */
+  /** Puts the network settings to work: in the kernel, the plugin host and the queue. */
   const applyNet = () => {
     const n = net()
     useProxy(n.proxy)
+    host?.proxy(n.proxy)
     queue.limit(n.parallel, n.bandwidth)
   }
 
@@ -282,6 +289,27 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       status: () => emit('plugins', pluginsInfo()),
       need: (id) => components.need(id),
       log: (source, level, message) => logs.add(source, level, message),
+      shared: () => ({ dir: library.dir, models: library.list(), downloads: queue.list(), proxy: net().proxy }),
+      register: async (_, entry) => {
+        const { card, ...told } = toldSchema.parse(entry)
+        await library.register({ path: absolute(entry.path, '模型位置'), ...told, ...(card ? { card } : {}) })
+      },
+      classify: (plugin, rule) => {
+        const parsed = ruleSchema.safeParse(rule)
+        if (parsed.success) library.classify(parsed.data)
+        else logs.add(plugin, 'error', `a model classifier rule was refused: ${parsed.error.message}`)
+      },
+      enqueue: async (plugin, id, wanted) => {
+        const { file, into, ...request } = requestSchema.parse(wanted)
+        const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
+        const target = resolve(root, file)
+        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
+        return queue.add(plugin, { ...request, file: target }, id)
+      },
+      cancelDownload: (plugin, id) => {
+        if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
+        queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'error', `could not cancel a download: ${String(error)}`))
+      },
     })
     backends.attach(
       manifests.flatMap((m) => (m.backends ?? []).map((b) => ({ ...b, plugin: m.id }))),
@@ -469,7 +497,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     forgetModels: (path) => library.forget(absolute(path, '模型位置')),
     removeModel: (id) => library.remove(text(id, 'a model id')),
     setModelCard: (id, card) => library.setCard(text(id, 'a model id'), cardSchema.parse(card)),
-    rescanModels: () => library.rescan(),
+    rescanModels: (tools) => library.rescan(tools === true),
     pauseDownload: async (id) => queue.pause(text(id, 'a download id')),
     resumeDownload: async (id) => queue.resume(text(id, 'a download id')),
     cancelDownload: (id) => queue.cancel(text(id, 'a download id')),

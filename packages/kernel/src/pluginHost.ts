@@ -1,7 +1,19 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { BackendCatalog, CheckResult, ComponentId, GenerateRequest, LibraryState, LogLevel, Progress } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  CheckResult,
+  ClassifierRule,
+  ComponentId,
+  DownloadInfo,
+  DownloadRequest,
+  GenerateRequest,
+  LibraryState,
+  LogLevel,
+  ModelEntry,
+  Progress,
+} from '@picreation/plugin-api'
 import type { HostedPlugin, HostMessage, KernelMessage } from './plugin-host/protocol'
 import type { LibraryMethod } from './shared/api'
 
@@ -26,6 +38,14 @@ export interface HostEvents {
   need(id: ComponentId): Promise<string>
   /** A line for the app's log: from a plugin, under its id, or about the host, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
+  /** What a host starts with: the model library, the download queue and the proxy, as they are now. */
+  shared(): { dir: string; models: ModelEntry[]; downloads: DownloadInfo[]; proxy: string }
+  /** A plugin tells the model library of a file or folder. */
+  register(plugin: string, entry: Extract<HostMessage, { type: 'register' }>['entry']): Promise<void>
+  classify(plugin: string, rule: ClassifierRule): void
+  /** A plugin queues a download; resolves with its id. */
+  enqueue(plugin: string, id: string, wanted: DownloadRequest): Promise<string>
+  cancelDownload(plugin: string, id: string): void
 }
 
 /** Where a plugin given to the host stands. */
@@ -83,6 +103,21 @@ export class PluginHost {
       this.#events.library(backend, null)
     }
     this.#backends.clear()
+  }
+
+  /** Tells the plugins the model library changed. */
+  models(dir: string, models: ModelEntry[]): void {
+    this.#send({ type: 'models', dir, models })
+  }
+
+  /** Tells the plugins how the download queue stands. */
+  downloads(downloads: DownloadInfo[]): void {
+    this.#send({ type: 'downloads', downloads })
+  }
+
+  /** Tells the plugin host which proxy to send requests through. */
+  proxy(proxy: string): void {
+    this.#send({ type: 'proxy', proxy })
   }
 
   /** Tells a plugin its settings changed. */
@@ -147,6 +182,10 @@ export class PluginHost {
     // The host could not be started or messaged; 'exit' follows when it is gone, so only log it here.
     child.on('error', (error) => this.#events.log('kernel', 'error', `plugin host error: ${error.message}`))
     child.on('exit', (code, signal) => this.#exited(code ?? signal ?? 'unknown'))
+    const shared = this.#events.shared()
+    this.#send({ type: 'proxy', proxy: shared.proxy })
+    this.#send({ type: 'models', dir: shared.dir, models: shared.models })
+    this.#send({ type: 'downloads', downloads: shared.downloads })
     this.#send({ type: 'activate', plugins: this.#plugins.filter((p) => !this.#disabled.has(p.id)) })
   }
 
@@ -190,6 +229,18 @@ export class PluginHost {
         )
         break
       }
+      case 'register':
+        this.#answer(message.request, this.#events.register(message.id, message.entry))
+        break
+      case 'classify':
+        this.#events.classify(message.id, message.rule)
+        break
+      case 'enqueue':
+        this.#answer(message.request, this.#events.enqueue(message.id, message.download, message.wanted))
+        break
+      case 'cancel-download':
+        this.#events.cancelDownload(message.id, message.download)
+        break
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
@@ -197,6 +248,16 @@ export class PluginHost {
         break
       }
     }
+  }
+
+  /** Answers the host's request when `work` settles, unless the host it came from is gone by then. */
+  #answer(request: number, work: Promise<string | void>): void {
+    const host = this.#host
+    const answer = (reply: KernelMessage) => this.#host === host && host?.connected && host.send(reply)
+    work.then(
+      (value) => answer({ type: 'answered', request, ok: true, ...(typeof value === 'string' ? { value } : {}) }),
+      (error: unknown) => answer({ type: 'answered', request, ok: false, error: error instanceof Error ? error.message : String(error) }),
+    )
   }
 
   #setStatus(id: string, status: PluginStatus): void {
