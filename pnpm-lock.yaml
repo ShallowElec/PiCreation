@@ -392,6 +392,21 @@ importers:
         specifier: 'catalog:'
         version: 6.0.3
 
+  plugins/provider-ark:
+    devDependencies:
+      '@picreation/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
+      '@picreation/provider-kit':
+        specifier: workspace:*
+        version: link:../../packages/provider-kit
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   plugins/provider-bfl:
     devDependencies:
       '@picreation/plugin-api':

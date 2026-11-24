@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-provider-ark",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Volcengine Ark as a backend: Seedream pictures and Seedance videos.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

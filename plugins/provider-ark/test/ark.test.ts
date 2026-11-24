@@ -1,0 +1,106 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createProvider } from '@picreation/provider-kit'
+import { fakeProvider, inputPicture, mp4, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import definition from '../provider.json' with { type: 'json' }
+import image from './fixtures/image.json' with { type: 'json' }
+import overdue from './fixtures/overdue.json' with { type: 'json' }
+import rateLimit from './fixtures/rate-limit.json' with { type: 'json' }
+import sensitiveInput from './fixtures/sensitive-input.json' with { type: 'json' }
+import created from './fixtures/task-created.json' with { type: 'json' }
+import queued from './fixtures/task-queued.json' with { type: 'json' }
+import refused from './fixtures/task-refused.json' with { type: 'json' }
+import running from './fixtures/task-running.json' with { type: 'json' }
+import succeeded from './fixtures/task-succeeded.json' with { type: 'json' }
+
+const api = 'ark.cn-beijing.volces.com/api/v3'
+const images = `POST ${api}/images/generations`
+const task = `GET ${api}/contents/generations/tasks/${created.id}`
+const tasks: Routes = {
+  [`POST ${api}/contents/generations/tasks`]: { json: created },
+  [task]: [{ json: queued }, { json: running }, { json: succeeded }],
+  'GET ark-content-generation-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-0/video.mp4': { bytes: mp4() },
+}
+const seedance = { kind: 'video' as const, model: 'doubao-seedance-2-0-260128', width: 1280, height: 720, duration: 5, fps: 24 }
+
+let fake: FakeProvider
+const ark = async (routes: Routes) => {
+  fake = await fakeProvider(routes)
+  return createProvider(definition, {}, fake)
+}
+afterEach(() => fake?.close())
+
+describe('Volcengine Ark', () => {
+  it('makes a Seedream picture from references sent as data URLs, at its price', async () => {
+    const backend = await ark({ [images]: { json: image } })
+    const [a, b] = [await inputPicture(), await inputPicture()]
+    const { made } = await runOn(backend, { model: 'doubao-seedream-5-0-flash-260915', references: [a, b] })
+    expect(fake.received[0]?.headers.get('authorization')).toBe('Bearer test-key')
+    expect(fake.received[0]?.json).toEqual({
+      model: 'doubao-seedream-5-0-flash-260915',
+      prompt: 'a lighthouse at dusk',
+      size: '1024x1024',
+      image: [expect.stringMatching(/^data:image\/png;base64,/) as unknown, expect.stringMatching(/^data:image\/png;base64,/) as unknown],
+      response_format: 'b64_json',
+      output_format: 'png',
+      watermark: false,
+    })
+    expect(made).toMatchObject({ outputs: [{ kind: 'image' }], cost: { amount: 0.12, currency: 'CNY' } })
+  })
+
+  it('makes a Seedance video from a first frame as a task, and records the tokens it used', async () => {
+    const backend = await ark(tasks)
+    const frame = await inputPicture()
+    const { made, submitted, phases } = await runOn(backend, { ...seedance, firstFrame: frame, seed: 11 })
+    expect(fake.received[0]?.json).toEqual({
+      model: 'doubao-seedance-2-0-260128',
+      content: [
+        { type: 'text', text: 'a lighthouse at dusk' },
+        { type: 'image_url', image_url: { url: expect.stringMatching(/^data:image\/png;base64,/) as unknown }, role: 'first_frame' },
+      ],
+      resolution: '720p',
+      ratio: '16:9',
+      duration: 5,
+      seed: 11,
+      watermark: false,
+    })
+    expect(submitted).toEqual([{ operation: 'video', job: { id: created.id } }])
+    expect(phases).toEqual(['提交中', '排队中', '生成中', '下载结果'])
+    // 108,000 tokens at ¥46 per million.
+    expect(made).toMatchObject({ outputs: [{ kind: 'video', mime: 'video/mp4' }], seed: 11, cost: { amount: 4.968, currency: 'CNY' } })
+  })
+
+  it('collects a task after a restart without creating another', async () => {
+    const backend = await ark(tasks)
+    const { made } = await runOn(backend, seedance, { state: { operation: 'video', job: { id: created.id } } })
+    expect(fake.received.every((r) => r.method === 'GET')).toBe(true)
+    expect(made.outputs).toHaveLength(1)
+  })
+
+  it.each([
+    ['a task whose video failed moderation', { [task]: { json: refused } }, '内容未通过平台的安全审核'],
+    [
+      'a description that failed moderation',
+      { [`POST ${api}/contents/generations/tasks`]: { status: 400, json: sensitiveInput } },
+      '内容未通过平台的安全审核',
+    ],
+    ['an overdue account', { [`POST ${api}/contents/generations/tasks`]: { status: 403, json: overdue } }, '账户余额不足'],
+    ['a rate limit that does not lift', { [`POST ${api}/contents/generations/tasks`]: { status: 429, json: rateLimit } }, '平台的请求过多'],
+  ])('reports %s', async (_, routes, message) => {
+    const backend = await ark({ ...tasks, ...routes })
+    await expect(runOn(backend, seedance)).rejects.toThrow(message)
+  })
+
+  it('cancels a task at Ark when the run is called off', async () => {
+    const abort = new AbortController()
+    const backend = await ark({
+      ...tasks,
+      [task]: () => {
+        abort.abort(new Error('cancelled'))
+        return { json: queued }
+      },
+      [`DELETE ${api}/contents/generations/tasks/${created.id}`]: { json: {} },
+    })
+    await expect(runOn(backend, seedance, { signal: abort.signal })).rejects.toThrow('cancelled')
+    expect(fake.received.at(-1)?.method).toBe('DELETE')
+  })
+})

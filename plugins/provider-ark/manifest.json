@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "picreation.ark",
+  "version": "0.1.0",
+  "name": "火山方舟",
+  "engines": { "@picreation/plugin-api": "^0.3.0" },
+  "host": "host/index.ts",
+  "backends": [{ "id": "ark", "name": "火山方舟" }],
+  "credentials": {
+    "apiKey": {
+      "type": "secret",
+      "title": "API 密钥",
+      "description": "在火山方舟控制台的 API Key 管理页面创建，并开通要使用的模型。"
+    }
+  }
+}
