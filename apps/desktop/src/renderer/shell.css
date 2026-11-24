@@ -1926,6 +1926,65 @@ input.number {
   color: var(--sr-warn);
 }
 
+/* Over the model library: search on the left, the kinds to show at the right. */
+.model-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 28px;
+}
+
+.model-filter input,
+.settings-card .pref-input,
+.card-field input {
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: oklch(0.975 0.014 85 / 0.06);
+  color: var(--sr-t1);
+  font-size: 13.5px;
+}
+
+.model-filter input {
+  flex: 1 1 16em;
+  max-width: 24em;
+  padding: 9px 14px;
+}
+
+.settings-card .pref-input {
+  width: 16em;
+  padding: 7px 12px;
+}
+
+.model-filter input:focus,
+.settings-card .pref-input:focus,
+.card-field input:focus {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+/* A model's card, unfolded under it: one field a line, its name before it. */
+.model-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.card-field {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 28em);
+  align-items: center;
+  gap: 12px;
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.card-field input {
+  padding: 6px 10px;
+}
+
 /* A plugin: name, state and its actions on the left, on/off at the right, its settings unfolded under it. */
 .plugin {
   flex-direction: column;
