@@ -2724,7 +2724,7 @@ input.frame-name {
   font-weight: 600;
 }
 
-/* The connection to the kernel is gone for now: said quietly at the top while the page tries again. */
+/* While the connection to the kernel is lost: said quietly at the top as the page tries again. */
 .offline {
   position: fixed;
   top: 16px;
