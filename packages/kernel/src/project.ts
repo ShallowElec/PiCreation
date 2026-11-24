@@ -38,9 +38,9 @@ function extension(bytes: Uint8Array): string | null {
  * Writes through a temporary file, so a crash mid-write leaves the old file whole. The temporary name is unique, so two
  * writes of the same file at once cannot trip over each other's temporary file.
  */
-export async function writeAtomic(path: string, data: string | Uint8Array): Promise<void> {
+export async function writeAtomic(path: string, data: string | Uint8Array, mode?: number): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`
-  await writeFile(temp, data)
+  await writeFile(temp, data, mode === undefined ? {} : { mode })
   await rename(temp, path)
 }
 

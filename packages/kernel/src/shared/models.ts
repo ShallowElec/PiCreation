@@ -1,0 +1,37 @@
+/** The model library and the download queue as pages see them. */
+import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
+
+/** A folder or file the library lists models from. */
+export interface ModelFolder {
+  path: string
+  /** The app's own folder, where downloaded models go; it cannot be removed. */
+  own?: boolean
+  /** The tool the folder belongs to, when it is another tool's models folder. */
+  tool?: string
+  /** How many models it holds; absent until it was first looked through. */
+  count?: number
+  /** Why it cannot be used now, e.g. it is gone. */
+  problem?: string
+}
+
+export interface ModelsState {
+  models: ModelEntry[]
+  folders: ModelFolder[]
+  /** Looking through the folders, or working out files' hashes, is under way. */
+  busy: boolean
+}
+
+/** How the app reaches the network for downloads. */
+export interface NetSettings {
+  /** An http(s) proxy for every request the app makes, e.g. `http://127.0.0.1:7890`; empty for none. */
+  proxy: string
+  /** Bytes per second all downloads share; 0 for no limit. */
+  bandwidth: number
+  /** How many downloads run at once. */
+  parallel: number
+}
+
+export interface DownloadsState {
+  downloads: DownloadInfo[]
+  net: NetSettings
+}
