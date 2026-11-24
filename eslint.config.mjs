@@ -34,11 +34,24 @@ const boundaries = [
     message: 'Plugins use only the public API: @picreation/plugin-api, and @picreation/starry for UI.',
   },
   {
+    files: ['packages/kernel/**'],
+    patterns: ['@picreation/*', '!@picreation/kernel', '!@picreation/core', '!@picreation/plugin-api'],
+    message: 'The kernel is plain Node that any shell runs: no Electron, and no workspace package except core and plugin-api.',
+  },
+  {
+    files: ['packages/kernel/src/shared/**'],
+    patterns: ['node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
+    builtins: true,
+    regex: '^\\.\\./',
+    message: "The kernel's shared modules run in the page too: no Node, and nothing of the kernel outside shared/.",
+  },
+  {
     files: ['apps/desktop/src/renderer/**'],
     patterns: ['node:*'],
     builtins: true,
-    regex: '^(\\.\\./)+(main|plugin-host)(/|$)',
-    message: 'The renderer is a sandboxed web page: no Node, and other processes only through the preload bridge.',
+    // The kernel's shared modules are the only part of it the page may load; the rest it reaches over HTTP.
+    regex: '^((\\.\\./)+(main|preload)(/|$)|@picreation/kernel(?!/shared/))',
+    message: 'The renderer is a web page: no Node, the kernel only over HTTP and the shell only through window.picreationShell.',
   },
 ]
 

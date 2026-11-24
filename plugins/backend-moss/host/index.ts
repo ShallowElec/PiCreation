@@ -1,0 +1,347 @@
+/**
+ * Makes pictures with MossInfer's moss-server on the local GPU. One server runs while the plugin is active: it is
+ * started once an engine is found, asked what it can do (`hello`), and keeps the model loaded between runs; it is
+ * loaded again only when the model, tier or VAE changes. The engine and models come from the plugin's library: what it
+ * downloaded and what the user imported.
+ */
+import { access, readFile, writeFile } from 'node:fs/promises'
+import { delimiter, join } from 'node:path'
+import type {
+  BackendCatalog,
+  CancelSignal,
+  CheckResult,
+  GenerateRequest,
+  ImageBackend,
+  PluginContext,
+  Progress,
+} from '@picreation/plugin-api'
+import { Engine, EngineError, type EngineEvent } from './engine.ts'
+import { MossLibrary } from './library.ts'
+import { choicesFrom, walk, type Found, type Inspected } from './models.ts'
+import { engineParams, explainError, phaseName } from './request.ts'
+
+/** The protocol this plugin speaks (MossInfer's docs/server-protocol.md). */
+const PROTOCOL = 2
+/** The engine runs at most two inspects at once. */
+const INSPECTS = 2
+
+interface Hello {
+  version: string
+  capabilities: Record<string, boolean>
+  values: Record<string, string[]>
+}
+
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+
+/** The engine to run: the installed one in use, else the user's file, else $MOSS_SERVER, else the first moss-server on PATH. */
+async function findEngine(installed: string | null, chosen: unknown): Promise<string | null> {
+  if (installed) return installed
+  if (typeof chosen === 'string' && chosen) return chosen
+  const fromEnv = process.env['MOSS_SERVER']
+  if (fromEnv) return fromEnv
+  const name = process.platform === 'win32' ? 'moss-server.exe' : 'moss-server'
+  for (const dir of (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)) {
+    if (await exists(join(dir, name))) return join(dir, name)
+  }
+  return null
+}
+
+/**
+ * The environment a moss-server runs in. A `-system-cuda` build loads cuBLASLt from the machine, which the app
+ * provides (found there, or downloaded once) and puts where the engine looks (MossInfer docs/integration.md, CUDA
+ * libraries).
+ */
+async function engineEnv(server: string, context: PluginContext): Promise<Record<string, string | undefined> | undefined> {
+  const major = /cu(12|13)[^\\/]*-system-cuda[\\/]bin[\\/]moss-server(\.exe)?$/.exec(server)?.[1]
+  return major ? context.components.env([major === '12' ? 'cuda-12' : 'cuda-13']) : undefined
+}
+
+/** Asks a started server what it is, and refuses one that speaks another protocol version. */
+async function hello(engine: Engine): Promise<Hello> {
+  const hello = await engine.request<Hello & { protocol_version: number }>('hello', { client: 'PiCreation', protocol_version: PROTOCOL })
+  if (hello.protocol_version !== PROTOCOL) throw new Error(`引擎协议版本为 ${hello.protocol_version}，需要版本 ${PROTOCOL}`)
+  return hello
+}
+
+export function activate(context: PluginContext): void {
+  const backend = new MossBackend(context)
+  context.backends.register(backend)
+  // Only the engine file needs a restart; the download source is read when a download starts.
+  let enginePath = context.settings.get('enginePath')
+  context.settings.onChange(() => {
+    if (context.settings.get('enginePath') === enginePath) return
+    enginePath = context.settings.get('enginePath')
+    void backend.restart()
+  })
+  const roots = context.settings.get('modelRoots')
+  void backend.library
+    .start(Array.isArray(roots) ? roots.filter((r): r is string => typeof r === 'string') : [])
+    .then(() => backend.restart())
+    .catch((error: unknown) => context.log(`the library did not start: ${String(error)}`, 'error'))
+}
+
+class MossBackend implements ImageBackend {
+  readonly id = 'moss'
+  readonly library: MossLibrary
+  readonly #context: PluginContext
+  readonly #listeners = new Set<() => void>()
+  #engine: Engine | null = null
+  #hello: Hello | null = null
+  #problem: string | undefined = '正在启动引擎'
+  #busy: string | undefined
+  #found: Found = choicesFrom([], [])
+  /** The `load` the engine has now, so a run with the same one does not load again. */
+  #loaded: string | null = null
+  /** Bumped by every restart, so a slower earlier one stops when it notices. */
+  #generation = 0
+  /** Bumped by every scan, so a scan started after another wins. */
+  #scans = 0
+
+  constructor(context: PluginContext) {
+    this.#context = context
+    this.library = new MossLibrary(context.dataDir, {
+      net: context.net,
+      archive: context.archive,
+      test: async (server) => {
+        const engine = new Engine(server, (line, level) => context.log(line, level), await engineEnv(server, context))
+        try {
+          await hello(engine)
+        } finally {
+          await engine.stop()
+        }
+      },
+      engineChanged: () => this.restart(),
+      modelsChanged: () => void this.rescan(),
+      source: () => context.settings.get('source'),
+      log: (message, level) => context.log(message, level),
+    })
+  }
+
+  catalog(): BackendCatalog {
+    const caps = this.#hello?.capabilities ?? {}
+    const values = this.#hello?.values ?? {}
+    const f = this.#found
+    const noModels = this.#hello && !this.#busy && f.models.length === 0
+    return {
+      ready: !this.#problem && !noModels && f.models.length > 0,
+      ...(this.#problem
+        ? { problem: this.#problem }
+        : noModels
+          ? { problem: '未找到模型：请在「设置 › 模型」中下载推荐模型，或导入模型文件夹' }
+          : {}),
+      ...(this.#busy ? { busy: this.#busy } : {}),
+      note: this.#hello ? `moss-server ${this.#hello.version}，使用本机显卡生成图片。` : '使用本机显卡通过 moss-server 生成图片。',
+      models: f.models,
+      vaes: f.vaes,
+      loras: caps['lora'] ? f.loras : [],
+      // The dataspace sampler needs a distill bundle's own file, which the app does not offer yet.
+      samplers: (values['sampler'] ?? []).filter((s) => s !== 'dataspace'),
+      schedulers: values['scheduler'] ?? [],
+      inputs: {
+        init: caps['image_input'] ?? false,
+        references: (caps['references'] ?? false) && f.edits.length > 0,
+        controls: caps['control'] ? f.controls : [],
+      },
+    }
+  }
+
+  onCatalog(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener()
+  }
+
+  /** (Re)starts the engine the settings name, then finds the models; runs again when the settings change. */
+  async restart(): Promise<void> {
+    const generation = ++this.#generation
+    const stale = () => generation !== this.#generation
+    await this.#engine?.stop()
+    this.#engine = null
+    this.#hello = null
+    this.#loaded = null
+    this.#problem = '正在启动引擎'
+    this.#changed()
+    const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
+    if (stale()) return
+    if (!path) {
+      this.#problem = '未安装引擎：请在「设置 › 引擎」中下载推荐版本'
+      this.#changed()
+      return
+    }
+    if (/-system-cuda[\\/]/.test(path)) {
+      this.#problem = '正在准备 CUDA 运行库：首次使用需要下载，进度见「设置 › 运行环境」'
+      this.#changed()
+    }
+    try {
+      await this.#start(path)
+    } catch (error) {
+      if (stale()) return
+      this.#problem = `引擎无法启动：${error instanceof Error ? error.message : String(error)}`
+      this.#context.log(this.#problem, 'error')
+      this.#changed()
+      return
+    }
+    if (stale()) return
+    this.#problem = undefined
+    await this.#scan(stale)
+  }
+
+  async #start(path: string): Promise<Engine> {
+    const engine = new Engine(path, (line, level) => this.#context.log(line, level), await engineEnv(path, this.#context))
+    engine.onExit = (error) => {
+      if (this.#engine !== engine) return
+      this.#context.log(error.message, 'error')
+      this.#engine = null
+      this.#loaded = null
+    }
+    this.#hello = await hello(engine)
+    this.#engine = engine
+    return engine
+  }
+
+  /** The running engine, started again if it died since. */
+  async #ready(): Promise<Engine> {
+    if (this.#problem) throw new Error(this.#problem)
+    if (this.#engine?.alive) return this.#engine
+    const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
+    if (!path) throw new Error('未找到引擎 moss-server')
+    return this.#start(path)
+  }
+
+  /** Finds the models again after files came or went, with the engine that runs now. */
+  async rescan(): Promise<void> {
+    const generation = this.#generation
+    if (this.#hello) await this.#scan(() => generation !== this.#generation)
+  }
+
+  async #scan(restarted: () => boolean): Promise<void> {
+    const scan = ++this.#scans
+    const stale = () => restarted() || scan !== this.#scans
+    const { bundles, files } = await walk(this.library.roots())
+    const cacheFile = join(this.#context.dataDir, 'inspect.json')
+    const cache = await readFile(cacheFile, 'utf8')
+      .then((text) => JSON.parse(text) as Record<string, Inspected>)
+      .catch(() => ({}) as Record<string, Inspected>)
+    // What a file is depends only on its content and the engine, so the answer is kept per file and engine version.
+    const key = (f: { path: string; size: number; mtime: number }) => `${this.#hello?.version}|${f.path}|${f.size}|${f.mtime}`
+    const todo = files.filter((f) => !cache[key(f)])
+    let done = 0
+    const report = () => {
+      this.#busy = todo.length && done < todo.length ? `正在识别模型文件（${done}/${todo.length}）` : undefined
+      this.#changed()
+    }
+    report()
+    const queue = [...todo]
+    const worker = async () => {
+      for (let f = queue.shift(); f; f = queue.shift()) {
+        if (stale()) return
+        const engine = await this.#ready()
+        cache[key(f)] = await engine
+          .request<Inspected>('inspect', { path: f.path })
+          .catch((error: unknown): Inspected => ({ path: f.path, kind: 'unknown', loadable: false, note: String(error) }))
+        done++
+        report()
+      }
+    }
+    await Promise.all(Array.from({ length: INSPECTS }, worker))
+    if (stale()) return
+    await writeFile(cacheFile, JSON.stringify(cache)).catch((error: unknown) =>
+      this.#context.log(`could not keep the inspect cache: ${String(error)}`, 'warn'),
+    )
+    this.#found = choicesFrom(
+      bundles,
+      files.flatMap((f) => {
+        const inspected = cache[key(f)]
+        return inspected ? [{ ...inspected, size: f.size }] : []
+      }),
+    )
+    for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
+    this.#busy = undefined
+    this.#changed()
+    await this.library.scanned([...bundles.map((b) => b.path), ...files.filter((f) => cache[key(f)]?.loadable).map((f) => f.path)])
+  }
+
+  #params(r: GenerateRequest) {
+    const source = this.#found.sources.get(r.model)
+    if (!source) throw new Error('未找到该模型的文件')
+    return engineParams(r, source, this.#found.edits[0])
+  }
+
+  async check(r: GenerateRequest): Promise<CheckResult> {
+    const engine = await this.#ready()
+    const params = this.#params(r)
+    // The engine checks one request at a time; a check asked while another runs waits its turn.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await engine.request<{
+          ok: boolean
+          error: { code: string; message: string } | null
+          plan: { estimate?: { total_s?: number } } | null
+        }>('check', { load: params.load, generate: params.generate })
+        if (!result.ok)
+          return { ok: false, reason: result.error ? explainError(result.error.code, result.error.message) : '引擎无法执行此请求' }
+        const seconds = result.plan?.estimate?.total_s
+        return { ok: true, ...(seconds !== undefined ? { seconds } : {}) }
+      } catch (error) {
+        if (!(error instanceof EngineError && error.code === 'busy') || attempt >= 5) throw error
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      }
+    }
+  }
+
+  async generate(r: GenerateRequest, signal: CancelSignal, progress: (p: Progress) => void): Promise<{ seed: number }> {
+    const engine = await this.#ready()
+    const { load, generate } = this.#params(r)
+    const loadKey = JSON.stringify(load)
+    if (this.#loaded !== loadKey) {
+      this.#loaded = null
+      await engine.request('load', load)
+      this.#loaded = loadKey
+    }
+    if (signal.aborted) throw signal.reason as Error
+    return new Promise((resolve, reject) => {
+      let last: Progress = { fraction: 0 }
+      const onEvent = (event: EngineEvent) => {
+        if (event.event === 'progress') {
+          const fraction = typeof event['fraction'] === 'number' ? event['fraction'] : 0
+          const phase = phaseName(event['phase'])
+          const eta = event['eta_seconds']
+          last = { fraction, ...(phase ? { phase } : {}), ...(typeof eta === 'number' ? { etaSeconds: eta } : {}) }
+          progress(last)
+        } else if (event.event === 'preview') progress({ ...last, preview: true })
+        else if (event.event === 'done') {
+          signal.removeEventListener('abort', cancel)
+          const status = event['status']
+          if (status === 'ok') {
+            const report = event['report'] as { seed_used?: number } | undefined
+            resolve({ seed: report?.seed_used ?? r.seed ?? 0 })
+          } else if (status === 'cancelled') reject(signal.reason ?? new Error('cancelled'))
+          else {
+            const error = event['error'] as { code?: string; message?: string } | undefined
+            const code = error?.code ?? 'error'
+            // After a CUDA error the engine cannot be trusted; the next run starts a fresh one.
+            if (code === 'cuda') void engine.stop()
+            reject(new Error(explainError(code, error?.message ?? '生成失败')))
+          }
+        }
+      }
+      // The start of the description names the picture in the log; the whole of it can run to paragraphs.
+      const about = `"${r.prompt.length > 30 ? `${r.prompt.slice(0, 30)}…` : r.prompt}"`
+      const started = engine.request('generate', generate, onEvent, about)
+      const cancel = () => void engine.request('cancel', { id: started.id }).catch(() => undefined)
+      signal.addEventListener('abort', cancel, { once: true })
+      started.catch((error: unknown) => {
+        engine.stopListening(started.id)
+        signal.removeEventListener('abort', cancel)
+        reject(error instanceof EngineError ? new Error(explainError(error.code, error.message)) : error)
+      })
+    })
+  }
+}

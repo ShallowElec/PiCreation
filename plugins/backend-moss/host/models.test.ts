@@ -1,0 +1,96 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { choicesFrom, walk, type Inspected } from './models.ts'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-models-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+describe('walk', () => {
+  it('finds bundles by their parts, and the weight files that are not a bundle’s parts', async () => {
+    for (const part of ['transformer', 'text_encoder', 'tokenizer', 'vae'])
+      await mkdir(join(dir, 'MOSS-Image/sft', part), { recursive: true })
+    await writeFile(join(dir, 'MOSS-Image/sft/transformer/model.safetensors'), '')
+    await mkdir(join(dir, 'loras/film'), { recursive: true })
+    await writeFile(join(dir, 'loras/film/pytorch_lora_weights.safetensors'), '')
+    await writeFile(join(dir, 'loras/readme.txt'), '')
+    const found = await walk([dir])
+    expect(found.bundles).toEqual([{ path: join(dir, 'MOSS-Image/sft'), complete: false }])
+    expect(found.files.map((f) => f.path)).toEqual([join(dir, 'loras/film/pytorch_lora_weights.safetensors')])
+  })
+
+  it('takes a weight file named on its own as a file to look at', async () => {
+    await writeFile(join(dir, 'vae.safetensors'), '')
+    expect((await walk([join(dir, 'vae.safetensors')])).files.map((f) => f.path)).toEqual([join(dir, 'vae.safetensors')])
+  })
+})
+
+const file = (path: string, rest: Partial<Inspected>) => ({ path, kind: 'unknown' as const, loadable: true, size: 2 ** 30, ...rest })
+
+describe('choicesFrom', () => {
+  const bundles = [
+    { path: '/m/MOSS-Image/base', complete: true },
+    { path: '/m/MOSS-Image/sft', complete: true },
+  ]
+
+  it('lets a single-file DiT borrow the bundle of its own variant, at the tiers the engine allows it', () => {
+    const found = choicesFrom(bundles, [file('/m/moss_image_sft_int8.safetensors', { kind: 'dit', tiers: ['high'], precision: 'int8' })])
+    expect(found.models.at(-1)).toMatchObject({ id: '/m/moss_image_sft_int8.safetensors', tiers: ['high'] })
+    expect(found.sources.get('/m/moss_image_sft_int8.safetensors')).toEqual({
+      bundle: '/m/MOSS-Image/sft',
+      dit: '/m/moss_image_sft_int8.safetensors',
+    })
+  })
+
+  it('lets a DiT that borrows a bundle without weights take the INT8 text encoder and the small VAE', () => {
+    const found = choicesFrom(
+      [{ path: '/m/config', complete: false }],
+      [
+        file('/m/moss_image_sft_int8.safetensors', { kind: 'dit', tiers: ['high'] }),
+        file('/m/qwen3.5_9b_bf16.safetensors', { kind: 'text_encoder' }),
+        file('/m/qwen3.5_9b_int8_convrot.safetensors', { kind: 'text_encoder' }),
+        file('/m/flux2-vae.safetensors', { kind: 'vae' }),
+        file('/m/flux2-vae_small.safetensors', { kind: 'vae' }),
+      ],
+    )
+    expect(found.models.map((m) => m.id)).toEqual(['/m/moss_image_sft_int8.safetensors'])
+    expect(found.sources.get('/m/moss_image_sft_int8.safetensors')).toEqual({
+      bundle: '/m/config',
+      dit: '/m/moss_image_sft_int8.safetensors',
+      textEncoder: '/m/qwen3.5_9b_int8_convrot.safetensors',
+      vae: '/m/flux2-vae_small.safetensors',
+    })
+  })
+
+  it('leaves out a DiT that borrows a bundle without weights when there is no text encoder file', () => {
+    const found = choicesFrom([{ path: '/m/config', complete: false }], [file('/m/moss.safetensors', { kind: 'dit' })])
+    expect(found.models).toEqual([])
+    expect(found.skipped[0]).toContain('文本编码器')
+  })
+
+  it('names a LoRA with a generic file name after its folder, and keeps edit adapters for references', () => {
+    const found = choicesFrom(bundles, [
+      file('/m/beauty-lora/pytorch_lora_weights.safetensors', { kind: 'lora' }),
+      file('/m/Moss-Image-Edit/adapter_model.safetensors', { kind: 'lora' }),
+    ])
+    expect(found.loras.map((l) => l.name)).toEqual(['beauty-lora', 'Moss-Image-Edit'])
+    expect(found.edits).toEqual(['/m/Moss-Image-Edit/adapter_model.safetensors'])
+  })
+
+  it('leaves out files the engine cannot load, and says why', () => {
+    const found = choicesFrom(bundles, [file('/m/other.safetensors', { kind: 'lora', loadable: false, note: 'a LoRA for another model' })])
+    expect(found.loras).toEqual([])
+    expect(found.skipped).toEqual(['/m/other.safetensors: a LoRA for another model'])
+  })
+
+  it('offers a control adapter with the kinds of control image it takes', () => {
+    const found = choicesFrom(bundles, [file('/m/control.safetensors', { kind: 'control_adapter', control_kinds: ['color', 'depth'] })])
+    expect(found.controls).toMatchObject([{ id: '/m/control.safetensors', kinds: ['color', 'depth'] }])
+  })
+})

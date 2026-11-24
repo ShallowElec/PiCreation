@@ -1,135 +1,168 @@
-import { randomUUID } from 'node:crypto'
-import { basename, delimiter, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron'
-import { ASSET_SCHEME, channels, type Request, type Session as SessionData, type Settings } from '../shared/api'
-import { MockBackend } from './backend'
-import { startPluginHost } from './pluginHost'
-import { discoverPlugins } from './plugins'
-import { Project } from './project'
-import { Session } from './session'
-import { defaultSettings, NEW_PROJECT, settingsSchema, Workspace, type Prefs } from './workspace'
-
-// Pictures reach the page as pic-asset://asset/<id>, served from the open project's assets folder.
-protocol.registerSchemesAsPrivileged([{ scheme: ASSET_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+/**
+ * The Electron shell: starts the kernel as a child process, opens the window on the page the kernel serves, and adds
+ * what only a desktop app has: native dialogs, the file manager, the window and menu, and updates.
+ */
+import { execFile, fork, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { copyFileSync, mkdirSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { delimiter, extname, isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
+import type { KernelReport, ShellMessage } from '@picreation/kernel'
+import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
+import { cleanName } from '@picreation/kernel/shared/delivery'
+import { ASSET_ID } from '@picreation/kernel/shared/image'
+import { shellChannels, type UpdatePreferences } from '../shared/shell'
+import { Updates } from './updates'
 
 // Tests (and anyone who wants a separate setup) move everything the app writes under one folder.
 const home = process.env['PICREATION_HOME']
 if (home) app.setPath('userData', join(home, 'user-data'))
-const workspace = new Workspace(
-  home ? join(home, 'projects') : join(app.getPath('documents'), 'PiCreation'),
-  join(app.getPath('userData'), 'prefs.json'),
-)
-// The mock pretends each sampling step takes this long, so progress and the queue can be seen; tests set 0.
-const backend = new MockBackend(Number(process.env['PICREATION_MOCK_STEP_MS'] ?? 60))
 
 let window: BrowserWindow | null = null
-let session: Session | null = null
-let prefs: Prefs = {}
-/** Something the user should hear about when the page first loads, such as why their last project did not open. */
-let notice: string | undefined
+let kernel: ChildProcess | null = null
+let quitting = false
+let port = 0
+const token = randomBytes(32).toString('base64url')
+const updates = new Updates((state) => {
+  if (window && !window.isDestroyed()) window.webContents.send(shellChannels.updateState, state)
+})
 
-function send(channel: string, payload: unknown): void {
-  if (window && !window.isDestroyed()) window.webContents.send(channel, payload)
+// electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
+const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
+/**
+ * Where the kernel, its Node and the built-in plugins are: in an installed app its resources folder (scripts/runtime.mjs
+ * puts the kernel and Node there); run from source, the workspace beside this app, and the Node in PICREATION_NODE or on
+ * the PATH.
+ */
+const workspace = (...path: string[]) => join(app.getAppPath(), '..', '..', ...path)
+const resources = (...path: string[]) => join(process.resourcesPath, ...path)
+const kernelEntry = () => (app.isPackaged ? resources('kernel', 'dist', 'cli.js') : workspace('packages', 'kernel', 'dist', 'cli.js'))
+const builtInPlugins = () => (app.isPackaged ? resources('plugins') : workspace('plugins'))
+const nodeBinary = () =>
+  app.isPackaged
+    ? resources('node', process.platform === 'win32' ? 'node.exe' : join('bin', 'node'))
+    : (process.env['PICREATION_NODE'] ?? 'node')
+// A Node outside the app cannot read inside app.asar, where electron-builder puts the page; it is unpacked beside it.
+const webRoot = () => join(import.meta.dirname, '../renderer').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+
+/** Whether version `a` is older than `b`, both as numbers separated by dots. */
+const older = (a: string, b: string) => {
+  const [x, y] = [a.split('.').map(Number), b.split('.').map(Number)]
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0)
+  return false
 }
 
-function current(): Session {
-  if (!session) throw new Error('no project is open')
-  return session
-}
-
-async function openProject(dir: string, name: string): Promise<void> {
-  const project = await Project.open(dir, name)
-  await session?.close()
-  session = new Session(
-    project,
-    backend,
-    {
-      update: (update) => send(channels.update, update),
-      runs: (runs) => send(channels.runs, runs),
-      error: (error) => {
-        console.error('[project]', error)
-        send(channels.error, `没能保存项目：${error instanceof Error ? error.message : String(error)}`)
-      },
+/** Refuses a Node the kernel cannot run on, with words for the user, before the kernel fails in some less clear way. */
+async function checkNode(node: string): Promise<void> {
+  const minimum = kernelPackage.engines.node.match(/\d+(\.\d+)*/)?.[0] ?? '0'
+  const version = await promisify(execFile)(node, ['-p', 'process.versions.node']).then(
+    ({ stdout }) => stdout.trim(),
+    () => {
+      throw new Error(`找不到 Node（${node}）。PiCreation 的内核需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`)
     },
-    randomUUID,
   )
-  prefs = { ...prefs, lastProject: dir }
-  await workspace.savePrefs(prefs)
-}
-
-/** Opens another project and reloads the page, which then asks for the new session. */
-async function switchProject(dir: string, name: string): Promise<void> {
-  await openProject(dir, name)
-  window?.webContents.reload()
-}
-
-function settings(): Settings {
-  return prefs.settings ?? defaultSettings(backend.info.models)
-}
-
-function sessionData(): SessionData {
-  const s = current()
-  return {
-    project: { name: s.project.name, dir: s.project.dir },
-    document: s.bus.document,
-    rev: s.bus.rev,
-    history: s.history(),
-    backend: backend.info,
-    runs: s.runs.states(),
-    settings: settings(),
-    notice,
+  if (older(version, minimum)) {
+    throw new Error(`PiCreation 的内核需要 Node ${minimum} 或更高版本，${node} 是 ${version}。可以用 PICREATION_NODE 指定另一个。`)
   }
 }
 
-const strings = (value: unknown): string[] => {
-  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) throw new Error('expected a list of node ids')
-  return value
+/**
+ * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
+ * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
+ * plugin host it forks runs on the same Node. Resolves with its port once it listens.
+ */
+async function startKernel(token: string): Promise<number> {
+  const node = nodeBinary()
+  await checkNode(node)
+  const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
+  const backend = process.env['PICREATION_BACKEND']
+  const args = [
+    ...['--host', '127.0.0.1'],
+    // In development the dev server forwards the kernel's routes to a fixed port; see electron.vite.config.ts.
+    ...['--port', devServer ? (process.env['PICREATION_DEV_KERNEL_PORT'] ?? '') : '0'],
+    ...['--data', app.getPath('userData')],
+    ...['--projects', home ? join(home, 'projects') : join(app.getPath('documents'), 'PiCreation')],
+    ...['--web', webRoot()],
+    ...['--builtin-plugins', builtInPlugins()],
+    ...extra.flatMap((dir) => ['--plugins', dir]),
+    ...(backend ? ['--backend', backend] : []),
+    ...['--app-version', app.getVersion()],
+  ]
+  // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
+  const env = { ...process.env, PICREATION_TOKEN: token }
+  // Its output joins the app's own, so the kernel's and the plugins' logs are where the app's are.
+  const child = fork(kernelEntry(), args, {
+    execPath: node,
+    env,
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+    serialization: 'advanced',
+  })
+  kernel = child
+  return new Promise((resolve, reject) => {
+    child.on('message', (report: KernelReport) => (report.type === 'ready' ? resolve(report.port) : reject(new Error(report.message))))
+    child.once('exit', (code, signal) => {
+      kernel = null
+      const problem = `内核退出了（${code ?? signal}）`
+      reject(new Error(problem))
+      // Without the kernel the window can do nothing; say so rather than leave it looking alive.
+      if (!quitting && window) {
+        dialog.showErrorBox('PiCreation 意外停止', `${problem}，请重新打开应用。`)
+        app.quit()
+      }
+    })
+  })
 }
-const revOf = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined)
 
-function handleRequests(): void {
-  ipcMain.handle(channels.session, () => {
-    const data = sessionData()
-    notice = undefined
-    return data
-  })
-  ipcMain.handle(channels.execute, (_event, request: Request) => current().execute(request))
-  ipcMain.handle(channels.undo, (_event, baseRev: unknown) => current().bus.undo({ actor: 'user', baseRev: revOf(baseRev) }))
-  ipcMain.handle(channels.redo, (_event, baseRev: unknown) => current().bus.redo({ actor: 'user', baseRev: revOf(baseRev) }))
-  ipcMain.handle(channels.run, (_event, nodes: unknown) => current().runs.start(strings(nodes)))
-  ipcMain.handle(channels.cancel, (_event, node: unknown) => current().runs.cancel(strings([node])[0] ?? ''))
-  ipcMain.handle(channels.importImage, (_event, bytes: unknown) => {
-    if (!(bytes instanceof Uint8Array)) throw new Error('expected the picture as bytes')
-    return current().project.putAsset(bytes)
-  })
-  ipcMain.handle(channels.saveSettings, async (_event, next: unknown) => {
-    prefs = { ...prefs, settings: settingsSchema.parse(next) }
-    await workspace.savePrefs(prefs)
-  })
-  ipcMain.handle(channels.newProject, async () => {
-    const name = await workspace.freeName()
-    await switchProject(workspace.dirOf(name), name)
-  })
-  ipcMain.handle(channels.openProject, async () => {
-    const options = { title: '打开项目', properties: ['openDirectory', 'createDirectory'] } satisfies Electron.OpenDialogOptions
+function handleShellRequests(): void {
+  const pick = async (properties: Electron.OpenDialogOptions['properties'], title: unknown, extensions?: unknown) => {
+    const filters = Array.isArray(extensions) ? [{ name: String(title), extensions: extensions.map(String) }] : undefined
+    const options: Electron.OpenDialogOptions = { title: String(title), properties, ...(filters ? { filters } : {}) }
     const picked = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
-    const dir = picked.filePaths[0]
-    if (!picked.canceled && dir) await switchProject(dir, basename(dir))
+    return picked.canceled ? [] : picked.filePaths
+  }
+  const which = (kind: unknown) => (kind === 'folder' ? 'openDirectory' : 'openFile')
+  ipcMain.handle(shellChannels.pickPath, async (_event, kind: unknown, title: unknown, extensions: unknown) => {
+    const [path] = await pick([which(kind), 'createDirectory'], title, extensions)
+    return path ?? null
   })
-  ipcMain.handle(channels.renameProject, async (_event, name: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('a project needs a name')
-    const s = current()
-    s.project.name = name.trim()
-    await s.project.save(s.bus.document)
-  })
-  ipcMain.handle(channels.revealProject, async () => {
-    const problem = await shell.openPath(current().project.dir)
+  ipcMain.handle(shellChannels.pickPaths, (_event, kind: unknown, title: unknown) => pick([which(kind), 'multiSelections'], title))
+  ipcMain.handle(shellChannels.reveal, async (_event, path: unknown) => {
+    if (typeof path !== 'string') throw new Error('expected a path')
+    // A file is shown in its folder, never opened: opening would let the page run any program on the machine.
+    if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
+    const problem = await shell.openPath(path)
     if (problem) throw new Error(problem)
   })
+  ipcMain.handle(shellChannels.copyImage, async (_event, png: unknown, text: unknown) => {
+    if (!(png instanceof Uint8Array) || typeof text !== 'string') throw new Error('expected a PNG and a text')
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(png)], { type: 'image/png' }), 'text/plain': text })])
+  })
+  ipcMain.handle(shellChannels.dragOut, (event, project: unknown, asset: unknown, name: unknown) => {
+    // Only a picture file of a project, by the name the kernel gives assets: the page cannot hand out any other file.
+    if (typeof project !== 'string' || !isAbsolute(project) || typeof asset !== 'string' || !ASSET_ID.test(asset)) {
+      throw new Error('expected a project folder and an asset id')
+    }
+    const source = join(project, 'assets', asset)
+    // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes. Copied at
+    // once, not awaited: the system's drag must start while the pointer is still down.
+    const folder = join(app.getPath('temp'), 'picreation-drag')
+    mkdirSync(folder, { recursive: true })
+    const file = join(folder, `${cleanName(String(name))}${extname(asset)}`)
+    copyFileSync(source, file)
+    // macOS refuses a drag without an icon; nativeImage reads PNG and JPEG, so a WebP gets a blank one.
+    const picture = nativeImage.createFromPath(source)
+    const icon = picture.isEmpty() ? nativeImage.createFromBitmap(Buffer.alloc(4), { width: 1, height: 1 }) : picture.resize({ width: 160 })
+    event.sender.startDrag({ file, icon })
+  })
+  ipcMain.handle(shellChannels.updates, () => updates.state)
+  ipcMain.handle(shellChannels.configureUpdates, (_event, preferences: UpdatePreferences) => updates.configure(preferences))
+  ipcMain.handle(shellChannels.checkUpdates, () => updates.check())
+  ipcMain.handle(shellChannels.installUpdate, () => updates.install())
 }
 
-async function openWindow(): Promise<void> {
+async function openWindow(port: number, token: string): Promise<void> {
   window = new BrowserWindow({
     width: 1600,
     height: 1000,
@@ -148,12 +181,27 @@ async function openWindow(): Promise<void> {
   const opened = window
   opened.once('ready-to-show', () => opened.show())
   // The window only ever shows our own page: no pop-ups, no navigating away.
-  opened.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
+  opened.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
   opened.webContents.on('will-navigate', (event) => event.preventDefault())
-  // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
-  const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
   try {
-    await (devServer ? opened.loadURL(devServer) : opened.loadFile(join(import.meta.dirname, '../renderer/index.html')))
+    if (devServer) {
+      // The dev server passes the kernel's routes on with the cookies, so the page gets the kernel's cookie up front.
+      await session.defaultSession.cookies.set({
+        url: devServer,
+        name: `picreation-${port}`,
+        value: encodeURIComponent(token),
+        httpOnly: true,
+        sameSite: 'strict',
+      })
+      await opened.loadURL(devServer)
+    } else {
+      // The kernel trades the token in the address for its cookie and sends the page on to its own address.
+      await opened.loadURL(`http://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`)
+    }
   } finally {
     // Shown even when the page fails, so the app is never left running with no window.
     if (!opened.isDestroyed()) opened.show()
@@ -165,66 +213,34 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) void openWindow()
+  if (BrowserWindow.getAllWindows().length === 0 && kernel) void openWindow(port, token)
 })
 
-// Quitting waits for the last save.
-let quitting = false
+// Quitting waits for the kernel, which stops after its last save.
 app.on('before-quit', (event) => {
-  if (quitting || !session) return
+  if (!kernel) return
   event.preventDefault()
+  if (quitting) return
   quitting = true
-  void session.flush().finally(() => app.quit())
+  kernel.once('exit', () => app.quit())
+  // A kernel that already lost its channel is on its way out by itself.
+  if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })
 
-/** Built-in plugins in the workspace's plugins/ folder, then any folders listed in PICREATION_PLUGIN_DIRS. */
-function pluginDirs(): string[] {
-  const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
-  return [join(app.getAppPath(), '..', '..', 'plugins'), ...extra]
-}
-
-async function loadPlugins(): Promise<void> {
-  const { plugins, problems } = await discoverPlugins(pluginDirs())
-  for (const { dir, reason } of problems) console.warn(`[plugins] skipped ${dir}: ${reason}`)
-  startPluginHost(plugins)
-}
-
-/** Opens the project used last time; when it is gone, the default project instead. */
-async function openFirstProject(): Promise<void> {
-  prefs = await workspace.prefs()
-  const last = prefs.lastProject
-  if (last) {
-    try {
-      await openProject(last, basename(last))
-      return
-    } catch (error) {
-      console.warn(`[project] could not reopen ${last}:`, error)
-      notice = `上次的项目「${basename(last)}」打不开（${error instanceof Error ? error.message : String(error)}），先打开了默认项目。`
-    }
-  }
-  await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
-}
-
-// The window comes first; plugins activate once it has loaded, so start-up is never held up by a plugin.
 void app
   .whenReady()
   .then(async () => {
-    protocol.handle(ASSET_SCHEME, (request) => {
-      const path = session?.project.assetPath(new URL(request.url).pathname.slice(1))
-      return path ? net.fetch(pathToFileURL(path).toString()) : new Response(null, { status: 404 })
-    })
     // The window is all canvas; on macOS the menu stays, since the system bar holds it and Cmd+Q lives there.
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
-    handleRequests()
+    handleShellRequests()
     try {
-      await openFirstProject()
+      port = await startKernel(token)
     } catch (error) {
-      // Without a project there is nothing to show; say why instead of running on with no window.
-      dialog.showErrorBox('PiCreation 打不开项目', error instanceof Error ? error.message : String(error))
+      // Without a kernel and its project there is nothing to show; say why instead of running on with no window.
+      dialog.showErrorBox('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
       app.quit()
       return
     }
-    await openWindow()
+    await openWindow(port, token)
   })
   .catch((error: unknown) => console.error('[window] the app did not start:', error))
-  .then(loadPlugins)

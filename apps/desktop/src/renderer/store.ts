@@ -1,11 +1,24 @@
 /**
- * The page's copy of the session. Main owns the document; this mirror only applies the changes main broadcasts, so the
- * page never shows an edit main did not make.
+ * The page's copy of the session. The kernel owns the document; this mirror only applies the changes the kernel
+ * broadcasts, so the page never shows an edit the kernel did not make.
  */
 import type { Broadcast, ProjectDocument } from '@picreation/core'
 import { useSyncExternalStore } from 'react'
-import type { BackendInfo, History, RunState, Session, Settings, Update } from '../shared/api'
-import { api } from './bridge'
+import type {
+  AppInfo,
+  BackendInfo,
+  ComponentInfo,
+  History,
+  Plugins,
+  Preferences,
+  RunState,
+  Session,
+  Settings,
+  Update,
+} from '@picreation/kernel/shared/api'
+import type { UpdateState } from '../shared/shell'
+import { api, onConnection, start } from './bridge'
+import { shell } from './shell'
 import { toast } from './toast'
 
 export interface State {
@@ -16,6 +29,18 @@ export interface State {
   backend: BackendInfo
   runs: ReadonlyMap<string, RunState>
   settings: Settings
+  preferences: Preferences
+  app: AppInfo
+  updates: UpdateState
+  plugins: Plugins
+  /** The runtimes the app provides to plugins (uv, Python, CUDA libraries). */
+  components: ComponentInfo[]
+  /** Warnings and errors in the log the user has not seen. */
+  unseenLogs: number
+  /** False while the connection to the kernel is lost and the page tries again. */
+  online: boolean
+  /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
+  onlyLiked: boolean
 }
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
@@ -30,12 +55,16 @@ function applyBroadcast(doc: ProjectDocument, broadcast: Broadcast): ProjectDocu
   return tables as unknown as ProjectDocument
 }
 
+const fromSession = (session: Session) => ({ ...session, doc: session.document, runs: runMap(session.runs) })
+
 export class Store {
   #state: State
   readonly #listeners = new Set<() => void>()
+  /** Updates that arrive while the session is asked for again, applied once it is in. */
+  #held: Update[] | null = null
 
-  constructor(session: Session) {
-    this.#state = { ...session, doc: session.document, runs: runMap(session.runs) }
+  constructor(session: Session, updates: UpdateState) {
+    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false }
   }
 
   get state(): State {
@@ -52,28 +81,67 @@ export class Store {
     for (const listener of this.#listeners) listener()
   }
 
-  update({ broadcast, history }: Update): void {
+  update(update: Update): void {
+    if (this.#held) {
+      this.#held.push(update)
+      return
+    }
+    const { broadcast, history } = update
     if (broadcast.rev <= this.#state.rev) return
     this.set({ doc: applyBroadcast(this.#state.doc, broadcast), rev: broadcast.rev, history })
+  }
+
+  /** Takes the whole session again, after the page may have missed changes; changes made meanwhile still count. */
+  async reload(): Promise<void> {
+    this.#held = []
+    try {
+      this.set(fromSession(await api.session()))
+    } finally {
+      const held = this.#held
+      this.#held = null
+      for (const update of held) this.update(update)
+    }
   }
 }
 
 /**
- * Connects to main: listens first and asks for the session second, so no change made in between is lost; changes the
- * session already contains are skipped by revision.
+ * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
+ * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
+ * taken again; when another project opens, the page loads anew.
  */
 export async function connect(): Promise<Store> {
   const early: Update[] = []
   let earlyRuns: RunState[] | null = null
   let store: Store | null = null
-  api.onUpdate((update) => (store ? store.update(update) : early.push(update)))
-  api.onRuns((runs) => (store ? store.set({ runs: runMap(runs) }) : (earlyRuns = runs)))
-  api.onError(toast)
-  const session = await api.session()
+  api.on('update', (update) => (store ? store.update(update) : early.push(update)))
+  api.on('runs', (runs) => (store ? store.set({ runs: runMap(runs) }) : (earlyRuns = runs)))
+  api.on('error', toast)
+  api.on('project', () => location.reload())
+  let earlyUpdates: UpdateState | null = null
+  shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
+  let earlyBackend: State['backend'] | null = null
+  api.on('backend', (backend) => (store ? store.set({ backend }) : (earlyBackend = backend)))
+  let earlyPlugins: State['plugins'] | null = null
+  api.on('plugins', (plugins) => (store ? store.set({ plugins }) : (earlyPlugins = plugins)))
+  let earlyComponents: State['components'] | null = null
+  api.on('components', (components) => (store ? store.set({ components }) : (earlyComponents = components)))
+  let earlyUnseen: number | null = null
+  api.on('log', ({ unseen }) => (store ? store.set({ unseenLogs: unseen }) : (earlyUnseen = unseen)))
+  onConnection((online) => {
+    store?.set({ online })
+    if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+  })
+  await start()
+  const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])
   if (session.notice) toast(session.notice, 8000)
-  const ready = new Store(session)
+  const ready = new Store(session, updates)
   for (const update of early) ready.update(update)
   if (earlyRuns) ready.set({ runs: runMap(earlyRuns) })
+  if (earlyBackend) ready.set({ backend: earlyBackend })
+  if (earlyUpdates) ready.set({ updates: earlyUpdates })
+  if (earlyPlugins) ready.set({ plugins: earlyPlugins })
+  if (earlyComponents) ready.set({ components: earlyComponents })
+  if (earlyUnseen !== null) ready.set({ unseenLogs: earlyUnseen })
   store = ready
   return ready
 }

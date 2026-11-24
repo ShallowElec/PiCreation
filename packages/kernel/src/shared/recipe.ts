@@ -1,0 +1,144 @@
+/**
+ * Recipe files (`.picreation-recipe.json`): how a set of pictures was made, without the pictures, to share or keep and
+ * make again in any project. Importing one adds the pictures with their recipes, not yet made, and the lines among them.
+ *
+ * Version 1:
+ *
+ * ```
+ * { app: 'PiCreation', kind: 'recipes', version: 1, exported: ISO date,
+ *   pictures: [{
+ *     name, size (width on the canvas), position (its top-left corner, from the middle of all of them),
+ *     model: { id, name? } — the name the backend gave the model, for a reader whose backend does not have it,
+ *     recipe: the whole recipe (description, what must not appear, model id, tier, sampler, scheduler, steps, CFG,
+ *             shift, seed, size, count, LoRAs, VAE, redraw strength, layout control),
+ *     edits: the edit steps' settings, in order; their outputs are pictures and stay out, and so does an inpaint mask,
+ *     inputs: [{ role, name of the picture it came from, from: that picture's index here when it is in the file }] }] }
+ * ```
+ *
+ * An input from a picture outside the file keeps only its name and role and is not connected on import.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { z } from 'zod'
+import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, type ImageParams } from './image'
+import { stepSchema, type Step } from './steps'
+
+export const RECIPE_EXTENSION = '.picreation-recipe.json'
+
+const point = z.object({ x: z.number(), y: z.number() })
+
+const fileSchema = z
+  .object({
+    app: z.literal('PiCreation'),
+    kind: z.literal('recipes'),
+    version: z.literal(1),
+    exported: z.string(),
+    pictures: z
+      .array(
+        z.object({
+          name: z.string(),
+          size: z.number().positive(),
+          position: point,
+          model: z.object({ id: z.string(), name: z.string().optional() }),
+          recipe: recipeSchema,
+          edits: z.array(stepSchema),
+          inputs: z.array(z.object({ role: z.enum(roles), name: z.string(), from: z.int().min(0).optional() })),
+        }),
+      )
+      .min(1),
+  })
+  .superRefine((file, ctx) => {
+    file.pictures.forEach((p, i) =>
+      p.inputs.forEach((input) => {
+        if (input.from !== undefined && (input.from >= file.pictures.length || input.from === i)) {
+          ctx.addIssue({ code: 'custom', message: `第 ${i + 1} 张图的输入指向不存在的图`, path: ['pictures', i, 'inputs'] })
+        }
+      }),
+    )
+  })
+export type RecipeFile = z.infer<typeof fileSchema>
+
+/** A step as a recipe keeps it: its settings, without a painted mask, which is a picture and not a setting. */
+const settingsOf = (step: Step): Step => (step.kind === 'inpaint' ? { ...step, mask: null } : step)
+
+/**
+ * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out.
+ * `models` names the model ids the backend knows.
+ */
+export function recipeFile(
+  doc: ProjectDocument,
+  ids: string[],
+  models: { id: string; name: string }[],
+  now = new Date(),
+): RecipeFile | null {
+  const chosen = ids.flatMap((id) => {
+    const node = doc.nodes[id]
+    const p = readImage(node)
+    return node && p?.recipe ? [{ id, node, p, recipe: p.recipe }] : []
+  })
+  if (chosen.length === 0) return null
+  const height = (p: ImageParams, recipe: { width: number; height: number }) => (p.size * recipe.height) / recipe.width
+  const left = Math.min(...chosen.map((c) => c.node.position.x))
+  const top = Math.min(...chosen.map((c) => c.node.position.y))
+  const right = Math.max(...chosen.map((c) => c.node.position.x + c.p.size))
+  const bottom = Math.max(...chosen.map((c) => c.node.position.y + height(c.p, c.recipe)))
+  const middle = { x: (left + right) / 2, y: (top + bottom) / 2 }
+  const index = new Map(chosen.map((c, i) => [c.id, i]))
+  return {
+    app: 'PiCreation',
+    kind: 'recipes',
+    version: 1,
+    exported: now.toISOString(),
+    pictures: chosen.map(({ id, node, p, recipe }) => {
+      const name = models.find((m) => m.id === recipe.model)?.name
+      return {
+        name: p.name,
+        size: p.size,
+        position: { x: node.position.x - middle.x, y: node.position.y - middle.y },
+        model: { id: recipe.model, ...(name ? { name } : {}) },
+        recipe,
+        edits: p.steps.map(settingsOf),
+        inputs: inputEdges(doc, id).map(({ edge, role }) => {
+          const from = index.get(edge.from.node)
+          return { role, name: readImage(doc.nodes[edge.from.node])?.name ?? '', ...(from === undefined ? {} : { from }) }
+        }),
+      }
+    }),
+  }
+}
+
+/** The arguments of `canvas.paste` that add the pictures of a recipe file centred on `at`, or why the text is not one. */
+export function importRecipes(
+  text: string,
+  at: { x: number; y: number },
+):
+  | {
+      nodes: { key: string; type: string; position: { x: number; y: number }; params: ImageParams }[]
+      edges: { from: string; to: string; port: string; fromPort: string }[]
+    }
+  | string {
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    return '这不是配方文件：内容不是 JSON。'
+  }
+  const parsed = fileSchema.safeParse(json)
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    return `这不是可用的配方文件：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
+  }
+  const { pictures } = parsed.data
+  return {
+    nodes: pictures.map((p, i) => ({
+      key: String(i),
+      type: IMAGE,
+      position: { x: at.x + p.position.x, y: at.y + p.position.y },
+      params: { name: p.name, recipe: p.recipe, results: [], current: 0, size: p.size, steps: p.edits, outputs: {} },
+    })),
+    edges: pictures.flatMap((p, i) =>
+      p.inputs.flatMap((input) =>
+        input.from === undefined ? [] : [{ from: String(input.from), to: String(i), port: input.role, fromPort: OUT }],
+      ),
+    ),
+  }
+}

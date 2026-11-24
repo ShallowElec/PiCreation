@@ -25,6 +25,11 @@ const valid = {
   name: 'Nodes',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
   host: 'host/index.ts',
+  backends: [{ id: 'moss', name: 'MOSS 本地引擎' }],
+  settings: {
+    modelRoots: { type: 'folders', title: '模型文件夹' },
+    source: { type: 'choice', title: '下载源', options: [{ value: 'auto', title: '自动' }] },
+  },
 }
 
 describe('readManifest', () => {
@@ -40,6 +45,8 @@ describe('readManifest', () => {
     ['a host entry on a network share', { ...valid, host: '\\\\server\\share\\index.ts' }, 'inside the plugin folder'],
     ['a host entry on a drive', { ...valid, host: 'C:index.ts' }, 'inside the plugin folder'],
     ['a field the format does not know', { ...valid, extra: true }, 'extra'],
+    ['a setting of a kind the app cannot show', { ...valid, settings: { x: { type: 'colour', title: 'x' } } }, 'settings'],
+    ['a choice without options', { ...valid, settings: { x: { type: 'choice', title: 'x', options: [] } } }, 'options'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
   ])('rejects %s and says why', (_, manifest, reason) => {
     const result = readManifest(manifest)

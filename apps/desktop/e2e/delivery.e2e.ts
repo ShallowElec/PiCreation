@@ -1,0 +1,30 @@
+import { mkdtempSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+import { launch, makePicture, newHome, node } from './app'
+
+test('exports the selected pictures into the folder the user picks', async () => {
+  const home = newHome()
+  const folder = mkdtempSync(join(home, 'export-'))
+  const app = await launch(home)
+  try {
+    // The folder dialog is the system's own, which a test cannot click; main is told the answer instead.
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
+    }, folder)
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.4], '雾中灯塔')
+    await makePicture(window, [0.7, 0.4], '海边的小屋')
+    await expect(node(window, '海边的小屋')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+a')
+    await window.keyboard.press('Control+e')
+    const card = window.getByRole('dialog', { name: '导出' })
+    await expect(card).toContainText('所选的图 · 2 张')
+    await card.getByRole('button', { name: '导出到文件夹…' }).click()
+    await expect(card.getByRole('status')).toContainText('已保存 2 个文件')
+    expect(readdirSync(folder).sort()).toEqual(['海边的小屋.png', '雾中灯塔.png'])
+  } finally {
+    await app.close()
+  }
+})

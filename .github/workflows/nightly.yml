@@ -1,0 +1,92 @@
+name: Nightly
+
+# Every night, a build of main as a pre-release, for the app's nightly channel (nightly*.yml). Its version is the next
+# patch after apps/desktop/package.json's, with -nightly.<date>.<run>, so it sorts after the current release and
+# before the next one. A night without new commits makes no build. The last seven nightlies are kept.
+on:
+  schedule:
+    - cron: '0 18 * * *' # 02:00 in China
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: version
+        run: |
+          base=$(node -p "require('./apps/desktop/package.json').version")
+          IFS=. read -r major minor patch <<< "$base"
+          echo "version=$major.$minor.$((patch + 1))-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          last=$(git tag -l 'v*-nightly.*' --sort=-creatordate | head -n 1)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$last" ] && [ "$(git rev-list -n 1 "$last")" = "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build (${{ matrix.os }})
+    needs: version
+    if: needs.version.outputs.skip != 'true'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Set the nightly version
+        working-directory: apps/desktop
+        run: npm pkg set version=${{ needs.version.outputs.version }}
+      - run: pnpm --filter @picreation/desktop dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.os }}
+          path: |
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
+            apps/desktop/dist/*.blockmap
+            apps/desktop/dist/*.yml
+            !apps/desktop/dist/builder-debug.yml
+          if-no-files-found: error
+
+  release:
+    name: Publish
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the pre-release
+        run: |
+          tag=v${{ needs.version.outputs.version }}
+          gh release create "$tag" dist/* --prerelease --target "$GITHUB_SHA" --title "PiCreation 每日构建 ${tag#v}" --generate-notes
+      - name: Keep the last seven nightlies
+        run: |
+          gh release list --limit 100 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease and (.tagName | contains("-nightly."))) | .tagName' \
+            | tail -n +8 | xargs -r -n 1 gh release delete --cleanup-tag --yes

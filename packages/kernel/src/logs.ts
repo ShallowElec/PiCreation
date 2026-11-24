@@ -1,0 +1,113 @@
+/**
+ * The app's log: what plugins and their engines say, and what the kernel itself notes, such as a plugin failing or a
+ * run failing. The newest lines are kept in memory for pages and pushed to them in batches; every line also goes to
+ * the kernel's console and to a file in the data folder, which a user can send along with a problem.
+ */
+import { appendFile, mkdir, rename, stat } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import type { LogLevel } from '@picreation/plugin-api'
+import type { LogBatch, LogEntry, LogState } from './shared/api'
+
+export interface LogOptions {
+  /** The file every line is appended to; it starts over past `fileBytes`, keeping the one before as `<name>.1`. */
+  file?: string
+  /** How many lines pages can read back. */
+  keep?: number
+  fileBytes?: number
+}
+
+/** A batch every quarter second at most: an engine can print hundreds of lines a second while it loads. */
+const PUSH_EVERY_MS = 250
+
+export class Logs {
+  readonly #push: (batch: LogBatch) => void
+  readonly #keep: number
+  readonly #fileBytes: number
+  readonly #entries: LogEntry[] = []
+  #pending: LogEntry[] = []
+  #timer: NodeJS.Timeout | undefined
+  #unseen = 0
+  #seq = 0
+  #file: string | undefined
+  /** The file's size, once known; writes go one after another so the count stays true. */
+  #size: number | undefined
+  #writing = Promise.resolve()
+
+  constructor(push: (batch: LogBatch) => void, { file, keep = 1000, fileBytes = 2 * 1024 * 1024 }: LogOptions = {}) {
+    this.#push = push
+    this.#file = file
+    this.#keep = keep
+    this.#fileBytes = fileBytes
+  }
+
+  add(source: string, level: LogLevel, message: string): void {
+    const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message }
+    this.#entries.push(entry)
+    if (this.#entries.length > this.#keep) this.#entries.shift()
+    if (level !== 'info') this.#unseen += 1
+    const line = `[${source}] ${message}`
+    if (level === 'error') console.error(line)
+    else if (level === 'warn') console.warn(line)
+    else console.log(line)
+    if (this.#file) this.#writing = this.#writing.then(() => this.#write(entry))
+    this.#pending.push(entry)
+    this.#timer ??= setTimeout(() => this.#flush(), PUSH_EVERY_MS)
+  }
+
+  state(): LogState {
+    return { entries: [...this.#entries], unseen: this.#unseen, ...(this.#file ? { file: this.#file } : {}) }
+  }
+
+  get unseen(): number {
+    return this.#unseen
+  }
+
+  /** The user has seen the warnings and errors so far; pages hear the count drop at once. */
+  markSeen(): void {
+    this.#unseen = 0
+    this.#flush()
+  }
+
+  /** Pushes what is pending and waits for the file to have every line. */
+  async close(): Promise<void> {
+    if (this.#pending.length) this.#flush()
+    await this.#writing
+  }
+
+  #flush(): void {
+    clearTimeout(this.#timer)
+    this.#timer = undefined
+    const entries = this.#pending
+    this.#pending = []
+    this.#push({ entries, unseen: this.#unseen })
+  }
+
+  async #write(entry: LogEntry): Promise<void> {
+    const file = this.#file
+    if (!file) return
+    const text = `${new Date(entry.time).toISOString()} ${entry.level.toUpperCase().padEnd(5)} [${entry.source}] ${entry.message}\n`
+    const bytes = Buffer.byteLength(text)
+    try {
+      if (this.#size === undefined) {
+        await mkdir(dirname(file), { recursive: true })
+        this.#size = await stat(file).then(
+          (s) => s.size,
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return 0
+            throw error
+          },
+        )
+      }
+      if (this.#size > 0 && this.#size + bytes > this.#fileBytes) {
+        await rename(file, file.replace(/(\.[^./\\]+)?$/, '.1$1'))
+        this.#size = 0
+      }
+      await appendFile(file, text)
+      this.#size += bytes
+    } catch (error) {
+      // The lines stay in memory and on the console; a file that cannot be written is not offered to pages.
+      this.#file = undefined
+      console.error(`[logs] stopped writing ${file}:`, error)
+    }
+  }
+}

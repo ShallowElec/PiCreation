@@ -33,6 +33,8 @@ describe('worldTransform', () => {
   it('is the flat camera exactly when the depth is 0, so opening a picture starts without a jump', () => {
     const cam = { x: 10, y: 20, z: 1.5 }
     const rect = { x: 100, y: 100, w: 200, h: 150 }
-    expect(worldTransform(cam, { w: 1600, h: 1000 }, { rect, depth: 0, focus: 1 })).toBe(worldTransform(cam, { w: 1600, h: 1000 }))
+    expect(worldTransform(cam, { w: 1600, h: 1000 }, { rect, depth: 0, focus: 1, count: 5 })).toBe(
+      worldTransform(cam, { w: 1600, h: 1000 }),
+    )
   })
 })

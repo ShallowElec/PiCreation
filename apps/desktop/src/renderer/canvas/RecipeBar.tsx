@@ -4,13 +4,29 @@
  * picture not made yet (a draft) gets the same bar under an empty frame. Details that are rarely touched live in the
  * picture's depth layers instead.
  */
-import { useState, type ReactNode } from 'react'
-import { assetUrl, type BackendInfo, type RunState } from '../../shared/api'
-import { currentResult, freshness, inputEdges, isStale, readImage, roleName, type Recipe, type Role } from '../../shared/image'
+import type { CheckResult } from '@picreation/plugin-api'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
+import {
+  currentResult,
+  freshness,
+  inputEdges,
+  isStale,
+  readImage,
+  roleName,
+  shownResult,
+  type Freshness,
+  type Recipe,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import * as act from '../actions'
+import { api } from '../bridge'
+import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
 import { MOD, tierName } from '../labels'
+import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
+import { LAYERS, useCardContent, useSummaries } from './Layers'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -33,6 +49,8 @@ interface InputChip {
 
 interface BarProps {
   recipe: Recipe
+  /** Below everything else: the picture's details, when they are shown in the bar rather than in 3D. */
+  details?: ReactNode
   backend: BackendInfo
   set(patch: Partial<Recipe>): void
   /** Enter in the description: `prompt` is what is written, already sent with `set`. */
@@ -47,7 +65,7 @@ interface BarProps {
   lastSeed?: number
 }
 
-function Bar({ recipe, backend, set, submit, autoFocus, onEscape, head, inputs, results, status, actions, lastSeed }: BarProps) {
+function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head, inputs, results, status, actions, lastSeed }: BarProps) {
   const [negative, setNegative] = useState(false)
   const model = backend.models.find((m) => m.id === recipe.model)
   const size = SIZES.find((s) => s.width === recipe.width && s.height === recipe.height)
@@ -59,7 +77,7 @@ function Bar({ recipe, backend, set, submit, autoFocus, onEscape, head, inputs, 
         <div className="bar-inputs">
           {inputs.map((i) => (
             <span key={i.key} className="input-chip">
-              {i.asset ? <img src={assetUrl(i.asset)} alt="" /> : <span className="thumb-empty" />}
+              {i.asset ? <img src={thumbUrl(i.asset)} alt="" /> : <span className="thumb-empty" />}
               {roleName[i.role]} · {i.name}
               <button aria-label={`断开「${i.name}」`} title="断开" onClick={i.remove}>
                 ×
@@ -165,46 +183,144 @@ function Bar({ recipe, backend, set, submit, autoFocus, onEscape, head, inputs, 
         <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
         <div className="bar-actions">{actions}</div>
       </div>
+      {details}
+    </div>
+  )
+}
+
+/**
+ * The picture's details inside its bar, for when the 3D view is off: one tab per detail layer with its settings in
+ * short, and the open tab's settings unfolded underneath.
+ */
+function Details({
+  store,
+  id,
+  tab,
+  onTab,
+  run,
+  fresh,
+}: {
+  store: Store
+  id: string
+  tab: number | null
+  onTab(tab: number | null): void
+  run: RunState | undefined
+  fresh: Freshness
+}) {
+  const lines = useSummaries(store, id)
+  const content = useCardContent(store, id, tab ?? 0, run, fresh)
+  return (
+    <div className="bar-details">
+      <div className="detail-tabs" role="tablist">
+        {LAYERS.map(
+          (layer, i) =>
+            i > 0 && (
+              <button
+                key={layer.name}
+                role="tab"
+                aria-selected={tab === i}
+                className="detail-tab"
+                style={{ '--hue': layer.hue } as CSSProperties}
+                onClick={() => onTab(tab === i ? null : i)}
+              >
+                <span className="detail-name">{layer.name}</span>
+                <span className="detail-line">{lines[i]?.join(' · ')}</span>
+              </button>
+            ),
+        )}
+      </div>
+      {tab !== null && (
+        <div className="detail-body" role="tabpanel" style={{ '--hue': LAYERS[tab]?.hue } as CSSProperties}>
+          {content?.body}
+        </div>
+      )}
     </div>
   )
 }
 
 /** What a run's state and the picture's freshness say, or null when there is nothing to say. */
 export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof freshness>): { text: string; bad: boolean } | null {
-  if (run?.state === 'running') return { text: `生成中 ${Math.round(run.progress * 100)}%`, bad: false }
+  if (run?.state === 'running') {
+    const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? ` · 剩余约 ${Math.ceil(run.etaSeconds)} 秒` : ''
+    return { text: `${run.phase ?? '生成中'} ${Math.round(run.progress * 100)}%${eta}`, bad: false }
+  }
   if (run?.state === 'queued') return { text: '排队中', bad: false }
-  if (run?.state === 'failed') return { text: `失败：${run.message}`, bad: true }
-  if (fresh === 'empty') return { text: '还没生成', bad: false }
-  if (fresh === 'stale-recipe') return { text: '过时：描述或参数改了', bad: false }
-  if (fresh === 'stale-inputs') return { text: '过时：输入的图变了', bad: false }
+  if (run?.state === 'failed') return { text: `生成失败：${run.message}`, bad: true }
+  if (fresh === 'empty') return { text: '尚未生成', bad: false }
+  if (fresh === 'stale-recipe') return { text: '已过期：描述或参数已更改', bad: false }
+  if (fresh === 'stale-inputs') return { text: '已过期：输入图片已更改', bad: false }
   return null
+}
+
+/** How long a check waits after the last change, so typing or dragging a slider asks once. */
+const CHECK_AFTER_MS = 400
+
+/** What the backend says about running the picture as it is now: why it would not run, or about how long it would take. */
+function useCheck(store: Store, id: string): CheckResult | null {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const recipe = readImage(doc.nodes[id])?.recipe
+  const key = recipe ? JSON.stringify([recipe, inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]), backend.id, backend.ready]) : ''
+  const [result, setResult] = useState<CheckResult | null>(null)
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    const timer = setTimeout(() => {
+      // A check that cannot be made says nothing; the run itself reports what goes wrong.
+      void api.check(id).then(
+        (r) => live && setResult(r),
+        () => live && setResult(null),
+      )
+    }, CHECK_AFTER_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [key, id])
+  return result
+}
+
+/** The status with the backend's check added: a refusal always shows, an estimate only while nothing runs. */
+function withCheck(status: { text: string; bad: boolean } | null, check: CheckResult | null, busy: boolean) {
+  if (!check || busy) return status
+  if (!check.ok) return { text: check.reason ?? '后端说这样跑不了', bad: true }
+  if (check.seconds === undefined) return status
+  const estimate = `约 ${Math.max(1, Math.round(check.seconds))} 秒`
+  return status ? { ...status, text: `${status.text} · ${estimate}` } : { text: estimate, bad: false }
 }
 
 /** The run button's word for the picture's state. */
 export function runLabel(run: RunState | undefined, fresh: ReturnType<typeof freshness>): string {
   if (run?.state === 'failed') return '重试'
   if (fresh === 'empty') return '生成'
-  if (isStale(fresh)) return '重跑'
-  return '再来一张'
+  if (isStale(fresh)) return '重新生成'
+  return '再生成一张'
 }
 
 /** The bar of a picture on the canvas. */
 export function NodeBar({
   store,
   id,
+  tab,
+  onTab,
   onVariant,
   onOpen,
   onDraw,
 }: {
   store: Store
   id: string
+  /** With the 3D view off: the detail tab open in the bar, if any. */
+  tab: number | null
+  onTab(tab: number | null): void
   onVariant(): void
   onOpen(): void
   onDraw(): void
 }) {
+  const depthView = useStore(store, (s) => s.preferences.depthView)
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
+  const check = useCheck(store, id)
   const [renaming, setRenaming] = useState(false)
   const p = readImage(doc.nodes[id])
   if (!p) return null
@@ -212,6 +328,17 @@ export function NodeBar({
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const go = () => void act.run(store, [id])
+  // The desktop app drags a picture out with Alt; a browser saves it instead.
+  const shown = shownResult(p)
+  const save =
+    !shell && shown ? (
+      <IconButton
+        label="下载"
+        onClick={() => act.download(assetUrl(shown.asset), `${p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`)}
+      >
+        <Import />
+      </IconButton>
+    ) : null
 
   const head = renaming ? (
     <input
@@ -251,7 +378,7 @@ export function NodeBar({
               aria-label={`第 ${i + 1} 张`}
               title={r.made ? `第 ${i + 1} 张 · 种子 ${r.made.seed}` : `第 ${i + 1} 张`}
             >
-              <img src={assetUrl(r.asset)} alt="" draggable={false} />
+              <img src={thumbUrl(r.asset)} alt="" draggable={false} />
             </button>
           ))}
         {p.results.length > SHOWN && <span className="quiet-inline">共 {p.results.length} 张</span>}
@@ -268,9 +395,10 @@ export function NodeBar({
         <div className="bar-foot">
           <span />
           <div className="bar-actions">
-            <button className="pill primary" onClick={onDraw} title="在旁边新建一张图，以它为参考">
-              用它画新图
-            </button>
+            {save}
+            <IconButton label="用它画一张新图" primary onClick={onDraw}>
+              <Variant />
+            </IconButton>
           </div>
         </div>
       </div>
@@ -292,25 +420,26 @@ export function NodeBar({
       head={head}
       inputs={inputs}
       results={results}
-      status={statusOf(run, fresh)}
+      status={withCheck(statusOf(run, fresh), check, busy)}
       lastSeed={result?.made?.seed}
+      details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={
         <>
-          <button className="pill" onClick={onVariant} title={`同样的配方换个种子，放在旁边（${MOD}D）`}>
-            变体
-          </button>
-          <button className="pill" onClick={onOpen} title="打开采样、LoRA、模型和输入的细节层（Enter）">
-            细节
-          </button>
-          {busy ? (
-            <button className="pill" onClick={() => void window.picreation.cancel(id)}>
-              取消
-            </button>
-          ) : (
-            <button className="pill primary" onClick={go} title={`${MOD}Enter`}>
-              {runLabel(run, fresh)}
-            </button>
+          {save}
+          {result && (
+            <IconButton label={result.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [id], !result.liked)}>
+              <Heart filled={!!result.liked} />
+            </IconButton>
           )}
+          <IconButton label={`变体：同样的配方换个种子 ${MOD}D`} onClick={onVariant}>
+            <Variant />
+          </IconButton>
+          {depthView && (
+            <IconButton label="细节：采样、LoRA、模型和输入 Enter" onClick={onOpen}>
+              <Layers />
+            </IconButton>
+          )}
+          {busy ? <CancelButton onClick={() => void api.cancel(id)} /> : <RunButton label={runLabel(run, fresh)} onClick={go} />}
         </>
       }
     />
@@ -357,12 +486,8 @@ export function DraftBar({
       status={null}
       actions={
         <>
-          <button className="pill" onClick={cancel}>
-            取消
-          </button>
-          <button className="pill primary" onClick={() => create(true)} title="Enter">
-            生成
-          </button>
+          <CancelButton label="不要这张图 Esc" onClick={cancel} />
+          <RunButton label="生成" onClick={() => create(true)} />
         </>
       }
     />

@@ -1,29 +1,23 @@
-/** The only door between the sandboxed page and main: a fixed set of calls, never raw IPC. */
+/** The shell's capabilities for the page: a fixed set of calls, never raw IPC. Everything else the page asks the kernel. */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { channels, type Api } from '../shared/api'
+import { shellChannels, type Shell, type UpdateState } from '../shared/shell'
 
-function listen<T>(channel: string, listener: (payload: T) => void): () => void {
-  const handler = (_event: IpcRendererEvent, payload: T) => listener(payload)
-  ipcRenderer.on(channel, handler)
-  return () => ipcRenderer.removeListener(channel, handler)
+const shell: Shell = {
+  versions: { electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' },
+  pickPath: (kind, title, extensions) => ipcRenderer.invoke(shellChannels.pickPath, kind, title, extensions),
+  pickPaths: (kind, title) => ipcRenderer.invoke(shellChannels.pickPaths, kind, title),
+  reveal: (path) => ipcRenderer.invoke(shellChannels.reveal, path),
+  copyImage: (png, text) => ipcRenderer.invoke(shellChannels.copyImage, png, text),
+  dragOut: (project, asset, name) => ipcRenderer.invoke(shellChannels.dragOut, project, asset, name),
+  updates: () => ipcRenderer.invoke(shellChannels.updates),
+  configureUpdates: (preferences) => ipcRenderer.invoke(shellChannels.configureUpdates, preferences),
+  checkUpdates: () => ipcRenderer.invoke(shellChannels.checkUpdates),
+  installUpdate: () => ipcRenderer.invoke(shellChannels.installUpdate),
+  onUpdates: (listener) => {
+    const handler = (_event: IpcRendererEvent, state: UpdateState) => listener(state)
+    ipcRenderer.on(shellChannels.updateState, handler)
+    return () => ipcRenderer.removeListener(shellChannels.updateState, handler)
+  },
 }
 
-const api: Api = {
-  session: () => ipcRenderer.invoke(channels.session),
-  execute: (request) => ipcRenderer.invoke(channels.execute, request),
-  undo: (baseRev) => ipcRenderer.invoke(channels.undo, baseRev),
-  redo: (baseRev) => ipcRenderer.invoke(channels.redo, baseRev),
-  onUpdate: (listener) => listen(channels.update, listener),
-  run: (nodes) => ipcRenderer.invoke(channels.run, nodes),
-  cancel: (node) => ipcRenderer.invoke(channels.cancel, node),
-  onRuns: (listener) => listen(channels.runs, listener),
-  onError: (listener) => listen(channels.error, listener),
-  importImage: (bytes) => ipcRenderer.invoke(channels.importImage, bytes),
-  saveSettings: (settings) => ipcRenderer.invoke(channels.saveSettings, settings),
-  newProject: () => ipcRenderer.invoke(channels.newProject),
-  openProject: () => ipcRenderer.invoke(channels.openProject),
-  renameProject: (name) => ipcRenderer.invoke(channels.renameProject, name),
-  revealProject: () => ipcRenderer.invoke(channels.revealProject),
-}
-
-contextBridge.exposeInMainWorld('picreation', api)
+contextBridge.exposeInMainWorld('picreationShell', shell)

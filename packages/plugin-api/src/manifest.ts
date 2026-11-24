@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /** The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. */
-export const API_VERSION = '0.1.0'
+export const API_VERSION = '0.2.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -16,6 +16,26 @@ export const manifestSchema = z.strictObject({
     '@picreation/plugin-api': z.string().regex(caretRange, 'the plugin-api range must be a caret range such as ^0.1.0'),
   }),
   host: z.string().min(1).refine(insidePlugin, 'host must be a path inside the plugin folder').optional(),
+  /** Image backends the host code registers, with the name the user picks them by. */
+  backends: z.array(z.strictObject({ id: z.string().regex(/^[a-z0-9-]+$/), name: z.string().min(1) })).optional(),
+  /**
+   * Settings the user can change, shown by the app: `file` is one file, `folders` a list of folders, `choice` one of
+   * its `options` (the first is the default). The host code reads them through its context.
+   */
+  settings: z
+    .record(
+      z.string().regex(/^[a-zA-Z][a-zA-Z0-9]*$/),
+      z.discriminatedUnion('type', [
+        z.strictObject({ type: z.enum(['file', 'folders']), title: z.string().min(1), description: z.string().optional() }),
+        z.strictObject({
+          type: z.literal('choice'),
+          title: z.string().min(1),
+          description: z.string().optional(),
+          options: z.array(z.strictObject({ value: z.string().min(1), title: z.string().min(1) })).min(1),
+        }),
+      ]),
+    )
+    .optional(),
 })
 
 export type Manifest = z.infer<typeof manifestSchema>

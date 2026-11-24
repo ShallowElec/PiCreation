@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- The page is served at /s/<id>; its files are under /static, which the build refers to relatively. -->
+    <base href="/" />
+    <title>PiCreation 分享</title>
+  </head>
+  <body>
+    <canvas class="sky" aria-hidden="true"></canvas>
+    <main class="share" aria-busy="true"></main>
+    <script type="module" src="./share/main.ts"></script>
+  </body>
+</html>

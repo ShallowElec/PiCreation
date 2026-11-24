@@ -1,16 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
-import { launch, newHome } from './app'
-
-/** Double-clicks empty canvas at a share of the window and writes a description in the new picture's bar. */
-async function makePicture(window: Page, at: [number, number], prompt: string) {
-  await window.locator('.canvas').waitFor()
-  const size = await window.evaluate(() => [innerWidth, innerHeight])
-  await window.mouse.dblclick((size[0] ?? 0) * at[0], (size[1] ?? 0) * at[1])
-  await window.keyboard.type(prompt)
-  await window.keyboard.press('Enter')
-}
-
-const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
+import { expect, test } from '@playwright/test'
+import { launch, makePicture, newHome, node } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
@@ -30,7 +19,20 @@ test('makes a picture where the user double-clicks, and still has it after a res
   }
 })
 
-test('a line dropped on the middle third of a picture feeds it in to redraw, and leaves it out of date until rerun', async () => {
+test('a picture being made shows its previews under the noise, and the picture itself once it is made', async () => {
+  const app = await launch(newHome(), { PICREATION_MOCK_STEP_MS: '80' })
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.5], '夜晚的灯塔')
+    await expect(window.locator('.node img.preview')).toBeVisible()
+    await expect(node(window, '夜晚的灯塔')).toBeVisible({ timeout: 15_000 })
+    await expect(window.locator('.node img.preview')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a line dropped level with the middle socket of a picture feeds it in to redraw, and leaves it out of date until rerun', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -43,12 +45,12 @@ test('a line dropped on the middle third of a picture feeds it in to redraw, and
     await source.locator('.port').hover()
     await window.mouse.down()
     await target.hover()
-    await expect(target.locator('.zone.on')).toHaveText('重绘')
+    await expect(target.locator('.socket.on')).toHaveText('重绘')
     await window.mouse.up()
     // The new picture is still the one selected, so its bar says it.
-    await expect(window.locator('.bar-status')).toHaveText('过时：输入的图变了')
-    await window.locator('.bar button', { hasText: '重跑' }).click()
-    await expect(window.locator('.bar-status')).toBeEmpty()
+    await expect(window.locator('.bar-status')).toHaveText('已过期：输入图片已更改')
+    await window.locator('.bar').getByRole('button', { name: '重新生成' }).click()
+    await expect(window.locator('.bar-status')).toHaveText(/^约 \d+ 秒$/)
   } finally {
     await app.close()
   }
@@ -86,7 +88,67 @@ test('Enter in the recipe bar sends the new description and makes the picture ag
     await window.keyboard.press('Enter')
     await expect(node(window, '夜里的灯塔')).toBeVisible()
     await expect(window.locator('.bar .bar-results button')).toHaveCount(2)
-    await expect(window.locator('.bar-status')).toBeEmpty()
+    await expect(window.locator('.bar-status')).toHaveText(/^约 \d+ 秒$/)
+  } finally {
+    await app.close()
+  }
+})
+
+test("dragging a line's end to another socket changes what it does, and one undo puts it back", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.4], '参考')
+    await makePicture(window, [0.7, 0.4], '成图')
+    const source = node(window, '参考')
+    const target = node(window, '成图')
+    await expect(target).toBeVisible()
+    const box = await target.boundingBox()
+    if (!box) throw new Error('the picture has no box')
+    await source.hover()
+    await source.locator('.port').hover()
+    await window.mouse.down()
+    await window.mouse.move(box.x + 10, box.y + box.height / 6, { steps: 8 })
+    await window.mouse.up()
+    await expect(window.locator('.edge-chip')).toHaveText('参考')
+    await window.locator('[data-edge-end]').hover()
+    await window.mouse.down()
+    await window.mouse.move(box.x - 30, box.y + (box.height * 5) / 6, { steps: 8 })
+    await expect(target.locator('.socket.on')).toHaveText('构图')
+    await window.mouse.up()
+    await expect(window.locator('.edge-chip')).toContainText('构图')
+    await window.mouse.click(40, 200)
+    await window.keyboard.press('Control+z')
+    await expect(window.locator('.edge-chip')).toHaveText('参考')
+  } finally {
+    await app.close()
+  }
+})
+
+test('double-clicking a picture edits it on its own: a step on its timeline runs, the canvas shows the result, and Escape goes back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.veil')).toHaveCount(0)
+    const before = await picture.boundingBox()
+    await picture.dblclick()
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
+    await window.getByRole('button', { name: '顺时针旋转 90°' }).click()
+    await window.locator('.step-panel').getByRole('button', { name: '运行' }).click()
+    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    // Turned a quarter, the landscape picture now stands upright on the canvas.
+    await expect
+      .poll(async () => {
+        const box = await picture.boundingBox()
+        return box && before ? box.height > box.width && before.width > before.height : false
+      })
+      .toBe(true)
   } finally {
     await app.close()
   }
@@ -107,17 +169,23 @@ test('undo brings back a deleted picture', async () => {
   }
 })
 
-test('opening a picture stacks its detail layers beside a panel, and a change made in the panel counts', async () => {
+test('opening a picture pulls out the card it faces, the wheel swaps it for the next, and a change made on one counts', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '海边')
-    await node(window, '海边').dblclick()
-    await expect(window.locator('.layer')).toHaveCount(4)
-    await window.locator('.panel button', { hasText: 'karras' }).click()
+    await node(window, '海边').click()
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.layer[data-layer]')).toHaveCount(4)
+    await expect(window.locator('.pulled.shown h3')).toHaveText('采样')
+    await window.locator('.pulled.shown button', { hasText: 'karras' }).click()
+    await expect(window.locator('.layer[data-layer]', { hasText: '采样' })).toContainText('karras')
+    await window.mouse.move(200, 400)
+    await window.mouse.wheel(0, 120)
+    await expect(window.locator('.pulled.shown h3')).toHaveText('LoRA')
     await window.keyboard.press('Escape')
-    await expect(window.locator('.layer')).toHaveCount(0)
-    await expect(window.locator('.bar-status')).toHaveText('过时：描述或参数改了')
+    await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
+    await expect(window.locator('.bar-status')).toHaveText('已过期：描述或参数已更改')
   } finally {
     await app.close()
   }
@@ -133,7 +201,144 @@ test("double-clicking a picture's name renames it", async () => {
     await window.locator('.bar input.rename').fill('新名字')
     await window.keyboard.press('Enter')
     await expect(window.locator('.bar .name')).toHaveText('新名字')
-    await expect(window.locator('.layer')).toHaveCount(0)
+    await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('dragging with the right button moves the canvas, and the mouse wheel zooms', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '海')
+    await window.keyboard.press('Escape')
+    const picture = node(window, '海')
+    const before = await picture.boundingBox()
+    await window.mouse.move(150, 500)
+    await window.mouse.down({ button: 'right' })
+    await window.mouse.move(250, 550, { steps: 4 })
+    await window.mouse.up({ button: 'right' })
+    await expect.poll(async () => ((await picture.boundingBox())?.x ?? 0) - (before?.x ?? 0)).toBeGreaterThanOrEqual(100)
+    const wide = (await picture.boundingBox())?.width ?? 0
+    await window.mouse.wheel(0, -100)
+    await expect.poll(async () => (await picture.boundingBox())?.width ?? 0).toBeGreaterThan(wide * 1.1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the settings card unfolds from the star, keeps a change after a restart, and folds away with Escape', async () => {
+  const home = newHome()
+  const first = await launch(home)
+  try {
+    const window = await first.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    await window.getByRole('button', { name: '外观与动画', exact: true }).click()
+    await window.locator('.pref', { hasText: '星空背景' }).getByRole('radio', { name: '隐藏' }).click()
+    await expect(window.locator('canvas.sky')).toHaveCount(0)
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.settings')).toHaveCount(0)
+  } finally {
+    await first.close()
+  }
+  const second = await launch(home)
+  try {
+    const window = await second.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await expect(window.locator('canvas.sky')).toHaveCount(0)
+  } finally {
+    await second.close()
+  }
+})
+
+test('with the 3D view off, a picture keeps its details in tabs under its bar, and Enter unfolds the first', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    await window
+      .locator('.pref', { has: window.getByText('三维视图', { exact: true }) })
+      .getByRole('radio', { name: '关', exact: true })
+      .click()
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.settings')).toHaveCount(0)
+    await makePicture(window, [0.5, 0.3], '海边')
+    await node(window, '海边').click()
+    await expect(window.getByRole('tab')).toHaveText([/^采样/, /^LoRA/, /^模型/, /^输入/])
+    await window.keyboard.press('Enter')
+    await expect(window.getByRole('tab', { selected: true })).toContainText('采样')
+    await window.getByRole('tabpanel').getByRole('radio', { name: 'karras' }).click()
+    await expect(window.getByRole('tab', { selected: true })).toContainText('karras')
+    await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('copy and paste brings a picture back next to the pointer, and one undo takes the paste away', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.4], '复制我')
+    await node(window, '复制我').click()
+    await window.keyboard.press('Control+c')
+    await window.mouse.move(700, 300)
+    await window.keyboard.press('Control+v')
+    await expect(node(window, '复制我')).toHaveCount(2)
+    await window.keyboard.press('Control+z')
+    await expect(node(window, '复制我')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('several selected pictures can be grouped, and moving the group moves the pictures in it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '甲')
+    await makePicture(window, [0.6, 0.3], '乙')
+    // Select-all belongs to the canvas only once the new picture is made and its description box has let go of the keys.
+    await expect(node(window, '乙')).toBeVisible()
+    await window.mouse.click(40, 600)
+    await window.keyboard.press('Control+a')
+    await expect(window.locator('.selection-bar')).toContainText('已选 2 张')
+    await window.getByRole('button', { name: /^编组/ }).click()
+    await expect(window.locator('.frame')).toHaveCount(1)
+    const before = await node(window, '甲').boundingBox()
+    const frame = await window.locator('.frame').boundingBox()
+    await window.mouse.move((frame?.x ?? 0) + 12, (frame?.y ?? 0) + 12)
+    await window.mouse.down()
+    await window.mouse.move((frame?.x ?? 0) + 92, (frame?.y ?? 0) + 72, { steps: 5 })
+    await window.mouse.up()
+    await expect.poll(async () => ((await node(window, '甲').boundingBox())?.x ?? 0) - (before?.x ?? 0)).toBeGreaterThan(60)
+  } finally {
+    await app.close()
+  }
+})
+
+test('selected pictures compare side by side, a like given there stays on the canvas, and Escape brings them back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '甲')
+    await makePicture(window, [0.65, 0.5], '乙')
+    await expect(node(window, '乙')).toBeVisible()
+    await window.mouse.click(40, 600)
+    await window.keyboard.press('Control+a')
+    await window.getByRole('button', { name: '并排对比 C' }).click()
+    const compare = window.getByRole('dialog', { name: '对比' })
+    await expect(compare.locator('.compare-slot')).toHaveCount(2)
+    await compare.locator('.compare-label', { hasText: '乙' }).getByRole('button', { name: '喜欢 L' }).click()
+    await window.keyboard.press('Escape')
+    await expect(compare).toHaveCount(0)
+    await expect(node(window, '乙').locator('.liked')).toHaveCount(1)
+    await expect(node(window, '甲').locator('.liked')).toHaveCount(0)
   } finally {
     await app.close()
   }

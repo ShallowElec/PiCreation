@@ -1,0 +1,68 @@
+/**
+ * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, as JSON text, so a copy survives switching
+ * projects. The connections among the copied pictures go with them; connections to pictures left behind do not.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { readImage } from '@picreation/kernel/shared/image'
+import type { Point } from './camera'
+import { bounds, nodeRect } from './geometry'
+
+export interface Copied {
+  kind: 'picreation/pictures'
+  /** The project folder the pictures' files are in. */
+  project: string
+  nodes: { key: string; type: string; position: Point; params: Record<string, unknown> }[]
+  edges: { from: string; to: string; port: string; fromPort: string }[]
+}
+
+export function copy(doc: ProjectDocument, ids: Iterable<string>, project: string): Copied | null {
+  const chosen = new Set([...ids].filter((id) => doc.nodes[id]))
+  if (chosen.size === 0) return null
+  return {
+    kind: 'picreation/pictures',
+    project,
+    nodes: [...chosen].flatMap((id) => {
+      const node = doc.nodes[id]
+      return node ? [{ key: id, type: node.type, position: node.position, params: node.params }] : []
+    }),
+    edges: Object.values(doc.edges)
+      .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))
+      .map((e) => ({ from: e.from.node, to: e.to.node, port: e.to.port, fromPort: e.from.port })),
+  }
+}
+
+/** The clipboard's text as copied pictures, or null when it is anything else. */
+export function readCopied(text: string): Copied | null {
+  try {
+    const value = JSON.parse(text) as Partial<Copied>
+    return value.kind === 'picreation/pictures' && Array.isArray(value.nodes) && Array.isArray(value.edges) ? (value as Copied) : null
+  } catch {
+    return null // not JSON: text from somewhere else
+  }
+}
+
+/** The copied pictures moved so that together they are centred on `at`, keeping their places to one another. */
+export function placed(copied: Copied, at: Point): Copied['nodes'] {
+  const rects = copied.nodes.flatMap((n) => {
+    const p = readImage({ id: n.key, type: n.type, position: n.position, params: n.params as never })
+    return p ? [nodeRect({ id: n.key, type: n.type, position: n.position, params: n.params as never }, p)] : []
+  })
+  const box = bounds(rects) ?? { x: at.x, y: at.y, w: 0, h: 0 }
+  const dx = at.x - (box.x + box.w / 2)
+  const dy = at.y - (box.y + box.h / 2)
+  return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
+}
+
+/** Every picture file the copied pictures refer to, so they can be brought over from another project. */
+export function assetsOf(copied: Copied): string[] {
+  const found = new Set<string>()
+  for (const n of copied.nodes) {
+    const results = (n.params as { results?: { asset?: unknown }[] }).results ?? []
+    for (const r of results) if (typeof r.asset === 'string') found.add(r.asset)
+    // Edit steps keep files of their own: each step's output, and the area an inpaint step redraws.
+    const { outputs = {}, steps = [] } = n.params as { outputs?: Record<string, { asset?: unknown }>; steps?: { mask?: unknown }[] }
+    for (const o of Object.values(outputs)) if (typeof o.asset === 'string') found.add(o.asset)
+    for (const st of steps) if (typeof st.mask === 'string') found.add(st.mask)
+  }
+  return [...found]
+}

@@ -5,3 +5,8 @@ packages:
 
 catalog:
   typescript: ~6.0.3
+
+# Dependencies whose install scripts may run. electron-winstaller's only sets up Squirrel.Windows, which the
+# installers here (NSIS) do not use, so it stays off.
+allowBuilds:
+  electron-winstaller: false

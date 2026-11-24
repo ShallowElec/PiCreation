@@ -1,0 +1,312 @@
+/* The share page: pictures over the star sky, told apart by tone and space, never lines. */
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--sr-void);
+  color: var(--sr-t1);
+  font:
+    14px/1.5 Inter,
+    'PingFang SC',
+    'Noto Sans SC',
+    system-ui,
+    sans-serif;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+button {
+  cursor: pointer;
+}
+
+svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sky {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+
+body.viewing {
+  overflow: hidden;
+}
+
+.share {
+  position: relative;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 72px clamp(16px, 5vw, 72px) 48px;
+}
+
+.head h1 {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  font-size: clamp(26px, 3.4vw, 40px);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.head h1 svg {
+  width: 0.8em;
+  height: 0.8em;
+  color: var(--sr-star);
+  filter: drop-shadow(0 0 14px oklch(0.975 0.014 85 / 0.45));
+}
+
+.head p {
+  margin: 8px 0 0;
+  color: var(--sr-t3);
+}
+
+.name-field {
+  display: inline-block;
+  margin-top: 22px;
+}
+
+.viewer-name {
+  width: 200px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: oklch(0.975 0.014 85 / 0.06);
+  outline: none;
+  transition: background var(--sr-quick);
+}
+
+.viewer-name::placeholder {
+  color: var(--sr-t4);
+}
+
+.viewer-name:focus {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+/*
+ * Rows of pictures at their own shapes, each row filling the width at one height: a picture grows in proportion to its
+ * width over its height (--ratio). The last row keeps its natural size rather than stretching.
+ */
+.grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 30px 28px;
+  margin-top: 44px;
+}
+
+.grid::after {
+  content: '';
+  flex-grow: 1000000;
+}
+
+.tile {
+  flex: var(--ratio) 1 calc(var(--ratio) * 300px);
+  min-width: 0;
+  margin: 0;
+}
+
+.open {
+  display: block;
+  width: 100%;
+  border-radius: 14px;
+  background: var(--sr-s1);
+  overflow: hidden;
+  box-shadow: var(--sr-float);
+  transition: transform var(--sr-medium) var(--sr-drift);
+}
+
+.open:hover {
+  transform: translateY(-3px);
+}
+
+.open img {
+  display: block;
+  width: 100%;
+  height: auto;
+  opacity: 0;
+  transition: opacity var(--sr-gentle) var(--sr-drift);
+}
+
+.open img.in {
+  opacity: 1;
+}
+
+.tile figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px 0 4px;
+  color: var(--sr-t2);
+}
+
+.tile figcaption > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.like {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 999px;
+  color: var(--sr-t3);
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.like:hover {
+  background: oklch(0.975 0.014 85 / 0.08);
+  color: var(--sr-t1);
+}
+
+.like[aria-pressed='true'] {
+  color: oklch(0.78 0.11 20);
+}
+
+.like[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+
+.like span:empty {
+  display: none;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 40px;
+  color: var(--sr-t4);
+  font-size: 12.5px;
+}
+
+.foot svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+}
+
+.gone {
+  margin-top: 30vh;
+  text-align: center;
+  color: var(--sr-t2);
+}
+
+/* One picture large, over the dimmed page. */
+.large {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  background: oklch(0.08 0.006 60 / 0.9);
+  backdrop-filter: blur(6px);
+}
+
+.large-stage {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 56px 88px 12px;
+}
+
+.large-image {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  box-shadow: 0 40px 120px oklch(0.04 0.006 60 / 0.7);
+}
+
+.large-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 10px 24px 28px;
+  color: var(--sr-t2);
+  font-size: 15px;
+}
+
+.round {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--sr-t2);
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.round:hover {
+  background: oklch(0.975 0.014 85 / 0.1);
+  color: var(--sr-t1);
+}
+
+.round[hidden] {
+  display: none;
+}
+
+.close {
+  top: 16px;
+  right: 16px;
+}
+
+.prev,
+.next {
+  top: calc(50% - 40px);
+}
+
+.prev {
+  left: 24px;
+}
+
+.next {
+  right: 24px;
+}
+
+@media (max-width: 640px) {
+  .large-stage {
+    padding: 56px 12px 12px;
+  }
+
+  .prev,
+  .next {
+    top: auto;
+    bottom: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

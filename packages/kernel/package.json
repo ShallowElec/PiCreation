@@ -1,0 +1,36 @@
+{
+  "name": "@picreation/kernel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The PiCreation kernel: projects, runs and plugins in one Node process, served over HTTP to any shell.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./shared/*": "./src/shared/*.ts",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "picreation-kernel": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "sharp": "^0.35.5"
+  },
+  "devDependencies": {
+    "@picreation/core": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:",
+    "vite": "^8.3.8",
+    "zod": "^4.6.7"
+  }
+}
