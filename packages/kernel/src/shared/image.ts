@@ -107,12 +107,12 @@ export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
 export const isPictureAsset = (asset: string): boolean => /\.(png|jpg|webp)$/.test(asset)
 const asset = z.string().regex(ASSET_ID)
 
-const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
+export const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>
 
 const costSchema = z.object({ amount: z.number().min(0), currency: z.string().min(1) })
 
-const resultSchema = z.object({
+export const resultSchema = z.object({
   /** Absent for a picture. */
   kind: z.enum(mediaKinds).optional(),
   asset,

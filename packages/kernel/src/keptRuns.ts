@@ -1,0 +1,83 @@
+/**
+ * The runs of a project that make something, kept on disk while they last so that a restart picks them up: each with
+ * its job as it was queued, the results of the requests already finished (stored in the project), the request it is
+ * on, and the state the backend handed over for it once a provider took it. Kept in the data folder, one file per
+ * project: it is the app's state, not part of the project.
+ */
+import { readFile } from 'node:fs/promises'
+import { z } from 'zod'
+import type { JobState } from '@picreation/plugin-api'
+import type { Job } from './backend'
+import { writeAtomic } from './project'
+import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
+
+export interface KeptRun {
+  job: Job
+  results: Result[]
+  /** The request it is on, counting from 0. */
+  index: number
+  state?: JobState
+}
+
+const keptSchema = z.array(
+  z.object({
+    job: z.object({ node: z.string(), recipe: recipeSchema, inputs: z.array(inputSchema) }),
+    results: z.array(resultSchema),
+    index: z.int().min(0),
+    state: z.json().optional(),
+  }),
+)
+
+export class KeptRuns {
+  readonly #file: string
+  /** By node: a node runs one thing at a time. */
+  readonly #runs: Map<string, KeptRun>
+  #saving: Promise<void> = Promise.resolve()
+
+  private constructor(file: string, runs: KeptRun[]) {
+    this.#file = file
+    this.#runs = new Map(runs.map((r) => [r.job.node, r]))
+  }
+
+  /**
+   * Reads the runs kept in `file`; none when it is not there. A damaged file is reported to `damaged` and its runs are
+   * given up, so the project still opens.
+   */
+  static async open(file: string, damaged: (error: unknown) => void): Promise<KeptRuns> {
+    const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return '[]'
+      throw error
+    })
+    try {
+      return new KeptRuns(file, keptSchema.parse(JSON.parse(text)))
+    } catch (error) {
+      damaged(error)
+      return new KeptRuns(file, [])
+    }
+  }
+
+  list(): KeptRun[] {
+    return [...this.#runs.values()]
+  }
+
+  /** Keeps a node's run as it is now. */
+  set(run: KeptRun): Promise<void> {
+    this.#runs.set(run.job.node, run)
+    return this.#save()
+  }
+
+  /** Forgets the runs of every node `keep` says no to. */
+  forget(keep: (node: string) => boolean): Promise<void> {
+    const before = this.#runs.size
+    for (const node of this.#runs.keys()) if (!keep(node)) this.#runs.delete(node)
+    return this.#runs.size === before ? this.#saving : this.#save()
+  }
+
+  /** Saves one after another, so an older list never lands after a newer one. */
+  #save(): Promise<void> {
+    const data = JSON.stringify(this.list())
+    const saved = this.#saving.then(() => writeAtomic(this.#file, data))
+    this.#saving = saved.catch(() => undefined)
+    return saved
+  }
+}

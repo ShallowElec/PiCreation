@@ -6,6 +6,7 @@ import type { RunState } from './shared/api'
 import { freshness, IMAGE, readImage, shownResult, type ImageParams } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
 import type { SessionBackends } from './session'
+import { KeptRuns } from './keptRuns'
 import { Project } from './project'
 import { Session } from './session'
 
@@ -26,7 +27,7 @@ const backends: SessionBackends = {
       for (let i = 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
         await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
-        await hooks.made({ outputs: [{ kind: 'image', file, mime: 'image/png', width, height }], seed: (seed ?? 0) + i })
+        await hooks.made(i, { outputs: [{ kind: 'image', file, mime: 'image/png', width, height }], seed: (seed ?? 0) + i })
       }
     },
   }),
@@ -97,6 +98,9 @@ async function open() {
       },
     },
     () => `id${++ids}`,
+    await KeptRuns.open(join(dir, 'runs.json'), (e) => {
+      throw e
+    }),
   )
   sessions.push(session)
   const create = (p: ImageParams) => {

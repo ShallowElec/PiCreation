@@ -62,6 +62,7 @@ interface Pending {
   resolve(value: unknown): void
   reject(error: Error): void
   progress?(progress: Progress): void
+  submitted?: Call['submitted']
 }
 
 /**
@@ -140,11 +141,12 @@ export class PluginHost {
   }
 
   check(backend: string, request: GenerateRequest): Promise<CheckResult> {
-    return this.#call(backend, 'check', request) as Promise<CheckResult>
+    return this.#call({ type: 'call', call: 0, backend, method: 'check', request }) as Promise<CheckResult>
   }
 
-  generate(backend: string, request: GenerateRequest, { signal, progress }: Call): Promise<Made> {
-    return this.#call(backend, 'generate', request, signal, progress) as Promise<Made>
+  generate(backend: string, request: GenerateRequest, { signal, progress, submitted, state }: Call): Promise<Made> {
+    const message = { type: 'call', call: 0, backend, method: 'generate', request, ...(state === undefined ? {} : { state }) } as const
+    return this.#call(message, signal, progress, submitted) as Promise<Made>
   }
 
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void> {
@@ -159,7 +161,13 @@ export class PluginHost {
     })
   }
 
-  #call(backend: string, method: 'check' | 'generate', request: GenerateRequest, signal?: AbortSignal, progress?: (p: Progress) => void) {
+  /** Sends `message` under a new call number and settles with its result. */
+  #call(
+    message: Extract<KernelMessage, { type: 'call' }>,
+    signal?: AbortSignal,
+    progress?: (p: Progress) => void,
+    submitted?: Call['submitted'],
+  ) {
     const call = this.#nextCall++
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -177,8 +185,13 @@ export class PluginHost {
           if (signal?.aborted) reject(signal.reason as Error)
           else settle(v)
         }
-      this.#pending.set(call, { resolve: done(resolve), reject: done(reject), ...(progress ? { progress } : {}) })
-      this.#send({ type: 'call', call, backend, method, request })
+      this.#pending.set(call, {
+        resolve: done(resolve),
+        reject: done(reject),
+        ...(progress ? { progress } : {}),
+        ...(submitted ? { submitted } : {}),
+      })
+      this.#send({ ...message, call })
     })
   }
 
@@ -229,6 +242,9 @@ export class PluginHost {
         break
       case 'progress':
         this.#pending.get(message.call)?.progress?.(message.progress)
+        break
+      case 'submitted':
+        this.#pending.get(message.call)?.submitted?.(message.state)
         break
       case 'need': {
         // A download can outlive the host that asked; a restarted host numbers its requests anew, so it gets no answer.

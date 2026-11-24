@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { PROTOCOL, type BackendInfo, type LogBatch, type LogState, type Session, type Update } from './shared/api'
-import { defaultRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -195,5 +195,25 @@ describe('the HTTP layer', () => {
     expect(Buffer.from(previews[0]!.subarray(1, 4)).toString('latin1')).toBe('PNG')
     expect(kernel.preview(id)).toBeNull()
     expect((await fetch(`${base}/previews/${id}`, { headers: auth })).status).toBe(404)
+  })
+
+  it('serves a video in the byte range a player asks for, so it can seek', { timeout: 20_000 }, async () => {
+    const backend = await backendReady
+    const still = picture('海浪', backend)
+    const params = { ...still, recipe: fitRecipe({ ...still.recipe!, output: 'video', duration: 2, fps: 8 }, backend) }
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const id = (created.body as { result: { id: string } }).result.id
+    const made = (u: Update) => readImage(u.broadcast.changes.find((c) => c.id === id)?.after as NodeRecord | undefined)?.results[0]
+    const update = await nextEvent<Update>(
+      'update',
+      (u) => made(u) !== undefined,
+      () => call('run', [id]),
+    )
+    const url = `${base}/assets/${made(update)?.asset}`
+    const whole = Buffer.from(await (await fetch(url, { headers: auth })).arrayBuffer())
+    const part = await fetch(url, { headers: { ...auth, range: 'bytes=100-199' } })
+    expect(part.status).toBe(206)
+    expect(part.headers.get('content-range')).toBe(`bytes 100-199/${whole.length}`)
+    expect(Buffer.from(await part.arrayBuffer())).toEqual(whole.subarray(100, 200))
   })
 })

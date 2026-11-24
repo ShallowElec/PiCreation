@@ -1,0 +1,113 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createKernel, type Kernel } from './kernel'
+import type { BackendInfo, RunState } from './shared/api'
+import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+
+let dir = ''
+const open: Kernel[] = []
+
+beforeAll(() => {
+  // The fake's video jobs take 30 steps: long enough to stop the app in the middle of one.
+  process.env['PICREATION_MOCK_STEP_MS'] = '40'
+})
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-jobs-'))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+})
+
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((k) => k.close()))
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** A kernel on the test's folders with the fake backend, once the backend is ready. */
+async function start(): Promise<{ kernel: Kernel; backend: BackendInfo }> {
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    backend: 'fake',
+  })
+  open.push(kernel)
+  const backend = await new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.ready && resolve(b)))
+  return { kernel, backend }
+}
+
+const stop = async (kernel: Kernel) => {
+  open.splice(open.indexOf(kernel), 1)
+  await kernel.close()
+}
+
+/** Adds a picture that makes a 2-second video and returns its id. */
+async function video(kernel: Kernel, backend: BackendInfo): Promise<string> {
+  const recipe = fitRecipe(
+    { ...defaultRecipe({ model: '', tier: '', width: 320, height: 180, count: 1 }, backend, '海浪'), output: 'video', duration: 2, fps: 8 },
+    backend,
+  )
+  const params: ImageParams = { name: '海浪', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
+  const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+  if (!outcome.ok) throw new Error(outcome.message)
+  return (outcome.result as { id: string }).id
+}
+
+/** Resolves with the runs once `match` takes them. */
+const runs = (kernel: Kernel, match: (runs: RunState[]) => boolean) =>
+  new Promise<RunState[]>((resolve) => kernel.on('runs', (r) => match(r) && resolve(r)))
+
+/** The state the fake handed over for the job it was given, as the kernel keeps it. */
+async function keptJob(): Promise<string> {
+  const files = await readdir(join(dir, 'data', 'runs'))
+  const kept = JSON.parse(await readFile(join(dir, 'data', 'runs', files[0] ?? ''), 'utf8')) as { state?: { id: string } }[]
+  return kept[0]?.state?.id ?? ''
+}
+
+describe('long jobs', () => {
+  it('picks up a video job after a restart and adds the video it made, with what it cost', { timeout: 20_000 }, async () => {
+    const first = await start()
+    const id = await video(first.kernel, first.backend)
+    const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
+    await first.kernel.run([id])
+    await queued
+    const job = await keptJob()
+    await stop(first.kernel)
+
+    const { kernel } = await start()
+    const made = await new Promise<NonNullable<ReturnType<typeof readImage>>>((resolve) =>
+      kernel.on('update', () => {
+        void kernel.session().then(({ document }) => {
+          const p = readImage(document.nodes[id])
+          if (p?.results.length) resolve(p)
+        })
+      }),
+    )
+    expect(made.results).toMatchObject([
+      { kind: 'video', width: 320, height: 180, duration: 2, fps: 8, made: { cost: { amount: 0.5, currency: 'CNY' } } },
+    ])
+    expect(made.results[0]?.poster).toMatch(/\.png$/)
+    expect((await kernel.logs()).entries.some((e) => e.message.includes(`job ${job}`))).toBe(true)
+  })
+
+  it('cancels a video job, and does not pick it up after a restart', { timeout: 20_000 }, async () => {
+    const first = await start()
+    const id = await video(first.kernel, first.backend)
+    const running = runs(first.kernel, (r) => r.some((s) => s.state === 'running'))
+    await first.kernel.run([id])
+    await running
+    const ended = runs(first.kernel, (r) => r.length === 0)
+    await first.kernel.cancel(id)
+    await ended
+    await stop(first.kernel)
+
+    const { kernel } = await start()
+    const session = await kernel.session()
+    expect(session.runs).toEqual([])
+    expect(readImage(session.document.nodes[id])?.results).toEqual([])
+  })
+})
