@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-provider-fal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "fal.ai as a backend: FLUX pictures, and Kling and Wan videos, through fal's queue API.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

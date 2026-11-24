@@ -1,0 +1,20 @@
+# fal.ai
+
+A backend for [fal.ai](https://fal.ai): FLUX.1 [schnell] and [dev] (text to image, and [dev] redrawing), FLUX.1 Kontext [pro] (editing from one picture), Kling 3.0 Pro and Wan 2.2 A14B (text to video, from a first frame, and from a first and last frame). The definition is `provider.json`; `host/index.ts` adds Wan's frame count and drops pictures FLUX's safety check blacked out.
+
+Every model runs through fal's queue: `POST https://queue.fal.run/<endpoint>`, then the `status_url`, `response_url` and `cancel_url` the submit answers, signed with `Authorization: Key <key>`. Input pictures are uploaded to fal's storage first. Prices are the listed ones; fal's answers carry no cost, so the cost recorded is the estimate.
+
+Read on 2026-11-24:
+
+- Queue API: https://fal.ai/docs/documentation/model-apis/inference/queue.md, https://fal.ai/docs/api-reference/inference-api/queue/submit.md (and `status.md`, `result.md`, `cancel.md`)
+- Errors: https://fal.ai/docs/documentation/model-apis/errors.md, https://fal.ai/docs/documentation/model-apis/request-errors.md
+- Files: https://fal.ai/docs/documentation/model-apis/fal-cdn.md
+- Models and prices: https://fal.ai/models/fal-ai/flux/schnell/llms.txt, `fal-ai/flux/dev`, `fal-ai/flux/dev/image-to-image`, `fal-ai/flux-pro/kontext`, `fal-ai/kling-video/v3/pro/text-to-video`, `fal-ai/kling-video/v3/pro/image-to-video`, `fal-ai/wan/v2.2-a14b/text-to-video`, `fal-ai/wan/v2.2-a14b/image-to-video` (each at `https://fal.ai/models/<id>/llms.txt`)
+
+Not settled by the docs:
+
+- The storage upload (`POST https://rest.fal.ai/storage/upload/initiate?storage_type=fal-cdn-v3`, then a PUT to `upload_url`) is not documented as REST; it is what fal's JavaScript client (`@fal-ai/client` 1.11.0, `src/storage.js`) does.
+- How a price per megapixel is rounded; the estimate counts 1024 × 1024 pixels as one megapixel, unrounded.
+- The size Kling 3.0 Pro makes; the sizes offered assume 1080p.
+- Typical run times are not published; the `seconds` are guesses for the progress bar.
+- The balance API needs a key with billing permission, which a key made for calling models does not have, so the backend offers no balance.
