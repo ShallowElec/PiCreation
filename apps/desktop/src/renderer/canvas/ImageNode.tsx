@@ -2,13 +2,25 @@
  * One picture on the canvas: a stack of its results with the current one on top. A healthy picture shows nothing but
  * itself; one that is waiting, running, failed or out of date says so underneath, with the one action that fixes it.
  * Opened in depth, it is the top layer of the stack its details spread into (see Layers). While a line is dragged near
- * it, the sockets the line can land on slide out of its left edge.
+ * it, the sockets the line can land on slide out of its left edge. A video shows its poster until the picture is
+ * hovered or selected, then plays muted, with a scrubber along its bottom and its length in the corner.
  */
 import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { isStale, shownResult, roleName, roles, type Freshness, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  isStale,
+  shownResult,
+  roleName,
+  rolesFor,
+  stillOf,
+  type Freshness,
+  type ImageParams,
+  type Result,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '../labels'
 import { duration } from '../motion'
@@ -49,13 +61,103 @@ interface Props {
 /** Below this width on screen, in pixels, a picture shows its thumbnail. */
 const THUMB_BELOW = 360
 
+/** A length in seconds as a clock shows it, e.g. 0:04. */
+const clock = (seconds: number): string => {
+  const s = Math.max(0, Math.round(seconds))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/**
+ * A video result: its poster while small on screen and still, else the video itself, playing muted while `playing`. The scrubber
+ * takes the pointer before the canvas does, so dragging along it seeks instead of moving the picture.
+ */
+function Clip({
+  result,
+  name,
+  small,
+  playing,
+  hidden,
+}: {
+  result: Result
+  name: string
+  small: boolean
+  playing: boolean
+  hidden: boolean
+}) {
+  const video = useRef<HTMLVideoElement>(null)
+  const [time, setTime] = useState(0)
+  const [seeking, setSeeking] = useState(false)
+  const length = result.duration ?? 0
+  const poster = stillOf(result)
+  useEffect(() => {
+    const v = video.current
+    if (!v) return
+    if (!playing || seeking) {
+      v.pause()
+      return
+    }
+    // A pause that comes before playback starts interrupts play(); that is the pause wanted, not a failure.
+    v.play().catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) throw error
+    })
+  }, [playing, seeking])
+  const seek = (e: React.PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect()
+    const at = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * length
+    if (video.current) video.current.currentTime = at
+    setTime(at)
+  }
+  const style = hidden ? { visibility: 'hidden' as const } : undefined
+  if (small && poster && !playing) return <img src={thumbUrl(poster)} alt={name} draggable={false} style={style} />
+  return (
+    <>
+      <video
+        ref={video}
+        src={assetUrl(result.asset)}
+        poster={poster && assetUrl(poster)}
+        aria-label={name}
+        muted
+        loop
+        playsInline
+        preload="metadata"
+        style={style}
+        onTimeUpdate={(e) => !seeking && setTime(e.currentTarget.currentTime)}
+      />
+      <span className="clip-length">{clock(length - (playing ? time : 0))}</span>
+      <div
+        className="scrub"
+        role="slider"
+        aria-label="播放位置"
+        aria-valuemin={0}
+        aria-valuemax={length}
+        aria-valuenow={time}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId)
+          setSeeking(true)
+          seek(e)
+        }}
+        onPointerMove={(e) => seeking && seek(e)}
+        onPointerUp={() => setSeeking(false)}
+        onPointerCancel={() => setSeeking(false)}
+      >
+        <span className="scrub-done" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
+      </div>
+    </>
+  )
+}
+
 /** Older results that peek out from under the current one. */
 const PEEK = 2
 function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, show }: Props) {
-  const src = rect.w * zoom < THUMB_BELOW && !open && !show ? thumbUrl : assetUrl
+  const small = rect.w * zoom < THUMB_BELOW && !open && !show
+  const src = small ? thumbUrl : assetUrl
   const result = show ?? shownResult(p)
+  // A video takes no edit steps, so what it shows is its current result.
+  const current = currentResult(p)
+  const clip = !show && current?.kind === 'video' ? current : undefined
   const busy = run?.state === 'running' || run?.state === 'queued'
   const preview = run?.state === 'running' ? run.preview : undefined
+  const [hovered, setHovered] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
   const veil = useRef<NoiseVeil | null>(null)
   const seen = useRef<{ asset?: string; busy: boolean }>({ asset: result?.asset, busy })
@@ -100,27 +202,42 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
     '--k': rect.w / LAYER_WIDTH,
   } as CSSProperties
 
+  const sockets = rolesFor(p.recipe?.output ?? 'image')
+  const peek = (i: number) => ({
+    transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)`,
+  })
+
   return (
     <div
       className={`node${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}`}
       data-node={node.id}
       style={style}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
     >
       <div className={`pile${focused ? ' focused' : ''}`} data-layer={open ? '0' : undefined}>
-        {older.map((r, i) => (
-          <img
-            key={r.asset + i}
-            className="older"
-            src={thumbUrl(r.asset)}
-            alt=""
-            draggable={false}
-            style={{ transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)` }}
-          />
-        ))}
+        {older.map((r, i) => {
+          const still = stillOf(r)
+          return still ? (
+            <img key={r.asset + i} className="older" src={thumbUrl(still)} alt="" draggable={false} style={peek(i)} />
+          ) : (
+            <span key={r.asset + i} className="older" style={peek(i)} />
+          )
+        })}
         <div className="card">
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
-          {result && (
-            <img ref={imgRef} src={src(result.asset)} alt={p.name} draggable={false} style={busy ? { visibility: 'hidden' } : undefined} />
+          {clip ? (
+            <Clip result={clip} name={p.name} small={small} playing={(hovered || selected) && !busy} hidden={busy} />
+          ) : (
+            result && (
+              <img
+                ref={imgRef}
+                src={src(result.asset)}
+                alt={p.name}
+                draggable={false}
+                style={busy ? { visibility: 'hidden' } : undefined}
+              />
+            )
           )}
           {preview && (
             <img
@@ -137,11 +254,11 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
       </div>
       {drop && (
         <div className="sockets">
-          {roles.map((role) => (
+          {sockets.map((role, i) => (
             <div
               key={role}
               className={`socket${drop.zone === role ? ' on' : ''}${drop.blockers[role] ? ' blocked' : ''}`}
-              style={{ top: `${((roles.indexOf(role) + 0.5) / 3) * 100}%`, '--hue': roleHue[role] } as CSSProperties}
+              style={{ top: `${((i + 0.5) / sockets.length) * 100}%`, '--hue': roleHue[role] } as CSSProperties}
             >
               <span className="socket-label">
                 {roleName[role]}

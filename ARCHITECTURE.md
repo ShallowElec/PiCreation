@@ -60,6 +60,8 @@ Pictures come into a project through `importImage` (bytes the page has) or `impo
 
 The canvas (`apps/desktop/src/renderer/canvas/`) is DOM moved by one CSS transform, the camera. A selected picture, and a new one before it is made, has a recipe bar under it with the settings most runs need. Opening a picture tilts the same camera into 3D and stacks cards the picture's size under it, one for each group of rarely touched settings (sampling, LoRA, model, inputs), each saying only what it holds. The camera faces one card at a time, and the panel beside the stack edits that card's settings.
 
+A video shows its poster until it is hovered or selected, then plays muted, with a scrubber along its bottom and its length in the corner; its older results stack by their posters, and comparing plays videos side by side. The recipe bar offers making a video when a model can, then only the models, sizes, lengths and frame rates that model takes; it shows what a run would cost when the backend says, and each result what it cost. The queue's panel sums what the project's runs cost, per currency (`projectCost`).
+
 ## Getting pictures out
 
 Pictures leave the app in four ways, each taking what a picture shows after its edit steps, or a liked candidate it does not show as it was made (`packages/kernel/src/delivery.ts`, `shares.ts`, `zip.ts`, and `src/shared/delivery.ts` and `recipe.ts`). The page asks for them from one card that unfolds from the button pressed (`apps/desktop/src/renderer/chrome/ExportCard.tsx`).

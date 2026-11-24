@@ -1,11 +1,12 @@
 /**
  * Comparing: the chosen pictures leave their places on the canvas and line up side by side, at one height, while the
  * canvas steps back. Zooming or panning one zooms and pans them all to the same spot, so a detail can be looked at in
- * every one at once. Each can be liked right there; ← → bring the next few; Escape sends them back to their places.
+ * every one at once. Videos play side by side, muted and looping. Each can be liked right there; ← → bring the next
+ * few; Escape sends them back to their places.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { Heart, IconButton } from '../icons'
 import { duration } from '../motion'
@@ -50,7 +51,18 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const shown = ids.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).flatMap((id) => {
     const p = readImage(doc.nodes[id])
     const r = p && shownResult(p)
-    return p && r ? [{ id, name: p.name, asset: r.asset, aspect: r.width / r.height, liked: !!p.results[p.current]?.liked }] : []
+    return p && r
+      ? [
+          {
+            id,
+            name: p.name,
+            asset: r.asset,
+            video: kindOf(r) === 'video',
+            aspect: r.width / r.height,
+            liked: !!p.results[p.current]?.liked,
+          },
+        ]
+      : []
   })
 
   // One height for all, as large as the window allows; narrower when the widths would not fit.
@@ -185,7 +197,11 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
               onPointerDown={drag}
               onDoubleClick={() => setLook(WHOLE)}
             >
-              <img src={assetUrl(s.asset)} alt={s.name} draggable={false} style={inner} />
+              {s.video ? (
+                <video src={assetUrl(s.asset)} aria-label={s.name} style={inner} autoPlay muted loop playsInline />
+              ) : (
+                <img src={assetUrl(s.asset)} alt={s.name} draggable={false} style={inner} />
+              )}
             </div>
             <div className="compare-label" style={{ left: rect.x, top: rect.y + rect.h + 14, width: rect.w }}>
               <span>{s.name}</span>

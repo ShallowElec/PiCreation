@@ -1,20 +1,24 @@
 /**
  * The recipe bar under the selected picture: what most runs need, without opening anything. The description is edited
- * in place; model, size, count, seed and what must not appear are chips; the run button is always at the right. A
- * picture not made yet (a draft) gets the same bar under an empty frame. Details that are rarely touched live in the
- * picture's depth layers instead.
+ * in place; whether it makes a picture or a video, model, size, a video's length and frame rate, count, seed and what
+ * must not appear are chips, each offering only what the model takes; the run button is always at the right, with what
+ * a run would cost when the backend says. A picture not made yet (a draft) gets the same bar under an empty frame.
+ * Details that are rarely touched live in the picture's depth layers instead.
  */
 import type { CheckResult } from '@picreation/plugin-api'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
+  canMake,
   currentResult,
+  fitRecipe,
   freshness,
   inputEdges,
   isStale,
   readImage,
   roleName,
   shownResult,
+  stillOf,
   type Freshness,
   type Recipe,
   type Role,
@@ -22,7 +26,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
-import { MOD, tierName } from '../labels'
+import { MOD, money, tierName } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -35,6 +39,20 @@ const SIZES = [
   { label: '16:9', width: 1344, height: 768 },
   { label: '9:16', width: 768, height: 1344 },
 ]
+
+/** Lengths and frame rates offered for a video model that does not say which it takes. */
+const DURATIONS = [3, 5, 8, 10]
+const FRAME_RATES = [12, 24, 30]
+
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+/** A size's shape, e.g. 16:9. */
+const shapeOf = (width: number, height: number) => `${width / gcd(width, height)}:${height / gcd(width, height)}`
+
+/** What a run can make, as the chip names it. */
+const OUTPUTS = [
+  { output: 'image', name: '图片' },
+  { output: 'video', name: '视频' },
+] as const
 
 /** Results the bar shows as thumbnails; older ones are still in the picture's stack. */
 const SHOWN = 8
@@ -68,7 +86,15 @@ interface BarProps {
 function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head, inputs, results, status, actions, lastSeed }: BarProps) {
   const [negative, setNegative] = useState(false)
   const model = backend.models.find((m) => m.id === recipe.model)
-  const size = SIZES.find((s) => s.width === recipe.width && s.height === recipe.height)
+  const limits = model?.limits
+  const sizes = limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
+  const size = sizes.find((s) => s.width === recipe.width && s.height === recipe.height)
+  // What the backend's models can make, and what the recipe makes now, so a video can be turned back into a picture
+  // on a backend that makes no videos.
+  const outputs = OUTPUTS.filter(({ output }) => output === recipe.output || backend.models.some((m) => canMake(backend, m.id, output)))
+  const video = recipe.output === 'video'
+  /** A change that may take the recipe outside what its model does, brought back within it. */
+  const fit = (patch: Partial<Recipe>) => set(fitRecipe({ ...recipe, ...patch }, backend))
   return (
     <div className="bar">
       <div className="bar-head">{head}</div>
@@ -107,27 +133,47 @@ function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head,
         </label>
       )}
       <div className="chips">
-        <Chip label={`${model?.name ?? recipe.model} · ${tierName(recipe.tier)}`} title="模型和档位">
-          {(close) =>
-            backend.models.flatMap((m) =>
-              m.tiers.map((tier) => (
+        {outputs.length > 1 && (
+          <Chip label={OUTPUTS.find((o) => o.output === recipe.output)?.name ?? recipe.output} title="生成图片还是视频">
+            {(close) =>
+              outputs.map(({ output, name }) => (
                 <MenuItem
-                  key={`${m.id}/${tier}`}
-                  picked={m.id === recipe.model && tier === recipe.tier}
+                  key={output}
+                  picked={output === recipe.output}
                   onPick={() => {
-                    set({ model: m.id, tier })
+                    if (output !== recipe.output) fit({ output })
                     close()
                   }}
                 >
-                  {m.name} · {tierName(tier)}
+                  {name}
                 </MenuItem>
-              )),
-            )
+              ))
+            }
+          </Chip>
+        )}
+        <Chip label={`${model?.name ?? recipe.model} · ${tierName(recipe.tier)}`} title="模型和档位">
+          {(close) =>
+            backend.models
+              .filter((m) => canMake(backend, m.id, recipe.output))
+              .flatMap((m) =>
+                m.tiers.map((tier) => (
+                  <MenuItem
+                    key={`${m.id}/${tier}`}
+                    picked={m.id === recipe.model && tier === recipe.tier}
+                    onPick={() => {
+                      fit({ model: m.id, tier })
+                      close()
+                    }}
+                  >
+                    {m.name} · {tierName(tier)}
+                  </MenuItem>
+                )),
+              )
           }
         </Chip>
         <Chip label={size ? size.label : `${recipe.width}×${recipe.height}`} title={`尺寸 ${recipe.width}×${recipe.height}`}>
           {(close) =>
-            SIZES.map((s) => (
+            sizes.map((s) => (
               <MenuItem
                 key={s.label}
                 picked={s === size}
@@ -144,7 +190,43 @@ function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head,
             ))
           }
         </Chip>
-        <Chip label={`${recipe.count} 张`} title="每次生成几张">
+        {video && (
+          <Chip label={`${recipe.duration} 秒`} title="视频时长">
+            {(close) =>
+              (limits?.durations ?? DURATIONS).map((d) => (
+                <MenuItem
+                  key={d}
+                  picked={d === recipe.duration}
+                  onPick={() => {
+                    set({ duration: d })
+                    close()
+                  }}
+                >
+                  {d} 秒
+                </MenuItem>
+              ))
+            }
+          </Chip>
+        )}
+        {video && (
+          <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
+            {(close) =>
+              (limits?.fps ?? FRAME_RATES).map((f) => (
+                <MenuItem
+                  key={f}
+                  picked={f === recipe.fps}
+                  onPick={() => {
+                    set({ fps: f })
+                    close()
+                  }}
+                >
+                  {f} 帧/秒
+                </MenuItem>
+              ))
+            }
+          </Chip>
+        )}
+        <Chip label={`${recipe.count} ${video ? '段' : '张'}`} title={video ? '每次生成几段' : '每次生成几张'}>
           {(close) =>
             [1, 2, 3, 4].map((n) => (
               <MenuItem
@@ -155,7 +237,7 @@ function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head,
                   close()
                 }}
               >
-                {n} 张
+                {n} {video ? '段' : '张'}
               </MenuItem>
             ))
           }
@@ -280,12 +362,20 @@ function useCheck(store: Store, id: string): CheckResult | null {
   return result
 }
 
-/** The status with the backend's check added: a refusal always shows, an estimate only while nothing runs. */
-function withCheck(status: { text: string; bad: boolean } | null, check: CheckResult | null, busy: boolean) {
+/**
+ * The status with the backend's check added: a refusal always shows, how long and what a run would cost only while
+ * nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
+ */
+function withCheck(status: { text: string; bad: boolean } | null, check: CheckResult | null, busy: boolean, count: number) {
   if (!check || busy) return status
   if (!check.ok) return { text: check.reason ?? '后端说这样跑不了', bad: true }
-  if (check.seconds === undefined) return status
-  const estimate = `约 ${Math.max(1, Math.round(check.seconds))} 秒`
+  const estimate = [
+    check.seconds === undefined ? '' : `约 ${Math.max(1, Math.round(check.seconds))} 秒`,
+    check.cost ? `预计花费 ${money({ ...check.cost, amount: check.cost.amount * count })}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  if (!estimate) return status
   return status ? { ...status, text: `${status.text} · ${estimate}` } : { text: estimate, bad: false }
 }
 
@@ -359,26 +449,35 @@ export function NodeBar({
       }}
     />
   ) : (
-    <span className="name" onDoubleClick={() => setRenaming(true)} title="双击改名">
-      {p.name}
-    </span>
+    <>
+      <span className="name" onDoubleClick={() => setRenaming(true)} title="双击改名">
+        {p.name}
+      </span>
+      {result?.made?.cost && (
+        <span className="quiet-inline cost" title="生成这一张的花费">
+          {money(result.made.cost)}
+        </span>
+      )}
+    </>
   )
 
   const results =
     p.results.length > 1 ? (
       <div className="bar-results">
         {p.results
-          .map((r, i) => ({ r, i }))
+          .map((r, i) => ({ r, i, still: stillOf(r) }))
           .slice(-SHOWN)
-          .map(({ r, i }) => (
+          .map(({ r, i, still }) => (
             <button
               key={r.asset + i}
               className={i === p.current ? 'current' : ''}
               onClick={() => void act.setCurrent(id, i)}
               aria-label={`第 ${i + 1} 张`}
-              title={r.made ? `第 ${i + 1} 张 · 种子 ${r.made.seed}` : `第 ${i + 1} 张`}
+              title={[`第 ${i + 1} 张`, r.made && `种子 ${r.made.seed}`, r.made?.cost && `花费 ${money(r.made.cost)}`]
+                .filter(Boolean)
+                .join(' · ')}
             >
-              <img src={thumbUrl(r.asset)} alt="" draggable={false} />
+              {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
             </button>
           ))}
         {p.results.length > SHOWN && <span className="quiet-inline">共 {p.results.length} 张</span>}
@@ -420,7 +519,7 @@ export function NodeBar({
       head={head}
       inputs={inputs}
       results={results}
-      status={withCheck(statusOf(run, fresh), check, busy)}
+      status={withCheck(statusOf(run, fresh), check, busy, p.recipe.count)}
       lastSeed={result?.made?.seed}
       details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={

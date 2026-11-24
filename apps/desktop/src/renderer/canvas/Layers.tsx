@@ -7,7 +7,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, inputEdges, readImage, roleName, type Freshness, type Recipe } from '@picreation/kernel/shared/image'
+import {
+  canMake,
+  currentResult,
+  fitRecipe,
+  inputEdges,
+  readImage,
+  roleName,
+  stillOf,
+  type Freshness,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, RunButton } from '../icons'
@@ -296,6 +306,7 @@ export function useCardContent(
   const unused = backend.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id))
   const busy = run?.state === 'running' || run?.state === 'queued'
   const status = statusOf(run, freshness)
+  const limits = backend.models.find((m) => m.id === recipe.model)?.limits
 
   const bodies: ReactNode[] = [
     null,
@@ -315,7 +326,13 @@ export function useCardContent(
         />
       </Field>
       <Field label="步数">
-        <Slider value={recipe.steps} min={1} max={60} step={1} onCommit={(steps) => set({ steps })} />
+        <Slider
+          value={recipe.steps}
+          min={limits?.steps?.min ?? 1}
+          max={limits?.steps?.max ?? 60}
+          step={1}
+          onCommit={(steps) => set({ steps })}
+        />
       </Field>
       <Field label="CFG">
         <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
@@ -363,11 +380,8 @@ export function useCardContent(
       <Field label="模型">
         <Choice
           value={recipe.model}
-          options={backend.models.map((m) => ({ value: m.id, label: m.name }))}
-          onChange={(model) => {
-            const tiers = backend.models.find((m) => m.id === model)?.tiers ?? []
-            set({ model, tier: tiers.includes(recipe.tier) ? recipe.tier : (tiers[0] ?? recipe.tier) })
-          }}
+          options={backend.models.filter((m) => canMake(backend, m.id, recipe.output)).map((m) => ({ value: m.id, label: m.name }))}
+          onChange={(model) => set(fitRecipe({ ...recipe, model }, backend))}
         />
       </Field>
       <Field label="档位">
@@ -390,9 +404,10 @@ export function useCardContent(
       {inputs.map(({ edge, role }) => {
         const source = readImage(doc.nodes[edge.from.node])
         const r = source && currentResult(source)
+        const still = r && stillOf(r)
         return (
           <div key={edge.id} className="input-row">
-            {r ? <img src={thumbUrl(r.asset)} alt="" /> : <span className="thumb-empty" />}
+            {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
             <span>
               {roleName[role]} · {source?.name ?? '?'}
             </span>
