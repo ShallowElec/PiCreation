@@ -1,0 +1,207 @@
+/**
+ * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
+ * it (leaves the field, lets go of the slider), so one edit is one undo step.
+ */
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { isEnter } from '../keys'
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <span className="label">{label}</span>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Sends a field's unsent draft when the field goes away: closing the depth with Escape or a click on the canvas removes
+ * the field before its blur could send it.
+ */
+function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void {
+  const latest = useRef({ draft, value, onCommit })
+  latest.current = { draft, value, onCommit }
+  useEffect(
+    () => () => {
+      const { draft: d, value: v, onCommit: commit } = latest.current
+      if (d !== v) commit(d)
+    },
+    [],
+  )
+}
+
+/**
+ * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
+ * sending) and Shift+Enter starts a new line.
+ */
+export function Text({
+  value,
+  placeholder,
+  autoFocus,
+  className,
+  onCommit,
+  onSubmit,
+  onEscape,
+}: {
+  value: string
+  placeholder?: string
+  autoFocus?: boolean
+  className?: string
+  onCommit: (v: string) => void
+  onSubmit?: (v: string) => void
+  onEscape?: () => void
+}) {
+  const [draft, setDraft] = useState(value)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => setDraft(value), [value])
+  useCommitOnLeave(draft, value, onCommit)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = '0'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft])
+  return (
+    <textarea
+      ref={ref}
+      className={className}
+      rows={1}
+      value={draft}
+      placeholder={placeholder}
+      autoFocus={autoFocus}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => draft !== value && onCommit(draft)}
+      onKeyDown={(e) => {
+        if (onSubmit && isEnter(e) && !e.shiftKey) {
+          e.preventDefault()
+          if (draft !== value) onCommit(draft)
+          onSubmit(draft)
+        } else if (e.key === 'Escape' && onEscape) {
+          e.stopPropagation()
+          onEscape()
+        }
+      }}
+    />
+  )
+}
+
+/** A slider with its value beside it, sent once the user lets go. */
+export function Slider({
+  value,
+  min,
+  max,
+  step,
+  format = String,
+  onCommit,
+}: {
+  value: number
+  min: number
+  max: number
+  step: number
+  format?: (v: number) => string
+  onCommit: (v: number) => void
+}) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  const commit = () => draft !== value && onCommit(draft)
+  return (
+    <span className="slider">
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={draft}
+        onChange={(e) => setDraft(Number(e.target.value))}
+        onPointerUp={commit}
+        onKeyUp={commit}
+        onBlur={commit}
+      />
+      <span className="num">{format(draft)}</span>
+    </span>
+  )
+}
+
+export function NumberField({ value, min, max, onCommit }: { value: number; min: number; max: number; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  const n = Math.floor(Number(draft))
+  const valid = draft.trim() !== '' && Number.isSafeInteger(n) && n >= min && n <= max
+  useCommitOnLeave(valid ? n : value, value, onCommit)
+  const commit = () => {
+    if (valid && n !== value) onCommit(n)
+    else setDraft(String(value))
+  }
+  return (
+    <input
+      className="number"
+      inputMode="numeric"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => isEnter(e) && commit()}
+    />
+  )
+}
+
+/** A row of choices, one of them picked. */
+export function Choice({
+  value,
+  options,
+  onChange,
+}: {
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (v: string) => void
+}) {
+  return (
+    <div className="choice" role="radiogroup">
+      {options.map((o) => (
+        <button key={o.value} role="radio" aria-checked={o.value === value} onClick={() => o.value !== value && onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or Escape. */
+export function Chip({ label, title, children }: { label: ReactNode; title?: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', away, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', away, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [open])
+  return (
+    <span className="chip-wrap" ref={root}>
+      <button className="chip" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+        {label}
+      </button>
+      {open && <div className="menu">{children(() => setOpen(false))}</div>}
+    </span>
+  )
+}
+
+/** One choice in a chip's menu. */
+export function MenuItem({ picked, onPick, children }: { picked: boolean; onPick: () => void; children: ReactNode }) {
+  return (
+    <button className="menu-item" role="menuitemradio" aria-checked={picked} onClick={onPick}>
+      {children}
+    </button>
+  )
+}

@@ -1,0 +1,108 @@
+/**
+ * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture under the hash
+ * of its bytes, so a picture used twice is stored once and a file name can never point at the wrong picture.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { emptyDocument, type ProjectDocument } from '@picreation/core'
+import { z } from 'zod'
+import { ASSET_ID } from '../shared/image'
+
+const FILE = 'project.json'
+const ASSETS = 'assets'
+
+const point = z.object({ x: z.number(), y: z.number() })
+const port = z.object({ node: z.string(), port: z.string() })
+const fileSchema = z.object({
+  version: z.literal(1),
+  name: z.string(),
+  document: z.object({
+    nodes: z.record(z.string(), z.object({ id: z.string(), type: z.string(), position: point, params: z.record(z.string(), z.json()) })),
+    edges: z.record(z.string(), z.object({ id: z.string(), from: port, to: port })),
+  }),
+})
+
+/** The image format from the file's first bytes; anything else is not accepted as a picture. */
+function extension(bytes: Uint8Array): string | null {
+  const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b)
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return 'png'
+  if (starts(0xff, 0xd8, 0xff)) return 'jpg'
+  if (starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'webp'
+  return null
+}
+
+/**
+ * Writes through a temporary file, so a crash mid-write leaves the old file whole. The temporary name is unique, so two
+ * writes of the same file at once cannot trip over each other's temporary file.
+ */
+export async function writeAtomic(path: string, data: string | Uint8Array): Promise<void> {
+  const temp = `${path}.${randomUUID()}.tmp`
+  await writeFile(temp, data)
+  await rename(temp, path)
+}
+
+export class Project {
+  readonly dir: string
+  name: string
+  /** The document as it was opened; after that, the session's bus holds it. */
+  readonly document: ProjectDocument
+  #saving: Promise<void> = Promise.resolve()
+
+  private constructor(dir: string, name: string, document: ProjectDocument) {
+    this.dir = dir
+    this.name = name
+    this.document = document
+  }
+
+  /** Opens the project in `dir`, creating it with `name` when the folder has no project yet. */
+  static async open(dir: string, name: string): Promise<Project> {
+    await mkdir(join(dir, ASSETS), { recursive: true })
+    let text: string
+    try {
+      text = await readFile(join(dir, FILE), 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const project = new Project(dir, name, emptyDocument())
+      await project.save(project.document)
+      return project
+    }
+    const file = fileSchema.parse(JSON.parse(text))
+    return new Project(dir, file.name, file.document)
+  }
+
+  /**
+   * Saves the document. Saves run one after another, so an older document never lands after a newer one; a failed save
+   * rejects its own promise but does not stop the ones after it.
+   */
+  save(document: ProjectDocument): Promise<void> {
+    const data = JSON.stringify({ version: 1, name: this.name, document }, null, 2)
+    const saved = this.#saving.then(() => writeAtomic(join(this.dir, FILE), data))
+    this.#saving = saved.catch(() => undefined)
+    return saved
+  }
+
+  /** Settles once every save asked for so far has finished or failed. */
+  saved(): Promise<void> {
+    return this.#saving
+  }
+
+  /** Stores a picture and returns its asset id. */
+  async putAsset(bytes: Uint8Array): Promise<string> {
+    const ext = extension(bytes)
+    if (!ext) throw new Error('not a PNG, JPEG or WebP picture')
+    const id = `${createHash('sha256').update(bytes).digest('hex')}.${ext}`
+    const path = join(this.dir, ASSETS, id)
+    const exists = await stat(path).then(
+      () => true,
+      () => false,
+    )
+    if (!exists) await writeAtomic(path, bytes)
+    return id
+  }
+
+  /** The file of an asset id, or null for anything that is not one; ids come from the page, so they are checked. */
+  assetPath(id: string): string | null {
+    return ASSET_ID.test(id) ? join(this.dir, ASSETS, id) : null
+  }
+}
