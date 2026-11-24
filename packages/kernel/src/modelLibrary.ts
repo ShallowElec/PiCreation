@@ -1,6 +1,6 @@
 /**
  * The app's model library: every model file and folder in the app's own models folder (what it downloaded) and in the
- * folders and files the user imported, used where they are and never copied. A scan walks
+ * folders and files the user imported or shared from another tool, used where they are and never copied. A scan walks
  * the folders and opens only files that are new or changed: what each one is, and its SHA-256 once worked out, are kept
  * in library.json by path, size and time of change. Hashes are worked out in the background, smallest file first;
  * the same bytes in two places are then listed once. Removing deletes only what is in the app's own folder.
@@ -13,8 +13,20 @@ import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, Mod
 import { z } from 'zod'
 import { classifyFile, classifyFolder, FORMATS } from './classify'
 import { writeAtomic } from './project'
-import type { ModelFolder, ModelsState } from './shared/models'
+import type { FoundFolder, ModelFolder, ModelsState } from './shared/models'
+import { findToolFolders, usualPlaces } from './toolFolders'
 
+const kindSchema = z.enum([
+  'model',
+  'video',
+  'text-encoder',
+  'vae',
+  'lora',
+  'control',
+  'embedding',
+  'upscaler',
+  'other',
+] as const satisfies readonly ModelKind[])
 export const cardSchema = z
   .object({
     name: z.string(),
@@ -25,6 +37,16 @@ export const cardSchema = z
     notes: z.string(),
   })
   .partial()
+/** What plugins say of a file or folder, as `register` and a download's `model` take it. */
+export const toldSchema = z.object({ kind: kindSchema.optional(), architecture: z.string().min(1).optional(), card: cardSchema.optional() })
+export const ruleSchema = z
+  .object({
+    kind: kindSchema,
+    architecture: z.string().min(1).optional(),
+    tensors: z.array(z.string().min(1)).min(1).optional(),
+    folder: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .refine((r) => r.tensors || r.folder, 'a rule needs tensors or a folder')
 
 interface Known {
   size: number
@@ -79,6 +101,7 @@ export class ModelLibrary {
   #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {} }
   #seen: Seen[] = []
   #missing = new Set<string>()
+  #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
   /** Files to open again: a plugin's rule may name what the app's table could not. */
   readonly #reread = new Set<string>()
@@ -89,6 +112,8 @@ export class ModelLibrary {
   #entries: ModelEntry[] = []
   #running: Promise<void> = Promise.resolve()
   #queued: Promise<void> | null = null
+  /** Whether the next scan also looks for other tools' folders. */
+  #tools = false
   #scanning = false
   #hashing: Promise<void> | null = null
   #timer: NodeJS.Timeout | undefined
@@ -102,14 +127,14 @@ export class ModelLibrary {
     this.#log = log
   }
 
-  /** Reads what is kept, then looks through the folders in the background. */
+  /** Reads what is kept, then looks through the folders, and for other tools' folders, in the background. */
   async load(): Promise<void> {
     try {
       this.#saved = { ...this.#saved, ...(JSON.parse(await readFile(this.#file, 'utf8')) as Partial<Saved>) }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+    void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
   }
 
   state(): ModelsState {
@@ -125,6 +150,7 @@ export class ModelLibrary {
           ...(this.#missing.has(i.path) ? { problem: '路径不存在，可能已被移动或删除' } : {}),
         })),
       ],
+      found: this.#found.filter((f) => !this.#saved.imports.some((i) => inside(f.path, i.path))),
       busy: this.#scanning || this.#hashing !== null,
     }
   }
@@ -134,14 +160,17 @@ export class ModelLibrary {
   }
 
   /**
-   * Looks through the folders again, opening only what is new or changed. A scan asked for while one runs runs once
-   * after it.
+   * Looks through the folders again, opening only what is new or changed; with `tools`, also looks for other tools'
+   * folders. A scan asked for while one runs runs once after it.
    */
-  rescan(): Promise<void> {
+  rescan(tools = false): Promise<void> {
+    this.#tools ||= tools
     if (this.#queued) return this.#queued
     const scan = () => {
       this.#queued = null
-      return this.#scan()
+      const withTools = this.#tools
+      this.#tools = false
+      return this.#scan(withTools)
     }
     const queued = this.#running.then(scan, scan)
     this.#queued = queued
@@ -165,8 +194,9 @@ export class ModelLibrary {
       if (!isAbsolute(path)) throw new Error('导入的位置要用完整路径')
       if (!(await stat(path).catch(() => null))) throw new Error(`找不到 ${path}`)
       if (inside(path, this.dir) || this.#saved.imports.some((i) => inside(path, i.path))) continue
+      const kind = tool ?? this.#found.find((f) => f.path === path)?.tool
       // A folder imported around ones imported before covers them.
-      this.#saved.imports = [...this.#saved.imports.filter((i) => !inside(i.path, path)), { path, ...(tool ? { tool } : {}) }]
+      this.#saved.imports = [...this.#saved.imports.filter((i) => !inside(i.path, path)), { path, ...(kind ? { tool: kind } : {}) }]
     }
     await this.#save()
     await this.rescan()
@@ -263,10 +293,14 @@ export class ModelLibrary {
     await this.#saving
   }
 
-  async #scan(): Promise<void> {
+  async #scan(tools: boolean): Promise<void> {
     this.#scanning = true
     this.#emit()
     try {
+      if (tools) {
+        const { places, profiles } = usualPlaces()
+        this.#found = await findToolFolders(places, profiles)
+      }
       const seen: Seen[] = []
       this.#missing = new Set()
       for (const root of [{ path: this.dir } as { path: string; tool?: string }, ...this.#saved.imports]) {

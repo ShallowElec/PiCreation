@@ -1,6 +1,12 @@
 /** The model library and the download queue as pages see them. */
 import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
 
+/** Another tool's models folder found on this machine and not used yet. */
+export interface FoundFolder {
+  path: string
+  tool: string
+}
+
 /** A folder or file the library lists models from. */
 export interface ModelFolder {
   path: string
@@ -17,6 +23,7 @@ export interface ModelFolder {
 export interface ModelsState {
   models: ModelEntry[]
   folders: ModelFolder[]
+  found: FoundFolder[]
   /** Looking through the folders, or working out files' hashes, is under way. */
   busy: boolean
 }

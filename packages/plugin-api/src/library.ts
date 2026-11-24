@@ -1,7 +1,7 @@
 /**
- * A backend's library: the engine builds and model files it can fetch, and the files on this machine it was pointed
- * at. The backend keeps it (what is listed, where files go, how they download); the app shows it and passes on what
- * the user asks for. Imported files are only ever referred to where they are, never copied.
+ * A backend's library: the engine builds and model files it offers to fetch. The backend keeps the list and says how
+ * each item stands; the app shows it and passes on what the user asks for. The files themselves download through the
+ * app's queue, and models land in the app's model library, which also holds what the user imported.
  */
 
 export type LibraryKind = 'engine' | 'model' | 'text-encoder' | 'vae' | 'lora' | 'control'
@@ -29,27 +29,8 @@ export interface LibraryItem {
   recommended?: boolean
 }
 
-/** A file or folder the user pointed the backend at, used where it is. */
-export interface ImportedPath {
-  path: string
-  /** The tool the folder belongs to when it is another tool's models folder, e.g. ComfyUI. */
-  tool?: string
-  /** How many usable files it holds; absent while being looked through. */
-  count?: number
-  /** Why it cannot be used now, e.g. the folder is gone. */
-  problem?: string
-}
-
-/** Another tool's models folder found on this machine and not imported yet. */
-export interface FoundFolder {
-  path: string
-  tool: string
-}
-
 export interface LibraryState {
   items: LibraryItem[]
-  imports: ImportedPath[]
-  found: FoundFolder[]
   /** When the list of what can be downloaded was last refreshed, as an ISO time. */
   refreshed?: string
   /** Why the last refresh failed; the list shown is then the last one kept. */
@@ -63,13 +44,10 @@ export interface Library {
   /** Starts (or resumes) a download; it runs in the background and reports through the state. */
   download(id: string): void
   cancel(id: string): void
-  /** Deletes what the backend downloaded. Imported files are never deleted; `forget` drops them instead. */
+  /** Deletes what the backend installed. */
   remove(id: string): Promise<void>
   /** For an engine: makes it the one in use. */
   use?(id: string): Promise<void>
-  /** Files or folders to use in place. Folders are looked through for everything usable, now and on every start. */
-  import(paths: string[]): Promise<void>
-  forget(path: string): Promise<void>
   /** Fetches the list of what can be downloaded again. */
   refresh(): Promise<void>
 }

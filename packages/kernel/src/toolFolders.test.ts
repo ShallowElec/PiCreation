@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { findToolFolders, webuiFlags, yamlFolders } from './tools.ts'
+import { findToolFolders, webuiFlags, yamlFolders } from './toolFolders'
 
 let dir: string
 beforeEach(async () => {

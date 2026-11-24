@@ -1,11 +1,12 @@
 /**
- * Finding models in the folders the user names, and turning what the engine says about each file into the choices the
- * app offers. A MOSS-Image bundle is a folder with transformer/, text_encoder/, tokenizer/ and vae/; every other weight
- * file is asked about one by one with `inspect`, whose answers are cached, since they depend only on the file.
+ * Finding what MOSS can load among the app's model library, and turning what the engine says about each file into the
+ * choices the app offers. A MOSS-Image bundle is a folder with transformer/, text_encoder/, tokenizer/ and vae/, which
+ * the plugin teaches the library (`BUNDLE`); every other weight file is asked about one by one with `inspect`, whose
+ * answers are cached, since they depend only on the file.
  */
-import { readdir, stat } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import type { Choice, ControlChoice, ModelChoice } from '@picreation/plugin-api'
+import type { Choice, ClassifierRule, ControlChoice, ModelChoice, ModelEntry, ModelKind } from '@picreation/plugin-api'
 
 /** What `inspect` says about a file, the parts used here. */
 export interface Inspected {
@@ -24,9 +25,12 @@ export interface WeightFile {
   mtime: number
 }
 
-/** How deep a scan goes below each folder the user names. */
-const MAX_DEPTH = 5
-const BUNDLE_PARTS = ['transformer', 'text_encoder', 'tokenizer', 'vae']
+/** The folders the library lists as one MOSS-Image model. */
+export const BUNDLE: ClassifierRule = {
+  kind: 'model',
+  architecture: 'moss-image',
+  folder: ['transformer', 'text_encoder', 'tokenizer', 'vae'],
+}
 
 /** A MOSS-Image folder. Without weights (only configs and tokenizer) it is no model of its own, but lends those. */
 export interface Bundle {
@@ -36,38 +40,32 @@ export interface Bundle {
 
 const hasWeights = async (dir: string) => (await readdir(dir).catch(() => [])).some((name) => name.endsWith('.safetensors'))
 
-/** The bundles and weight files under `roots` (folders, or weight files themselves). A bundle's own files are not listed. */
-export async function walk(roots: string[]): Promise<{ bundles: Bundle[]; files: WeightFile[] }> {
-  const bundles: Bundle[] = []
-  const files: WeightFile[] = []
-  const add = async (path: string) => {
-    const info = await stat(path).catch(() => null)
-    if (info) files.push({ path, size: info.size, mtime: info.mtimeMs })
-  }
-  const visit = async (dir: string, depth: number): Promise<void> => {
-    let entries
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return // a folder that went away or cannot be read has nothing to offer
-    }
-    const names = new Set(entries.filter((e) => e.isDirectory()).map((e) => e.name))
-    if (BUNDLE_PARTS.every((part) => names.has(part))) {
-      const weights = await Promise.all(['transformer', 'text_encoder', 'vae'].map((part) => hasWeights(join(dir, part))))
-      bundles.push({ path: dir, complete: weights.every(Boolean) })
-      return
-    }
-    for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue
-      const path = join(dir, entry.name)
-      if (entry.isDirectory() && depth < MAX_DEPTH) await visit(path, depth + 1)
-      else if (entry.isFile() && entry.name.endsWith('.safetensors')) await add(path)
-    }
-  }
-  for (const root of roots) {
-    if (root.endsWith('.safetensors')) await add(root)
-    else await visit(root, 0)
-  }
+/** Kinds that belong to one family; of these, only MOSS-Image's or those of no known family can be for MOSS. */
+const OF_A_FAMILY = new Set<ModelKind>(['model', 'lora', 'control'])
+
+/**
+ * The bundles and weight files among the library's models that MOSS may be able to load: its bundles, and safetensors
+ * files of no other family. Text encoders and VAEs are shared between families, so any of them may do.
+ */
+export async function fromLibrary(models: ModelEntry[]): Promise<{ bundles: Bundle[]; files: WeightFile[] }> {
+  const bundles = await Promise.all(
+    models
+      .filter((m) => m.format === 'folder' && m.architecture === 'moss-image')
+      .map(async (m) => ({
+        path: m.path,
+        complete: (await Promise.all(['transformer', 'text_encoder', 'vae'].map((part) => hasWeights(join(m.path, part))))).every(Boolean),
+      })),
+  )
+  const files = models
+    .filter(
+      (m) =>
+        m.format === 'safetensors' &&
+        (m.kind === 'text-encoder' ||
+          m.kind === 'vae' ||
+          m.kind === 'other' ||
+          (OF_A_FAMILY.has(m.kind) && (!m.architecture || m.architecture === 'moss-image'))),
+    )
+    .map((m) => ({ path: m.path, size: m.size, mtime: m.modified }))
   return { bundles, files }
 }
 

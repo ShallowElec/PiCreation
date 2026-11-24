@@ -8,8 +8,26 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
+import { z } from 'zod'
 import { download, sha256Of } from './download'
+import { toldSchema } from './modelLibrary'
 import { writeAtomic } from './project'
+
+/** A plugin's request, checked: it comes from plugin code the kernel does not trust with paths. */
+export const requestSchema = z.object({
+  urls: z.array(z.url({ protocol: /^https?$/ })).min(1),
+  file: z.string().min(1),
+  into: z.enum(['models', 'data']),
+  name: z.string().min(1),
+  size: z.int().min(0).optional(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  priority: z.number().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  model: toldSchema.extend({ site: z.string().optional(), page: z.string().optional() }).optional(),
+})
 
 /** A request as the queue takes it: the plugin's relative path resolved to where the file goes. */
 export interface Wanted extends Omit<DownloadRequest, 'file' | 'into'> {

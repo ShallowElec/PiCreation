@@ -1,9 +1,10 @@
 /**
- * What the app does for every plugin, so plugins do not each carry their own copy: downloading, unpacking archives,
- * and providing runtimes such as Python or the CUDA libraries, which the app looks for on the machine first and
- * downloads only when they are missing, once for all plugins.
+ * What the app does for every plugin, so plugins do not each carry their own copy: the model library and the download
+ * queue, downloading small files, unpacking archives, and providing runtimes such as Python or the CUDA libraries,
+ * which the app looks for on the machine first and downloads only when they are missing, once for all plugins.
  */
 import type { CancelSignal } from './backend'
+import type { DownloadQueue, ModelLibrary } from './models'
 
 /**
  * Runtimes the app provides. `need` resolves to a path: `uv` and `python` to the program; the CUDA libraries to the
@@ -33,9 +34,12 @@ export interface PluginServices {
      */
     env(ids: ComponentId[]): Promise<Record<string, string | undefined>>
   }
+  readonly models: ModelLibrary
+  /** Big downloads, which the user sees in the queue and can pause; `net.download` is for small ones the plugin waits on. */
+  readonly downloads: DownloadQueue
   readonly net: {
     /**
-     * Downloads to `file`. Several URLs are mirrors of the same file, used in turn when one fails. The file appears
+     * Downloads to `file` at once, outside the queue. Several URLs are mirrors of the same file, used in turn when one fails. The file appears
      * only once it is complete (and checked, with `sha256`); an interrupted download resumes from `<file>.part`.
      */
     download(url: string | string[], file: string, options?: DownloadOptions): Promise<void>

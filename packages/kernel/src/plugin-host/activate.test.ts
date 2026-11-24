@@ -20,6 +20,8 @@ const context = (log: (line: string) => void): PluginContext => ({
   settings: { get: () => undefined, onChange: () => () => {} },
   backends: { register: () => {} },
   components: { need: async () => '', env: async () => ({}) },
+  models: { dir, list: () => [], find: () => [], onChange: () => () => {}, register: async () => {}, classify: () => {} },
+  downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
   net: { download: async () => {} },
   archive: { extract: async () => {} },
 })
