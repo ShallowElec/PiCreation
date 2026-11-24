@@ -19,6 +19,7 @@ import type {
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, onConnection, start } from './bridge'
+import type { Section } from './chrome/SettingsCard'
 import { shell } from './shell'
 import { toast } from './toast'
 
@@ -45,6 +46,8 @@ export interface State {
   online: boolean
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
+  /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
+  settingsAt: { section: Section; plugin?: string } | null
 }
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
@@ -68,7 +71,7 @@ export class Store {
   #held: Update[] | null = null
 
   constructor(session: Session, updates: UpdateState) {
-    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false }
+    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false, settingsAt: null }
   }
 
   get state(): State {

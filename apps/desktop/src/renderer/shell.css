@@ -741,6 +741,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  overflow-y: auto;
 }
 
 .menu-item {
@@ -763,6 +764,34 @@ button:disabled {
 
 .menu-item[aria-checked='true'] {
   color: var(--sr-star);
+}
+
+/* The model menu, by backend; long once cloud backends join, so it scrolls within the room below its chip. */
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.menu-group + .menu-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--sr-s3);
+}
+
+.menu-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px 4px;
+  color: var(--sr-t3);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.menu-head .link {
+  margin-left: auto;
+  font-size: 11.5px;
 }
 
 .menu input.number {
@@ -1830,6 +1859,11 @@ input.number {
   color: var(--sr-t4);
   font-size: 13px;
   line-height: 1.55;
+}
+
+/* A model row: the backend's name is short, so its models keep beside it rather than wrapping under it. */
+.pref.model-row .pref-label {
+  flex-basis: 12em;
 }
 
 .pref-detail {
