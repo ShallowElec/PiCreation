@@ -6,7 +6,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { FoundFolder } from '@picreation/plugin-api'
+import type { FoundFolder } from './shared/models'
 
 const isFile = async (path: string) => (await stat(path).catch(() => null))?.isFile() ?? false
 const isDir = async (path: string) => (await stat(path).catch(() => null))?.isDirectory() ?? false

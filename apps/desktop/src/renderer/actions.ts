@@ -341,7 +341,7 @@ export async function run(store: Store, ids: string[]): Promise<void> {
 
 /**
  * What the user can do in the active backend's library; its state comes with the backend (`state.backend.library`).
- * Failures are said in a toast. `importPaths` asks for the files or folders first.
+ * Failures are said in a toast.
  */
 const libraryCall = (method: LibraryMethod, args: unknown[] = []) => api.libraryCall(method, args).catch(failed)
 export const library = {
@@ -349,13 +349,17 @@ export const library = {
   cancel: (id: string) => libraryCall('cancel', [id]),
   remove: (id: string) => libraryCall('remove', [id]),
   use: (id: string) => libraryCall('use', [id]),
-  import: (paths: string[]) => libraryCall('import', [paths]),
+  refresh: () => libraryCall('refresh'),
+}
+
+/** The app's model library (`state.models`). Failures are said in a toast. `importPaths` asks for the files or folders first. */
+export const models = {
+  import: (paths: string[]) => api.importModels(paths).catch(failed),
   importPaths: async (kind: 'file' | 'folder') => {
     const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹').catch((error: unknown) => (failed(error), []))
-    if (paths.length) await libraryCall('import', [paths])
+    if (paths.length) await api.importModels(paths).catch(failed)
   },
-  forget: (path: string) => libraryCall('forget', [path]),
-  refresh: () => libraryCall('refresh'),
+  forget: (path: string) => api.forgetModels(path).catch(failed),
 }
 
 /** The runtimes the app provides to plugins; their state is `state.components`. Failures are said in a toast. */

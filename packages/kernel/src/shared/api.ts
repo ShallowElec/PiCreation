@@ -268,8 +268,8 @@ export interface Calls {
   removeModel(id: string): Promise<void>
   /** Adds to a model's card; an empty value clears that field. */
   setModelCard(id: string, card: Partial<ModelCard>): Promise<void>
-  /** Looks through the model folders again for what was added or removed. */
-  rescanModels(): Promise<void>
+  /** Looks through the model folders again for what was added or removed; with `tools`, for other tools' folders too. */
+  rescanModels(tools?: boolean): Promise<void>
   pauseDownload(id: string): Promise<void>
   /** Queues a paused or failed download again. */
   resumeDownload(id: string): Promise<void>

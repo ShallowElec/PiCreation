@@ -1,8 +1,17 @@
 // The plugin host process: activates each plugin's host entry in turn, keeps the backends they register, and answers
 // the kernel's calls to them. The kernel forks it with an IPC channel.
-import type { ComponentId, ImageBackend, PluginContext } from '@picreation/plugin-api'
+import type {
+  ComponentId,
+  DownloadInfo,
+  DownloadQueue,
+  ImageBackend,
+  ModelEntry,
+  ModelLibrary,
+  PluginContext,
+} from '@picreation/plugin-api'
+import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
-import { download } from '../download.ts'
+import { download, useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { activatePlugin } from './activate.ts'
 import type { HostedPlugin, HostMessage, KernelMessage } from './protocol.ts'
@@ -19,6 +28,95 @@ const backends = new Map<string, ImageBackend>()
 const calls = new Map<number, AbortController>()
 const needs = new Map<number, { resolve(path: string): void; reject(error: Error): void }>()
 let nextNeed = 1
+/** The kernel's model library and download queue as last sent, and who listens to them. */
+let modelsDir = ''
+let models: ModelEntry[] = []
+const modelListeners = new Set<() => void>()
+let downloads: DownloadInfo[] = []
+const progressListeners = new Map<string, Set<(download: DownloadInfo) => void>>()
+const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
+const asks = new Map<number, { resolve(value: string | undefined): void; reject(error: Error): void }>()
+let nextAsk = 1
+
+/** Sends a message the kernel answers with `answered`. */
+function ask(message: (request: number) => HostMessage): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const request = nextAsk++
+    asks.set(request, { resolve, reject })
+    send(message(request))
+  })
+}
+
+/** Settles whoever waits for a download that ended. */
+function settle(id: string): void {
+  const d = downloads.find((d) => d.id === id)
+  const outcome =
+    d?.state === 'failed' || d?.state === 'cancelled' ? new Error(d.problem ?? '下载已取消') : d?.state === 'done' ? null : undefined
+  if (outcome === undefined) return
+  for (const w of waiting.get(id) ?? []) {
+    if (outcome) w.reject(outcome)
+    else w.resolve()
+  }
+  waiting.delete(id)
+}
+
+/** Takes the queue the kernel sent, and tells plugins of their downloads that moved on. */
+function receiveDownloads(next: DownloadInfo[]): void {
+  const before = new Map(downloads.map((d) => [d.id, d]))
+  downloads = next
+  for (const d of next) {
+    const was = before.get(d.id)
+    if (was && was.state === d.state && was.bytes === d.bytes) continue
+    for (const listener of progressListeners.get(d.owner) ?? []) listener(d)
+    settle(d.id)
+  }
+}
+
+function modelsFor(plugin: string): ModelLibrary {
+  return {
+    get dir() {
+      return modelsDir
+    },
+    list: () => models,
+    find: ({ kind, architecture }) => {
+      const kinds = kind === undefined ? null : [kind].flat()
+      const families = architecture === undefined ? null : [architecture].flat()
+      return models.filter(
+        (m) => (!kinds || kinds.includes(m.kind)) && (!families || (!!m.architecture && families.includes(m.architecture))),
+      )
+    },
+    onChange: (listener) => {
+      modelListeners.add(listener)
+      return () => modelListeners.delete(listener)
+    },
+    register: async (entry) => {
+      await ask((request) => ({ type: 'register', request, id: plugin, entry }))
+    },
+    classify: (rule) => send({ type: 'classify', id: plugin, rule }),
+  }
+}
+
+function downloadsFor(plugin: string): DownloadQueue {
+  const listeners = new Set<(download: DownloadInfo) => void>()
+  progressListeners.set(plugin, listeners)
+  return {
+    enqueue: async (wanted) => {
+      const id = await ask((request) => ({ type: 'enqueue', request, id: plugin, download: randomUUID(), wanted }))
+      return id!
+    },
+    finished: (id) =>
+      new Promise((resolve, reject) => {
+        waiting.set(id, [...(waiting.get(id) ?? []), { resolve, reject }])
+        settle(id)
+      }),
+    list: () => downloads.filter((d) => d.owner === plugin),
+    onProgress: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    cancel: (download) => send({ type: 'cancel-download', id: plugin, download }),
+  }
+}
 
 function need(id: ComponentId): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -50,6 +148,8 @@ function contextFor(plugin: HostedPlugin): PluginContext {
       send({ type: 'log', id: plugin.id, message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
     dataDir: plugin.dataDir,
     components: { need, env: libraryEnv },
+    models: modelsFor(plugin.id),
+    downloads: downloadsFor(plugin.id),
     net: {
       download: (url, file, options = {}) =>
         download(
@@ -162,6 +262,24 @@ process.on('message', (data: KernelMessage) => {
       break
     case 'cancel':
       calls.get(data.call)?.abort(new Error('cancelled'))
+      break
+    case 'answered': {
+      const asked = asks.get(data.request)
+      asks.delete(data.request)
+      if (data.ok) asked?.resolve(data.value)
+      else asked?.reject(new Error(data.error))
+      break
+    }
+    case 'models':
+      modelsDir = data.dir
+      models = data.models
+      for (const listener of modelListeners) listener()
+      break
+    case 'downloads':
+      receiveDownloads(data.downloads)
+      break
+    case 'proxy':
+      useProxy(data.proxy)
       break
     case 'needed': {
       const waiting = needs.get(data.request)

@@ -70,7 +70,7 @@ const GAP = 190
 
 export function Onboarding({ store, onFirstPicture, onDone }: { store: Store; onFirstPicture(): void; onDone(): void }) {
   const found = useSteps(store)
-  const library = useStore(store, (s) => s.backend.library)
+  const shared = useStore(store, (s) => s.models.found)
   const [gone, setGone] = useState(false)
   const [fading, setFading] = useState(false)
   const all = !!found && found.steps.every((s) => s.state === 'done')
@@ -135,13 +135,13 @@ export function Onboarding({ store, onFirstPicture, onDone }: { store: Store; on
             </button>
           )}
           {current.name === '模型' &&
-            library?.found.map((f) => (
-              <button key={f.path} className="pill" onClick={() => void act.library.import([f.path])}>
+            shared.map((f) => (
+              <button key={f.path} className="pill" onClick={() => void act.models.import([f.path])}>
                 共用 {f.tool} 模型文件夹
               </button>
             ))}
           {current.name === '模型' && (
-            <button className="pill" onClick={() => void act.library.importPaths('folder')}>
+            <button className="pill" onClick={() => void act.models.importPaths('folder')}>
               导入模型文件夹…
             </button>
           )}

@@ -12,15 +12,18 @@ export type {
 } from './backend'
 export type { LogLevel, PluginContext } from './plugin'
 export type { ComponentId, DownloadOptions, PluginServices } from './services'
-export type { FoundFolder, ImportedPath, Library, LibraryItem, LibraryKind, LibraryState } from './library'
+export type { Library, LibraryItem, LibraryKind, LibraryState } from './library'
 export type {
   ClassifierRule,
   DownloadInfo,
+  DownloadQueue,
   DownloadRequest,
   DownloadState,
   ModelCard,
   ModelEntry,
   ModelFormat,
   ModelKind,
+  ModelLibrary,
+  ModelQuery,
   ModelSource,
 } from './models'

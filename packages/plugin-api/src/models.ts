@@ -73,6 +73,27 @@ export interface ClassifierRule {
   folder?: string[]
 }
 
+export interface ModelQuery {
+  kind?: ModelKind | ModelKind[]
+  architecture?: string | string[]
+}
+
+export interface ModelLibrary {
+  /** Where downloads into the library go: the files of the app's own models. */
+  readonly dir: string
+  list(): ModelEntry[]
+  /** The models of a kind, of an architecture, or both. */
+  find(query: ModelQuery): ModelEntry[]
+  /** Calls `listener` after the list changed; returns how to stop. */
+  onChange(listener: () => void): () => void
+  /**
+   * Lists a file or folder where it is, or, for one already listed, says what it is and adds to its card. What a
+   * plugin says wins over what the library worked out.
+   */
+  register(entry: { path: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> }): Promise<void>
+  classify(rule: ClassifierRule): void
+}
+
 /** `paused` and `queued` downloads keep what they have and carry on; `failed` ones say why in `problem`. */
 export type DownloadState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
 
@@ -111,4 +132,16 @@ export interface DownloadInfo {
   bytesPerSecond?: number
   etaSeconds?: number
   problem?: string
+}
+
+export interface DownloadQueue {
+  /** Queues a download and resolves with its id. A download to a file already queued or under way is that one. */
+  enqueue(request: DownloadRequest): Promise<string>
+  /** Resolves once the download is done; rejects when it failed or was cancelled. */
+  finished(id: string): Promise<void>
+  /** The plugin's own downloads. */
+  list(): DownloadInfo[]
+  /** Calls `listener` with each of the plugin's downloads that moved on, a few times a second at most; returns how to stop. */
+  onProgress(listener: (download: DownloadInfo) => void): () => void
+  cancel(id: string): void
 }

@@ -1,8 +1,8 @@
 /**
  * Makes pictures with MossInfer's moss-server on the local GPU. One server runs while the plugin is active: it is
  * started once an engine is found, asked what it can do (`hello`), and keeps the model loaded between runs; it is
- * loaded again only when the model, tier or VAE changes. The engine and models come from the plugin's library: what it
- * downloaded and what the user imported.
+ * loaded again only when the model, tier or VAE changes. The engine comes from the plugin's library; the models from
+ * the app's model library, whatever folder or plugin they came from, of which it offers what the engine can load.
  */
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
@@ -12,18 +12,28 @@ import type {
   CheckResult,
   GenerateRequest,
   ImageBackend,
+  ModelKind,
   PluginContext,
   Progress,
 } from '@picreation/plugin-api'
 import { Engine, EngineError, type EngineEvent } from './engine.ts'
 import { MossLibrary } from './library.ts'
-import { choicesFrom, walk, type Found, type Inspected } from './models.ts'
+import { BUNDLE, choicesFrom, fromLibrary, type Found, type Inspected } from './models.ts'
 import { engineParams, explainError, phaseName } from './request.ts'
 
 /** The protocol this plugin speaks (MossInfer's docs/server-protocol.md). */
 const PROTOCOL = 2
 /** The engine runs at most two inspects at once. */
 const INSPECTS = 2
+/** What the library should call a file the engine can load, by what the engine says it is. */
+const KINDS: Record<Inspected['kind'], { kind: ModelKind; architecture?: string } | null> = {
+  dit: { kind: 'model', architecture: 'moss-image' },
+  lora: { kind: 'lora', architecture: 'moss-image' },
+  control_adapter: { kind: 'control', architecture: 'moss-image' },
+  text_encoder: { kind: 'text-encoder' },
+  vae: { kind: 'vae' },
+  unknown: null,
+}
 
 interface Hello {
   version: string
@@ -77,9 +87,17 @@ export function activate(context: PluginContext): void {
     enginePath = context.settings.get('enginePath')
     void backend.restart()
   })
-  const roots = context.settings.get('modelRoots')
+  context.models.classify(BUNDLE)
+  // Files the library lists change on every hash it works out; only what decides the choices calls for a new look.
+  let listed = ''
+  context.models.onChange(() => {
+    const now = JSON.stringify(context.models.list().map((m) => [m.path, m.size, m.modified, m.kind, m.architecture]))
+    if (now === listed) return
+    listed = now
+    void backend.rescan()
+  })
   void backend.library
-    .start(Array.isArray(roots) ? roots.filter((r): r is string => typeof r === 'string') : [])
+    .start()
     .then(() => backend.restart())
     .catch((error: unknown) => context.log(`the library did not start: ${String(error)}`, 'error'))
 }
@@ -104,7 +122,8 @@ class MossBackend implements ImageBackend {
   constructor(context: PluginContext) {
     this.#context = context
     this.library = new MossLibrary(context.dataDir, {
-      net: context.net,
+      downloads: context.downloads,
+      models: context.models,
       archive: context.archive,
       test: async (server) => {
         const engine = new Engine(server, (line, level) => context.log(line, level), await engineEnv(server, context))
@@ -115,7 +134,6 @@ class MossBackend implements ImageBackend {
         }
       },
       engineChanged: () => this.restart(),
-      modelsChanged: () => void this.rescan(),
       source: () => context.settings.get('source'),
       log: (message, level) => context.log(message, level),
     })
@@ -224,7 +242,7 @@ class MossBackend implements ImageBackend {
   async #scan(restarted: () => boolean): Promise<void> {
     const scan = ++this.#scans
     const stale = () => restarted() || scan !== this.#scans
-    const { bundles, files } = await walk(this.library.roots())
+    const { bundles, files } = await fromLibrary(this.#context.models.list())
     const cacheFile = join(this.#context.dataDir, 'inspect.json')
     const cache = await readFile(cacheFile, 'utf8')
       .then((text) => JSON.parse(text) as Record<string, Inspected>)
@@ -265,7 +283,20 @@ class MossBackend implements ImageBackend {
     for (const line of this.#found.skipped) this.#context.log(`skipped ${line}`)
     this.#busy = undefined
     this.#changed()
-    await this.library.scanned([...bundles.map((b) => b.path), ...files.filter((f) => cache[key(f)]?.loadable).map((f) => f.path)])
+    this.#tell(files.flatMap((f) => (cache[key(f)]?.loadable ? [cache[key(f)]!] : [])))
+  }
+
+  /** Tells the library what the engine found the files it can load to be, where the library had it otherwise. */
+  #tell(loadable: Inspected[]): void {
+    const listed = new Map(this.#context.models.list().map((m) => [m.path, m]))
+    for (const file of loadable) {
+      const is = KINDS[file.kind]
+      const entry = listed.get(file.path)
+      if (!is || !entry || (entry.kind === is.kind && (!is.architecture || entry.architecture === is.architecture))) continue
+      this.#context.models
+        .register({ path: file.path, ...is })
+        .catch((error: unknown) => this.#context.log(`could not tell the library about ${file.path}: ${String(error)}`, 'warn'))
+    }
   }
 
   #params(r: GenerateRequest) {
