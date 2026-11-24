@@ -22,7 +22,9 @@ beforeAll(async () => {
   png = await pixels.clone().png().toBuffer()
   gif = await pixels.clone().gif().toBuffer()
   server = createServer((req, res) => {
-    if (req.url === '/cat.png') res.writeHead(200, { 'content-type': 'image/png' }).end(png)
+    // As a proxy, the server is asked for the whole address.
+    if (req.url === '/cat.png' || req.url === 'http://pictures.invalid/cat.png')
+      res.writeHead(200, { 'content-type': 'image/png' }).end(png)
     else if (req.url === '/moved') res.writeHead(302, { location: '/cat.png' }).end()
     else if (req.url === '/cat.gif') res.writeHead(200, { 'content-type': 'image/gif' }).end(gif)
     else if (req.url === '/page') res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>')
@@ -66,6 +68,15 @@ describe('importing a picture from an address', () => {
     ['a missing picture', '/nothing.png', '没能下载图片（HTTP 404）'],
   ])('refuses %s', async (_, path, message) => {
     await expect(kernel.importUrl(path.startsWith('/') ? `${base}${path}` : path)).rejects.toThrow(message)
+  })
+
+  it('goes through the proxy the network settings name', async () => {
+    await kernel.saveNetSettings({ proxy: base, bandwidth: 0, parallel: 2 })
+    try {
+      expect(await kernel.importUrl('http://pictures.invalid/cat.png')).toMatch(/\.png$/)
+    } finally {
+      await kernel.saveNetSettings({ proxy: '', bandwidth: 0, parallel: 2 })
+    }
   })
 
   it('stops a download that grows past the limit while it arrives, and one that takes too long', async () => {

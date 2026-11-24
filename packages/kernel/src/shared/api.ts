@@ -1,8 +1,9 @@
 /** What the kernel offers a page: the calls it answers and the events it pushes, as in-process types and over HTTP. */
 import type { Broadcast, Invocation, Outcome, ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, CheckResult, ComponentId, Library, LibraryState, LogLevel } from '@picreation/plugin-api'
+import type { BackendCatalog, CheckResult, ComponentId, Library, LibraryState, LogLevel, ModelCard } from '@picreation/plugin-api'
 import type { ExportOptions, ExportProgress, ExportResult, PicturePick, SheetOptions, ShareInfo } from './delivery'
 import type { Recipe } from './image'
+import type { DownloadsState, ModelsState, NetSettings } from './models'
 
 /** A setting a plugin declares, with the value the user gave it. */
 export interface PluginSetting {
@@ -18,7 +19,7 @@ export interface PluginSetting {
 
 /** What the page may ask of the active backend's library. */
 export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
-export const LIBRARY_METHODS: readonly LibraryMethod[] = ['download', 'cancel', 'remove', 'use', 'import', 'forget', 'refresh']
+export const LIBRARY_METHODS: readonly LibraryMethod[] = ['download', 'cancel', 'remove', 'use', 'refresh']
 
 /** The backend that makes pictures now, what it offers, and the others the user could pick. */
 export interface BackendInfo extends BackendCatalog {
@@ -27,7 +28,7 @@ export interface BackendInfo extends BackendCatalog {
   backends: { id: string; name: string; ready: boolean }[]
   /** The settings of the plugin the backend comes from. */
   settings: PluginSetting[]
-  /** Its engines and models, when it manages its own. */
+  /** The engines and models it offers to download, when it has any. */
   library?: LibraryState
 }
 
@@ -171,6 +172,8 @@ export interface Session {
   app: AppInfo
   plugins: Plugins
   components: ComponentInfo[]
+  models: ModelsState
+  downloads: DownloadsState
   /** How many warnings and errors in the log the user has not seen. */
   unseenLogs: number
   /** Something to tell the user once, when the page loads. */
@@ -257,6 +260,24 @@ export interface Calls {
   savePluginSetting(plugin: string, key: string, value: unknown): Promise<void>
   /** Acts on the active backend's library, e.g. `libraryCall('download', [id])`; see the plugin-api's Library. */
   libraryCall(method: LibraryMethod, args: unknown[]): Promise<void>
+  /** Uses model files or folders where they are, never copying them. */
+  importModels(paths: string[]): Promise<void>
+  /** Stops using an imported folder or file; nothing is deleted. */
+  forgetModels(path: string): Promise<void>
+  /** Deletes a model the app downloaded; imported ones are refused. */
+  removeModel(id: string): Promise<void>
+  /** Adds to a model's card; an empty value clears that field. */
+  setModelCard(id: string, card: Partial<ModelCard>): Promise<void>
+  /** Looks through the model folders again for what was added or removed. */
+  rescanModels(): Promise<void>
+  pauseDownload(id: string): Promise<void>
+  /** Queues a paused or failed download again. */
+  resumeDownload(id: string): Promise<void>
+  /** Stops a download and deletes what it had. */
+  cancelDownload(id: string): Promise<void>
+  /** Drops finished, failed and cancelled downloads from the list. */
+  clearDownloads(): Promise<void>
+  saveNetSettings(settings: NetSettings): Promise<void>
   /** Turns a plugin on or off; the plugins load again. */
   enablePlugin(id: string, on: boolean): Promise<void>
   /** Installs the plugin folder or archive at `source`; returns its name. */
@@ -310,6 +331,9 @@ export interface Events {
   shares: ShareInfo[]
   /** New log lines, a few times a second at most. */
   log: LogBatch
+  models: ModelsState
+  /** The queue, a few times a second at most while something downloads. */
+  downloads: DownloadsState
 }
 
 export type Channel = keyof Events
@@ -341,6 +365,16 @@ export const RPC_CALLS = [
   'useBackend',
   'savePluginSetting',
   'libraryCall',
+  'importModels',
+  'forgetModels',
+  'removeModel',
+  'setModelCard',
+  'rescanModels',
+  'pauseDownload',
+  'resumeDownload',
+  'cancelDownload',
+  'clearDownloads',
+  'saveNetSettings',
   'enablePlugin',
   'installPlugin',
   'removePlugin',
@@ -370,6 +404,8 @@ export const CHANNELS = [
   'export',
   'shares',
   'log',
+  'models',
+  'downloads',
 ] as const satisfies readonly Channel[]
 
 /** The version of the HTTP protocol; a client refuses a kernel that speaks another one. Raise it on any incompatible change. */
