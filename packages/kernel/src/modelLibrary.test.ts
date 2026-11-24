@@ -1,0 +1,112 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ModelLibrary } from './modelLibrary'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-library-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** A safetensors file of one-byte tensors with these names, and `extra` bytes after them to set it apart. */
+async function safetensors(path: string, names: string[], extra = ''): Promise<string> {
+  const tensors = Object.fromEntries(names.map((n, i) => [n, { dtype: 'U8', shape: [1], data_offsets: [i, i + 1] }]))
+  const header = Buffer.from(JSON.stringify(tensors))
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(header.length))
+  await mkdir(join(path, '..'), { recursive: true })
+  await writeFile(path, Buffer.concat([length, header, Buffer.alloc(names.length), Buffer.from(extra)]))
+  return path
+}
+
+async function open(): Promise<ModelLibrary> {
+  const library = new ModelLibrary(
+    join(dir, 'data/library.json'),
+    join(dir, 'data/models'),
+    () => {},
+    () => {},
+  )
+  await mkdir(join(dir, 'data'), { recursive: true })
+  await library.load()
+  await library.idle()
+  return library
+}
+
+const LORA = ['lora_unet_input_blocks_1.lora_down.weight']
+
+describe('ModelLibrary', () => {
+  it('lists the model files of an imported folder where they are, copying nothing', async () => {
+    const lora = await safetensors(join(dir, 'mine/loras/film.safetensors'), LORA)
+    await writeFile(join(dir, 'mine/notes.txt'), 'not a model')
+    const library = await open()
+    await library.import([join(dir, 'mine')])
+    await library.idle()
+    expect(library.list()).toMatchObject([{ path: lora, kind: 'lora', architecture: 'sd1', downloaded: false, card: { name: 'film' } }])
+    expect(await readdir(join(dir, 'data'))).toEqual(['library.json'])
+  })
+
+  it('lists the same bytes in two places once, as the app’s own copy with the other as a copy', async () => {
+    const own = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const theirs = await safetensors(join(dir, 'ComfyUI/models/loras/film-copy.safetensors'), LORA)
+    const library = await open()
+    await library.import([join(dir, 'ComfyUI/models')], 'ComfyUI')
+    await library.idle()
+    expect(library.list()).toMatchObject([{ path: own, copies: [theirs], downloaded: true, id: expect.stringMatching(/^sha256:/) }])
+  })
+
+  it('deletes a model the app downloaded, and only forgets one it was pointed at', async () => {
+    const own = await safetensors(join(dir, 'data/models/own.safetensors'), LORA, 'own')
+    const theirs = await safetensors(join(dir, 'mine/theirs.safetensors'), LORA, 'theirs')
+    const library = await open()
+    await library.import([theirs])
+    await library.idle()
+    const id = (path: string) => library.list().find((e) => e.path === path)!.id
+    await expect(library.remove(id(theirs))).rejects.toThrow('只能删除应用下载的模型')
+    await library.remove(id(own))
+    await library.forget(theirs)
+    expect(library.list()).toEqual([])
+    await expect(stat(own)).rejects.toThrow()
+    expect(await readFile(theirs)).toBeTruthy()
+  })
+
+  it('lists a folder a plugin’s rule describes as one model, and not the files in it', async () => {
+    for (const part of ['transformer', 'text_encoder', 'tokenizer', 'vae'])
+      await mkdir(join(dir, 'data/models/MOSS-Image', part), { recursive: true })
+    await safetensors(join(dir, 'data/models/MOSS-Image/vae/model.safetensors'), ['decoder.conv_in.weight'])
+    const library = await open()
+    library.classify({ kind: 'model', architecture: 'moss-image', folder: ['transformer', 'text_encoder', 'tokenizer', 'vae'] })
+    await library.idle()
+    expect(library.list()).toMatchObject([
+      { path: join(dir, 'data/models/MOSS-Image'), format: 'folder', kind: 'model', architecture: 'moss-image' },
+    ])
+  })
+
+  it('lists a finished download with where it came from and the card its asker gave it', async () => {
+    const library = await open()
+    const file = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    await library.downloaded(file, {
+      url: 'https://example.com/film.safetensors',
+      site: 'Civitai',
+      card: { name: 'Film', triggerWords: ['film'] },
+    })
+    await library.idle()
+    expect(library.list()).toMatchObject([
+      {
+        path: file,
+        downloaded: true,
+        source: { url: 'https://example.com/film.safetensors', site: 'Civitai' },
+        card: { name: 'Film', triggerWords: ['film'] },
+      },
+    ])
+  })
+
+  it('takes what a plugin says a file is over what it worked out, and keeps it across restarts', async () => {
+    const file = await safetensors(join(dir, 'data/models/dit.safetensors'), ['blocks.0.attn.weight'])
+    await (await open()).register({ path: file, kind: 'model', architecture: 'moss-image' })
+    expect((await open()).list()).toMatchObject([{ path: file, kind: 'model', architecture: 'moss-image' }])
+  })
+})
