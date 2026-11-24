@@ -1,0 +1,15 @@
+{
+  "id": "9f4c2b0e-5b8c-4d3c-9a35-2f0e6c1d7a11",
+  "status": "Ready",
+  "result": {
+    "sample": "https://delivery-us1.bfl.ai/results/ab/cd/sample.png?se=2026-11-24T10%3A10%3A00Z&sig=x",
+    "prompt": "a lighthouse at dusk",
+    "seed": 1717,
+    "start_time": 1764000000.1,
+    "end_time": 1764000004.6,
+    "duration": 4.5
+  },
+  "progress": null,
+  "details": null,
+  "preview": null
+}

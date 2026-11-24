@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "picreation.bfl",
+  "version": "0.1.0",
+  "name": "Black Forest Labs",
+  "engines": { "@picreation/plugin-api": "^0.3.0" },
+  "host": "host/index.ts",
+  "backends": [{ "id": "bfl", "name": "Black Forest Labs" }],
+  "credentials": {
+    "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 BFL 控制台的 API Keys 页面创建。" },
+    "region": {
+      "type": "text",
+      "title": "区域",
+      "description": "global（默认，自动选择集群）、eu 或 us：仅在欧盟或美国处理请求时填写。",
+      "optional": true
+    }
+  }
+}
