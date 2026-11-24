@@ -1,17 +1,29 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 
+// In development the page comes from the dev server, which passes the kernel's routes on to the kernel main starts on
+// this port; electron-vite hands its environment to Electron, so main reads the port from there.
+const kernelPort = (process.env['PICREATION_DEV_KERNEL_PORT'] ??= '47613')
+const kernel = `http://127.0.0.1:${kernelPort}`
+
 export default defineConfig({
-  main: {
-    build: {
-      rollupOptions: { input: { index: 'src/main/index.ts', 'plugin-host': 'src/plugin-host/index.ts' } },
-    },
-  },
+  main: {},
   // A sandboxed preload cannot load ES modules, so it is built as one CommonJS file.
   preload: {
     build: {
       rollupOptions: { input: { index: 'src/preload/index.ts' }, output: { format: 'cjs', entryFileNames: '[name].cjs' } },
     },
   },
-  renderer: { plugins: [react()] },
+  renderer: {
+    plugins: [react()],
+    // The kernel serves pictures under /assets, so the page's own files go elsewhere. The share page is a page of its
+    // own, which the kernel serves to share links.
+    build: {
+      assetsDir: 'static',
+      rollupOptions: { input: { index: 'src/renderer/index.html', share: 'src/renderer/share.html' } },
+    },
+    server: {
+      proxy: Object.fromEntries(['/rpc', '/events', '/assets', '/thumbs', '/hello', '/export/', '/s/'].map((path) => [path, kernel])),
+    },
+  },
 })

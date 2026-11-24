@@ -30,7 +30,7 @@ export interface Viewport {
 const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 8
 
-const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
+export const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
 
 export const toWorld = (cam: Camera, p: Point): Point => ({ x: (p.x - cam.x) / cam.z, y: (p.y - cam.y) / cam.z })
 export const toScreen = (cam: Camera, p: Point): Point => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y })
@@ -48,35 +48,93 @@ export function fit(rect: Rect, view: Viewport, padding = 96, maxZoom = 1): Came
   return { x: view.w / 2 - (rect.x + rect.w / 2) * z, y: view.h / 2 - (rect.y + rect.h / 2) * z, z }
 }
 
-/** The width, in CSS pixels, a detail layer of an open picture is laid out at; the camera shows it at about that size. */
-export const LAYER_WIDTH = 440
-
-/** How far apart an open picture's layers sit, in world units: enough that, tilted, no layer hides the next, plus air. */
-export const layerGap = (rect: Rect): number => rect.h * 1.9
+/** The width, in CSS pixels, a detail layer of an open picture is laid out at; the camera shows it `depthScale` times that. */
+export const LAYER_WIDTH = 360
 
 /**
- * How the camera sits when a picture is open: tilted back and turned a little, the layer in focus left of the detail
- * panel and a little below the middle, about as wide as its cards are laid out.
+ * How many times its laid-out size an open picture's stack and its pulled-out card show: they grow with the window's
+ * height, so on a large screen the stack fills it rather than sitting small in the middle.
  */
-const DEPTH = { tilt: 40, turn: -10, anchor: { x: 0.36, y: 0.58 } }
+export const depthScale = (view: Viewport): number => Math.min(1.8, Math.max(1, view.h / 760))
+
+/**
+ * Where detail card `i` (1 is the first under the picture) of an open picture sits in the world: at the picture's
+ * place, `i` gaps further down the stack as the stack opens, scaled from its laid-out width to the picture's.
+ */
+export function cardTransform(rect: Rect, i: number, depth: number | string): string {
+  const z = typeof depth === 'number' ? `${-i * layerGap(rect) * depth}px` : `calc(${depth} * ${-i * layerGap(rect)}px)`
+  return `translate3d(${rect.x}px, ${rect.y}px, ${z}) scale(${rect.w / LAYER_WIDTH})`
+}
+
+/** How far apart an open picture's layers sit, in world units: close, so each layer covers only the top of the next. */
+const layerGap = (rect: Rect): number => rect.h
+
+/**
+ * The card pulled out of an open picture's stack: its width, and how far right of the stack's middle its left edge
+ * sits, so it still overlaps the stack like a card half drawn out of a deck.
+ */
+export const PULLED = { width: 400, from: 90 }
+
+/**
+ * Where the layer the camera centres on sits on screen when a picture is open: on the window's middle line, and left of
+ * the middle by half of what the pulled-out card adds on the right, so the stack and that card are centred together.
+ */
+function depthAnchor(view: Viewport): Point {
+  const s = depthScale(view)
+  // A little below the middle: the picture on top is nearer the camera, so it looks bigger and carries a label above it.
+  return { x: view.w / 2 - ((PULLED.from + PULLED.width - LAYER_WIDTH / 2) * s) / 2, y: view.h / 2 + 40 * s }
+}
+
+/** How the camera sits when a picture is open: tilted back and turned a little. */
+const DEPTH = { tilt: 40, turn: -10 }
+
+/** The canvas's CSS perspective, in px: far, so the layers of an open picture look the same size however near they are. */
+export const PERSPECTIVE = 3200
+
+/** Space, in px, the whole stack of an open picture keeps from the window's top and bottom when it fits. */
+const STACK_MARGIN = 72
+
+/**
+ * The layer the camera centres on. While the whole stack of `count` layers fits in the window, that is its middle, so
+ * the camera stands still and the stack sits centred; otherwise it is the layer in focus, and the camera follows it.
+ */
+function centredLayer(rect: Rect, view: Viewport, focus: number, count: number): number {
+  const card = (LAYER_WIDTH * depthScale(view) * rect.h) / rect.w
+  const tilt = (DEPTH.tilt * Math.PI) / 180
+  const tall = (count - 1) * card * Math.sin(tilt) + card * Math.cos(tilt)
+  return tall <= view.h - 2 * STACK_MARGIN ? (count - 1) / 2 : focus
+}
 
 /**
  * The CSS transform of the world layer. With `depth` (0–1) and the open picture's rect, the camera swings from the flat
  * view to the tilted one; at 0 the result places every point exactly where the flat camera does. `focus` is the layer,
- * counted from the top of the stack, that sits at the anchor; between whole numbers the camera is between two layers.
+ * counted from the top of the stack of `count`, that the user is on; between whole numbers the camera is between two.
  */
-export function worldTransform(cam: Camera, view: Viewport, open?: { rect: Rect; depth: number; focus: number }): string {
+export function worldTransform(cam: Camera, view: Viewport, open?: { rect: Rect; depth: number; focus: number; count: number }): string {
   if (!open || open.depth <= 0) return `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`
-  const { rect, depth: e, focus } = open
+  const { rect, depth: e, focus, count } = open
   const c = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
   const from = toScreen(cam, c)
-  const to = { x: view.w * DEPTH.anchor.x, y: view.h * DEPTH.anchor.y }
-  const z = cam.z + (LAYER_WIDTH / rect.w - cam.z) * e
+  const to = depthAnchor(view)
+  const z = cam.z + ((LAYER_WIDTH * depthScale(view)) / rect.w - cam.z) * e
   const x = from.x + (to.x - from.x) * e
   const y = from.y + (to.y - from.y) * e
-  const lift = focus * layerGap(rect) * e
+  const lift = centredLayer(rect, view, focus, count) * layerGap(rect) * e
   return `translate(${x}px, ${y}px) rotateX(${DEPTH.tilt * e}deg) rotateZ(${DEPTH.turn * e}deg) scale3d(${z}, ${z}, ${z}) translateZ(${lift}px) translate(${-c.x}px, ${-c.y}px)`
 }
 
 /** Eases in and out, for the camera's swing. */
 export const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+
+/**
+ * Where on screen the middle of detail card `i` of the open picture shows once the camera is at rest on layer `focus`:
+ * the world and card transforms, then the canvas's perspective about the middle of the window.
+ */
+export function cardCentre(cam: Camera, view: Viewport, rect: Rect, i: number, focus: number, count: number): Point {
+  const world = new DOMMatrix(worldTransform(cam, view, { rect, depth: 1, focus, count }))
+  const p = world
+    .multiply(new DOMMatrix(cardTransform(rect, i, 1)))
+    .transformPoint(new DOMPoint(LAYER_WIDTH / 2, (LAYER_WIDTH * rect.h) / rect.w / 2))
+  const k = PERSPECTIVE / (PERSPECTIVE - p.z)
+  return { x: view.w / 2 + (p.x - view.w / 2) * k, y: view.h / 2 + (p.y - view.h / 2) * k }
+}

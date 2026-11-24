@@ -1,0 +1,154 @@
+/**
+ * Getting pictures out of the app: exporting files, a contact sheet of many pictures, and read-only share links. The
+ * options are checked with these schemas in the kernel, since a page may run anywhere.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { z } from 'zod'
+import { readImage, shownResult } from './image'
+
+/**
+ * One picture to deliver: a picture's node and, for a liked candidate that is not the one it shows, that result's index.
+ * Without `result` it is what the picture shows, after its edit steps.
+ */
+const pickSchema = z.strictObject({ node: z.string().min(1), result: z.int().min(0).optional() })
+export type PicturePick = z.infer<typeof pickSchema>
+
+export const FORMATS = ['png', 'jpeg', 'webp'] as const
+export type Format = (typeof FORMATS)[number]
+export const extensionOf: Record<Format, string> = { png: 'png', jpeg: 'jpg', webp: 'webp' }
+
+export const exportSchema = z.strictObject({
+  pictures: z.array(pickSchema).min(1).max(2000),
+  format: z.enum(FORMATS),
+  /** For JPEG and WebP, 1–100; PNG is lossless and ignores it. */
+  quality: z.int().min(1).max(100),
+  /** The long edge is never enlarged; a scale may enlarge. */
+  size: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('original') }),
+    z.strictObject({ kind: z.literal('long'), px: z.int().min(16).max(16384) }),
+    z.strictObject({ kind: z.literal('scale'), factor: z.number().min(0.05).max(4) }),
+  ]),
+  /** A file name pattern: {name} the picture's name, {n} the running number, {seed} its seed, {date} today. */
+  naming: z.string().trim().min(1).max(200),
+  /** Embed the recipe in the files; without it every file is written with no metadata at all. */
+  metadata: z.boolean(),
+})
+export type ExportOptions = z.infer<typeof exportSchema>
+
+/** The naming rules the export card offers; any other pattern is the user's own. */
+export const NAMING = { name: '{name}', numbered: '{n}-{name}' } as const
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+/** YYYY-MM-DD in local time. */
+export const day = (date: Date): string => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+
+/** What a file name may not hold on any of the systems the files may be copied to. */
+// eslint-disable-next-line no-control-regex -- control characters are among what it removes
+const UNSAFE = /[\u0000-\u001f<>:"/\\|?*]/g
+
+/** `text` as a file name, without what some system would refuse. */
+export const cleanName = (text: string): string =>
+  text
+    .replace(UNSAFE, '_')
+    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .slice(0, 120) || '未命名'
+
+/**
+ * The file name, without extension, that `pattern` gives the `n`th of `total` pictures: {name}, {n} (padded to the
+ * width of the total, at least 2), {seed} (empty for a picture without one) and {date}.
+ */
+export function fileName(pattern: string, f: { name: string; n: number; total: number; seed?: number | undefined; date: Date }): string {
+  const width = Math.max(2, String(f.total).length)
+  return cleanName(
+    pattern.replace(/\{(name|n|seed|date)\}/g, (_, key: string) =>
+      key === 'name' ? f.name : key === 'n' ? String(f.n).padStart(width, '0') : key === 'seed' ? String(f.seed ?? '') : day(f.date),
+    ),
+  )
+}
+
+export const sheetSchema = z.strictObject({
+  pictures: z.array(pickSchema).min(1).max(400),
+  title: z.string().max(80),
+  columns: z.int().min(1).max(12),
+  /** How wide the frame each picture is fitted into is, in pixels; frames are as tall as the pictures need. */
+  tile: z.int().min(96).max(1024),
+  background: z.enum(['dark', 'white']),
+  format: z.enum(FORMATS),
+})
+export type SheetOptions = z.infer<typeof sheetSchema>
+
+/** What an export wrote. */
+export interface ExportResult {
+  files: number
+  /** Bytes written, all files together. */
+  bytes: number
+  folder: string
+}
+
+/** How far an export to a folder is; `job` is the id the page gave the export. */
+export interface ExportProgress {
+  job: string
+  done: number
+  total: number
+}
+
+export const shareSchema = z.strictObject({ pictures: z.array(pickSchema).min(1).max(500), title: z.string().trim().max(80) })
+
+/** A share link, as its owner sees it. The link is `/s/<id>?k=<key>` on the kernel's address. */
+export interface ShareInfo {
+  id: string
+  key: string
+  title: string
+  /** Epoch ms. */
+  created: number
+  /** How often the share page was opened. */
+  views: number
+  pictures: { name: string; asset: string; likes: { name?: string }[] }[]
+}
+
+/** A share as a viewer sees it: names and sizes only, and how many liked each picture. */
+export interface ShareView {
+  title: string
+  created: number
+  pictures: { name: string; width: number; height: number; likes: number; liked: boolean }[]
+}
+
+/** The share page's address, on the kernel's address as the browser reached it. */
+export const shareUrl = (origin: string, share: Pick<ShareInfo, 'id' | 'key'>): string =>
+  `${origin}/s/${share.id}?k=${encodeURIComponent(share.key)}`
+
+/**
+ * Pictures in reading order on the canvas: rows from the top, each row from the left. A picture joins a row while its
+ * top is above the middle of the row's first picture, so pictures set roughly side by side read as one row.
+ */
+function readingOrder(doc: ProjectDocument, nodes: string[]): string[] {
+  const placed = nodes.flatMap((id) => {
+    const node = doc.nodes[id]
+    const p = readImage(node)
+    const shown = p && shownResult(p)
+    return node && p && shown ? [{ id, x: node.position.x, y: node.position.y, h: (p.size * shown.height) / shown.width }] : []
+  })
+  placed.sort((a, b) => a.y - b.y)
+  const rows: (typeof placed)[] = []
+  for (const item of placed) {
+    const row = rows.at(-1)
+    const first = row?.[0]
+    if (row && first && item.y < first.y + first.h / 2) row.push(item)
+    else rows.push([item])
+  }
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x).map((i) => i.id))
+}
+
+/** The pictures among `ids` that show something, as they show it, in reading order. */
+export const selectionPicks = (doc: ProjectDocument, ids: string[]): PicturePick[] => readingOrder(doc, ids).map((node) => ({ node }))
+
+/**
+ * Every liked picture in the project, in reading order: a liked result that a picture shows is taken as it shows it,
+ * after its edit steps; a liked candidate it does not show is taken as it was made.
+ */
+export function likedPicks(doc: ProjectDocument): PicturePick[] {
+  return readingOrder(doc, Object.keys(doc.nodes)).flatMap((node) => {
+    const p = readImage(doc.nodes[node])
+    return (p?.results ?? []).flatMap((r, i) => (r.liked ? [i === p?.current ? { node } : { node, result: i }] : []))
+  })
+}

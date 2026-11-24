@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "picreation.fake-backend",
+  "version": "0.1.0",
+  "name": "演示后端",
+  "engines": { "@picreation/plugin-api": "^0.2.0" },
+  "host": "host/index.ts",
+  "backends": [{ "id": "fake", "name": "演示后端" }]
+}

@@ -5,21 +5,44 @@ import { createRoot } from 'react-dom/client'
 import { Canvas } from './canvas/Canvas'
 import { View } from './canvas/view'
 import { Corners } from './chrome/Corners'
-import { connect, type Store } from './store'
+import { FileBrowser } from './chrome/FileBrowser'
+import { motionOff, setMotion } from './motion'
+import { shell } from './shell'
+import { connect, useStore, type Store } from './store'
 
 function App({ store }: { store: Store }) {
   const [view] = useState(() => new View())
+  const online = useStore(store, (s) => s.online)
   return (
     <>
       <Canvas store={store} view={view} />
       <Corners store={store} view={view} />
+      <FileBrowser />
+      {!online && <p className="offline">与内核的连接断开了，正在重连…</p>}
     </>
   )
 }
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html has no #root element')
-const store = await connect()
+const store = await connect().catch((error: unknown) => {
+  // Nothing to show without the kernel; the page says why instead of staying blank.
+  root.textContent = error instanceof Error ? error.message : String(error)
+  throw error
+})
+let updating = ''
+// Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
+// shell hears the update preferences only when they change, since telling it starts a check.
+const applyPreferences = () => {
+  const { motion, still, updateChannel, autoUpdate } = store.state.preferences
+  setMotion({ motion, still })
+  document.documentElement.dataset['motion'] = motionOff() ? 'off' : 'on'
+  if (`${updateChannel}/${autoUpdate}` === updating) return
+  updating = `${updateChannel}/${autoUpdate}`
+  void shell?.configureUpdates({ updateChannel, autoUpdate })
+}
+applyPreferences()
+store.subscribe(applyPreferences)
 createRoot(root).render(
   <StrictMode>
     <App store={store} />

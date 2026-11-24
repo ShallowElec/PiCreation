@@ -1,0 +1,66 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Logs } from './logs'
+import type { LogBatch } from './shared/api'
+
+beforeEach(() => {
+  // Every line also goes to the console, which would only fill the test output.
+  for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {})
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+describe('the log', () => {
+  it('keeps only the newest lines', () => {
+    const logs = new Logs(() => {}, { keep: 3 })
+    for (const n of [1, 2, 3, 4, 5]) logs.add('kernel', 'info', `line ${n}`)
+    expect(logs.state().entries.map((e) => [e.seq, e.message])).toEqual([
+      [3, 'line 3'],
+      [4, 'line 4'],
+      [5, 'line 5'],
+    ])
+  })
+
+  it('pushes new lines in one batch a few times a second', () => {
+    vi.useFakeTimers()
+    const batches: LogBatch[] = []
+    const logs = new Logs((b) => batches.push(b))
+    logs.add('a.plugin', 'info', 'one')
+    logs.add('a.plugin', 'warn', 'two')
+    expect(batches).toEqual([])
+    vi.advanceTimersByTime(250)
+    expect(batches).toHaveLength(1)
+    expect(batches[0]?.entries.map((e) => [e.source, e.level, e.message])).toEqual([
+      ['a.plugin', 'info', 'one'],
+      ['a.plugin', 'warn', 'two'],
+    ])
+  })
+
+  it('counts warnings and errors until the user has seen them, and says so at once', () => {
+    const batches: LogBatch[] = []
+    const logs = new Logs((b) => batches.push(b))
+    logs.add('kernel', 'info', 'fine')
+    logs.add('kernel', 'warn', 'odd')
+    logs.add('kernel', 'error', 'bad')
+    expect(logs.unseen).toBe(2)
+    logs.markSeen()
+    expect(logs.state().unseen).toBe(0)
+    expect(batches.at(-1)?.unseen).toBe(0)
+  })
+
+  it('starts its file over past the size limit, keeping the one before', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-logs-'))
+    const file = join(dir, 'logs', 'kernel.log')
+    const logs = new Logs(() => {}, { file, fileBytes: 120 })
+    for (const n of [1, 2, 3]) logs.add('kernel', 'info', `line ${n} ${'x'.repeat(40)}`)
+    await logs.close()
+    expect(await readFile(join(dir, 'logs', 'kernel.1.log'), 'utf8')).toContain('line 2')
+    expect(await readFile(file, 'utf8')).toMatch(/^\S+ INFO {2}\[kernel\] line 3 x+\n$/)
+    await rm(dir, { recursive: true, force: true })
+  })
+})

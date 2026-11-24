@@ -1,0 +1,314 @@
+/**
+ * The kernel on HTTP, the one way shells and pages reach it: calls as `POST /rpc/<name>` with a JSON array of
+ * arguments, pushed events as one Server-Sent Events stream at `GET /events` (event name = channel), pictures at
+ * `GET /assets/<id>` and `GET /thumbs/<id>`, a running picture's newest preview at `GET /previews/<node>`, imports as
+ * `POST /assets`, and the web UI itself from `webRoot`.
+ *
+ * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`.
+ *
+ * Everything but `GET /hello` and share links needs the token: as `Authorization: Bearer <token>` from programs, or as
+ * the cookie a page gets by opening `/?token=<token>` once, so `<img>` and EventSource, which send no headers, carry it
+ * too. The cookie is HttpOnly and SameSite=Strict: no script can read it and no other site can send it. There is no
+ * TLS; remote use goes through an SSH tunnel or a private network such as Tailscale.
+ *
+ * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
+ * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
+ * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
+ */
+import { timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { extname, join, resolve, sep } from 'node:path'
+import type { Kernel } from './kernel'
+import { CHANNELS, PROTOCOL, RPC_CALLS, type Hello } from './shared/api'
+
+export interface ServeOptions {
+  /** 127.0.0.1 to serve this machine only; another address or 0.0.0.0 to serve a network. */
+  host: string
+  /** 0 picks a free port. */
+  port: number
+  token: string
+  /** The built web UI; without it only the API is served. */
+  webRoot?: string
+}
+
+export interface Server {
+  port: number
+  /** The address to open, token included. */
+  url: string
+  close(): Promise<void>
+}
+
+/** Pictures are content-addressed, so a browser may keep them for good. */
+const IMMUTABLE = 'private, max-age=31536000, immutable'
+/** A stream with nothing to say is still written to now and then, so a tunnel or proxy that drops idle connections keeps it. */
+const KEEPALIVE_MS = 25_000
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+}
+
+const json = (res: ServerResponse, status: number, value: unknown) =>
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value ?? null))
+const fail = (res: ServerResponse, status: number, error: string) => json(res, status, { error })
+
+/**
+ * Turns away a request without the token: a person who opened the address in a browser reads why on a page, a
+ * program gets the same reason as JSON.
+ */
+function refuse(req: IncomingMessage, res: ServerResponse, reason: string, status = 401): void {
+  if (req.method !== 'GET' || !req.headers.accept?.includes('text/html')) {
+    fail(res, status, reason)
+    return
+  }
+  const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PiCreation</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0e0c0a;color:#e8e2d6;font:15px/1.7 system-ui,sans-serif">
+<main style="max-width:420px;padding:24px"><h1 style="font-size:20px;font-weight:600;margin:0 0 8px">无法访问 PiCreation</h1>
+<p style="margin:0;color:#a59f94">${reason}</p></main></body></html>`
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page)
+}
+
+async function body(req: IncomingMessage, limit = Infinity): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > limit) throw new Error('the body is too large')
+    chunks.push(chunk as Buffer)
+  }
+  return Buffer.concat(chunks)
+}
+
+/** Writes to a response, waiting while its buffer is full, so a large download is not held in memory all at once. */
+const writer = (res: ServerResponse) => (chunk: Uint8Array) =>
+  new Promise<void>((resolve, reject) => {
+    if (res.destroyed) return reject(new Error('the download was stopped'))
+    if (res.write(chunk)) return resolve()
+    res.once('drain', resolve)
+    res.once('close', () => reject(new Error('the download was stopped')))
+  })
+
+const NOT_SHARED = '此分享链接无效或已被撤销。'
+
+const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+
+export async function serve(kernel: Kernel, { host, port, token, webRoot }: ServeOptions): Promise<Server> {
+  const secret = Buffer.from(token)
+  const matches = (given: string | undefined) => {
+    const bytes = Buffer.from(given ?? '')
+    return bytes.length === secret.length && timingSafeEqual(bytes, secret)
+  }
+  // Cookies are not kept apart by port, so two kernels on one host need a cookie each.
+  let cookie = ''
+  const authorized = (req: IncomingMessage) => {
+    const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+    const sent = req.headers.cookie
+      ?.split(/;\s*/)
+      .find((c) => c.startsWith(`${cookie}=`))
+      ?.slice(cookie.length + 1)
+    return matches(bearer) || (sent !== undefined && matches(decodeURIComponent(sent)))
+  }
+
+  async function rpc(name: string, req: IncomingMessage, res: ServerResponse) {
+    const call = RPC_CALLS.find((c) => c === name)
+    if (!call) return fail(res, 404, `no call ${name}`)
+    let args: unknown
+    try {
+      args = JSON.parse((await body(req)).toString('utf8') || '[]')
+    } catch {
+      return fail(res, 400, 'the body is not JSON')
+    }
+    if (!Array.isArray(args)) return fail(res, 400, 'the body must be the list of arguments')
+    try {
+      json(res, 200, await (kernel[call] as (...a: unknown[]) => Promise<unknown>)(...args))
+    } catch (error) {
+      fail(res, 500, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  function events(req: IncomingMessage, res: ServerResponse) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    // A first line, so the page's EventSource opens now rather than at the first event.
+    res.write(': connected\n\n')
+    const stops = CHANNELS.map((channel) =>
+      kernel.on(channel, (payload) => res.write(`event: ${channel}\ndata: ${JSON.stringify(payload)}\n\n`)),
+    )
+    const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
+    req.on('close', () => {
+      clearInterval(beat)
+      for (const stop of stops) stop()
+    })
+  }
+
+  async function picture(res: ServerResponse, kind: string, id: string) {
+    const bytes = kind === 'thumbs' ? await kernel.thumbnail(id) : await readAsset(id)
+    if (!bytes) return fail(res, 404, 'no such picture')
+    const type = kind === 'thumbs' ? 'image/jpeg' : (TYPES[extname(id)] ?? 'application/octet-stream')
+    res.writeHead(200, { 'content-type': type, 'cache-control': IMMUTABLE }).end(bytes)
+  }
+
+  async function readAsset(id: string): Promise<Buffer | null> {
+    const path = kernel.assetPath(id)
+    if (!path) return null
+    return readFile(path).catch((error: unknown) => {
+      if (missing(error)) return null
+      throw error
+    })
+  }
+
+  /** A share link's requests: the page, the share's data and pictures, and likes; all need the share's key. */
+  async function shared(req: IncomingMessage, res: ServerResponse, url: URL, id: string, part?: string, index?: string) {
+    const access = kernel.share(id, url.searchParams.get('k') ?? '')
+    if (!access) return refuse(req, res, NOT_SHARED, 404)
+    const get = req.method === 'GET'
+    if (!part && get) {
+      const html = root && (await readFile(join(root, 'share.html')).catch(() => null))
+      if (!html) return fail(res, 404, 'this kernel serves no share page')
+      await access.visit()
+      // The key is in the address; no request the page makes may pass it on.
+      return res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }).end(html)
+    }
+    if (part === 'data' && get) return json(res, 200, access.view(url.searchParams.get('v') ?? ''))
+    if ((part === 'p' || part === 't') && get && index) {
+      const picture = access.picture(Number(index))
+      if (!picture) return fail(res, 404, 'no such picture')
+      const bytes =
+        part === 't'
+          ? await kernel.thumbnailAt(picture.asset, picture.path)
+          : await readFile(picture.path).catch((error: unknown) => {
+              if (missing(error)) return null
+              throw error
+            })
+      if (!bytes) return fail(res, 404, 'no such picture')
+      const type = part === 't' ? 'image/jpeg' : (TYPES[extname(picture.asset)] ?? 'application/octet-stream')
+      return res.writeHead(200, { 'content-type': type, 'cache-control': IMMUTABLE }).end(bytes)
+    }
+    if (part === 'like' && req.method === 'POST') {
+      let like: { picture?: unknown; liked?: unknown; viewer?: unknown; name?: unknown }
+      try {
+        like = JSON.parse((await body(req, 4096)).toString('utf8')) as typeof like
+      } catch {
+        return fail(res, 400, 'the body is not JSON')
+      }
+      const { picture, liked, viewer, name } = like
+      if (
+        typeof picture !== 'number' ||
+        typeof liked !== 'boolean' ||
+        typeof viewer !== 'string' ||
+        (name !== undefined && typeof name !== 'string')
+      )
+        return fail(res, 400, 'a like is { picture, liked, viewer, name? }')
+      try {
+        await access.like(picture, viewer, liked, name)
+      } catch (error) {
+        return fail(res, 400, error instanceof Error ? error.message : String(error))
+      }
+      return json(res, 200, access.view(viewer))
+    }
+    return fail(res, 405, 'not allowed')
+  }
+
+  /** The files the share page loads, as its HTML names them: the only part of the web UI served without the token. */
+  async function sharePageFile(path: string): Promise<boolean> {
+    const html = root && (await readFile(join(root, 'share.html'), 'utf8').catch(() => null))
+    // The page has <base href="/">, so the names in it are relative to the root.
+    return !!html && [...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => m[1] && new URL(m[1], 'http://kernel/').pathname === path)
+  }
+
+  const root = webRoot && resolve(webRoot)
+  async function page(path: string, res: ServerResponse) {
+    if (!root) return fail(res, 404, 'this kernel serves no web UI')
+    const file = join(root, path === '/' ? 'index.html' : decodeURIComponent(path))
+    if (!file.startsWith(root + sep)) return fail(res, 404, 'not found')
+    const bytes = await readFile(file).catch((error: unknown) => {
+      if (missing(error)) return null
+      throw error
+    })
+    if (!bytes) return fail(res, 404, 'not found')
+    // The page and its scripts change with every build, so the browser asks again rather than run an old one.
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }).end(bytes)
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    const url = new URL(req.url ?? '/', 'http://kernel')
+    const { pathname } = url
+    const get = req.method === 'GET'
+    if (get && pathname === '/hello')
+      return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
+    const given = url.searchParams.get('token')
+    if (get && pathname === '/' && given !== null) {
+      if (!matches(given)) return refuse(req, res, '地址中的令牌不正确。请使用内核启动时给出的完整地址。')
+      res.writeHead(302, { location: '/', 'set-cookie': `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/` }).end()
+      return
+    }
+    const share = pathname.match(/^\/s\/([A-Za-z0-9_-]+)(?:\/(data|like|p|t)(?:\/(\d+))?)?$/)
+    if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
+    if (!authorized(req)) {
+      if (get && pathname.startsWith('/static/') && (await sharePageFile(pathname))) return page(pathname, res)
+      return refuse(req, res, '需要令牌。请使用内核启动时给出的完整地址。')
+    }
+    const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
+    if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res)
+    if (req.method === 'POST' && pathname === '/assets')
+      return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
+    if (!get) return fail(res, 405, 'not allowed')
+    if (pathname === '/events') return events(req, res)
+    if ((first === 'assets' || first === 'thumbs') && rest) return picture(res, first, rest)
+    if (first === 'export' && rest) {
+      const download = kernel.download(rest.split('/')[0] ?? '')
+      if (!download) return fail(res, 404, '下载已过期，请重新导出')
+      res.writeHead(200, {
+        'content-type': download.type,
+        'cache-control': 'no-store',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(download.name)}`,
+      })
+      await download.send(writer(res))
+      return res.end()
+    }
+    if (first === 'previews' && rest) {
+      const png = kernel.preview(decodeURIComponent(rest))
+      if (!png) return fail(res, 404, 'no preview')
+      // A preview is replaced within seconds and gone when its run ends.
+      return res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(png)
+    }
+    return page(pathname, res)
+  }
+
+  const server = createServer((req, res) => {
+    handle(req, res).catch((error: unknown) => {
+      console.error('[http]', req.method, req.url, error)
+      if (!res.headersSent) fail(res, 500, error instanceof Error ? error.message : String(error))
+      else res.end()
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, host, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const bound = (server.address() as AddressInfo).port
+  cookie = `picreation-${bound}`
+  const shown = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
+  return {
+    port: bound,
+    url: `http://${shown}:${bound}/?token=${encodeURIComponent(token)}`,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()))
+        // The event streams never end on their own.
+        server.closeAllConnections()
+      }),
+  }
+}

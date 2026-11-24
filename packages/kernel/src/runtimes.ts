@@ -1,0 +1,381 @@
+/**
+ * The runtimes the app provides to plugins, each looked for on the machine first: uv (the Python package manager),
+ * Python itself (installed through uv), and NVIDIA's CUDA libraries from their PyPI wheels: cuBLAS (what the engines'
+ * `-system-cuda` builds load) and cuDNN, per CUDA major. The CUDA ones apply only with an NVIDIA driver new enough for
+ * that major. Each says where it is found, where its own download goes, and
+ * how to fetch it. Everything that touches the machine goes through `Machine`, so detection can be tested.
+ */
+import { readdir, rename, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import type { ComponentId } from '@picreation/plugin-api'
+import { download } from './download'
+import { extract } from './extract'
+
+export interface Machine {
+  platform: NodeJS.Platform
+  arch: string
+  env: Record<string, string | undefined>
+  /** A program's standard output, or null when it is not there, fails or takes longer than `timeout` ms (default 15 s). */
+  run(command: string, args: string[], options?: { env?: Record<string, string>; timeout?: number }): Promise<string | null>
+  exists(path: string): Promise<boolean>
+  /** Whether the file holds these bytes (as text), e.g. a library naming another it loads; false when unreadable. */
+  contains(path: string, text: string): Promise<boolean>
+}
+
+export interface Found {
+  path: string
+  version?: string
+}
+
+/** A download that is running: where its files go, how to report bytes, and how to call it off. */
+interface Job {
+  signal: AbortSignal
+  progress(bytes: number, total?: number): void
+  /** Another runtime this one needs to install, e.g. uv for Python. */
+  need(id: ComponentId): Promise<string>
+}
+
+export interface Runtime {
+  id: ComponentId
+  name: string
+  /** What it is for, in words for the user. */
+  purpose: string
+  /** Found on the machine, not downloaded by the app. */
+  system(): Promise<Found | null>
+  /** Downloaded by the app earlier. */
+  ours(): Promise<Found | null>
+  /** The newest version there is and its download size, when that can be known. */
+  latest?(): Promise<{ version: string; size: number } | null>
+  install(job: Job): Promise<void>
+  /** Where its downloads live; removing it deletes this folder. */
+  dir: string
+  /** Why it cannot be used on this machine at all (e.g. no NVIDIA driver, or one too old), or null when it can. */
+  unusable?(): Promise<{ reason: string; link?: string } | null>
+}
+
+/** Whether version `a` is newer than `b` (`0.13.9` > `0.9.7`). */
+export function newer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.replace(/^v/, '').split('.').map(Number)) as [number[], number[]]
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  return false
+}
+
+const exe = (m: Machine, name: string) => (m.platform === 'win32' ? `${name}.exe` : name)
+
+/** The first `name` on PATH. */
+async function onPath(m: Machine, name: string): Promise<string | null> {
+  for (const dir of (m.env['PATH'] ?? '').split(m.platform === 'win32' ? ';' : ':').filter(Boolean)) {
+    if (await m.exists(join(dir, exe(m, name)))) return join(dir, exe(m, name))
+  }
+  return null
+}
+
+/** The uv release asset for this platform and processor, or null when uv publishes none. */
+export function uvAsset(platform: string, arch: string): string | null {
+  const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch]
+  const system = { linux: 'unknown-linux-gnu.tar.gz', win32: 'pc-windows-msvc.zip', darwin: 'apple-darwin.tar.gz' }[platform]
+  return cpu && system ? `uv-${cpu}-${system}` : null
+}
+
+interface GithubAsset {
+  name: string
+  browser_download_url: string
+  size: number
+  digest?: string | null
+}
+
+async function json<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal: signal ?? AbortSignal.timeout(20_000) })
+  if (!response.ok) throw new Error(`${new URL(url).host} 回答 HTTP ${response.status}`)
+  return (await response.json()) as T
+}
+
+/** Newest first, by the version in each folder's name. */
+const versions = async (dir: string) =>
+  (await readdir(dir).catch(() => [])).filter((n) => /^\d/.test(n)).sort((a, b) => (newer(a, b) ? -1 : 1))
+
+function uv(m: Machine, root: string): Runtime {
+  const dir = join(root, 'uv')
+  const release = async (signal?: AbortSignal) => {
+    const name = uvAsset(m.platform, m.arch)
+    if (!name) throw new Error('uv 没有这个平台的版本')
+    const body = await json<{ tag_name: string; assets: GithubAsset[] }>(
+      'https://api.github.com/repos/astral-sh/uv/releases/latest',
+      signal,
+    )
+    const asset = body.assets.find((a) => a.name === name)
+    if (!asset) throw new Error(`uv ${body.tag_name} 里没有 ${name}`)
+    let sha256 = /^sha256:([a-f0-9]{64})$/.exec(asset.digest ?? '')?.[1]
+    const sums = body.assets.find((a) => a.name === `${name}.sha256`)
+    if (!sha256 && sums) sha256 = /^[a-f0-9]{64}/.exec(await (await fetch(sums.browser_download_url, { signal })).text())?.[0]
+    if (!sha256) throw new Error('uv 的下载没有校验值')
+    return { version: body.tag_name.replace(/^v/, ''), asset, sha256 }
+  }
+  return {
+    id: 'uv',
+    name: 'uv',
+    purpose: 'Python 及其软件包的安装工具，基于 Python 的插件需要此组件。',
+    dir,
+    async system() {
+      const path = await onPath(m, 'uv')
+      const version = path && /uv (\S+)/.exec((await m.run(path, ['--version'])) ?? '')?.[1]
+      return path && version ? { path, version } : null
+    },
+    async ours() {
+      for (const version of await versions(dir)) {
+        const path = join(dir, version, exe(m, 'uv'))
+        if (await m.exists(path)) return { path, version }
+      }
+      return null
+    },
+    async latest() {
+      const { version, asset } = await release()
+      return { version, size: asset.size }
+    },
+    async install(job) {
+      const { version, asset, sha256 } = await release(job.signal)
+      const archive = join(dir, '.downloads', asset.name)
+      await download({ urls: [asset.browser_download_url], target: archive, size: asset.size, sha256 }, job.signal, job.progress)
+      const staging = join(dir, '.staging')
+      await rm(staging, { recursive: true, force: true })
+      await extract(archive, staging, { only: (p) => /(^|\/)uvx?(\.exe)?$/.test(p) })
+      const top = (await readdir(staging, { withFileTypes: true })).find((e) => e.isDirectory())
+      await rm(join(dir, version), { recursive: true, force: true })
+      await rename(top ? join(staging, top.name) : staging, join(dir, version))
+      for (const old of (await versions(dir)).filter((v) => v !== version)) await rm(join(dir, old), { recursive: true, force: true })
+      await rm(join(dir, '.downloads'), { recursive: true, force: true })
+      await rm(staging, { recursive: true, force: true })
+    },
+  }
+}
+
+const MIN_PYTHON = [3, 10]
+const pythonVersion = (text: string | null) => /Python (\d+)\.(\d+)\.(\d+)/.exec(text ?? '')
+const recentEnough = (v: RegExpExecArray | null) =>
+  !!v && (Number(v[1]) > MIN_PYTHON[0]! || (Number(v[1]) === MIN_PYTHON[0] && Number(v[2]) >= MIN_PYTHON[1]!))
+
+function python(m: Machine, root: string, uvOf: () => Promise<Found | null>): Runtime {
+  const dir = join(root, 'python')
+  const check = async (path: string): Promise<Found | null> => {
+    // A virtual environment belongs to some project; plugins get a Python of their own instead.
+    if (await m.exists(join(dirname(dirname(path)), 'pyvenv.cfg'))) return null
+    const v = pythonVersion(await m.run(path, ['--version']))
+    return recentEnough(v) ? { path, version: `${v![1]}.${v![2]}.${v![3]}` } : null
+  }
+  return {
+    id: 'python',
+    name: 'Python',
+    purpose: `运行基于 Python 的插件与工具，需要 ${MIN_PYTHON.join('.')} 或更高版本。`,
+    dir,
+    async system() {
+      // uv knows the Pythons it and the system installed; the plain names on PATH are the next best guess.
+      const tool = await uvOf()
+      const managed = tool && (await m.run(tool.path, ['python', 'find', '--system', `>=${MIN_PYTHON.join('.')}`]))?.trim()
+      for (const path of [managed, await onPath(m, 'python3'), await onPath(m, 'python')]) {
+        const found = path ? await check(path) : null
+        if (found) return found
+      }
+      return null
+    },
+    async ours() {
+      for (const name of await readdir(dir).catch(() => [])) {
+        const path = m.platform === 'win32' ? join(dir, name, 'python.exe') : join(dir, name, 'bin', 'python3')
+        if (name.startsWith('cpython-') && (await m.exists(path))) return check(path)
+      }
+      return null
+    },
+    async install(job) {
+      const tool = await job.need('uv')
+      // Kept to its own folder: no python3.12 in ~/.local/bin and no Windows registry entry, so removing it is clean.
+      const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
+      if ((await m.run(tool, args, { timeout: 15 * 60_000 })) === null) throw new Error('uv 没能装好 Python 3.12')
+    },
+  }
+}
+
+/**
+ * NVIDIA's libraries the app can provide, one row each: the PyPI package that ships them and the file that shows they
+ * are there. Adding a library (cuFFT, NVRTC, NCCL…) is one more row.
+ */
+const CUDA_LIBRARIES: {
+  id: ComponentId
+  name: string
+  purpose: string
+  major: 12 | 13
+  pypi: string
+  file: { linux: string; win32: string }
+  /**
+   * For a library built once per CUDA major under one file name (cuDNN 9 is libcudnn.so.9 for both): a file of it
+   * that names the CUDA library it loads, which tells a copy on the machine for one major from one for the other.
+   */
+  builtFor?: { file: { linux: string; win32: string }; names: { linux: string; win32: string } }
+}[] = [
+  {
+    id: 'cuda-12',
+    name: 'CUDA 12 · cuBLAS',
+    purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。',
+    major: 12,
+    pypi: 'nvidia-cublas-cu12',
+    file: { linux: 'libcublasLt.so.12', win32: 'cublasLt64_12.dll' },
+  },
+  {
+    id: 'cuda-13',
+    name: 'CUDA 13 · cuBLAS',
+    purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。',
+    major: 13,
+    pypi: 'nvidia-cublas',
+    file: { linux: 'libcublasLt.so.13', win32: 'cublasLt64_13.dll' },
+  },
+  {
+    id: 'cudnn-12',
+    name: 'CUDA 12 · cuDNN',
+    purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要此组件。',
+    major: 12,
+    pypi: 'nvidia-cudnn-cu12',
+    file: { linux: 'libcudnn.so.9', win32: 'cudnn64_9.dll' },
+    builtFor: {
+      file: { linux: 'libcudnn_adv.so.9', win32: 'cudnn_adv64_9.dll' },
+      names: { linux: 'libcublasLt.so.12', win32: 'cublasLt64_12.dll' },
+    },
+  },
+  {
+    id: 'cudnn-13',
+    name: 'CUDA 13 · cuDNN',
+    purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要此组件。',
+    major: 13,
+    pypi: 'nvidia-cudnn-cu13',
+    file: { linux: 'libcudnn.so.9', win32: 'cudnn64_9.dll' },
+    builtFor: {
+      file: { linux: 'libcudnn_adv.so.9', win32: 'cudnn_adv64_9.dll' },
+      names: { linux: 'libcublasLt.so.13', win32: 'cublasLt64_13.dll' },
+    },
+  },
+]
+
+/** The oldest NVIDIA driver each CUDA major runs on (CUDA release notes, minor version compatibility). */
+const MIN_DRIVER = { 12: { linux: '525.60.13', win32: '528.33' }, 13: { linux: '580.65.06', win32: '580.88' } } as const
+const DRIVER_PAGE = 'https://www.nvidia.com/drivers'
+
+/**
+ * Why CUDA `major` cannot run with the driver reported by nvidia-smi (`driver`, null when there is none), or null when
+ * it can.
+ */
+function driverProblem(driver: string | null, major: 12 | 13, platform: string): string | null {
+  if (!driver) return '没有找到 NVIDIA 显卡驱动；CUDA 只能用在 NVIDIA 显卡上'
+  const needs = MIN_DRIVER[major][platform === 'win32' ? 'win32' : 'linux']
+  return newer(needs, driver) ? `显卡驱动 ${driver} 太旧，CUDA ${major} 需要 ${needs} 或更新` : null
+}
+
+interface PypiFile {
+  filename: string
+  url: string
+  size: number
+  digests: { sha256: string }
+}
+
+/** The newest released wheel of a PyPI package for this platform and processor; pre-releases are skipped. */
+export function pickWheel(releases: Record<string, PypiFile[]>, platform: string, arch: string): (PypiFile & { version: string }) | null {
+  const tags: Record<string, RegExp> = {
+    'linux-x64': /manylinux.*_x86_64\.whl$/,
+    'linux-arm64': /manylinux.*_aarch64\.whl$/,
+    'win32-x64': /win_amd64\.whl$/,
+  }
+  const tag = tags[`${platform}-${arch}`]
+  if (!tag) return null
+  const released = Object.keys(releases).filter((v) => /^[\d.]+$/.test(v))
+  for (const version of released.sort((a, b) => (newer(a, b) ? -1 : 1))) {
+    const file = releases[version]!.find((f) => tag.test(f.filename))
+    if (file) return { ...file, version }
+  }
+  return null
+}
+
+/**
+ * Where the engine looks for cuBLASLt (MossInfer docs/integration.md, CUDA libraries): on Linux the loader's cache
+ * and the usual CUDA folders; on Windows the bin folders under CUDA_PATH and CUDA_PATH_V<major>_<minor>.
+ */
+function cudaPlaces(m: Machine, major: number): string[] {
+  const env = m.env
+  if (m.platform === 'win32') {
+    const roots = [
+      env['CUDA_PATH'],
+      ...Object.keys(env)
+        .filter((k) => k.startsWith(`CUDA_PATH_V${major}_`))
+        .map((k) => env[k]),
+    ]
+    return roots.filter((r): r is string => !!r).flatMap((r) => [join(r, 'bin', 'x64'), join(r, 'bin')])
+  }
+  const roots = [env['CUDA_PATH'], env['CUDA_HOME'], `/usr/local/cuda-${major}`, '/usr/local/cuda'].filter((r): r is string => !!r)
+  return [
+    ...roots.map((r) => join(r, 'lib64')),
+    '/opt/cuda/lib64',
+    `/usr/lib/${m.arch === 'arm64' ? 'aarch64' : 'x86_64'}-linux-gnu`,
+    '/usr/lib64',
+    '/usr/lib',
+  ]
+}
+
+function cuda(m: Machine, root: string, row: (typeof CUDA_LIBRARIES)[number], driver: () => Promise<string | null>): Runtime {
+  const dir = join(root, row.id)
+  const key = m.platform === 'win32' ? 'win32' : 'linux'
+  const lib = row.file[key]
+  const own = join(dir, m.platform === 'win32' ? 'bin' : 'lib')
+  const shared = m.platform === 'win32' ? /\.dll$/ : /\.so(\.\d+)*$/
+  const wheel = async (signal?: AbortSignal) => {
+    const body = await json<{ releases: Record<string, PypiFile[]> }>(`https://pypi.org/pypi/${row.pypi}/json`, signal)
+    const file = pickWheel(body.releases, m.platform, m.arch)
+    if (!file) throw new Error(`PyPI 上没有这个平台的 ${row.pypi}`)
+    return file
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    purpose: row.purpose,
+    dir,
+    async unusable() {
+      const reason = driverProblem(await driver(), row.major, m.platform)
+      return reason ? { reason, link: DRIVER_PAGE } : null
+    },
+    async system() {
+      const cache = m.platform === 'linux' ? ((await m.run('ldconfig', ['-p'])) ?? (await m.run('/sbin/ldconfig', ['-p'])) ?? '') : ''
+      const listed = new RegExp(`${lib.replace(/\./g, '\\.')} .*=> (\\S+)/${lib.replace(/\./g, '\\.')}$`, 'm').exec(cache)?.[1]
+      const ours = (place: string) => !row.builtFor || m.contains(join(place, row.builtFor.file[key]), row.builtFor.names[key])
+      if (listed && (await ours(listed))) return { path: listed }
+      for (const place of cudaPlaces(m, row.major)) if ((await m.exists(join(place, lib))) && (await ours(place))) return { path: place }
+      return null
+    },
+    async ours() {
+      return (await m.exists(join(own, lib))) ? { path: own } : null
+    },
+    async latest() {
+      const file = await wheel()
+      return { version: file.version, size: file.size }
+    },
+    async install(job) {
+      const file = await wheel(job.signal)
+      const archive = join(dir, '.downloads', file.filename)
+      await download({ urls: [file.url], target: archive, size: file.size, sha256: file.digests.sha256 }, job.signal, job.progress)
+      const staging = join(dir, '.staging')
+      await rm(staging, { recursive: true, force: true })
+      // Every shared library in the wheel: cuDNN, for one, is several that load each other.
+      await extract(archive, staging, { only: (p) => shared.test(p) })
+      const inside = (await readdir(staging, { recursive: true })).find((p) => p.endsWith(lib))
+      if (!inside) throw new Error(`${file.filename} 里没有 ${lib}`)
+      await rm(own, { recursive: true, force: true })
+      await rename(join(staging, inside, '..'), own)
+      await rm(join(dir, '.downloads'), { recursive: true, force: true })
+      await rm(staging, { recursive: true, force: true })
+    },
+  }
+}
+
+export function runtimes(m: Machine, root: string): Runtime[] {
+  const tool = uv(m, root)
+  const driver = () =>
+    m.run('nvidia-smi', ['--query-gpu=driver_version', '--format=csv,noheader']).then((out) => out?.trim().split('\n')[0]?.trim() || null)
+  return [
+    tool,
+    python(m, root, async () => (await tool.ours()) ?? (await tool.system())),
+    ...CUDA_LIBRARIES.map((row) => cuda(m, root, row, driver)),
+  ]
+}

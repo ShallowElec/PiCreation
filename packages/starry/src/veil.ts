@@ -75,11 +75,13 @@ export class NoiseVeil {
       return Promise.resolve()
     }
     this.boil()
+    // A veil already thinned by previews develops from where it is.
+    const from = Number(this.canvas.style.opacity || 1)
     this.fade = this.canvas.animate(
       [
-        { opacity: 1, offset: 0 },
-        { opacity: 0.62, offset: 0.22 },
-        { opacity: 0.22, offset: 0.6 },
+        { opacity: from, offset: 0 },
+        { opacity: 0.62 * from, offset: 0.22 },
+        { opacity: 0.22 * from, offset: 0.6 },
         { opacity: 0, offset: 1 },
       ],
       { duration: ms, easing: 'linear', fill: 'forwards' },
@@ -97,6 +99,16 @@ export class NoiseVeil {
       () => this.hide(),
       () => undefined,
     )
+  }
+
+  /** Thin the veil to `opacity` over `ms`, so the picture under it shows through more, e.g. as previews arrive. */
+  thin(opacity: number, ms = 600): void {
+    const from = getComputedStyle(this.canvas).opacity
+    this.fade?.cancel()
+    this.fade = null
+    this.canvas.style.opacity = String(opacity)
+    if (ms && !this.reduce) this.canvas.animate([{ opacity: from }, { opacity }], { duration: ms, easing: 'cubic-bezier(.22,.8,.24,1)' })
+    this.boil()
   }
 
   /** Fade the veil away without developing anything, e.g. when the engine's own previews take over. */

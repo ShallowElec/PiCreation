@@ -1,0 +1,275 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { RunState } from './shared/api'
+import { freshness, IMAGE, readImage, shownResult, type ImageParams } from './shared/image'
+import { newEdit, type Step } from './shared/steps'
+import type { SessionBackends } from './session'
+import { Project } from './project'
+import { Session } from './session'
+
+/** Each edit the backend ran, as `step<input asset`. */
+let edits: string[] = []
+const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
+
+/** A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. */
+const backends: SessionBackends = {
+  runner: () => ({
+    edit: async ({ step, input }) => {
+      edits.push(`${step.id}<${input.asset}`)
+      return { bytes: picture(), width: input.width, height: input.height }
+    },
+    generate: async (job) => {
+      const { width, height, count, seed } = job.recipe
+      if (width * height > 4e6) throw new Error('显存不足')
+      return Array.from({ length: count }, (_, i) => ({
+        bytes: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255),
+        width,
+        height,
+        seed: (seed ?? 0) + i,
+      }))
+    },
+  }),
+  check: async () => ({ ok: true }),
+  newRecipe: () => params().recipe!,
+}
+
+let dir: string
+const sessions: Session[] = []
+beforeEach(async () => {
+  edits = []
+  dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
+})
+afterEach(async () => {
+  // Saves still in flight would write into the folder while it is removed.
+  await Promise.all(sessions.splice(0).map((s) => s.flush()))
+  await rm(dir, { recursive: true, force: true })
+})
+
+const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageParams => ({
+  name: '灯塔',
+  recipe: {
+    prompt: '雾中灯塔',
+    negative: '',
+    model: 'moss-image-sft',
+    tier: 'high',
+    loras: [],
+    sampler: 'euler',
+    scheduler: 'normal',
+    vae: 'auto',
+    shift: 5,
+    steps: 4,
+    cfg: 4.5,
+    seed: 7,
+    width: 96,
+    height: 64,
+    count: 2,
+    strength: 0.6,
+    control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+    ...overrides,
+  },
+  results: [],
+  current: 0,
+  size: 260,
+  steps: [],
+  outputs: {},
+})
+
+async function open() {
+  let ids = 0
+  let runs: RunState[] = []
+  const waiting: (() => void)[] = []
+  const busy = () => runs.some((r) => r.state !== 'failed')
+  const session = new Session(
+    await Project.open(dir, 'p', '0.1.0'),
+    backends,
+    {
+      update: () => undefined,
+      runs: (r) => {
+        runs = r
+        if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
+      },
+      error: (e) => {
+        throw e
+      },
+    },
+    () => `id${++ids}`,
+  )
+  sessions.push(session)
+  const create = (p: ImageParams) => {
+    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params: p } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+  /** Resolves once no run is queued or running. */
+  const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
+  return { session, create, idle, runs: () => runs }
+}
+
+describe('Session', () => {
+  it('adds a finished run as the current results of the picture, made from the recipe it ran with', async () => {
+    const { session, create, idle } = await open()
+    const id = create(params())
+    session.runs.start([id])
+    await idle()
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.results.map((r) => [r.width, r.height, r.made?.seed])).toEqual([
+      [96, 64, 7],
+      [96, 64, 8],
+    ])
+    expect(p?.current).toBe(0)
+    expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  it('keeps a finished run when undo takes back the edit made before it', async () => {
+    const { session, create, idle } = await open()
+    const id = create(params())
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { steps: 8 } } })
+    session.runs.start([id])
+    await idle()
+    session.bus.undo({ actor: 'user' })
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.recipe?.steps).toBe(4)
+    expect(p?.results).toHaveLength(2)
+  })
+
+  it('changes only the recipe fields it is given, so an edit from an older copy keeps the newer ones', async () => {
+    const { session, create } = await open()
+    const id = create(params())
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '新描述' } } })
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { tier: 'turbo' } } })
+    expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({ prompt: '新描述', tier: 'turbo' })
+  })
+
+  it('likes the results of several pictures as one step that one undo takes back', async () => {
+    const { session, create, idle } = await open()
+    const [a, b] = [create(params()), create(params())]
+    session.runs.start([a, b])
+    await idle()
+    session.execute({
+      command: 'image.like',
+      args: {
+        items: [
+          { id: a, index: 0 },
+          { id: b, index: 1 },
+        ],
+        liked: true,
+      },
+    })
+    const liked = (id: string) => readImage(session.bus.document.nodes[id])?.results.map((r) => r.liked ?? false)
+    expect([liked(a), liked(b)]).toEqual([
+      [true, false],
+      [false, true],
+    ])
+    session.bus.undo({ actor: 'user' })
+    expect([liked(a), liked(b)]).toEqual([
+      [false, false],
+      [false, false],
+    ])
+  })
+
+  it('moves a line to another picture as one step that undo puts back where it was', async () => {
+    const { session, create } = await open()
+    const [a, b, c] = [create(params()), create(params()), create(params())]
+    const connected = session.execute({
+      command: 'edge.connect',
+      args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } },
+    })
+    const edge = (connected.ok && (connected.result as { id: string }).id) || ''
+    session.execute({ command: 'edge.rewire', args: { id: edge, to: { node: c, port: 'init' } } })
+    expect(session.bus.document.edges[edge]?.to).toEqual({ node: c, port: 'init' })
+    session.bus.undo({ actor: 'user' })
+    expect(session.bus.document.edges[edge]?.to).toEqual({ node: b, port: 'reference' })
+  })
+
+  it.each([
+    ['a seed too large to store', 'image.setRecipe', (id: string) => ({ id, recipe: { seed: 1e17 } })],
+    ['a picture with no size', 'node.setParams', (id: string) => ({ id, params: { size: 0 } })],
+  ])('refuses %s instead of hiding the picture', async (_, command, args) => {
+    const { session, create } = await open()
+    const id = create(params())
+    const outcome = session.execute({ command, args: args(id) })
+    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图的参数不对') })
+    expect(readImage(session.bus.document.nodes[id])).not.toBeNull()
+  })
+
+  it('reports a run the backend refuses as failed with its reason', async () => {
+    const { session, create, idle, runs } = await open()
+    const id = create(params({ width: 4096, height: 4096 }))
+    session.runs.start([id])
+    await idle()
+    expect(runs()).toEqual([{ node: id, state: 'failed', message: expect.stringContaining('显存不足') }])
+    expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
+  })
+
+  describe('edit steps', () => {
+    const adjust = (id: string, brightness = 0): Step => ({ id, on: true, ...newEdit('adjust'), brightness }) as Step
+
+    /** A made picture with `steps`, and a function that runs them and waits. */
+    async function edited(steps: Step[]) {
+      const opened = await open()
+      const id = opened.create(params({ count: 1 }))
+      opened.session.runs.start([id])
+      await opened.idle()
+      opened.session.execute({ command: 'image.setSteps', args: { id, steps } })
+      const run = async () => {
+        opened.session.runSteps(id)
+        await opened.idle()
+      }
+      const image = () => readImage(opened.session.bus.document.nodes[id])
+      return { ...opened, id, run, image }
+    }
+
+    it('replaces the steps as one edit that undo takes back', async () => {
+      const { session, image } = await edited([adjust('a')])
+      expect(image()?.steps.map((s) => s.id)).toEqual(['a'])
+      session.bus.undo({ actor: 'user' })
+      expect(image()?.steps).toEqual([])
+    })
+
+    it('refuses steps that are not steps, as for any picture params', async () => {
+      const { session, id } = await edited([])
+      const outcome = session.execute({ command: 'image.setSteps', args: { id, steps: [{ id: 'x', on: true, kind: 'blur' }] } })
+      expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图的参数不对') })
+    })
+
+    it('runs only the steps out of date, each reading the output of the one before', async () => {
+      const { session, id, run, image } = await edited([adjust('a'), adjust('b')])
+      const made = image()?.results[0]?.asset
+      await run()
+      const a = image()?.outputs['a']?.asset
+      expect(edits).toEqual([`a<${made}`, `b<${a}`])
+      session.execute({ command: 'image.setSteps', args: { id, steps: [adjust('a'), adjust('b', 0.5)] } })
+      await run()
+      expect(edits.slice(2)).toEqual([`b<${a}`])
+      expect(shownResult(image()!)?.asset).toBe(image()?.outputs['b']?.asset)
+    })
+
+    it('makes a picture fed by this one out of date when a step makes a new output', async () => {
+      const { session, create, idle, id, run } = await edited([adjust('a')])
+      const fed = create(params({ count: 1 }))
+      session.execute({ command: 'edge.connect', args: { from: { node: id, port: 'image' }, to: { node: fed, port: 'init' } } })
+      session.runs.start([fed])
+      await idle()
+      expect(freshness(session.bus.document, fed)).toBe('fresh')
+      await run()
+      expect(freshness(session.bus.document, fed)).toBe('stale-inputs')
+    })
+
+    it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
+      const inpaint: Step = { id: 'b', on: true, ...newEdit('inpaint') } as Step
+      const { run, runs, image } = await edited([adjust('a'), inpaint])
+      await run()
+      expect(runs()).toEqual([expect.objectContaining({ state: 'failed', message: expect.stringContaining('尚未涂抹需要重绘的区域') })])
+      expect(Object.keys(image()?.outputs ?? {})).toEqual(['a'])
+    })
+  })
+
+  it('saves every change to the project folder', async () => {
+    const { session, create } = await open()
+    const id = create(params())
+    await session.flush()
+    expect((await Project.open(dir, 'p', '0.1.0')).document.nodes[id]?.type).toBe(IMAGE)
+  })
+})

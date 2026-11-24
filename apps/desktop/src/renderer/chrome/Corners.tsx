@@ -1,27 +1,35 @@
 /**
- * Everything that is not the canvas sits in the window's corners as plain words, and opens as a small panel next to
- * the word that was clicked: the project top left, settings and models bottom left, the queue and zoom bottom right.
+ * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
+ * of it, and only another click on the star folds them back: the project, undo and redo, zoom, the queue, models, the
+ * log and settings; each opens a small panel above the row. What must never be missed stays visible folded: the way back out of depth,
+ * and a mark on the star while pictures are being made or have failed.
  */
 import { motion } from '@picreation/starry'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { Settings } from '../../shared/api'
-import { readImage } from '../../shared/image'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { readImage } from '@picreation/kernel/shared/image'
 import { api } from '../bridge'
 import * as act from '../actions'
-import { fit, zoomAt } from '../canvas/camera'
+import { fit, toWorld, zoomAt } from '../canvas/camera'
 import { bounds, nodeRect } from '../canvas/geometry'
 import { useView, type View } from '../canvas/view'
+import { shell } from '../shell'
+import * as icon from '../icons'
 import { isEnter } from '../keys'
-import { MOD, stepName, tierName } from '../labels'
+import { MOD, stepName } from '../labels'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
+import { DeliveryHost, openDelivery } from './ExportCard'
+import { LogPanel } from './LogPanel'
+import { SettingsCard, type Section } from './SettingsCard'
 
-type Panel = 'project' | 'settings' | 'models' | 'queue' | 'zoom'
+type Panel = 'project' | 'queue' | 'zoom' | 'logs'
 
 export function Corners({ store, view }: { store: Store; view: View }) {
+  const [unfolded, setUnfolded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
-  const project = useStore(store, (s) => s.project)
   const runs = useStore(store, (s) => s.runs)
+  const onlyLiked = useStore(store, (s) => s.onlyLiked)
+  const history = useStore(store, (s) => s.history)
   const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
@@ -30,48 +38,164 @@ export function Corners({ store, view }: { store: Store; view: View }) {
   const active = shown.filter((r) => r.state !== 'failed').length
   const failed = shown.filter((r) => r.state === 'failed').length
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
+  const [card, setCard] = useState<Section | null>(null)
+  const backend = useStore(store, (s) => s.backend)
+  const openCard = (section: Section) => {
+    setPanel(null)
+    setCard(section)
+  }
   const close = () => setPanel(null)
+
+  const updates = useStore(store, (s) => s.updates)
+  const unseenLogs = useStore(store, (s) => s.unseenLogs)
+  const items: {
+    key: string
+    label: string
+    icon: ReactNode
+    onClick(e: MouseEvent<HTMLButtonElement>): void
+    on?: boolean
+    disabled?: boolean
+    mark?: string
+  }[] = [
+    { key: 'project', label: '项目', icon: <icon.Folder />, onClick: () => toggle('project'), on: panel === 'project' },
+    {
+      key: 'undo',
+      label: history.undo ? `撤销「${stepName(history.undo)}」 ${MOD}Z` : '没有可撤销的',
+      icon: <icon.Undo />,
+      onClick: () => void act.undo(),
+      disabled: !history.undo,
+    },
+    {
+      key: 'redo',
+      label: history.redo ? `重做「${stepName(history.redo)}」 ${MOD}⇧Z` : '没有可重做的',
+      icon: <icon.Redo />,
+      onClick: () => void act.redo(),
+      disabled: !history.redo,
+    },
+    { key: 'zoom', label: `缩放 ${zoom}%`, icon: <icon.Zoom />, onClick: () => toggle('zoom'), on: panel === 'zoom' },
+    {
+      key: 'liked',
+      label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
+      icon: <icon.Heart filled={onlyLiked} />,
+      onClick: () => store.set({ onlyLiked: !onlyLiked }),
+      on: onlyLiked,
+    },
+    {
+      key: 'queue',
+      label: active ? `队列 · ${active} 张在做` : failed ? `队列 · ${failed} 张失败` : '队列',
+      icon: <icon.Queue />,
+      onClick: () => toggle('queue'),
+      on: panel === 'queue',
+      mark: active ? String(active) : failed ? '!' : undefined,
+    },
+    {
+      key: 'import-recipes',
+      label: '导入配方',
+      icon: <icon.Import />,
+      onClick: () => {
+        const middle = toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 })
+        void act.importRecipeFile(store, middle).catch(act.failed)
+      },
+    },
+    {
+      key: 'export-liked',
+      label: '导出全部喜欢的图',
+      // The export arrow, not a second heart: the heart in this row is the liked-only view.
+      icon: <icon.Export />,
+      onClick: (e) => openDelivery(store, 'export', 'liked', e.currentTarget),
+    },
+    {
+      key: 'models',
+      label: backend.ready ? '引擎与模型' : `引擎与模型 · ${backend.problem ?? '不可用'}`,
+      icon: <icon.Models />,
+      // Without an engine nothing runs, so that is where it opens until one is in use.
+      onClick: () => openCard(backend.library?.items.some((i) => i.kind === 'engine' && i.active) === false ? 'engine' : 'models'),
+      on: card === 'models' || card === 'engine',
+      ...(backend.ready ? {} : { mark: '!' }),
+    },
+    {
+      key: 'logs',
+      label: unseenLogs ? `引擎日志 · ${unseenLogs} 条新的提示或错误` : '引擎日志',
+      icon: <icon.Log />,
+      onClick: () => toggle('logs'),
+      on: panel === 'logs',
+      ...(unseenLogs ? { mark: unseenLogs > 99 ? '99+' : String(unseenLogs) } : {}),
+    },
+    {
+      key: 'settings',
+      label: '设置',
+      icon: <icon.Settings />,
+      onClick: () => openCard('general'),
+      on: card !== null && card !== 'models' && card !== 'engine',
+    },
+  ]
+  // A downloaded update waits at the front of the row, and the star carries a mark until it is installed.
+  if (updates.state === 'ready' && shell) {
+    items.unshift({
+      key: 'update',
+      label: `重启并更新到 ${updates.version}`,
+      icon: <icon.Again />,
+      onClick: () => void shell?.installUpdate().catch(act.failed),
+      mark: '新',
+    })
+  }
 
   return (
     <>
-      <div className="corner top-left">
-        <button className="project" onClick={() => toggle('project')} aria-expanded={panel === 'project'}>
-          {project.name}
+      <div className="corner">
+        <button
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active ? ' busy' : ''}${updates.state === 'ready' ? ' marked' : ''}`}
+          aria-expanded={unfolded}
+          aria-label="菜单"
+          data-tip={unfolded ? undefined : '菜单'}
+          onClick={() => {
+            setUnfolded(!unfolded)
+            setPanel(null)
+          }}
+        >
+          <icon.Star size={22} />
         </button>
-        {panel === 'project' && <ProjectMenu store={store} close={close} />}
-      </div>
-      <div className="corner bottom-left">
         {open && (
-          <button className="strong" onClick={() => view.closeDepth()}>
-            ← 回到画布
+          <button className="icon-button" aria-label="回到画布" data-tip="回到画布 Esc" onClick={() => view.closeDepth()}>
+            <icon.Back />
           </button>
         )}
-        <button onClick={() => toggle('settings')} aria-expanded={panel === 'settings'}>
-          设置
-        </button>
-        <button onClick={() => toggle('models')} aria-expanded={panel === 'models'}>
-          模型
-        </button>
-        {panel === 'settings' && <SettingsPanel store={store} close={close} />}
-        {panel === 'models' && <ModelsPanel store={store} close={close} />}
-      </div>
-      <div className="corner bottom-right">
-        <button onClick={() => toggle('queue')} aria-expanded={panel === 'queue'} className={failed ? 'bad' : ''}>
-          {active ? `队列 · ${active}` : failed ? `队列 · ${failed} 个失败` : '队列'}
-        </button>
-        <button onClick={() => toggle('zoom')} aria-expanded={panel === 'zoom'} aria-label="缩放">
-          {zoom}%
-        </button>
+        <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
+          {items.map((item, i) => (
+            <button
+              key={item.key}
+              className={`icon-button${item.on ? ' on' : ''}`}
+              style={{ '--i': i } as CSSProperties}
+              aria-label={item.label}
+              data-tip={item.label}
+              aria-expanded={item.on}
+              disabled={item.disabled}
+              tabIndex={unfolded ? undefined : -1}
+              onClick={item.onClick}
+            >
+              {item.icon}
+              {item.mark && <span className="mark">{item.mark}</span>}
+            </button>
+          ))}
+        </div>
+        {panel === 'project' && <ProjectMenu store={store} close={close} />}
         {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
         {panel === 'zoom' && <ZoomMenu store={store} view={view} close={close} />}
+        {panel === 'logs' && (
+          <Flyout close={close} size="log">
+            <LogPanel store={store} />
+          </Flyout>
+        )}
       </div>
+      {card && <SettingsCard store={store} section={card} onSection={setCard} onClose={() => setCard(null)} />}
+      <DeliveryHost store={store} />
       <Toasts />
     </>
   )
 }
 
-/** A panel that unfolds from its corner word and folds away on Escape or a click elsewhere. */
-function Flyout({ close, children, wide }: { close: () => void; children: ReactNode; wide?: boolean }) {
+/** A panel that unfolds above the row of icons and folds away on Escape or a click elsewhere. */
+function Flyout({ close, children, size }: { close: () => void; children: ReactNode; size?: 'wide' | 'log' }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const spec = motion.flyout
@@ -97,7 +221,7 @@ function Flyout({ close, children, wide }: { close: () => void; children: ReactN
     }
   }, [close])
   return (
-    <div ref={ref} className={`flyout${wide ? ' wide' : ''}`}>
+    <div ref={ref} className={`flyout${size ? ` ${size}` : ''}`}>
       {children}
     </div>
   )
@@ -114,11 +238,11 @@ function Item({ children, hint, onClick, disabled }: { children: ReactNode; hint
 
 function ProjectMenu({ store, close }: { store: Store; close: () => void }) {
   const project = useStore(store, (s) => s.project)
-  const history = useStore(store, (s) => s.history)
   const [renaming, setRenaming] = useState(false)
   const failed = act.failed
   return (
     <Flyout close={close}>
+      <h3>{project.name}</h3>
       {renaming ? (
         <input
           className="rename"
@@ -137,135 +261,9 @@ function ProjectMenu({ store, close }: { store: Store; close: () => void }) {
         <Item onClick={() => setRenaming(true)}>重命名</Item>
       )}
       <Item onClick={() => void api.newProject().catch(failed)}>新建项目</Item>
-      <Item onClick={() => void api.openProject().then(close, failed)}>打开项目…</Item>
-      <Item onClick={() => void api.revealProject().then(close, failed)}>在文件夹中显示</Item>
-      <hr />
-      <Item onClick={() => void act.undo()} hint={`${MOD}Z`} disabled={!history.undo}>
-        撤销{history.undo ? `「${stepName(history.undo)}」` : ''}
-      </Item>
-      <Item onClick={() => void act.redo()} hint={`${MOD}⇧Z`} disabled={!history.redo}>
-        重做{history.redo ? `「${stepName(history.redo)}」` : ''}
-      </Item>
+      <Item onClick={() => void act.openProject().then(close, failed)}>打开项目…</Item>
+      {shell && <Item onClick={() => void shell?.reveal(project.dir).then(close, failed)}>在文件夹中显示</Item>}
       <p className="quiet path">{project.dir}</p>
-    </Flyout>
-  )
-}
-
-const SIZES: [number, number][] = [
-  [1024, 1024],
-  [1024, 768],
-  [768, 1024],
-  [1344, 768],
-  [768, 1344],
-]
-
-function SettingsPanel({ store, close }: { store: Store; close: () => void }) {
-  const settings = useStore(store, (s) => s.settings)
-  const backend = useStore(store, (s) => s.backend)
-  const save = (patch: Partial<Settings>) => {
-    const next = { ...settings, ...patch }
-    store.set({ settings: next })
-    void api.saveSettings(next).catch(act.failed)
-  }
-  const model = backend.models.find((m) => m.id === settings.model)
-  return (
-    <Flyout close={close} wide>
-      <h3>新图的默认值</h3>
-      <label className="row">
-        <span>模型</span>
-        <select
-          value={settings.model}
-          onChange={(e) =>
-            save({ model: e.target.value, tier: backend.models.find((m) => m.id === e.target.value)?.tiers[0] ?? settings.tier })
-          }
-        >
-          {backend.models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="row">
-        <span>档位</span>
-        <select value={settings.tier} onChange={(e) => save({ tier: e.target.value })}>
-          {(model?.tiers ?? []).map((t) => (
-            <option key={t} value={t}>
-              {tierName(t)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="row">
-        <span>尺寸</span>
-        <select
-          value={`${settings.width}x${settings.height}`}
-          onChange={(e) => {
-            const [width, height] = e.target.value.split('x').map(Number)
-            if (width && height) save({ width, height })
-          }}
-        >
-          {SIZES.map(([w, h]) => (
-            <option key={`${w}x${h}`} value={`${w}x${h}`}>
-              {w}×{h}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="row">
-        <span>每次张数</span>
-        <select value={settings.count} onChange={(e) => save({ count: Number(e.target.value) })}>
-          {[1, 2, 3, 4].map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
-      <h3>快捷键</h3>
-      <dl className="keys">
-        {[
-          ['双击空白处', '新建一张图'],
-          ['从图右边的点拖出', '连到另一张图，或在空白处用它画新图'],
-          ['双击图 / Enter', '打开细节层'],
-          ['滚轮 / ↑ ↓ / 1–5', '细节层之间移动'],
-          [`${MOD}Enter`, '生成选中的图'],
-          [`${MOD}D`, '做一张变体'],
-          ['Delete', '删除选中的图或线'],
-          [`${MOD}Z / ${MOD}⇧Z`, '撤销 / 重做'],
-          ['空格 + 拖动', '平移'],
-          [`${MOD}滚轮 / 双指捏合`, '缩放'],
-          ['⇧1 / ⇧2', '看全部 / 看选中'],
-          [`${MOD}0`, '缩放到 100%'],
-          ['Esc', '退出 / 取消选择'],
-        ].map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </Flyout>
-  )
-}
-
-function ModelsPanel({ store, close }: { store: Store; close: () => void }) {
-  const backend = useStore(store, (s) => s.backend)
-  return (
-    <Flyout close={close} wide>
-      <h3>后端 · {backend.name}</h3>
-      <p className="quiet">{backend.note}</p>
-      <h3>模型</h3>
-      {backend.models.map((m) => (
-        <div key={m.id} className="row">
-          <span>{m.name}</span>
-          <span className="quiet">{m.tiers.map(tierName).join(' · ')}</span>
-        </div>
-      ))}
-      <h3>LoRA</h3>
-      <p>{backend.loras.map((l) => l.name).join(' · ')}</p>
-      <h3>采样器</h3>
-      <p>{backend.samplers.join(' · ')}</p>
     </Flyout>
   )
 }
@@ -280,13 +278,17 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
     if (node && p) view.glide(fit(nodeRect(node, p), view.viewport, 200, 1.5))
   }
   return (
-    <Flyout close={close} wide>
+    <Flyout close={close} size="wide">
       <h3>队列</h3>
       {list.length === 0 && <p className="quiet">没有在跑的，也没有失败的。</p>}
       {list.map((r) => {
         const p = readImage(doc.nodes[r.node])
         const text =
-          r.state === 'running' ? `生成中 ${Math.round(r.progress * 100)}%` : r.state === 'queued' ? '排队中' : `失败：${r.message}`
+          r.state === 'running'
+            ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
+            : r.state === 'queued'
+              ? '排队中'
+              : `失败：${r.message}`
         return (
           <div key={r.node} className="run">
             <button className="link" onClick={() => show(r.node)}>
@@ -336,7 +338,7 @@ function ZoomMenu({ store, view, close }: { store: Store; view: View; close: () 
       >
         看全部
       </Item>
-      <p className="quiet">双指捏合或 {MOD}滚轮缩放</p>
+      <p className="quiet">鼠标滚轮或双指捏合缩放</p>
     </Flyout>
   )
 }

@@ -1,0 +1,244 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import sharp from 'sharp'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createKernel, type Kernel } from './kernel'
+import { NAMING, type ExportOptions } from './shared/delivery'
+import { defaultRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
+import { importRecipes, recipeFile } from './shared/recipe'
+import { newEdit } from './shared/steps'
+
+let dir = ''
+let kernel: Kernel
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-delivery-'))
+  kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.0.0' })
+})
+
+afterAll(async () => {
+  await kernel.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const recipe = (prompt: string, seed: number): Recipe => ({
+  ...defaultRecipe(
+    { model: 'moss-image', tier: 'high', width: 128, height: 96, count: 1 },
+    { models: [], samplers: [], schedulers: [], inputs: { init: true, references: true, controls: [] } },
+  ),
+  prompt,
+  negative: '模糊',
+  seed,
+})
+
+/** Adds a picture of `width`×`height` that was made from a recipe (or imported, without one); returns its id. */
+async function picture(name: string, made: Recipe | null, width = 64, height = 48, at = { x: 0, y: 0 }): Promise<string> {
+  const png = await sharp({ create: { width, height, channels: 3, background: '#c0603a' } })
+    .png()
+    .toBuffer()
+  const asset = await kernel.importImage(new Uint8Array(png))
+  const params: ImageParams = {
+    name,
+    recipe: made,
+    results: [{ asset, width, height, ...(made ? { made: { recipe: made, inputs: [], seed: made.seed ?? 7 } } : {}) }],
+    current: 0,
+    size: 260,
+    steps: [],
+    outputs: {},
+  }
+  const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: at, params } })
+  if (!outcome.ok) throw new Error(outcome.message)
+  return (outcome.result as { id: string }).id
+}
+
+const options = (pictures: string[], o: Partial<ExportOptions> = {}): ExportOptions => ({
+  pictures: pictures.map((node) => ({ node })),
+  format: 'png',
+  quality: 90,
+  size: { kind: 'original' },
+  naming: NAMING.name,
+  metadata: false,
+  ...o,
+})
+
+const folder = () => mkdtemp(join(dir, 'out-'))
+
+describe('exporting pictures', () => {
+  it.each([
+    ['png', { kind: 'original' }, 'png', 64, 48],
+    ['jpeg', { kind: 'long', px: 32 }, 'jpeg', 32, 24],
+    ['webp', { kind: 'scale', factor: 2 }, 'webp', 128, 96],
+    ['png', { kind: 'long', px: 1000 }, 'png', 64, 48],
+  ] as const)('writes %s files at the size asked for (%j), never enlarging to a long edge', async (format, size, decoded, w, h) => {
+    const id = await picture('塔', recipe('雾中灯塔', 11))
+    const out = await folder()
+    const result = await kernel.exportPictures(options([id], { format, size }), out, 'job')
+    const [file] = await readdir(out)
+    const meta = await sharp(join(out, file ?? '')).metadata()
+    expect(meta).toMatchObject({ format: decoded, width: w, height: h })
+    expect(result).toEqual({ files: 1, bytes: (await readFile(join(out, file ?? ''))).length, folder: out })
+  })
+
+  it('embeds the recipe as PNG text, and as XMP in JPEG and WebP, only when asked', async () => {
+    const id = await picture('塔', recipe('雾中灯塔', 11))
+    const read = async (format: ExportOptions['format'], metadata: boolean) => {
+      const out = await folder()
+      await kernel.exportPictures(options([id], { format, metadata }), out, 'job')
+      return sharp(join(out, (await readdir(out))[0] ?? '')).metadata()
+    }
+    const png = await read('png', true)
+    const text = Object.fromEntries((png.comments ?? []).map((c) => [c.keyword, c.text]))
+    expect(text['parameters']).toMatch(/^雾中灯塔\nNegative prompt: 模糊\nSteps: 30, .*Seed: 11, Size: 128x96/)
+    expect(JSON.parse(text['picreation'] ?? '{}')).toMatchObject({ name: '塔', recipe: { prompt: '雾中灯塔' }, seed: 11 })
+    for (const format of ['jpeg', 'webp'] as const) expect((await read(format, true)).xmp?.toString()).toContain('雾中灯塔')
+    for (const format of ['png', 'jpeg', 'webp'] as const) {
+      const bare = await read(format, false)
+      expect([bare.comments, bare.xmp, bare.exif, bare.icc]).toEqual([undefined, undefined, undefined, undefined])
+    }
+  })
+
+  it('names files by the naming rule, and never writes over a file already in the folder', async () => {
+    const a = await picture('灯塔', recipe('a', 5), 64, 48, { x: 0, y: 0 })
+    const b = await picture('灯塔', recipe('b', 6), 64, 48, { x: 400, y: 0 })
+    const c = await picture('港/口', null, 64, 48, { x: 800, y: 0 })
+    const name = async (naming: string, existing = '') => {
+      const out = await folder()
+      if (existing) await writeFile(join(out, existing), 'kept')
+      await kernel.exportPictures(options([a, b, c], { naming }), out, 'job')
+      return { files: (await readdir(out)).sort(), kept: existing && (await readFile(join(out, existing), 'utf8')) }
+    }
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    expect((await name(NAMING.name)).files).toEqual(['港_口.png', '灯塔 (2).png', '灯塔.png'])
+    expect((await name(NAMING.numbered)).files).toEqual(['01-灯塔.png', '02-灯塔.png', '03-港_口.png'])
+    expect((await name('{seed}_{name}')).files).toEqual(['5_灯塔.png', '6_灯塔.png', '_港_口.png'])
+    expect(await name('{date}-{n}', `${today}-01.png`)).toEqual({
+      files: [`${today}-01 (2).png`, `${today}-01.png`, `${today}-02.png`, `${today}-03.png`],
+      kept: 'kept',
+    })
+  })
+
+  it('streams an export as a zip that unzip reads, with the files named in UTF-8', async () => {
+    const a = await picture('灯塔', recipe('a', 5))
+    const b = await picture('海', null, 32, 32, { x: 400, y: 0 })
+    const path = await kernel.prepareDownload('zip', options([a, b], { format: 'jpeg' }))
+    const download = kernel.download(path.split('/')[2] ?? '')
+    const chunks: Uint8Array[] = []
+    await download?.send(async (chunk) => void chunks.push(chunk))
+    const zip = join(await folder(), 'export.zip')
+    await writeFile(zip, Buffer.concat(chunks))
+    expect(execFileSync('unzip', ['-tq', zip]).toString()).toContain('No errors detected')
+    expect(execFileSync('unzip', ['-Z1', zip]).toString().trim().split('\n')).toEqual(['灯塔.jpg', '海.jpg'])
+    expect(download?.name).toMatch(/\.zip$/)
+  })
+})
+
+describe('contact sheets', () => {
+  it('lays the pictures out in the columns asked for, each in a tile of the size asked for', async () => {
+    const ids = [await picture('一', recipe('a', 1)), await picture('二', recipe('b', 2), 48, 64), await picture('三', null)]
+    const sheet = async (columns: number, tile: number) => {
+      const out = await folder()
+      await kernel.saveSheet(
+        { pictures: ids.map((node) => ({ node })), title: '海边', columns, tile, background: 'white', format: 'png' },
+        out,
+      )
+      const [file] = await readdir(out)
+      expect(file).toMatch(/^海边 \d{4}-\d{2}-\d{2}\.png$/)
+      return sharp(join(out, file ?? '')).metadata()
+    }
+    const wide = await sheet(3, 200)
+    const tall = await sheet(1, 200)
+    // Three tiles side by side, plus margins and gaps no wider than a tile; or one above the other.
+    expect(wide.width).toBeGreaterThan(600)
+    expect(wide.width).toBeLessThan(800)
+    expect(tall.width).toBeLessThan(400)
+    expect(tall.height).toBeGreaterThan(600)
+    expect((await sheet(3, 400)).width).toBeGreaterThan(1200)
+  })
+
+  it('refuses a sheet larger than an image file can hold', async () => {
+    const ids = await Promise.all(Array.from({ length: 16 }, (_, i) => picture(String(i), null, 48, 64)))
+    const o = {
+      pictures: ids.map((node) => ({ node })),
+      title: '',
+      columns: 1,
+      tile: 1024,
+      background: 'dark' as const,
+      format: 'webp' as const,
+    }
+    await expect(kernel.saveSheet(o, await folder())).rejects.toThrow(/过大/)
+  })
+})
+
+describe('recipe files', () => {
+  it('make the same pictures again, with their recipes, edit settings and the lines among them', async () => {
+    const outside = await picture('外面', recipe('外面', 1))
+    const a = await picture('甲', recipe('甲的描述', 2))
+    const b = await picture('乙', recipe('乙的描述', 3), 64, 48, { x: 400, y: 0 })
+    await kernel.execute({ command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'init' } } })
+    await kernel.execute({ command: 'edge.connect', args: { from: { node: outside, port: 'image' }, to: { node: a, port: 'control' } } })
+    const painted = { id: 's1', on: true, ...newEdit('inpaint') }
+    await kernel.execute({ command: 'image.setSteps', args: { id: b, steps: [painted, { id: 's2', on: false, ...newEdit('upscale') }] } })
+    const before = (await kernel.session()).document
+    const file = recipeFile(before, [a, b], [{ id: 'moss-image', name: 'MOSS Image' }])
+    const plan = importRecipes(JSON.stringify(file), { x: 5000, y: 5000 })
+    if (typeof plan === 'string') throw new Error(plan)
+    const pasted = await kernel.execute({ command: 'canvas.paste', args: plan })
+    if (!pasted.ok) throw new Error(pasted.message)
+    const [a2, b2] = (pasted.result as { ids: string[] }).ids
+    const after = (await kernel.session()).document
+    const made = (id: string | undefined) => readImage(after.nodes[id ?? ''])
+    expect(made(a2)).toMatchObject({ name: '甲', recipe: readImage(before.nodes[a])?.recipe, results: [] })
+    expect(made(b2)?.recipe).toEqual(readImage(before.nodes[b])?.recipe)
+    expect(made(b2)?.steps).toEqual(readImage(before.nodes[b])?.steps)
+    expect(inputEdges(after, b2 ?? '').map((e) => [e.edge.from.node, e.role])).toEqual([[a2, 'init']])
+    // The picture outside the file is named, not connected.
+    expect(inputEdges(after, a2 ?? '')).toEqual([])
+    expect(file?.pictures[0]?.inputs).toEqual([{ role: 'control', name: '外面' }])
+    expect(file?.pictures[0]?.model).toEqual({ id: 'moss-image', name: 'MOSS Image' })
+  })
+
+  it('leave out an inpaint mask, which is a picture and not a setting', async () => {
+    const mask = await kernel.importImage(
+      new Uint8Array(
+        await sharp({ create: { width: 64, height: 48, channels: 3, background: '#fff' } })
+          .png()
+          .toBuffer(),
+      ),
+    )
+    const a = await picture('甲', recipe('甲', 2))
+    await kernel.execute({ command: 'image.setSteps', args: { id: a, steps: [{ id: 's1', on: true, ...newEdit('inpaint'), mask }] } })
+    const file = recipeFile((await kernel.session()).document, [a], [])
+    expect(file?.pictures[0]?.edits).toEqual([{ id: 's1', on: true, ...newEdit('inpaint'), mask: null }])
+  })
+
+  it.each([
+    ['text that is not JSON', 'not json', /不是 JSON/],
+    ['another kind of file', JSON.stringify({ app: 'PiCreation', kind: 'project' }), /不是可用的配方文件/],
+    [
+      'an input from a picture the file does not have',
+      JSON.stringify({
+        app: 'PiCreation',
+        kind: 'recipes',
+        version: 1,
+        exported: '',
+        pictures: [
+          {
+            name: 'a',
+            size: 1,
+            position: { x: 0, y: 0 },
+            model: { id: 'm' },
+            recipe: recipe('a', 1),
+            edits: [],
+            inputs: [{ role: 'init', name: 'b', from: 3 }],
+          },
+        ],
+      }),
+      /输入指向不存在的图/,
+    ],
+  ])('refuse %s', (_, text, message) => {
+    expect(importRecipes(text, { x: 0, y: 0 })).toMatch(message)
+  })
+})

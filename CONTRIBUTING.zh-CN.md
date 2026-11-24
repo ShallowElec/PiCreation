@@ -22,7 +22,7 @@
 
 ## 准备环境
 
-需要 Node（版本见 `.nvmrc`）和 pnpm。运行 `pnpm install`；开 PR 前运行 `pnpm check`，改了应用的话再运行 `pnpm build && pnpm test:e2e`。
+需要 Node（版本见 `.nvmrc`，内核至少需要这个版本）和 pnpm。运行 `pnpm install`，用 `pnpm dev` 打开应用。开 PR 前运行 `pnpm check`，改了应用的话再运行 `pnpm build && pnpm test:e2e`。
 
 ## 改动怎么进入 `main`
 
@@ -30,6 +30,11 @@
 2. 开 PR。标题用英文 [Conventional Commit](https://www.conventionalcommits.org/)（`fix(canvas): keep the selection after undo`），描述用中文或英文都行。
 3. CI 检查标题、大小和几种常见的 slop。PR 由人和 AI 工具一起审查。
 4. 以 squash 方式合并，标题就是 `main` 上的提交信息。
+
+## 版本和发布
+
+- 应用的版本以 `apps/desktop/package.json` 为准。项目文件带有自己的格式编号；改变项目文件里存的内容时，编号加一，并补一步从上一个格式迁移过来的代码。
+- 发布是在 `main` 上打 `vX.Y.Z` 标签：CI 构建各平台安装包，并用合并过的 PR 生成更新说明。每晚只要 `main` 有新提交，CI 就发一个预发布版。应用按用户选的通道更新：稳定版或每日构建。
 
 `.gitignore` 只管构建产物。编辑器和 AI 工具的文件放进你自己的 `.git/info/exclude`。
 
