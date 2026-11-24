@@ -1,41 +1,86 @@
 /**
- * An open picture's details. In 3D they are cards the size of the picture, stacked under it, each saying only what it
- * holds, so the stack reads at a glance. The settings themselves are edited in the panel beside the stack, which shows
- * the layer the camera faces.
+ * An open picture's details: a stack of cards under the picture, each with its own colour, its title and its settings
+ * in short, so the stack reads as an overview. The card the camera faces slides out of the stack beside it and turns
+ * into the place its settings are edited; when the camera moves on, it slides back into its slot. It is the same card
+ * all the way, so nothing appears from nowhere.
  */
-import type { CSSProperties, ReactNode } from 'react'
-import { assetUrl, type RunState } from '../../shared/api'
-import { currentResult, inputEdges, readImage, roleName, type Freshness } from '../../shared/image'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { currentResult, inputEdges, readImage, roleName, type Freshness, type Recipe } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
-import { loraName } from '../labels'
+import { api } from '../bridge'
+import { CancelButton, RunButton } from '../icons'
+import { loraName, tierName } from '../labels'
+import { duration } from '../motion'
+import { sparkleOutline } from '../sparkle'
 import { useStore, type Store } from '../store'
-import { LAYER_WIDTH, layerGap, type Rect } from './camera'
+import { cardTransform, depthScale, LAYER_WIDTH, PERSPECTIVE, PULLED, type Point, type Rect } from './camera'
 import { Chip, Choice, Field, MenuItem, Slider } from './controls'
 import { runLabel, statusOf } from './RecipeBar'
 
-/** The layers from the top of the stack down; the picture itself is the top one. */
+/** The layers from the top of the stack down; the picture itself is the top one. Each card has a hue of its own. */
 export const LAYERS = [
-  { name: '画面', what: '每次生成的结果' },
-  { name: '采样', what: '采样器 · 调度器 · 步数 · CFG' },
-  { name: 'LoRA', what: '叠加的风格和元素' },
-  { name: '模型', what: 'VAE · CLIP skip' },
-  { name: '输入', what: '参考 · 重绘 · 构图' },
+  { name: '画面', hue: 0 },
+  { name: '采样', hue: 62 },
+  { name: 'LoRA', hue: 305 },
+  { name: '模型', hue: 205 },
+  { name: '输入', hue: 22 },
 ] as const
 
-const number = (i: number) => String(i + 1).padStart(2, '0')
-const fixed = (digits: number) => (v: number) => v.toFixed(digits)
+/** How close the pulled-out card may come to the window's edges. */
+const MARGIN = { side: 24, top: 64 }
 
-/** The detail layers under the open picture, each the picture's size. */
-export function LayerCards({ store, id, rect, focused }: { store: Store; id: string; rect: Rect; focused: number }) {
+const fixed = (digits: number) => (v: number) => v.toFixed(digits)
+const hue = (i: number) => ({ '--hue': LAYERS[i]?.hue ?? 0 }) as CSSProperties
+
+/** Each layer's settings in a line or two, for the face of its card. */
+export function useSummaries(store: Store, id: string): string[][] {
   const doc = useStore(store, (s) => s.doc)
-  const p = readImage(doc.nodes[id])
-  if (!p?.recipe) return null
-  const loras = p.recipe.loras.length
-  const inputs = inputEdges(doc, id).length
-  // How many there are, where that is what tells one picture from another at a glance.
-  const counts: (string | null)[] = [null, null, loras ? `${loras} 个` : '没有', null, inputs ? `${inputs} 张` : '没有']
-  const gap = layerGap(rect)
-  const scale = rect.w / LAYER_WIDTH
+  const backend = useStore(store, (s) => s.backend)
+  const r = readImage(doc.nodes[id])?.recipe
+  if (!r) return []
+  const inputs = inputEdges(doc, id).map(({ edge, role }) => `${roleName[role]} ${readImage(doc.nodes[edge.from.node])?.name ?? '未命名'}`)
+  return [
+    [],
+    [`${r.sampler} · ${r.scheduler}`, `${r.steps} 步 · CFG ${r.cfg} · shift ${r.shift}`],
+    r.loras.length ? r.loras.map((l) => `${loraName(backend, l.id)} · ${l.strength.toFixed(2)}`) : ['无'],
+    [
+      backend.models.find((m) => m.id === r.model)?.name ?? '模型不可用',
+      `档位：${tierName(r.tier)} · VAE：${r.vae ? (backend.vaes.find((v) => v.id === r.vae)?.name ?? '不可用') : '默认'}`,
+    ],
+    inputs.length ? inputs : ['无'],
+  ]
+}
+
+function Face({ layer, lines }: { layer: number; lines: string[] }) {
+  return (
+    <div className="face">
+      <span className="layer-name">{LAYERS[layer]?.name}</span>
+      {lines.slice(0, 3).map((line) => (
+        <span key={line} className="layer-line">
+          {line}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/** The detail cards under the open picture, each the picture's size. A card that is pulled out leaves its slot empty. */
+export function LayerCards({
+  store,
+  id,
+  rect,
+  focused,
+  out,
+}: {
+  store: Store
+  id: string
+  rect: Rect
+  focused: number
+  out: ReadonlySet<number>
+}) {
+  const lines = useSummaries(store, id)
   return (
     <>
       {LAYERS.map(
@@ -45,18 +90,15 @@ export function LayerCards({ store, id, rect, focused }: { store: Store; id: str
               key={layer.name}
               className={`layer${i === focused ? ' focused' : ''}`}
               data-layer={i}
-              style={
-                {
-                  width: LAYER_WIDTH,
-                  height: LAYER_WIDTH * (rect.h / rect.w),
-                  transform: `translate3d(${rect.x}px, ${rect.y}px, calc(var(--depth) * ${-i * gap}px)) scale(${scale})`,
-                } as CSSProperties
-              }
+              style={{
+                ...hue(i),
+                width: LAYER_WIDTH,
+                height: LAYER_WIDTH * (rect.h / rect.w),
+                transform: cardTransform(rect, i, 'var(--depth)'),
+                visibility: out.has(i) ? 'hidden' : undefined,
+              }}
             >
-              <span className="layer-number">{number(i)}</span>
-              <span className="layer-name">{layer.name}</span>
-              <span className="layer-what">{layer.what}</span>
-              {counts[i] && <span className="layer-count">{counts[i]}</span>}
+              <Face layer={i} lines={lines[i] ?? []} />
             </div>
           ),
       )}
@@ -64,22 +106,186 @@ export function LayerCards({ store, id, rect, focused }: { store: Store; id: str
   )
 }
 
-/** The panel beside an open picture: the settings of the layer the camera faces, and the way to the others. */
-export function DetailPanel({
-  store,
-  id,
-  layer,
-  onLayer,
-  run,
-  freshness,
-}: {
+/** How long, in ms, a card takes to come out of the stack or go back in, the whole way. */
+const FLIGHT_MS = 480
+/** How long, in ms, an open card's settings take to fade before it goes back. */
+const SETTLE_MS = 120
+/**
+ * How far in front of the canvas, in px, a card flies to: in front of every card of the stack, so the stack never
+ * cuts into it. It is drawn smaller there by just as much as the perspective makes it bigger.
+ */
+const FRONT = 1000
+
+const ease = (t: number) => 1 - (1 - t) ** 3
+
+/** Element-box-to-placement map scaled to the unit square, so two placements of different sizes can be mixed. */
+const unit = (m: DOMMatrix, w: number, h: number) => m.multiply(new DOMMatrix().scale(w, h, 1))
+function mix(a: DOMMatrix, b: DOMMatrix, t: number): DOMMatrix {
+  const x = a.toFloat64Array()
+  const y = b.toFloat64Array()
+  return DOMMatrix.fromFloat64Array(x.map((v, i) => v + ((y[i] ?? v) - v) * t))
+}
+
+export interface Flight {
+  layer: number
+  /** True while the card should be out; false sends it back into its slot. */
+  out: boolean
+}
+
+interface FlightProps {
   store: Store
   id: string
-  layer: number
-  onLayer(i: number): void
+  flight: Flight
+  rect: Rect
   run: RunState | undefined
   freshness: Freshness
-}) {
+  /** The world layer, where the card flies so the stack overlaps it as it should. */
+  world: HTMLElement
+  /** The world layer's transform as it is now. */
+  worldMatrix(): DOMMatrix
+  /** Where its slot's middle shows on screen once the camera is at rest; it comes out level with it. */
+  centre(): Point
+  viewport: { w: number; h: number }
+  onBack(): void
+}
+
+/**
+ * A detail card out of the stack, or on its way. It flies inside the 3D scene: every corner goes in a straight line
+ * from its place in the stack to its place beside it, in front of the stack, while its colour gives way to the plain
+ * panel colour. There it hands over to a flat copy on screen, the same size in the same place, which holds the
+ * settings; going back, the settings fade and the card flies the same way home.
+ */
+export function CardFlight({ store, id, flight, rect, run, freshness, world, worldMatrix, centre, viewport, onBack }: FlightProps) {
+  const content = useCardContent(store, id, flight.layer, run, freshness)
+  const lines = useSummaries(store, id)[flight.layer] ?? []
+  const panel = useRef<HTMLDivElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  // Its settings show a frame after the card is open, so they fade in rather than appear.
+  const [shown, setShown] = useState(false)
+  const motion = useRef({ t: 0, frame: 0, target: null as { x: number; y: number; w: number; h: number } | null })
+  const cardH = (LAYER_WIDTH * rect.h) / rect.w
+  // The open card is laid out at PULLED.width and shown `s` times that, like the stack it came out of.
+  const s = depthScale(viewport)
+  const tallest = (viewport.h - 2 * MARGIN.top) / s
+
+  // Where the open card goes, on screen: beside its slot, as tall as its settings, measured before the first frame.
+  const measure = () => {
+    const h = s * Math.min(tallest, Math.max(cardH, panel.current?.offsetHeight ?? cardH))
+    const w = PULLED.width * s
+    const at = centre()
+    return {
+      x: Math.min(at.x + PULLED.from * s, viewport.w - MARGIN.side - w),
+      y: Math.max(MARGIN.top, Math.min(at.y - h / 2, viewport.h - MARGIN.top - h)),
+      w,
+      h,
+    }
+  }
+
+  /** Puts the flying card at `t` of the way out: 0 is its slot, 1 the open place. */
+  const place = (t: number) => {
+    const el = card.current
+    const to = motion.current.target
+    if (!el || !to) return
+    const o = { x: viewport.w / 2, y: viewport.h / 2 }
+    const k = (PERSPECTIVE - FRONT) / PERSPECTIVE
+    const front = new DOMMatrix().translate(o.x + (to.x - o.x) * k, o.y + (to.y - o.y) * k, FRONT).scale(k, k, 1)
+    const slot = unit(new DOMMatrix(cardTransform(rect, flight.layer, 1)), LAYER_WIDTH, cardH)
+    const out = unit(worldMatrix().inverse().multiply(front), to.w, to.h)
+    const w = LAYER_WIDTH + (to.w - LAYER_WIDTH) * t
+    const h = cardH + (to.h - cardH) * t
+    el.style.width = `${w}px`
+    el.style.height = `${h}px`
+    el.style.transform = mix(slot, out, t)
+      .multiply(new DOMMatrix().scale(1 / w, 1 / h, 1))
+      .toString()
+    el.querySelector<HTMLElement>('.plain')?.style.setProperty('opacity', String(t))
+  }
+
+  /** Moves the card from where it is to `goal` (0 or 1), at the same pace whatever is left of the way. */
+  const fly = (goal: 0 | 1, done: () => void) => {
+    const m = motion.current
+    cancelAnimationFrame(m.frame)
+    const from = m.t
+    const ms = duration('flight', FLIGHT_MS * Math.abs(goal - from))
+    const t0 = performance.now()
+    const step = (now: number) => {
+      const k = ms === 0 ? 1 : Math.min(1, (now - t0) / ms)
+      m.t = from + (goal - from) * ease(k)
+      place(m.t)
+      // The card sheds a little starlight from its edges as it flies.
+      const box = card.current?.getBoundingClientRect()
+      if (box && k < 1) sparkleOutline({ x: box.x, y: box.y, w: box.width, h: box.height }, 1)
+      if (k < 1) m.frame = requestAnimationFrame(step)
+      else done()
+    }
+    step(t0)
+  }
+
+  useLayoutEffect(() => {
+    const m = motion.current
+    if (flight.out) {
+      m.target = measure()
+      fly(1, () => setOpen(true))
+      return
+    }
+    // Going back: an open card first lets its settings fade, then flies.
+    if (open) {
+      setShown(false)
+      const timer = setTimeout(() => {
+        setOpen(false)
+        fly(0, onBack)
+      }, SETTLE_MS)
+      return () => clearTimeout(timer)
+    }
+    fly(0, onBack)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a flight starts when the card is sent out or back, from wherever it is
+  }, [flight.out])
+
+  useEffect(() => () => cancelAnimationFrame(motion.current.frame), [])
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => setShown(true))
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+
+  const target = motion.current.target
+  return (
+    <>
+      {createPortal(
+        <div ref={card} className="layer focused flying" style={{ ...hue(flight.layer), visibility: open ? 'hidden' : undefined }}>
+          <Face layer={flight.layer} lines={lines} />
+          <div className="plain" />
+        </div>,
+        world,
+      )}
+      <div
+        ref={panel}
+        className={`pulled${shown ? ' shown' : ''}`}
+        style={{
+          width: PULLED.width,
+          minHeight: cardH,
+          maxHeight: tallest,
+          transform: target ? `translate(${target.x}px, ${target.y}px) scale(${s})` : undefined,
+          visibility: open ? undefined : 'hidden',
+        }}
+      >
+        <h3>{LAYERS[flight.layer]?.name}</h3>
+        <div className="pulled-body">{content?.body}</div>
+        <div className="pulled-foot">{content?.foot}</div>
+      </div>
+    </>
+  )
+}
+
+/** The settings on detail card `layer` of picture `id`, and its run button. */
+export function useCardContent(
+  store: Store,
+  id: string,
+  layer: number,
+  run: RunState | undefined,
+  freshness: Freshness,
+): { body: ReactNode; foot: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const p = readImage(doc.nodes[id])
@@ -92,21 +298,7 @@ export function DetailPanel({
   const status = statusOf(run, freshness)
 
   const bodies: ReactNode[] = [
-    <>
-      {p.results.length === 0 && <p className="quiet">还没有生成过。</p>}
-      <div className="results">
-        {p.results.map((r, i) => (
-          <button
-            key={r.asset + i}
-            className={i === p.current ? 'current' : ''}
-            onClick={() => void act.setCurrent(id, i)}
-            title={r.made ? `第 ${i + 1} 张 · 种子 ${r.made.seed}` : `第 ${i + 1} 张`}
-          >
-            <img src={assetUrl(r.asset)} alt={`第 ${i + 1} 张`} />
-          </button>
-        ))}
-      </div>
-    </>,
+    null,
     <>
       <Field label="采样器">
         <Choice
@@ -128,6 +320,9 @@ export function DetailPanel({
       <Field label="CFG">
         <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
       </Field>
+      <Field label="Shift">
+        <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
+      </Field>
     </>,
     <>
       {recipe.loras.length === 0 && <p className="quiet">没有用 LoRA。</p>}
@@ -142,9 +337,7 @@ export function DetailPanel({
             format={fixed(2)}
             onCommit={(strength) => set({ loras: recipe.loras.map((l, j) => (j === i ? { ...l, strength } : l)) })}
           />
-          <button className="pill small" onClick={() => set({ loras: recipe.loras.filter((_, j) => j !== i) })}>
-            去掉
-          </button>
+          <CancelButton small label="去掉这个 LoRA" onClick={() => set({ loras: recipe.loras.filter((_, j) => j !== i) })} />
         </div>
       ))}
       {unused.length > 0 && (
@@ -167,14 +360,28 @@ export function DetailPanel({
       )}
     </>,
     <>
-      <Field label="VAE">
-        <Choice value={recipe.vae} options={backend.vaes.map((v) => ({ value: v.id, label: v.name }))} onChange={(vae) => set({ vae })} />
-      </Field>
-      <Field label="CLIP skip">
+      <Field label="模型">
         <Choice
-          value={String(recipe.clipSkip)}
-          options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
-          onChange={(v) => set({ clipSkip: Number(v) })}
+          value={recipe.model}
+          options={backend.models.map((m) => ({ value: m.id, label: m.name }))}
+          onChange={(model) => {
+            const tiers = backend.models.find((m) => m.id === model)?.tiers ?? []
+            set({ model, tier: tiers.includes(recipe.tier) ? recipe.tier : (tiers[0] ?? recipe.tier) })
+          }}
+        />
+      </Field>
+      <Field label="档位">
+        <Choice
+          value={recipe.tier}
+          options={(backend.models.find((m) => m.id === recipe.model)?.tiers ?? []).map((t) => ({ value: t, label: tierName(t) }))}
+          onChange={(tier) => set({ tier })}
+        />
+      </Field>
+      <Field label="VAE">
+        <Choice
+          value={recipe.vae}
+          options={[{ value: '', label: '模型自带' }, ...backend.vaes.map((v) => ({ value: v.id, label: v.name }))]}
+          onChange={(vae) => set({ vae })}
         />
       </Field>
     </>,
@@ -185,13 +392,11 @@ export function DetailPanel({
         const r = source && currentResult(source)
         return (
           <div key={edge.id} className="input-row">
-            {r ? <img src={assetUrl(r.asset)} alt="" /> : <span className="thumb-empty" />}
+            {r ? <img src={thumbUrl(r.asset)} alt="" /> : <span className="thumb-empty" />}
             <span>
               {roleName[role]} · {source?.name ?? '?'}
             </span>
-            <button className="pill small" onClick={() => void act.disconnect(edge.id)}>
-              断开
-            </button>
+            <CancelButton small label="断开" onClick={() => void act.disconnect(edge.id)} />
           </div>
         )
       })}
@@ -200,34 +405,87 @@ export function DetailPanel({
           <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
         </Field>
       )}
+      {inputs.some((i) => i.role === 'control') && <ControlFields recipe={recipe} controls={backend.inputs.controls} set={set} />}
     </>,
   ]
 
-  return (
-    <aside className="panel" aria-label="细节">
-      <div className="panel-head">
-        <span className="name">{p.name}</span>
-        <nav className="panel-tabs" aria-label="层">
-          {LAYERS.map((l, i) => (
-            <button key={l.name} aria-current={i === layer} onClick={() => onLayer(i)}>
-              {l.name}
-            </button>
-          ))}
-        </nav>
-      </div>
-      <div className="panel-body">{bodies[layer]}</div>
-      <div className="panel-foot">
-        <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text ?? '画面和配方一致'}</span>
+  return {
+    body: bodies[layer],
+    foot: (
+      <>
+        <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
         {busy ? (
-          <button className="pill" onClick={() => void window.picreation.cancel(id)}>
-            取消
-          </button>
+          <CancelButton onClick={() => void api.cancel(id)} />
         ) : (
-          <button className="pill primary" onClick={() => void act.run(store, [id])}>
-            {runLabel(run, freshness)}
-          </button>
+          <RunButton label={runLabel(run, freshness)} onClick={() => void act.run(store, [id])} />
         )}
-      </div>
-    </aside>
+      </>
+    ),
+  }
+}
+
+/** How a layout input steers the picture: which adapter, which kind of control image, how strongly, and when. */
+function ControlFields({
+  recipe,
+  controls,
+  set,
+}: {
+  recipe: Recipe
+  controls: { id: string; name: string; kinds: string[] }[]
+  set(patch: Partial<Recipe>): void
+}) {
+  const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? controls[0]
+  const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
+  return (
+    <>
+      {controls.length > 1 && (
+        <Field label="构图适配器">
+          <Choice
+            value={adapter?.id ?? ''}
+            options={controls.map((c) => ({ value: c.id, label: c.name }))}
+            onChange={(id) => change({ adapter: id, kind: controls.find((c) => c.id === id)?.kinds[0] ?? recipe.control.kind })}
+          />
+        </Field>
+      )}
+      <Field label="构图依据">
+        <Choice
+          value={recipe.control.kind}
+          options={(adapter?.kinds ?? []).map((k) => ({ value: k, label: controlKindName[k] ?? k }))}
+          onChange={(kind) => change({ kind })}
+        />
+      </Field>
+      <Field label="构图强度">
+        <Slider
+          value={recipe.control.strength}
+          min={0}
+          max={2}
+          step={0.05}
+          format={fixed(2)}
+          onCommit={(strength) => change({ strength })}
+        />
+      </Field>
+      <Field label="从第几成步数开始">
+        <Slider
+          value={recipe.control.start}
+          min={0}
+          max={1}
+          step={0.05}
+          format={fixed(2)}
+          onCommit={(start) => change({ start: Math.min(start, recipe.control.end) })}
+        />
+      </Field>
+      <Field label="到第几成步数结束">
+        <Slider
+          value={recipe.control.end}
+          min={0}
+          max={1}
+          step={0.05}
+          format={fixed(2)}
+          onCommit={(end) => change({ end: Math.max(end, recipe.control.start) })}
+        />
+      </Field>
+    </>
   )
 }
+
+const controlKindName: Record<string, string> = { depth: '深度', color: '颜色' }

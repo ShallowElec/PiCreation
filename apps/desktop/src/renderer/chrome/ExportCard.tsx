@@ -1,0 +1,542 @@
+/**
+ * Getting pictures out: one card for exporting files, previewing and saving a contact sheet, and making a share link.
+ * It unfolds out of the button that opened it and folds back into it; the canvas stays where it is, a little dimmed,
+ * and takes no input while the card is open. The options are kept while the page is open, so the next export starts
+ * where the last one left off.
+ */
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  extensionOf,
+  fileName,
+  likedPicks,
+  NAMING,
+  selectionPicks,
+  shareUrl,
+  type ExportOptions,
+  type ExportResult,
+  type Format,
+  type PicturePick,
+  type SheetOptions,
+  type ShareInfo,
+} from '@picreation/kernel/shared/delivery'
+import { readImage } from '@picreation/kernel/shared/image'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { Choice, NumberField, Slider } from '../canvas/controls'
+import { CancelButton, Copy, IconButton } from '../icons'
+import { duration } from '../motion'
+import { sparkleOutline } from '../sparkle'
+import { pickPath, shell } from '../shell'
+import type { Store } from '../store'
+import { toast } from '../toast'
+import { browsing } from './FileBrowser'
+
+export type DeliveryKind = 'export' | 'sheet' | 'share'
+
+interface Request {
+  kind: DeliveryKind
+  picks: PicturePick[]
+  /** Liked pictures from the whole project, rather than the selection. */
+  liked: boolean
+  /** The button it unfolds from, on screen. */
+  from: DOMRect | null
+  key: number
+}
+
+let request: Request | null = null
+let opened = 0
+const listeners = new Set<() => void>()
+const emit = () => listeners.forEach((l) => l())
+
+/**
+ * Opens the card for the pictures among `nodes` that show something, or for every liked picture when `nodes` is
+ * 'liked'; it unfolds from `from`, the button pressed, or from the bottom of the window.
+ */
+export function openDelivery(store: Store, kind: DeliveryKind, nodes: string[] | 'liked', from?: Element | null): void {
+  const { doc } = store.state
+  const liked = nodes === 'liked'
+  const picks = liked ? likedPicks(doc) : selectionPicks(doc, nodes)
+  if (picks.length === 0) {
+    toast(liked ? '还没有标记为喜欢的图' : '所选的图都还没有画面')
+    return
+  }
+  request = { kind, picks, liked, from: from?.getBoundingClientRect() ?? null, key: ++opened }
+  emit()
+}
+
+const close = () => {
+  request = null
+  emit()
+}
+
+/** The card, while one is open; it lives beside the other chrome. */
+export function DeliveryHost({ store }: { store: Store }) {
+  const open = useSyncExternalStore(
+    (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+    () => request,
+  )
+  return open && <DeliveryCard key={open.key} store={store} request={open} onClose={close} />
+}
+
+const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
+/** Space kept between the card and the button it came from, and the window's edges. */
+const GAP = 14
+const EDGE = 16
+
+const TITLES: Record<DeliveryKind, string> = { export: '导出', sheet: '拼图', share: '分享' }
+
+function DeliveryCard({ store, request, onClose }: { store: Store; request: Request; onClose(): void }) {
+  const card = useRef<HTMLDivElement>(null)
+  const scrim = useRef<HTMLDivElement>(null)
+  const motion = useRef<Animation[]>([])
+  const shedding = useRef(0)
+  const [closing, setClosing] = useState(false)
+
+  const shed = (animation: Animation) => {
+    cancelAnimationFrame(shedding.current)
+    const frame = () => {
+      const el = card.current
+      if (!el || animation.playState !== 'running') return
+      const r = el.getBoundingClientRect()
+      sparkleOutline({ x: r.x, y: r.y, w: r.width, h: r.height }, Math.random() < 0.3 ? 2 : 1)
+      shedding.current = requestAnimationFrame(frame)
+    }
+    shedding.current = requestAnimationFrame(frame)
+  }
+  useEffect(() => () => cancelAnimationFrame(shedding.current), [])
+
+  // Placed beside the button, above it when there is room (growing upwards), else below; then unfolded out of it.
+  useLayoutEffect(() => {
+    const el = card.current
+    if (!el) return
+    const from = request.from ?? new DOMRect(innerWidth / 2, innerHeight - 40, 0, 0)
+    const { width, height } = el.getBoundingClientRect()
+    const left = Math.min(Math.max(EDGE, from.x + from.width / 2 - width / 2), innerWidth - width - EDGE)
+    if (from.top - GAP - height >= EDGE) el.style.bottom = `${innerHeight - from.top + GAP}px`
+    else el.style.top = `${Math.min(from.bottom + GAP, innerHeight - height - EDGE)}px`
+    el.style.left = `${left}px`
+    const box = el.getBoundingClientRect()
+    const folded = {
+      transform: `translate(${from.x + from.width / 2 - box.x - box.width / 2}px, ${from.y + from.height / 2 - box.y - box.height / 2}px) scale(0.05)`,
+      opacity: 0,
+    }
+    const options = { ...UNFOLD, duration: duration('unfold', UNFOLD.duration), fill: 'both' as const }
+    const unfolding = el.animate([folded, { transform: 'none', opacity: 1 }], options)
+    motion.current = [unfolding, ...(scrim.current ? [scrim.current.animate([{ opacity: 0 }, { opacity: 1 }], options)] : [])]
+    shed(unfolding)
+  }, [request])
+
+  const fold = () => {
+    if (closing) return
+    setClosing(true)
+    const [folding] = motion.current
+    if (!folding) return onClose()
+    for (const a of motion.current) a.reverse()
+    folding.onfinish = onClose
+    shed(folding)
+  }
+
+  // While open, the card owns the keyboard: Escape folds it, and nothing reaches the canvas.
+  useEffect(() => {
+    document.documentElement.dataset['modal'] = 'delivery'
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !browsing()) {
+        e.stopPropagation()
+        fold()
+      }
+    }
+    window.addEventListener('keydown', key, true)
+    return () => {
+      delete document.documentElement.dataset['modal']
+      window.removeEventListener('keydown', key, true)
+    }
+  })
+
+  const count = request.picks.length
+  return (
+    <div className="deliver">
+      <div ref={scrim} className="deliver-scrim" onPointerDown={fold} />
+      <div ref={card} className="deliver-card" role="dialog" aria-label={TITLES[request.kind]}>
+        <header className="deliver-head">
+          <h2>{TITLES[request.kind]}</h2>
+          <p>{request.liked ? `全部喜欢的图 · ${count} 张` : `所选的图 · ${count} 张`}</p>
+          <span className="deliver-close">
+            <CancelButton label="关闭 Esc" small onClick={fold} />
+          </span>
+        </header>
+        {request.kind === 'export' && <ExportPane store={store} picks={request.picks} />}
+        {request.kind === 'sheet' && <SheetPane store={store} picks={request.picks} />}
+        {request.kind === 'share' && <SharePane store={store} picks={request.picks} />}
+      </div>
+    </div>
+  )
+}
+
+/** One option: its name on the left, its control on the right; a sentence under both when it needs one. */
+function Option({ label, note, children }: { label: string; note?: string | undefined; children: ReactNode }) {
+  return (
+    <div className="deliver-option">
+      <span className="deliver-label">{label}</span>
+      <div className="deliver-control">{children}</div>
+      {note && <small>{note}</small>}
+    </div>
+  )
+}
+
+/** The card's actions, the main one last. */
+function Actions({ children }: { children: ReactNode }) {
+  return <div className="deliver-actions">{children}</div>
+}
+
+/** Bytes in words: 8.4 MB, 340 KB. */
+function bytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(n / 1e3))} KB`
+}
+
+/** What was written, and where, with a way to see it. */
+function Written({ result }: { result: ExportResult }) {
+  return (
+    <div className="deliver-done" role="status">
+      <span>
+        已保存 {result.files} 个文件，共 {bytes(result.bytes)}
+      </span>
+      <small className="path">{result.folder}</small>
+      {shell && (
+        <button className="link" onClick={() => void shell?.reveal(result.folder).catch(act.failed)}>
+          在文件夹中显示
+        </button>
+      )}
+    </div>
+  )
+}
+
+const FORMAT_OPTIONS: { value: Format; label: string }[] = [
+  { value: 'png', label: 'PNG' },
+  { value: 'jpeg', label: 'JPEG' },
+  { value: 'webp', label: 'WebP' },
+]
+
+type ExportSettings = Omit<ExportOptions, 'pictures'>
+let lastExport: ExportSettings = { format: 'png', quality: 92, size: { kind: 'original' }, naming: NAMING.name, metadata: true }
+
+function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
+  const [o, setO] = useState(lastExport)
+  const set = (patch: Partial<ExportSettings>) => setO((now) => (lastExport = { ...now, ...patch }))
+  const [state, setState] = useState<{ done: number; total: number } | ExportResult | null>(null)
+  const busy = state !== null && !('files' in state)
+  const options: ExportOptions = { ...o, pictures: picks }
+  const naming = o.naming === NAMING.name ? 'name' : o.naming === NAMING.numbered ? 'numbered' : 'custom'
+  const first = picks[0] && readImage(store.state.doc.nodes[picks[0].node])
+  const example = `${fileName(o.naming, { name: first?.name ?? '', n: 1, total: picks.length, seed: first?.results[picks[0]?.result ?? first.current]?.made?.seed, date: new Date() })}.${extensionOf[o.format]}`
+
+  const toFolder = async () => {
+    const folder = await pickPath('folder', '导出到文件夹').catch((error: unknown) => (act.failed(error), null))
+    if (!folder) return
+    // Not randomUUID: a page served over plain HTTP to another machine does not have it.
+    const job = Math.random().toString(36).slice(2)
+    setState({ done: 0, total: picks.length })
+    const stop = api.on('export', (p) => p.job === job && setState({ done: p.done, total: p.total }))
+    try {
+      setState(await api.exportPictures(options, folder, job))
+    } catch (error) {
+      act.failed(error)
+      setState(null)
+    } finally {
+      stop()
+    }
+  }
+  const zip = async () => {
+    try {
+      act.download(await api.prepareDownload('zip', options))
+    } catch (error) {
+      act.failed(error)
+    }
+  }
+
+  return (
+    <>
+      <div className="deliver-body">
+        <Option label="格式">
+          <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
+        </Option>
+        {o.format !== 'png' && (
+          <Option label="质量">
+            <Slider value={o.quality} min={40} max={100} step={1} onCommit={(quality) => set({ quality })} />
+          </Option>
+        )}
+        <Option label="尺寸" note={o.size.kind === 'long' ? '小于该尺寸的图保持原样，不会放大。' : undefined}>
+          <Choice
+            value={o.size.kind}
+            options={[
+              { value: 'original', label: '原始' },
+              { value: 'long', label: '长边' },
+              { value: 'scale', label: '倍数' },
+            ]}
+            onChange={(kind) =>
+              set({ size: kind === 'long' ? { kind, px: 2048 } : kind === 'scale' ? { kind, factor: 0.5 } : { kind: 'original' } })
+            }
+          />
+          {o.size.kind === 'long' && (
+            <span className="deliver-unit">
+              <NumberField value={o.size.px} min={16} max={16384} onCommit={(px) => set({ size: { kind: 'long', px } })} />
+              像素
+            </span>
+          )}
+          {o.size.kind === 'scale' && (
+            <Choice
+              value={String(o.size.factor)}
+              options={[0.25, 0.5, 2].map((f) => ({ value: String(f), label: `×${f}` }))}
+              onChange={(v) => set({ size: { kind: 'scale', factor: Number(v) } })}
+            />
+          )}
+        </Option>
+        <Option label="命名" note={`例如：${example}`}>
+          <Choice
+            value={naming}
+            options={[
+              { value: 'name', label: '图片名称' },
+              { value: 'numbered', label: '序号与名称' },
+              { value: 'custom', label: '自定义' },
+            ]}
+            onChange={(v) => set({ naming: v === 'name' ? NAMING.name : v === 'numbered' ? NAMING.numbered : '{date}-{n}-{name}' })}
+          />
+        </Option>
+        {naming === 'custom' && (
+          <Option label="命名规则" note="可用 {name} 名称、{n} 序号、{seed} 种子、{date} 日期。">
+            <input
+              className="deliver-input"
+              aria-label="命名规则"
+              defaultValue={o.naming}
+              onBlur={(e) => e.currentTarget.value.trim() && set({ naming: e.currentTarget.value.trim() })}
+            />
+          </Option>
+        )}
+        <Option
+          label="配方信息"
+          note={
+            o.metadata
+              ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP：描述、反向描述、模型、档位、采样器、步数、CFG、种子、尺寸、LoRA 与编辑步骤。'
+              : '不写入任何元数据，也不保留色彩配置文件。'
+          }
+        >
+          <Choice
+            value={o.metadata ? 'keep' : 'strip'}
+            options={[
+              { value: 'keep', label: '保留' },
+              { value: 'strip', label: '去除' },
+            ]}
+            onChange={(v) => set({ metadata: v === 'keep' })}
+          />
+        </Option>
+      </div>
+      {state && 'files' in state ? (
+        <Written result={state} />
+      ) : (
+        busy && (
+          <div className="deliver-progress" role="status">
+            <span>
+              正在导出 {state.done}/{state.total}
+            </span>
+            <span className="library-bar">
+              <span style={{ width: `${(state.done / state.total) * 100}%` }} />
+            </span>
+          </div>
+        )
+      )}
+      <Actions>
+        <button className="link" disabled={busy} onClick={() => void zip()}>
+          下载 .zip
+        </button>
+        <button className="deliver-primary" disabled={busy} onClick={() => void toFolder()}>
+          导出到文件夹…
+        </button>
+      </Actions>
+    </>
+  )
+}
+
+type SheetSettings = Omit<SheetOptions, 'pictures' | 'title'>
+let lastSheet: SheetSettings = { columns: 4, tile: 320, background: 'dark', format: 'png' }
+
+/** How long, in ms, the preview waits for the options to settle before it is made again. */
+const PREVIEW_WAIT_MS = 250
+
+function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
+  const [o, setO] = useState(lastSheet)
+  const set = (patch: Partial<SheetSettings>) => setO((now) => (lastSheet = { ...now, ...patch }))
+  const [title, setTitle] = useState(store.state.project.name)
+  const options: SheetOptions = { ...o, columns: Math.min(o.columns, picks.length), title, pictures: picks }
+  const [preview, setPreview] = useState<string | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  const [saved, setSaved] = useState<ExportResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const wanted = JSON.stringify(options)
+
+  useEffect(() => {
+    let live = true
+    const wait = setTimeout(() => {
+      api.prepareDownload('sheet', JSON.parse(wanted) as SheetOptions).then((path) => live && setPreview(path), act.failed)
+    }, PREVIEW_WAIT_MS)
+    return () => {
+      live = false
+      clearTimeout(wait)
+    }
+  }, [wanted])
+
+  const save = async () => {
+    const folder = await pickPath('folder', '保存拼图到文件夹').catch((error: unknown) => (act.failed(error), null))
+    if (!folder) return
+    setBusy(true)
+    try {
+      setSaved(await api.saveSheet(options, folder))
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <div className={`deliver-preview${shown === preview ? '' : ' loading'}`}>
+        {preview && <img src={preview} alt="拼图预览" onLoad={() => setShown(preview)} />}
+      </div>
+      <div className="deliver-body">
+        <Option label="标题">
+          <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+        </Option>
+        <Option label="每行">
+          <Choice
+            value={String(Math.min(o.columns, picks.length))}
+            options={[2, 3, 4, 5, 6].filter((n) => n <= Math.max(2, picks.length)).map((n) => ({ value: String(n), label: `${n} 张` }))}
+            onChange={(v) => set({ columns: Number(v) })}
+          />
+        </Option>
+        <Option label="格子">
+          <Choice
+            value={String(o.tile)}
+            options={[
+              { value: '240', label: '小' },
+              { value: '320', label: '中' },
+              { value: '480', label: '大' },
+            ]}
+            onChange={(v) => set({ tile: Number(v) })}
+          />
+        </Option>
+        <Option label="背景">
+          <Choice
+            value={o.background}
+            options={[
+              { value: 'dark', label: '星空深色' },
+              { value: 'white', label: '白色，适合打印' },
+            ]}
+            onChange={(v) => set({ background: v as SheetSettings['background'] })}
+          />
+        </Option>
+        <Option label="格式">
+          <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
+        </Option>
+      </div>
+      {saved && <Written result={saved} />}
+      <Actions>
+        <button className="link" disabled={!preview} onClick={() => preview && act.download(preview)}>
+          下载
+        </button>
+        <button className="deliver-primary" disabled={busy} onClick={() => void save()}>
+          保存到文件夹…
+        </button>
+      </Actions>
+    </>
+  )
+}
+
+/** Whether the page reached the kernel on this machine only, so a link made from its address works nowhere else. */
+export const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+
+/** What to say where share links are made or listed while the kernel is reached on this machine only. */
+export const LOOPBACK_NOTE = `当前通过本机地址（${location.host}）访问内核，链接仅在这台电脑上可用。如需分享给他人，请以远程模式启动内核（--host 指定网络地址），并从该地址打开 PiCreation 后再创建链接。`
+
+/** Copies a link; where the page may not write the clipboard, selects it in `field` for the user to copy by hand. */
+export async function copyLink(url: string, field?: HTMLInputElement | null): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(url)
+    toast('已复制链接')
+  } catch {
+    // A page served over plain HTTP to another machine has no clipboard access.
+    field?.select()
+    toast(
+      field ? `无法写入剪贴板，链接已选中，请按 ${navigator.platform.startsWith('Mac') ? '⌘C' : 'Ctrl+C'} 复制` : `无法写入剪贴板：${url}`,
+      8000,
+    )
+  }
+}
+
+function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
+  const [title, setTitle] = useState(store.state.project.name)
+  const [share, setShare] = useState<ShareInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  const link = useRef<HTMLInputElement>(null)
+  const url = share && shareUrl(location.origin, share)
+
+  const create = async () => {
+    setBusy(true)
+    try {
+      setShare(await api.createShare(picks, title))
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copy = () => url && copyLink(url, link.current)
+
+  return (
+    <>
+      <div className="deliver-body">
+        {share && url ? (
+          <Option label="链接">
+            <span className="deliver-link">
+              <input
+                ref={link}
+                className="deliver-input"
+                aria-label="分享链接"
+                readOnly
+                value={url}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <IconButton label="复制链接" small onClick={() => void copy()}>
+                <Copy />
+              </IconButton>
+            </span>
+          </Option>
+        ) : (
+          <Option label="标题">
+            <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+          </Option>
+        )}
+        <p className="deliver-note">
+          {share
+            ? '打开链接的人只能浏览这些图片并标记喜欢，无法访问项目的其他内容。访问次数与喜欢可在 设置 › 分享 中查看，也可在那里撤销链接。'
+            : '链接只读：对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'}
+        </p>
+        {loopback && <p className="deliver-note warn">{LOOPBACK_NOTE}</p>}
+      </div>
+      <Actions>
+        {share ? (
+          <button className="deliver-primary" onClick={() => void copy()}>
+            复制链接
+          </button>
+        ) : (
+          <button className="deliver-primary" disabled={busy} onClick={() => void create()}>
+            创建链接
+          </button>
+        )}
+      </Actions>
+    </>
+  )
+}

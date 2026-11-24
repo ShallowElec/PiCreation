@@ -1,0 +1,57 @@
+# Installers: an AppImage on Linux, NSIS on Windows, dmg and zip on macOS. `pnpm dist` builds them into dist/;
+# CI uploads them to a GitHub release together with the update files electron-updater reads (latest*.yml for the
+# stable channel, nightly*.yml for nightly builds).
+appId: com.shallowelec.picreation
+productName: PiCreation
+directories:
+  output: dist
+# The shell and the page are bundled into out/ by electron-vite, so no node_modules are packed into the app.
+files:
+  - out/**
+  - package.json
+# The kernel runs on its own Node, which cannot read inside app.asar, so the page it serves stays a real folder.
+asarUnpack:
+  - out/renderer/**
+extraResources:
+  # The built-in plugins, read by the plugin host from the resources folder of an installed app.
+  - from: ../../plugins
+    to: plugins
+    filter:
+      - '**/*'
+      - '!**/node_modules/**'
+      - '!**/*.test.ts'
+      - '!**/tsconfig.json'
+      - '!**/package.json'
+  # The kernel with sharp, and the Node it runs on; scripts/runtime.mjs puts both in dist/ before packaging.
+  - from: dist/kernel
+    to: kernel
+    filter:
+      - '**/*'
+      - '!pnpm-*.yaml'
+  # electron-builder never copies a node_modules at the top of a `from`, so the kernel's is a `from` of its own.
+  - from: dist/kernel/node_modules
+    to: kernel/node_modules
+    filter:
+      - '**/*'
+      - '!.bin/**'
+  - from: dist/node
+    to: node
+generateUpdatesFilesForAllChannels: true
+publish:
+  provider: github
+  owner: ShallowElec
+  repo: PiCreation
+# The package name is @picreation/desktop, which is no file name; the program and its window class are picreation.
+executableName: picreation
+linux:
+  target: [AppImage]
+  category: Graphics
+  syncDesktopName: true
+win:
+  target: [nsis]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  target: [dmg, zip]
+  category: public.app-category.graphics-design

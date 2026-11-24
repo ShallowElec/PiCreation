@@ -1,0 +1,93 @@
+/**
+ * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
+ * open, token included.
+ *
+ * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
+ * `{ type: 'failed', message }`; it shuts down after the last save when told `{ type: 'shutdown' }` or when the shell
+ * goes away.
+ */
+import { randomBytes } from 'node:crypto'
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { version } from '../package.json'
+import { serve, type Server } from './http'
+import { createKernel, type Kernel } from './kernel'
+
+/** What the kernel tells the shell that started it. */
+export type KernelReport = { type: 'ready'; port: number } | { type: 'failed'; message: string }
+/** What a shell tells the kernel it started. */
+export type ShellMessage = { type: 'shutdown' }
+
+const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
+  [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]... [--backend <id>] [--app-version <version>]`
+
+const { values } = parseArgs({
+  options: {
+    host: { type: 'string', default: '127.0.0.1' },
+    port: { type: 'string', default: '0' },
+    token: { type: 'string' },
+    data: { type: 'string' },
+    projects: { type: 'string' },
+    web: { type: 'string' },
+    'builtin-plugins': { type: 'string' },
+    plugins: { type: 'string', multiple: true, default: [] },
+    backend: { type: 'string' },
+    'app-version': { type: 'string' },
+  },
+})
+/** Settles once the message is on its way, so the kernel can exit right after without losing it. */
+const report = (message: KernelReport) =>
+  new Promise<void>((resolve) => (process.send ? process.send(message, undefined, {}, () => resolve()) : resolve()))
+
+if (!values.data || !values.projects) {
+  console.error(USAGE)
+  process.exit(2)
+}
+
+// A shell passes the token in the environment, out of the process list; plugins have no use for it.
+const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
+delete process.env['PICREATION_TOKEN']
+
+let kernel: Kernel
+let server: Server
+try {
+  kernel = await createKernel({
+    dataDir: resolve(values.data),
+    projectsDir: resolve(values.projects),
+    ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
+    pluginDirs: values.plugins.map((dir) => resolve(dir)),
+    version: values['app-version'] ?? version,
+    ...(values.backend ? { backend: values.backend } : {}),
+  })
+  server = await serve(kernel, {
+    host: values.host,
+    port: Number(values.port),
+    token,
+    ...(values.web ? { webRoot: resolve(values.web) } : {}),
+  })
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error)
+  console.error('[kernel] could not start:', error)
+  await report({ type: 'failed', message })
+  process.exit(1)
+}
+
+// A shell keeps the token to itself; its log need not have it.
+console.log(`[kernel] PiCreation ${kernel.version} on ${process.send ? server.url.replace(/\?.*$/, '') : server.url}`)
+await report({ type: 'ready', port: server.port })
+
+let stopping = false
+async function stop(): Promise<void> {
+  if (stopping) return
+  stopping = true
+  await server.close()
+  await kernel.close()
+  process.exit(0)
+}
+process.on('SIGINT', () => void stop())
+process.on('SIGTERM', () => void stop())
+process.on('message', (message: ShellMessage) => {
+  if (message.type === 'shutdown') void stop()
+})
+// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save.
+process.on('disconnect', () => void stop())

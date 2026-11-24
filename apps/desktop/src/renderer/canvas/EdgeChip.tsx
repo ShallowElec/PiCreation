@@ -1,0 +1,78 @@
+/**
+ * The tag in the middle of a line: what the line does, in the role's colour, and how strongly when that can be set.
+ * Opened, it changes the role, sets the strength, or takes the line away.
+ */
+import type { CSSProperties } from 'react'
+import { readImage, roleName, roles, type Role } from '@picreation/kernel/shared/image'
+import * as act from '../actions'
+import { roleHue } from '../labels'
+import { useStore, type Store } from '../store'
+import type { Point } from './camera'
+import { Chip, Field, MenuItem, Slider } from './controls'
+
+const roleNote: Record<Role, string> = {
+  reference: '照着它的内容和风格',
+  init: '在它上面改画',
+  control: '跟着它的布局',
+}
+
+const fixed2 = (v: number) => v.toFixed(2)
+
+export function EdgeChip({ store, id, role, to, at }: { store: Store; id: string; role: Role; to: string; at: Point }) {
+  const doc = useStore(store, (s) => s.doc)
+  const recipe = readImage(doc.nodes[to])?.recipe
+  const strength = !recipe ? undefined : role === 'init' ? recipe.strength : role === 'control' ? recipe.control.strength : undefined
+  const set = (value: number) =>
+    recipe && void act.setRecipe(store, to, role === 'init' ? { strength: value } : { control: { ...recipe.control, strength: value } })
+  return (
+    <span className="edge-chip" style={{ left: at.x, top: at.y, '--hue': roleHue[role] } as CSSProperties}>
+      <Chip
+        label={
+          <>
+            {roleName[role]}
+            {strength !== undefined && <span className="edge-strength">{fixed2(strength)}</span>}
+          </>
+        }
+        title="这条线：换作用、调强度、断开"
+      >
+        {(close) => (
+          <>
+            {roles.map((r) => (
+              <MenuItem
+                key={r}
+                picked={r === role}
+                onPick={() => {
+                  if (r !== role) void act.rewire(store, id, to, r)
+                  close()
+                }}
+              >
+                <span>
+                  <span className="role-dot" style={{ '--hue': roleHue[r] } as CSSProperties} />
+                  {roleName[r]}
+                </span>
+                <span className="quiet-inline">{roleNote[r]}</span>
+              </MenuItem>
+            ))}
+            {strength !== undefined && (
+              <div className="menu-field">
+                <Field label={role === 'init' ? '重绘强度' : '构图强度'}>
+                  <Slider value={strength} min={0} max={role === 'init' ? 1 : 2} step={0.05} format={fixed2} onCommit={set} />
+                </Field>
+              </div>
+            )}
+            <MenuItem
+              picked={false}
+              onPick={() => {
+                void act.disconnect(id)
+                close()
+              }}
+            >
+              断开
+              <span className="quiet-inline">Delete</span>
+            </MenuItem>
+          </>
+        )}
+      </Chip>
+    </span>
+  )
+}

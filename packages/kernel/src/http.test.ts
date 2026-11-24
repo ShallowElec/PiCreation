@@ -1,0 +1,199 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { NodeRecord } from '@picreation/core'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { serve, type Server } from './http'
+import { createKernel, type Kernel } from './kernel'
+import { PROTOCOL, type BackendInfo, type LogBatch, type LogState, type Session, type Update } from './shared/api'
+import { defaultRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+
+const TOKEN = 'test-token'
+const auth = { authorization: `Bearer ${TOKEN}` }
+/** The smallest PNG there is: one transparent pixel. */
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64')
+
+let dir = ''
+let kernel: Kernel
+let server: Server
+let base = ''
+/** The fake backend, once the plugin host has started it. */
+let backendReady: Promise<BackendInfo>
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-http-'))
+  // Only the fake backend, which paints without a GPU or network; the plugin host inherits how fast it pretends to be.
+  process.env['PICREATION_MOCK_STEP_MS'] = '0'
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  await mkdir(join(dir, 'web'))
+  await writeFile(join(dir, 'web', 'index.html'), '<!doctype html><title>PiCreation</title>')
+  kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    backend: 'fake',
+  })
+  backendReady = new Promise((resolve) => kernel.on('backend', (backend) => backend.ready && resolve(backend)))
+  server = await serve(kernel, { host: '127.0.0.1', port: 0, token: TOKEN, webRoot: join(dir, 'web') })
+  base = `http://127.0.0.1:${server.port}`
+})
+
+afterAll(async () => {
+  await server.close()
+  await kernel.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const call = async (name: string, ...args: unknown[]) => {
+  const res = await fetch(`${base}/rpc/${name}`, { method: 'POST', headers: auth, body: JSON.stringify(args) })
+  return { status: res.status, body: (await res.json()) as unknown }
+}
+
+/** Reads the event stream until `match` takes an event, then stops reading. */
+async function nextEvent<T>(channel: string, match: (payload: T) => boolean, cause: () => Promise<unknown>): Promise<T> {
+  const res = await fetch(`${base}/events`, { headers: auth })
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let text = ''
+  // The stream says it is connected before anything else, so the cause cannot run before the kernel listens.
+  while (!text.includes('\n\n')) text += (await reader.read()).value ?? ''
+  await cause()
+  try {
+    for (;;) {
+      for (const block of text.split('\n\n').slice(0, -1)) {
+        const [, name, data] = block.match(/^event: (.+)\ndata: (.+)$/) ?? []
+        if (name === channel && data && match(JSON.parse(data) as T)) return JSON.parse(data) as T
+      }
+      text = text.slice(text.lastIndexOf('\n\n') + 2)
+      const { value, done } = await reader.read()
+      if (done) throw new Error('the event stream ended')
+      text += value
+    }
+  } finally {
+    await reader.cancel()
+  }
+}
+
+const picture = (prompt: string, backend: BackendInfo): ImageParams => ({
+  name: prompt,
+  recipe: defaultRecipe({ model: '', tier: '', width: 256, height: 256, count: 1 }, backend, prompt),
+  results: [],
+  current: 0,
+  size: 260,
+  steps: [],
+  outputs: {},
+})
+
+describe('the HTTP layer', () => {
+  it('says what it is without a token, so a client can refuse a kernel of another protocol', async () => {
+    const res = await fetch(`${base}/hello`)
+    expect(await res.json()).toEqual({ app: 'PiCreation', version: '1.2.3', protocol: PROTOCOL })
+  })
+
+  it.each([
+    ['a call', '/rpc/session', 'POST'],
+    ['the event stream', '/events', 'GET'],
+    ['a picture', '/assets/x.png', 'GET'],
+    ['a preview', '/previews/x', 'GET'],
+    ['the page', '/', 'GET'],
+  ])('refuses %s without the token', async (_, path, method) => {
+    expect((await fetch(`${base}${path}`, { method })).status).toBe(401)
+  })
+
+  it('tells a person in a browser why, on a page, when the address has no token', async () => {
+    const res = await fetch(`${base}/`, { headers: { accept: 'text/html' } })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('content-type')).toContain('text/html')
+    expect(await res.text()).toContain('需要令牌')
+  })
+
+  it('answers calls with the token, and a failed call with its message', async () => {
+    const session = await call('session')
+    expect(session.status).toBe(200)
+    expect((session.body as Session).app.version).toBe('1.2.3')
+    expect(await call('removePlugin', 'nobody.nothing')).toEqual({ status: 500, body: { error: '内置插件无法卸载，可将其停用' } })
+    expect((await call('noSuchCall')).status).toBe(404)
+  })
+
+  it('pushes the change a call made to the event stream', async () => {
+    const update = await nextEvent<Update>(
+      'update',
+      (u) => u.broadcast.changes.some((c) => c.table === 'nodes'),
+      () => call('execute', { command: 'node.create', args: { type: 'note', position: { x: 1, y: 2 }, params: {} } }),
+    )
+    expect(update.broadcast.changes[0]?.after).toMatchObject({ type: 'note', position: { x: 1, y: 2 } })
+  })
+
+  it('stores an uploaded picture and serves it back for good', async () => {
+    const upload = await fetch(`${base}/assets`, { method: 'POST', headers: auth, body: PNG })
+    const { id } = (await upload.json()) as { id: string }
+    const res = await fetch(`${base}/assets/${id}`, { headers: auth })
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(PNG)
+    expect(res.headers.get('content-type')).toBe('image/png')
+    expect(res.headers.get('cache-control')).toContain('immutable')
+    const thumb = await fetch(`${base}/thumbs/${id}`, { headers: auth })
+    expect(thumb.headers.get('content-type')).toBe('image/jpeg')
+  })
+
+  it('lets a page in by the token in its address, with a cookie its pictures and events carry too', async () => {
+    const login = await fetch(`${base}/?token=${TOKEN}`, { redirect: 'manual' })
+    expect(login.status).toBe(302)
+    const cookie = login.headers.get('set-cookie')!
+    expect(cookie).toMatch(/HttpOnly; SameSite=Strict/)
+    const page = await fetch(`${base}/`, { headers: { cookie: cookie.split(';')[0]! } })
+    expect(await page.text()).toContain('<title>PiCreation</title>')
+  })
+
+  it('makes a picture with the fake backend in the plugin host', { timeout: 20_000 }, async () => {
+    const params = picture('灯塔', await backendReady)
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const id = (created.body as { result: { id: string } }).result.id
+    const made = (u: Update) => {
+      const change = u.broadcast.changes.find((c) => c.table === 'nodes' && c.id === id)
+      return readImage(change?.after as NodeRecord | undefined)?.results[0]
+    }
+    const update = await nextEvent<Update>(
+      'update',
+      (u) => made(u) !== undefined,
+      () => call('run', [id]),
+    )
+    expect(made(update)).toMatchObject({ width: 256, height: 256 })
+  })
+
+  it('gives pages what a plugin logs, with its level, on the event stream and when asked', { timeout: 20_000 }, async () => {
+    const params = picture('海边的灯塔', await backendReady)
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const id = (created.body as { result: { id: string } }).result.id
+    const drawn = (b: LogBatch) => b.entries.find((e) => e.message.includes('海边的灯塔'))
+    const batch = await nextEvent<LogBatch>(
+      'log',
+      (b) => drawn(b) !== undefined,
+      () => call('run', [id]),
+    )
+    expect(drawn(batch)).toMatchObject({ source: 'picreation.fake-backend', level: 'info' })
+    expect(((await call('logs')).body as LogState).entries).toContainEqual(drawn(batch))
+  })
+
+  it('shows the previews of a running picture and drops them when it is made', { timeout: 20_000 }, async () => {
+    const params = picture('夜晚的灯塔', await backendReady)
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const id = (created.body as { result: { id: string } }).result.id
+    const previews: Uint8Array[] = []
+    // Read as each preview is announced: the runs stay fast, so the next one may already have replaced it a moment later.
+    const stop = kernel.on('runs', (runs) => {
+      const run = runs.find((r) => r.node === id)
+      const png = run?.state === 'running' && run.preview !== undefined ? kernel.preview(id) : null
+      if (png && png !== previews.at(-1)) previews.push(png)
+    })
+    const finished = new Promise<void>((resolve) => kernel.on('runs', (runs) => previews.length && !runs.length && resolve()))
+    await call('run', [id])
+    await finished
+    stop()
+    expect(previews.length).toBeGreaterThan(0)
+    expect(Buffer.from(previews[0]!.subarray(1, 4)).toString('latin1')).toBe('PNG')
+    expect(kernel.preview(id)).toBeNull()
+    expect((await fetch(`${base}/previews/${id}`, { headers: auth })).status).toBe(404)
+  })
+})

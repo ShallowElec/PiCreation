@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { besides, zoneAt } from './geometry'
+import { aligned, besides, distributed, intersects, placeAround, snap, socketAt } from './geometry'
 
 describe('besides', () => {
   const source = { x: 0, y: 0, w: 200, h: 150 }
@@ -19,16 +19,102 @@ describe('besides', () => {
   })
 })
 
-describe('zoneAt', () => {
+describe('placeAround', () => {
+  const sizes = [
+    { w: 200, h: 100 },
+    { w: 200, h: 200 },
+    { w: 200, h: 100 },
+  ]
+
+  it('lays a few pictures out in one row centred on the point, middles level', () => {
+    expect(placeAround(sizes, { x: 0, y: 0 }, [])).toEqual([
+      { x: -340, y: -50 },
+      { x: -100, y: -100 },
+      { x: 140, y: -50 },
+    ])
+  })
+
+  it('goes into rows of ⌈√n⌉ for more', () => {
+    const rows = new Set(placeAround(Array(5).fill({ w: 100, h: 100 }), { x: 0, y: 0 }, []).map((p) => p.y))
+    expect(rows.size).toBe(2)
+  })
+
+  it('moves the block the least it can to clear the pictures already there', () => {
+    const taken = { x: -150, y: -150, w: 300, h: 300 }
+    const placed = placeAround(sizes, { x: 0, y: 0 }, [taken])
+    expect(placed.every((p, i) => !intersects({ ...p, ...sizes[i]! }, taken))).toBe(true)
+    // Eight gaps up or down keep a gap clear of it; sideways would take more.
+    expect(Math.abs(Math.min(...placed.map((p) => p.y)) - -100)).toBe(320)
+    expect(placed[0]?.x).toBe(-340)
+  })
+
+  it('takes a place inside the view over a nearer one outside it', () => {
+    const taken = { x: -150, y: -150, w: 300, h: 300 }
+    const view = { x: -400, y: -1000, w: 800, h: 1200 }
+    const placed = placeAround(sizes, { x: 0, y: 0 }, [taken], view)
+    expect(Math.max(...placed.map((p, i) => p.y + sizes[i]!.h))).toBeLessThan(-150)
+  })
+})
+
+describe('socketAt', () => {
   const target = { x: 0, y: 100, w: 300, h: 300 }
 
   it.each([
-    [90, 'reference'],
-    [150, 'reference'],
-    [250, 'init'],
-    [350, 'control'],
-    [500, 'control'],
-  ] as const)('gives a drop at y %d the role %s', (y, role) => {
-    expect(zoneAt(target, y)).toBe(role)
+    [90, ['reference', 'init', 'control'], 'reference'],
+    [250, ['reference', 'init', 'control'], 'init'],
+    [500, ['reference', 'init', 'control'], 'control'],
+    [380, ['reference', 'init'], 'init'],
+    [120, ['control'], 'control'],
+    [120, [], 'reference'],
+  ] as const)('snaps a line at y %d, with %j open, to %s', (y, usable, role) => {
+    expect(socketAt(target, y, usable)).toBe(role)
+  })
+})
+
+describe('aligned', () => {
+  const items = [
+    { id: 'a', rect: { x: 0, y: 0, w: 100, h: 50 } },
+    { id: 'b', rect: { x: 200, y: 100, w: 50, h: 100 } },
+  ]
+
+  it.each([
+    ['left', { a: { x: 0, y: 0 }, b: { x: 0, y: 100 } }],
+    ['center', { a: { x: 75, y: 0 }, b: { x: 100, y: 100 } }],
+    ['right', { a: { x: 150, y: 0 }, b: { x: 200, y: 100 } }],
+    ['bottom', { a: { x: 0, y: 150 }, b: { x: 200, y: 100 } }],
+  ] as const)('lines pictures up along the %s of the box around them', (how, expected) => {
+    expect(Object.fromEntries(aligned(items, how).map((m) => [m.id, m.position]))).toEqual(expected)
+  })
+})
+
+describe('distributed', () => {
+  it('leaves equal gaps between pictures and keeps the outer two in place', () => {
+    const moves = distributed(
+      [
+        { id: 'a', rect: { x: 0, y: 0, w: 100, h: 50 } },
+        { id: 'c', rect: { x: 500, y: 0, w: 100, h: 50 } },
+        { id: 'b', rect: { x: 120, y: 0, w: 200, h: 50 } },
+      ],
+      'x',
+    )
+    expect(moves.map((m) => [m.id, m.position.x])).toEqual([
+      ['a', 0],
+      ['b', 200],
+      ['c', 500],
+    ])
+  })
+})
+
+describe('snap', () => {
+  const other = { x: 300, y: 0, w: 200, h: 100 }
+
+  it('nudges a dragged picture so its edge lines up with a nearby one, and draws the guide', () => {
+    const result = snap({ x: 0, y: 103, w: 200, h: 100 }, [other], 8)
+    expect(result.dy).toBe(-3)
+    expect(result.guides).toEqual([{ axis: 'y', at: 100, from: 0, to: 500 }])
+  })
+
+  it('leaves a picture alone when nothing is within reach', () => {
+    expect(snap({ x: 0, y: 150, w: 120, h: 30 }, [other], 8)).toEqual({ dx: 0, dy: 0, guides: [] })
   })
 })

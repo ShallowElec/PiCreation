@@ -8,12 +8,35 @@
 
 一个 pnpm 工作区，包分三类：`apps/*`、`packages/*` 和 `plugins/*`。
 
-| 路径 | 包名 | 内容 |
-| --- | --- | --- |
-| `apps/desktop` | `@picreation/desktop` | Electron 应用。主进程打开一个沙箱化的窗口，持有打开的项目及其命令总线，运行生成，并启动插件宿主。preload 桥（`src/preload/`）是页面通往主进程的唯一途径。渲染进程（React）就是画布。 |
-| `packages/core` | `@picreation/core` | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由主进程运行。 |
-| `packages/plugin-api` | `@picreation/plugin-api` | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文。 |
-| `packages/starry` | `@picreation/starry` | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。 |
+| 路径                  | 包名                     | 内容                                                                                                                                                                                            |
+| --------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/desktop`        | `@picreation/desktop`    | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。 |
+| `packages/kernel`     | `@picreation/kernel`     | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，启动插件宿主，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                                                    |
+| `packages/core`       | `@picreation/core`       | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                     |
+| `packages/plugin-api` | `@picreation/plugin-api` | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文。                                                                                                          |
+| `packages/starry`     | `@picreation/starry`     | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。                                                                                                                      |
+
+## 进程
+
+一共三个进程：外壳、内核和插件宿主。
+
+内核（`packages/kernel`）就是应用本身。`createKernel(options)`（`src/kernel.ts`）打开项目，返回一个对象，带有 `Api`（`src/shared/api.ts`）的调用和事件；测试在进程内直接调用它。`serve`（`src/http.ts`）把它放到 HTTP 上，这是其他一切访问它的唯一途径：
+
+- 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入；返回结果的 JSON，或带 4xx、5xx 状态码的 `{ error }`。
+- 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`）。
+- 图片是 `GET /assets/<id>` 和 `GET /thumbs/<id>`（384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里）；id 是字节的哈希，所以可以永久缓存。`POST /assets` 存下请求体，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
+- `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
+- 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
+
+其余请求都需要令牌：`Authorization: Bearer <令牌>`，或者页面第一次打开 `/?token=<令牌>` 时拿到的 HttpOnly、SameSite=Strict 的 cookie，这样 `<img>` 和 EventSource 也会带上它。cookie 以端口命名，因为浏览器不按端口区分 cookie。分享链接是例外：它带着自己的密钥，只能打开这一个分享（见[导出与分享](#导出与分享)）。
+
+`picreation-kernel`（`src/cli.ts`，由 `pnpm build` 构建为 `dist/cli.js`）接受 `--data`、`--projects`、`--host`（127.0.0.1）、`--port`（0，即任一空闲端口）、`--token`（或 `PICREATION_TOKEN`；都没有就随机生成）、`--web`、`--builtin-plugins`、`--plugins`（可重复）、`--backend` 和 `--app-version`，并打印要打开的地址（含令牌）。它需要 `engines` 里写的 Node（26）：插件的 host 代码靠类型剥离运行，至少要 23.6，这里取当前的 LTS。要对网络提供服务，给 `--host` 一个地址或 `0.0.0.0`，再加固定的 `--port`；那边的浏览器拿到完整界面。没有 TLS：令牌守住内核，网络通过 SSH 隧道或 Tailscale 这类私有网络到达。
+
+桌面外壳（`apps/desktop/src/main/`）在一个独立的 Node 上 fork 出内核，从不用 Electron 自带的 Node：内核要在没有任何外壳时同样运行，而且 sharp 在 Linux 上的 Electron 里会崩溃（[electron/electron#46323](https://github.com/electron/electron/issues/46323)）。安装好的应用在资源目录里带着这个 Node，旁边是内核和 sharp（`apps/desktop/scripts/runtime.mjs` 由 `pnpm dist` 运行，从 nodejs.org 下载固定的版本，用它的 SHASUMS256.txt 校验，并缓存在 `~/.cache/picreation/node`）；从源码运行时，外壳用 `PICREATION_NODE` 或 PATH 上的 `node`，比内核 `engines` 要求旧的会拒绝。插件宿主跑在内核的 Node 上。外壳通过环境变量（而不是进程列表里可见的参数）传入新生成的令牌，在 127.0.0.1 上用端口 0，等内核发来 `{ type: 'ready', port }`，再打开窗口访问 `http://127.0.0.1:<端口>/?token=…`。内核的输出并入应用的输出。退出时发送 `{ type: 'shutdown' }`，等内核保存完最后一次后退出；外壳没了，内核会自己停下；内核意外退出，应用提示后结束。开发时页面来自 electron-vite 的开发服务器，它把内核的路由转给 47613 端口（`PICREATION_DEV_KERNEL_PORT`）上的内核。
+
+preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shell.ts`）：系统的文件和文件夹对话框，在文件管理器里显示文件夹或文件（文件只显示，从不打开），把 PNG 和文字一起放到系统剪贴板，把项目里的图片文件拖出窗口（由页面的 `dragstart` 触发，经 `webContents.startDrag`，拖出的是临时文件夹里以图名命名的副本），Electron 和 Chromium 的版本，以及通过 electron-updater 的更新，页面把更新通道和是否自动检查告诉它。浏览器没有外壳：在那里，路径用文件浏览器（`src/renderer/chrome/FileBrowser.tsx`）选择，背后是内核的 `listFolder` 和 `folderRoots`，它们列出内核所在用户能读的任何文件夹：持有令牌的人就是主人。“在文件夹中显示”和更新设置会隐藏，链接在新标签页打开，图的配方条提供下载而不是拖出，复制时只有浏览器允许页面写入（安全来源）才会把图片放进剪贴板。
+
+事件流断开时，页面在顶部说明，0.5 秒后重连，等待时间逐次加倍，最多 15 秒，连上后重新获取整个会话。另一个项目打开时（`project`），页面重新加载。
 
 ## 文档和命令
 
@@ -23,32 +46,49 @@
 
 ## 项目、图和生成
 
-一个项目是一个文件夹：`project.json` 存名字和文档，`assets/` 存所有图片，文件名是图片字节的 SHA-256（`apps/desktop/src/main/project.ts`）。主进程打开上次用的项目，没有就打开 `文档/PiCreation/未命名项目`；`PICREATION_HOME` 可以把项目和偏好设置挪到别处。页面通过 preload 桥把命令发给主进程的命令总线，并根据主进程的广播维护一份文档副本（`src/renderer/store.ts`）；每次修改后主进程都会保存项目。
+一个项目是一个文件夹：`project.json` 存名字和文档，`assets/` 存所有图片，文件名是图片字节的 SHA-256（`packages/kernel/src/project.ts`）。内核打开上次用的项目，没有就打开项目文件夹里的 `未命名项目`（桌面应用里是 `文档/PiCreation`）；桌面应用里 `PICREATION_HOME` 可以把项目和偏好设置挪到别处。页面把命令发给内核的命令总线，并根据它的广播维护一份文档副本（`apps/desktop/src/renderer/store.ts`）；每次修改后内核都会保存项目。
 
-每个节点都是一张图（`type: "image"`，`src/shared/image.ts`）。它的 params 包括：名字；配方（描述、不要出现的内容、模型、档位、LoRA、采样器、调度器、步数、CFG、VAE、CLIP skip、种子、尺寸、张数），导入的图为 `null`；历次生成的结果，每个结果记着生成它的配方和输入图；当前结果；以及它在画布上的宽度。连线把源头的当前图作为参考、重绘的底图或要遵循的构图送进目标（`to.port` 为 `reference`、`init` 或 `control`）。每次修改图的 params 前，主进程都会先校验；`image.setRecipe` 只改传入的那几个配方字段。“过时”是算出来的，不存储：当前结果的配方或输入图与节点现在的不同。
+每个节点都是一张图（`type: "image"`，`packages/kernel/src/shared/image.ts`）。它的 params 包括：名字；配方（描述、不要出现的内容、模型、档位、LoRA、采样器、调度器、步数、CFG、VAE、CLIP skip、种子、尺寸、张数），导入的图为 `null`；历次生成的结果，每个结果记着生成它的配方和输入图；当前结果；以及它在画布上的宽度。连线把源头的当前图作为参考、重绘的底图或要遵循的构图送进目标（`to.port` 为 `reference`、`init` 或 `control`）。每次修改图的 params 前，内核都会先校验；`image.setRecipe` 只改传入的那几个配方字段。“过时”是算出来的，不存储：当前结果的配方或输入图与节点现在的不同。
 
-生成队列（`src/main/runs.ts`）按请求顺序一次跑一张图，用的是入队时那张图的配方和输入。生成完的图由一条 `system` 命令加入，所以撤销能撤回生成前后的编辑，但不会单独撤回一次生成。目前唯一的后端是 mock（`src/main/backend.ts`），它按描述里的词和参数画一张场景；`PICREATION_MOCK_STEP_MS` 设定每一步假装要花多久。
+图还带着它的编辑步骤（`packages/kernel/src/shared/steps.ts`：局部重绘、扩图、放大、裁剪和调色）和每一步最近的输出。每一步读前一步的输出，第一步读当前结果；输出是用这个输入、按步骤现在的设置做出来的，就是最新的。图显示的、连线送出去的，是最后一个最新的输出（`shownResult`），所以某一步有了新输出，被它喂的图就过时了。`image.setSteps` 整个替换步骤列表。运行步骤（`packages/kernel/src/edits.ts`）只按顺序跑过时的那些：裁剪和调色在内核里直接处理像素，其余的带着底图和蒙版调用引擎，结果再按蒙版混回去，没涂到的地方保持原样。混合前先把重绘结果的色调对齐到蒙版保留区域的原图（`matchTone`）：引擎重绘出来的图即使在保留区域也会偏几个色阶，不对齐接缝就会露出来。
 
-画布（`src/renderer/canvas/`）是 DOM，由一个 CSS 变换（即摄像机）移动。选中的图下方，以及还没生成的新图下方，有一条配方条，放大多数生成要用的设置。打开一张图时，同一个摄像机倾斜进 3D，在图下方叠出几张和图一样大的卡片，每张对应一组不常改的设置（采样、LoRA、模型、输入），卡片上只写这一层是什么。摄像机一次正对一张卡片，旁边的面板用来改这张卡片的设置。
+生成队列（`packages/kernel/src/runs.ts`）按请求顺序一次跑一张图，用的是入队时那张图的配方和输入；一次运行是生成这张图，或者跑它的编辑步骤。生成图片时，后端可以反复改写内核在请求里指定的预览 PNG，并在进度里告知（`Progress.preview`）；内核立即读取，只在内存里保留最新的一张，计数写在运行状态里，运行结束即丢弃。生成完的图由一条 `system` 命令加入，所以撤销能撤回生成前后的编辑，但不会单独撤回一次生成。目前唯一的后端是 mock（`packages/kernel/src/backend.ts`），它按描述里的词和参数画一张场景；`PICREATION_MOCK_STEP_MS` 设定每一步假装要花多久。
+
+图片通过 `importImage`（页面手里的字节）或 `importUrl`（内核自己下载的 http 或 https 地址，最多 50 MB、30 秒，`packages/kernel/src/fetchPicture.ts`；GIF、AVIF、HEIF 和 TIFF 转成 PNG）进入项目。之后 `pictureInfo` 给出存下的图的尺寸和文件里带的配方（`embedded.ts`）：PiCreation 自己的，A1111 和 Forge 的 `parameters`（PNG 文本、EXIF UserComment 或 XMP），或 ComfyUI 的 `prompt` 或 `workflow` 图，叠加在新图默认的配方上。这样的图导入时带着这份配方，可以重新生成。在画布上，粘贴或拖入（`canvas/incoming.ts`）可以带来在 PiCreation 里复制的图、图片文件、复制或拖入的网页中的图片或图片地址、配方文件的文本，其他文字则作为新图的描述；图片落在指针周围，不与其他图重叠，落在一张图的左边缘时像连线一样成为它的输入。
+
+画布（`apps/desktop/src/renderer/canvas/`）是 DOM，由一个 CSS 变换（即摄像机）移动。选中的图下方，以及还没生成的新图下方，有一条配方条，放大多数生成要用的设置。打开一张图时，同一个摄像机倾斜进 3D，在图下方叠出几张和图一样大的卡片，每张对应一组不常改的设置（采样、LoRA、模型、输入），卡片上只写这一层是什么。摄像机一次正对一张卡片，旁边的面板用来改这张卡片的设置。
+
+## 导出与分享
+
+图片有四种方式离开应用，取的都是图显示的样子（经过编辑步骤之后），或者喜欢但没在显示的候选图生成时的样子（`packages/kernel/src/delivery.ts`、`shares.ts`、`zip.ts`，以及 `src/shared/delivery.ts` 和 `recipe.ts`）。页面通过同一张卡片发起，卡片从按下的按钮展开（`apps/desktop/src/renderer/chrome/ExportCard.tsx`）。
+
+- 导出：sharp 把每张图编码为 PNG、JPEG 或 WebP，尺寸可以是原始、指定长边（不放大）或倍数，文件名按 `{name}`、`{n}`、`{seed}`、`{date}` 组成的规则生成，不覆盖已有文件。保留配方时，PNG 带两个 iTXt 块：`parameters` 是其他图像工具读取的文本格式，`picreation` 是 JSON；JPEG 和 WebP 以 XMP 带同样内容。不保留时文件不带任何元数据。内核写入它所在机器上的文件夹，并通过 `export` 报告进度；或者用 `ZipWriter`（不压缩条目、UTF-8 文件名、不支持 zip64）流式输出一个 zip。
+- 拼图：把多张图排成网格的一张图，顶部是标题和日期，每张图下方是名称以及模型、步数和种子；文字由 sharp 以 SVG 绘制，使用系统的 sans-serif 字体。
+- 配方文件：`.picreation-recipe.json`，带版本号并用 zod 校验，保存图的配方、编辑步骤的设置（不含蒙版）以及图之间的连线。页面负责写出和读取；导入时把这些图作为一步可撤销的粘贴加到画布上，尚未生成。
+- 分享链接：若干张图的快照，带自己的密钥，按项目保存在数据文件夹的 `shares/` 中，无论打开的是哪个项目都可访问。`/s/<id>?k=<密钥>` 返回 `share.html`，这是和应用页面一起构建的一个小页面；凭密钥可以访问 `GET /s/<id>/data`、`GET /s/<id>/p/<n>` 和 `/t/<n>`（原图和小图）、`POST /s/<id>/like`，以及 `share.html` 引用的文件，其他一概不能访问。访客的喜欢（可附名字）和访问次数记在分享上，不写进项目。链接使用页面访问内核时的地址，所以页面在 127.0.0.1 上时会说明链接只在本机可用。
 
 ## 插件
 
-窗口加载完后，主进程读取工作区的 `plugins/` 文件夹，以及 `PICREATION_PLUGIN_DIRS`（分隔方式同 `PATH`）里每个文件夹下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
+内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
 
-插件的 host 入口都在同一个插件宿主进程里运行（Electron utility process，`apps/desktop/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，主进程最多重启它 3 次，之后不再重启；有两次崩溃时都正在激活的插件从此停用，其他插件照常激活。这是按时间判断的，所以一个在激活之后才把宿主弄崩的插件，可能让另一个插件背锅。每记一次都用掉 3 次重启中的一次，所以如果有两个插件都在激活时弄崩宿主，重启次数会用完，宿主就此停下。窗口始终正常工作。
+插件的 host 入口都在同一个插件宿主进程里运行，由内核 fork 出来（`packages/kernel/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，内核最多重启它 3 次，之后不再重启；有两次崩溃时都正在激活的插件从此停用，其他插件照常激活。这是按时间判断的，所以一个在激活之后才把宿主弄崩的插件，可能让另一个插件背锅。每记一次都用掉 3 次重启中的一次，所以如果有两个插件都在激活时弄崩宿主，重启次数会用完，宿主就此停下。窗口始终正常工作。
+
+插件用 `context.log(message, level)` 写应用日志，级别为 `info`、`warn` 或 `error`（`packages/kernel/src/logs.ts`）。内核以 `kernel` 为来源记下自己的重要事件：插件激活、失败或被停用，宿主重启，跳过的插件文件夹，运行和保存失败。它在内存里保留最新的 1000 行供 `logs()` 读取，新行在 `log` 上最多每 250 ms 推送一次，并统计警告和错误，直到页面调用 `markLogsSeen()`；每一行都打印到内核的控制台，并追加到数据文件夹的 `logs/kernel.log`，超过 2 MB 后重新开始，上一份保留为 `kernel.1.log`。moss 插件记下 moss-server 的 stderr 和 `log` 事件、生成结束时 `done` 报告的警告（前面是描述的开头），以及引擎无法启动或退出。页面在角落图标行打开的面板里显示日志（`apps/desktop/src/renderer/chrome/LogPanel.tsx`），图标上标出未读的数量。
 
 ## 包边界
 
 `eslint.config.mjs` 会拦下越界的包 import；用相对路径引用其他包的情况靠审查发现。规则已经覆盖了还没建的包，所以从它们的第一个文件起就生效。
 
-| 代码所在 | 可以 import |
-| --- | --- |
-| `packages/starry` | 不依赖其他工作区包，不依赖 Electron |
-| `packages/plugin-api` | 不依赖任何工作区包、Node 或 Electron |
-| `packages/core` | 只能依赖 `@picreation/plugin-api`；不依赖 Node 和 Electron |
-| `plugins/*` | `@picreation/plugin-api`，界面部分可以用 `@picreation/starry` |
-| `apps/desktop/src/renderer` | 不依赖 Electron 和 Node，也不 import 主进程或插件宿主的代码 |
+| 代码所在                     | 可以 import                                                                                                       |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `packages/starry`            | 不依赖其他工作区包，不依赖 Electron                                                                               |
+| `packages/plugin-api`        | 不依赖任何工作区包、Node 或 Electron                                                                              |
+| `packages/core`              | 只能依赖 `@picreation/plugin-api`；不依赖 Node 和 Electron                                                        |
+| `packages/kernel`            | `@picreation/core` 和 `@picreation/plugin-api`；不依赖 Electron                                                   |
+| `packages/kernel/src/shared` | `@picreation/core` 和 `@picreation/plugin-api`；不依赖 Node，也不 import `shared/` 以外的内核代码                 |
+| `plugins/*`                  | `@picreation/plugin-api`，界面部分可以用 `@picreation/starry`                                                     |
+| `apps/desktop/src/renderer`  | 不依赖 Electron 和 Node；内核只能用 `@picreation/kernel/shared/*`，其余走 HTTP；不 import 主进程或 preload 的代码 |
 
 ## 工具链
 
-Node 和 pnpm 的版本固定在 `.nvmrc` 和 `package.json` 里。TypeScript 停在 6.0，因为 typescript-eslint 还不支持 7。ESLint 查 bug 并守住上面的边界，Prettier 管格式，Vitest 跑紧挨源文件的测试，knip 报告没用到的代码和依赖，jscpd 报告重复代码。electron-vite 负责构建应用，Playwright 在端到端测试里驱动构建好的应用；`apps/desktop/e2e/run.mjs` 在 Linux 上用 xvfb 运行它们，所以在 Linux 上不会在桌面上开窗口。
+Node 和 pnpm 的版本固定在 `.nvmrc` 和 `package.json` 里。TypeScript 停在 6.0，因为 typescript-eslint 还不支持 7。ESLint 查 bug 并守住上面的边界，Prettier 管格式，Vitest 跑紧挨源文件的测试，knip 报告没用到的代码和依赖，jscpd 报告重复代码。Vite 把内核构建到 `packages/kernel/dist`，electron-vite 构建外壳和页面；`pnpm build` 两者都跑。Playwright 在端到端测试里驱动构建好的应用，并在 `browser.e2e.ts` 里用 Chrome 驱动单独运行的内核；`apps/desktop/e2e/run.mjs` 在 Linux 上用 xvfb 运行它们，所以在 Linux 上不会在桌面上开窗口。

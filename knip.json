@@ -3,6 +3,9 @@
   "workspaces": {
     "apps/desktop": {
       "entry": ["e2e/fixtures/**/host.ts"]
+    },
+    "plugins/*": {
+      "entry": ["host/index.ts"]
     }
   }
 }

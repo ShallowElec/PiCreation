@@ -1,10 +1,93 @@
-import type { Api } from '../shared/api'
+/**
+ * The kernel as the page reaches it: the same calls and events as in-process, over the HTTP of the kernel that served
+ * this page. Calls carry the kernel's cookie, which the page got when it was first opened with the token.
+ */
+import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
 
-declare global {
-  interface Window {
-    /** Set by the preload script. */
-    picreation: Api
-  }
+/** The kernel's `{ error }` as an Error, or a word on the status when it gave none. */
+async function answer(res: Response): Promise<unknown> {
+  const body = (await res.json()) as unknown
+  if (!res.ok) throw new Error((body as { error?: string } | null)?.error ?? `内核没有答应（${res.status}）`)
+  return body
 }
 
-export const api: Api = window.picreation
+const call =
+  (name: string) =>
+  async (...args: unknown[]): Promise<unknown> =>
+    answer(await fetch(`/rpc/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) }))
+
+const listeners = new Map<Channel, Set<(payload: never) => void>>()
+const connection = new Set<(online: boolean) => void>()
+
+/** How long, in ms, to wait before the first try to reconnect, and at most between later ones. */
+const RETRY_FIRST_MS = 500
+const RETRY_MAX_MS = 15_000
+
+let online = true
+let wait = RETRY_FIRST_MS
+/** Settles `start` once the stream first opens. */
+let opened = () => {}
+
+/**
+ * The one event stream. When it drops, it is opened again after a wait that doubles each time, and connection
+ * listeners hear `false` and then, once it is back, `true`: the page may have missed events in between.
+ */
+function listen(): void {
+  const source = new EventSource('/events')
+  for (const channel of CHANNELS) {
+    source.addEventListener(channel, (event) => {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as never
+      for (const listener of listeners.get(channel) ?? []) listener(payload)
+    })
+  }
+  source.addEventListener('open', () => {
+    wait = RETRY_FIRST_MS
+    opened()
+    if (online) return
+    online = true
+    for (const listener of connection) listener(true)
+  })
+  source.addEventListener('error', () => {
+    // EventSource would retry by itself, but at its own steady pace and without saying it was gone.
+    source.close()
+    if (online) {
+      online = false
+      for (const listener of connection) listener(false)
+    }
+    setTimeout(listen, wait)
+    wait = Math.min(wait * 2, RETRY_MAX_MS)
+  })
+}
+
+export const api: Api = {
+  ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<Api, 'importImage' | 'on'>),
+  importImage: async (bytes) => {
+    const res = await fetch('/assets', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer> })
+    return ((await answer(res)) as { id: string }).id
+  },
+  on(channel, listener) {
+    const set = listeners.get(channel) ?? new Set()
+    listeners.set(channel, set)
+    set.add(listener as (payload: never) => void)
+    return () => set.delete(listener as (payload: never) => void)
+  },
+}
+
+/** Listens for the event stream dropping (`false`) and coming back (`true`). */
+export function onConnection(listener: (online: boolean) => void): void {
+  connection.add(listener)
+}
+
+/**
+ * Checks that the kernel speaks this page's protocol and opens the event stream; settles once it is open, so a session
+ * asked for after it misses no change.
+ */
+export async function start(): Promise<void> {
+  const hello = (await (await fetch('/hello')).json()) as Hello
+  if (hello.protocol !== PROTOCOL)
+    throw new Error(`这个页面和内核 ${hello.version} 不匹配（协议 ${PROTOCOL} 对 ${hello.protocol}），请刷新页面`)
+  await new Promise<void>((resolve) => {
+    opened = resolve
+    listen()
+  })
+}

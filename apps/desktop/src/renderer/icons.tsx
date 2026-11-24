@@ -1,0 +1,267 @@
+/**
+ * The app's icons: thin round strokes on a 24-unit grid, in the text colour. Drawn here because the app needs a dozen
+ * and a dozen paths are shorter than a dependency.
+ */
+import type { MouseEvent, ReactNode } from 'react'
+
+function Icon({ children, size = 18, filled }: { children: ReactNode; size?: number; filled?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill={filled ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  )
+}
+
+/** The four-point star with rounded tips: the app's mark, and the button everything else unfolds from. */
+export const Star = ({ size }: { size?: number }) => (
+  <Icon size={size} filled>
+    <path d="M12 2.5C12.7 8 16 11.3 21.5 12 16 12.7 12.7 16 12 21.5 11.3 16 8 12.7 2.5 12 8 11.3 11.3 8 12 2.5Z" />
+  </Icon>
+)
+
+export const Back = () => (
+  <Icon>
+    <path d="M14.5 6 8.5 12l6 6" />
+  </Icon>
+)
+
+export const Folder = () => (
+  <Icon>
+    <path d="M3.5 7.5a2 2 0 0 1 2-2h3.7l2 2h7.3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+  </Icon>
+)
+
+export const Undo = () => (
+  <Icon>
+    <path d="M8.5 13.5 4 9l4.5-4.5" />
+    <path d="M4 9h10a5.5 5.5 0 0 1 0 11h-2.5" />
+  </Icon>
+)
+
+export const Redo = () => (
+  <Icon>
+    <path d="M15.5 13.5 20 9l-4.5-4.5" />
+    <path d="M20 9H10a5.5 5.5 0 0 0 0 11h2.5" />
+  </Icon>
+)
+
+export const Zoom = () => (
+  <Icon>
+    <circle cx="10.5" cy="10.5" r="6" />
+    <path d="m15 15 5 5" />
+  </Icon>
+)
+
+export const Queue = () => (
+  <Icon>
+    <path d="M5 6.5h14M5 12h14M5 17.5h8" />
+  </Icon>
+)
+
+/** The log: an engine's console, a prompt and a line of output. */
+export const Log = () => (
+  <Icon>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="m7.5 9.5 3 2.5-3 2.5M13 15h3.5" />
+  </Icon>
+)
+
+export const Models = () => (
+  <Icon>
+    <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z" />
+    <path d="M12 12 20 7.5M12 12v9M12 12 4 7.5" />
+  </Icon>
+)
+
+export const Settings = () => (
+  <Icon>
+    <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+    <circle cx="15" cy="7" r="2" />
+    <circle cx="9" cy="17" r="2" />
+  </Icon>
+)
+
+/** Another picture from the same recipe. */
+export const Variant = () => (
+  <Icon>
+    <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
+    <path d="M5.5 15.5h-.5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h9A1.5 1.5 0 0 1 15.5 5v.5" />
+  </Icon>
+)
+
+/** The picture's detail layers. */
+export const Layers = () => (
+  <Icon>
+    <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8z" />
+    <path d="m3.5 12.5 8.5 4.5 8.5-4.5" />
+    <path d="m3.5 16.5 8.5 4.5 8.5-4.5" />
+  </Icon>
+)
+
+/** Make the picture: the star again, since making pictures is what the app is. */
+export const Generate = () => <Star size={16} />
+
+/** Make it again, or once more. */
+export const Again = () => (
+  <Icon size={16}>
+    <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" />
+    <path d="M19.5 4.5v4.5H15" />
+  </Icon>
+)
+
+const Close = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+  </Icon>
+)
+
+/** Line pictures up: a guide line and two bars against it, one icon per edge and middle. */
+const align = {
+  left: 'M4 4v16M8 7h11M8 13h7',
+  center: 'M12 4v16M6 7h12M8.5 13h7',
+  right: 'M20 4v16M5 7h11M9 13h7',
+  top: 'M4 4h16M7 8v11M13 8v7',
+  middle: 'M4 12h16M7 6v12M13 8.5v7',
+  bottom: 'M4 20h16M7 5v11M13 9v7',
+} as const
+
+export const Align = ({ how }: { how: keyof typeof align }) => (
+  <Icon>
+    <path d={align[how]} strokeWidth={2.2} />
+  </Icon>
+)
+
+/** Even out the gaps: three bars with equal space between them, across or down. */
+export const Distribute = ({ axis }: { axis: 'x' | 'y' }) => (
+  <Icon>
+    <path d={axis === 'x' ? 'M5 6v12M12 8v8M19 6v12' : 'M6 5h12M8 12h8M6 19h12'} strokeWidth={2.2} />
+  </Icon>
+)
+
+export const Trash = () => (
+  <Icon>
+    <path d="M4.5 7h15M10 7V5h4v2M6.5 7l1 13h9l1-13" />
+  </Icon>
+)
+
+/** A frame around things: put them in a group. */
+export const Frame = () => (
+  <Icon>
+    <rect x="4" y="6" width="16" height="13" rx="2.5" strokeDasharray="3 2.5" />
+    <path d="M4 3.5h6" />
+  </Icon>
+)
+
+/** A heart: liked, filled; not, an outline. */
+export const Heart = ({ filled }: { filled?: boolean }) => (
+  <Icon>
+    <path d="M12 19.5s-7-4.4-7-9.6A3.9 3.9 0 0 1 12 7.6a3.9 3.9 0 0 1 7 2.3c0 5.2-7 9.6-7 9.6z" fill={filled ? 'currentColor' : 'none'} />
+  </Icon>
+)
+
+/** Pictures side by side: compare them. */
+export const Compare = () => (
+  <Icon>
+    <rect x="3.5" y="6" width="7.5" height="12" rx="1.8" />
+    <rect x="13" y="6" width="7.5" height="12" rx="1.8" />
+  </Icon>
+)
+
+/** Out of the app: an arrow rising out of a tray. */
+export const Export = () => (
+  <Icon>
+    <path d="M12 14.5V4M8 7.5 12 3.8l4 3.7" />
+    <path d="M5 13.5v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" />
+  </Icon>
+)
+
+/** Into the app: an arrow sinking into a tray. */
+export const Import = () => (
+  <Icon>
+    <path d="M12 3.8v10.5M8 10.8l4 3.7 4-3.7" />
+    <path d="M5 13.5v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" />
+  </Icon>
+)
+
+/** A contact sheet: pictures in a grid. */
+export const Sheet = () => (
+  <Icon>
+    <rect x="4" y="4" width="7" height="7" rx="1.6" />
+    <rect x="13" y="4" width="7" height="7" rx="1.6" />
+    <rect x="4" y="13" width="7" height="7" rx="1.6" />
+    <rect x="13" y="13" width="7" height="7" rx="1.6" />
+  </Icon>
+)
+
+/** A link to share: two rings holding each other. */
+export const Share = () => (
+  <Icon>
+    <path d="M10.2 13.8a3.6 3.6 0 0 0 5.1 0l3-3a3.6 3.6 0 0 0-5.1-5.1l-1.2 1.2" />
+    <path d="M13.8 10.2a3.6 3.6 0 0 0-5.1 0l-3 3a3.6 3.6 0 0 0 5.1 5.1l1.2-1.2" />
+  </Icon>
+)
+
+/** A recipe: a page of lines. */
+export const Recipe = () => (
+  <Icon>
+    <path d="M7 3.5h7l4 4v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z" />
+    <path d="M14 3.5v4h4M8.5 12h7M8.5 15.5h5" />
+  </Icon>
+)
+
+/** Copy: two pages, one over the other. */
+export const Copy = () => (
+  <Icon size={16}>
+    <rect x="8.5" y="8.5" width="11" height="11" rx="2.2" />
+    <path d="M15.5 8.5V6.7a2.2 2.2 0 0 0-2.2-2.2H6.7a2.2 2.2 0 0 0-2.2 2.2v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8" />
+  </Icon>
+)
+
+/** A round button showing only an icon; its name is read out and shown as a tip on hover. */
+export function IconButton({
+  label,
+  primary,
+  small,
+  onClick,
+  children,
+}: {
+  label: string
+  primary?: boolean
+  small?: boolean
+  onClick(event: MouseEvent<HTMLButtonElement>): void
+  children: ReactNode
+}) {
+  return (
+    <button
+      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}`}
+      aria-label={label}
+      data-tip={label}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  )
+}
+
+/** The run button for a picture: its word (生成, 再生成一张, 重新生成, 重试) is its name, the icon says first or again. */
+export const RunButton = ({ label, small, onClick }: { label: string; small?: boolean; onClick(): void }) => (
+  <IconButton label={label} primary small={small} onClick={onClick}>
+    {label === '生成' ? <Generate /> : <Again />}
+  </IconButton>
+)
+
+export const CancelButton = ({ label = '取消', small, onClick }: { label?: string; small?: boolean; onClick(): void }) => (
+  <IconButton label={label} small={small} onClick={onClick}>
+    <Close size={16} />
+  </IconButton>
+)

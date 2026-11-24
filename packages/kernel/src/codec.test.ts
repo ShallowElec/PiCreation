@@ -1,0 +1,52 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import sharp from 'sharp'
+import { afterEach, describe, expect, it } from 'vitest'
+import { codec, thumbnail } from './codec'
+
+let dir = ''
+afterEach(() => rm(dir, { recursive: true, force: true }))
+
+/** A 2×1 picture file made from `channels` bytes per pixel. */
+async function file(channels: 1 | 3 | 4, bytes: number[]): Promise<string> {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-codec-'))
+  const path = join(dir, 'p.png')
+  await writeFile(
+    path,
+    await sharp(Buffer.from(bytes), { raw: { width: 2, height: 1, channels } })
+      .png()
+      .toBuffer(),
+  )
+  return path
+}
+
+describe('codec', () => {
+  it.each([
+    ['gray', 1 as const, [10, 200], [10, 10, 10, 255, 200, 200, 200, 255]],
+    ['RGB without alpha', 3 as const, [255, 0, 0, 0, 0, 255], [255, 0, 0, 255, 0, 0, 255, 255]],
+    ['RGBA', 4 as const, [1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 3, 4, 5, 6, 7, 8]],
+  ])('reads a %s picture as RGBA pixels', async (_, channels, bytes, rgba) => {
+    expect(await codec.read(await file(channels, bytes))).toEqual({ width: 2, height: 1, data: Uint8Array.from(rgba) })
+  })
+
+  it('encodes pixels as a PNG that reads back the same', async () => {
+    const bitmap = { width: 2, height: 1, data: Uint8Array.from([9, 8, 7, 255, 1, 2, 3, 128]) }
+    dir = await mkdtemp(join(tmpdir(), 'picreation-codec-'))
+    await writeFile(join(dir, 'out.png'), await codec.encode(bitmap))
+    expect(await codec.read(join(dir, 'out.png'))).toEqual(bitmap)
+  })
+
+  it('resizes to exactly the size asked for, also changing the aspect', async () => {
+    const out = await codec.resize({ width: 2, height: 1, data: new Uint8Array(8).fill(255) }, 3, 3)
+    expect([out.width, out.height, out.data.length]).toEqual([3, 3, 36])
+  })
+})
+
+describe('thumbnail', () => {
+  it('is a JPEG no wider than the picture', async () => {
+    const jpeg = await thumbnail(await file(3, [255, 0, 0, 0, 0, 255]))
+    expect([...jpeg.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff])
+    expect((await sharp(jpeg).metadata()).width).toBe(2)
+  })
+})

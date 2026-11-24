@@ -1,0 +1,102 @@
+/** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
+import { CommandError, defineCommand } from '@picreation/core'
+import { z } from 'zod'
+import { readImage } from './shared/image'
+
+/**
+ * Changes some fields of a picture's recipe and keeps the rest as they are in the kernel's document, so two quick edits made
+ * from the page's slightly older copy never undo each other.
+ */
+const setRecipe = defineCommand({
+  id: 'image.setRecipe',
+  title: 'Change recipe',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
+  run(tx, { id, recipe, name }) {
+    const node = tx.node(id)
+    const p = readImage(node)
+    if (!p?.recipe) throw new CommandError('this picture has no recipe')
+    tx.put('nodes', { ...node, params: { ...node.params, recipe: { ...p.recipe, ...recipe }, ...(name === undefined ? {} : { name }) } })
+  },
+})
+
+/**
+ * Replaces a picture's edit steps; adding, changing, moving, turning off and removing one are all this, so each is one
+ * undo step. Outputs stay: a step put back by undo finds its output current again. Main checks the steps themselves.
+ */
+const setSteps = defineCommand({
+  id: 'image.setSteps',
+  title: 'Change edit steps',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
+  run(tx, { id, steps }) {
+    const node = tx.node(id)
+    if (!readImage(node)) throw new CommandError('this node is not a picture')
+    tx.put('nodes', { ...node, params: { ...node.params, steps } })
+  },
+})
+
+/** Likes or unlikes results of one or more pictures, as one undo step: liking a whole selection is one action. */
+const like = defineCommand({
+  id: 'image.like',
+  title: 'Like',
+  effect: 'edit',
+  args: z.strictObject({ items: z.array(z.strictObject({ id: z.string(), index: z.int().min(0) })).min(1), liked: z.boolean() }),
+  run(tx, { items, liked }) {
+    for (const { id, index } of items) {
+      const node = tx.node(id)
+      const p = readImage(node)
+      if (!p) throw new CommandError('this node is not a picture')
+      if (!p.results[index]) throw new CommandError(`this picture has no result ${index}`)
+      const results = p.results.map((r, i) => (i === index ? { ...r, liked } : r))
+      tx.put('nodes', { ...node, params: { ...node.params, results } })
+    }
+  },
+})
+
+const position = z.strictObject({ x: z.number(), y: z.number() })
+
+/**
+ * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
+ * picture has a `key` that the connections use to name it, since its id is only made here.
+ */
+const paste = defineCommand({
+  id: 'canvas.paste',
+  title: 'Paste',
+  effect: 'edit',
+  args: z.strictObject({
+    nodes: z.array(z.strictObject({ key: z.string(), type: z.string().min(1), position, params: z.record(z.string(), z.json()) })).min(1),
+    edges: z.array(z.strictObject({ from: z.string(), to: z.string(), port: z.string().min(1), fromPort: z.string().min(1) })),
+  }),
+  run(tx, { nodes, edges }) {
+    const ids = new Map<string, string>()
+    for (const { key, type, position, params } of nodes) {
+      const id = tx.newId()
+      ids.set(key, id)
+      tx.add('nodes', { id, type, position, params })
+    }
+    for (const edge of edges) {
+      const from = ids.get(edge.from)
+      const to = ids.get(edge.to)
+      if (!from || !to) throw new CommandError('a pasted connection names a picture that is not pasted')
+      tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
+    }
+    return { ids: [...ids.values()] }
+  },
+})
+
+/** Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away. */
+const rewire = defineCommand({
+  id: 'edge.rewire',
+  title: 'Reconnect',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), to: z.strictObject({ node: z.string(), port: z.string().min(1) }) }),
+  run(tx, { id, to }) {
+    const edge = tx.edge(id)
+    tx.node(to.node)
+    if (edge.from.node === to.node) throw new CommandError('a node cannot connect to itself')
+    tx.put('edges', { ...edge, to })
+  },
+})
+
+export const appCommands = [setRecipe, setSteps, paste, rewire, like]

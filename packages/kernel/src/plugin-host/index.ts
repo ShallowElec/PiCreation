@@ -1,0 +1,174 @@
+// The plugin host process: activates each plugin's host entry in turn, keeps the backends they register, and answers
+// the kernel's calls to them. The kernel forks it with an IPC channel.
+import type { ComponentId, ImageBackend, PluginContext } from '@picreation/plugin-api'
+import { basename, dirname } from 'node:path'
+import { download } from '../download.ts'
+import { extract } from '../extract.ts'
+import { activatePlugin } from './activate.ts'
+import type { HostedPlugin, HostMessage, KernelMessage } from './protocol.ts'
+
+/** One slow plugin must not stall the others. A synchronous endless loop still does; only a process boundary would stop it. */
+const ACTIVATE_TIMEOUT_MS = 10_000
+/** A download changes the library many times a second; the kernel and the page need it a few times a second at most. */
+const LIBRARY_EVERY_MS = 250
+
+const send = (message: HostMessage) => process.send?.(message)
+const settings = new Map<string, Record<string, unknown>>()
+const settingsListeners = new Map<string, Set<() => void>>()
+const backends = new Map<string, ImageBackend>()
+const calls = new Map<number, AbortController>()
+const needs = new Map<number, { resolve(path: string): void; reject(error: Error): void }>()
+let nextNeed = 1
+
+function need(id: ComponentId): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const request = nextNeed++
+    needs.set(request, { resolve, reject })
+    send({ type: 'need', request, id })
+  })
+}
+
+/** See PluginServices.components.env. */
+async function libraryEnv(ids: ComponentId[]): Promise<Record<string, string | undefined>> {
+  const dirs = await Promise.all(ids.map(need))
+  if (process.platform !== 'win32') {
+    return { ...process.env, LD_LIBRARY_PATH: [...dirs, process.env['LD_LIBRARY_PATH']].filter(Boolean).join(':') }
+  }
+  // CUDA on Windows is found under CUDA_PATH\\bin (or bin\\x64), not by a DLL's bare name.
+  const cuda = dirs[0] && (basename(dirs[0]) === 'x64' ? dirname(dirname(dirs[0])) : dirname(dirs[0]))
+  return { ...process.env, PATH: [...dirs, process.env['PATH']].filter(Boolean).join(';'), ...(cuda ? { CUDA_PATH: cuda } : {}) }
+}
+
+function contextFor(plugin: HostedPlugin): PluginContext {
+  settings.set(plugin.id, plugin.settings)
+  const listeners = new Set<() => void>()
+  settingsListeners.set(plugin.id, listeners)
+  return {
+    id: plugin.id,
+    // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
+    log: (message, level) =>
+      send({ type: 'log', id: plugin.id, message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
+    dataDir: plugin.dataDir,
+    components: { need, env: libraryEnv },
+    net: {
+      download: (url, file, options = {}) =>
+        download(
+          {
+            urls: Array.isArray(url) ? url : [url],
+            target: file,
+            ...(options.size !== undefined ? { size: options.size } : {}),
+            ...(options.sha256 ? { sha256: options.sha256 } : {}),
+          },
+          (options.signal as AbortSignal | undefined) ?? new AbortController().signal,
+          (bytes, total) => options.onProgress?.(bytes, total),
+        ),
+    },
+    archive: { extract: (archive, into) => extract(archive, into) },
+    settings: {
+      get: (key) => settings.get(plugin.id)?.[key],
+      onChange: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    },
+    backends: {
+      register: (backend) => {
+        if (!plugin.backends.includes(backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)
+        if (backends.has(backend.id)) throw new Error(`backend ${backend.id} is already registered`)
+        backends.set(backend.id, backend)
+        const report = () => send({ type: 'catalog', backend: backend.id, catalog: backend.catalog() })
+        backend.onCatalog(report)
+        report()
+        const library = backend.library
+        if (library) {
+          let timer: NodeJS.Timeout | undefined
+          const reportLibrary = () => {
+            timer = undefined
+            send({ type: 'library', backend: backend.id, state: library.state() })
+          }
+          library.onChange(() => (timer ??= setTimeout(reportLibrary, LIBRARY_EVERY_MS)))
+          reportLibrary()
+        }
+      },
+    },
+  }
+}
+
+async function call(message: Extract<KernelMessage, { type: 'call' }>): Promise<void> {
+  const backend = backends.get(message.backend)
+  if (!backend) {
+    send({ type: 'result', call: message.call, ok: false, error: `没有名为 ${message.backend} 的后端` })
+    return
+  }
+  try {
+    if (message.method === 'check') {
+      const value = backend.check ? await backend.check(message.request) : { ok: true }
+      send({ type: 'result', call: message.call, ok: true, value })
+      return
+    }
+    const abort = new AbortController()
+    calls.set(message.call, abort)
+    const value = await backend.generate(message.request, abort.signal, (progress) =>
+      send({ type: 'progress', call: message.call, progress }),
+    )
+    send({ type: 'result', call: message.call, ok: true, value })
+  } catch (error) {
+    send({ type: 'result', call: message.call, ok: false, error: error instanceof Error ? error.message : String(error) })
+  } finally {
+    calls.delete(message.call)
+  }
+}
+
+async function libraryCall(message: Extract<KernelMessage, { type: 'library-call' }>): Promise<void> {
+  try {
+    const library = backends.get(message.backend)?.library
+    if (!library) throw new Error(`后端 ${message.backend} 没有可管理的引擎和模型`)
+    const method = library[message.method] as ((...args: unknown[]) => unknown) | undefined
+    if (!method) throw new Error(`后端 ${message.backend} 不支持 ${message.method}`)
+    await method.apply(library, message.args)
+    send({ type: 'result', call: message.call, ok: true, value: null })
+  } catch (error) {
+    send({ type: 'result', call: message.call, ok: false, error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+// Without the kernel nobody can use the plugins, and a host left behind would keep their engines running.
+process.on('disconnect', () => process.exit())
+
+process.on('message', (data: KernelMessage) => {
+  switch (data.type) {
+    case 'activate':
+      void (async () => {
+        for (const plugin of data.plugins) {
+          send({ type: 'activating', id: plugin.id })
+          try {
+            await activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS)
+            send({ type: 'activated', id: plugin.id })
+          } catch (error) {
+            send({ type: 'failed', id: plugin.id, reason: error instanceof Error ? error.message : String(error) })
+          }
+        }
+      })()
+      break
+    case 'settings':
+      settings.set(data.id, data.settings)
+      for (const listener of settingsListeners.get(data.id) ?? []) listener()
+      break
+    case 'call':
+      void call(data)
+      break
+    case 'library-call':
+      void libraryCall(data)
+      break
+    case 'cancel':
+      calls.get(data.call)?.abort(new Error('cancelled'))
+      break
+    case 'needed': {
+      const waiting = needs.get(data.request)
+      needs.delete(data.request)
+      if (data.ok) waiting?.resolve(data.path)
+      else waiting?.reject(new Error(data.error))
+      break
+    }
+  }
+})

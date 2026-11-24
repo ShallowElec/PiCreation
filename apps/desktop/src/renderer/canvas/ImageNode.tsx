@@ -1,14 +1,17 @@
 /**
  * One picture on the canvas: a stack of its results with the current one on top. A healthy picture shows nothing but
  * itself; one that is waiting, running, failed or out of date says so underneath, with the one action that fixes it.
- * Opened in depth, it is the top layer of the stack its details spread into (see Layers). While a line is dragged onto
- * it, it shows the three thirds the line can land on.
+ * Opened in depth, it is the top layer of the stack its details spread into (see Layers). While a line is dragged near
+ * it, the sockets the line can land on slide out of its left edge.
  */
 import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { assetUrl, type RunState } from '../../shared/api'
-import { currentResult, isStale, roleName, type Freshness, type ImageParams, type Role } from '../../shared/image'
+import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { isStale, shownResult, roleName, roles, type Freshness, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { CancelButton, RunButton } from '../icons'
+import { roleHue } from '../labels'
+import { duration } from '../motion'
 import { LAYER_WIDTH, type Rect } from './camera'
 import { runLabel, statusOf } from './RecipeBar'
 
@@ -17,7 +20,7 @@ export interface NodeActions {
   cancel(id: string): void
 }
 
-/** A line being dragged onto this picture: which third it would land on, and why each role cannot be taken. */
+/** A line being dragged onto this picture: the socket it would land on, and why each role cannot be taken. */
 export interface DropZones {
   zone: Role
   blockers: Record<Role, string | null>
@@ -37,13 +40,22 @@ interface Props {
   focused: boolean
   drop: DropZones | null
   actions: NodeActions
+  /** The camera's zoom, roughly: a picture small on screen shows its thumbnail instead of its full file. */
+  zoom: number
+  /** Edited on its own: the state of the picture its timeline shows, instead of its current result. */
+  show?: { asset: string; width: number; height: number } | undefined
 }
+
+/** Below this width on screen, in pixels, a picture shows its thumbnail. */
+const THUMB_BELOW = 360
 
 /** Older results that peek out from under the current one. */
 const PEEK = 2
-function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions }: Props) {
-  const result = currentResult(p)
+function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, show }: Props) {
+  const src = rect.w * zoom < THUMB_BELOW && !open && !show ? thumbUrl : assetUrl
+  const result = show ?? shownResult(p)
   const busy = run?.state === 'running' || run?.state === 'queued'
+  const preview = run?.state === 'running' ? run.preview : undefined
   const imgRef = useRef<HTMLImageElement>(null)
   const veil = useRef<NoiseVeil | null>(null)
   const seen = useRef<{ asset?: string; busy: boolean }>({ asset: result?.asset, busy })
@@ -65,13 +77,19 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
     seen.current = { asset: result?.asset, busy }
     if (busy || !result) setVeiled(true)
     else if (before.busy && before.asset !== result.asset && veil.current)
-      void veil.current.develop(imgRef.current, 1800).then(() => {
+      void veil.current.develop(imgRef.current, duration('develop', 1800)).then(() => {
         // A new run may have started while the picture developed; its veil stays.
         if (!seen.current.busy) setVeiled(false)
       })
     else setVeiled(false)
   }, [busy, result])
 
+  // Each preview thins the veil a little more, so the picture comes out of the noise as it is made.
+  useEffect(() => {
+    if (preview) veil.current?.thin(0.25 + 0.55 * 0.75 ** (preview - 1), duration('develop', 600))
+  }, [preview])
+
+  const currentLiked = !!p.results[p.current]?.liked
   const older = p.results.filter((_, i) => i !== p.current).slice(-PEEK)
   const said = p.recipe ? statusOf(run, freshness) : null
   const style = {
@@ -84,7 +102,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
 
   return (
     <div
-      className={`node${selected ? ' selected' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}`}
+      className={`node${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}`}
       data-node={node.id}
       style={style}
     >
@@ -93,7 +111,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
           <img
             key={r.asset + i}
             className="older"
-            src={assetUrl(r.asset)}
+            src={thumbUrl(r.asset)}
             alt=""
             draggable={false}
             style={{ transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)` }}
@@ -102,40 +120,47 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         <div className="card">
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
           {result && (
+            <img ref={imgRef} src={src(result.asset)} alt={p.name} draggable={false} style={busy ? { visibility: 'hidden' } : undefined} />
+          )}
+          {preview && (
             <img
-              ref={imgRef}
-              src={assetUrl(result.asset)}
-              alt={p.name}
+              className="preview"
+              src={previewUrl(node.id, preview)}
+              alt=""
               draggable={false}
-              style={busy ? { visibility: 'hidden' } : undefined}
+              style={{ position: 'absolute', inset: 0 }}
             />
           )}
           {veiled && <canvas ref={veilRef} className="veil" aria-hidden="true" />}
-          {drop && (
-            <div className="zones">
-              {(Object.keys(drop.blockers) as Role[]).map((role) => (
-                <div key={role} className={`zone${drop.zone === role ? ' on' : ''}${drop.blockers[role] ? ' blocked' : ''}`}>
-                  <span>{roleName[role]}</span>
-                  {drop.blockers[role] && <small>{drop.blockers[role]}</small>}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
         {open && <span className="layer-label">01 画面</span>}
       </div>
+      {drop && (
+        <div className="sockets">
+          {roles.map((role) => (
+            <div
+              key={role}
+              className={`socket${drop.zone === role ? ' on' : ''}${drop.blockers[role] ? ' blocked' : ''}`}
+              style={{ top: `${((roles.indexOf(role) + 0.5) / 3) * 100}%`, '--hue': roleHue[role] } as CSSProperties}
+            >
+              <span className="socket-label">
+                {roleName[role]}
+                {drop.blockers[role] && drop.zone === role && <small>{drop.blockers[role]}</small>}
+              </span>
+              <span className="socket-dot" />
+            </div>
+          ))}
+        </div>
+      )}
+      {currentLiked && !open && <span className="liked" aria-label="喜欢" />}
       {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
         <div className="below" style={{ top: rect.h + 10 }}>
           <span className={`status${said.bad ? ' bad' : ''}`}>{said.text}</span>
           {busy ? (
-            <button className="pill small" onClick={() => actions.cancel(node.id)}>
-              取消
-            </button>
+            <CancelButton small onClick={() => actions.cancel(node.id)} />
           ) : (
-            <button className="pill small primary" onClick={() => actions.run(node.id)}>
-              {runLabel(run, freshness)}
-            </button>
+            <RunButton small label={runLabel(run, freshness)} onClick={() => actions.run(node.id)} />
           )}
         </div>
       )}

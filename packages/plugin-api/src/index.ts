@@ -1,2 +1,15 @@
 export { API_VERSION, manifestSchema, readManifest, satisfiesCaret, type Manifest, type ManifestResult } from './manifest'
-export type { PluginContext } from './plugin'
+export type {
+  BackendCatalog,
+  CancelSignal,
+  CheckResult,
+  Choice,
+  ControlChoice,
+  GenerateRequest,
+  ImageBackend,
+  ModelChoice,
+  Progress,
+} from './backend'
+export type { LogLevel, PluginContext } from './plugin'
+export type { ComponentId, DownloadOptions, PluginServices } from './services'
+export type { FoundFolder, ImportedPath, Library, LibraryItem, LibraryKind, LibraryState } from './library'

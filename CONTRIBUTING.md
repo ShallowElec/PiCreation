@@ -22,7 +22,7 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 
 ## Set up
 
-You need Node (the version in `.nvmrc`) and pnpm. Run `pnpm install`, then `pnpm check` before opening a PR, and `pnpm build && pnpm test:e2e` when you change the app.
+You need Node (the version in `.nvmrc`; the kernel needs at least that) and pnpm. Run `pnpm install`, then `pnpm dev` for the app. Run `pnpm check` before opening a PR, and `pnpm build && pnpm test:e2e` when you change the app.
 
 ## How a change gets in
 
@@ -30,6 +30,11 @@ You need Node (the version in `.nvmrc`) and pnpm. Run `pnpm install`, then `pnpm
 2. Open a PR. The title is an English [Conventional Commit](https://www.conventionalcommits.org/) (`fix(canvas): keep the selection after undo`); the description can be English or Chinese.
 3. CI checks the title, the size and a few common slop patterns. People and AI tools review the PR.
 4. It is squash-merged, so the title becomes the commit on `main`.
+
+## Versions and releases
+
+- The app's version is the one in `apps/desktop/package.json`. A project file carries its own format number; a change to what it holds adds the next number and a migration step from the previous one.
+- A release is a `vX.Y.Z` tag on `main`: CI builds the installers and publishes them with notes from the merged PRs. Every night CI publishes a prerelease from `main` when there are new commits. The app follows the channel the user picks, stable or nightly.
 
 `.gitignore` only covers build output. Put files of your editor or AI tools in your own `.git/info/exclude`.
 

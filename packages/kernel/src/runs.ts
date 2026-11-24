@@ -1,0 +1,123 @@
+/**
+ * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
+ * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
+ */
+import type { Progress } from '@picreation/plugin-api'
+import type { RunState } from './shared/api'
+
+/**
+ * A run's work, from asking the backend to storing what it made; it rejects once `signal` aborts. `preview` takes a
+ * PNG of the picture so far, which the queue keeps only while the run lasts.
+ */
+export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, preview: (png: Uint8Array) => void) => Promise<void>
+
+/** Making a picture from its recipe, or running its edit steps. */
+export type RunKind = 'generate' | 'steps'
+
+export interface RunHooks {
+  /** The run for a node now, or why it cannot run. */
+  job(node: string, kind: RunKind): Run | string
+  changed(runs: RunState[]): void
+}
+
+interface Job {
+  node: string
+  run: Run
+}
+
+interface Running {
+  job: Job
+  progress: Progress
+  abort: AbortController
+  /** The newest preview, and how many came, so a page can tell a new one from the one it shows. */
+  preview?: { png: Uint8Array; count: number }
+}
+
+export class RunQueue {
+  readonly #hooks: RunHooks
+  readonly #waiting: Job[] = []
+  readonly #failed = new Map<string, string>()
+  #running: Running | null = null
+
+  constructor(hooks: RunHooks) {
+    this.#hooks = hooks
+  }
+
+  states(): RunState[] {
+    const states: RunState[] = []
+    if (this.#running) {
+      const { job, progress, preview } = this.#running
+      states.push({
+        node: job.node,
+        state: 'running',
+        progress: progress.fraction,
+        ...(progress.phase ? { phase: progress.phase } : {}),
+        ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
+        ...(preview ? { preview: preview.count } : {}),
+      })
+    }
+    for (const job of this.#waiting) states.push({ node: job.node, state: 'queued' })
+    for (const [node, message] of this.#failed) states.push({ node, state: 'failed', message })
+    return states
+  }
+
+  /** The newest preview PNG of `node`'s run; null when it is not running or has none yet. */
+  preview(node: string): Uint8Array | null {
+    return this.#running?.job.node === node ? (this.#running.preview?.png ?? null) : null
+  }
+
+  /** Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. */
+  start(nodes: string[], kind: RunKind = 'generate'): void {
+    for (const node of nodes) {
+      if (this.#running?.job.node === node || this.#waiting.some((j) => j.node === node)) continue
+      this.#failed.delete(node)
+      const run = this.#hooks.job(node, kind)
+      if (typeof run === 'string') this.#failed.set(node, run)
+      else this.#waiting.push({ node, run })
+    }
+    this.#changed()
+    this.#pump()
+  }
+
+  /** Stops a node's run, or takes it out of the queue, and forgets its failure. */
+  cancel(node: string): void {
+    const index = this.#waiting.findIndex((j) => j.node === node)
+    if (index >= 0) this.#waiting.splice(index, 1)
+    this.#failed.delete(node)
+    if (this.#running?.job.node === node) this.#running.abort.abort(new Error('cancelled'))
+    this.#changed()
+  }
+
+  #changed(): void {
+    this.#hooks.changed(this.states())
+  }
+
+  #pump(): void {
+    if (this.#running) return
+    const job = this.#waiting.shift()
+    if (!job) return
+    const running: Running = { job, progress: { fraction: 0 }, abort: new AbortController() }
+    this.#running = running
+    this.#changed()
+    const progress = (p: Progress) => {
+      running.progress = p
+      this.#changed()
+    }
+    // A preview read after its run ended belongs to no run, so it is dropped with the run.
+    const preview = (png: Uint8Array) => {
+      if (this.#running !== running) return
+      running.preview = { png, count: (running.preview?.count ?? 0) + 1 }
+      this.#changed()
+    }
+    void job
+      .run(running.abort.signal, progress, preview)
+      .catch((error: unknown) => {
+        if (!running.abort.signal.aborted) this.#failed.set(job.node, error instanceof Error ? error.message : String(error))
+      })
+      .finally(() => {
+        this.#running = null
+        this.#changed()
+        this.#pump()
+      })
+  }
+}

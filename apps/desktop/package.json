@@ -1,16 +1,22 @@
 {
   "name": "@picreation/desktop",
+  "productName": "PiCreation",
+  "version": "0.1.0",
+  "description": "A local-first AI image workbench: one infinite canvas of pictures that feed each other.",
+  "desktopName": "picreation.desktop",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "dev": "pnpm --filter @picreation/kernel build && electron-vite dev",
+    "build": "pnpm --filter @picreation/kernel build && electron-vite build",
     "typecheck": "tsc -p . && tsc -p src/renderer && tsc -p e2e",
-    "test:e2e": "node e2e/run.mjs"
+    "test:e2e": "node e2e/run.mjs",
+    "dist": "pnpm build && node scripts/runtime.mjs && electron-builder --publish never"
   },
   "devDependencies": {
     "@picreation/core": "workspace:*",
+    "@picreation/kernel": "workspace:*",
     "@picreation/plugin-api": "workspace:*",
     "@picreation/starry": "workspace:*",
     "@playwright/test": "^1.65.1",
@@ -19,11 +25,12 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "electron-vite": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "catalog:",
-    "vite": "^8.3.8",
-    "zod": "^4.6.7"
+    "vite": "^8.3.8"
   }
 }

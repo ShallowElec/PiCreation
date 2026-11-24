@@ -3,7 +3,8 @@
  * frame while the user pans, so it lives outside React; components read only the parts they show.
  */
 import { useSyncExternalStore } from 'react'
-import { ease, type Camera, type Viewport } from './camera'
+import { duration } from '../motion'
+import { clampZoom, ease, zoomAt, type Camera, type Point, type Viewport } from './camera'
 
 export interface Open {
   node: string
@@ -15,8 +16,6 @@ export interface Open {
   layer: number
 }
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
 export class View {
   camera: Camera = { x: 0, y: 0, z: 1 }
   viewport: Viewport = { w: 1, h: 1 }
@@ -24,6 +23,13 @@ export class View {
   readonly #listeners = new Set<() => void>()
   #animation = 0
   #slide = 0
+  /** The zoom a run of wheel notches is heading for, and the screen point it keeps still. */
+  #zoomGoal: { z: number; at: Point } | null = null
+  /**
+   * Asked before the depth closes. Returning true means something has to finish first (a card going back into the
+   * stack) and whoever set it closes the depth with `closeDepth(ms, true)` when it has.
+   */
+  beforeClose: (() => boolean) | null = null
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
@@ -36,8 +42,55 @@ export class View {
 
   setCamera(camera: Camera): void {
     cancelAnimationFrame(this.#animation)
+    this.#zoomGoal = null
     this.camera = camera
     this.#emit()
+  }
+
+  /**
+   * Zooms by `factor` about the screen point `at`, eased: each wheel notch moves the goal and the camera keeps closing
+   * in on it, so a run of notches is one smooth zoom instead of steps.
+   */
+  zoomSmoothly(factor: number, at: Point): void {
+    const goal = { z: clampZoom((this.#zoomGoal?.z ?? this.camera.z) * factor), at }
+    cancelAnimationFrame(this.#animation)
+    this.#zoomGoal = goal
+    if (duration('glide', 1) === 0) {
+      this.#zoomGoal = null
+      this.camera = zoomAt(this.camera, at, goal.z / this.camera.z)
+      this.#emit()
+      return
+    }
+    let last = performance.now()
+    const frame = (now: number) => {
+      // Covers about two thirds of what is left every 60 ms, whatever the frame rate.
+      const k = 1 - Math.exp(-(now - last) / 60)
+      last = now
+      const z = this.camera.z + (goal.z - this.camera.z) * k
+      this.camera = zoomAt(this.camera, goal.at, z / this.camera.z)
+      this.#emit()
+      if (Math.abs(goal.z - this.camera.z) / goal.z > 0.002 && this.#zoomGoal === goal) this.#animation = requestAnimationFrame(frame)
+      else this.#zoomGoal = null
+    }
+    this.#animation = requestAnimationFrame(frame)
+  }
+
+  /** Lets the canvas carry on at `velocity` (px/ms) after a drag and slow down, as a thrown sheet would. */
+  coast(velocity: Point): void {
+    cancelAnimationFrame(this.#animation)
+    if (duration('coast', 1) === 0) return
+    let v = velocity
+    let last = performance.now()
+    const frame = (now: number) => {
+      const dt = now - last
+      last = now
+      this.camera = { ...this.camera, x: this.camera.x + v.x * dt, y: this.camera.y + v.y * dt }
+      const keep = Math.exp(-dt / 220)
+      v = { x: v.x * keep, y: v.y * keep }
+      this.#emit()
+      if (Math.hypot(v.x, v.y) > 0.02) this.#animation = requestAnimationFrame(frame)
+    }
+    this.#animation = requestAnimationFrame(frame)
   }
 
   setViewport(viewport: Viewport): void {
@@ -82,9 +135,9 @@ export class View {
     this.open = { ...this.open, layer }
     cancelAnimationFrame(this.#slide)
     const t0 = performance.now()
-    const duration = reducedMotion() ? 0 : ms
+    const length = duration('glide', ms)
     const frame = (now: number) => {
-      const t = duration === 0 ? 1 : Math.min(1, (now - t0) / duration)
+      const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
       if (this.open) this.open = { ...this.open, focus: from + (layer - from) * ease(t) }
       if (t < 1) this.#slide = requestAnimationFrame(frame)
       this.#emit()
@@ -92,8 +145,9 @@ export class View {
     this.#slide = requestAnimationFrame(frame)
   }
 
-  closeDepth(ms = 340): void {
+  closeDepth(ms = 340, now = false): void {
     if (!this.open) return
+    if (!now && this.beforeClose?.()) return
     cancelAnimationFrame(this.#slide)
     const start = this.open.depth
     this.#tween(
@@ -110,11 +164,12 @@ export class View {
 
   #tween<T>(ms: number, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
     cancelAnimationFrame(this.#animation)
+    this.#zoomGoal = null
     const from = init()
     const t0 = performance.now()
-    const duration = reducedMotion() ? 0 : Math.max(0, ms)
+    const length = duration('glide', Math.max(0, ms))
     const frame = (now: number) => {
-      const t = duration === 0 ? 1 : Math.min(1, (now - t0) / duration)
+      const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
       step(from, ease(t))
       if (t >= 1) done?.()
       else this.#animation = requestAnimationFrame(frame)

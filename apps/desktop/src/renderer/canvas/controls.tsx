@@ -197,6 +197,75 @@ export function Chip({ label, title, children }: { label: ReactNode; title?: str
   )
 }
 
+/**
+ * An icon that opens a menu of actions, for a bar with more than it can show at once. The menu opens upward, above
+ * the bar, and closes on a pick, a click elsewhere or Escape. `children` gets how to close it and the icon's element,
+ * for a card that should unfold from there.
+ */
+export function IconMenu({
+  label,
+  icon,
+  children,
+}: {
+  label: string
+  icon: ReactNode
+  children: (close: () => void, anchor: HTMLElement | null) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLSpanElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', away, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', away, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [open])
+  return (
+    <span className="chip-wrap icon-menu" ref={root}>
+      <button
+        ref={button}
+        className="icon-button"
+        aria-label={label}
+        aria-expanded={open}
+        data-tip={open ? undefined : label}
+        onClick={() => setOpen(!open)}
+      >
+        {icon}
+      </button>
+      {open && (
+        <div className="menu up" role="menu">
+          {children(() => setOpen(false), button.current)}
+        </div>
+      )}
+    </span>
+  )
+}
+
+/** An action in an icon menu: its icon and its name, with a key hint on the right when it has one. */
+export function MenuAction({ icon, label, hint, onPick }: { icon: ReactNode; label: string; hint?: string; onPick(): void }) {
+  return (
+    <button className="menu-item menu-action" role="menuitem" onClick={onPick}>
+      <span className="menu-action-name">
+        {icon}
+        {label}
+      </span>
+      {hint && <span className="quiet-inline">{hint}</span>}
+    </button>
+  )
+}
+
 /** One choice in a chip's menu. */
 export function MenuItem({ picked, onPick, children }: { picked: boolean; onPick: () => void; children: ReactNode }) {
   return (

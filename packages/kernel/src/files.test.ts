@@ -1,0 +1,51 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { folderRoots, listFolder } from './files'
+
+let dir = ''
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-files-'))
+})
+afterEach(() => rm(dir, { recursive: true, force: true }))
+
+describe('listFolder', () => {
+  it('lists folders first, then files with their sizes, each by name, and leaves out dangling links', async () => {
+    await writeFile(join(dir, 'b.png'), 'abc')
+    await writeFile(join(dir, 'a.txt'), '')
+    await mkdir(join(dir, 'z'))
+    await symlink(join(dir, 'gone'), join(dir, 'dangling'))
+    expect((await listFolder(dir)).entries).toEqual([
+      { name: 'z', path: join(dir, 'z'), kind: 'folder' },
+      { name: 'a.txt', path: join(dir, 'a.txt'), kind: 'file', size: 0 },
+      { name: 'b.png', path: join(dir, 'b.png'), kind: 'file', size: 3 },
+    ])
+  })
+
+  it('gives the trail of folders from the top of the drive down to the one listed', async () => {
+    await mkdir(join(dir, 'a', 'b'), { recursive: true })
+    const { trail } = await listFolder(join(dir, 'a', 'b'))
+    expect(trail.at(0)?.name).toBe('根目录')
+    expect(trail.slice(-2)).toEqual([
+      { name: 'a', path: join(dir, 'a') },
+      { name: 'b', path: join(dir, 'a', 'b') },
+    ])
+  })
+
+  it('lists any folder the user can read, also outside the projects', async () => {
+    expect((await listFolder('/')).trail).toEqual([{ name: '根目录', path: '/' }])
+  })
+
+  it('refuses a folder that is not there', async () => {
+    await expect(listFolder(join(dir, 'missing'))).rejects.toThrow(/ENOENT/)
+  })
+})
+
+describe('folderRoots', () => {
+  it('starts with the home folder and the projects folder', async () => {
+    const roots = await folderRoots(dir)
+    expect(roots.slice(0, 2).map((r) => r.name)).toEqual(['主文件夹', '项目'])
+    expect(roots[1]?.path).toBe(dir)
+  })
+})

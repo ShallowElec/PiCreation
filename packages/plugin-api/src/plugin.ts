@@ -1,7 +1,25 @@
+import type { ImageBackend } from './backend'
+import type { PluginServices } from './services'
+
+/** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
+export type LogLevel = 'info' | 'warn' | 'error'
+
 /** What the plugin host gives a plugin's `activate(context)`. */
-export interface PluginContext {
+export interface PluginContext extends PluginServices {
   /** The plugin's manifest id. */
   readonly id: string
-  /** Writes a line to the app's log, prefixed with the plugin's id. */
-  log(message: string): void
+  /** Writes a line to the app's log under the plugin's name; `level` is `info` when left out. */
+  log(message: string, level?: LogLevel): void
+  /** A folder that is the plugin's own, for caches and the like; it exists and survives restarts. */
+  readonly dataDir: string
+  /** The values of the settings the manifest declares, as the user set them. */
+  readonly settings: {
+    get(key: string): unknown
+    /** Calls `listener` after the user changes any of them; returns how to stop. */
+    onChange(listener: () => void): () => void
+  }
+  readonly backends: {
+    /** Offers a backend the manifest declares. */
+    register(backend: ImageBackend): void
+  }
 }
