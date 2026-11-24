@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "id": "openai",
+  "note": "OpenAI 云端：GPT Image 生成与编辑图片，可按蒙版局部重绘，按用量计费。",
+  "baseUrl": "https://api.openai.com/v1",
+  "auth": { "header": "Authorization", "value": "Bearer {{credentials.apiKey}}" },
+  "currency": "USD",
+  "models": [
+    {
+      "id": "gpt-image-2.6-flare",
+      "name": "GPT Image 2.6 Flare",
+      "note": "生成速度快",
+      "tiers": ["high", "medium", "low"],
+      "seconds": 30,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1536, "height": 1024 },
+          { "width": 1024, "height": 1536 }
+        ]
+      },
+      "price": [
+        { "amount": 0.211, "when": { "tier": "high", "sizes": ["1024x1024"] } },
+        { "amount": 0.165, "when": { "tier": "high" } },
+        { "amount": 0.053, "when": { "tier": "medium", "sizes": ["1024x1024"] } },
+        { "amount": 0.041, "when": { "tier": "medium" } },
+        { "amount": 0.006, "when": { "tier": "low", "sizes": ["1024x1024"] } },
+        { "amount": 0.005, "when": { "tier": "low" } }
+      ],
+      "uses": {
+        "text-to-image": { "operation": "generate" },
+        "image-to-image": { "operation": "edit" },
+        "inpaint": { "operation": "edit" },
+        "references": { "operation": "edit" }
+      }
+    },
+    {
+      "id": "gpt-image-2.6-sunburst",
+      "name": "GPT Image 2.6 Sunburst",
+      "note": "适合精确编辑",
+      "tiers": ["high", "medium", "low"],
+      "seconds": 45,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1536, "height": 1024 },
+          { "width": 1024, "height": 1536 }
+        ]
+      },
+      "price": [
+        { "amount": 0.211, "when": { "tier": "high", "sizes": ["1024x1024"] } },
+        { "amount": 0.165, "when": { "tier": "high" } },
+        { "amount": 0.053, "when": { "tier": "medium", "sizes": ["1024x1024"] } },
+        { "amount": 0.041, "when": { "tier": "medium" } },
+        { "amount": 0.006, "when": { "tier": "low", "sizes": ["1024x1024"] } },
+        { "amount": 0.005, "when": { "tier": "low" } }
+      ],
+      "uses": {
+        "text-to-image": { "operation": "generate" },
+        "image-to-image": { "operation": "edit" },
+        "inpaint": { "operation": "edit" },
+        "references": { "operation": "edit" }
+      }
+    }
+  ],
+  "operations": {
+    "generate": {
+      "submit": {
+        "url": "/images/generations",
+        "json": {
+          "model": "{{model}}",
+          "prompt": "{{prompt}}",
+          "size": "{{size}}",
+          "quality": "{{tier}}",
+          "n": 1,
+          "output_format": "png"
+        }
+      },
+      "outputs": { "list": "data[]", "base64": "b64_json" },
+      "cost": [
+        { "path": "response.usage.input_tokens_details.text_tokens", "rate": 0.000005 },
+        { "path": "response.usage.input_tokens_details.image_tokens", "rate": 0.000008 },
+        { "path": "response.usage.output_tokens", "rate": 0.00003 }
+      ]
+    },
+    "edit": {
+      "submit": {
+        "url": "/images/edits",
+        "multipart": {
+          "model": "{{model}}",
+          "prompt": "{{prompt}}",
+          "image[]": ["{{init.file}}", { "$each": "references", "do": "{{item.file}}" }],
+          "mask": "{{maskAlpha.file}}",
+          "size": "auto",
+          "quality": "{{tier}}",
+          "n": "1",
+          "output_format": "png"
+        }
+      },
+      "outputs": { "list": "data[]", "base64": "b64_json" },
+      "cost": [
+        { "path": "response.usage.input_tokens_details.text_tokens", "rate": 0.000005 },
+        { "path": "response.usage.input_tokens_details.image_tokens", "rate": 0.000008 },
+        { "path": "response.usage.output_tokens", "rate": 0.00003 }
+      ]
+    }
+  },
+  "errors": {
+    "message": ["error.message"],
+    "code": ["error.code", "error.type"],
+    "refused": ["moderation_blocked"],
+    "quota": [
+      "credit_balance_exhausted",
+      "organization_spend_limit_exceeded",
+      "project_spend_limit_exceeded",
+      "organization_usage_limit_exceeded",
+      "insufficient_quota",
+      "billing_hard_limit_reached"
+    ],
+    "auth": ["invalid_api_key"]
+  }
+}

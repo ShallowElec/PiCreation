@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createProvider } from '@picreation/provider-kit'
+import {
+  decodePng,
+  encodePng,
+  fakeProvider,
+  inputPicture,
+  requestFor,
+  runOn,
+  type FakeProvider,
+  type Routes,
+} from '@picreation/provider-kit/testing'
+import definition from '../provider.json' with { type: 'json' }
+import creditExhausted from './fixtures/credit-exhausted.json' with { type: 'json' }
+import edit from './fixtures/edit.json' with { type: 'json' }
+import generation from './fixtures/generation.json' with { type: 'json' }
+import invalidKey from './fixtures/invalid-key.json' with { type: 'json' }
+import moderationBlocked from './fixtures/moderation-blocked.json' with { type: 'json' }
+import rateLimit from './fixtures/rate-limit.json' with { type: 'json' }
+
+let fake: FakeProvider
+const openai = async (routes: Routes) => {
+  fake = await fakeProvider(routes)
+  return createProvider(definition, {}, fake)
+}
+afterEach(() => fake?.close())
+
+const model = 'gpt-image-2.6-flare'
+
+describe('OpenAI', () => {
+  it('makes a picture in one call and records what its tokens cost', async () => {
+    const backend = await openai({ 'POST api.openai.com/v1/images/generations': { json: generation } })
+    const { made } = await runOn(backend, { model, tier: 'low' })
+    expect(fake.received[0]?.headers.get('authorization')).toBe('Bearer test-key')
+    expect(fake.received[0]?.json).toEqual({
+      model,
+      prompt: 'a lighthouse at dusk',
+      size: '1024x1024',
+      quality: 'low',
+      n: 1,
+      output_format: 'png',
+    })
+    expect(made.outputs).toMatchObject([{ kind: 'image', mime: 'image/png', width: 16, height: 16 }])
+    // 50 text tokens at $5/M and 272 output tokens at $30/M.
+    expect(made.cost).toEqual({ amount: 0.00841, currency: 'USD' })
+  })
+
+  it('estimates a run from the price of its quality and size', async () => {
+    const backend = await openai({})
+    const check = await backend.check!(await requestFor({ model, tier: 'medium', width: 1536, height: 1024 }), {})
+    expect(check).toMatchObject({ ok: true, cost: { amount: 0.041, currency: 'USD' } })
+  })
+
+  it('redraws within a mask, sent as a PNG that is transparent where the picture changes', async () => {
+    const backend = await openai({ 'POST api.openai.com/v1/images/edits': { json: edit } })
+    const mask = new Uint8Array(4 * 4 * 4)
+    for (let i = 0; i < 16; i++) mask.set(i < 8 ? [255, 255, 255, 255] : [0, 0, 0, 255], i * 4)
+    const [init, maskFile] = [await inputPicture(4, 4), await inputPicture(4, 4, encodePng(mask, 4, 4))]
+    await runOn(backend, { model, tier: 'medium', init: { path: init, strength: 1 }, mask: maskFile })
+    const form = fake.received[0]?.form
+    expect(form?.getAll('image[]').map((f) => (f as File).name)).toEqual(['input.png'])
+    expect(form?.get('size')).toBe('auto')
+    const sent = decodePng(new Uint8Array(await (form?.get('mask') as File).arrayBuffer()))
+    expect([sent.rgba[3], sent.rgba[15 * 4 + 3]]).toEqual([0, 255])
+  })
+
+  it.each([
+    ['a refusal by the safety system', 400, moderationBlocked, '内容未通过平台的安全审核'],
+    ['an account out of credit, which also comes as a 429', 429, creditExhausted, '账户余额不足'],
+    ['a wrong key', 401, invalidKey, 'API 密钥无效或没有权限'],
+  ])('reports %s', async (_, status, json, message) => {
+    const backend = await openai({ 'POST api.openai.com/v1/images/generations': { status, json } })
+    await expect(runOn(backend, { model })).rejects.toThrow(message)
+    expect(fake.received).toHaveLength(1)
+  })
+
+  it('waits out a rate limit for as long as Retry-After says', async () => {
+    const backend = await openai({
+      'POST api.openai.com/v1/images/generations': [
+        { status: 429, headers: { 'retry-after': '20' }, json: rateLimit },
+        { json: generation },
+      ],
+    })
+    const { made } = await runOn(backend, { model })
+    expect(fake.waits).toEqual([20_000])
+    expect(made.outputs).toHaveLength(1)
+  })
+})
