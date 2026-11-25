@@ -165,7 +165,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     const cell = Math.max(v.viewport.w, v.viewport.h) / v.camera.z / 2
     return `${Math.floor(-v.camera.x / v.camera.z / cell)},${Math.floor(-v.camera.y / v.camera.z / cell)},${Math.round(Math.log2(v.camera.z) * 2)}`
   })
-  /** The zoom in half steps, for choosing between a picture's thumbnail and its full file. */
+  /** The zoom in half steps, for choosing the width of a picture's thumbnail, or its full file. */
   const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.camera.z) * 2) / 2))
   const near = useMemo(() => {
     void region

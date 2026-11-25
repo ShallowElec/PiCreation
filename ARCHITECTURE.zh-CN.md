@@ -26,7 +26,7 @@
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入，最大 32 MiB；返回结果的 JSON，或 `{ error, code }`。`code` 说明失败的原因，并决定状态码：`invalid` 400（请求体超限时是 413）、`not-found` 404、`conflict` 409、`refused` 422、`unavailable` 503（比如没有打开的项目），内核没料到的错误是 `internal` 500，同时写进日志。页面在 `x-picreation-client` 请求头里带上自己标签页的 id，处理函数从 `ctx.client` 拿到它。
 - 每个调用只在 `src/shared/calls/<领域>.ts` 里定义一次，带参数的 schema 和结果的类型；`src/shared/api.ts` 把它们合成 `CALLS`，页面的客户端、路由表和处理函数的类型都由它推出。内核在处理函数运行前按 schema 检查每个调用的参数，进程内调用和 HTTP 调用一样（`src/routes/index.ts`）。`createKernel` 只构建一次内核的各个部件（`src/parts.ts`），再由按领域划分的路由模块（`src/routes/<领域>.ts`）在这些部件之上处理调用。
 - 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`contributions`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`、`asks`）。
-- 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里；`GET /library/<key>/thumbs/<id>` 是最近一次 `listProjects` 列出的项目里某张图的同样缩略图。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
+- 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<w>/<id>` 是图片 `w` px 宽的 WebP（64、128、256、512 或 1024，其他宽度返回 404），第一次用时由 sharp 生成，存在数据文件夹的 `thumbs/<w>/<id>.webp`；`GET /library/<key>/thumbs/<w>/<id>` 是最近一次 `listProjects` 列出的项目里某张图的同样缩略图。画布上的图取在屏幕上盖得住它的最窄一档，宽过 1024 个设备像素时取原文件。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
 - 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
 
@@ -76,7 +76,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 - 导出：sharp 把每张图编码为 PNG、JPEG 或 WebP，尺寸可以是原始、指定长边（不放大）或倍数，文件名按 `{name}`、`{n}`、`{seed}`、`{date}` 组成的规则生成，不覆盖已有文件。保留配方时，PNG 带两个 iTXt 块：`parameters` 是其他图像工具读取的文本格式，`picreation` 是 JSON；JPEG 和 WebP 以 XMP 带同样内容。不保留时文件不带任何元数据。内核写入它所在机器上的文件夹，并通过 `export` 报告进度；或者用 `ZipWriter`（不压缩条目、UTF-8 文件名、不支持 zip64）流式输出一个 zip。
 - 拼图：把多张图排成网格的一张图，顶部是标题和日期，每张图下方是名称以及模型、步数和种子；文字由 sharp 以 SVG 绘制，使用系统的 sans-serif 字体。
 - 配方文件：`.picreation-recipe.json`，带版本号并用 zod 校验，保存图的配方、编辑步骤的设置（不含蒙版）以及图之间的连线。页面负责写出和读取；导入时把这些图作为一步可撤销的粘贴加到画布上，尚未生成。
-- 分享链接：若干张图的快照，带自己的密钥，按项目保存在数据文件夹的 `shares/` 中，无论打开的是哪个项目都可访问。`/s/<id>?k=<密钥>` 返回 `share.html`，这是和应用页面一起构建的一个小页面；凭密钥可以访问 `GET /s/<id>/data`、`GET /s/<id>/p/<n>` 和 `/t/<n>`（原图和小图）、`POST /s/<id>/like`，以及 `share.html` 引用的文件，其他一概不能访问。访客的喜欢（可附名字）和访问次数记在分享上，不写进项目。链接使用页面访问内核时的地址，所以页面在 127.0.0.1 上时会说明链接只在本机可用。
+- 分享链接：若干张图的快照，带自己的密钥，按项目保存在数据文件夹的 `shares/` 中，无论打开的是哪个项目都可访问。`/s/<id>?k=<密钥>` 返回 `share.html`，这是和应用页面一起构建的一个小页面；凭密钥可以访问 `GET /s/<id>/data`、`GET /s/<id>/p/<n>` 和 `/t/<n>`（原图和 512 px 的缩略图）、`POST /s/<id>/like`，以及 `share.html` 引用的文件，其他一概不能访问。访客的喜欢（可附名字）和访问次数记在分享上，不写进项目。链接使用页面访问内核时的地址，所以页面在 127.0.0.1 上时会说明链接只在本机可用。
 
 ## 插件
 

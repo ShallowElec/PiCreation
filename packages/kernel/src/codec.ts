@@ -1,6 +1,7 @@
 /** Picture files in and out of raw pixels, and thumbnails, by sharp (libvips). */
 import sharp, { type Sharp } from 'sharp'
 import type { Bitmap, Codec } from './edits'
+import type { ThumbWidth } from './shared/thumbs'
 
 const raw = ({ width, height, data }: Bitmap) => sharp(data, { raw: { width, height, channels: 4 } })
 
@@ -16,10 +17,10 @@ export const codec: Codec = {
   resize: (bitmap, width, height) => pixels(raw(bitmap).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
 }
 
-/** Width, in pixels, of the small JPEGs pictures are shown with when they are small on screen. */
-const THUMB_WIDTH = 384
-
-/** A small JPEG of a picture file; one narrower than a thumbnail keeps its size. */
-export async function thumbnail(path: string): Promise<Uint8Array> {
-  return new Uint8Array(await sharp(path).resize({ width: THUMB_WIDTH, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer())
+/**
+ * A WebP of a picture file `width` pixels wide, or as wide as the picture when it is narrower; WebP keeps the alpha of a
+ * cut-out, which a JPEG would fill.
+ */
+export async function thumbnail(path: string, width: ThumbWidth): Promise<Uint8Array> {
+  return new Uint8Array(await sharp(path).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer())
 }
