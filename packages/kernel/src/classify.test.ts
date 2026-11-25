@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { classifyFile, classifyFolder, familyOrder } from './classify'
 
-// What the library holds once the contributions index lists the app's own families.
+// The classifier's own table alone, and with the app's own families, as the library has them.
+const TABLE = familyOrder([])
 const APP = familyOrder(APP_MANIFEST.contributes?.modelFamilies ?? [])
 
 let dir: string
@@ -89,12 +90,12 @@ describe('classifyFile', () => {
 
   it('takes the family a LoRA’s metadata names over what its tensors suggest', async () => {
     const file = await safetensors('m.safetensors', ['lora_unet_x.lora_down.weight'], { ss_base_model_version: 'sdxl_base_v1-0' })
-    expect(await classifyFile(file)).toMatchObject({ kind: 'lora', architecture: 'sdxl' })
+    expect(await classifyFile(file, [], TABLE)).toMatchObject({ kind: 'lora', architecture: 'sdxl' })
   })
 
   it('lets a plugin’s rule name what the app’s table does not know', async () => {
     const file = await safetensors('m.safetensors', ['moss.blocks.0.attn.weight'])
-    expect(await classifyFile(file, [{ kind: 'model', architecture: 'moss-image', tensors: ['moss.blocks'] }])).toMatchObject({
+    expect(await classifyFile(file, [{ kind: 'model', architecture: 'moss-image', tensors: ['moss.blocks'] }], TABLE)).toMatchObject({
       kind: 'model',
       architecture: 'moss-image',
     })
@@ -104,13 +105,21 @@ describe('classifyFile', () => {
     await mkdir(join(dir, 'ComfyUI/models/loras'), { recursive: true })
     await writeFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), 'not read')
     await writeFile(join(dir, 'flux-q4.gguf'), 'not read')
-    expect(await classifyFile(join(dir, 'ComfyUI/models/loras/style.ckpt'))).toEqual({ kind: 'lora', format: 'ckpt' })
-    expect(await classifyFile(join(dir, 'flux-q4.gguf'))).toEqual({ kind: 'other', format: 'gguf' })
+    expect(await classifyFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), [], TABLE)).toEqual({ kind: 'lora', format: 'ckpt' })
+    expect(await classifyFile(join(dir, 'flux-q4.gguf'), [], TABLE)).toEqual({ kind: 'other', format: 'gguf' })
   })
 
   it('ignores files that are not model files', async () => {
     await writeFile(join(dir, 'readme.txt'), 'hello')
-    expect(await classifyFile(join(dir, 'readme.txt'))).toBeNull()
+    expect(await classifyFile(join(dir, 'readme.txt'), [], TABLE)).toBeNull()
+  })
+})
+
+describe('familyOrder', () => {
+  it('puts a family before one listed after it, and the rest in the order listed', () => {
+    const family = (id: string, before?: string) => ({ id, name: id, kind: 'image' as const, ...(before ? { before } : {}) })
+    const order = familyOrder([family('a', 'c'), family('b'), family('c')]).map((f) => f.id)
+    expect(order.slice(-3)).toEqual(['b', 'a', 'c'])
   })
 })
 

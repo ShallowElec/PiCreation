@@ -81,20 +81,25 @@ const TABLE: Family[] = [
 
 /**
  * The families in the order they are tried: the table, then the contributed ones as the contributions index lists them
- * (the app's own first). A contributed family goes after those before it, or just before the first row of the family it
- * names as `before`.
+ * (the app's own first), each just before the first row of the family it names as `before`, or last. A `before` may
+ * name another contributed family, wherever it is listed. Only what the classifier reads is kept, so the order stands
+ * for what it would do.
  */
 export function familyOrder(contributed: ModelFamily[]): Family[] {
-  const order: Family[] = [...TABLE]
-  for (const { before, ...family } of contributed) {
-    const at = before === undefined ? -1 : order.findIndex((f) => f.id === before)
-    order.splice(at < 0 ? order.length : at, 0, family)
+  const pick = ({ id, kind, diffusersClass, signature }: ModelFamily): Family => ({
+    id,
+    kind,
+    ...(diffusersClass === undefined ? {} : { diffusersClass }),
+    ...(signature === undefined ? {} : { signature }),
+  })
+  const order: Family[] = [...TABLE, ...contributed.filter((f) => f.before === undefined).map(pick)]
+  for (const family of contributed) {
+    if (family.before === undefined) continue
+    const at = order.findIndex((f) => f.id === family.before)
+    order.splice(at < 0 ? order.length : at, 0, pick(family))
   }
   return order
 }
-
-/** Only the table's, until the index says more. */
-const TABLE_FAMILIES = familyOrder([])
 
 const kindOf = (family: Family): ModelKind => (family.kind === 'video' ? 'video' : 'model')
 
@@ -205,7 +210,7 @@ export async function classifyFolder(
   dir: string,
   names: string[],
   rules: ClassifierRule[],
-  families: Family[] = TABLE_FAMILIES,
+  families: Family[],
 ): Promise<Omit<Classified, 'format'> | null> {
   const rule = rules.find((r) => r.folder && r.folder.every((n) => names.includes(n)))
   if (rule) return ruled(rule)
@@ -218,11 +223,7 @@ export async function classifyFolder(
 }
 
 /** What the model file at `path` is; null when it is not a model file the library lists. */
-export async function classifyFile(
-  path: string,
-  rules: ClassifierRule[] = [],
-  families: Family[] = TABLE_FAMILIES,
-): Promise<Classified | null> {
+export async function classifyFile(path: string, rules: ClassifierRule[] = [], families: Family[]): Promise<Classified | null> {
   const format = FORMATS[extname(path).toLowerCase()]
   if (!format) return null
   const header = format === 'safetensors' ? await readHeader(path) : null

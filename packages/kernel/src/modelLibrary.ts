@@ -12,7 +12,7 @@ import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
-import { classifyFile, classifyFolder, familyOrder, FORMATS } from './classify'
+import { classifyFile, classifyFolder, familyOrder, FORMATS, type Family } from './classify'
 import { writeAtomic } from './project'
 import { cardSchema, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
 import { findToolFolders, usualPlaces } from './toolFolders'
@@ -96,7 +96,8 @@ export class ModelLibrary {
   #missing = new Set<string>()
   #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
-  readonly #contributions: Contributions
+  readonly #contributions: Pick<Contributions, 'list'>
+  #loaded = false
   /** What the index listed of families and tool folders when last read. */
   #families
   #declared
@@ -122,7 +123,7 @@ export class ModelLibrary {
     dir: string,
     changed: (state: ModelsState) => void,
     log: (message: string) => void,
-    contributions: Contributions,
+    contributions: Pick<Contributions, 'list'>,
   ) {
     this.#contributions = contributions
     this.#families = this.#familyOrder()
@@ -140,6 +141,7 @@ export class ModelLibrary {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
+    this.#loaded = true
     void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
   }
 
@@ -283,15 +285,18 @@ export class ModelLibrary {
    * tool folders did, the library looks for other tools' folders again.
    */
   declarationsChanged(): void {
+    // Before load() there is nothing kept to compare with, and its own scan reads what is listed by then.
     const families = this.#familyOrder()
     if (JSON.stringify(families) !== JSON.stringify(this.#families)) {
       this.#families = families
-      void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+      if (this.#loaded)
+        void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
     }
     const declared = this.#toolFolders()
     if (JSON.stringify(declared) !== JSON.stringify(this.#declared)) {
       this.#declared = declared
-      void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+      if (this.#loaded)
+        void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
     }
   }
 
@@ -329,6 +334,8 @@ export class ModelLibrary {
   async #scan(tools: boolean): Promise<void> {
     this.#scanning = true
     this.#emit()
+    // One list for the whole scan, though the index may change under it.
+    const order = this.#families
     try {
       if (tools) {
         const { places, profiles } = usualPlaces()
@@ -340,12 +347,12 @@ export class ModelLibrary {
         const info = await stat(root.path).catch(() => null)
         if (!info) {
           if (root.path !== this.dir) this.#missing.add(root.path)
-        } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen)
+        } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen, order)
         else if (FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
       // A family added or gone, with a new version of the app or a plugin turned on or off, may name them otherwise.
-      const families = createHash('sha256').update(JSON.stringify(this.#families)).digest('hex')
+      const families = createHash('sha256').update(JSON.stringify(order)).digest('hex')
       if (this.#saved.families !== families) {
         for (const [path, kept] of Object.entries(this.#saved.known))
           if (kept.format === 'folder' || kept.format === 'safetensors') this.#reread.add(path)
@@ -359,7 +366,7 @@ export class ModelLibrary {
           known[s.path] = kept
           continue
         }
-        const what = s.folder ? await this.#folderKind(s.path) : await classifyFile(s.path, this.#rules, this.#families)
+        const what = s.folder ? await this.#folderKind(s.path, order) : await classifyFile(s.path, this.#rules, order)
         if (!what) continue
         const sha256 = (same ? kept.sha256 : undefined) ?? this.#hashes.get(s.path)
         known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}) }
@@ -378,13 +385,13 @@ export class ModelLibrary {
     })
   }
 
-  async #folderKind(dir: string) {
+  async #folderKind(dir: string, families: Family[]) {
     const names = await readdir(dir)
-    return classifyFolder(dir, names, this.#rules, this.#families)
+    return classifyFolder(dir, names, this.#rules, families)
   }
 
   /** Adds the model files under `dir`, or `dir` itself when it is one model of several files. */
-  async #visit(dir: string, depth: number, tool: string | undefined, seen: Seen[]): Promise<void> {
+  async #visit(dir: string, depth: number, tool: string | undefined, seen: Seen[], families: Family[]): Promise<void> {
     let entries
     try {
       entries = await readdir(dir, { withFileTypes: true })
@@ -396,7 +403,7 @@ export class ModelLibrary {
         dir,
         entries.map((e) => e.name),
         this.#rules,
-        this.#families,
+        families,
       )
     ) {
       const files = await readdir(dir, { recursive: true, withFileTypes: true })
@@ -413,7 +420,7 @@ export class ModelLibrary {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
       const path = join(dir, entry.name)
-      if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen)
+      if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen, families)
       else if (entry.isFile() && FORMATS[extname(entry.name).toLowerCase()]) {
         const info = await stat(path).catch(() => null)
         if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
