@@ -44,9 +44,14 @@ describe('codec', () => {
 })
 
 describe('thumbnail', () => {
-  it('is a JPEG no wider than the picture', async () => {
-    const jpeg = await thumbnail(await file(3, [255, 0, 0, 0, 0, 255]))
-    expect([...jpeg.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff])
-    expect((await sharp(jpeg).metadata()).width).toBe(2)
+  it('is a WebP no wider than the picture', async () => {
+    const webp = await thumbnail(await file(3, [255, 0, 0, 0, 0, 255]), 64)
+    expect(await sharp(webp).metadata()).toMatchObject({ format: 'webp', width: 2 })
+  })
+
+  it('keeps the transparency of a cut-out', async () => {
+    const webp = await thumbnail(await file(4, [255, 0, 0, 0, 0, 0, 255, 255]), 64)
+    const { data } = await sharp(webp).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    expect([data[3], data[7]]).toEqual([0, 255])
   })
 })

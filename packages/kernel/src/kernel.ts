@@ -43,6 +43,7 @@ import { CALLS, type Api, type Channel, type Events, type Settings } from './sha
 import { isPictureAsset } from './shared/image'
 import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
+import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, Workspace } from './workspace'
 
@@ -78,18 +79,18 @@ export interface Kernel extends Api {
   connect(client: string): () => void
   /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
-  /** A small JPEG of an asset, made on first use and kept; null when the project has no such asset. */
-  thumbnail(id: string): Promise<Uint8Array | null>
+  /** A WebP of an asset `width` pixels wide at most, made on first use and kept; null when the project has no such asset. */
+  thumbnail(id: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** The newest preview PNG of a running picture; null when it is not running or has none yet. */
   preview(node: string): Uint8Array | null
   /** A download readied by `prepareDownload`: its file name and type, and a way to send it; null once it expired. */
   download(id: string): Download | null
   /** What a share link opens, when `key` is its key; null otherwise. */
   share(id: string, key: string): Access | null
-  /** A small JPEG of the picture `asset` in the file at `path`, as `thumbnail` makes and keeps them. */
-  thumbnailAt(asset: string, path: string): Promise<Uint8Array | null>
-  /** A small JPEG of a picture of the project `key` names in the last `listProjects`; null for any other. */
-  libraryThumbnail(key: string, asset: string): Promise<Uint8Array | null>
+  /** A WebP of the picture `asset` in the file at `path`, as `thumbnail` makes and keeps them. */
+  thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /** A WebP of a picture of the project `key` names in the last `listProjects`, as `thumbnail` makes; null for any other. */
+  libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** Stops the plugins and waits for the last save. */
   close(): Promise<void>
 }
@@ -258,14 +259,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,
-    async thumbnail(id) {
+    async thumbnail(id, width) {
       const path = session?.project.assetPath(id)
-      return path && isPictureAsset(id) ? thumbnailAt(id, path) : null
+      return path && isPictureAsset(id) ? thumbnailAt(id, path, width) : null
     },
     thumbnailAt,
-    async libraryThumbnail(key, asset) {
+    async libraryThumbnail(key, asset, width) {
       const path = projects.pictureOf(key, asset)
-      return path ? thumbnailAt(asset, path) : null
+      return path ? thumbnailAt(asset, path, width) : null
     },
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),

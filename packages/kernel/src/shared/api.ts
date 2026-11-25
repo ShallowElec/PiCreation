@@ -29,6 +29,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { Recipe } from './image'
 import type { DownloadsState, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
+import type { ThumbWidth } from './thumbs'
 
 /** A setting a plugin declares, with the value the user gave it. */
 export interface PluginSetting {
@@ -218,7 +219,7 @@ export interface IslandItem {
 
 /** A project in the library: one in the projects folder, or one opened from elsewhere. */
 export interface ProjectSummary {
-  /** Stands for the folder in addresses, so a thumbnail is never fetched by path: `/library/<key>/thumbs/<asset>`. */
+  /** Stands for the folder in addresses, so a thumbnail is never fetched by path: `/library/<key>/thumbs/<width>/<asset>`. */
   key: string
   dir: string
   name: string
@@ -426,7 +427,7 @@ export interface Hello {
 
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `/assets/${asset}`
-/** A small JPEG of an asset, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string): string => `/thumbs/${asset}`
+/** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `/thumbs/${width}/${asset}`
 /** The newest preview of a running picture; the count makes each new one a new address, so no cache serves the last. */
 export const previewUrl = (node: string, count: number): string => `/previews/${encodeURIComponent(node)}?v=${count}`

@@ -78,7 +78,7 @@ describe('share links', () => {
     expect(view).toMatchObject({ title: '作品', pictures: [{ name: '灯塔', width: 40, height: 30, likes: 0, liked: false }] })
     const full = await fetch(at('/p/0'))
     expect((await sharp(Buffer.from(await full.arrayBuffer())).metadata()).width).toBe(40)
-    expect((await fetch(at('/t/0'))).headers.get('content-type')).toBe('image/jpeg')
+    expect((await fetch(at('/t/0'))).headers.get('content-type')).toBe('image/webp')
     expect((await kernel.listShares())[0]?.views).toBeGreaterThan(0)
   })
 
