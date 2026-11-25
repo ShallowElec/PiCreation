@@ -4,7 +4,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
 import sharp from 'sharp'
 import { Backends, type PluginCredentials } from './backend'
@@ -50,7 +50,7 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { ASSET_ID, defaultRecipe, isPictureAsset, readImage, recipeSchema } from './shared/image'
-import type { NetSettings } from './shared/models'
+import { MODEL_FORMATS, type NetSettings } from './shared/models'
 import {
   DEFAULT_NET,
   defaultPreferences,
@@ -124,6 +124,12 @@ const text = (value: unknown, what: string): string => {
 const absolute = (value: unknown, what: string): string => {
   if (typeof value !== 'string' || !isAbsolute(value)) throw new Error(`${what}要用完整路径`)
   return value
+}
+/** Where a download's relative `file` goes in `root`; the path comes from code the kernel does not trust with paths. */
+const within = (root: string, file: string): string => {
+  const target = resolve(root, file)
+  if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
+  return target
 }
 
 /**
@@ -333,10 +339,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       },
       enqueue: async (plugin, id, wanted) => {
         const { file, into, ...request } = requestSchema.parse(wanted)
-        const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
-        const target = resolve(root, file)
-        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
-        return queue.add(plugin, { ...request, file: target }, id)
+        return queue.add(plugin, { ...request, file: within(into === 'models' ? library.dir : join(dataDir, 'plugins', plugin), file) }, id)
       },
       cancelDownload: (plugin, id) => {
         if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
@@ -543,6 +546,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     removeModel: (id) => library.remove(text(id, 'a model id')),
     setModelCard: (id, card) => library.setCard(text(id, 'a model id'), cardSchema.parse(card)),
     rescanModels: (tools) => library.rescan(tools === true),
+    async downloadModel(request) {
+      const { file, into: _models, ...wanted } = requestSchema.parse({ ...request, into: 'models' })
+      if (!MODEL_FORMATS[extname(file).toLowerCase()]) throw new Error('只能下载模型文件（.safetensors、.gguf、.ckpt 等）')
+      // Not a plugin's: no plugin can see or cancel it.
+      queue.add('app', { ...wanted, file: within(library.dir, file) })
+    },
     pauseDownload: async (id) => queue.pause(text(id, 'a download id')),
     resumeDownload: async (id) => queue.resume(text(id, 'a download id')),
     cancelDownload: (id) => queue.cancel(text(id, 'a download id')),

@@ -1,5 +1,18 @@
 /** The model library and the download queue as pages see them. */
-import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
+import type { DownloadInfo, DownloadRequest, ModelEntry, ModelFormat } from '@picreation/plugin-api'
+
+/** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
+export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
+  '.safetensors': 'safetensors',
+  '.sft': 'safetensors',
+  '.gguf': 'gguf',
+  '.ckpt': 'ckpt',
+  '.pt': 'ckpt',
+  '.pth': 'ckpt',
+}
+
+/** A model file to download into the library, with what is known of it, as the desktop app's model sites hand it over. */
+export type ModelDownload = Omit<DownloadRequest, 'into' | 'priority'>
 
 /** Another tool's models folder found on this machine and not used yet. */
 export interface FoundFolder {

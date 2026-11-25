@@ -13,7 +13,9 @@ import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
-import { shellChannels, type UpdatePreferences } from '../shared/shell'
+import type { ModelDownload } from '@picreation/kernel/shared/models'
+import { MODEL_SITES, shellChannels, type UpdatePreferences } from '../shared/shell'
+import { handleSites, openSite } from './browser'
 import { Updates } from './updates'
 
 // Tests (and anyone who wants a separate setup) move everything the app writes under one folder.
@@ -160,6 +162,22 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.configureUpdates, (_event, preferences: UpdatePreferences) => updates.configure(preferences))
   ipcMain.handle(shellChannels.checkUpdates, () => updates.check())
   ipcMain.handle(shellChannels.installUpdate, () => updates.install())
+  ipcMain.handle(shellChannels.openSite, (_event, site: unknown) => {
+    const known = MODEL_SITES.find((s) => s.id === site)
+    if (!known) throw new Error(`no model site ${String(site)}`)
+    openSite(known.id, downloadModel)
+  })
+  handleSites(downloadModel)
+}
+
+/** Asks the kernel, as any shell would, over HTTP, to download a model file into its library. */
+async function downloadModel(request: ModelDownload): Promise<void> {
+  const answer = await fetch(`http://127.0.0.1:${port}/rpc/downloadModel`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify([request]),
+  })
+  if (!answer.ok) throw new Error(((await answer.json()) as { error?: string }).error ?? `HTTP ${answer.status}`)
 }
 
 async function openWindow(port: number, token: string): Promise<void> {

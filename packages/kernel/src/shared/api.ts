@@ -14,7 +14,7 @@ import type {
 } from '@picreation/plugin-api'
 import type { ExportOptions, ExportProgress, ExportResult, PicturePick, SheetOptions, ShareInfo } from './delivery'
 import type { Recipe } from './image'
-import type { DownloadsState, ModelsState, NetSettings } from './models'
+import type { DownloadsState, ModelDownload, ModelsState, NetSettings } from './models'
 
 /** A setting a plugin declares, with the value the user gave it. */
 export interface PluginSetting {
@@ -320,6 +320,11 @@ export interface Calls {
   setModelCard(id: string, card: Partial<ModelCard>): Promise<void>
   /** Looks through the model folders again for what was added or removed; with `tools`, for other tools' folders too. */
   rescanModels(tools?: boolean): Promise<void>
+  /**
+   * Queues a model file into the library's folder, `file` being relative to it; the library takes in the source and
+   * card once it is there. Refuses a file that is not a model file.
+   */
+  downloadModel(request: ModelDownload): Promise<void>
   pauseDownload(id: string): Promise<void>
   /** Queues a paused or failed download again. */
   resumeDownload(id: string): Promise<void>
@@ -422,6 +427,7 @@ export const RPC_CALLS = [
   'removeModel',
   'setModelCard',
   'rescanModels',
+  'downloadModel',
   'pauseDownload',
   'resumeDownload',
   'cancelDownload',

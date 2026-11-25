@@ -11,9 +11,9 @@ import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { classifyFile, classifyFolder, FORMATS } from './classify'
+import { classifyFile, classifyFolder } from './classify'
 import { writeAtomic } from './project'
-import type { FoundFolder, ModelFolder, ModelsState } from './shared/models'
+import { MODEL_FORMATS, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
 import { findToolFolders, usualPlaces } from './toolFolders'
 
 const kindSchema = z.enum([
@@ -310,7 +310,7 @@ export class ModelLibrary {
         if (!info) {
           if (root.path !== this.dir) this.#missing.add(root.path)
         } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen)
-        else if (FORMATS[extname(root.path).toLowerCase()])
+        else if (MODEL_FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
       const known: Record<string, Known> = {}
@@ -375,7 +375,7 @@ export class ModelLibrary {
       if (entry.name.startsWith('.')) continue
       const path = join(dir, entry.name)
       if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen)
-      else if (entry.isFile() && FORMATS[extname(entry.name).toLowerCase()]) {
+      else if (entry.isFile() && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
         const info = await stat(path).catch(() => null)
         if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
       }
