@@ -1,12 +1,25 @@
 /** The app's request in the diffusers server's terms, and what the server says back in the app's. */
+import { basename } from 'node:path'
 import type { GenerateRequest, Progress } from '@picreation/plugin-api'
 import type { Source } from './models.ts'
 import type { ServerEvent } from './server.ts'
 
-/** The `generate` params for `r`, writing the picture to `output`. */
-export function serverParams(r: GenerateRequest, source: Source, output: string): Record<string, unknown> {
+/**
+ * The `generate` params for `r`, writing the picture to `output`, with the model's and LoRAs' files from `sources`.
+ * Throws, in words for the user, when a file is gone or a LoRA is for another family than the model.
+ */
+export function serverParams(r: GenerateRequest, sources: Map<string, Source>, output: string): Record<string, unknown> {
+  const model = sources.get(r.model)
+  if (!model) throw new Error('未找到该模型的文件')
+  const loras = r.loras.map((l) => {
+    const lora = sources.get(l.id)
+    if (!lora) throw new Error('未找到 LoRA 的文件')
+    if (lora.architecture !== model.architecture) throw new Error(`LoRA ${basename(lora.path)} 与模型不是同一系列，不能一起使用`)
+    return { path: lora.path, strength: l.strength }
+  })
   return {
-    model: source,
+    model,
+    loras,
     output,
     prompt: r.prompt,
     negative: r.negative,
@@ -37,6 +50,7 @@ export function progressOf(event: ServerEvent): Progress {
 export function explain(code: string, message: string): string {
   if (code === 'out_of_memory') return `显存不足：请减小尺寸，或关闭其他占用显卡的程序后重试（${message}）`
   if (code === 'model') return `无法加载模型：${message}`
+  if (code === 'lora') return `无法加载 LoRA：${message}`
   if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 引擎」中重新安装 Diffusers 运行环境'
   return message
 }

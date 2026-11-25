@@ -8,7 +8,8 @@ closes, which is when the plugin host is gone.
 
 Methods: `hello`; `generate`, one at a time, answered when the picture is written; `cancel {id}`; `shutdown`. A
 `generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `preview` rewrites
-that PNG now and then while it samples, and its progress event then says `preview: true`.
+that PNG now and then while it samples, and its progress event then says `preview: true`. `loras` are `{path, strength}`
+for the model's family; a LoRA stays loaded while runs name it and is unloaded by the first that does not.
 """
 
 import ctypes
@@ -58,10 +59,13 @@ class Cancelled(Exception):
     pass
 
 
-# The pipeline per family, and the precision it runs at: SD 1.5 and SDXL were trained for half precision.
+# The pipeline per family, and the precision it runs at: SD 1.5 and SDXL were trained for half precision, SD3 and Flux
+# for bfloat16, whose range their activations need.
 FAMILIES = {
     "sd1": ("StableDiffusionPipeline", torch.float16),
     "sdxl": ("StableDiffusionXLPipeline", torch.float16),
+    "sd3": ("StableDiffusion3Pipeline", torch.bfloat16),
+    "flux": ("FluxPipeline", torch.bfloat16),
 }
 
 # The app's sampler names and the diffusers schedulers they are; only the UNet families (SD 1.5, SDXL) can swap them.
@@ -94,6 +98,9 @@ class Loaded:
     key = None
     pipe = None
     scheduler = None
+    # The LoRAs loaded into the pipeline, by path, with the adapter name each has there, and the names given so far.
+    loras = {}
+    adapters = 0
 
 
 loaded = Loaded()
@@ -130,6 +137,7 @@ def load(model, rid):
         return loaded.pipe
     send({"id": rid, "event": "progress", "phase": "load"})
     loaded.key = loaded.pipe = loaded.scheduler = None
+    loaded.loras = {}
     # An offloaded pipeline is held in cycles by its hooks; only a collection frees its memory before the next loads.
     gc.collect()
     torch.cuda.empty_cache()
@@ -161,6 +169,32 @@ def use_sampler(pipe, family, sampler, scheduler):
     pipe.scheduler = getattr(diffusers, name).from_config(loaded.scheduler.config, **options, **karras)
 
 
+def use_loras(pipe, loras):
+    """
+    Makes these LoRAs, at their strengths, the ones in use: loads those not loaded and unloads the rest, so LoRAs used
+    once do not stay in memory. Adapter names are never reused, since a load that failed can leave its name behind.
+    """
+    wanted = {lora["path"] for lora in loras}
+    unused = [name for path, name in loaded.loras.items() if path not in wanted]
+    if unused:
+        pipe.delete_adapters(unused)
+        loaded.loras = {path: name for path, name in loaded.loras.items() if path in wanted}
+    for lora in loras:
+        if lora["path"] in loaded.loras:
+            continue
+        loaded.adapters += 1
+        name = f"lora{loaded.adapters}"
+        try:
+            pipe.load_lora_weights(lora["path"], adapter_name=name)
+        except torch.cuda.OutOfMemoryError:
+            raise
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
+            raise Failure("lora", f"{os.path.basename(lora['path'])}: {error}") from error
+        loaded.loras[lora["path"]] = name
+    if loras:
+        pipe.set_adapters([loaded.loras[lora["path"]] for lora in loras], [lora["strength"] for lora in loras])
+
+
 def write_preview(latents, family, path):
     factors, bias = PREVIEW[family]
     rgb = torch.einsum("chw,cr->hwr", latents[0].float().cpu(), torch.tensor(factors)) + torch.tensor(bias)
@@ -175,6 +209,7 @@ def generate(rid, p):
     if running["cancel"]:
         raise Cancelled()
     family = p["model"]["architecture"]
+    use_loras(base, p.get("loras", []))
     # Redrawing and inpainting run the same models through another pipeline, sharing them rather than loading again.
     pipe = (
         diffusers.AutoPipelineForInpainting.from_pipe(base)
@@ -186,8 +221,9 @@ def generate(rid, p):
     use_sampler(pipe, family, p.get("sampler", ""), p.get("scheduler", ""))
     pipe.set_progress_bar_config(disable=True)
     seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
-    # Sizes go down to the grid the VAE and the transformer work on: 8 pixels, 16 for Flux's packed latents.
-    grid = 16 if family == "flux" else 8
+    # Sizes go down to the grid the VAE and the transformer work on: 8 pixels, 16 for SD3's 2×2 patches of latents and
+    # Flux's packed latents.
+    grid = 16 if family in ("sd3", "flux") else 8
     width, height = p["width"] // grid * grid, p["height"] // grid * grid
     preview = p.get("preview") if family in PREVIEW else None
     every = max(1, -(-p["steps"] // PREVIEWS))
