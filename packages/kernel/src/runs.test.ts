@@ -90,7 +90,7 @@ describe('RunQueue', () => {
 
   it.each([
     [
-      'leaves an estimate for a cancelled run off the node\'s next run',
+      "leaves an estimate for a cancelled run off the node's next run",
       async (runs: RunQueue, first: Run, next: Run, settle: () => Promise<unknown>) => {
         runs.add('a', first)
         runs.cancel('a')
