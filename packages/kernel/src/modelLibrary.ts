@@ -13,7 +13,7 @@ import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, Mod
 import { z } from 'zod'
 import { classifyFile, classifyFolder, FORMATS } from './classify'
 import { writeAtomic } from './project'
-import type { FoundFolder, ModelFolder, ModelsState } from './shared/models'
+import { cardSchema, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
 import { findToolFolders, usualPlaces } from './toolFolders'
 
 const kindSchema = z.enum([
@@ -27,16 +27,6 @@ const kindSchema = z.enum([
   'upscaler',
   'other',
 ] as const satisfies readonly ModelKind[])
-export const cardSchema = z
-  .object({
-    name: z.string(),
-    cover: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
-    triggerWords: z.array(z.string()),
-    settings: z.record(z.string(), z.union([z.string(), z.number()])),
-    licence: z.string(),
-    notes: z.string(),
-  })
-  .partial()
 /** What plugins say of a file or folder, as `register` and a download's `model` take it. */
 export const toldSchema = z.object({ kind: kindSchema.optional(), architecture: z.string().min(1).optional(), card: cardSchema.optional() })
 export const ruleSchema = z

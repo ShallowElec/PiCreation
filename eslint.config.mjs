@@ -54,9 +54,18 @@ const boundaries = [
   },
   {
     files: ['packages/kernel/src/shared/**'],
+    ignores: ['packages/kernel/src/shared/calls/**'],
     patterns: ['node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
     builtins: true,
     regex: '^\\.\\./',
+    message: "The kernel's shared modules run in the page too: no Node, and nothing of the kernel outside shared/.",
+  },
+  {
+    // One folder down, so `../` is still shared/.
+    files: ['packages/kernel/src/shared/calls/**'],
+    patterns: ['node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
+    builtins: true,
+    regex: '^\\.\\./\\.\\./',
     message: "The kernel's shared modules run in the page too: no Node, and nothing of the kernel outside shared/.",
   },
   {

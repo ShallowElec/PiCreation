@@ -1,20 +1,21 @@
 /** What the kernel offers a page: the calls it answers and the events it pushes, as in-process types and over HTTP. */
-import type { Broadcast, Invocation, Outcome, ProjectDocument } from '@picreation/core'
-import type {
-  BackendCatalog,
-  Capability,
-  CheckResult,
-  ComponentId,
-  Cost,
-  Library,
-  LibraryState,
-  LogLevel,
-  ModelCard,
-  ModelChoice,
-} from '@picreation/plugin-api'
-import type { ExportOptions, ExportProgress, ExportResult, PicturePick, SheetOptions, ShareInfo } from './delivery'
+import type { Broadcast, Invocation, ProjectDocument } from '@picreation/core'
+import type { BackendCatalog, Capability, ComponentId, Cost, Library, LibraryState, LogLevel, ModelChoice } from '@picreation/plugin-api'
+import { assetsCalls } from './calls/assets'
+import { backendsCalls } from './calls/backends'
+import { componentsCalls } from './calls/components'
+import { deliveryCalls } from './calls/delivery'
+import { documentCalls } from './calls/document'
+import { downloadsCalls } from './calls/downloads'
+import { filesCalls } from './calls/files'
+import { logsCalls } from './calls/logs'
+import { modelsCalls } from './calls/models'
+import { pluginsCalls } from './calls/plugins'
+import { projectCalls } from './calls/project'
+import type { ExportProgress, ShareInfo } from './delivery'
 import type { Recipe } from './image'
-import type { DownloadsState, ModelsState, NetSettings } from './models'
+import type { DownloadsState, ModelsState } from './models'
+import type { CallTable, ClientCalls } from './rpc'
 
 /** A setting a plugin declares, with the value the user gave it. */
 export interface PluginSetting {
@@ -46,7 +47,6 @@ export interface CredentialInfo {
 
 /** What the page may ask of the active backend's library. */
 export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
-export const LIBRARY_METHODS: readonly LibraryMethod[] = ['download', 'cancel', 'remove', 'use', 'refresh']
 
 /** A model with the backend that runs it, and what it can do spelled out. */
 export interface BackendModel extends ModelChoice {
@@ -267,103 +267,27 @@ export interface PictureInfo {
   name?: string
 }
 
-/** What the kernel answers. Paths are on the kernel's machine, which is not always the one the page runs on. */
-export interface Calls {
-  session(): Promise<Session>
-  execute(request: Request): Promise<Outcome>
-  undo(baseRev?: number): Promise<Outcome>
-  redo(baseRev?: number): Promise<Outcome>
-  run(nodes: string[]): Promise<void>
-  cancel(node: string): Promise<void>
-  /** Runs a picture's edit steps that are out of date, in order, as one run of that picture; `cancel` stops it. */
-  runSteps(node: string): Promise<void>
-  /** Stores a picture's bytes in the project and returns its asset id. */
+/**
+ * What the kernel answers, one table per domain in `calls/`, each call with the schemas of its arguments. Paths are on
+ * the kernel's machine, which is not always the one the page runs on.
+ */
+export const CALLS = {
+  ...documentCalls,
+  ...assetsCalls,
+  ...projectCalls,
+  ...backendsCalls,
+  ...pluginsCalls,
+  ...modelsCalls,
+  ...downloadsCalls,
+  ...componentsCalls,
+  ...filesCalls,
+  ...deliveryCalls,
+  ...logsCalls,
+} satisfies CallTable
+
+export type Calls = ClientCalls<typeof CALLS> & {
+  /** Stores a picture's bytes in the project and returns its asset id. Served as `POST /assets`, not as a call. */
   importImage(bytes: Uint8Array): Promise<string>
-  /**
-   * Fetches the picture at an http or https address on the kernel's machine and stores it like `importImage`; refuses
-   * anything that is not a picture, larger than 50 MB or slower than 30 s. GIF, AVIF, HEIF and TIFF become PNG.
-   */
-  importUrl(url: string): Promise<string>
-  /** The size of a stored picture and the recipe its file carries. */
-  pictureInfo(asset: string): Promise<PictureInfo>
-  /** Copies pictures from another project's folder into this one; returns the ids it could not find there. */
-  adoptAssets(fromProject: string, assets: string[]): Promise<string[]>
-  saveSettings(settings: Settings): Promise<void>
-  savePreferences(preferences: Preferences): Promise<void>
-  /** Makes new projects in `dir` from now on; returns it. */
-  moveProjects(dir: string): Promise<string>
-  /** Opens a new project; pages hear `project` and load it. */
-  newProject(): Promise<void>
-  /** Opens the project in `dir`, making one there when it has none; pages hear `project` and load it. */
-  openProject(dir: string): Promise<void>
-  renameProject(name: string): Promise<void>
-  /**
-   * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
-   * take and what it would cost.
-   */
-  check(node: string, recipe?: Recipe): Promise<CheckResult>
-  /** About what running a picture's edit steps that are out of date would cost: one cost per priced engine call. */
-  stepsCost(node: string): Promise<Cost[]>
-  useBackend(id: string): Promise<void>
-  savePluginSetting(plugin: string, key: string, value: unknown): Promise<void>
-  /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */
-  saveCredential(plugin: string, key: string, value: string): Promise<void>
-  /** What is left on the active backend's account; null when it does not tell. */
-  balance(): Promise<Cost | null>
-  /** Acts on the active backend's library, e.g. `libraryCall('download', [id])`; see the plugin-api's Library. */
-  libraryCall(method: LibraryMethod, args: unknown[]): Promise<void>
-  /** Uses model files or folders where they are, never copying them. */
-  importModels(paths: string[]): Promise<void>
-  /** Stops using an imported folder or file; nothing is deleted. */
-  forgetModels(path: string): Promise<void>
-  /** Deletes a model the app downloaded; imported ones are refused. */
-  removeModel(id: string): Promise<void>
-  /** Adds to a model's card; an empty value clears that field. */
-  setModelCard(id: string, card: Partial<ModelCard>): Promise<void>
-  /** Looks through the model folders again for what was added or removed; with `tools`, for other tools' folders too. */
-  rescanModels(tools?: boolean): Promise<void>
-  pauseDownload(id: string): Promise<void>
-  /** Queues a paused or failed download again. */
-  resumeDownload(id: string): Promise<void>
-  /** Stops a download and deletes what it had. */
-  cancelDownload(id: string): Promise<void>
-  /** Drops finished, failed and cancelled downloads from the list. */
-  clearDownloads(): Promise<void>
-  saveNetSettings(settings: NetSettings): Promise<void>
-  /** Turns a plugin on or off; the plugins load again. */
-  enablePlugin(id: string, on: boolean): Promise<void>
-  /** Installs the plugin folder or archive at `source`; returns its name. */
-  installPlugin(source: string): Promise<string>
-  removePlugin(id: string): Promise<void>
-  /** Downloads a runtime, or its update; resolves when it is done. */
-  componentInstall(id: ComponentId): Promise<void>
-  /** Deletes what the app downloaded of a runtime. */
-  componentRemove(id: ComponentId): Promise<void>
-  /** Looks on the machine again and asks for newer versions. */
-  componentCheck(): Promise<void>
-  /** What is in a folder, for picking paths without a native dialog. */
-  listFolder(path: string): Promise<Folder>
-  /** Where to start browsing: the home folder, the projects folder, the drives. */
-  folderRoots(): Promise<Place[]>
-  /** Writes pictures as files into `folder`, never over a file there; `job` names the export in its `export` events. */
-  exportPictures(options: ExportOptions, folder: string, job: string): Promise<ExportResult>
-  /** Saves a contact sheet into `folder`. */
-  saveSheet(options: SheetOptions, folder: string): Promise<ExportResult>
-  /**
-   * Readies a download: an export as one zip, or a contact sheet. Returns its address on this kernel, which serves it,
-   * made as it is sent, for 10 minutes.
-   */
-  prepareDownload(kind: 'zip' | 'sheet', options: ExportOptions | SheetOptions): Promise<string>
-  /** Makes a read-only share link of the pictures, as they show now. */
-  createShare(pictures: PicturePick[], title: string): Promise<ShareInfo>
-  /** The open project's shares, newest first. */
-  listShares(): Promise<ShareInfo[]>
-  /** Ends a share; its link stops working. */
-  revokeShare(id: string): Promise<void>
-  /** The newest lines of the app's log, at most 1000. */
-  logs(): Promise<LogState>
-  /** Says the user has seen the log's warnings and errors; pages hear the count drop on `log`. */
-  markLogsSeen(): Promise<void>
 }
 
 /** What the kernel pushes, by channel. */
@@ -396,57 +320,7 @@ export interface Api extends Calls {
 }
 
 /** The calls served as `POST /rpc/<name>` with a JSON array of arguments; pictures are uploaded with `POST /assets`. */
-export const RPC_CALLS = [
-  'session',
-  'execute',
-  'undo',
-  'redo',
-  'run',
-  'cancel',
-  'runSteps',
-  'importUrl',
-  'pictureInfo',
-  'adoptAssets',
-  'saveSettings',
-  'savePreferences',
-  'moveProjects',
-  'newProject',
-  'openProject',
-  'renameProject',
-  'check',
-  'stepsCost',
-  'useBackend',
-  'savePluginSetting',
-  'saveCredential',
-  'balance',
-  'libraryCall',
-  'importModels',
-  'forgetModels',
-  'removeModel',
-  'setModelCard',
-  'rescanModels',
-  'pauseDownload',
-  'resumeDownload',
-  'cancelDownload',
-  'clearDownloads',
-  'saveNetSettings',
-  'enablePlugin',
-  'installPlugin',
-  'removePlugin',
-  'componentInstall',
-  'componentRemove',
-  'componentCheck',
-  'listFolder',
-  'folderRoots',
-  'exportPictures',
-  'saveSheet',
-  'prepareDownload',
-  'createShare',
-  'listShares',
-  'revokeShare',
-  'logs',
-  'markLogsSeen',
-] as const satisfies readonly Exclude<keyof Calls, 'importImage'>[]
+export const RPC_CALLS = Object.keys(CALLS) as (keyof typeof CALLS)[]
 
 export const CHANNELS = [
   'update',
