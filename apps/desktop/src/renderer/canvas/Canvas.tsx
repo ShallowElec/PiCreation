@@ -52,7 +52,7 @@ import { CompareView } from './CompareView'
 import { EditBar, editFrame, EditTool } from './EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from './ImageNode'
 import { CardFlight, LayerCards, LAYERS, type Flight } from './Layers'
-import { DraftBar, NodeBar } from './RecipeBar'
+import { DraftBar, NodeBar, othersOf } from './RecipeBar'
 import { useView, type View } from './view'
 
 type Gesture =
@@ -244,14 +244,21 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const runModels = useCallback(
     async (id: string, others: act.ModelPick[]) => {
       const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
-      setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
       const ids = await act.runWithModels(store, id, others)
       if (!ids.length) return
+      setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
       setSelection(new Set(ids))
       if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })
     },
     [store],
   )
+  /** Runs picture `id` as its run button does: with the other models picked in its bar too, when it has any. */
+  const runPicture = (id: string) => {
+    const recipe = readImage(store.state.doc.nodes[id])?.recipe
+    const others = recipe ? othersOf(picks[id], recipe, store.state.backend) : []
+    if (others.length) void runModels(id, others)
+    else void act.run(store, [id])
+  }
   // A deleted picture's picks go with it.
   useEffect(
     () =>
@@ -1075,13 +1082,14 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         if (digit >= 1 && digit <= LAYERS.length) focusLayer(digit - 1)
         else if (e.key === 'ArrowDown') focusLayer(view.open.layer + 1)
         else if (e.key === 'ArrowUp') focusLayer(view.open.layer - 1)
-        else if (mod && e.key === 'Enter') void act.run(store, [view.open.node])
+        else if (mod && e.key === 'Enter') runPicture(view.open.node)
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.remove([...selected])
       } else if (mod && e.key === 'Enter') {
         e.preventDefault()
-        void act.run(store, [...selected])
+        if (solo) runPicture(solo)
+        else void act.run(store, [...selected])
       } else if (e.key === 'Enter' && solo) {
         openDepth(solo)
       } else if (key === 'c' && !mod && !e.shiftKey) {

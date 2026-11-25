@@ -90,7 +90,7 @@ interface BarProps {
 }
 
 /** The other models picked to make the recipe with too: those that can make what it makes, other than its own. */
-const othersOf = (also: act.ModelPick[] | undefined, recipe: Recipe, backend: BackendInfo): act.ModelPick[] =>
+export const othersOf = (also: act.ModelPick[] | undefined, recipe: Recipe, backend: BackendInfo): act.ModelPick[] =>
   (also ?? []).filter(
     (a) =>
       !(a.model === recipe.model && a.tier === recipe.tier) &&

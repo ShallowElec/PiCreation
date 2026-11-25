@@ -369,3 +369,19 @@ test('a recipe made with a second model too lands as two pictures, which compare
     await app.close()
   }
 })
+
+test('the run shortcut makes a picture with the models picked in its bar too', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.15], '海边的灯塔')
+    await expect(node(window, '海边的灯塔')).toBeVisible()
+    await window.locator('.bar').getByTitle('模型和档位').click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+Enter')
+    await expect(window.getByRole('dialog', { name: '对比' }).locator('.compare-slot')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})
