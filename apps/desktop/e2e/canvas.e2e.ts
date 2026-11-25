@@ -185,7 +185,9 @@ test('opening a picture pulls out the card it faces, the wheel swaps it for the 
     await expect(window.locator('.pulled.shown h3')).toHaveText('LoRA')
     await window.keyboard.press('Escape')
     await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
-    await expect(window.locator('.bar-status')).toHaveText('已过期：描述或参数已更改')
+    // The bar comes back as the cards close, and its check adds the estimate (" · 约 1 秒") 400 ms later, which can be
+    // before the cards are gone.
+    await expect(window.locator('.bar-status')).toHaveText(/^已过期：描述或参数已更改/)
   } finally {
     await app.close()
   }
