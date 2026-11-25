@@ -20,9 +20,18 @@ export const preferencesSchema = z.object({
   budget: z.object({ amount: z.number().positive(), currency: z.string().min(1) }).nullable(),
 })
 
-/** Node sends requests through an http or https proxy only. */
+/**
+ * Node sends requests through an http or https proxy only. Electron's sessions take the same proxy but not a user name
+ * and password in it, so those are refused rather than let site windows and updates go straight out.
+ */
 export const netSchema = z.object({
-  proxy: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
+  proxy: z.union([
+    z.literal(''),
+    z.url({ protocol: /^https?$/ }).refine((proxy) => {
+      const url = new URL(proxy)
+      return !url.username && !url.password
+    }, '代理地址不能包含用户名和密码'),
+  ]),
   bandwidth: z.int().min(0),
   parallel: z.int().min(1).max(8),
 })

@@ -5,6 +5,12 @@
  */
 import type { ProxyConfig, Session } from 'electron'
 
+/** The scheme, host and port of an http(s) proxy address, the only parts Chromium reads in a proxy rule. */
+const rule = (proxy: string) => {
+  const url = new URL(proxy)
+  return `${url.protocol}//${url.host}`
+}
+
 type ProxiedSession = Pick<Session, 'setProxy' | 'closeAllConnections'>
 
 /** Electron's `app`, as far as it tells of new sessions. */
@@ -28,7 +34,8 @@ export function trackSessions(app: SessionSource, defaultSession: () => ProxiedS
   return async (proxy) => {
     const main = defaultSession()
     sessions.add(main)
-    const next: ProxyConfig = proxy ? { proxyRules: proxy, proxyBypassRules: '<local>' } : { mode: 'system' }
+    // Chromium drops a rule with a path or a trailing slash after the port, and the session then connects directly.
+    const next: ProxyConfig = proxy ? { proxyRules: rule(proxy), proxyBypassRules: '<local>' } : { mode: 'system' }
     config = next
     await Promise.all(
       [...sessions].map(async (session) => {

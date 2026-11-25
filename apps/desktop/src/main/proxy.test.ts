@@ -33,6 +33,16 @@ it('closes the open connections of every session but the window’s, after the p
   expect(main.closeAllConnections).not.toHaveBeenCalled()
 })
 
+it.each(['http://127.0.0.1:7890/', 'http://127.0.0.1:7890/path', 'http://127.0.0.1:7890/?a=1#b'])(
+  'gives the sessions only the scheme, host and port of %s, the form Chromium reads',
+  async (proxy) => {
+    const { main, applyProxy } = setup()
+    await applyProxy(proxy)
+    // Chromium drops a rule it cannot read and connects directly, past the proxy the kernel uses.
+    expect(main.setProxy).toHaveBeenCalledWith(PROXIED)
+  },
+)
+
 it('follows the system proxy again once the proxy is cleared', async () => {
   const { app, main, applyProxy } = setup()
   const site = fakeSession()
