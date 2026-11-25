@@ -219,7 +219,7 @@ export class PluginManager {
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
     const off = new Set(prefs.value.disabledPlugins)
     const left = contributions.rebuild(
-      plugins.map(({ manifest, dir }) => ({ manifest, builtIn: this.#isBuiltIn(dir), enabled: !off.has(manifest.id) })),
+      plugins.map(({ manifest, dir }) => ({ manifest, dir, builtIn: this.#isBuiltIn(dir), enabled: !off.has(manifest.id) })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
     this.#found = plugins

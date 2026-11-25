@@ -51,7 +51,7 @@ beforeAll(async () => {
       id: 'acme.keys-only',
       version: '0.1.0',
       name: '只有凭据',
-      engines: { '@picreation/plugin-api': '^0.4.0' },
+      engines: { '@picreation/plugin-api': '^0.5.0' },
       contributes: { credentials: { token: { type: 'secret', title: '令牌' } } },
     }),
   )

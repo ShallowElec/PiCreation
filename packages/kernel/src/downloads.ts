@@ -1,33 +1,42 @@
 /**
  * The download queue every big download goes through: model files, engines, whatever a plugin asks for. Downloads run
- * by priority, then in the order asked, a few at a time; each can be paused, resumed and cancelled, and reports its
- * speed and time left. The queue is kept in downloads.json, so after a restart what was queued or under way carries on
- * from its part file. Request headers (credentials, cookies) are kept there too, readable by the user only, and never
+ * by priority, then in the order asked, a few at a time, through the Net service; each can be paused, resumed and
+ * cancelled, and reports its speed, time left and the mirror serving it. The queue is kept in downloads.json with each
+ * file's canonical URLs, so after a restart what was queued or under way carries on from its part file, through the
+ * mirrors of then. Request headers (credentials, cookies) are kept there too, readable by the user only, and never
  * logged or shown.
  */
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { download, sha256Of, sourcesOf } from './download'
+import { sha256Of } from './download'
 import { toldSchema } from './modelLibrary'
+import type { Net, Progress, Served } from './net/service'
 import { writeAtomic } from './project'
 
 /** A plugin's request, checked: it comes from plugin code the kernel does not trust with paths. */
-export const requestSchema = z.object({
-  urls: z.array(z.url({ protocol: /^https?$/ })).min(1),
-  file: z.string().min(1),
-  into: z.enum(['models', 'data']),
-  name: z.string().min(1),
-  size: z.int().min(0).optional(),
-  sha256: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
-  priority: z.number().optional(),
-  headers: z.record(z.string(), z.string()).optional(),
-  model: toldSchema.extend({ site: z.string().optional(), page: z.string().optional() }).optional(),
-})
+export const requestSchema = z
+  .object({
+    urls: z.array(z.url({ protocol: /^https?$/ })).min(1),
+    file: z.string().min(1),
+    into: z.enum(['models', 'data']),
+    name: z.string().min(1),
+    size: z.int().min(0).optional(),
+    sha256: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    priority: z.number().optional(),
+    headers: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+    model: toldSchema.extend({ site: z.string().optional(), page: z.string().optional() }).optional(),
+  })
+  // Headers go only to the origin they are keyed by; a key that is no URL's origin would never be sent, or be meant for
+  // a host the request does not name.
+  .refine(({ urls, headers = {} }) => Object.keys(headers).every((key) => urls.some((url) => new URL(url).origin === key)), {
+    message: 'each key of headers must be the origin of one of urls',
+    path: ['headers'],
+  })
 
 /** A request as the queue takes it: the plugin's relative path resolved to where the file goes. */
 export interface Wanted extends Omit<DownloadRequest, 'file' | 'into'> {
@@ -49,16 +58,14 @@ interface Item extends Wanted {
 export interface QueueEvents {
   /** The list changed; called a few times a second at most. */
   changed(downloads: DownloadInfo[]): void
-  /** A download is done; the queue moves on once this settles. */
-  finished(download: Wanted): Promise<void>
+  /** A download is done; the queue moves on once this settles. `served` is unset when the file was there already. */
+  finished(download: Wanted, served?: Served): Promise<void>
   /** The queue could not be saved, or a stopped download's part file deleted. */
   error(message: string): void
 }
 
 /** How often, in ms, progress is passed on: the page and the plugins need it a few times a second at most. */
 const EVERY_MS = 250
-/** Speed is measured over at least this long, in ms, so it does not jump with every piece. */
-const SPEED_MS = 1000
 
 /** Why a running download was stopped, which decides what it becomes. */
 type Stop = 'pause' | 'cancel' | 'close'
@@ -66,16 +73,12 @@ type Stop = 'pause' | 'cancel' | 'close'
 export class Downloads {
   readonly #file: string
   readonly #events: QueueEvents
+  readonly #net: Pick<Net, 'download'>
   readonly #chunk: number | undefined
   #items: Item[] = []
-  readonly #running = new Map<string, { abort: AbortController; speed: { at: number; bytes: number }; bytesPerSecond?: number }>()
+  readonly #running = new Map<string, { abort: AbortController; progress?: Progress }>()
   readonly #waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
   #parallel = 2
-  /** Bytes per second all downloads share; 0 for no limit. */
-  #bandwidth = 0
-  /** Bytes that may be received now without going over the limit; below 0, the debt to wait off. */
-  #allowance = 0
-  #refilled = Date.now()
   #timer: NodeJS.Timeout | undefined
   #saving = Promise.resolve()
   #closed = false
@@ -83,9 +86,10 @@ export class Downloads {
   readonly #runs = new Set<Promise<void>>()
 
   /** `chunk` is the downloader's Range size, smaller in tests. */
-  constructor(file: string, events: QueueEvents, options: { chunk?: number } = {}) {
+  constructor(file: string, events: QueueEvents, net: Pick<Net, 'download'>, options: { chunk?: number } = {}) {
     this.#file = file
     this.#events = events
+    this.#net = net
     this.#chunk = options.chunk
   }
 
@@ -101,18 +105,15 @@ export class Downloads {
     this.#pump()
   }
 
-  /** How many run at once, and the bandwidth they share in bytes per second (0 for no limit). */
-  limit(parallel: number, bandwidth: number): void {
+  /** How many run at once. */
+  limit(parallel: number): void {
     this.#parallel = parallel
-    this.#bandwidth = bandwidth
-    this.#allowance = Math.min(this.#allowance, bandwidth)
     this.#pump()
   }
 
   list(): DownloadInfo[] {
     return this.#items.map((item) => {
-      const running = this.#running.get(item.id)
-      const speed = running?.bytesPerSecond
+      const progress = this.#running.get(item.id)?.progress
       return {
         id: item.id,
         name: item.name,
@@ -122,8 +123,9 @@ export class Downloads {
         priority: item.priority,
         bytes: item.bytes,
         ...(item.size !== undefined ? { size: item.size } : {}),
-        ...(speed ? { bytesPerSecond: speed } : {}),
-        ...(speed && item.size ? { etaSeconds: Math.max(0, (item.size - item.bytes) / speed) } : {}),
+        ...(progress?.bytesPerSecond ? { bytesPerSecond: progress.bytesPerSecond } : {}),
+        ...(progress?.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
+        ...(progress?.via ? { via: progress.via } : {}),
         ...(item.problem ? { problem: item.problem } : {}),
       }
     })
@@ -239,31 +241,30 @@ export class Downloads {
 
   async #run(item: Item): Promise<void> {
     const abort = new AbortController()
-    const running: { abort: AbortController; speed: { at: number; bytes: number }; bytesPerSecond?: number } = {
-      abort,
-      speed: { at: Date.now(), bytes: item.bytes },
-    }
+    const running: { abort: AbortController; progress?: Progress } = { abort }
     this.#running.set(item.id, running)
     this.#set(item, 'running')
-    const received = (bytes: number, total?: number) => {
-      item.bytes = bytes
-      if (total !== undefined) item.size = total
-      const now = Date.now()
-      if (now - running.speed.at >= SPEED_MS) {
-        running.bytesPerSecond = ((bytes - running.speed.bytes) * 1000) / (now - running.speed.at)
-        running.speed = { at: now, bytes }
-      }
+    const progress = (p: Progress) => {
+      item.bytes = p.bytes
+      if (p.total !== undefined) item.size = p.total
+      running.progress = p
       this.#changed(false)
     }
     try {
+      let served: Served | undefined
       if (!(await this.#there(item))) {
-        await download({ sources: sourcesOf(item.urls, item.headers), target: item.file, ...pick(item) }, abort.signal, received, {
-          ...(this.#chunk ? { chunk: this.#chunk } : {}),
-          throttle: (bytes) => this.#throttle(bytes),
-        })
+        const { urls, headers, size, sha256 } = item
+        const request = {
+          urls,
+          target: item.file,
+          ...(headers ? { headers } : {}),
+          ...(size !== undefined ? { size } : {}),
+          ...(sha256 ? { sha256 } : {}),
+        }
+        served = await this.#net.download(request, abort.signal, progress, this.#chunk ? { chunk: this.#chunk } : {})
       }
       if (item.size !== undefined) item.bytes = item.size
-      await this.#events.finished(item)
+      await this.#events.finished(item, served)
       this.#end(item, 'done')
     } catch (error) {
       const stop = abort.signal.aborted ? (abort.signal.reason as Stop) : null
@@ -287,15 +288,6 @@ export class Downloads {
     return item.size !== undefined
   }
 
-  /** Waits off what receiving `bytes` takes at the limit, shared by every download running. */
-  async #throttle(bytes: number): Promise<void> {
-    if (!this.#bandwidth) return
-    const now = Date.now()
-    this.#allowance = Math.min(this.#bandwidth, this.#allowance + ((now - this.#refilled) * this.#bandwidth) / 1000) - bytes
-    this.#refilled = now
-    if (this.#allowance < 0) await new Promise((resolve) => setTimeout(resolve, (-this.#allowance * 1000) / this.#bandwidth))
-  }
-
   /** Passes the list on, at once for a change of state, else at most every EVERY_MS; a change of state is also saved. */
   #changed(state: boolean): void {
     if (state) {
@@ -316,13 +308,5 @@ export class Downloads {
     // Saves run one after another; one that failed was reported and does not stop the next.
     this.#saving = this.#saving.then(write, write)
     return this.#saving
-  }
-}
-
-/** The optional parts of a request the downloader takes. */
-function pick(item: Item) {
-  return {
-    ...(item.size !== undefined ? { size: item.size } : {}),
-    ...(item.sha256 ? { sha256: item.sha256 } : {}),
   }
 }

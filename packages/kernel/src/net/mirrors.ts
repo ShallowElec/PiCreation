@@ -114,9 +114,15 @@ function pickFor(upstreams: RuleUpstream[], rules: MirrorRules, picks: Record<st
 /**
  * The sources for a file, in the order to try them before any speed is known. Each canonical URL expands in the order
  * given. A picked mirror comes first, then the canonical URLs; in auto, third-party mirrors join only for a file whose
- * SHA-256 is known, since the bytes a mirror serves are trusted only once they are checked, and loose ones come last.
+ * SHA-256 is known, or that the caller `checked` another way (a signature), since the bytes a mirror serves are trusted
+ * only once they are checked, and loose ones come last.
  */
-export function expand(urls: string[], rules: MirrorRules, settings: MirrorSettings, file: { sha256?: string }): Candidate[] {
+export function expand(
+  urls: string[],
+  rules: MirrorRules,
+  settings: MirrorSettings,
+  file: { sha256?: string; checked?: boolean },
+): Candidate[] {
   const picked: Candidate[] = []
   const canonical: Candidate[] = []
   const exact: Candidate[] = []
@@ -133,7 +139,7 @@ export function expand(urls: string[], rules: MirrorRules, settings: MirrorSetti
       if (candidate) picked.push(candidate)
       continue
     }
-    if (!file.sha256) continue
+    if (!file.sha256 && !file.checked) continue
     for (const upstream of upstreams) {
       for (const mirror of rules.mirrors.filter((m) => m.upstream === upstream.id)) {
         const candidate = through(mirror, url, origin)

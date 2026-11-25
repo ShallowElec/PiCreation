@@ -304,7 +304,11 @@ export class ModelLibrary {
   async downloaded(
     file: string,
     meta: {
+      /** Canonical. */
       url?: string
+      /** The address that delivered it, when not `url`, and the mirror's name when a mirror did. */
+      servedFrom?: string
+      mirror?: string
       sha256?: string
       kind?: ModelKind
       architecture?: string
@@ -313,8 +317,14 @@ export class ModelLibrary {
       page?: string
     },
   ): Promise<void> {
-    const { url, sha256, kind, architecture, card, site, page } = meta
-    this.#saved.sources[file] = { ...(url ? { url } : {}), ...(site ? { site } : {}), ...(page ? { page } : {}) }
+    const { url, servedFrom, mirror, sha256, kind, architecture, card, site, page } = meta
+    this.#saved.sources[file] = {
+      ...(url ? { url } : {}),
+      ...(servedFrom ? { servedFrom } : {}),
+      ...(mirror ? { mirror } : {}),
+      ...(site ? { site } : {}),
+      ...(page ? { page } : {}),
+    }
     if (kind || architecture) this.#saved.told[file] = { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) }
     if (card) this.#saved.cards[sha256 ?? file] = { ...this.#saved.cards[sha256 ?? file], ...card }
     if (sha256) this.#hashes.set(file, sha256)

@@ -3,7 +3,7 @@
   "id": "picreation.ark",
   "version": "0.1.0",
   "name": "火山方舟",
-  "engines": { "@picreation/plugin-api": "^0.4.0" },
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "ark", "name": "火山方舟" }],

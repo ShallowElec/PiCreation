@@ -7,6 +7,7 @@ import type { Downloads } from './downloads'
 import type { Logs } from './logs'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
+import type { Net } from './net/service'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { Projects } from './projects'
@@ -43,6 +44,8 @@ export interface KernelParts {
   net(): NetSettings
   /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
   proxyChanged(proxy: string): void
+  /** The Net service every download goes through. */
+  network: Net
   settings(): Settings
   preferences(): Preferences
 }

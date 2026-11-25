@@ -164,11 +164,13 @@ describe('ModelLibrary', () => {
     })
   })
 
-  it('lists a finished download with where it came from and the card its asker gave it', async () => {
+  it('lists a finished download with where it came from, the mirror that served it and the card its asker gave it', async () => {
     const library = await open()
     const file = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
     await library.downloaded(file, {
       url: 'https://example.com/film.safetensors',
+      servedFrom: 'https://mirror.example/film.safetensors',
+      mirror: 'Mirror',
       site: 'Civitai',
       card: { name: 'Film', triggerWords: ['film'] },
     })
@@ -177,7 +179,12 @@ describe('ModelLibrary', () => {
       {
         path: file,
         downloaded: true,
-        source: { url: 'https://example.com/film.safetensors', site: 'Civitai' },
+        source: {
+          url: 'https://example.com/film.safetensors',
+          servedFrom: 'https://mirror.example/film.safetensors',
+          mirror: 'Mirror',
+          site: 'Civitai',
+        },
         card: { name: 'Film', triggerWords: ['film'] },
       },
     ])
