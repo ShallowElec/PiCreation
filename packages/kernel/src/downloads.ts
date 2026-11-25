@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { download, sha256Of } from './download'
+import { download, sha256Of, sourcesOf } from './download'
 import { toldSchema } from './modelLibrary'
 import { writeAtomic } from './project'
 
@@ -257,7 +257,7 @@ export class Downloads {
     }
     try {
       if (!(await this.#there(item))) {
-        await download({ urls: item.urls, target: item.file, ...pick(item) }, abort.signal, received, {
+        await download({ sources: sourcesOf(item.urls, item.headers), target: item.file, ...pick(item) }, abort.signal, received, {
           ...(this.#chunk ? { chunk: this.#chunk } : {}),
           throttle: (bytes) => this.#throttle(bytes),
         })
@@ -324,6 +324,5 @@ function pick(item: Item) {
   return {
     ...(item.size !== undefined ? { size: item.size } : {}),
     ...(item.sha256 ? { sha256: item.sha256 } : {}),
-    ...(item.headers ? { headers: item.headers } : {}),
   }
 }

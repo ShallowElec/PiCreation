@@ -8,7 +8,7 @@
 import { readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ComponentId } from '@picreation/plugin-api'
-import { download } from './download'
+import { download, sourcesOf } from './download'
 import { extract } from './extract'
 
 export interface Machine {
@@ -135,7 +135,11 @@ function uv(m: Machine, root: string): Runtime {
     async install(job) {
       const { version, asset, sha256 } = await release(job.signal)
       const archive = join(dir, '.downloads', asset.name)
-      await download({ urls: [asset.browser_download_url], target: archive, size: asset.size, sha256 }, job.signal, job.progress)
+      await download(
+        { sources: sourcesOf([asset.browser_download_url]), target: archive, size: asset.size, sha256 },
+        job.signal,
+        job.progress,
+      )
       const staging = join(dir, '.staging')
       await rm(staging, { recursive: true, force: true })
       await extract(archive, staging, { only: (p) => /(^|\/)uvx?(\.exe)?$/.test(p) })
@@ -354,7 +358,11 @@ function cuda(m: Machine, root: string, row: (typeof CUDA_LIBRARIES)[number], dr
     async install(job) {
       const file = await wheel(job.signal)
       const archive = join(dir, '.downloads', file.filename)
-      await download({ urls: [file.url], target: archive, size: file.size, sha256: file.digests.sha256 }, job.signal, job.progress)
+      await download(
+        { sources: sourcesOf([file.url]), target: archive, size: file.size, sha256: file.digests.sha256 },
+        job.signal,
+        job.progress,
+      )
       const staging = join(dir, '.staging')
       await rm(staging, { recursive: true, force: true })
       // Every shared library in the wheel: cuDNN, for one, is several that load each other.
