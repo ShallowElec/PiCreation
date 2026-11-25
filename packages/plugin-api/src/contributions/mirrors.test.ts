@@ -51,6 +51,8 @@ describe('mirrorsFileSchema', () => {
     ],
     ['a rest before the end of a pattern', file({}, { match: ['https://huggingface.co/{path*}/x'] }), 'has a {name*} before its end'],
     ['a stray brace', file({}, { match: ['https://huggingface.co/{path'] }), 'has a brace'],
+    ['adjacent variables', file({}, { match: ['https://huggingface.co/{a}{b}'] }), 'has two variables in one path segment'],
+    ['two variables in one segment', file({}, { match: ['https://huggingface.co/{a}-{b}/{path*}'] }), 'has two variables in one path segment'],
     ['a probe the upstream does not own', file({}, { probe: 'https://example.com/big.bin' }), 'probe must be a URL this upstream matches'],
   ])('refuses %s, naming the rule', (_, value, message) => {
     const parsed = mirrorsFileSchema.safeParse(value)

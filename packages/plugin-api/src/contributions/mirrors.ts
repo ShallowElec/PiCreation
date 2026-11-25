@@ -21,16 +21,24 @@ const VARIABLE = /\{([a-zA-Z][a-zA-Z0-9]*)(\*?)\}/g
 const escape = (literal: string) => literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const HOST = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*(:\d+)?\//
 
-/** Why `text` is not a valid template, or undefined. A pattern (`match`, `from`) may take its rest only at the end. */
+/**
+ * Why `text` is not a valid template, or undefined. A pattern (`match`, `from`) may take its rest only at the end, and
+ * holds at most one variable per path segment: two variables a split point could fall between make a URL that fails
+ * to match backtrack for a time that grows by a power of their count, and these patterns come from plugin data.
+ */
 function templateProblem(text: string, pattern: boolean): string | undefined {
   if (!HOST.test(text)) return `${text} must start with https:// and a literal host in lower case`
   if (/[{}]/.test(text.replace(VARIABLE, ''))) return `${text} has a brace that is not a {name} or {name*}`
   const variables = [...text.matchAll(VARIABLE)]
   const names = variables.map((v) => v[1])
   if (new Set(names).size !== names.length) return `${text} names a variable twice`
-  if (pattern && variables.some((v) => v[2] && v.index + v[0].length !== text.length)) {
-    return `${text} has a {name*} before its end`
-  }
+  if (!pattern) return undefined
+  if (variables.some((v) => v[2] && v.index + v[0].length !== text.length)) return `${text} has a {name*} before its end`
+  const shared = variables.some((v, i) => {
+    const next = variables[i + 1]
+    return next && !/[/?#]/.test(text.slice(v.index + v[0].length, next.index))
+  })
+  if (shared) return `${text} has two variables in one path segment`
   return undefined
 }
 
