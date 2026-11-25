@@ -153,4 +153,12 @@ describe('Downloads', () => {
     expect(seen.every((s) => s.auth === 'Bearer secret')).toBe(true)
     expect(JSON.stringify(queue.list())).not.toContain('secret')
   })
+
+  it('forgets a request’s headers once the download ends', async () => {
+    const { queue } = await open()
+    const id = queue.add('test', request('private', { headers: { cookie: 'session=secret' } }))
+    await queue.finished(id)
+    await queue.close()
+    expect(await readFile(join(dir, 'downloads.json'), 'utf8')).not.toContain('secret')
+  })
 })

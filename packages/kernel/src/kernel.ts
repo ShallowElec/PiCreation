@@ -3,9 +3,9 @@
  * events of `Api`. It knows nothing of how it is reached: `serve` puts it on HTTP, tests call it in-process.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
-import type { Manifest } from '@picreation/plugin-api'
+import type { Manifest, ModelEntry } from '@picreation/plugin-api'
 import sharp from 'sharp'
 import { Backends, type PluginCredentials } from './backend'
 import { codec, thumbnail } from './codec'
@@ -50,7 +50,7 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { ASSET_ID, defaultRecipe, isPictureAsset, readImage, recipeSchema } from './shared/image'
-import { MODEL_FORMATS, type NetSettings } from './shared/models'
+import { MODEL_FORMATS, MODEL_SITE_HOSTS, onHosts, type NetSettings } from './shared/models'
 import {
   DEFAULT_NET,
   defaultPreferences,
@@ -548,9 +548,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     rescanModels: (tools) => library.rescan(tools === true),
     async downloadModel(request) {
       const { file, into: _models, ...wanted } = requestSchema.parse({ ...request, into: 'models' })
+      const hosts = Object.values(MODEL_SITE_HOSTS).flat()
+      if (!wanted.urls.every((url) => onHosts(url, hosts))) throw new Error('只能从模型网站下载模型')
       if (!MODEL_FORMATS[extname(file).toLowerCase()]) throw new Error('只能下载模型文件（.safetensors、.gguf、.ckpt 等）')
+      const target = within(library.dir, file)
+      // A file already there is never replaced, unless the library has hashed it and it is the very file asked for, which
+      // the queue then finds complete. A download not finished yet has only its part file there.
+      const there = await stat(target).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return false
+          throw error
+        },
+      )
+      const same = (m: ModelEntry) => m.sha256 === wanted.sha256 && (m.path === target || m.copies.includes(target))
+      if (there && !(wanted.sha256 && library.list().some(same))) throw new Error('模型库中已有同名文件，没有覆盖')
       // Not a plugin's: no plugin can see or cancel it.
-      queue.add('app', { ...wanted, file: within(library.dir, file) })
+      queue.add('app', { ...wanted, file: target })
     },
     pauseDownload: async (id) => queue.pause(text(id, 'a download id')),
     resumeDownload: async (id) => queue.resume(text(id, 'a download id')),
@@ -572,8 +586,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await reloadPlugins()
     },
     async installPlugin(source) {
+      const path = absolute(source, '插件位置')
+      // What a model site put there is not a plugin the user picked: a page could otherwise download code and install it.
+      await mkdir(library.dir, { recursive: true })
+      const [real, models] = await Promise.all([realpath(path), realpath(library.dir)])
+      if (real === models || real.startsWith(models + sep)) throw new Error('不能从模型库文件夹安装插件')
       const taken = new Set(found.plugins.filter((p) => isBuiltIn(p.dir)).map((p) => p.manifest.id))
-      const manifest = await installPlugin(absolute(source, '插件位置'), installedPlugins, taken)
+      const manifest = await installPlugin(path, installedPlugins, taken)
       await reloadPlugins()
       return manifest.name
     },

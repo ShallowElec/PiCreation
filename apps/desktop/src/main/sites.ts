@@ -5,7 +5,7 @@
  * what it is handed.
  */
 import type { ModelCard, ModelKind } from '@picreation/plugin-api'
-import { MODEL_FORMATS } from '@picreation/kernel/shared/models'
+import { MODEL_FORMATS, MODEL_SITE_HOSTS, onHosts } from '@picreation/kernel/shared/models'
 import type { SiteId } from '../shared/shell'
 
 export interface SiteFile {
@@ -17,12 +17,13 @@ export interface SiteFile {
   /** Bytes, when the site says exactly. */
   size?: number
   sha256?: string
+  /** What the library should take it for, when the site says. */
+  kind?: ModelKind
 }
 
 export interface SiteModel {
   /** The model's page, as the library's source keeps it. */
   page: string
-  kind?: ModelKind
   card: Partial<ModelCard> & { name: string }
   files: SiteFile[]
 }
@@ -30,21 +31,23 @@ export interface SiteModel {
 export interface Site {
   id: SiteId
   home: string
-  /** The hosts its pages, sign-in and downloads are on; their subdomains count too. */
-  hosts: string[]
+  /** The site's own hosts, which alone get its cookies; their subdomains count too. */
+  hosts: readonly string[]
+  /** Other hosts the window may go to, to sign in. */
+  signIn?: string[]
   /** The API address describing the model on `page`; null when it is not a model's page. */
   api(page: URL): string | null
   /** The model, from what the API answered for `page`. */
   model(answer: unknown, page: URL): SiteModel
 }
 
-export const isModelFile = (name: string): boolean => !!MODEL_FORMATS[/\.[^./]+$/.exec(name)?.[0].toLowerCase() ?? '']
+const isModelFile = (name: string): boolean => !!MODEL_FORMATS[/\.[^./]+$/.exec(name)?.[0].toLowerCase() ?? '']
 
-/** Whether `url` is an https address on one of the site's hosts. */
-export function onSite(site: Site, url: string): boolean {
-  const { protocol, hostname } = URL.parse(url) ?? {}
-  return protocol === 'https:' && site.hosts.some((h) => hostname === h || hostname?.endsWith(`.${h}`))
-}
+/** Whether the site's window may go to `url`: an https address on its own hosts or those it signs in through. */
+export const onSite = (site: Site, url: string): boolean => onHosts(url, [...site.hosts, ...(site.signIn ?? [])])
+
+/** A path an API names that would leave the folder it is put in: absolute, or with a `..` segment. */
+const unsafe = (path: string) => /^([a-z]:)?[\\/]/i.test(path) || path.split(/[\\/]/).includes('..')
 
 /** Path segments of `page` on `host`, decoded; null on any other host. */
 const segments = (page: URL, host: string) =>
@@ -84,12 +87,15 @@ interface HfModel {
 const huggingFace: Site = {
   id: 'huggingface',
   home: 'https://huggingface.co/models?pipeline_tag=text-to-image',
-  hosts: ['huggingface.co', 'hf.co'],
+  hosts: MODEL_SITE_HOSTS.huggingface,
   api(page) {
-    const [owner, name] = segments(page, 'huggingface.co') ?? []
+    const [owner, name, view, rev] = segments(page, 'huggingface.co') ?? []
     if (!owner || !name || HF_RESERVED.has(owner)) return null
+    const repo = `https://huggingface.co/api/models/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+    // A file list or file page shows one branch, tag or commit; the files offered are the ones of that revision.
+    const revision = (view === 'tree' || view === 'blob') && rev ? `/revision/${encodeURIComponent(rev)}` : ''
     // With blobs, each file comes with its exact size and, for one in LFS, its SHA-256.
-    return `https://huggingface.co/api/models/${encodeURIComponent(owner)}/${encodeURIComponent(name)}?blobs=true`
+    return `${repo}${revision}?blobs=true`
   },
   model(answer) {
     const { id, sha = 'main', cardData = {}, siblings = [] } = answer as HfModel
@@ -107,7 +113,7 @@ const huggingFace: Site = {
         ...notes(cardData.base_model),
       },
       files: siblings
-        .filter((s) => isModelFile(s.rfilename))
+        .filter((s) => isModelFile(s.rfilename) && !unsafe(s.rfilename) && !unsafe(id))
         .map((s) => ({
           name: s.rfilename,
           url: resolve(s.rfilename),
@@ -119,7 +125,8 @@ const huggingFace: Site = {
   },
 }
 
-/** Civitai's model types as the library's kinds; the others the library works out from the file. */
+/** Civitai's model types as the library's kinds; the others the library works out from the file. A model's files of
+ * type `Model` or `Pruned Model` are of its kind, a `VAE` file is a VAE, and the rest the library works out. */
 const CIVITAI_KINDS: Record<string, ModelKind> = {
   Checkpoint: 'model',
   LORA: 'lora',
@@ -140,7 +147,7 @@ interface CivitaiModel {
     name: string
     baseModel?: string
     trainedWords?: string[]
-    files: { name: string; downloadUrl: string; hashes?: { SHA256?: string } }[]
+    files: { name: string; type?: string; downloadUrl: string; hashes?: { SHA256?: string } }[]
     images?: { url: string; type?: string; nsfwLevel?: number }[]
   }[]
 }
@@ -148,8 +155,9 @@ interface CivitaiModel {
 const civitai: Site = {
   id: 'civitai',
   home: 'https://civitai.com/models',
+  hosts: MODEL_SITE_HOSTS.civitai,
   // Civitai signs in through these providers, in the same window so the login lands in the site's session.
-  hosts: ['civitai.com', 'accounts.google.com', 'github.com', 'discord.com', 'reddit.com'],
+  signIn: ['accounts.google.com', 'github.com', 'discord.com', 'reddit.com'],
   api(page) {
     const [models, id] = segments(page, 'civitai.com') ?? []
     return models === 'models' && id && /^\d+$/.test(id) ? `https://civitai.com/api/v1/models/${id}` : null
@@ -160,13 +168,13 @@ const civitai: Site = {
     const wanted = Number(page.searchParams.get('modelVersionId'))
     const version = model.modelVersions.find((v) => v.id === wanted) ?? model.modelVersions[0]
     if (!version) return { page: page.href, card: { name: model.name }, files: [] }
-    const kind = CIVITAI_KINDS[model.type ?? '']
+    const kindOf = (type = '') =>
+      type === 'VAE' ? 'vae' : ['Model', 'Pruned Model'].includes(type) ? CIVITAI_KINDS[model.type ?? ''] : undefined
     // Only a picture rated safe for work becomes the cover the settings show.
     const cover = version.images?.find((i) => i.type === 'image' && (i.nsfwLevel ?? 1) <= 1)?.url
     const words = (version.trainedWords ?? []).map((w) => w.replace(/[\s,]+$/, '').trim()).filter(Boolean)
     return {
       page: `https://civitai.com/models/${model.id}?modelVersionId=${version.id}`,
-      ...(kind ? { kind } : {}),
       card: {
         name: `${model.name} ${version.name}`,
         ...(cover ? { cover } : {}),
@@ -174,14 +182,19 @@ const civitai: Site = {
         ...notes(version.baseModel),
       },
       // Civitai gives sizes in rounded kilobytes, too rough for the queue, which asks the server instead.
+      // Each version in a folder of its own, since versions often share a file name.
       files: version.files
-        .filter((f) => isModelFile(f.name))
-        .map((f) => ({
-          name: f.name,
-          url: f.downloadUrl,
-          file: `civitai/${model.id}/${f.name}`,
-          ...(f.hashes?.SHA256 ? { sha256: f.hashes.SHA256.toLowerCase() } : {}),
-        })),
+        .filter((f) => isModelFile(f.name) && !unsafe(f.name))
+        .map((f) => {
+          const kind = kindOf(f.type)
+          return {
+            name: f.name,
+            url: f.downloadUrl,
+            file: `civitai/${model.id}/${version.id}/${f.name.split(/[\\/]/).pop()}`,
+            ...(f.hashes?.SHA256 ? { sha256: f.hashes.SHA256.toLowerCase() } : {}),
+            ...(kind ? { kind } : {}),
+          }
+        }),
     }
   },
 }

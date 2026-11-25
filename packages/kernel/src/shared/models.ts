@@ -11,6 +11,18 @@ export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
   '.pth': 'ckpt',
 }
 
+/**
+ * The model sites' own hosts, by the desktop app's site id; a subdomain of one counts too. A download handed to
+ * `downloadModel` must start on one of them, since that call lets a page fetch into the library's folder.
+ */
+export const MODEL_SITE_HOSTS = { huggingface: ['huggingface.co', 'hf.co'], civitai: ['civitai.com'] } as const
+
+/** Whether `url` is an https address on one of `hosts` or a subdomain of one. */
+export function onHosts(url: string, hosts: readonly string[]): boolean {
+  const { protocol, hostname } = URL.parse(url) ?? {}
+  return protocol === 'https:' && hosts.some((h) => hostname === h || hostname?.endsWith(`.${h}`))
+}
+
 /** A model file to download into the library, with what is known of it, as the desktop app's model sites hand it over. */
 export type ModelDownload = Omit<DownloadRequest, 'into' | 'priority'>
 
