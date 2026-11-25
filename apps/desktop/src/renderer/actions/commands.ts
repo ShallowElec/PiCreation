@@ -1,0 +1,120 @@
+/** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
+import type { Outcome } from '@picreation/core'
+import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
+import type { Step } from '@picreation/kernel/shared/steps'
+import { api } from '../bridge'
+import { assetsOf, placed, type Copied } from '../canvas/clipboard'
+import { noteSent, type Store } from '../store'
+import { toast } from '../toast'
+
+/** A failure in words for the user; the core's own messages are for developers and stay in the log. */
+function explain(outcome: Extract<Outcome, { ok: false }>): string {
+  if (outcome.code === 'invalid_args' && outcome.message.startsWith('图的参数不对')) return outcome.message
+  if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
+  console.warn('[command]', outcome.code, outcome.message)
+  return '没做成，这一步没有生效'
+}
+
+/** Says why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
+export function failed(error: unknown): void {
+  console.error(error)
+  const text = error instanceof Error ? error.message : String(error)
+  toast(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+}
+
+export async function send(command: string, args: unknown): Promise<Outcome> {
+  const outcome = await api.execute({ command, args }).catch((error: unknown) => {
+    failed(error)
+    return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+  })
+  if (!outcome.ok && outcome.rev >= 0) toast(explain(outcome))
+  noteSent(outcome.rev)
+  return outcome
+}
+
+export const createdId = (outcome: Outcome): string | null => {
+  if (!outcome.ok) return null
+  const result = outcome.result as { id?: unknown }
+  return typeof result.id === 'string' ? result.id : null
+}
+
+export async function connect(store: Store, from: string, to: string, role: Role): Promise<void> {
+  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend)
+  if (blocker) {
+    toast(blocker)
+    return
+  }
+  await send('edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role } })
+}
+
+export const disconnect = (edge: string) => send('edge.disconnect', { id: edge })
+
+/** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
+export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {
+  const items = ids.flatMap((id) => {
+    const p = readImage(store.state.doc.nodes[id])
+    return p?.results[p.current] ? [{ id, index: p.current }] : []
+  })
+  if (items.length) await send('image.like', { items, liked })
+}
+
+/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
+export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
+  if (!readImage(store.state.doc.nodes[id])) return
+  await send('image.setSteps', { id, steps })
+}
+
+/** Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. */
+export async function rewire(store: Store, edge: string, to: string, role: Role): Promise<void> {
+  const from = store.state.doc.edges[edge]?.from.node
+  if (!from) return
+  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend, edge)
+  if (blocker) {
+    toast(blocker)
+    return
+  }
+  await send('edge.rewire', { id: edge, to: { node: to, port: role } })
+}
+
+export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p?.recipe) return
+  if (Object.entries(patch).every(([k, v]) => JSON.stringify(p.recipe?.[k as keyof Recipe]) === JSON.stringify(v))) return
+  // Only the fields that changed go to main, which merges them into its own copy of the recipe.
+  const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
+  // The name follows the description until the user names the picture.
+  if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
+  await send('image.setRecipe', args)
+}
+
+/**
+ * Pastes copied pictures centred on `at`, as one undoable step; pictures copied from another project bring their files
+ * over first. Returns the new pictures' ids.
+ */
+export async function paste(store: Store, copied: Copied, at: { x: number; y: number }): Promise<string[]> {
+  if (copied.project !== store.state.project.dir) {
+    const missing = await api.adoptAssets(copied.project, assetsOf(copied)).catch((error: unknown) => {
+      failed(error)
+      return null
+    })
+    if (missing === null) return []
+    if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
+  }
+  const outcome = await send('canvas.paste', { nodes: placed(copied, at), edges: copied.edges })
+  return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
+}
+
+export const setCurrent = (id: string, index: number) => send('node.setParams', { id, params: { current: index } })
+export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
+export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
+export const remove = (ids: string[]) => send('node.delete', { ids })
+
+export async function undo(): Promise<void> {
+  const outcome = await api.undo().catch(failed)
+  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_undo') toast(explain(outcome))
+}
+
+export async function redo(): Promise<void> {
+  const outcome = await api.redo().catch(failed)
+  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_redo') toast(explain(outcome))
+}
