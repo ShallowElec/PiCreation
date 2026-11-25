@@ -168,20 +168,7 @@ describe('Backends', () => {
     expect(check).toHaveBeenCalledWith('cloud', expect.objectContaining({ model: 'c' }), { apiKey: 'k' })
   })
 
-  it('lists no other backend’s models before the active one has reported, so a new picture never starts on a quicker one', () => {
-    const backends = new Backends(
-      'local',
-      () => [],
-      () => ({ fields: [], values: {} }),
-      () => undefined,
-    )
-    backends.attach(
-      [
-        { id: 'local', name: '本地', plugin: 'p' },
-        { id: 'cloud', name: '云端', plugin: 'q' },
-      ],
-      {} as BackendCalls,
-    )
+  describe('the models of other backends', () => {
     const offering = (id: string) => ({
       ready: true,
       models: [{ id, name: id, tiers: ['standard'] }],
@@ -192,10 +179,44 @@ describe('Backends', () => {
       schedulers: [],
       controls: [],
     })
-    backends.catalog('cloud', offering('c'))
-    expect(backends.info().models).toEqual([])
-    backends.catalog('local', offering('m'))
-    expect(backends.info().models.map((m) => m.id)).toEqual(['m', 'c'])
+    const declared = [
+      { id: 'local', name: '本地', plugin: 'p' },
+      { id: 'cloud', name: '云端', plugin: 'q' },
+    ]
+    const make = () =>
+      new Backends(
+        'local',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+      )
+    const listed = (backends: Backends) => backends.info().models.map((m) => m.id)
+
+    it('are held back until the active backend has reported', () => {
+      const backends = make()
+      backends.attach(declared, {} as BackendCalls)
+      backends.catalog('cloud', offering('c'))
+      expect(listed(backends)).toEqual([])
+      backends.catalog('local', offering('m'))
+      expect(listed(backends)).toEqual(['m', 'c'])
+    })
+
+    it.each([
+      ['the active backend is not declared', (b: Backends) => b.attach(declared.slice(1), {} as BackendCalls)],
+      [
+        'the active backend reported and then dropped out',
+        (b: Backends) => {
+          b.attach(declared, {} as BackendCalls)
+          b.catalog('local', offering('m'))
+          b.catalog('local', null)
+        },
+      ],
+    ])('are shown when %s', (_, arrange) => {
+      const backends = make()
+      arrange(backends)
+      backends.catalog('cloud', offering('c'))
+      expect(listed(backends)).toEqual(['c'])
+    })
   })
 
   it('refuses to run until the plugin’s credentials are filled in', async () => {

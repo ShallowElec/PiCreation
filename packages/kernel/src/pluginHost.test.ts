@@ -70,6 +70,14 @@ describe('PluginHost', () => {
     await noted().toBe('http://b')
   })
 
+  it('reports its backends as not ready when it fails to activate, so nothing waits for them to start', async () => {
+    const seen: [string, unknown][] = []
+    await start("export function activate() { throw new Error('boom') }", events({ catalog: (b, c) => seen.push([b, c?.problem]) }), {
+      backends: ['b'],
+    })
+    await expect.poll(() => seen, { timeout: 10_000 }).toEqual([['b', '插件启动失败']])
+  })
+
   it('restarts a crashed plugin after a backoff that doubles, and strikes it at the third crash within ten minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const host = await start(CRASHES, events())

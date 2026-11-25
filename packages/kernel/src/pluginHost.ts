@@ -17,7 +17,7 @@ import type {
   ModelEntry,
   Progress,
 } from '@picreation/plugin-api'
-import type { Call } from './backend'
+import { nothing, type Call } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage } from './plugin-host/protocol'
 import type { LibraryMethod } from './shared/api'
 
@@ -299,6 +299,11 @@ export class PluginHost {
         break
       case 'failed':
         this.#events.log('kernel', 'error', `plugin ${message.id} failed to activate: ${message.reason}`)
+        // Its backends will not start; saying so ends the wait for them.
+        for (const backend of this.#plugin.backends) {
+          this.#backends.add(backend)
+          this.#events.catalog(backend, nothing('插件启动失败'))
+        }
         this.#setStatus({ state: 'failed', reason: message.reason })
         break
       case 'catalog':
