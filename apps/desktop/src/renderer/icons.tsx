@@ -193,6 +193,14 @@ export const Import = () => (
   </Icon>
 )
 
+/** Downloads: an arrow coming down onto a line. */
+export const Download = () => (
+  <Icon>
+    <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" />
+    <path d="M5 19.5h14" />
+  </Icon>
+)
+
 /** A contact sheet: pictures in a grid. */
 export const Sheet = () => (
   <Icon>

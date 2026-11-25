@@ -16,7 +16,7 @@ import type {
   Settings,
   Update,
 } from '@picreation/kernel/shared/api'
-import type { ModelsState } from '@picreation/kernel/shared/models'
+import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, onConnection, start } from './bridge'
 import { shell } from './shell'
@@ -38,6 +38,7 @@ export interface State {
   components: ComponentInfo[]
   /** The app's model library: every model file and folder it downloaded or was pointed at. */
   models: ModelsState
+  downloads: DownloadsState
   /** Warnings and errors in the log the user has not seen. */
   unseenLogs: number
   /** False while the connection to the kernel is lost and the page tries again. */
@@ -130,6 +131,8 @@ export async function connect(): Promise<Store> {
   api.on('components', (components) => (store ? store.set({ components }) : (earlyComponents = components)))
   let earlyModels: ModelsState | null = null
   api.on('models', (models) => (store ? store.set({ models }) : (earlyModels = models)))
+  let earlyDownloads: DownloadsState | null = null
+  api.on('downloads', (downloads) => (store ? store.set({ downloads }) : (earlyDownloads = downloads)))
   let earlyUnseen: number | null = null
   api.on('log', ({ unseen }) => (store ? store.set({ unseenLogs: unseen }) : (earlyUnseen = unseen)))
   onConnection((online) => {
@@ -148,6 +151,12 @@ export async function connect(): Promise<Store> {
   if (earlyComponents) ready.set({ components: earlyComponents })
   if (earlyUnseen !== null) ready.set({ unseenLogs: earlyUnseen })
   if (earlyModels) ready.set({ models: earlyModels })
+  if (earlyDownloads) ready.set({ downloads: earlyDownloads })
+  // Files come and go in other tools' folders while the app is in the background; coming back is when to look.
+  window.addEventListener(
+    'focus',
+    () => void api.rescanModels().catch((error: unknown) => console.error('[models] could not rescan:', error)),
+  )
   store = ready
   return ready
 }

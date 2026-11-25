@@ -1,7 +1,7 @@
 /**
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
- * of it, and only another click on the star folds them back: the project, undo and redo, zoom, the queue, models, the
- * log and settings; each opens a small panel above the row. What must never be missed stays visible folded: the way back out of depth,
+ * of it, and only another click on the star folds them back: the project, undo and redo, zoom, the queue, models,
+ * downloads while there are any, the log and settings; each opens a small panel above the row. What must never be missed stays visible folded: the way back out of depth,
  * and a mark on the star while pictures are being made or have failed.
  */
 import { motion } from '@picreation/starry'
@@ -48,6 +48,9 @@ export function Corners({ store, view }: { store: Store; view: View }) {
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
+  const downloads = useStore(store, (s) => s.downloads.downloads)
+  const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running').length
+  const stalled = downloads.some((d) => d.state === 'failed')
   const items: {
     key: string
     label: string
@@ -113,6 +116,18 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       on: card === 'models' || card === 'engine',
       ...(backend.ready ? {} : { mark: '!' }),
     },
+    ...(downloads.length
+      ? [
+          {
+            key: 'downloads',
+            label: downloading ? `下载 · ${downloading} 项进行中` : stalled ? '下载 · 有任务失败' : '下载',
+            icon: <icon.Download />,
+            onClick: () => openCard('downloads'),
+            on: card === 'downloads',
+            ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
+          },
+        ]
+      : []),
     {
       key: 'logs',
       label: unseenLogs ? `引擎日志 · ${unseenLogs} 条新的提示或错误` : '引擎日志',
@@ -126,7 +141,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       label: '设置',
       icon: <icon.Settings />,
       onClick: () => openCard('general'),
-      on: card !== null && card !== 'models' && card !== 'engine',
+      on: card !== null && card !== 'models' && card !== 'engine' && card !== 'downloads',
     },
   ]
   // A downloaded update waits at the front of the row, and the star carries a mark until it is installed.
