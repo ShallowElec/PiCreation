@@ -1,6 +1,17 @@
 /** What the kernel offers a page: the calls it answers and the events it pushes, as in-process types and over HTTP. */
 import type { Broadcast, Invocation, ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, Capability, ComponentId, Cost, Library, LibraryState, LogLevel, ModelChoice } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  Capability,
+  ComponentId,
+  ContributionData,
+  Cost,
+  Kind,
+  Library,
+  LibraryState,
+  LogLevel,
+  ModelChoice,
+} from '@picreation/plugin-api'
 import { assetsCalls } from './calls/assets'
 import { backendsCalls } from './calls/backends'
 import { componentsCalls } from './calls/components'
@@ -135,8 +146,29 @@ export interface PluginInfo {
 
 export interface Plugins {
   plugins: PluginInfo[]
-  /** Folders that look like plugins but cannot be used, and why. */
+  /** Folders that look like plugins but cannot be used, or declarations of theirs that were left out, and why. */
   problems: { dir: string; reason: string }[]
+}
+
+/** One thing the app or a plugin declares under `contributes`, as the kernel indexed it. */
+export type Contribution<K extends Kind = Kind> = K extends Kind
+  ? {
+      /** The plugin's id; the app's own is `picreation.app`. */
+      plugin: string
+      version: string
+      /** The plugin is not turned off; its declarations are listed either way. */
+      enabled: boolean
+      builtIn: boolean
+      kind: K
+      /** Unique per plugin and kind. */
+      id: string
+      data: ContributionData[K]
+    }
+  : never
+
+/** Every declaration of the app and the plugins found: declarations only, never a credential's value. */
+export interface ContributionsState {
+  entries: Contribution[]
 }
 
 /**
@@ -214,6 +246,7 @@ export interface Session {
   preferences: Preferences
   app: AppInfo
   plugins: Plugins
+  contributions: ContributionsState
   components: ComponentInfo[]
   models: ModelsState
   downloads: DownloadsState
@@ -290,27 +323,34 @@ export type Calls = ClientCalls<typeof CALLS> & {
   importImage(bytes: Uint8Array): Promise<string>
 }
 
-/** What the kernel pushes, by channel. */
-export interface Events {
-  update: Update
-  runs: RunState[]
+/** A channel's payload type; the value is never read, it only lets the channel names be listed from the same table. */
+const event = <T>() => ({}) as { payload: T }
+
+/** What the kernel pushes, by channel. A new channel is one line here. */
+export const EVENTS = {
+  update: event<Update>(),
+  runs: event<RunState[]>(),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
-  error: string
-  backend: BackendInfo
-  plugins: Plugins
-  components: ComponentInfo[]
+  error: event<string>(),
+  backend: event<BackendInfo>(),
+  plugins: event<Plugins>(),
+  /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
+  contributions: event<ContributionsState>(),
+  components: event<ComponentInfo[]>(),
   /** Another project was opened; the session is a new one. */
-  project: null
+  project: event<null>(),
   /** How far an export to a folder is. */
-  export: ExportProgress
+  export: event<ExportProgress>(),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
-  shares: ShareInfo[]
+  shares: event<ShareInfo[]>(),
   /** New log lines, a few times a second at most. */
-  log: LogBatch
-  models: ModelsState
+  log: event<LogBatch>(),
+  models: event<ModelsState>(),
   /** The queue, a few times a second at most while something downloads. */
-  downloads: DownloadsState
+  downloads: event<DownloadsState>(),
 }
+
+export type Events = { [C in keyof typeof EVENTS]: (typeof EVENTS)[C]['payload'] }
 
 export type Channel = keyof Events
 
@@ -322,23 +362,10 @@ export interface Api extends Calls {
 /** The calls served as `POST /rpc/<name>` with a JSON array of arguments; pictures are uploaded with `POST /assets`. */
 export const RPC_CALLS = Object.keys(CALLS) as (keyof typeof CALLS)[]
 
-export const CHANNELS = [
-  'update',
-  'runs',
-  'error',
-  'backend',
-  'plugins',
-  'components',
-  'project',
-  'export',
-  'shares',
-  'log',
-  'models',
-  'downloads',
-] as const satisfies readonly Channel[]
+export const CHANNELS = Object.keys(EVENTS) as Channel[]
 
 /** The version of the HTTP protocol; a client refuses a kernel that speaks another one. Raise it on any incompatible change. */
-export const PROTOCOL = 1
+export const PROTOCOL = 2
 
 /** What `GET /hello` answers, without a token. */
 export interface Hello {

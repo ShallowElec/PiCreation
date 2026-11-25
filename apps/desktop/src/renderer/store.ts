@@ -7,7 +7,10 @@ import { useSyncExternalStore } from 'react'
 import type {
   AppInfo,
   BackendInfo,
+  Channel,
   ComponentInfo,
+  ContributionsState,
+  Events,
   History,
   Plugins,
   Preferences,
@@ -34,6 +37,8 @@ export interface State {
   app: AppInfo
   updates: UpdateState
   plugins: Plugins
+  /** Everything the app and the plugins declare, turned on or off. */
+  contributions: ContributionsState
   /** The runtimes the app provides to plugins (uv, Python, CUDA libraries). */
   components: ComponentInfo[]
   /** The app's model library: every model file and folder it downloaded or was pointed at. */
@@ -50,6 +55,27 @@ export interface State {
 }
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
+
+/** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
+const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
+  runs: (runs) => ({ runs: runMap(runs) }),
+  backend: (backend) => ({ backend }),
+  plugins: (plugins) => ({ plugins }),
+  contributions: (contributions) => ({ contributions }),
+  components: (components) => ({ components }),
+  models: (models) => ({ models }),
+  downloads: (downloads) => ({ downloads }),
+  log: ({ unseen }) => ({ unseenLogs: unseen }),
+}
+
+/** Hands each kept channel's part of the state to `apply`, as it arrives. */
+function keepSlices(apply: (patch: Partial<State>) => void): void {
+  const keep = <C extends Channel>(channel: C) => {
+    const slice = SLICES[channel]
+    if (slice) api.on(channel, (payload) => apply(slice(payload)))
+  }
+  for (const channel of Object.keys(SLICES) as Channel[]) keep(channel)
+}
 
 /** The document after one broadcast: each changed record takes its new value or goes. */
 function applyBroadcast(doc: ProjectDocument, broadcast: Broadcast): ProjectDocument {
@@ -144,26 +170,15 @@ export class Store {
  */
 export async function connect(): Promise<Store> {
   const early: Update[] = []
-  let earlyRuns: RunState[] | null = null
+  /** What the kept channels pushed before the store existed, merged, to apply once it does. */
+  let earlySlices: Partial<State> = {}
   let store: Store | null = null
   api.on('update', (update) => (store ? store.update(update) : early.push(update)))
-  api.on('runs', (runs) => (store ? store.set({ runs: runMap(runs) }) : (earlyRuns = runs)))
+  keepSlices((patch) => (store ? store.set(patch) : (earlySlices = { ...earlySlices, ...patch })))
   api.on('error', toast)
   api.on('project', () => location.reload())
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
-  let earlyBackend: State['backend'] | null = null
-  api.on('backend', (backend) => (store ? store.set({ backend }) : (earlyBackend = backend)))
-  let earlyPlugins: State['plugins'] | null = null
-  api.on('plugins', (plugins) => (store ? store.set({ plugins }) : (earlyPlugins = plugins)))
-  let earlyComponents: State['components'] | null = null
-  api.on('components', (components) => (store ? store.set({ components }) : (earlyComponents = components)))
-  let earlyModels: ModelsState | null = null
-  api.on('models', (models) => (store ? store.set({ models }) : (earlyModels = models)))
-  let earlyDownloads: DownloadsState | null = null
-  api.on('downloads', (downloads) => (store ? store.set({ downloads }) : (earlyDownloads = downloads)))
-  let earlyUnseen: number | null = null
-  api.on('log', ({ unseen }) => (store ? store.set({ unseenLogs: unseen }) : (earlyUnseen = unseen)))
   onConnection((online) => {
     store?.set({ online })
     if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
@@ -173,14 +188,8 @@ export async function connect(): Promise<Store> {
   if (session.notice) toast(session.notice, 8000)
   const ready = new Store(session, updates)
   for (const update of early) ready.update(update)
-  if (earlyRuns) ready.set({ runs: runMap(earlyRuns) })
-  if (earlyBackend) ready.set({ backend: earlyBackend })
+  ready.set(earlySlices)
   if (earlyUpdates) ready.set({ updates: earlyUpdates })
-  if (earlyPlugins) ready.set({ plugins: earlyPlugins })
-  if (earlyComponents) ready.set({ components: earlyComponents })
-  if (earlyUnseen !== null) ready.set({ unseenLogs: earlyUnseen })
-  if (earlyModels) ready.set({ models: earlyModels })
-  if (earlyDownloads) ready.set({ downloads: earlyDownloads })
   // Files come and go in other tools' folders while the app is in the background; coming back is when to look.
   window.addEventListener(
     'focus',

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RPC_BODY_LIMIT, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
-import { PROTOCOL, type BackendInfo, type LogBatch, type LogState, type Session, type Update } from './shared/api'
+import { PROTOCOL, type BackendInfo, type ContributionsState, type LogBatch, type LogState, type Session, type Update } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
 
@@ -29,6 +29,19 @@ beforeAll(async () => {
   process.env['PICREATION_MOCK_STEP_MS'] = '0'
   await mkdir(join(dir, 'plugins'))
   await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  // A plugin of declarations only, as a site plugin is: no host code, a credential to fill in.
+  await mkdir(join(dir, 'plugins', 'keys-only'))
+  await writeFile(
+    join(dir, 'plugins', 'keys-only', 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      id: 'acme.keys-only',
+      version: '0.1.0',
+      name: '只有凭据',
+      engines: { '@picreation/plugin-api': '^0.4.0' },
+      contributes: { credentials: { token: { type: 'secret', title: '令牌' } } },
+    }),
+  )
   await mkdir(join(dir, 'web'))
   await writeFile(join(dir, 'web', 'index.html'), '<!doctype html><title>PiCreation</title>')
   kernel = await createKernel({
@@ -277,5 +290,27 @@ describe('the HTTP layer', () => {
     for (const file of await readdir(data, { recursive: true }).then((f) => f.filter((name) => /\.(json|bin)$/.test(name))))
       expect((await readFile(join(data, file))).includes(key)).toBe(false)
     expect((await call('balance')).body).toEqual({ amount: 100, currency: 'CNY' })
+  })
+
+  it('indexes a plugin without host code that declares credentials as enabled, and saves its credential', async () => {
+    await backendReady
+    const before = (await call('session')).body as Session
+    expect(before.contributions.entries).toContainEqual(
+      expect.objectContaining({ plugin: 'acme.keys-only', kind: 'credentials', id: 'token', enabled: true }),
+    )
+    expect((await call('saveCredential', 'acme.keys-only', 'token', 'tok-1')).status).toBe(200)
+    const after = (await call('session')).body as Session
+    expect(after.plugins.plugins.find((p) => p.id === 'acme.keys-only')?.credentials).toMatchObject([{ key: 'token', saved: true }])
+  })
+
+  it('the contributions channel carries the plugins’ declarations after a plugin is turned off', { timeout: 20_000 }, async () => {
+    await backendReady
+    const state = await nextEvent<ContributionsState>(
+      'contributions',
+      () => true,
+      () => call('enablePlugin', 'acme.keys-only', false),
+    )
+    expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'acme.keys-only', id: 'token', enabled: false }))
+    expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'picreation.fake-backend', id: 'fake', enabled: true }))
   })
 })
