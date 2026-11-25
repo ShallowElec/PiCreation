@@ -5,10 +5,11 @@
 import type { ReactNode } from 'react'
 import { shell } from '../../shell'
 import type { Store } from '../../store'
+import { Engine } from './Engine'
 import { General } from './General'
 import { Motion } from './Motion'
 import { NewPictures } from './NewPictures'
-import { About, ComponentList, DownloadList, Engine, Keys, Models, PluginList, ShareList, Storage } from './SettingsCard'
+import { About, ComponentList, DownloadList, Keys, Models, PluginList, ShareList, Storage } from './SettingsCard'
 
 /** The navigation groups, by what their sections are about: how the app behaves, what makes pictures, what extends it, and the app itself. */
 export const GROUPS = ['偏好设置', '生成', '扩展', '应用'] as const
