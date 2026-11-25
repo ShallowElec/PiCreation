@@ -198,6 +198,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     workspace,
     prefs,
     open: () => session?.project.dir ?? null,
+    async close() {
+      // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
+      const closing = session
+      session = null
+      await closing?.close()
+    },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
 
@@ -290,7 +296,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
     async downgradeProjects(to, force = false) {
-      // A save still on its way would land after the open project's file was taken down.
+      // What the open project would lose is read from its file, so a save still on its way must land first.
       await session?.project.saved()
       return projects.downgrade(to, force)
     },

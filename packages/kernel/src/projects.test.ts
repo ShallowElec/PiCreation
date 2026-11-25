@@ -25,7 +25,16 @@ beforeEach(async () => {
   const workspace = new Workspace(folder, join(root, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   await prefs.load()
-  library = new Projects({ workspace, prefs, open: () => open, warn: (message) => warn(message) })
+  library = new Projects({
+    workspace,
+    prefs,
+    open: () => open,
+    close: () => {
+      open = null
+      return Promise.resolve()
+    },
+    warn: (message) => warn(message),
+  })
 })
 
 /** A folder without permissions only keeps out a process that is not root, on a system with POSIX permissions. */

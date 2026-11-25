@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -134,6 +134,27 @@ it('records the app versions it ran as with their project format', async () => {
     } finally {
       await second.close()
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('closes the open project it takes down, so a later change cannot save it in the newer format again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+  try {
+    let taken: { dir: string }[] = []
+    try {
+      await kernel.execute(note)
+      taken = await kernel.downgradeProjects(FORMAT - 1)
+      await expect(kernel.execute(note)).rejects.toThrow('没有打开的项目')
+    } finally {
+      // Closing waits for the last save, so a save that should not have happened has landed by now.
+      await kernel.close()
+    }
+    const file = JSON.parse(await readFile(join(taken[0]?.dir ?? '', 'project.json'), 'utf8')) as { version: number }
+    expect(file.version).toBe(FORMAT - 1)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
