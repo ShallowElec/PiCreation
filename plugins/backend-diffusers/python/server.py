@@ -6,7 +6,9 @@ The protocol is one JSON object per line: requests `{id, method, params}` on std
 whatever the libraries print goes to stderr, which the plugin writes to the app's log. The server exits when stdin
 closes, which is when the plugin host is gone.
 
-Methods: `hello`; `generate`, one at a time, answered when the picture is written; `cancel {id}`; `shutdown`.
+Methods: `hello`; `generate`, one at a time, answered when the picture is written; `cancel {id}`; `shutdown`. A
+`generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `preview` rewrites
+that PNG now and then while it samples, and its progress event then says `preview: true`.
 """
 
 import ctypes
@@ -28,6 +30,7 @@ import warnings  # noqa: E402
 
 import diffusers  # noqa: E402
 import torch  # noqa: E402
+from PIL import Image  # noqa: E402
 
 # Progress shows in the app, not as bars in the log; deprecation notices are for whoever upgrades the lock, not the user.
 diffusers.utils.logging.disable_progress_bar()
@@ -71,6 +74,18 @@ SAMPLERS = {
     "unipc": ("UniPCMultistepScheduler", {}),
 }
 
+# Latent channels to RGB, and the bias after, from ComfyUI's comfy/latent_formats.py: a look at the picture while it
+# samples that costs a small matrix product instead of a VAE decode.
+PREVIEW = {
+    "sd1": ([[0.3512, 0.2297, 0.3227], [0.3250, 0.4974, 0.2350], [-0.2829, 0.1762, 0.2721], [-0.2120, -0.2616, -0.7177]], [0, 0, 0]),
+    "sdxl": (
+        [[0.3651, 0.4232, 0.4341], [-0.2533, -0.0042, 0.1068], [0.1076, 0.1111, -0.0362], [-0.3165, -0.2492, -0.2188]],
+        [0.1084, -0.0175, -0.0011],
+    ),
+}
+# About a dozen previews a run: each copies the latents off the GPU and writes a PNG while the GPU waits.
+PREVIEWS = 12
+
 # What a run needs on the GPU besides the weights: activations and the VAE's decode at about 1 MP.
 HEADROOM = 3 * 2**30
 
@@ -106,7 +121,6 @@ def place(pipe):
         pipe.enable_sequential_cpu_offload()
         how = "with sequential CPU offload"
     pipe.vae.enable_tiling()
-    pipe.set_progress_bar_config(disable=True)
     print(f"loaded {sum(sizes) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
 
@@ -147,22 +161,50 @@ def use_sampler(pipe, family, sampler, scheduler):
     pipe.scheduler = getattr(diffusers, name).from_config(loaded.scheduler.config, **options, **karras)
 
 
+def write_preview(latents, family, path):
+    factors, bias = PREVIEW[family]
+    rgb = torch.einsum("chw,cr->hwr", latents[0].float().cpu(), torch.tensor(factors)) + torch.tensor(bias)
+    temp = f"{path}.part.png"
+    Image.fromarray(((rgb + 1) / 2).clamp(0, 1).mul(255).byte().numpy()).save(temp)
+    # The app reads the file as soon as it hears of it; a rename never shows it half written.
+    os.replace(temp, path)
+
+
 def generate(rid, p):
-    pipe = load(p["model"], rid)
+    base = load(p["model"], rid)
     if running["cancel"]:
         raise Cancelled()
     family = p["model"]["architecture"]
+    # Redrawing and inpainting run the same models through another pipeline, sharing them rather than loading again.
+    pipe = (
+        diffusers.AutoPipelineForInpainting.from_pipe(base)
+        if p.get("mask")
+        else diffusers.AutoPipelineForImage2Image.from_pipe(base)
+        if p.get("init")
+        else base
+    )
     use_sampler(pipe, family, p.get("sampler", ""), p.get("scheduler", ""))
+    pipe.set_progress_bar_config(disable=True)
     seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
     # Sizes go down to the grid the VAE and the transformer work on: 8 pixels, 16 for Flux's packed latents.
     grid = 16 if family == "flux" else 8
     width, height = p["width"] // grid * grid, p["height"] // grid * grid
+    preview = p.get("preview") if family in PREVIEW else None
+    every = max(1, -(-p["steps"] // PREVIEWS))
 
-    def on_step(_pipe, step, _timestep, _tensors):
+    def on_step(_pipe, step, _timestep, tensors):
         if running["cancel"]:
             raise Cancelled()
         total = _pipe.num_timesteps
-        send({"id": rid, "event": "progress", "phase": "decode" if step + 1 >= total else "sample", "step": step + 1, "steps": total})
+        event = {"id": rid, "event": "progress", "phase": "decode" if step + 1 >= total else "sample", "step": step + 1, "steps": total}
+        if preview and step + 1 < total and (step + 1) % every == 0:
+            # A preview is a nicety: one that cannot be written leaves the run to go on without it.
+            try:
+                write_preview(tensors["latents"], family, preview)
+                event["preview"] = True
+            except OSError as error:
+                print(f"preview not written: {error}", file=sys.stderr)
+        send(event)
         return {}
 
     args = {
@@ -175,9 +217,18 @@ def generate(rid, p):
         "generator": torch.Generator("cpu").manual_seed(seed),
         "callback_on_step_end": on_step,
     }
+    if p.get("init"):
+        args["image"] = Image.open(p["init"]["path"]).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+        args["strength"] = p["init"]["strength"]
+    if p.get("mask"):
+        args["mask_image"] = Image.open(p["mask"]).convert("L").resize((width, height), Image.Resampling.LANCZOS)
     # Flux takes no negative prompt in its distilled guidance; each pipeline gets only what it accepts.
     accepted = inspect.signature(pipe.__call__).parameters
     image = pipe(**{k: v for k, v in args.items() if k in accepted and v is not None}).images[0]
+    # A pipeline made with from_pipe shares the models but not the base's offload hooks, so it leaves the last model it
+    # ran on the GPU; the base puts every model back where its offloading keeps them.
+    if pipe is not base:
+        base.maybe_free_model_hooks()
     image.save(p["output"])
     return {"seed": seed, "width": image.width, "height": image.height}
 
