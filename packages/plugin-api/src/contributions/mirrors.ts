@@ -149,7 +149,11 @@ const mirror = z
     for (const [name, value] of Object.entries(env)) {
       const origin = originOf(value)
       if (origin && origins.has(origin) && !/\s/.test(value)) continue
-      ctx.addIssue({ code: 'custom', path: ['env', name], message: `${name} ${value} is not an https URL on a host this mirror rewrites to` })
+      ctx.addIssue({
+        code: 'custom',
+        path: ['env', name],
+        message: `${name} ${value} is not an https URL on a host this mirror rewrites to`,
+      })
     }
   })
 

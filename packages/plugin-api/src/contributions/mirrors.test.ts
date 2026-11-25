@@ -58,7 +58,11 @@ describe('mirrorsFileSchema', () => {
     ['a rest before the end of a pattern', file({}, { match: ['https://huggingface.co/{path*}/x'] }), 'has a {name*} before its end'],
     ['a stray brace', file({}, { match: ['https://huggingface.co/{path'] }), 'has a brace'],
     ['adjacent variables', file({}, { match: ['https://huggingface.co/{a}{b}'] }), 'has two variables in one path segment'],
-    ['two variables in one segment', file({}, { match: ['https://huggingface.co/{a}-{b}/{path*}'] }), 'has two variables in one path segment'],
+    [
+      'two variables in one segment',
+      file({}, { match: ['https://huggingface.co/{a}-{b}/{path*}'] }),
+      'has two variables in one path segment',
+    ],
     ['a variable that is not an endpoint', file({ env: { LD_PRELOAD: 'https://hf-mirror.com/x.so' } }), 'LD_PRELOAD'],
     ['an http endpoint', file({ env: { HF_ENDPOINT: 'http://hf-mirror.com' } }), 'HF_ENDPOINT http://hf-mirror.com is not an https URL'],
     [
