@@ -59,6 +59,7 @@ const catalog = (jobSeconds: number): BackendCatalog => ({
         fps: [8, 12],
       },
       seconds: jobSeconds,
+      prices: [{ tier: 'high', per: 'second', amount: PRICE.perSecond, currency: PRICE.currency }],
     },
   ],
   capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'references', 'control'],

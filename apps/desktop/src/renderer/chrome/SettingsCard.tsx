@@ -1367,11 +1367,14 @@ function Spend({ store }: { store: Store }) {
   const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')
   const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
   return (
-    <Group title="费用" note="每张图生成时记录花费；不同币种分别累计，不做换算。">
+    <Group title="费用" note="每次生成时记录花费；不同币种分别累计，不做换算。">
       <Row label="本项目已花费">
         <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
       </Row>
-      <Row label="项目预算" note="生成前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费；留空则不提醒。">
+      <Row
+        label="项目预算"
+        note="生成前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费；编辑步骤（局部重绘、扩图、放大）的花费不记录，也不计入。留空则不提醒。"
+      >
         <input
           className="pref-input budget"
           key={String(budget?.amount)}
@@ -1381,10 +1384,14 @@ function Spend({ store }: { store: Store }) {
           aria-label="预算金额"
           onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
           onBlur={(e) => {
-            const text = e.currentTarget.value.trim()
+            // A Chinese input method types full-width digits and full stops.
+            const text = e.currentTarget.value
+              .trim()
+              .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
+              .replace(/[。．]/g, '.')
             const amount = Number(text)
             if (!text) save({ budget: null })
-            else if (amount > 0) save({ budget: { amount, currency } })
+            else if (Number.isFinite(amount) && amount > 0) save({ budget: { amount, currency } })
             else e.currentTarget.value = String(budget?.amount ?? '')
           }}
         />

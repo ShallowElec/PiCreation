@@ -70,8 +70,9 @@ test('makes a short video from a picture connected as its first frame, plays and
   }
 })
 
-test('asks before a run that would take the project past its budget, and runs once told to go ahead', async () => {
-  const app = await launch()
+test('asks before a new video that would take the project past its budget with another under way, and queues it once told to', async () => {
+  // Slow enough that the first video is still being made when the second is asked for.
+  const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
@@ -85,23 +86,29 @@ test('asks before a run that would take the project past its budget, and runs on
     await window.keyboard.press('Escape')
     await expect(window.locator('.settings')).toHaveCount(0)
 
-    // The first video costs ¥1.00 of the ¥1.50, so it runs without asking; a dialog nobody handles is dismissed.
     const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.45)
     const bar = window.locator('.bar')
-    await bar.getByTitle('生成图片还是视频').click()
-    await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await bar.locator('.prompt').click()
-    await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
-    await expect(bar.locator('.cost')).toHaveText('¥1.00')
+    const video = async (x: number, prompt: string) => {
+      await window.mouse.dblclick((size[0] ?? 0) * x, (size[1] ?? 0) * 0.45)
+      await bar.getByTitle('生成图片还是视频').click()
+      await window.getByRole('menuitemradio', { name: '视频' }).click()
+      await bar.locator('.prompt').click()
+      await window.keyboard.type(prompt)
+      await window.keyboard.press('Enter')
+    }
+
+    // ¥1.00 of the ¥1.50 starts without asking; a dialog nobody handles is dismissed, and the video would not start.
+    await video(0.3, '海浪')
+    await expect(bar.locator('.bar-status')).toHaveText(/排队中|云端生成中/)
+    await window.keyboard.press('Escape')
 
     const asked = window.waitForEvent('dialog')
-    await bar.getByRole('button', { name: '再生成一张' }).click()
+    await video(0.7, '晚霞')
     const dialog = await asked
     expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
     await dialog.accept()
-    await expect(bar.locator('.bar-results button')).toHaveCount(2)
+    // Queued behind the first, which takes 30 steps' time.
+    await expect(bar.locator('.bar-status')).toHaveText(/^排队中/)
   } finally {
     await app.close()
   }

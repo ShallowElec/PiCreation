@@ -112,7 +112,8 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
   for (const input of draft.inputs) await connect(store, input.from, id, input.role)
-  if (start) await api.run([id]).catch(failed)
+  // The store may not have the node yet, so its recipe comes from the draft.
+  if (start) await runAsked(store, [{ id, recipe }])
   return id
 }
 
@@ -131,9 +132,10 @@ export async function createVariant(store: Store, id: string): Promise<string | 
   if (!node || !p?.recipe) return null
   const source = nodeRect(node, p)
   const at = besides(source, { w: source.w, h: source.h }, allRects(store))
+  const recipe = { ...p.recipe, seed: null }
   const params: ImageParams = {
     name: p.name,
-    recipe: { ...p.recipe, seed: null },
+    recipe,
     results: [],
     current: 0,
     size: p.size,
@@ -147,7 +149,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     for (const edge of Object.values(store.state.doc.edges)) {
       if (edge.to.node === id) await send('edge.connect', { from: edge.from, to: { node: created, port: edge.to.port } })
     }
-    await api.run([created]).catch(failed)
+    await runAsked(store, [{ id: created, recipe }])
   }
   return created
 }
@@ -343,23 +345,44 @@ export const remove = (ids: string[]) => send('node.delete', { ids })
  * the project past the budget, the user is asked first and may go ahead.
  */
 export async function run(store: Store, ids: string[]): Promise<void> {
-  const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length && (await withinBudget(store, runnable))) await api.run(runnable).catch(failed)
+  const runnable = ids.flatMap((id) => {
+    const recipe = readImage(store.state.doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe }] : []
+  })
+  if (runnable.length) await runAsked(store, runnable)
 }
 
-async function withinBudget(store: Store, ids: string[]): Promise<boolean> {
+async function runAsked(store: Store, jobs: { id: string; recipe: Recipe }[]): Promise<void> {
+  if (await withinBudget(store, jobs)) await api.run(jobs.map((j) => j.id)).catch(failed)
+}
+
+/**
+ * Whether runs may start as far as the budget goes: what they and the runs already queued or running would cost, on
+ * top of what the project has spent. Only models with a price are checked, since a backend's check can take seconds
+ * (an engine still loading) and a free run cannot take the spend anywhere.
+ */
+async function withinBudget(store: Store, jobs: { id: string; recipe: Recipe }[]): Promise<boolean> {
   const { budget } = store.state.preferences
   if (!budget) return true
+  const { doc, runs, backend } = store.state
+  const priced = (recipe: Recipe | null | undefined) => !!backend.models.find((m) => m.id === recipe?.model)?.prices?.length
+  // A picture already queued or running is not queued again, so it counts once, as under way.
+  const going = [...runs.values()].filter((r) => r.state !== 'failed').map((r) => r.node)
+  const fresh = jobs.filter((j) => !going.includes(j.id) && priced(j.recipe))
+  if (!fresh.length) return true
+  const under = going.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe && priced(recipe) ? [{ id, recipe }] : []
+  })
   const estimate = await Promise.all(
-    ids.map(async (id) => {
+    [...fresh, ...under].map(async ({ id, recipe }) => {
       // A check that cannot be made adds nothing; the run itself reports what goes wrong.
       const cost = await api.check(id).then(
         (c) => c.cost,
         () => undefined,
       )
       // A run of several makes each with a request of its own.
-      const count = readImage(store.state.doc.nodes[id])?.recipe?.count ?? 1
-      return cost ? [{ ...cost, amount: cost.amount * count }] : []
+      return cost ? [{ ...cost, amount: cost.amount * recipe.count }] : []
     }),
   )
   const total = pastBudget(budget, projectCost(store.state.doc), estimate.flat())
