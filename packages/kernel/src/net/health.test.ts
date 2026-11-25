@@ -105,10 +105,15 @@ describe('Health', () => {
     expect(route.pick(new Map([[origin, 3]]), new Set())).toBe(origin)
   })
 
-  it('never picks a source whose probe states another size for the file', async () => {
-    const { health } = fake({ 'hf-mirror.com': { total: SIZE + 1 } })
+  it.each([
+    ['states another size for the file', { total: SIZE + 1 }],
+    ['is refused with 401', { status: 401 }],
+    ['finds the file gone with 410', { status: 410 }],
+  ])('leaves out of the route, without cooling it down, a source whose probe %s', async (_, answer) => {
+    const { health } = fake({ 'hf-mirror.com': answer })
     const route = await health.route([origin, mirror], { size: SIZE }, signal)
 
+    expect(health.speed(mirror.via).down).toBeUndefined()
     expect(route.pick(NONE, new Set())).toBe(origin)
     expect(route.pick(NONE, new Set([origin]))).toBeNull()
   })
@@ -128,8 +133,10 @@ describe('Health', () => {
     [500, '服务器出错（HTTP 500）', true],
     [503, '服务器出错（HTTP 503）', true],
     [200, '连接中断', true],
+    [401, undefined, false],
     [403, undefined, false],
     [404, undefined, false],
+    [410, undefined, false],
     [416, undefined, false],
   ])('cools a source down after a request that failed with status %s: %s', async (status, reason, cools) => {
     const { health, clock } = fake()

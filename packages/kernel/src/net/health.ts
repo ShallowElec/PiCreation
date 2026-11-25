@@ -4,7 +4,7 @@
  * about a mirror steers the next. Kept in memory: a restart often follows a change of network, which calls for new
  * measurements anyway.
  */
-import { LACKS, retryAfter, scopedFetch, type Route, type Sample, type Source } from '../download'
+import { retryAfter, scopedFetch, type Route, type Sample, type Source } from '../download'
 
 /** Probing costs a sample per source; below this size the file is fetched before probes would pay for themselves. */
 const PROBE_FROM = 32 * 2 ** 20
@@ -41,7 +41,7 @@ interface Key {
   reason?: string
 }
 
-/** What one probe found: a speed, a source that lacks the file (other size, 403, 404, 416), or a host in trouble. */
+/** What one probe found: a speed, a source that lacks the file (other size, another 4xx), or a host in trouble. */
 type Probe = 'ok' | 'lacks' | 'down'
 
 export class Health {
@@ -85,7 +85,7 @@ export class Health {
     if (sample.ok) {
       this.#succeeded(via)
       if (sample.bytes >= MIN_SAMPLE) this.#score(via, sample.bytes, sample.ms)
-    } else if (sample.status === undefined || !LACKS.has(sample.status)) {
+    } else if (hostTrouble(sample.status)) {
       this.#failed(via, reasonOf(sample.status), sample.status === 429 ? sample.retryAfterMs : undefined)
     }
   }
@@ -115,7 +115,7 @@ export class Health {
       const total = totalOf(response)
       if (!response.ok || !response.body || (size !== undefined && total !== undefined && total !== size)) {
         await response.body?.cancel()
-        if (response.ok || LACKS.has(status)) return 'lacks'
+        if (response.ok || !hostTrouble(status)) return 'lacks'
         this.#failed(source.via, reasonOf(status), status === 429 ? retryAfter(response.headers.get('retry-after')) : undefined)
         return 'down'
       }
@@ -205,6 +205,15 @@ function totalOf(response: Response): number | undefined {
   const value =
     response.status === 206 ? /\/(\d+)$/.exec(response.headers.get('content-range') ?? '')?.[1] : response.headers.get('content-length')
   return value == null ? undefined : Number(value)
+}
+
+/**
+ * Whether a failure says something about the whole host rather than this URL: no answer, a transfer cut short, a server
+ * error, or a request turned away for load. Any other answer (401, 403, 404, 410, 416…) is about one file or one
+ * credential, and cooling the host for it would steer every other download away from a host that works.
+ */
+function hostTrouble(status: number | undefined): boolean {
+  return status === undefined || status < 300 || status === 429 || status >= 500
 }
 
 /** Why a source is cooling down, as the settings show it. */

@@ -71,7 +71,7 @@ const ATTEMPTS = 5
 /** The limit of the fetch standard. */
 const REDIRECTS = 10
 /** Answers that say this source lacks the file or the range asked, not that its host is having trouble. */
-export const LACKS = new Set([403, 404, 416])
+const LACKS = new Set([403, 404, 416])
 const NONE: ReadonlyMap<Source, number> = new Map()
 const NO_SOURCE = '没有能下载这个文件的地址'
 
