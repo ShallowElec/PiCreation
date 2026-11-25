@@ -14,11 +14,15 @@ import type { Library } from './library'
 export type MediaKind = 'image' | 'video' | 'audio'
 
 /**
- * What a backend or a model can be asked to do. `image-to-image` redraws a picture; `references` and `control` are
- * input pictures a picture can follow; `image-to-video` starts a video from a picture, `last-frame` also ends it on one;
- * `video-extend` continues a video; `text-to-audio` makes sound.
+ * The tasks the app knows by name. `image-to-image` redraws a picture; `references` and `control` are input pictures a
+ * picture can follow; `image-to-video` starts a video from a picture, `last-frame` also ends it on one; `video-extend`
+ * continues a video; `text-to-audio` makes sound. The rest work on the files in `GenerateRequest.media`:
+ * `remove-background` cuts the subject out of a picture, onto transparency; `segment` makes a mask (white is the object)
+ * of the object at `params.points`, each `{ x, y, include }` in the picture's pixels; `instruct-edit` changes a picture
+ * as the prompt says; `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video;
+ * `video-to-audio` gives a video sound that fits it; `text-to-speech` speaks the prompt.
  */
-export type Capability =
+export type KnownCapability =
   | 'text-to-image'
   | 'image-to-image'
   | 'inpaint'
@@ -31,6 +35,19 @@ export type Capability =
   | 'last-frame'
   | 'video-extend'
   | 'text-to-audio'
+  | 'remove-background'
+  | 'segment'
+  | 'instruct-edit'
+  | 'video-interpolate'
+  | 'video-upscale'
+  | 'video-to-audio'
+  | 'text-to-speech'
+
+/**
+ * What a backend or a model can be asked to do: a known task, or one a step plugin and a backend plugin agree on by
+ * name, such as `colorize`, without a change to the app.
+ */
+export type Capability = KnownCapability | (string & {})
 
 /** One thing a backend lets the user choose: the id it wants back, and the words the user reads. */
 export interface Choice {
@@ -50,6 +67,10 @@ export interface Limits {
   durations?: number[]
   /** The frame rates of video it makes. */
   fps?: number[]
+  /** The pixels it draws best at (about a megapixel for SDXL and Flux), and the most it can draw in one request. */
+  pixels?: { native: number; max: number }
+  /** The longest side it can draw, in pixels. */
+  side?: number
 }
 
 /** A model the user can pick, with the quality tiers it can run at, best first. */
@@ -102,6 +123,15 @@ export interface BackendCatalog {
 export interface GenerateRequest {
   /** What to make. */
   kind: MediaKind
+  /**
+   * The capability asked for. Left out, it follows from what the request holds: a mask asks for `inpaint`, an `init`
+   * for `image-to-image`, and so on.
+   */
+  task?: Capability
+  /** The files a task works on, such as the picture to cut out or the video to interpolate. */
+  media?: string[]
+  /** What a task takes beyond the fields here, such as `segment`'s points or how many frames to add between two. */
+  params?: Record<string, JobState>
   prompt: string
   negative: string
   /** Ids from the catalog. `vae` is '' for the model's own. */

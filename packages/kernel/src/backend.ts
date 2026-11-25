@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import type {
   BackendCatalog,
+  Capability,
   CheckResult,
   Cost,
   Credentials,
@@ -15,11 +16,14 @@ import type {
   JobState,
   LibraryState,
   Made,
+  MediaKind,
+  ModelChoice,
   Output,
   Progress,
 } from '@picreation/plugin-api'
+import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
-import type { Input, Recipe } from './shared/image'
+import { capabilitiesOf, type Input, type Recipe } from './shared/image'
 import type { Size, Step } from './shared/steps'
 import { engineAsk, runEdit, type Bitmap, type Codec, type Engine, type Redraw } from './edits'
 
@@ -35,6 +39,26 @@ interface EditJob {
   recipe: Recipe
   step: Step
   input: Size & { asset: string }
+}
+
+/**
+ * One engine task, such as cutting a picture's subject out: what to do, the files it works on and the size of what it
+ * makes. `recipe` is the picture's: its model is tried for the task, and the request's sampling starts from it.
+ */
+export interface TaskCall {
+  task: Capability
+  recipe: Recipe
+  /** The model the user chose for the task; left out or '', the app chooses (`Backends.task`). */
+  model?: string
+  /** What it makes; a picture unless said. */
+  kind?: MediaKind
+  media?: string[]
+  prompt?: string
+  params?: Record<string, JobState>
+  width: number
+  height: number
+  duration?: number
+  seed?: number | null
 }
 
 /** A run's progress as the queue shows it: the share done is always known, estimated when the backend did not say. */
@@ -198,9 +222,41 @@ function editRequest(recipe: Recipe, o: Parameters<Engine>[2], size: Size, mask:
 
 /** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
 function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean): string | null {
-  const can = catalog.models.find((m) => m.id === model)?.capabilities ?? catalog.capabilities
-  if (can.includes(masked ? 'inpaint' : 'image-to-image')) return null
-  return masked ? '当前模型不能局部重绘' : '当前模型不能重绘'
+  const capability = masked ? 'inpaint' : 'image-to-image'
+  return capabilitiesOf(catalog, model).includes(capability) ? null : `当前模型不能${capabilityVerb(capability)}`
+}
+
+/** `wanted` when the backend lists it or lists none, else the first it lists. */
+const listed = (list: string[], wanted: string) => (list.length === 0 || list.includes(wanted) ? wanted : (list[0] ?? wanted))
+
+/** The request for a task on `model` of `catalog`, writing into `dir`. */
+function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice, dir: string): GenerateRequest {
+  const r = call.recipe
+  return {
+    kind: call.kind ?? 'image',
+    ...sampling(r),
+    // A tier, VAE, LoRAs and sampler name things of the recipe's model and backend; another model starts from its own.
+    ...(model.id === r.model
+      ? {}
+      : {
+          negative: '',
+          tier: model.tiers[0] ?? '',
+          vae: '',
+          loras: [],
+          sampler: listed(catalog.samplers, r.sampler),
+          scheduler: listed(catalog.schedulers, r.scheduler),
+        }),
+    model: model.id,
+    task: call.task,
+    prompt: call.prompt ?? '',
+    seed: call.seed ?? null,
+    width: call.width,
+    height: call.height,
+    ...(call.duration === undefined ? {} : { duration: call.duration }),
+    ...(call.media ? { media: call.media } : {}),
+    ...(call.params ? { params: call.params } : {}),
+    dir,
+  }
 }
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
@@ -391,25 +447,114 @@ export class Backends {
     return calls.check(backend, editRequest(recipe, ask, size, ask.masked, join(tmpdir(), 'picreation-check')), credentials)
   }
 
+  /**
+   * Whether a task would run, what it would cost, and who would run it (`runs`, as 「后端 · 模型」); a task no backend
+   * can do now is refused with the reason.
+   */
+  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: string }> {
+    const chosen = this.#choose(call)
+    if (typeof chosen === 'string') return { ok: false, reason: chosen }
+    const { ready, model } = chosen
+    const request = taskRequest(call, ready.catalog, model, join(tmpdir(), 'picreation-check'))
+    const runs = `${this.#declared.find((d) => d.id === ready.backend)?.name ?? ready.backend} · ${model.name}`
+    return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs }
+  }
+
+  /** Runs a task on the model `checkTask` names, into `dir`, an empty folder the caller owns and later removes. */
+  async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void): Promise<Made> {
+    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
+    const chosen = this.#choose(call)
+    if (typeof chosen === 'string') throw new Error(chosen)
+    const { ready, model } = chosen
+    const started = Date.now()
+    let last = 0
+    const made = await ready.calls.generate(ready.backend, taskRequest(call, ready.catalog, model, dir), {
+      credentials: ready.credentials,
+      signal,
+      // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to keep.
+      submitted: () => undefined,
+      progress: (p) => {
+        const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
+        last = now.fraction
+        progress(now)
+      },
+    })
+    return validOutputs(made, dir)
+  }
+
+  /**
+   * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
+   * can on the active backend, then on a ready local one, then on a ready cloud one. A string says why there is none:
+   * what a backend able to do it lacks, that backends are still starting, or that none offers it.
+   */
+  #choose(call: TaskCall): { ready: Ready; model: ModelChoice } | string {
+    const verb = capabilityVerb(call.task)
+    /** The first model of `backend` that can do the task, or model `id` when it can. */
+    const able = (backend: string | undefined, id?: string) => {
+      const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
+      return catalog?.models.find((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+    }
+    if (call.model) {
+      // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
+      const owner = this.#ownerOf(call.model)
+      const model = owner === undefined ? undefined : this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
+      if (owner === undefined || !model) return `找不到模型「${call.model}」`
+      if (!able(owner, model.id)) return `「${model.name}」不能${verb}`
+      const ready = this.#usable(owner)
+      return typeof ready === 'string' ? ready : { ready, model }
+    }
+    const where = (cloud: boolean) => this.#declared.filter((d) => !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
+    const tries: [string | undefined, string?][] = [
+      [this.#ownerOf(call.recipe.model), call.recipe.model],
+      [this.#active],
+      ...[...where(false), ...where(true)].map((id): [string] => [id]),
+    ]
+    // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
+    let blocked: string | undefined
+    for (const [backend, id] of tries) {
+      const model = able(backend, id)
+      if (backend === undefined || !model) continue
+      const ready = this.#usable(backend)
+      if (typeof ready !== 'string') return { ready, model }
+      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}，但${ready}`
+    }
+    if (blocked) return blocked
+    if (!this.#calls || !this.#declared.every((d) => this.#catalogs.has(d.id))) return `后端还在启动，还不知道哪个能「${verb}」`
+    return `没有可用的后端能「${verb}」`
+  }
+
   /** The backend that runs `model`, ready to take a request; the active one when no backend offers it. */
   #ready(model: string): Ready {
     return this.#reach(this.#ownerOf(model) ?? this.#active)
   }
 
   #reach(backend: string): Ready {
+    const ready = this.#usable(backend)
+    if (typeof ready === 'string') throw new Error(ready)
+    return ready
+  }
+
+  /** `backend` ready to take a request, or why it cannot: it has not started, or its plugin's credentials are missing. */
+  #usable(backend: string): Ready | string {
     const catalog = this.#catalogOf(backend)
-    if (!catalog.ready || !this.#calls) throw new Error(catalog.problem ?? '后端还没准备好')
+    if (!catalog.ready || !this.#calls) return catalog.problem ?? '后端还没准备好'
     const declared = this.#declared.find((d) => d.id === backend)
     const credentials = declared ? this.#credentials(declared.plugin) : { fields: [], values: {} }
-    if (credentials.missing) throw new Error(`请先在「设置 › 插件」中填写「${declared?.name ?? backend}」的${credentials.missing}`)
+    if (credentials.missing) return `请先在「设置 › 插件」中填写「${declared?.name ?? backend}」的${credentials.missing}`
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
   async #started(signal: AbortSignal, model: string): Promise<Ready> {
+    await this.#settled(signal, () => !!this.#ownerOf(model))
+    return this.#ready(model)
+  }
+
+  /** Waits until `found` holds or every backend has reported, for at most START_WAIT_MS. */
+  async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has reported, the one that offers the model may still be starting.
-    const waiting = () => !this.#ownerOf(model) && !this.#declared.every((d) => this.#catalogs.has(d.id))
+    const waiting = () => !found() && !this.#declared.every((d) => this.#catalogs.has(d.id))
     while ((!this.#calls || waiting()) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
@@ -423,7 +568,6 @@ export class Backends {
       })
     }
     if (signal.aborted) throw signal.reason as Error
-    return this.#ready(model)
   }
 
   async #generate(job: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
