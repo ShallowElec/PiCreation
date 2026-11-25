@@ -4,7 +4,7 @@
  * right; every change is saved as it is made. Changing section never cuts: the pages crossfade and the highlight in the
  * navigation glides to the chosen item.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   DownloadInfo,
   DownloadState,
@@ -17,91 +17,31 @@ import type {
 } from '@picreation/plugin-api'
 import {
   thumbUrl,
-  type AnimationId,
   type ComponentInfo,
   type CredentialInfo,
   type PluginInfo,
   type PluginSetting,
   type Preferences,
-  type Settings,
 } from '@picreation/kernel/shared/api'
 import { shareUrl, type ShareInfo } from '@picreation/kernel/shared/delivery'
 import type { NetSettings } from '@picreation/kernel/shared/models'
-import * as act from '../actions'
-import { api } from '../bridge'
-import { Choice } from '../canvas/controls'
-import { CancelButton, Heart } from '../icons'
-import { canMake, projectCost } from '@picreation/kernel/shared/image'
-import { isEnter } from '../keys'
-import { MOD, money, needsText, tierName } from '../labels'
-import { duration } from '../motion'
-import { sparkle, sparkleOutline } from '../sparkle'
-import type { Shell } from '../../shared/shell'
-import { pickPath, shell } from '../shell'
-import { useStore, type Store } from '../store'
-import { toast } from '../toast'
-import { copyLink, loopback, LOOPBACK_NOTE } from './ExportCard'
-import { browsing } from './FileBrowser'
-
-export type Section =
-  'general' | 'motion' | 'new' | 'engine' | 'models' | 'downloads' | 'plugins' | 'components' | 'keys' | 'storage' | 'shares' | 'about'
-
-/**
- * The sections by what they are about: how the app behaves, what makes pictures, what extends it, and the app itself.
- * Each has a one-sentence introduction under its title.
- */
-const NAV: { title: string; sections: { id: Section; name: string; intro: string }[] }[] = [
-  {
-    title: '偏好设置',
-    sections: [
-      { id: 'general', name: '通用', intro: '画布的基本操作方式与图片详情的显示方式。' },
-      { id: 'motion', name: '外观与动画', intro: '画布的显示内容，以及界面动画的速度与开关。' },
-      { id: 'new', name: '新建图片', intro: '在画布空白处双击新建图片时使用的默认参数。创建后，每张图片可单独修改。' },
-      { id: 'keys', name: '快捷键', intro: '画布与图片的常用操作。' },
-    ],
-  },
-  {
-    title: '生成',
-    sections: [
-      { id: 'engine', name: '引擎', intro: '用于生成图片和视频的后端与推理引擎、后端的账户，以及花费与预算。' },
-      {
-        id: 'models',
-        name: '模型',
-        intro: '本机的全部模型：应用下载的、导入的，以及与其他工具共用的文件夹中的。相同的文件只列出一次，导入的文件不会被复制。',
-      },
-      { id: 'downloads', name: '下载', intro: '模型与引擎的下载任务，以及下载使用的网络设置。' },
-      {
-        id: 'components',
-        name: '运行环境',
-        intro:
-          '插件所需的运行环境由此统一提供：优先使用本机已安装的版本，缺失时才下载。下载内容仅保存在 PiCreation 的数据文件夹中，不修改系统。',
-      },
-    ],
-  },
-  {
-    title: '扩展',
-    sections: [{ id: 'plugins', name: '插件', intro: '为 PiCreation 增加后端、引擎与功能。可从文件夹或压缩包安装，安装后立即加载。' }],
-  },
-  {
-    title: '应用',
-    sections: [
-      { id: 'storage', name: '存储', intro: '项目文件的存放位置。' },
-      { id: 'shares', name: '分享', intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。' },
-      // In a browser there is no app to update, only the kernel it talks to.
-      shell ? { id: 'about', name: '关于与更新', intro: '版本信息与软件更新。' } : { id: 'about', name: '关于', intro: '版本信息。' },
-    ],
-  },
-]
-
-const SECTIONS = NAV.flatMap((g) => g.sections)
-
-const SIZES: [number, number][] = [
-  [1024, 1024],
-  [1024, 768],
-  [768, 1024],
-  [1344, 768],
-  [768, 1344],
-]
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { Choice } from '../../canvas/controls'
+import { CancelButton, Heart } from '../../icons'
+import { projectCost } from '@picreation/kernel/shared/image'
+import { isEnter } from '../../keys'
+import { MOD, money } from '../../labels'
+import { duration } from '../../motion'
+import { sparkle, sparkleOutline } from '../../sparkle'
+import type { Shell } from '../../../shared/shell'
+import { pickPath, shell } from '../../shell'
+import { useStore, type Store } from '../../store'
+import { toast } from '../../toast'
+import { copyLink, loopback, LOOPBACK_NOTE } from '../ExportCard'
+import { browsing } from '../FileBrowser'
+import { bytes, Foot, Group, ON_OFF, Row, usePreferences } from './primitives'
+import { GROUPS, SECTIONS, sectionOf } from './sections'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 /** How long, in ms, one page takes to give way to the next, and the highlight to glide to it. */
@@ -120,10 +60,12 @@ export function SettingsCard({
   onClose,
 }: {
   store: Store
-  section: Section
-  onSection(s: Section): void
+  /** An id from SECTIONS; an unknown one opens the first section. */
+  section: string
+  onSection(id: string): void
   onClose(): void
 }) {
+  const current = sectionOf(section).id
   const card = useRef<HTMLDivElement>(null)
   const scrim = useRef<HTMLDivElement>(null)
   const [closing, setClosing] = useState(false)
@@ -188,9 +130,9 @@ export function SettingsCard({
   })
 
   // The page being left stays a moment while it fades; its scroll position stays with it.
-  const [pages, setPages] = useState<{ current: Section; leaving: Section | null }>({ current: section, leaving: null })
-  if (pages.current !== section) setPages({ current: section, leaving: duration('unfold', TURN_MS) ? pages.current : null })
-  const pageEls = useRef(new Map<Section, HTMLDivElement>())
+  const [pages, setPages] = useState<{ current: string; leaving: string | null }>({ current, leaving: null })
+  if (pages.current !== current) setPages({ current, leaving: duration('unfold', TURN_MS) ? pages.current : null })
+  const pageEls = useRef(new Map<string, HTMLDivElement>())
   const turned = useRef(false)
   useLayoutEffect(() => {
     if (!turned.current) {
@@ -246,7 +188,7 @@ export function SettingsCard({
         easing: UNFOLD.easing,
       })
     }
-  }, [section])
+  }, [current])
 
   return (
     <div className="settings">
@@ -255,11 +197,11 @@ export function SettingsCard({
         <nav ref={nav} className="settings-nav">
           <h2>设置</h2>
           <span ref={mark} className="settings-nav-mark" aria-hidden="true" />
-          {NAV.map((g) => (
-            <div key={g.title} className="settings-nav-group" role="group" aria-label={g.title}>
-              <h3>{g.title}</h3>
-              {g.sections.map((s) => (
-                <button key={s.id} aria-current={s.id === section} onClick={() => onSection(s.id)}>
+          {GROUPS.map((g) => (
+            <div key={g} className="settings-nav-group" role="group" aria-label={g}>
+              <h3>{g}</h3>
+              {SECTIONS.filter((s) => s.group === g).map((s) => (
+                <button key={s.id} aria-current={s.id === current} onClick={() => onSection(s.id)}>
                   {s.name}
                 </button>
               ))}
@@ -279,7 +221,7 @@ export function SettingsCard({
                   className={`settings-page${id === pages.current ? '' : ' leaving'}`}
                   inert={id !== pages.current}
                 >
-                  <Page store={store} section={id} />
+                  <Page store={store} id={id} />
                 </div>
               ),
           )}
@@ -292,269 +234,17 @@ export function SettingsCard({
   )
 }
 
-function Page({ store, section }: { store: Store; section: Section }) {
-  const about = SECTIONS.find((s) => s.id === section)
+function Page({ store, id }: { store: Store; id: string }) {
+  const { name, intro, Component } = sectionOf(id)
   return (
     <>
       <header className="settings-head">
-        <h2>{about?.name}</h2>
-        <p>{about?.intro}</p>
+        <h2>{name}</h2>
+        <p>{intro}</p>
       </header>
-      {section === 'general' && <General store={store} />}
-      {section === 'motion' && <Motion store={store} />}
-      {section === 'new' && <NewPictures store={store} />}
-      {section === 'engine' && <Engine store={store} />}
-      {section === 'models' && <Models store={store} />}
-      {section === 'downloads' && <DownloadList store={store} />}
-      {section === 'plugins' && <PluginList store={store} />}
-      {section === 'components' && <ComponentList store={store} />}
-      {section === 'keys' && <Keys />}
-      {section === 'storage' && <Storage store={store} />}
-      {section === 'shares' && <ShareList />}
-      {section === 'about' && <About store={store} />}
+      <Component store={store} />
     </>
   )
-}
-
-/** A titled group of settings or of list items, on one quiet field of tone. */
-function Group({ title, note, children }: { title?: string; note?: string | undefined; children: ReactNode }) {
-  return (
-    <section className="settings-group">
-      {title && <h3>{title}</h3>}
-      {note && <p>{note}</p>}
-      <div className="settings-group-body">{children}</div>
-    </section>
-  )
-}
-
-/**
- * One setting: its name and one sentence on what it does on the left, its control at the right edge. `detail` is a
- * value shown under the sentence, such as a path, that is too long to sit beside the control.
- */
-function Row({
-  label,
-  note,
-  detail,
-  className,
-  children,
-}: {
-  label: string
-  note?: string | undefined
-  detail?: ReactNode
-  className?: string
-  children?: ReactNode
-}) {
-  return (
-    <div className={className ? `pref ${className}` : 'pref'}>
-      <div className="pref-label">
-        <span>{label}</span>
-        {note && <small>{note}</small>}
-        {detail && <div className="pref-detail">{detail}</div>}
-      </div>
-      {children !== undefined && <div className="pref-control">{children}</div>}
-    </div>
-  )
-}
-
-/** A line under the groups: when something was last checked, or why it failed, and the action that checks again. */
-function Foot({ text, bad, children }: { text?: string | undefined; bad?: boolean; children: ReactNode }) {
-  return (
-    <p className="library-foot">
-      <span className={bad ? 'bad' : ''}>{text}</span>
-      <span className="links">{children}</span>
-    </p>
-  )
-}
-
-/** The preferences, and how to change some of them: the change shows at once and is saved behind it. */
-function usePreferences(store: Store): [Preferences, (patch: Partial<Preferences>) => void] {
-  const preferences = useStore(store, (s) => s.preferences)
-  const save = (patch: Partial<Preferences>) => {
-    const next = { ...preferences, ...patch }
-    store.set({ preferences: next })
-    void api.savePreferences(next).catch(act.failed)
-  }
-  return [preferences, save]
-}
-
-const ON_OFF = [
-  { value: 'on', label: '开' },
-  { value: 'off', label: '关' },
-]
-
-const SHOW_HIDE = [
-  { value: 'on', label: '显示' },
-  { value: 'off', label: '隐藏' },
-]
-
-function General({ store }: { store: Store }) {
-  const [preferences, save] = usePreferences(store)
-  return (
-    <>
-      <Group title="画布">
-        <Row label="鼠标滚轮行为" note="触控板始终以双指滑动平移、双指捏合缩放；按住右键拖动始终平移画布。">
-          <Choice
-            value={preferences.wheel}
-            options={[
-              { value: 'zoom', label: '缩放画布' },
-              { value: 'pan', label: '平移画布' },
-            ]}
-            onChange={(wheel) => save({ wheel: wheel as Preferences['wheel'] })}
-          />
-        </Row>
-        <Row label="小地图" note="在右下角显示整个画布的缩略图，点击或拖动即可定位。">
-          <Choice value={preferences.minimap ? 'on' : 'off'} options={SHOW_HIDE} onChange={(v) => save({ minimap: v === 'on' })} />
-        </Row>
-      </Group>
-      <Group title="图片详情">
-        <Row label="三维视图" note="开启时，打开图片后镜头倾斜，细节层展开为一叠卡片；关闭时，细节在配方栏下方按层展开。">
-          <Choice value={preferences.depthView ? 'on' : 'off'} options={ON_OFF} onChange={(v) => save({ depthView: v === 'on' })} />
-        </Row>
-      </Group>
-    </>
-  )
-}
-
-const ANIMATIONS: { id: AnimationId; label: string; note: string }[] = [
-  { id: 'glide', label: '镜头移动', note: '缩放、定位以及打开或收起图片时，镜头平滑过渡。' },
-  { id: 'coast', label: '平移惯性', note: '拖动画布并松开后，画布沿原速度继续滑行一段距离。' },
-  { id: 'flight', label: '卡片抽出', note: '在三维视图中，细节卡片从卡片堆中抽出与放回。' },
-  { id: 'develop', label: '画面显影', note: '新图片从星点噪声中逐渐显现。' },
-  { id: 'unfold', label: '设置面板', note: '设置面板从左下角的星标展开与收起，切换分区时内容平滑过渡。' },
-  { id: 'sparkle', label: '星光粒子', note: '界面元素移动时留下的细微光点。' },
-]
-
-function Motion({ store }: { store: Store }) {
-  const [preferences, save] = usePreferences(store)
-  return (
-    <>
-      <Group title="外观">
-        <Row label="星空背景" note="在画布后方显示缓慢闪烁的星空。">
-          <Choice value={preferences.sky ? 'on' : 'off'} options={SHOW_HIDE} onChange={(v) => save({ sky: v === 'on' })} />
-        </Row>
-      </Group>
-      <Group title="动画">
-        <Row label="动画速度" note="选择“跟随系统”时，若系统设置为减少动态效果，则关闭全部动画。">
-          <Choice
-            value={preferences.motion}
-            options={[
-              { value: 'system', label: '跟随系统' },
-              { value: 'slow', label: '慢' },
-              { value: 'normal', label: '标准' },
-              { value: 'fast', label: '快' },
-              { value: 'off', label: '关闭' },
-            ]}
-            onChange={(motion) => save({ motion: motion as Preferences['motion'] })}
-          />
-        </Row>
-      </Group>
-      <Group title="动画效果" note="可单独关闭以下任一动画。">
-        {ANIMATIONS.map((a) => (
-          <Row key={a.id} label={a.label} note={a.note}>
-            <Choice
-              value={preferences.still.includes(a.id) ? 'off' : 'on'}
-              options={ON_OFF}
-              onChange={(v) => save({ still: v === 'on' ? preferences.still.filter((x) => x !== a.id) : [...preferences.still, a.id] })}
-            />
-          </Row>
-        ))}
-      </Group>
-    </>
-  )
-}
-
-function NewPictures({ store }: { store: Store }) {
-  const settings = useStore(store, (s) => s.settings)
-  const backend = useStore(store, (s) => s.backend)
-  const save = (patch: Partial<Settings>) => {
-    const next = { ...settings, ...patch }
-    store.set({ settings: next })
-    void api.saveSettings(next).catch(act.failed)
-  }
-  const model = backend.models.find((m) => m.id === settings.model)
-  const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
-  // One row per backend that offers models, its own first; a cloud backend says so, and what it still needs.
-  const groups = backend.backends.flatMap((b) => {
-    const models = pictures.filter((m) => m.backend === b.id)
-    return models.length ? [{ b, models }] : []
-  })
-  groups.sort((x, y) => Number(y.b.id === backend.id) - Number(x.b.id === backend.id))
-  return (
-    <Group title="默认参数">
-      {groups.length ? (
-        groups.map(({ b, models }) => (
-          <Row
-            key={b.id}
-            className="model-row"
-            label={groups.length > 1 ? `模型 · ${b.name}` : '模型'}
-            note={groups.length > 1 ? undefined : '新图片使用的生成模型。'}
-            detail={
-              (b.cloud || b.missing) && (
-                <span className="links">
-                  {b.cloud && <span className="badge">云端</span>}
-                  {b.missing && (
-                    <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins', plugin: b.plugin } })}>
-                      {needsText(b.missing)}
-                    </button>
-                  )}
-                </span>
-              )
-            }
-          >
-            <Choice
-              value={settings.model}
-              options={models.map((m) => ({ value: m.id, label: m.name }))}
-              onChange={(id) => {
-                const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
-                save({
-                  model: id,
-                  tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? ''),
-                })
-              }}
-            />
-          </Row>
-        ))
-      ) : (
-        <Row label="模型" note="新图片使用的生成模型。">
-          <span className="quiet">暂无可用模型</span>
-        </Row>
-      )}
-      {model && (
-        <Row label="质量档位" note="档位越高，画面越精细，耗时也越长。">
-          <Choice
-            value={settings.tier}
-            options={model.tiers.map((t) => ({ value: t, label: tierName(t) }))}
-            onChange={(tier) => save({ tier })}
-          />
-        </Row>
-      )}
-      <Row label="图片尺寸" note="宽 × 高，单位为像素。">
-        <Choice
-          value={`${settings.width}x${settings.height}`}
-          options={SIZES.map(([w, h]) => ({ value: `${w}x${h}`, label: `${w} × ${h}` }))}
-          onChange={(v) => {
-            const [width, height] = v.split('x').map(Number)
-            if (width && height) save({ width, height })
-          }}
-        />
-      </Row>
-      <Row label="每次生成张数" note="每次运行生成的候选图片数量。">
-        <Choice
-          value={String(settings.count)}
-          options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
-          onChange={(v) => save({ count: Number(v) })}
-        />
-      </Row>
-    </Group>
-  )
-}
-
-/** Bytes in words: 1.2 GB, 340 MB. */
-function bytes(n: number | undefined): string {
-  if (n === undefined) return ''
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`
-  return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
 
 const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
@@ -649,7 +339,7 @@ function Refreshed({ library }: { library: LibraryState }) {
   )
 }
 
-function Engine({ store }: { store: Store }) {
+export function Engine({ store }: { store: Store }) {
   const backend = useStore(store, (s) => s.backend)
   const [allEngines, setAllEngines] = useState(false)
   const engines = backend.library?.items.filter((i) => i.kind === 'engine') ?? []
@@ -747,7 +437,7 @@ function usage(models: ModelEntry[]): string {
 }
 
 /** The app's model library: every model by kind, the folders it reads, and what the backend offers to download. */
-function Models({ store }: { store: Store }) {
+export function Models({ store }: { store: Store }) {
   const library = useStore(store, (s) => s.backend.library)
   const offered = library?.items.filter((i) => i.kind !== 'engine') ?? []
   const { models, folders, found, busy } = useStore(store, (s) => s.models)
@@ -1053,7 +743,7 @@ function DownloadRow({ d }: { d: DownloadInfo }) {
 const BANDWIDTHS = [0, 1, 5, 10, 50]
 
 /** The download queue, and how downloads reach the network. */
-function DownloadList({ store }: { store: Store }) {
+export function DownloadList({ store }: { store: Store }) {
   const { downloads, net } = useStore(store, (s) => s.downloads)
   const save = (patch: Partial<NetSettings>) => void act.downloads.save({ ...net, ...patch })
   const ended = downloads.some((d) => d.state === 'done' || d.state === 'failed' || d.state === 'cancelled')
@@ -1118,7 +808,7 @@ const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
 }
 
 /** Each plugin on this machine: what it is, whether it runs, its settings, and where it lives. */
-function PluginList({ store }: { store: Store }) {
+export function PluginList({ store }: { store: Store }) {
   const { plugins, problems } = useStore(store, (s) => s.plugins)
   // Opened to fill in a plugin's credentials, from a model it offers: its settings show unfolded, in view.
   const wanted = useStore(store, (s) => s.settingsAt?.plugin ?? null)
@@ -1267,7 +957,7 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
 }
 
 /** The runtimes plugins share, in two groups: tools for Python, and NVIDIA's CUDA libraries. */
-function ComponentList({ store }: { store: Store }) {
+export function ComponentList({ store }: { store: Store }) {
   const components = useStore(store, (s) => s.components)
   const groups = [
     { label: 'Python 工具', list: components.filter((c) => c.id === 'uv' || c.id === 'python') },
@@ -1502,7 +1192,7 @@ const KEYS: { title: string; keys: [string, string][] }[] = [
   },
 ]
 
-function Keys() {
+export function Keys() {
   return (
     <>
       {KEYS.map((g) => (
@@ -1522,7 +1212,7 @@ function Keys() {
   )
 }
 
-function Storage({ store }: { store: Store }) {
+export function Storage({ store }: { store: Store }) {
   const app = useStore(store, (s) => s.app)
   const project = useStore(store, (s) => s.project)
   return (
@@ -1551,7 +1241,7 @@ function Storage({ store }: { store: Store }) {
 }
 
 /** The open project's share links, newest first, with what viewers did with them; they change as viewers like. */
-function ShareList() {
+export function ShareList() {
   const [shares, setShares] = useState<ShareInfo[] | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   useEffect(() => {
@@ -1625,7 +1315,7 @@ function ShareList() {
   )
 }
 
-function About({ store }: { store: Store }) {
+export function About({ store }: { store: Store }) {
   const app = useStore(store, (s) => s.app)
   const updates = useStore(store, (s) => s.updates)
   const [preferences, save] = usePreferences(store)
