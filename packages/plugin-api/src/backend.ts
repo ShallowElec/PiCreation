@@ -60,6 +60,14 @@ export interface ModelChoice extends Choice {
   limits?: Limits
   /** About how long one run takes, in seconds: the app shows progress from it when the backend reports none. */
   seconds?: number
+  /** What a run usually costs, per tier, when the provider charges a known price. */
+  prices?: Price[]
+}
+
+/** What a run of a model costs at a tier: per run, per second of video, or per megapixel (1024 × 1024 pixels). */
+export interface Price extends Cost {
+  tier: string
+  per: 'run' | 'second' | 'megapixel'
 }
 
 /** A control adapter, with the kinds of control image it understands (e.g. depth, color). */
@@ -76,6 +84,8 @@ export interface BackendCatalog {
   busy?: string
   /** One sentence on what this backend is, for the models panel. */
   note?: string
+  /** It runs at a provider over the network: runs cost money and need the plugin's credentials. */
+  cloud?: boolean
   models: ModelChoice[]
   /** What its models can do, unless a model says otherwise. */
   capabilities: Capability[]

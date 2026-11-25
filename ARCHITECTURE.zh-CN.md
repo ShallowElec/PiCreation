@@ -8,13 +8,14 @@
 
 一个 pnpm 工作区，包分三类：`apps/*`、`packages/*` 和 `plugins/*`。
 
-| 路径                  | 包名                     | 内容                                                                                                                                                                                            |
-| --------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/desktop`        | `@picreation/desktop`    | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。 |
-| `packages/kernel`     | `@picreation/kernel`     | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，启动插件宿主，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                                                    |
-| `packages/core`       | `@picreation/core`       | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                     |
-| `packages/plugin-api` | `@picreation/plugin-api` | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文，以及插件注册的后端。                                                                                      |
-| `packages/starry`     | `@picreation/starry`     | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。                                                                                                                      |
+| 路径                    | 包名                       | 内容                                                                                                                                                                                            |
+| ----------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/desktop`          | `@picreation/desktop`      | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。 |
+| `packages/kernel`       | `@picreation/kernel`       | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，启动插件宿主，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                                                    |
+| `packages/core`         | `@picreation/core`         | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                     |
+| `packages/plugin-api`   | `@picreation/plugin-api`   | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文，以及插件注册的后端。                                                                                      |
+| `packages/provider-kit` | `@picreation/provider-kit` | 服务商定义格式（用 JSON 描述的云端 API）、把定义变成后端的实现，以及供测试用的假服务商。由插件宿主运行。                                                                                        |
+| `packages/starry`       | `@picreation/starry`       | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。                                                                                                                      |
 
 ## 进程
 
@@ -78,6 +79,8 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 后端（`packages/plugin-api/src/backend.ts`）在目录里说明它能提供什么：它的模型，每个模型具备的能力（文生图或文生视频、重绘、局部重绘、参考图、构图控制、由首帧和尾帧生成视频、声音……）、接受的取值（尺寸、步数、时长、帧率）以及一次生成通常耗时多久。请求说明要生成什么，并写进指定的文件夹；`generate` 返回生成的文件（图片、视频或声音，附尺寸、时长、帧率、类型，以及视频的封面图）、所用种子和花费。服务商接下任务后，后端交出用来重新找到它的状态（`JobContext.submitted`），重启后由 `resume` 据此完成。`check` 在运行前说明能否运行、大约多久和大约花费多少；`balance` 给出账户余额。演示后端（`plugins/fake-backend`）按描述里的词和参数画一张场景，每一步耗时 `PICREATION_MOCK_STEP_MS`；它还有一个视频模型，像服务商的任务一样运行：提交、轮询 30 步的时间、计费，最后写成由未压缩（I_PCM）帧组成的 H.264 MP4，不需要编码器。
 
+大多数云端后端是一份服务商定义（`packages/provider-kit/src/definition.ts`）：用 zod 校验、以 `schemaVersion` 标明版本的 JSON，写明各区域的 API 地址、请求如何登录（用插件凭据填写的请求头或查询参数）、各个模型及其能力、取值限制、通常耗时和价格规则（按次、按秒或按百万像素，可按档位、尺寸和能力区分），以及每种能力由哪个操作完成。操作用模板从 `GenerateRequest` 写出请求（描述、尺寸、宽高比、种子、时长，输入图片可作为 data URL、base64、multipart 文件或先上传，蒙版也可转成某些 API 要求的透明蒙版），再按路径读取应答：要么直接拿到文件，要么记下任务 id，以逐渐变长的间隔轮询、取回结果，并能取消。出错的应答按定义列出的错误码（安全审核拒绝、余额不足、密钥错误）或按状态码变成正式的中文提示；429，以及带 Retry-After 的 503，按要求的时间等待，没有说明时按指数退避，最多再试三次。记录的花费以应答给出的为准，没有时用估算值。插件调用 `context.providers.define(definition, hooks)`，其中小的钩子函数处理定义表达不了的变量或应答，再注册得到的后端。这套实现放在应用里而不是每个插件里，因为安装后的插件没有 `node_modules`；插件的测试用 `@picreation/provider-kit/testing` 运行自己的定义：一个按 fixture 应答的本地 HTTP 服务器，所有请求不论原本发往哪个主机都会发到它。
+
 插件连接服务商需要的东西，比如 API 密钥、令牌、区域或地址，在清单的 `credentials` 下声明，类型为 `secret` 或 `text`，并注明是否选填。内核把它们放在项目和偏好设置之外，存在 `SecretStore` 里（`packages/kernel/src/secrets.ts`）：默认是数据文件夹里一个 AES-256-GCM 加密文件，只有当前用户可读，密钥由本机和当前账户派生，复制到别处无法打开；有系统钥匙串的外壳可以通过 `KernelOptions.secrets` 传入自己的实现。每次调用都会把它们交给后端；缺少非选填的凭据时拒绝运行。页面用 `saveCredential` 设置凭据，在设置里当前后端和每个插件下都能填写；保存后，密钥只显示为已保存，不会把值发回页面。
 
 插件的 host 入口都在同一个插件宿主进程里运行，由内核 fork 出来（`packages/kernel/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，内核最多重启它 3 次，之后不再重启；有两次崩溃时都正在激活的插件从此停用，其他插件照常激活。这是按时间判断的，所以一个在激活之后才把宿主弄崩的插件，可能让另一个插件背锅。每记一次都用掉 3 次重启中的一次，所以如果有两个插件都在激活时弄崩宿主，重启次数会用完，宿主就此停下。窗口始终正常工作。
@@ -103,9 +106,10 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 | `packages/starry`            | 不依赖其他工作区包，不依赖 Electron                                                                               |
 | `packages/plugin-api`        | 不依赖任何工作区包、Node 或 Electron                                                                              |
 | `packages/core`              | 只能依赖 `@picreation/plugin-api`；不依赖 Node 和 Electron                                                        |
-| `packages/kernel`            | `@picreation/core` 和 `@picreation/plugin-api`；不依赖 Electron                                                   |
+| `packages/provider-kit`      | 只依赖 `@picreation/plugin-api`；不依赖 Electron                                                                  |
+| `packages/kernel`            | `@picreation/core`、`@picreation/plugin-api` 和 `@picreation/provider-kit`；不依赖 Electron                       |
 | `packages/kernel/src/shared` | `@picreation/core` 和 `@picreation/plugin-api`；不依赖 Node，也不 import `shared/` 以外的内核代码                 |
-| `plugins/*`                  | `@picreation/plugin-api`，界面部分可以用 `@picreation/starry`                                                     |
+| `plugins/*`                  | `@picreation/plugin-api`，界面部分可以用 `@picreation/starry`；测试还可以用 `@picreation/provider-kit`            |
 | `apps/desktop/src/renderer`  | 不依赖 Electron 和 Node；内核只能用 `@picreation/kernel/shared/*`，其余走 HTTP；不 import 主进程或 preload 的代码 |
 
 ## 工具链

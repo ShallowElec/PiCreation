@@ -1,0 +1,159 @@
+/**
+ * One call to a provider: written from its template, signed in, sent, and its answer read; an error answer becomes a
+ * message for the user, and a "too many requests" is waited out and tried again a few times.
+ */
+import type { CancelSignal, Json, Progress } from '@picreation/plugin-api'
+import type { ProviderCall, ProviderDefinition } from './definition.ts'
+import { render, select } from './template.ts'
+
+/** How a call reaches the network and waits; tests replace both. */
+export interface Transport {
+  fetch: typeof fetch
+  /** Resolves after `ms`, or rejects with the signal's reason once it aborts. */
+  wait(ms: number, signal: CancelSignal): Promise<void>
+}
+
+export const MESSAGES = {
+  refused: '内容未通过平台的安全审核，请修改描述或输入图片后重试',
+  auth: 'API 密钥无效或没有权限，请在「设置 › 插件」中检查后重试',
+  quota: '账户余额不足，请充值后重试',
+  busy: '平台的请求过多，暂时不接受新的请求，请稍后重试',
+}
+
+/** Tries of a call the provider answers with "too many requests", and the longest wait between two, in seconds. */
+const ATTEMPTS = 4
+const LONGEST_WAIT = 60
+
+/** The base URL for the region the credentials name, else the first. */
+function base(definition: ProviderDefinition, credentials: Readonly<Record<string, string>>): string {
+  const { baseUrl, region } = definition
+  if (typeof baseUrl === 'string') return baseUrl
+  const named = region ? baseUrl[credentials[region] ?? ''] : undefined
+  return named ?? Object.values(baseUrl)[0] ?? ''
+}
+
+/** A request as fetch takes it, from a call's templates. */
+export async function build(
+  definition: ProviderDefinition,
+  call: ProviderCall,
+  variables: Record<string, unknown>,
+): Promise<{ url: URL; init: RequestInit }> {
+  const credentials = (variables['credentials'] ?? {}) as Record<string, string>
+  const path = await render(call.url, variables)
+  if (typeof path !== 'string') throw new Error(`the address ${call.url} needs a value the request does not have`)
+  const url = new URL(/^https?:\/\//.test(path) ? path : `${base(definition, credentials).replace(/\/$/, '')}/${path.replace(/^\//, '')}`)
+  for (const [key, template] of Object.entries(call.query ?? {})) {
+    const value = await render(template, variables)
+    if (value !== undefined) url.searchParams.set(key, String(value))
+  }
+  const headers = new Headers()
+  for (const [key, template] of Object.entries(call.headers ?? {})) {
+    const value = await render(template, variables)
+    if (value !== undefined) headers.set(key, String(value))
+  }
+  const auth = definition.auth
+  const signIn = await render(auth.value, variables)
+  if (typeof signIn === 'string') {
+    if ('header' in auth) headers.set(auth.header, signIn)
+    else url.searchParams.set(auth.query, signIn)
+  }
+  let body: string | FormData | undefined
+  if (call.json !== undefined) {
+    headers.set('content-type', 'application/json')
+    body = JSON.stringify(await render(call.json, variables))
+  } else if (call.multipart) {
+    const form = new FormData()
+    for (const [key, template] of Object.entries(call.multipart)) {
+      const value = await render(template, variables)
+      for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value])
+        if (item instanceof File) form.append(key, item, item.name)
+        else form.append(key, typeof item === 'string' ? item : JSON.stringify(item))
+    }
+    body = form
+  }
+  return { url, init: { method: call.method ?? (body === undefined ? 'GET' : 'POST'), headers, ...(body === undefined ? {} : { body }) } }
+}
+
+/** An answer's body: JSON when it is, else its text, else null. */
+async function answerOf(response: Response): Promise<Json> {
+  const text = await response.text()
+  if (!text) return null
+  try {
+    return JSON.parse(text) as Json
+  } catch {
+    // Some errors come as plain text or HTML; the text is still what the provider said.
+    return text
+  }
+}
+
+/** The provider's codes and message in an error answer. */
+export function said(definition: ProviderDefinition, answer: Json): { codes: string[]; message: string } {
+  const codes = definition.errors.code.flatMap((p) => select(answer, p)).map(String)
+  const message =
+    definition.errors.message.flatMap((p) => select(answer, p)).find((v): v is string => typeof v === 'string' && v.length > 0) ??
+    (typeof answer === 'string' ? answer.slice(0, 300) : '')
+  return { codes, message }
+}
+
+/** The message for a failure the provider reports with these codes, when they say what kind it is. */
+export function known(definition: ProviderDefinition, codes: string[]): string | undefined {
+  const has = (list: string[]) => codes.some((c) => list.includes(c))
+  if (has(definition.errors.refused)) return MESSAGES.refused
+  if (has(definition.errors.quota)) return MESSAGES.quota
+  if (has(definition.errors.auth)) return MESSAGES.auth
+  return undefined
+}
+
+/** Seconds to wait from a Retry-After header, in seconds or as a date. */
+function retryAfter(response: Response): number | undefined {
+  const header = response.headers.get('retry-after')
+  if (!header) return undefined
+  const seconds = Number(header)
+  if (Number.isFinite(seconds)) return Math.max(0, seconds)
+  const date = Date.parse(header)
+  return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
+}
+
+/** Sends a request and answers its JSON, or throws what went wrong in words for the user. */
+export async function send(
+  definition: ProviderDefinition,
+  transport: Transport,
+  request: { url: URL; init: RequestInit },
+  signal: CancelSignal,
+  progress?: (progress: Progress) => void,
+): Promise<Json> {
+  for (let attempt = 1; ; attempt++) {
+    let response: Response
+    try {
+      // The app hands every backend the platform's AbortSignal; plugin-api only names its shape.
+      response = await transport.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
+    } catch (error) {
+      if (signal.aborted) throw signal.reason
+      throw new Error(
+        `无法连接到平台：${error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error)}`,
+        {
+          cause: error,
+        },
+      )
+    }
+    const answer = await answerOf(response)
+    if (response.ok) return answer
+    const { codes, message } = said(definition, answer)
+    const kind = known(definition, codes)
+    if (kind) throw new Error(kind)
+    const { status } = response
+    if (status === 402) throw new Error(MESSAGES.quota)
+    if (status === 401 || status === 403) throw new Error(MESSAGES.auth)
+    const asked = retryAfter(response)
+    if (status === 429 || (status === 503 && asked !== undefined)) {
+      // Without a Retry-After, back off exponentially, as the providers' guides ask.
+      const seconds = asked ?? 2 ** (attempt - 1)
+      if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT) throw new Error(MESSAGES.busy)
+      progress?.({ phase: `请求过多，${Math.ceil(seconds)} 秒后重试` })
+      await transport.wait(seconds * 1000, signal)
+      continue
+    }
+    const detail = message ? `：${message}` : ''
+    throw new Error(status >= 500 ? `平台暂时无法处理请求（HTTP ${status}）${detail}` : `平台拒绝了这个请求（HTTP ${status}）${detail}`)
+  }
+}
