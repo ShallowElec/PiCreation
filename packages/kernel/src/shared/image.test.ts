@@ -8,6 +8,7 @@ import {
   IMAGE,
   nameFromPrompt,
   OUT,
+  pastBudget,
   projectCost,
   runBlocker,
   type ImageParams,
@@ -206,6 +207,20 @@ describe('projectCost', () => {
       { amount: 0.75, currency: 'CNY' },
       { amount: 0.04, currency: 'USD' },
     ])
+  })
+})
+
+describe('pastBudget', () => {
+  const cny = (amount: number) => ({ amount, currency: 'CNY' })
+  it.each([
+    ['a run that takes the spend past the budget', 1, [cny(0.75)], [cny(0.5)], 1.25],
+    ['a costing run once the budget is spent', 1, [cny(1.5)], [cny(0.1)], 1.6],
+    ['a run that spends exactly what is left', 0.3, [cny(0.1)], [cny(0.2)], null],
+    ['a free run once the budget is spent', 1, [cny(2)], [], null],
+    ['a run in another currency', 1, [cny(0.9)], [{ amount: 5, currency: 'USD' }], null],
+    ['a run after spending in another currency', 1, [{ amount: 9, currency: 'USD' }], [cny(0.5)], null],
+  ])('weighs %s', (_, budget, spent, more, total) => {
+    expect(pastBudget(cny(budget), spent, more)).toEqual(total === null ? null : cny(total))
   })
 })
 

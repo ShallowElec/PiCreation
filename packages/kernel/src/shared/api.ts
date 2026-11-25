@@ -109,6 +109,8 @@ export interface Preferences {
   updateChannel: 'stable' | 'nightly'
   /** Whether to look for updates by itself, at start and every few hours. */
   autoUpdate: boolean
+  /** What each project may spend before a run that would go past it asks first; null asks never. */
+  budget: Cost | null
 }
 
 /** A plugin found on this machine, and where it stands. */

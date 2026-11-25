@@ -24,6 +24,7 @@ export const preferencesSchema = z.object({
   still: z.array(z.enum(['glide', 'coast', 'flight', 'develop', 'unfold', 'sparkle'])),
   updateChannel: z.enum(['stable', 'nightly']),
   autoUpdate: z.boolean(),
+  budget: z.object({ amount: z.number().positive(), currency: z.string().min(1) }).nullable(),
 })
 
 /** Node sends requests through an http or https proxy only. */
@@ -45,6 +46,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     still: [],
     updateChannel: version.includes('-nightly') ? 'nightly' : 'stable',
     autoUpdate: true,
+    budget: null,
   }
 }
 
