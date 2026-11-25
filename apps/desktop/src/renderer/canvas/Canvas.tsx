@@ -47,11 +47,12 @@ import { SelectionBar } from './SelectionBar'
 import { EdgeChip } from './EdgeChip'
 import { openDelivery } from '../chrome/ExportCard'
 import { Onboarding } from '../chrome/Onboarding'
+import { settle, type Awaiting } from './awaiting'
 import { CompareView } from './CompareView'
 import { EditBar, editFrame, EditTool } from './EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from './ImageNode'
 import { CardFlight, LayerCards, LAYERS, type Flight } from './Layers'
-import { DraftBar, NodeBar } from './RecipeBar'
+import { DraftBar, NodeBar, othersOf } from './RecipeBar'
 import { useView, type View } from './view'
 
 type Gesture =
@@ -229,9 +230,52 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     },
     [setDraft],
   )
+  /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
+  const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
+  /**
+   * The other models picked in a picture's bar to make its recipe with too, by picture; kept here, since the bar goes
+   * away while the picture is dragged or the canvas moves.
+   */
+  const [picks, setPicks] = useState<Record<string, act.ModelPick[]>>({})
+  /**
+   * Makes picture `id` with its own model and with each of `others`, each into a picture of its own, and selects them.
+   * A picture's picks are spent once it runs with them.
+   */
+  const runModels = useCallback(
+    async (id: string, others: act.ModelPick[]) => {
+      const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
+      const ids = await act.runWithModels(store, id, others)
+      if (!ids.length) {
+        // Nothing ran: the picture stays selected with its picks, as a new picture's draft had them, to try again.
+        setPicks((p) => ({ ...p, [id]: others }))
+        setSelection(new Set([id]))
+        return
+      }
+      setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
+      setSelection(new Set(ids))
+      if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })
+    },
+    [store],
+  )
+  /** Runs picture `id` as its run button does: with the other models picked in its bar too, when it has any. */
+  const runPicture = (id: string) => {
+    const recipe = readImage(store.state.doc.nodes[id])?.recipe
+    const others = recipe ? othersOf(picks[id], recipe, store.state.backend) : []
+    if (others.length) void runModels(id, others)
+    else void act.run(store, [id])
+  }
+  // A deleted picture's picks go with it.
+  useEffect(
+    () =>
+      setPicks((p) => {
+        const kept = Object.entries(p).filter(([id]) => byId.has(id))
+        return kept.length === Object.keys(p).length ? p : Object.fromEntries(kept)
+      }),
+    [byId],
+  )
   /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
   const finishDraft = useCallback(
-    async (start: boolean) => {
+    async (start: boolean, others: act.ModelPick[] = []) => {
       // Sends what is still being typed into the draft.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
@@ -242,10 +286,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         return
       }
       setDraft(null)
-      const id = await act.createPicture(store, d, start)
-      if (id) setSelection(new Set([id]))
+      const several = start && others.length > 0
+      const id = await act.createPicture(store, d, start && !several)
+      if (id && several) await runModels(id, others)
+      else if (id) setSelection(new Set([id]))
     },
-    [store, setDraft],
+    [store, setDraft, runModels],
   )
   const startDraft = useCallback(
     (at: Point, inputs: act.Draft['inputs'] = []) => {
@@ -672,6 +718,24 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   /** Pasting or dropping does nothing while a picture is open, edited or compared, or a new one is being written. */
   const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current)
 
+  // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
+  // opened, edited or compared or a new one started, and on every run's progress, which is when a panel open over the
+  // canvas is seen; any of these while they wait drops them for good, as does selecting something else.
+  useEffect(() => {
+    if (!awaiting) return
+    const now = settle(awaiting, {
+      selection,
+      runs,
+      results: (id) => byId.get(id)?.p.results.length ?? 0,
+      elsewhere: !!(openNode || editing || comparing || draft) || document.documentElement.dataset['modal'] !== undefined,
+    })
+    if (!now) setAwaiting(null)
+    else if ('compare' in now) {
+      setAwaiting(null)
+      setComparing(now.compare)
+    } else if (now.wait !== awaiting) setAwaiting(now.wait)
+  }, [awaiting, selection, runs, byId, openNode, editing, comparing, draft])
+
   /**
    * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
    * with a little starlight. They are animated when they first show, before the browser paints them.
@@ -1023,13 +1087,14 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         if (digit >= 1 && digit <= LAYERS.length) focusLayer(digit - 1)
         else if (e.key === 'ArrowDown') focusLayer(view.open.layer + 1)
         else if (e.key === 'ArrowUp') focusLayer(view.open.layer - 1)
-        else if (mod && e.key === 'Enter') void act.run(store, [view.open.node])
+        else if (mod && e.key === 'Enter') runPicture(view.open.node)
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.remove([...selected])
       } else if (mod && e.key === 'Enter') {
         e.preventDefault()
-        void act.run(store, [...selected])
+        if (solo) runPicture(solo)
+        else void act.run(store, [...selected])
       } else if (e.key === 'Enter' && solo) {
         openDepth(solo)
       } else if (key === 'c' && !mod && !e.shiftKey) {
@@ -1313,7 +1378,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 store={store}
                 draft={draft}
                 change={changeDraft}
-                create={(start) => void finishDraft(start)}
+                create={(start, others) => void finishDraft(start, others)}
                 cancel={() => setDraft(null)}
               />
             </div>
@@ -1338,6 +1403,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
               onVariant={() => variant(solo)}
               onOpen={() => openDepth(solo)}
               onDraw={() => drawFrom(solo)}
+              also={picks[solo] ?? []}
+              setAlso={(also) => setPicks((p) => ({ ...p, [solo]: also }))}
+              onModels={(others) => void runModels(solo, others)}
             />
           </div>
         )}

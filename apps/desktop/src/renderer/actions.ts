@@ -6,6 +6,7 @@ import type { Outcome } from '@picreation/core'
 import {
   connectBlocker,
   defaultRecipe,
+  fitRecipe,
   IMAGE,
   nameFromPrompt,
   OUT,
@@ -31,7 +32,7 @@ import { assetUrl, type LibraryMethod, type PictureInfo, type RecipeSource } fro
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { money } from './labels'
 import { pickPath, pickPaths, shell } from './shell'
-import type { Store } from './store'
+import { noteSent, type Store } from './store'
 import { toast } from './toast'
 
 /** A new picture's width on the canvas, in world units. */
@@ -77,6 +78,7 @@ async function send(command: string, args: unknown): Promise<Outcome> {
     return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
   })
   if (!outcome.ok && outcome.rev >= 0) toast(explain(outcome))
+  noteSent(outcome.rev)
   return outcome
 }
 
@@ -94,6 +96,8 @@ export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
   inputs: { from: string; role: Role }[]
+  /** Other models to make it with too, each into a picture of its own. */
+  also?: ModelPick[]
 }
 
 /** Adds the drafted picture with its inputs and, when `start`, starts making it. */
@@ -152,6 +156,58 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     await runAsked(store, [{ id: created, recipe }])
   }
   return created
+}
+
+/** A model at one of its tiers, as the model chip offers it. */
+export interface ModelPick {
+  model: string
+  tier: string
+}
+
+/** Starts the given pictures; false, said in a toast, when the kernel did not take them. */
+const started = (ids: string[]): Promise<boolean> =>
+  api.run(ids).then(
+    () => true,
+    (error: unknown) => {
+      failed(error)
+      return false
+    },
+  )
+
+/**
+ * Starts picture `id` and, around it, one picture for each of `others` with the same name, inputs and recipe, fitted
+ * to that model; the new pictures and their lines are one undo step, so undo never leaves one waiting without its
+ * inputs. The budget weighs them all at once, before any is added or run. Returns all their ids, `id` first, or none
+ * when the user declined past the budget or a run could not be started.
+ */
+export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
+  // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
+  await store.caughtUp()
+  const node = store.state.doc.nodes[id]
+  const p = readImage(node)
+  if (!node || !p?.recipe) return []
+  const recipe = p.recipe
+  const source = nodeRect(node, p)
+  const jobs: Job[] = [{ id, recipe }]
+  // All are placed before any is added, so each keeps the next out of its place.
+  const taken = allRects(store)
+  const nodes = others.map((pick, i) => {
+    const key = `beside-${i}`
+    const fitted = fitRecipe({ ...recipe, ...pick }, store.state.backend)
+    jobs.push({ id: key, recipe: fitted, on: id })
+    const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
+    const position = besides(source, size, taken)
+    taken.push({ ...position, ...size })
+    const params: ImageParams = { name: p.name, recipe: fitted, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+    return { key, type: IMAGE, position, params }
+  })
+  if (!(await withinBudget(store, jobs)) || !(await started([id]))) return []
+  const inputs = Object.values(store.state.doc.edges).filter((e) => e.to.node === id)
+  const edges = nodes.flatMap(({ key }) => inputs.map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })))
+  const outcome = await send('canvas.paste', { nodes, edges })
+  if (!outcome.ok) return [id]
+  const ids = (outcome.result as { ids: string[] }).ids
+  return (await started(ids)) ? [id, ...ids] : []
 }
 
 /** The picture formats a project stores. */
@@ -357,11 +413,21 @@ async function runAsked(store: Store, jobs: { id: string; recipe: Recipe }[]): P
 }
 
 /**
+ * A picture to run, as the budget weighs it. One not added yet has an id of its own making and is checked `on` the
+ * picture whose inputs it will take, with its own recipe.
+ */
+interface Job {
+  id: string
+  recipe: Recipe
+  on?: string
+}
+
+/**
  * Whether runs may start as far as the budget goes: what they and the runs already queued or running would cost, on
  * top of what the project has spent. Only models with a price are checked, since a backend's check can take seconds
  * (an engine still loading) and a free run cannot take the spend anywhere.
  */
-async function withinBudget(store: Store, jobs: { id: string; recipe: Recipe }[]): Promise<boolean> {
+async function withinBudget(store: Store, jobs: Job[]): Promise<boolean> {
   const { budget } = store.state.preferences
   if (!budget) return true
   const { doc, runs, backend } = store.state
@@ -370,14 +436,14 @@ async function withinBudget(store: Store, jobs: { id: string; recipe: Recipe }[]
   const going = [...runs.values()].filter((r) => r.state !== 'failed').map((r) => r.node)
   const fresh = jobs.filter((j) => !going.includes(j.id) && priced(j.recipe))
   if (!fresh.length) return true
-  const under = going.flatMap((id) => {
+  const under = going.flatMap((id): Job[] => {
     const recipe = readImage(doc.nodes[id])?.recipe
     return recipe && priced(recipe) ? [{ id, recipe }] : []
   })
   const estimate = await Promise.all(
-    [...fresh, ...under].map(async ({ id, recipe }) => {
+    [...fresh, ...under].map(async ({ id, recipe, on }) => {
       // A check that cannot be made adds nothing; the run itself reports what goes wrong.
-      const cost = await api.check(id).then(
+      const cost = await api.check(on ?? id, on ? recipe : undefined).then(
         (c) => c.cost,
         () => undefined,
       )

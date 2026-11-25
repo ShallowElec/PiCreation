@@ -6,6 +6,13 @@ import type { Role } from '@picreation/kernel/shared/image'
 const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
+/** A model at a tier as the user reads it, `MOSS-Image SFT · 高`; a model with one tier needs no tier. */
+export function modelName(backend: BackendInfo, model: string, tier: string): string {
+  const m = backend.models.find((x) => x.id === model)
+  if (!m) return model
+  return m.tiers.length > 1 ? `${m.name} · ${tierName(tier)}` : m.name
+}
+
 export const loraName = (backend: BackendInfo, id: string): string => backend.loras.find((l) => l.id === id)?.name ?? id
 
 /** An amount as the user reads it: ¥0.50, US$0.04, or `120 credits` for a provider's own unit. */

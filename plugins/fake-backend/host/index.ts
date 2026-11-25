@@ -47,7 +47,8 @@ const catalog = (jobSeconds: number): BackendCatalog => ({
     {
       id: VIDEO,
       name: '演示视频',
-      tiers: ['high'],
+      // Two tiers at one price, so a run can be made with a second priced model, as with several cloud models.
+      tiers: ['high', 'turbo'],
       capabilities: ['text-to-video', 'image-to-video', 'last-frame'],
       limits: {
         sizes: [
@@ -59,7 +60,7 @@ const catalog = (jobSeconds: number): BackendCatalog => ({
         fps: [8, 12],
       },
       seconds: jobSeconds,
-      prices: [{ tier: 'high', per: 'second', amount: PRICE.perSecond, currency: PRICE.currency }],
+      prices: ['high', 'turbo'].map((tier) => ({ tier, per: 'second' as const, amount: PRICE.perSecond, currency: PRICE.currency })),
     },
   ],
   capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'references', 'control'],

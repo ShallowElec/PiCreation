@@ -6,9 +6,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { currentResult, kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { Heart, IconButton } from '../icons'
+import { modelName } from '../labels'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
 import { useStore, type Store } from '../store'
@@ -42,6 +43,7 @@ const WHOLE: Look = { scale: 1, cx: 0.5, cy: 0.5 }
 
 export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
   const [page, setPage] = useState(0)
   const [look, setLook] = useState<Look>(WHOLE)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -51,11 +53,15 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const shown = ids.slice(page * PER_PAGE, page * PER_PAGE + PER_PAGE).flatMap((id) => {
     const p = readImage(doc.nodes[id])
     const r = p && shownResult(p)
+    // What made the picture, so pictures of one recipe made with several models tell themselves apart.
+    const made = p && currentResult(p)?.made?.recipe
+    const by = made && backend.backends.find((b) => b.id === backend.models.find((m) => m.id === made.model)?.backend)
     return p && r
       ? [
           {
             id,
             name: p.name,
+            madeBy: made ? [modelName(backend, made.model, made.tier), by?.name].filter(Boolean).join(' · ') : '',
             asset: r.asset,
             video: kindOf(r) === 'video',
             aspect: r.width / r.height,
@@ -205,6 +211,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             </div>
             <div className="compare-label" style={{ left: rect.x, top: rect.y + rect.h + 14, width: rect.w }}>
               <span>{s.name}</span>
+              {s.madeBy && <span className="quiet-inline">{s.madeBy}</span>}
               <IconButton label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
                 <Heart filled={s.liked} />
               </IconButton>

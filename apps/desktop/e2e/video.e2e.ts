@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { launch, makePicture, newHome, node } from './app'
 
 test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
@@ -70,21 +70,26 @@ test('makes a short video from a picture connected as its first frame, plays and
   }
 })
 
+/** Sets each project's budget to `amount` yuan in settings, and closes them. */
+async function setBudget(window: Page, amount: string) {
+  await window.locator('.canvas').waitFor()
+  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '设置', exact: true }).click()
+  await window.getByRole('button', { name: '引擎', exact: true }).click()
+  const budget = window.locator('.pref', { hasText: '项目预算' })
+  await budget.getByRole('radio', { name: 'CNY' }).click()
+  await budget.getByLabel('预算金额').fill(amount)
+  await budget.getByLabel('预算金额').press('Enter')
+  await window.keyboard.press('Escape')
+  await expect(window.locator('.settings')).toHaveCount(0)
+}
+
 test('asks before a new video that would take the project past its budget with another under way, and queues it once told to', async () => {
   // Slow enough that the first video is still being made when the second is asked for.
   const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '菜单' }).click()
-    await window.getByRole('button', { name: '设置', exact: true }).click()
-    await window.getByRole('button', { name: '引擎', exact: true }).click()
-    const budget = window.locator('.pref', { hasText: '项目预算' })
-    await budget.getByRole('radio', { name: 'CNY' }).click()
-    await budget.getByLabel('预算金额').fill('1.5')
-    await budget.getByLabel('预算金额').press('Enter')
-    await window.keyboard.press('Escape')
-    await expect(window.locator('.settings')).toHaveCount(0)
+    await setBudget(window, '1.5')
 
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     const bar = window.locator('.bar')
@@ -109,6 +114,37 @@ test('asks before a new video that would take the project past its budget with a
     await dialog.accept()
     // Queued behind the first, which takes 30 steps' time.
     await expect(bar.locator('.bar-status')).toHaveText(/^排队中/)
+  } finally {
+    await app.close()
+  }
+})
+
+test('weighs a video made with a second priced model against the budget as a whole, and adds no picture when declined', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await setBudget(window, '1.5')
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
+    const bar = window.locator('.bar')
+    await bar.getByTitle('生成图片还是视频').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await bar.getByTitle('模型和档位').click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 演示视频 · 极速 生成' }).click()
+    await window.keyboard.press('Escape')
+    await bar.locator('.prompt').click()
+    await window.keyboard.type('海浪')
+
+    // Each video alone, ¥1.00, is within the ¥1.50; the two together are not.
+    const asked = window.waitForEvent('dialog')
+    await window.keyboard.press('Enter')
+    const dialog = await asked
+    expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
+    await dialog.dismiss()
+    // The new picture is kept, not made, and stays selected with its second model, to try again.
+    await expect(window.locator('.node')).toHaveCount(1)
+    await expect(bar.locator('.bar-status')).toHaveText(/^尚未生成/)
+    await expect(bar.getByTitle('模型和档位')).toHaveText('演示视频 · 高 +1')
   } finally {
     await app.close()
   }

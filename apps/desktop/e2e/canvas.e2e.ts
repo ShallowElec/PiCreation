@@ -343,3 +343,45 @@ test('selected pictures compare side by side, a like given there stays on the ca
     await app.close()
   }
 })
+
+test('a recipe made with a second model too lands as two pictures, which compare side by side by model once made', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
+    await window.keyboard.type('雾中灯塔')
+    const bar = window.locator('.bar')
+    await bar.getByTitle('模型和档位').click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
+    await window.keyboard.press('Escape')
+    await expect(bar.getByTitle('模型和档位')).toHaveText('MOSS-Image SFT · 高 +1')
+    await bar.getByRole('button', { name: '生成', exact: true }).click()
+
+    const compare = window.getByRole('dialog', { name: '对比' })
+    await expect(compare.locator('.compare-slot')).toHaveCount(2)
+    await expect(compare.locator('.compare-label')).toHaveText([/MOSS-Image SFT · 高 · 演示后端/, /MOSS-Image Base · 高 · 演示后端/])
+    await window.keyboard.press('Escape')
+    await expect(compare).toHaveCount(0)
+    await expect(node(window, '雾中灯塔')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the run shortcut makes a picture with the models picked in its bar too', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.15], '海边的灯塔')
+    await expect(node(window, '海边的灯塔')).toBeVisible()
+    await window.locator('.bar').getByTitle('模型和档位').click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+Enter')
+    await expect(window.getByRole('dialog', { name: '对比' }).locator('.compare-slot')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})
