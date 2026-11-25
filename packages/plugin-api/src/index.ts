@@ -2,6 +2,7 @@ export { API_VERSION, manifestSchema, readManifest, satisfiesCaret, type Manifes
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
 export { fieldSchema, type Field } from './contributions/fields'
 export { defineKind, type KindDef } from './contributions/kind'
+export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
 export type {
   Backend,
   BackendCatalog,
