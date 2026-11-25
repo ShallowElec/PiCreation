@@ -1,0 +1,107 @@
+/** The rows a plugin's settings and credentials appear as, alike wherever they are shown: in Engine and in Plugins. */
+import { useState } from 'react'
+import type { CredentialInfo, PluginSetting } from '@picreation/kernel/shared/api'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { Choice } from '../../canvas/controls'
+import { pickPath } from '../../shell'
+import { Row } from './primitives'
+
+/**
+ * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
+ * and pressing Enter replaces it.
+ */
+export function CredentialRow({ c }: { c: CredentialInfo }) {
+  const [draft, setDraft] = useState(c.value ?? '')
+  const save = (value: string) =>
+    void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
+  const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
+  return (
+    <Row label={c.title} note={c.description}>
+      <span className="credential">
+        <input
+          type={c.type === 'secret' ? 'password' : 'text'}
+          value={draft}
+          aria-label={c.title}
+          placeholder={c.type === 'secret' && c.saved ? '•••••••• 已保存' : c.optional ? '选填' : '必填'}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && changed && save(draft)}
+        />
+        {changed ? (
+          <button className="link" onClick={() => save(draft)}>
+            保存
+          </button>
+        ) : (
+          c.saved && (
+            <button
+              className="link quiet-link"
+              onClick={() => {
+                setDraft('')
+                save('')
+              }}
+            >
+              清除
+            </button>
+          )
+        )}
+      </span>
+    </Row>
+  )
+}
+
+export function PluginSettingRow({ setting }: { setting: PluginSetting }) {
+  const save = (value: unknown) => void api.savePluginSetting(setting.plugin, setting.key, value).catch(act.failed)
+  const pick = (kind: 'file' | 'folder') => pickPath(kind, setting.title).catch((e: unknown) => (act.failed(e), null))
+  if (setting.type === 'file') {
+    const path = typeof setting.value === 'string' ? setting.value : ''
+    return (
+      <Row label={setting.title} note={setting.description} detail={<span className="path">{path || '自动查找'}</span>}>
+        <span className="links">
+          <button className="link" onClick={() => void pick('file').then((p) => p && save(p))}>
+            选择…
+          </button>
+          {path && (
+            <button className="link quiet-link" onClick={() => save('')}>
+              清除
+            </button>
+          )}
+        </span>
+      </Row>
+    )
+  }
+  if (setting.type === 'choice') {
+    return (
+      <Row label={setting.title} note={setting.description}>
+        <Choice
+          value={typeof setting.value === 'string' ? setting.value : ''}
+          options={(setting.options ?? []).map((o) => ({ value: o.value, label: o.title }))}
+          onChange={save}
+        />
+      </Row>
+    )
+  }
+  const folders = Array.isArray(setting.value) ? (setting.value as string[]) : []
+  return (
+    <Row
+      label={setting.title}
+      note={setting.description}
+      detail={
+        folders.length > 0 &&
+        folders.map((folder) => (
+          <span key={folder} className="path-row">
+            <span className="path">{folder}</span>
+            <button className="link quiet-link" onClick={() => save(folders.filter((f) => f !== folder))}>
+              移除
+            </button>
+          </span>
+        ))
+      }
+    >
+      <button className="link" onClick={() => void pick('folder').then((p) => p && !folders.includes(p) && save([...folders, p]))}>
+        添加文件夹…
+      </button>
+    </Row>
+  )
+}
