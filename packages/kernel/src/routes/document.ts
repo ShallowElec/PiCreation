@@ -1,0 +1,39 @@
+import type { KernelParts } from '../parts'
+import type { Session } from '../shared/api'
+import type { documentCalls } from '../shared/calls/document'
+import type { Handlers } from '../shared/rpc'
+
+/** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
+export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
+  const { current, backends, plugins, components, library, queue, logs, workspace, version } = parts
+  return {
+    async session(): Promise<Session> {
+      const s = current()
+      return {
+        project: { name: s.project.name, dir: s.project.dir },
+        document: s.bus.document,
+        rev: s.bus.rev,
+        history: s.history(),
+        backend: backends.info(),
+        runs: s.runs.states(),
+        settings: parts.settings(),
+        preferences: parts.preferences(),
+        plugins: plugins.info(),
+        components: components.list(),
+        models: library.state(),
+        downloads: { downloads: queue.list(), net: parts.net() },
+        unseenLogs: logs.unseen,
+        app: { name: 'PiCreation', version, projects: workspace.projects },
+        notice: takeNotice(),
+      }
+    },
+    execute: (request) => current().execute(request),
+    undo: (baseRev) => current().bus.undo({ actor: 'user', baseRev }),
+    redo: (baseRev) => current().bus.redo({ actor: 'user', baseRev }),
+    run: (nodes) => current().runs.start(nodes),
+    cancel: (node) => current().runs.cancel(node),
+    runSteps: (node) => current().runSteps(node),
+    check: (node, recipe) => current().check(node, recipe),
+    stepsCost: (node) => current().stepsCost(node),
+  }
+}

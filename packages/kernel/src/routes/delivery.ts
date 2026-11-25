@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
+import type { KernelParts } from '../parts'
+import type { deliveryCalls } from '../shared/calls/delivery'
+import { day, extensionOf, type PicturePick } from '../shared/delivery'
+import { KernelError, type Handlers } from '../shared/rpc'
+
+export interface Download {
+  name: string
+  type: string
+  /** Makes the file and writes it piece by piece; `write` resolves when it can take the next piece. */
+  send(write: (chunk: Uint8Array) => Promise<void>): Promise<void>
+}
+
+/** How long, in ms, an address from `prepareDownload` works. */
+const DOWNLOAD_MS = 10 * 60 * 1000
+
+/** The downloads `prepareDownload` readied, which the kernel serves outside the calls, at `/export/<id>/…`. */
+export class PreparedDownloads {
+  readonly #ready = new Map<string, { expires: number } & Download>()
+
+  /** Keeps `download` for a while and returns its id. */
+  add(download: Download): string {
+    const now = Date.now()
+    for (const [id, d] of this.#ready) if (d.expires < now) this.#ready.delete(id)
+    const id = randomUUID()
+    this.#ready.set(id, { ...download, expires: now + DOWNLOAD_MS })
+    return id
+  }
+
+  /** The download `id`; null once it expired. */
+  get(id: string): Download | null {
+    const d = this.#ready.get(id)
+    return d && d.expires >= Date.now() ? d : null
+  }
+}
+
+export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
+  const { current, backends, shares, emit } = parts
+
+  /** The pictures picked, resolved in the open project. */
+  async function picturesOf(picks: PicturePick[]): Promise<Picture[]> {
+    const s = current()
+    const found = await resolvePictures(s.bus.document, picks, (a) => s.project.assetPath(a), backends.info().models)
+    if (found.length === 0) throw new KernelError('refused', '所选的图都还没有画面')
+    return found
+  }
+
+  return {
+    async exportPictures(options, folder, job) {
+      const pictures = await picturesOf(options.pictures)
+      const total = pictures.length
+      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }))
+    },
+    async saveSheet(options, dir) {
+      const sheet = await contactSheet(await picturesOf(options.pictures), options)
+      const extension = extensionOf[options.format]
+      const name = `${await freeName(dir, `${options.title.trim() || current().project.name} ${day(new Date())}`, extension)}.${extension}`
+      await writeFile(join(dir, name), sheet, { flag: 'wx' })
+      return { files: 1, bytes: sheet.length, folder: dir }
+    },
+    async prepareDownload(kind, options) {
+      const stamp = day(new Date())
+      let download: Download
+      // Each kind has its own options, and only these two have `naming` and `columns`.
+      if (kind === 'zip' && 'naming' in options) {
+        const pictures = await picturesOf(options.pictures)
+        download = {
+          name: `${current().project.name} ${stamp}.zip`,
+          type: 'application/zip',
+          send: (write) => exportZip(pictures, options, write),
+        }
+      } else if (kind === 'sheet' && 'columns' in options) {
+        const pictures = await picturesOf(options.pictures)
+        const extension = extensionOf[options.format]
+        download = {
+          name: `${options.title.trim() || current().project.name} ${stamp}.${extension}`,
+          type: options.format === 'jpeg' ? 'image/jpeg' : `image/${options.format}`,
+          send: async (write) => write(await contactSheet(pictures, options)),
+        }
+      } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
+      return `/export/${prepared.add(download)}/${encodeURIComponent(download.name)}`
+    },
+    async createShare(picks, title) {
+      const s = current()
+      const pictures = await picturesOf(picks)
+      if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只能分享图片，请不要选择视频')
+      return shares.create(
+        s.project.dir,
+        title || s.project.name,
+        pictures.map(({ name, asset, width, height }) => ({ name, asset, width, height })),
+      )
+    },
+    listShares: async () => shares.list(current().project.dir),
+    revokeShare: (id) => shares.revoke(current().project.dir, id),
+  }
+}
