@@ -10,7 +10,7 @@ export type Actor = 'user' | `agent:${string}` | `external:${string}` | 'system'
 export interface CommandDef<A = unknown, R = unknown> {
   /** `area.verb`, e.g. `node.create`. */
   id: string
-  /** Short label for menus and the undo history. */
+  /** The name the user reads in menus and the undo history, in the UI language. */
   title: string
   effect: Effect
   args: z.ZodType<A>

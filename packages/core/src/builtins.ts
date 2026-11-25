@@ -7,7 +7,7 @@ const port = z.strictObject({ node: z.string().min(1), port: z.string().min(1) }
 
 const createNode = defineCommand({
   id: 'node.create',
-  title: 'Add node',
+  title: '添加图',
   effect: 'edit',
   args: z.strictObject({ type: z.string().min(1), position, params: z.record(z.string(), z.json()).optional() }),
   run(tx, { type, position, params }) {
@@ -19,7 +19,7 @@ const createNode = defineCommand({
 
 const moveNodes = defineCommand({
   id: 'node.move',
-  title: 'Move nodes',
+  title: '移动',
   effect: 'edit',
   args: z.strictObject({ moves: z.array(z.strictObject({ id: z.string(), position })).min(1) }),
   run(tx, { moves }) {
@@ -29,7 +29,7 @@ const moveNodes = defineCommand({
 
 const setParams = defineCommand({
   id: 'node.setParams',
-  title: 'Change parameters',
+  title: '修改',
   effect: 'edit',
   args: z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) }),
   run(tx, { id, params }) {
@@ -40,7 +40,7 @@ const setParams = defineCommand({
 
 const deleteNodes = defineCommand({
   id: 'node.delete',
-  title: 'Delete nodes',
+  title: '删除',
   effect: 'destructive',
   args: z.strictObject({ ids: z.array(z.string()).min(1) }),
   run(tx, { ids }) {
@@ -54,7 +54,7 @@ const deleteNodes = defineCommand({
 
 const connect = defineCommand({
   id: 'edge.connect',
-  title: 'Connect',
+  title: '连线',
   effect: 'edit',
   args: z.strictObject({ from: port, to: port }),
   run(tx, { from, to }) {
@@ -73,7 +73,7 @@ const connect = defineCommand({
 
 const disconnect = defineCommand({
   id: 'edge.disconnect',
-  title: 'Disconnect',
+  title: '断开连线',
   effect: 'edit',
   args: z.strictObject({ id: z.string() }),
   run(tx, { id }) {
