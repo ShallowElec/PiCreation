@@ -5,7 +5,7 @@
  */
 
 /** The format this app writes. */
-export const FORMAT = 2
+export const FORMAT = 3
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -49,6 +49,10 @@ const steps: Record<number, (file: Json) => Json> = {
     )
     return { ...file, version: 2, document: { ...document, nodes: migrated } }
   },
+  // Format 3 adds videos and sound: a recipe's output, duration and frame rate, and a result's kind, poster and cost.
+  // What format 2 holds reads as pictures by those fields' defaults; the new number keeps an older app from opening,
+  // and saving away, a project with videos in it.
+  2: (file) => ({ ...file, version: 3 }),
 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */

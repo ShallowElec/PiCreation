@@ -3,7 +3,7 @@
  * Opened, it changes the role, sets the strength, or takes the line away.
  */
 import type { CSSProperties } from 'react'
-import { readImage, roleName, roles, type Role } from '@picreation/kernel/shared/image'
+import { readImage, roleName, rolesFor, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { roleHue } from '../labels'
 import { useStore, type Store } from '../store'
@@ -14,6 +14,8 @@ const roleNote: Record<Role, string> = {
   reference: '照着它的内容和风格',
   init: '在它上面改画',
   control: '跟着它的布局',
+  first: '视频从它开始',
+  last: '视频停在它上面',
 }
 
 const fixed2 = (v: number) => v.toFixed(2)
@@ -37,7 +39,7 @@ export function EdgeChip({ store, id, role, to, at }: { store: Store; id: string
       >
         {(close) => (
           <>
-            {roles.map((r) => (
+            {rolesFor(recipe?.output ?? 'image').map((r) => (
               <MenuItem
                 key={r}
                 picked={r === role}

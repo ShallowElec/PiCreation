@@ -1,13 +1,20 @@
 export { API_VERSION, manifestSchema, readManifest, satisfiesCaret, type Manifest, type ManifestResult } from './manifest'
 export type {
+  Backend,
   BackendCatalog,
   CancelSignal,
+  Capability,
   CheckResult,
   Choice,
   ControlChoice,
+  Cost,
   GenerateRequest,
-  ImageBackend,
+  JobContext,
+  Limits,
+  Made,
+  MediaKind,
   ModelChoice,
+  Output,
   Progress,
 } from './backend'
 export type { LogLevel, PluginContext } from './plugin'

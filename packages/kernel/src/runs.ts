@@ -2,7 +2,7 @@
  * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
  * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
  */
-import type { Progress } from '@picreation/plugin-api'
+import type { RunProgress as Progress } from './backend'
 import type { RunState } from './shared/api'
 
 /**

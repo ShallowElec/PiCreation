@@ -13,7 +13,7 @@
 | `apps/desktop`        | `@picreation/desktop`    | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。 |
 | `packages/kernel`     | `@picreation/kernel`     | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，启动插件宿主，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                                                    |
 | `packages/core`       | `@picreation/core`       | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                     |
-| `packages/plugin-api` | `@picreation/plugin-api` | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文。                                                                                                          |
+| `packages/plugin-api` | `@picreation/plugin-api` | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文，以及插件注册的后端。                                                                                      |
 | `packages/starry`     | `@picreation/starry`     | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。                                                                                                                      |
 
 ## 进程
@@ -24,7 +24,7 @@
 
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入；返回结果的 JSON，或带 4xx、5xx 状态码的 `{ error }`。
 - 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`）。
-- 图片是 `GET /assets/<id>` 和 `GET /thumbs/<id>`（384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里）；id 是字节的哈希，所以可以永久缓存。`POST /assets` 存下请求体，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
+- 图片、视频和声音是 `GET /assets/<id>`；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
 - 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
 
@@ -46,13 +46,13 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 ## 项目、图和生成
 
-一个项目是一个文件夹：`project.json` 存名字和文档，`assets/` 存所有图片，文件名是图片字节的 SHA-256（`packages/kernel/src/project.ts`）。内核打开上次用的项目，没有就打开项目文件夹里的 `未命名项目`（桌面应用里是 `文档/PiCreation`）；桌面应用里 `PICREATION_HOME` 可以把项目和偏好设置挪到别处。页面把命令发给内核的命令总线，并根据它的广播维护一份文档副本（`apps/desktop/src/renderer/store.ts`）；每次修改后内核都会保存项目。
+一个项目是一个文件夹：`project.json` 存名字和文档，`assets/` 存所有图片（PNG、JPEG、WebP）、视频（MP4、WebM）和声音（WAV、MP3），文件名是字节的 SHA-256，格式由文件开头的字节判断（`packages/kernel/src/project.ts`）。内核打开上次用的项目，没有就打开项目文件夹里的 `未命名项目`（桌面应用里是 `文档/PiCreation`）；桌面应用里 `PICREATION_HOME` 可以把项目和偏好设置挪到别处。页面把命令发给内核的命令总线，并根据它的广播维护一份文档副本（`apps/desktop/src/renderer/store.ts`）；每次修改后内核都会保存项目。
 
-每个节点都是一张图（`type: "image"`，`packages/kernel/src/shared/image.ts`）。它的 params 包括：名字；配方（描述、不要出现的内容、模型、档位、LoRA、采样器、调度器、步数、CFG、VAE、CLIP skip、种子、尺寸、张数），导入的图为 `null`；历次生成的结果，每个结果记着生成它的配方和输入图；当前结果；以及它在画布上的宽度。连线把源头的当前图作为参考、重绘的底图或要遵循的构图送进目标（`to.port` 为 `reference`、`init` 或 `control`）。每次修改图的 params 前，内核都会先校验；`image.setRecipe` 只改传入的那几个配方字段。“过时”是算出来的，不存储：当前结果的配方或输入图与节点现在的不同。
+每个节点都是一张图（`type: "image"`，`packages/kernel/src/shared/image.ts`）；视频是会动的图。它的 params 包括：名字；配方（生成什么，`image` 或 `video`；描述、不要出现的内容、模型、档位、LoRA、采样器、调度器、步数、CFG、VAE、种子、尺寸、张数；视频的时长和帧率），导入的图为 `null`；历次生成的结果，每个结果记着生成它的配方、输入图和花费；当前结果；以及它在画布上的宽度。结果默认是图片，`kind` 为 `video` 或 `audio` 时记着时长，视频还有帧率和静止时显示的图（`poster`）。连线把源头的当前图作为参考、重绘的底图或要遵循的构图送进目标，送进视频时则作为它的首帧或尾帧（`to.port` 为 `reference`、`init`、`control`、`first` 或 `last`）；一张图只提供它所生成内容的输入口，并且只接受它的模型能做的（`connectBlocker`）。用户改了生成内容或模型后，`fitRecipe` 把配方调整到模型接受的范围内。每次修改图的 params 前，内核都会先校验；`image.setRecipe` 只改传入的那几个配方字段。“过时”是算出来的，不存储：当前结果的配方或输入图与节点现在的不同。
 
-图还带着它的编辑步骤（`packages/kernel/src/shared/steps.ts`：局部重绘、扩图、放大、裁剪和调色）和每一步最近的输出。每一步读前一步的输出，第一步读当前结果；输出是用这个输入、按步骤现在的设置做出来的，就是最新的。图显示的、连线送出去的，是最后一个最新的输出（`shownResult`），所以某一步有了新输出，被它喂的图就过时了。`image.setSteps` 整个替换步骤列表。运行步骤（`packages/kernel/src/edits.ts`）只按顺序跑过时的那些：裁剪和调色在内核里直接处理像素，其余的带着底图和蒙版调用引擎，结果再按蒙版混回去，没涂到的地方保持原样。混合前先把重绘结果的色调对齐到蒙版保留区域的原图（`matchTone`）：引擎重绘出来的图即使在保留区域也会偏几个色阶，不对齐接缝就会露出来。
+图还带着它的编辑步骤（`packages/kernel/src/shared/steps.ts`：局部重绘、扩图、放大、裁剪和调色）和每一步最近的输出；视频没有编辑步骤。每一步读前一步的输出，第一步读当前结果；输出是用这个输入、按步骤现在的设置做出来的，就是最新的。图显示的、连线送出去的，是最后一个最新的输出（`shownResult`），所以某一步有了新输出，被它喂的图就过时了。`image.setSteps` 整个替换步骤列表。运行步骤（`packages/kernel/src/edits.ts`）只按顺序跑过时的那些：裁剪和调色在内核里直接处理像素，其余的带着底图和蒙版调用引擎，结果再按蒙版混回去，没涂到的地方保持原样。混合前先把重绘结果的色调对齐到蒙版保留区域的原图（`matchTone`）：引擎重绘出来的图即使在保留区域也会偏几个色阶，不对齐接缝就会露出来。
 
-生成队列（`packages/kernel/src/runs.ts`）按请求顺序一次跑一张图，用的是入队时那张图的配方和输入；一次运行是生成这张图，或者跑它的编辑步骤。生成图片时，后端可以反复改写内核在请求里指定的预览 PNG，并在进度里告知（`Progress.preview`）；内核立即读取，只在内存里保留最新的一张，计数写在运行状态里，运行结束即丢弃。生成完的图由一条 `system` 命令加入，所以撤销能撤回生成前后的编辑，但不会单独撤回一次生成。目前唯一的后端是 mock（`packages/kernel/src/backend.ts`），它按描述里的词和参数画一张场景；`PICREATION_MOCK_STEP_MS` 设定每一步假装要花多久。
+生成队列（`packages/kernel/src/runs.ts`）按请求顺序一次跑一张图，用的是入队时那张图的配方和输入；一次运行是生成这张图，或者跑它的编辑步骤。生成时按张数逐张向当前后端发请求（`packages/kernel/src/backend.ts`），每个请求写进一个专属的空文件夹，内核再把生成的文件复制进项目。生成图片时，后端可以反复改写内核在请求里指定的预览 PNG，并在进度里告知（`Progress.preview`）；内核立即读取，只在内存里保留最新的一张，计数写在运行状态里，运行结束即丢弃。后端报告进度却不给完成比例时，按已用时间与模型声明的一次生成通常耗时来估算，且不会估到完成。生成完的图由一条 `system` 命令加入，所以撤销能撤回生成前后的编辑，但不会单独撤回一次生成。
 
 图片通过 `importImage`（页面手里的字节）或 `importUrl`（内核自己下载的 http 或 https 地址，最多 50 MB、30 秒，`packages/kernel/src/fetchPicture.ts`；GIF、AVIF、HEIF 和 TIFF 转成 PNG）进入项目。之后 `pictureInfo` 给出存下的图的尺寸和文件里带的配方（`embedded.ts`）：PiCreation 自己的，A1111 和 Forge 的 `parameters`（PNG 文本、EXIF UserComment 或 XMP），或 ComfyUI 的 `prompt` 或 `workflow` 图，叠加在新图默认的配方上。这样的图导入时带着这份配方，可以重新生成。在画布上，粘贴或拖入（`canvas/incoming.ts`）可以带来在 PiCreation 里复制的图、图片文件、复制或拖入的网页中的图片或图片地址、配方文件的文本，其他文字则作为新图的描述；图片落在指针周围，不与其他图重叠，落在一张图的左边缘时像连线一样成为它的输入。
 
@@ -62,6 +62,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 图片有四种方式离开应用，取的都是图显示的样子（经过编辑步骤之后），或者喜欢但没在显示的候选图生成时的样子（`packages/kernel/src/delivery.ts`、`shares.ts`、`zip.ts`，以及 `src/shared/delivery.ts` 和 `recipe.ts`）。页面通过同一张卡片发起，卡片从按下的按钮展开（`apps/desktop/src/renderer/chrome/ExportCard.tsx`）。
 
+- 视频和声音按后端生成的原文件复制，不受所选格式、尺寸和元数据影响；拼图用视频的封面图，分享链接不接受视频和声音。
 - 导出：sharp 把每张图编码为 PNG、JPEG 或 WebP，尺寸可以是原始、指定长边（不放大）或倍数，文件名按 `{name}`、`{n}`、`{seed}`、`{date}` 组成的规则生成，不覆盖已有文件。保留配方时，PNG 带两个 iTXt 块：`parameters` 是其他图像工具读取的文本格式，`picreation` 是 JSON；JPEG 和 WebP 以 XMP 带同样内容。不保留时文件不带任何元数据。内核写入它所在机器上的文件夹，并通过 `export` 报告进度；或者用 `ZipWriter`（不压缩条目、UTF-8 文件名、不支持 zip64）流式输出一个 zip。
 - 拼图：把多张图排成网格的一张图，顶部是标题和日期，每张图下方是名称以及模型、步数和种子；文字由 sharp 以 SVG 绘制，使用系统的 sans-serif 字体。
 - 配方文件：`.picreation-recipe.json`，带版本号并用 zod 校验，保存图的配方、编辑步骤的设置（不含蒙版）以及图之间的连线。页面负责写出和读取；导入时把这些图作为一步可撤销的粘贴加到画布上，尚未生成。
@@ -70,6 +71,8 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 ## 插件
 
 内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
+
+后端（`packages/plugin-api/src/backend.ts`）在目录里说明它能提供什么：它的模型，每个模型具备的能力（文生图或文生视频、重绘、局部重绘、参考图、构图控制、由首帧和尾帧生成视频、声音……）、接受的取值（尺寸、步数、时长、帧率）以及一次生成通常耗时多久。请求说明要生成什么，并写进指定的文件夹；`generate` 返回生成的文件（图片、视频或声音，附尺寸、时长、帧率、类型，以及视频的封面图）、所用种子和花费。`check` 在运行前说明能否运行、大约多久和大约花费多少。演示后端（`plugins/fake-backend`）按描述里的词和参数画一张场景，每一步耗时 `PICREATION_MOCK_STEP_MS`。
 
 插件的 host 入口都在同一个插件宿主进程里运行，由内核 fork 出来（`packages/kernel/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，内核最多重启它 3 次，之后不再重启；有两次崩溃时都正在激活的插件从此停用，其他插件照常激活。这是按时间判断的，所以一个在激活之后才把宿主弄崩的插件，可能让另一个插件背锅。每记一次都用掉 3 次重启中的一次，所以如果有两个插件都在激活时弄崩宿主，重启次数会用完，宿主就此停下。窗口始终正常工作。
 

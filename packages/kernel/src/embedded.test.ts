@@ -11,7 +11,7 @@ import { defaultRecipe, IMAGE, type ImageParams } from './shared/image'
 const base = {
   ...defaultRecipe(
     { model: 'moss-image', tier: 'high', width: 1024, height: 1024, count: 1 },
-    { models: [], samplers: ['euler', 'dpmpp_2m'], schedulers: ['moss', 'karras'], inputs: { init: true, references: true, controls: [] } },
+    { models: [], samplers: ['euler', 'dpmpp_2m'], schedulers: ['moss', 'karras'], capabilities: [], controls: [] },
   ),
   width: 96,
   height: 64,

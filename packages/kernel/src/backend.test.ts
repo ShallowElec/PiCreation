@@ -1,9 +1,10 @@
-import type { BackendCatalog, LibraryState } from '@picreation/plugin-api'
+import type { LibraryState } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
-import { Backends, requestFor, type BackendCalls, type Job } from './backend'
+import { Backends, estimated, requestFor, type BackendCalls, type Job } from './backend'
 
 const recipe: Recipe = {
+  output: 'image',
   prompt: '灯塔',
   negative: '',
   model: 'm',
@@ -19,13 +20,13 @@ const recipe: Recipe = {
   width: 1024,
   height: 768,
   count: 2,
+  duration: 5,
+  fps: 24,
   strength: 0.6,
   control: { adapter: '', kind: 'depth', strength: 0.8, start: 0, end: 0.5 },
 }
 
-const catalog = {
-  inputs: { init: true, references: true, controls: [{ id: 'adapter.safetensors', name: 'a', kinds: ['depth'] }] },
-} as BackendCatalog
+const catalog = { controls: [{ id: 'adapter.safetensors', name: 'a', kinds: ['depth'] }] }
 
 const input = (role: Input['role'], asset: string): Input => ({ role, node: asset, asset })
 const job = (inputs: Input[], overrides: Partial<Recipe> = {}): Job => ({ node: 'n', recipe: { ...recipe, ...overrides }, inputs })
@@ -38,7 +39,7 @@ describe('requestFor', () => {
       0,
       catalog,
       files,
-      '/tmp/0.png',
+      '/tmp/run',
     )
     expect(r.init).toEqual({ path: '/project/assets/a.png', strength: 0.6 })
     expect(r.references).toEqual(['/project/assets/b.png'])
@@ -57,12 +58,39 @@ describe('requestFor', () => {
     [10, 1, 11],
     [null, 1, null],
   ])('makes picture %#2 of a run with a different seed that can be made again', (seed, index, expected) => {
-    expect(requestFor(job([], { seed }), index, catalog, files, '/tmp/x.png').seed).toBe(expected)
+    expect(requestFor(job([], { seed }), index, catalog, files, '/tmp/run').seed).toBe(expected)
   })
 
   it('refuses a layout input when the backend has no control adapter', () => {
-    const none = { inputs: { init: true, references: true, controls: [] } } as unknown as BackendCatalog
-    expect(() => requestFor(job([input('control', 'c.png')]), 0, none, files, '/tmp/x.png')).toThrow('控制适配器')
+    expect(() => requestFor(job([input('control', 'c.png')]), 0, { controls: [] }, files, '/tmp/run')).toThrow('控制适配器')
+  })
+
+  it('asks for a video with its length and frame rate, starting and ending on the pictures connected for that', () => {
+    const r = requestFor(
+      job([input('first', 'a.png'), input('last', 'b.png')], { output: 'video', duration: 4, fps: 12 }),
+      0,
+      catalog,
+      files,
+      '/tmp/run',
+    )
+    expect(r).toMatchObject({
+      kind: 'video',
+      duration: 4,
+      fps: 12,
+      firstFrame: '/project/assets/a.png',
+      lastFrame: '/project/assets/b.png',
+    })
+  })
+})
+
+describe('estimated', () => {
+  it.each([
+    ['the share the backend reports', { fraction: 0.3 }, 10, 20, 0.3],
+    ['the time passed against how long the model usually takes', {}, 10, 20, 0.5],
+    ['short of done when the run takes longer than usual', {}, 40, 20, 0.95],
+    ['where it was when the model gives no usual time', {}, 10, undefined, 0.2],
+  ])('is %s', (_, progress, elapsed, typical, fraction) => {
+    expect(estimated(progress, elapsed, typical, 0.2).fraction).toBe(fraction)
   })
 })
 

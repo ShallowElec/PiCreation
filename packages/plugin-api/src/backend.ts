@@ -1,9 +1,32 @@
 /**
- * Image backends: what a plugin implements to make pictures. A backend says what it can offer now (its catalog), can
- * check a request before it runs, and makes one picture per request, reporting progress on the way. The app owns the
- * project, the queue and the files; a backend only reads the input files it is given and writes the one it is told to.
+ * Backends: what a plugin implements to make pictures, videos and sound, on this machine or at a provider. A backend
+ * says what it and each of its models can do now (its catalog), can check a request before it runs and estimate its
+ * cost, and runs a request into one or more files, reporting progress on the way. The app owns the project, the queue
+ * and the files; a backend only reads the input files it is given and writes into the folder it is told to.
  */
 import type { Library } from './library'
+
+/** What a run makes. */
+export type MediaKind = 'image' | 'video' | 'audio'
+
+/**
+ * What a backend or a model can be asked to do. `image-to-image` redraws a picture; `references` and `control` are
+ * input pictures a picture can follow; `image-to-video` starts a video from a picture, `last-frame` also ends it on one;
+ * `video-extend` continues a video; `text-to-audio` makes sound.
+ */
+export type Capability =
+  | 'text-to-image'
+  | 'image-to-image'
+  | 'inpaint'
+  | 'outpaint'
+  | 'upscale'
+  | 'references'
+  | 'control'
+  | 'text-to-video'
+  | 'image-to-video'
+  | 'last-frame'
+  | 'video-extend'
+  | 'text-to-audio'
 
 /** One thing a backend lets the user choose: the id it wants back, and the words the user reads. */
 export interface Choice {
@@ -13,9 +36,26 @@ export interface Choice {
   note?: string
 }
 
+/** The values a model takes, so the app offers only those. A field left out has no limit beyond the app's own. */
+export interface Limits {
+  /** The exact sizes it makes, such as 1280×720 and 720×1280 for a video model; their shapes are its aspect ratios. */
+  sizes?: { width: number; height: number }[]
+  /** Sampling steps. */
+  steps?: { min: number; max: number }
+  /** The lengths of video or sound it makes, in seconds. */
+  durations?: number[]
+  /** The frame rates of video it makes. */
+  fps?: number[]
+}
+
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
   tiers: string[]
+  /** What it can do; left out, what the backend's catalog says. */
+  capabilities?: Capability[]
+  limits?: Limits
+  /** About how long one run takes, in seconds: the app shows progress from it when the backend reports none. */
+  seconds?: number
 }
 
 /** A control adapter, with the kinds of control image it understands (e.g. depth, color). */
@@ -25,7 +65,7 @@ export interface ControlChoice extends Choice {
 
 /** What a backend can offer right now. It changes as the backend starts, finds files, or loses its engine. */
 export interface BackendCatalog {
-  /** Whether it can make pictures now; when not, `problem` says why in words for the user, and what to do. */
+  /** Whether it can run now; when not, `problem` says why in words for the user, and what to do. */
   ready: boolean
   problem?: string
   /** What it is busy with that the user should know about, e.g. 正在识别模型文件 3/12. */
@@ -33,17 +73,21 @@ export interface BackendCatalog {
   /** One sentence on what this backend is, for the models panel. */
   note?: string
   models: ModelChoice[]
+  /** What its models can do, unless a model says otherwise. */
+  capabilities: Capability[]
   /** VAEs that can replace a model's own. An empty list means only the model's own. */
   vaes: Choice[]
   loras: Choice[]
   samplers: string[]
   schedulers: string[]
-  /** Which kinds of input picture it takes: a picture to redraw, reference pictures, and control adapters. */
-  inputs: { init: boolean; references: boolean; controls: ControlChoice[] }
+  /** The control adapters `control` can use. */
+  controls: ControlChoice[]
 }
 
-/** One picture to make. Paths are absolute; input files are only read, `output` is the PNG to write. */
+/** One run to make. Paths are absolute; input files are only read. */
 export interface GenerateRequest {
+  /** What to make. */
+  kind: MediaKind
   prompt: string
   negative: string
   /** Ids from the catalog. `vae` is '' for the model's own. */
@@ -56,10 +100,14 @@ export interface GenerateRequest {
   steps: number
   cfg: number
   shift: number
-  /** `null` asks the backend to pick one; the one used comes back with the picture. */
+  /** `null` asks the backend to pick one; the one used comes back with what it made. */
   seed: number | null
   width: number
   height: number
+  /** For video and sound: how long, in seconds. */
+  duration?: number
+  /** For video: frames per second. */
+  fps?: number
   /** A picture to redraw, and how far the new one may move from it, 0–1. */
   init?: { path: string; strength: number }
   /** Inpainting, with `init`: a grayscale PNG the init's size. White is drawn again, black kept. */
@@ -67,7 +115,11 @@ export interface GenerateRequest {
   references?: string[]
   /** A control image for one of the catalog's control adapters, active for the share `start`–`end` of the steps. */
   control?: { adapter: string; kind: string; path: string; strength: number; start: number; end: number }
-  output: string
+  /** For video: the picture it starts on, and the one it ends on. */
+  firstFrame?: string
+  lastFrame?: string
+  /** An empty folder of this request's own: the backend writes what it makes here, and the app takes it from there. */
+  dir: string
   /**
    * A PNG the backend may rewrite while it samples, with a coarse look at the picture so far; it says so each time with
    * `Progress.preview`. A backend that cannot preview leaves it alone.
@@ -75,10 +127,44 @@ export interface GenerateRequest {
   preview?: string
 }
 
+/** One file a run made, inside the request's `dir`, with what the app needs to show it. */
+export type Output =
+  | { kind: 'image'; file: string; mime: string; width: number; height: number }
+  | {
+      kind: 'video'
+      file: string
+      mime: string
+      width: number
+      height: number
+      /** Seconds. */
+      duration: number
+      fps: number
+      /** A PNG or JPEG the app shows the video by when it is not playing, usually its first frame. */
+      poster?: string
+    }
+  | { kind: 'audio'; file: string; mime: string; duration: number }
+
+/** An amount of money, or of a provider's own unit. */
+export interface Cost {
+  amount: number
+  /** An ISO 4217 code such as USD or CNY, or the provider's own unit, such as credits. */
+  currency: string
+}
+
+/** What a run made. */
+export interface Made {
+  /** At least one. */
+  outputs: Output[]
+  /** The seed used, when the backend has one. */
+  seed?: number
+  /** What the run cost. */
+  cost?: Cost
+}
+
 export interface Progress {
-  /** The share done, 0–1. */
-  fraction: number
-  /** What it is doing, in words for the user, e.g. 加载模型. */
+  /** The share done, 0–1. Left out when the backend cannot tell; the app then estimates it from the model's `seconds`. */
+  fraction?: number
+  /** What it is doing, in words for the user, e.g. 加载模型, 排队中. */
   phase?: string
   etaSeconds?: number
   /** The request's `preview` file was just rewritten. The app reads it at once, since the next preview replaces it. */
@@ -92,6 +178,8 @@ export interface CheckResult {
   reason?: string
   /** About how long it would take. */
   seconds?: number
+  /** About what it would cost. */
+  cost?: Cost
 }
 
 /** How a request is called off: the platform's AbortSignal, named here so plugin-api needs no DOM or Node types. */
@@ -102,7 +190,15 @@ export interface CancelSignal {
   removeEventListener(type: 'abort', listener: () => void): void
 }
 
-export interface ImageBackend {
+/** What a run gets besides its request. */
+export interface JobContext {
+  /** Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. */
+  readonly signal: CancelSignal
+  /** Report now and then, with or without a `fraction`. */
+  progress(progress: Progress): void
+}
+
+export interface Backend {
   /** Unique among backends, and declared in the plugin's manifest. */
   readonly id: string
   /** What it can download and what it was pointed at, when it manages its own engines and models. */
@@ -111,6 +207,6 @@ export interface ImageBackend {
   /** Calls `listener` whenever the catalog changes; returns how to stop. */
   onCatalog(listener: () => void): () => void
   check?(request: GenerateRequest): Promise<CheckResult>
-  /** Makes one picture at `request.output` and returns the seed used. Rejects when `signal` aborts. */
-  generate(request: GenerateRequest, signal: CancelSignal, progress: (progress: Progress) => void): Promise<{ seed: number }>
+  /** Runs one request into `request.dir`. Rejects when `job.signal` aborts. */
+  generate(request: GenerateRequest, job: JobContext): Promise<Made>
 }

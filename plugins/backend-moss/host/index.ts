@@ -7,11 +7,13 @@
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import type {
+  Backend,
   BackendCatalog,
-  CancelSignal,
+  Capability,
   CheckResult,
   GenerateRequest,
-  ImageBackend,
+  JobContext,
+  Made,
   ModelKind,
   PluginContext,
   Progress,
@@ -34,6 +36,8 @@ const KINDS: Record<Inspected['kind'], { kind: ModelKind; architecture?: string 
   vae: { kind: 'vae' },
   unknown: null,
 }
+/** The file a request's picture is written to, in its folder. */
+const PICTURE = 'picture.png'
 
 interface Hello {
   version: string
@@ -102,7 +106,7 @@ export function activate(context: PluginContext): void {
     .catch((error: unknown) => context.log(`the library did not start: ${String(error)}`, 'error'))
 }
 
-class MossBackend implements ImageBackend {
+class MossBackend implements Backend {
   readonly id = 'moss'
   readonly library: MossLibrary
   readonly #context: PluginContext
@@ -154,16 +158,18 @@ class MossBackend implements ImageBackend {
       ...(this.#busy ? { busy: this.#busy } : {}),
       note: this.#hello ? `moss-server ${this.#hello.version}，使用本机显卡生成图片。` : '使用本机显卡通过 moss-server 生成图片。',
       models: f.models,
+      capabilities: [
+        'text-to-image',
+        ...(caps['image_input'] ? (['image-to-image', 'inpaint'] satisfies Capability[]) : []),
+        ...(caps['references'] && f.edits.length > 0 ? (['references'] satisfies Capability[]) : []),
+        ...(caps['control'] && f.controls.length > 0 ? (['control'] satisfies Capability[]) : []),
+      ],
       vaes: f.vaes,
       loras: caps['lora'] ? f.loras : [],
       // The dataspace sampler needs a distill bundle's own file, which the app does not offer yet.
       samplers: (values['sampler'] ?? []).filter((s) => s !== 'dataspace'),
       schedulers: values['scheduler'] ?? [],
-      inputs: {
-        init: caps['image_input'] ?? false,
-        references: (caps['references'] ?? false) && f.edits.length > 0,
-        controls: caps['control'] ? f.controls : [],
-      },
+      controls: caps['control'] ? f.controls : [],
     }
   }
 
@@ -302,7 +308,8 @@ class MossBackend implements ImageBackend {
   #params(r: GenerateRequest) {
     const source = this.#found.sources.get(r.model)
     if (!source) throw new Error('未找到该模型的文件')
-    return engineParams(r, source, this.#found.edits[0])
+    if (r.kind !== 'image') throw new Error('MOSS 本地引擎只能生成图片')
+    return engineParams(r, source, this.#found.edits[0], join(r.dir, PICTURE))
   }
 
   async check(r: GenerateRequest): Promise<CheckResult> {
@@ -327,9 +334,10 @@ class MossBackend implements ImageBackend {
     }
   }
 
-  async generate(r: GenerateRequest, signal: CancelSignal, progress: (p: Progress) => void): Promise<{ seed: number }> {
+  async generate(r: GenerateRequest, { signal, progress }: JobContext): Promise<Made> {
     const engine = await this.#ready()
     const { load, generate } = this.#params(r)
+    const output = { kind: 'image', file: join(r.dir, PICTURE), mime: 'image/png', width: r.width, height: r.height } as const
     const loadKey = JSON.stringify(load)
     if (this.#loaded !== loadKey) {
       this.#loaded = null
@@ -352,7 +360,7 @@ class MossBackend implements ImageBackend {
           const status = event['status']
           if (status === 'ok') {
             const report = event['report'] as { seed_used?: number } | undefined
-            resolve({ seed: report?.seed_used ?? r.seed ?? 0 })
+            resolve({ outputs: [output], seed: report?.seed_used ?? r.seed ?? 0 })
           } else if (status === 'cancelled') reject(signal.reason ?? new Error('cancelled'))
           else {
             const error = event['error'] as { code?: string; message?: string } | undefined

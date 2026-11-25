@@ -1,12 +1,12 @@
 /**
- * The backends that make pictures, as the app sees them. Plugins register backends in the plugin host; this keeps what
- * each one offers, knows which one the user picked, and turns a node's run into the requests that backend takes: one
- * picture per request, each written to a temporary file that the project then stores as an asset.
+ * The backends that make pictures, videos and sound, as the app sees them. Plugins register backends in the plugin
+ * host; this keeps what each one offers, knows which one the user picked, and turns a node's run into the requests that
+ * backend takes: one per picture asked for, each writing into a temporary folder that the project then stores from.
  */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { BackendCatalog, CheckResult, GenerateRequest, LibraryState, Progress } from '@picreation/plugin-api'
+import { join, resolve, sep } from 'node:path'
+import type { BackendCatalog, CheckResult, GenerateRequest, LibraryState, Made, Output, Progress } from '@picreation/plugin-api'
 import type { BackendInfo, LibraryMethod, PluginSetting } from './shared/api'
 import type { Input, Recipe } from './shared/image'
 import type { Size, Step } from './shared/steps'
@@ -19,13 +19,6 @@ export interface Job {
   inputs: Input[]
 }
 
-export interface Generated {
-  bytes: Uint8Array
-  width: number
-  height: number
-  seed: number
-}
-
 /** One edit step to run: the picture it reads, and the recipe whose model and sampling its engine calls use. */
 interface EditJob {
   recipe: Recipe
@@ -33,17 +26,40 @@ interface EditJob {
   input: Size & { asset: string }
 }
 
-/** What runs a picture's jobs. `progress` gets the share of the whole job done, `preview` each preview PNG as it comes. */
+/** A run's progress as the queue shows it: the share done is always known, estimated when the backend did not say. */
+export type RunProgress = Omit<Progress, 'fraction'> & { fraction: number }
+
+/** What a run of a job reports. */
+export interface GenerateHooks {
+  signal: AbortSignal
+  progress(progress: RunProgress): void
+  /** Each preview PNG as it comes. */
+  preview(png: Uint8Array): void
+  /** Takes what one request made, with the seed it used, before its files are deleted. */
+  made(made: Made & { seed: number }): Promise<void>
+}
+
+/** What runs a picture's jobs. */
 export interface Runner {
-  generate(job: Job, signal: AbortSignal, progress: (progress: Progress) => void, preview: (png: Uint8Array) => void): Promise<Generated[]>
-  /** The step's output; `seed` is missing when no engine drew it. */
-  edit(job: EditJob, signal: AbortSignal, progress: (progress: Progress) => void): Promise<Omit<Generated, 'seed'> & { seed?: number }>
+  generate(job: Job, hooks: GenerateHooks): Promise<void>
+  /** The step's output as PNG; `seed` is missing when no engine drew it. */
+  edit(
+    job: EditJob,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+  ): Promise<{ bytes: Uint8Array; width: number; height: number; seed?: number }>
+}
+
+/** One call to a backend's `generate`. */
+export interface Call {
+  signal: AbortSignal
+  progress(progress: Progress): void
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
 export interface BackendCalls {
   check(backend: string, request: GenerateRequest): Promise<CheckResult>
-  generate(backend: string, request: GenerateRequest, signal: AbortSignal, progress: (p: Progress) => void): Promise<{ seed: number }>
+  generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
 }
 
@@ -54,15 +70,23 @@ export interface DeclaredBackend {
   plugin: string
 }
 
+/** The active backend, ready to take a request. */
+interface Ready {
+  backend: string
+  catalog: BackendCatalog
+  calls: BackendCalls
+}
+
 const nothing = (problem: string): BackendCatalog => ({
   ready: false,
   problem,
   models: [],
+  capabilities: [],
   vaes: [],
   loras: [],
   samplers: [],
   schedulers: [],
-  inputs: { init: false, references: false, controls: [] },
+  controls: [],
 })
 
 /** A recipe's model and sampling in a request's terms. */
@@ -87,9 +111,9 @@ const sampling = (r: Recipe) => ({
 export function requestFor(
   job: Job,
   index: number,
-  catalog: BackendCatalog,
+  catalog: Pick<BackendCatalog, 'controls'>,
   assetPath: (asset: string) => string | null,
-  output: string,
+  dir: string,
 ): GenerateRequest {
   const r = job.recipe
   const path = (input: Input) => {
@@ -97,16 +121,19 @@ export function requestFor(
     if (!file) throw new Error('一张输入的图在项目里找不到了')
     return file
   }
-  const init = job.inputs.find((i) => i.role === 'init')
+  const role = (name: Input['role']) => job.inputs.find((i) => i.role === name)
+  const [init, control, first, last] = [role('init'), role('control'), role('first'), role('last')]
   const references = job.inputs.filter((i) => i.role === 'reference')
-  const control = job.inputs.find((i) => i.role === 'control')
-  const adapter = r.control.adapter || catalog.inputs.controls[0]?.id
+  const adapter = r.control.adapter || catalog.controls[0]?.id
   if (control && !adapter) throw new Error('这个后端没有构图用的控制适配器')
   return {
+    kind: r.output,
     ...sampling(r),
     seed: r.seed === null ? null : (r.seed + index) % 2 ** 32,
     width: r.width,
     height: r.height,
+    ...(r.output === 'image' ? {} : { duration: r.duration }),
+    ...(r.output === 'video' ? { fps: r.fps } : {}),
     ...(init ? { init: { path: path(init), strength: r.strength } } : {}),
     ...(references.length ? { references: references.map(path) } : {}),
     ...(control && adapter
@@ -121,12 +148,40 @@ export function requestFor(
           },
         }
       : {}),
-    output,
+    ...(first ? { firstFrame: path(first) } : {}),
+    ...(last ? { lastFrame: path(last) } : {}),
+    dir,
   }
 }
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
 const START_WAIT_MS = 20_000
+/** An estimate stops short of done: a run that takes longer than usual should not sit at 100 %. */
+const ESTIMATE_CAP = 0.95
+
+/**
+ * Progress for a request that reports none of its own share: estimated from the time since it started against how
+ * long the model usually takes, when the model says.
+ */
+export function estimated(p: Progress, elapsedSeconds: number, typicalSeconds: number | undefined, last: number): RunProgress {
+  if (p.fraction !== undefined) return { ...p, fraction: p.fraction }
+  if (!typicalSeconds) return { ...p, fraction: last }
+  return {
+    ...p,
+    fraction: Math.max(last, Math.min(ESTIMATE_CAP, elapsedSeconds / typicalSeconds)),
+    ...(p.etaSeconds === undefined ? { etaSeconds: Math.max(0, typicalSeconds - elapsedSeconds) } : {}),
+  }
+}
+
+/** What a request made, refused when it made nothing or wrote outside its folder, which the app would then read. */
+function validOutputs(made: Made, dir: string): Made {
+  if (!made.outputs.length) throw new Error('后端没有给出结果')
+  const inside = (file: string | undefined) => file === undefined || resolve(file).startsWith(resolve(dir) + sep)
+  if (!made.outputs.every((o: Output) => inside(o.file) && inside(o.kind === 'video' ? o.poster : undefined))) {
+    throw new Error('后端把结果写到了它的文件夹之外')
+  }
+  return made
+}
 
 export class Backends {
   readonly #catalogs = new Map<string, BackendCatalog>()
@@ -204,7 +259,7 @@ export class Backends {
   /** A runner that reads input pictures from a project's assets, and decodes them with `codec` for edit steps. */
   runner(assetPath: (asset: string) => string | null, codec: Codec): Runner {
     return {
-      generate: (job, signal, progress, preview) => this.#generate(job, assetPath, signal, progress, preview),
+      generate: (job, hooks) => this.#generate(job, assetPath, hooks),
       edit: async (job, signal, progress) => {
         const read = (asset: string) => {
           const file = assetPath(asset)
@@ -225,17 +280,17 @@ export class Backends {
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
     const { backend, catalog, calls } = this.#ready()
-    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check.png')))
+    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')))
   }
 
-  #ready(): { backend: string; catalog: BackendCatalog; calls: BackendCalls } {
+  #ready(): Ready {
     const info = this.info()
     if (!info.ready || !this.#calls) throw new Error(info.problem ?? '后端还没准备好')
     return { backend: this.#active, catalog: info, calls: this.#calls }
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
-  async #started(signal: AbortSignal): Promise<{ backend: string; catalog: BackendCatalog; calls: BackendCalls }> {
+  async #started(signal: AbortSignal): Promise<Ready> {
     const deadline = Date.now() + START_WAIT_MS
     while (!this.#catalogs.has(this.#active) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
@@ -253,33 +308,35 @@ export class Backends {
     return this.#ready()
   }
 
-  async #generate(
-    job: Job,
-    assetPath: (asset: string) => string | null,
-    signal: AbortSignal,
-    progress: (progress: Progress) => void,
-    preview: (png: Uint8Array) => void,
-  ): Promise<Generated[]> {
+  async #generate(job: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
+    const { signal } = hooks
     const { backend, catalog, calls } = await this.#started(signal)
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-run-'))
-    try {
-      const count = job.recipe.count
-      const pictures: Generated[] = []
-      for (let i = 0; i < count; i++) {
-        const output = join(dir, `${i}.png`)
-        const request = { ...requestFor(job, i, catalog, assetPath, output), preview: join(dir, `${i}.preview.png`) }
-        const { seed } = await calls.generate(backend, request, signal, ({ preview: rewritten, ...p }) => {
-          progress({ ...p, fraction: (i + Math.max(0, Math.min(1, p.fraction))) / count })
-          // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
-          // look at the picture so far; the run goes on.
-          if (rewritten)
-            readFile(request.preview).then(preview, (error: unknown) => console.warn(`[runs] could not read a preview: ${String(error)}`))
+    const count = job.recipe.count
+    const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
+    for (let i = 0; i < count; i++) {
+      const dir = await mkdtemp(join(tmpdir(), 'picreation-run-'))
+      try {
+        const request = { ...requestFor(job, i, catalog, assetPath, dir), preview: join(dir, 'preview.png') }
+        const started = Date.now()
+        let last = 0
+        const made = await calls.generate(backend, request, {
+          signal,
+          progress: ({ preview: rewritten, ...p }) => {
+            const now = estimated(p, (Date.now() - started) / 1000, typical, last)
+            last = Math.max(0, Math.min(1, now.fraction))
+            hooks.progress({ ...now, fraction: (i + last) / count })
+            // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
+            // look at the picture so far; the run goes on.
+            if (rewritten)
+              readFile(request.preview).then(hooks.preview, (error: unknown) =>
+                console.warn(`[runs] could not read a preview: ${String(error)}`),
+              )
+          },
         })
-        pictures.push({ bytes: await readFile(output), width: request.width, height: request.height, seed })
+        await hooks.made({ ...validOutputs(made, dir), seed: made.seed ?? request.seed ?? 0 })
+      } finally {
+        await rm(dir, { recursive: true, force: true })
       }
-      return pictures
-    } finally {
-      await rm(dir, { recursive: true, force: true })
     }
   }
 
@@ -291,16 +348,21 @@ export class Backends {
     mask: Bitmap | null,
     o: Parameters<Engine>[2],
     signal: AbortSignal,
-    progress: (progress: Progress) => void,
+    progress: (progress: RunProgress) => void,
   ): Promise<{ bitmap: Bitmap; seed: number }> {
     const { backend, catalog, calls } = await this.#started(signal)
-    if (!catalog.inputs.init) throw new Error('当前后端不能重绘')
+    const needs = mask ? 'inpaint' : 'image-to-image'
+    const can = catalog.models.find((m) => m.id === recipe.model)?.capabilities ?? catalog.capabilities
+    if (!can.includes(needs)) throw new Error(mask ? '当前模型不能局部重绘' : '当前模型不能重绘')
     const dir = await mkdtemp(join(tmpdir(), 'picreation-edit-'))
     try {
-      const [initFile, maskFile, output] = [join(dir, 'init.png'), join(dir, 'mask.png'), join(dir, 'out.png')]
+      const [initFile, maskFile] = [join(dir, 'init.png'), join(dir, 'mask.png')]
       await writeFile(initFile, await codec.encode(init))
       if (mask) await writeFile(maskFile, await codec.encode(mask))
+      const out = join(dir, 'out')
+      await mkdir(out)
       const request: GenerateRequest = {
+        kind: 'image',
         ...sampling(recipe),
         prompt: o.prompt,
         seed: o.seed,
@@ -308,10 +370,22 @@ export class Backends {
         height: init.height,
         init: { path: initFile, strength: o.strength },
         ...(mask ? { mask: maskFile } : {}),
-        output,
+        dir: out,
       }
-      const { seed } = await calls.generate(backend, request, signal, progress)
-      return { bitmap: await codec.read(output), seed }
+      let last = 0
+      const made = validOutputs(
+        await calls.generate(backend, request, {
+          signal,
+          progress: (p) => {
+            last = p.fraction ?? last
+            progress({ ...p, fraction: last })
+          },
+        }),
+        out,
+      )
+      const picture = made.outputs.find((output) => output.kind === 'image')
+      if (!picture) throw new Error('后端没有画出图片')
+      return { bitmap: await codec.read(picture.file), seed: made.seed ?? o.seed ?? 0 }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

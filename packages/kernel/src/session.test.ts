@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -20,15 +20,14 @@ const backends: SessionBackends = {
       edits.push(`${step.id}<${input.asset}`)
       return { bytes: picture(), width: input.width, height: input.height }
     },
-    generate: async (job) => {
+    generate: async (job, hooks) => {
       const { width, height, count, seed } = job.recipe
       if (width * height > 4e6) throw new Error('显存不足')
-      return Array.from({ length: count }, (_, i) => ({
-        bytes: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255),
-        width,
-        height,
-        seed: (seed ?? 0) + i,
-      }))
+      for (let i = 0; i < count; i++) {
+        const file = join(dir, `made-${i}.png`)
+        await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
+        await hooks.made({ outputs: [{ kind: 'image', file, mime: 'image/png', width, height }], seed: (seed ?? 0) + i })
+      }
     },
   }),
   check: async () => ({ ok: true }),
@@ -50,6 +49,7 @@ afterEach(async () => {
 const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageParams => ({
   name: '灯塔',
   recipe: {
+    output: 'image',
     prompt: '雾中灯塔',
     negative: '',
     model: 'moss-image-sft',
@@ -65,6 +65,8 @@ const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageP
     width: 96,
     height: 64,
     count: 2,
+    duration: 5,
+    fps: 24,
     strength: 0.6,
     control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
     ...overrides,
