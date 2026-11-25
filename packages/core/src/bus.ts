@@ -14,11 +14,19 @@ export interface Invocation {
   turn?: string
   /** The name of the whole turn in the undo history; without it the turn is named after its first command. */
   turnLabel?: string
-  /** The revision the sender last saw. A write based on an older one is refused, so nobody edits what they have not seen. */
+  /**
+   * The revision the sender last saw. A write is refused when a record it changes was written after that revision, so
+   * nobody edits what they have not seen, while edits elsewhere in the document since then do not get in the way.
+   */
   baseRev?: number
+  /** A single-use approval for a command the actor may not run on its own; `BusOptions.authorize` checks it. */
+  grant?: string
 }
 
-/** An undo or redo request; `baseRev` works as in {@link Invocation}. */
+/**
+ * An undo or redo request. Unlike a command it is refused when anything changed after `baseRev`, since the sender cannot
+ * know which records it will touch.
+ */
 export interface Travel {
   actor: Actor
   baseRev?: number
@@ -43,7 +51,7 @@ export type Outcome =
   | { ok: true; result: unknown; rev: number }
   | {
       ok: false
-      code: 'unknown_command' | 'invalid_args' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo'
+      code: 'unknown_command' | 'invalid_args' | 'denied' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo'
       message: string
       rev: number
     }
@@ -67,6 +75,11 @@ export interface BusOptions {
    * that would leave the remaining subscribers waiting for the next change.
    */
   onListenerError: (error: unknown) => void
+  /**
+   * Decides whether an invocation may run, before it runs: null lets it, a reason refuses it as `denied`. The host's
+   * policy lives here, so a caller that skips the host's own checks is still stopped at the one place every write passes.
+   */
+  authorize?: (invocation: Invocation, command: CommandDef) => string | null
 }
 
 /** Runs every change to the project document: validates it, applies it, records it for undo and broadcasts it. */
@@ -82,6 +95,8 @@ export class CommandBus {
   #redo: HistoryEntry[] = []
   /** The entries of turns still running, which their next command joins wherever they are in history. */
   readonly #open = new Set<HistoryEntry>()
+  /** The revision each record was last written at, by `table:id`; a record untouched since the document was loaded is absent. */
+  readonly #written = new Map<string, number>()
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -119,7 +134,11 @@ export class CommandBus {
     if (!command) return this.#fail('unknown_command', `no command ${invocation.command}`)
     const parsed = command.args.safeParse(invocation.args)
     if (!parsed.success) return this.#fail('invalid_args', parsed.error.message)
-    if (command.effect !== 'read' && this.#stale(invocation.baseRev)) return this.#staleOutcome(invocation.baseRev)
+    const reason = this.#options.authorize?.(invocation, command) ?? null
+    if (reason !== null) return this.#fail('denied', reason)
+    const { baseRev } = invocation
+    // A revision the document never reached comes from another document, e.g. the project open before this one.
+    if (command.effect !== 'read' && baseRev !== undefined && baseRev > this.#rev) return this.#staleOutcome(baseRev)
     const tx = new Transaction(this.#doc, this.#options.newId)
     let result: unknown
     try {
@@ -132,6 +151,8 @@ export class CommandBus {
     const changes = tx.changes()
     if (changes.length > 0) {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
+      if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
+        return this.#staleOutcome(baseRev)
       if (invocation.actor !== 'system')
         this.#record({
           actor: invocation.actor,
@@ -226,6 +247,7 @@ export class CommandBus {
     deepFreeze(changes)
     this.#doc = doc
     this.#rev += 1
+    for (const change of changes) this.#written.set(`${change.table}:${change.id}`, this.#rev)
     this.#pending.push({ rev: this.#rev, actor, command, changes })
     this.#deliver()
   }
@@ -254,7 +276,7 @@ export class CommandBus {
   }
 
   #staleOutcome(baseRev: number | undefined): Outcome {
-    return this.#fail('stale', `the document is at revision ${this.#rev}, not ${baseRev}; read it again`)
+    return this.#fail('stale', `the document changed after revision ${baseRev} and is at ${this.#rev}; read it again`)
   }
 
   #fail(code: Extract<Outcome, { ok: false }>['code'], message: string): Outcome {

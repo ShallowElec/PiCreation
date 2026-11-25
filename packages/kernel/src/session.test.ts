@@ -7,6 +7,7 @@ import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams
 import { newEdit, type Step } from './shared/steps'
 import type { SessionBackends } from './session'
 import { KeptRuns } from './keptRuns'
+import { Grants } from './permissions'
 import { Project } from './project'
 import { Session } from './session'
 
@@ -103,6 +104,7 @@ async function open() {
   const reported: RunState[][] = []
   const waiting: (() => void)[] = []
   const busy = () => runs.some((r) => r.state !== 'failed')
+  const grants = new Grants()
   const session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
     backends,
@@ -121,6 +123,7 @@ async function open() {
     await KeptRuns.open(join(dir, 'runs.json'), (e) => {
       throw e
     }),
+    grants,
   )
   sessions.push(session)
   const create = (p: ImageParams) => {
@@ -130,10 +133,20 @@ async function open() {
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs, reported }
+  return { session, create, idle, runs: () => runs, reported, grants }
 }
 
 describe('Session', () => {
+  it('lets an agent delete a picture only with a grant the kernel issued for it', async () => {
+    const { session, create, grants } = await open()
+    const id = create(params())
+    const remove = (grant?: string) =>
+      session.bus.execute({ command: 'node.delete', args: { ids: [id] }, actor: 'agent:a', ...(grant ? { grant } : {}) })
+    expect(remove()).toMatchObject({ ok: false, code: 'denied', rev: 1 })
+    expect(session.bus.document.nodes[id]).toBeDefined()
+    expect(remove(grants.issue('agent:a', 'node.delete'))).toMatchObject({ ok: true, rev: 2 })
+  })
+
   it('adds a finished run as the current results of the picture, made from the recipe it ran with', async () => {
     const { session, create, idle } = await open()
     const id = create(params())

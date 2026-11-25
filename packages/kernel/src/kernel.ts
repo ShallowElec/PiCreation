@@ -18,6 +18,7 @@ import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
 import { openSession } from './openSession'
 import type { KernelParts } from './parts'
+import { Grants } from './permissions'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
@@ -167,6 +168,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
   const clients = new Clients((client) => asks.cancel((ask) => ask.client === client))
+  const grants = new Grants()
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   const projects = new Projects({
@@ -209,6 +211,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plugins,
     contributions,
     asks,
+    grants,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
     settings,
