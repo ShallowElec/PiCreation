@@ -1,0 +1,71 @@
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test } from '@playwright/test'
+import { launch, makePicture, newHome, node } from './app'
+
+test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
+  const home = newHome()
+  const folder = mkdtempSync(join(home, 'export-'))
+  const app = await launch(home)
+  try {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
+    }, folder)
+    const window = await app.firstWindow()
+    await makePicture(window, [0.25, 0.45], '海边的灯塔')
+    const picture = node(window, '海边的灯塔')
+    await expect(picture).toBeVisible()
+    await window.keyboard.press('Escape')
+
+    // A new picture that makes a video, from its description alone.
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.dblclick((size[0] ?? 0) * 0.68, (size[1] ?? 0) * 0.45)
+    const bar = window.locator('.bar')
+    await bar.getByTitle('生成图片还是视频').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await bar.locator('.prompt').click()
+    await window.keyboard.type('海浪')
+    await window.keyboard.press('Enter')
+    const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
+    await expect(clip).toBeVisible()
+    await expect(bar.locator('.bar-status')).toHaveText(/预计花费 ¥1\.00/)
+
+    // The picture as its first frame: a line dropped level with the middle of the video lands on that socket.
+    await picture.hover()
+    await picture.locator('.port').hover()
+    await window.mouse.down()
+    await clip.hover()
+    await expect(clip.locator('.socket.on')).toHaveText('首帧')
+    await window.mouse.up()
+    await expect(bar.locator('.bar-status')).toHaveText(/^已过期：输入图片已更改/)
+    await bar.getByRole('button', { name: '重新生成' }).click()
+    await expect(bar.locator('.bar-results button')).toHaveCount(2)
+    await expect(bar.locator('.cost')).toHaveText('¥1.00')
+
+    // Selected, it plays; held on the scrubber, it stops where the pointer is.
+    const video = clip.locator('video')
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime > 0)).toBe(true)
+    const scrub = await clip.locator('.scrub').boundingBox()
+    if (!scrub) throw new Error('the video has no scrubber')
+    await window.mouse.move(scrub.x + scrub.width / 2, scrub.y + scrub.height / 2)
+    await window.mouse.down()
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused && Math.abs(v.currentTime - v.duration / 2) < 0.2)).toBe(true)
+    await window.mouse.up()
+
+    await window.keyboard.press('Control+e')
+    const card = window.getByRole('dialog', { name: '导出' })
+    await card.getByRole('button', { name: '导出到文件夹…' }).click()
+    await expect(card.getByRole('status')).toContainText('已保存 1 个文件')
+    expect(readdirSync(folder)).toEqual(['海浪.mp4'])
+    // Copied as it is: the asset's name is the hash of its bytes.
+    const src = (await video.getAttribute('src')) ?? ''
+    expect(
+      `/assets/${createHash('sha256')
+        .update(readFileSync(join(folder, '海浪.mp4')))
+        .digest('hex')}.mp4`,
+    ).toBe(src)
+  } finally {
+    await app.close()
+  }
+})

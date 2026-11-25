@@ -19,7 +19,7 @@ import {
   type SheetOptions,
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
-import { readImage } from '@picreation/kernel/shared/image'
+import { kindOf, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice, NumberField, Slider } from '../canvas/controls'
@@ -232,6 +232,11 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const options: ExportOptions = { ...o, pictures: picks }
   const naming = o.naming === NAMING.name ? 'name' : o.naming === NAMING.numbered ? 'numbered' : 'custom'
   const first = picks[0] && readImage(store.state.doc.nodes[picks[0].node])
+  const moving = picks.some(({ node, result }) => {
+    const p = readImage(store.state.doc.nodes[node])
+    const r = p?.results[result ?? p.current]
+    return r && kindOf(r) !== 'image'
+  })
   const example = `${fileName(o.naming, { name: first?.name ?? '', n: 1, total: picks.length, seed: first?.results[picks[0]?.result ?? first.current]?.made?.seed, date: new Date() })}.${extensionOf[o.format]}`
 
   const toFolder = async () => {
@@ -261,7 +266,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   return (
     <>
       <div className="deliver-body">
-        <Option label="格式">
+        <Option label="格式" note={moving ? '视频按原文件导出，不转换格式与尺寸。' : undefined}>
           <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
         </Option>
         {o.format !== 'png' && (

@@ -6,7 +6,7 @@
  */
 import { motion } from '@picreation/starry'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { readImage } from '@picreation/kernel/shared/image'
+import { projectCost, readImage } from '@picreation/kernel/shared/image'
 import { api } from '../bridge'
 import * as act from '../actions'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
@@ -15,7 +15,7 @@ import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
-import { MOD, stepName } from '../labels'
+import { MOD, money, stepName } from '../labels'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
@@ -287,6 +287,7 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
+  const spent = projectCost(doc)
   const show = (id: string) => {
     const node = doc.nodes[id]
     const p = readImage(node)
@@ -319,6 +320,7 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
           </div>
         )
       })}
+      {spent.length > 0 && <p className="quiet spent">本项目已花费 {spent.map(money).join(' + ')}</p>}
     </Flyout>
   )
 }

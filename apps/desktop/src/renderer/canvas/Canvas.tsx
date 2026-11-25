@@ -6,7 +6,17 @@
 import { StarField } from '@picreation/starry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { connectBlocker, freshness, readImage, roles, shownResult, type Role } from '@picreation/kernel/shared/image'
+import {
+  connectBlocker,
+  freshness,
+  kindOf,
+  readImage,
+  roles,
+  rolesFor,
+  shownResult,
+  stillOf,
+  type Role,
+} from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { roleHue } from '../labels'
@@ -55,7 +65,7 @@ type Gesture =
 const NOTHING: ReadonlySet<string> = new Set()
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .edit-bar, .edit-tool, .compare'
+  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .edit-bar, .edit-tool, .compare, .scrub'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** What the first picture is suggested to be, ready to send with Enter or change. */
@@ -610,6 +620,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     return () => root.removeEventListener('wheel', wheel)
   }, [view, focusLayer, store])
 
+  /** The input sockets a picture shows, by what it makes. */
+  const socketsOf = (id: string) => rolesFor(readImage(doc.nodes[id])?.recipe?.output ?? 'image')
+
   /**
    * The picture a line dragged to `at` (screen) lands on, and the socket on its left edge it snaps to: the nearest one
    * it may take, or, when it may take none, the nearest one, to say why.
@@ -627,8 +640,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     }
     const rect = target ? byId.get(target)?.rect : undefined
     if (!target || !rect) return { target, zone: 'reference' }
-    const usable = roles.filter((r) => !connectBlocker(doc, from, target, r, backend, rewire))
-    return { target, zone: socketAt(rect, world.y, usable) }
+    const sockets = socketsOf(target)
+    const usable = sockets.filter((r) => !connectBlocker(doc, from, target, r, backend, rewire))
+    return { target, zone: socketAt(rect, world.y, usable, sockets) }
   }
 
   /**
@@ -643,8 +657,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       return world.y >= rect.y && world.y <= rect.y + rect.h && world.x >= rect.x - SOCKET_REACH / 2 / z && world.x <= rect.x + reach
     })
     if (!hit) return null
-    const usable = roles.filter((r) => !connectBlocker(doc, null, hit.node.id, r, backend))
-    return { node: hit.node.id, zone: socketAt(hit.rect, world.y, usable) }
+    const sockets = socketsOf(hit.node.id)
+    const usable = sockets.filter((r) => !connectBlocker(doc, null, hit.node.id, r, backend))
+    return { node: hit.node.id, zone: socketAt(hit.rect, world.y, usable, sockets) }
   }
 
   /** The part of the world in the window, short of its edges and of the room a bar takes under a picture. */
@@ -965,8 +980,11 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     if (target.closest(UI) || view.open) return
     if (editingRef.current) return
     const id = target.closest('[data-node]')?.getAttribute('data-node')
-    if (id) enterEdit(id)
-    else startDraft(toWorld(view.camera, local(e)))
+    const p = id ? readImage(doc.nodes[id]) : null
+    const shown = p && shownResult(p)
+    // Edit steps work on pictures; a video is only played.
+    if (id && (!shown || kindOf(shown) === 'image')) enterEdit(id)
+    else if (!id) startDraft(toWorld(view.camera, local(e)))
   }
 
   // Keys. Typing in a field keeps its keys, except Escape.
@@ -1198,7 +1216,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 .flatMap((m) => {
                   const p = byId.get(m)?.p
                   const r = p?.results[p.current]
-                  return r ? [r.asset] : []
+                  const still = r && stillOf(r)
+                  return still ? [still] : []
                 })
                 .slice(0, 3)}
             />
