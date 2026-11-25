@@ -15,7 +15,7 @@ import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
-import { MOD, money, stepName } from '../labels'
+import { MOD, money } from '../labels'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
@@ -69,14 +69,14 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     { key: 'project', label: '项目', icon: <icon.Folder />, onClick: () => toggle('project'), on: panel === 'project' },
     {
       key: 'undo',
-      label: history.undo ? `撤销「${stepName(history.undo)}」 ${MOD}Z` : '没有可撤销的',
+      label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '没有可撤销的',
       icon: <icon.Undo />,
       onClick: () => void act.undo(),
       disabled: !history.undo,
     },
     {
       key: 'redo',
-      label: history.redo ? `重做「${stepName(history.redo)}」 ${MOD}⇧Z` : '没有可重做的',
+      label: history.redo ? `重做「${history.redo}」 ${MOD}⇧Z` : '没有可重做的',
       icon: <icon.Redo />,
       onClick: () => void act.redo(),
       disabled: !history.redo,

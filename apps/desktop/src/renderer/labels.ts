@@ -29,22 +29,6 @@ export const priceText = (price: Price): string => `${money(price)}/${PER[price.
 /** What a backend still needs before it runs, from the title of the missing credential: 需要 API 密钥. */
 export const needsText = (missing: string): string => `需要${/^[A-Za-z]/.test(missing) ? ' ' : ''}${missing}`
 
-/** The core's command titles, as the undo menu shows them. */
-const steps: Record<string, string> = {
-  'Add node': '添加图',
-  'Move nodes': '移动',
-  'Change parameters': '修改',
-  'Change recipe': '修改配方',
-  'Delete nodes': '删除',
-  Connect: '连线',
-  Disconnect: '断开连线',
-  Paste: '粘贴',
-  Reconnect: '改接连线',
-  'Change edit steps': '修改编辑步骤',
-  Like: '标记喜欢',
-}
-export const stepName = (title: string): string => steps[title] ?? title
-
 /** ⌘ on a Mac, Ctrl elsewhere, for shortcut hints. */
 export const MOD = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
 

@@ -9,7 +9,7 @@ import { readImage } from './shared/image'
  */
 const setRecipe = defineCommand({
   id: 'image.setRecipe',
-  title: 'Change recipe',
+  title: '修改配方',
   effect: 'edit',
   args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
   run(tx, { id, recipe, name }) {
@@ -26,7 +26,7 @@ const setRecipe = defineCommand({
  */
 const setSteps = defineCommand({
   id: 'image.setSteps',
-  title: 'Change edit steps',
+  title: '修改编辑步骤',
   effect: 'edit',
   args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
   run(tx, { id, steps }) {
@@ -39,7 +39,7 @@ const setSteps = defineCommand({
 /** Likes or unlikes results of one or more pictures, as one undo step: liking a whole selection is one action. */
 const like = defineCommand({
   id: 'image.like',
-  title: 'Like',
+  title: '标记喜欢',
   effect: 'edit',
   args: z.strictObject({ items: z.array(z.strictObject({ id: z.string(), index: z.int().min(0) })).min(1), liked: z.boolean() }),
   run(tx, { items, liked }) {
@@ -63,7 +63,7 @@ const position = z.strictObject({ x: z.number(), y: z.number() })
  */
 const paste = defineCommand({
   id: 'canvas.paste',
-  title: 'Paste',
+  title: '粘贴',
   effect: 'edit',
   args: z.strictObject({
     nodes: z.array(z.strictObject({ key: z.string(), type: z.string().min(1), position, params: z.record(z.string(), z.json()) })).min(1),
@@ -89,7 +89,7 @@ const paste = defineCommand({
 /** Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away. */
 const rewire = defineCommand({
   id: 'edge.rewire',
-  title: 'Reconnect',
+  title: '改接连线',
   effect: 'edit',
   args: z.strictObject({ id: z.string(), to: z.strictObject({ node: z.string(), port: z.string().min(1) }) }),
   run(tx, { id, to }) {
