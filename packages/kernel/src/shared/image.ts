@@ -377,6 +377,19 @@ export function projectCost(doc: ProjectDocument): Cost[] {
   return [...sums].map(([currency, amount]) => ({ amount, currency }))
 }
 
+/**
+ * What the project's spend would come to with costs `more` added, when that goes past `budget`; null when it stays
+ * within it or `more` adds nothing to it. Only amounts in the budget's currency count, since there are no exchange
+ * rates to weigh the others by.
+ */
+export function pastBudget(budget: Cost, spent: Cost[], more: Cost[]): Cost | null {
+  const sum = (costs: Cost[]) => costs.reduce((total, c) => total + (c.currency === budget.currency ? c.amount : 0), 0)
+  const added = sum(more)
+  const total = sum(spent) + added
+  // Sums of decimal fractions are off by a hair, and spending exactly the budget is not going past it.
+  return added > 0 && total > budget.amount + 1e-9 ? { amount: total, currency: budget.currency } : null
+}
+
 /** The name a picture gets from its description: the first few characters, at a natural break if there is one. */
 export function nameFromPrompt(prompt: string): string {
   const text = prompt.trim().replace(/\s+/g, ' ')

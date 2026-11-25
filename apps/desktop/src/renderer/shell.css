@@ -2070,6 +2070,10 @@ input.number {
   padding: 7px 12px;
 }
 
+.settings-card .pref-input.budget {
+  width: 7em;
+}
+
 .model-filter input:focus,
 .settings-card .pref-input:focus,
 .card-field input:focus {

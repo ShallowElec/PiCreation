@@ -9,6 +9,8 @@ import {
   IMAGE,
   nameFromPrompt,
   OUT,
+  pastBudget,
+  projectCost,
   readImage,
   shownResult,
   stillOf,
@@ -27,6 +29,7 @@ import { FRAME, type FrameParams } from '@picreation/kernel/shared/frame'
 import type { ComponentId, ModelCard } from '@picreation/plugin-api'
 import { assetUrl, type LibraryMethod, type PictureInfo, type RecipeSource } from '@picreation/kernel/shared/api'
 import type { NetSettings } from '@picreation/kernel/shared/models'
+import { money } from './labels'
 import { pickPath, pickPaths, shell } from './shell'
 import type { Store } from './store'
 import { toast } from './toast'
@@ -335,10 +338,32 @@ export const rename = (id: string, name: string) => send('node.setParams', { id,
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
 
-/** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
+/**
+ * Starts the given pictures; imported ones are skipped, since there is nothing to make. When what they would cost takes
+ * the project past the budget, the user is asked first and may go ahead.
+ */
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length) await api.run(runnable).catch(failed)
+  if (runnable.length && (await withinBudget(store, runnable))) await api.run(runnable).catch(failed)
+}
+
+async function withinBudget(store: Store, ids: string[]): Promise<boolean> {
+  const { budget } = store.state.preferences
+  if (!budget) return true
+  const estimate = await Promise.all(
+    ids.map(async (id) => {
+      // A check that cannot be made adds nothing; the run itself reports what goes wrong.
+      const cost = await api.check(id).then(
+        (c) => c.cost,
+        () => undefined,
+      )
+      // A run of several makes each with a request of its own.
+      const count = readImage(store.state.doc.nodes[id])?.recipe?.count ?? 1
+      return cost ? [{ ...cost, amount: cost.amount * count }] : []
+    }),
+  )
+  const total = pastBudget(budget, projectCost(store.state.doc), estimate.flat())
+  return !total || confirm(`生成后，本项目的花费预计达到 ${money(total)}，超出预算 ${money(budget)}。仍要生成吗？`)
 }
 
 /**

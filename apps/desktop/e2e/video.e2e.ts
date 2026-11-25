@@ -69,3 +69,40 @@ test('makes a short video from a picture connected as its first frame, plays and
     await app.close()
   }
 })
+
+test('asks before a run that would take the project past its budget, and runs once told to go ahead', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    await window.getByRole('button', { name: '引擎', exact: true }).click()
+    const budget = window.locator('.pref', { hasText: '项目预算' })
+    await budget.getByRole('radio', { name: 'CNY' }).click()
+    await budget.getByLabel('预算金额').fill('1.5')
+    await budget.getByLabel('预算金额').press('Enter')
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.settings')).toHaveCount(0)
+
+    // The first video costs ¥1.00 of the ¥1.50, so it runs without asking; a dialog nobody handles is dismissed.
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.45)
+    const bar = window.locator('.bar')
+    await bar.getByTitle('生成图片还是视频').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await bar.locator('.prompt').click()
+    await window.keyboard.type('海浪')
+    await window.keyboard.press('Enter')
+    await expect(bar.locator('.cost')).toHaveText('¥1.00')
+
+    const asked = window.waitForEvent('dialog')
+    await bar.getByRole('button', { name: '再生成一张' }).click()
+    const dialog = await asked
+    expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
+    await dialog.accept()
+    await expect(bar.locator('.bar-results button')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})

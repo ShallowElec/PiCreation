@@ -31,7 +31,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice } from '../canvas/controls'
 import { CancelButton, Heart } from '../icons'
-import { canMake } from '@picreation/kernel/shared/image'
+import { canMake, projectCost } from '@picreation/kernel/shared/image'
 import { isEnter } from '../keys'
 import { MOD, money, needsText, tierName } from '../labels'
 import { duration } from '../motion'
@@ -63,7 +63,7 @@ const NAV: { title: string; sections: { id: Section; name: string; intro: string
   {
     title: '生成',
     sections: [
-      { id: 'engine', name: '引擎', intro: '用于生成图片和视频的后端与推理引擎，以及后端的账户。' },
+      { id: 'engine', name: '引擎', intro: '用于生成图片和视频的后端与推理引擎、后端的账户，以及花费与预算。' },
       {
         id: 'models',
         name: '模型',
@@ -681,6 +681,7 @@ function Engine({ store }: { store: Store }) {
           <Balance />
         </Group>
       )}
+      <Spend store={store} />
       {engines.length > 0 && (
         <Group title="引擎版本" note="已根据本机显卡推荐合适的版本。安装后将自动检查新版本。">
           <ul className="library">
@@ -1351,6 +1352,52 @@ function Balance() {
         </button>
       </span>
     </Row>
+  )
+}
+
+/**
+ * What the current project has spent, and the budget a run that would go past asks first against. Amounts are kept
+ * per currency: there are no exchange rates to add them up by.
+ */
+function Spend({ store }: { store: Store }) {
+  const [preferences, save] = usePreferences(store)
+  const spent = projectCost(useStore(store, (s) => s.doc))
+  const prices = useStore(store, (s) => s.backend.models).flatMap((m) => m.prices ?? [])
+  const { budget } = preferences
+  const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')
+  const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
+  return (
+    <Group title="费用" note="每张图生成时记录花费；不同币种分别累计，不做换算。">
+      <Row label="本项目已花费">
+        <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
+      </Row>
+      <Row label="项目预算" note="生成前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费；留空则不提醒。">
+        <input
+          className="pref-input budget"
+          key={String(budget?.amount)}
+          defaultValue={budget?.amount ?? ''}
+          inputMode="decimal"
+          placeholder="不限"
+          aria-label="预算金额"
+          onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
+          onBlur={(e) => {
+            const text = e.currentTarget.value.trim()
+            const amount = Number(text)
+            if (!text) save({ budget: null })
+            else if (amount > 0) save({ budget: { amount, currency } })
+            else e.currentTarget.value = String(budget?.amount ?? '')
+          }}
+        />
+        <Choice
+          value={currency}
+          options={currencies.map((c) => ({ value: c, label: c }))}
+          onChange={(c) => {
+            setCurrency(c)
+            if (budget) save({ budget: { ...budget, currency: c } })
+          }}
+        />
+      </Row>
+    </Group>
   )
 }
 
