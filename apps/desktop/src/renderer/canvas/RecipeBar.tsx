@@ -26,7 +26,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
-import { MOD, money, tierName } from '../labels'
+import { MOD, money, needsText, priceText, tierName } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -81,9 +81,78 @@ interface BarProps {
   status: { text: string; bad: boolean } | null
   actions: ReactNode
   lastSeed?: number
+  /** Opens a plugin's settings, to fill in what its backend needs. */
+  onKeys(plugin: string): void
 }
 
-function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head, inputs, results, status, actions, lastSeed }: BarProps) {
+/** A model and its tier as the chip says it; a model with one tier needs no tier. */
+const modelLabel = (name: string, tiers: string[], tier: string) => (tiers.length > 1 ? `${name} · ${tierName(tier)}` : name)
+
+/**
+ * The models a recipe can use, grouped by the backend that runs them when there are several: a cloud backend says so,
+ * each model its price per run when it has one, and a backend still missing a credential links to where it is filled
+ * in. Its models can still be picked; a run then says what is missing.
+ */
+function ModelMenu({
+  backend,
+  recipe,
+  pick,
+  onKeys,
+}: {
+  backend: BackendInfo
+  recipe: Recipe
+  pick(model: string, tier: string): void
+  onKeys(plugin: string): void
+}) {
+  const models = backend.models.filter((m) => canMake(backend, m.id, recipe.output))
+  const groups = [...new Set(models.map((m) => m.backend))].map((id) => ({
+    b: backend.backends.find((b) => b.id === id),
+    models: models.filter((m) => m.backend === id),
+  }))
+  return groups.map(({ b, models }) => (
+    <div key={b?.id ?? ''} className="menu-group">
+      {groups.length > 1 && b && (
+        <div className="menu-head">
+          <span>{b.name}</span>
+          {b.cloud && <span className="badge">云端</span>}
+          {b.missing && (
+            <button className="link" onClick={() => onKeys(b.plugin)}>
+              {needsText(b.missing)}
+            </button>
+          )}
+        </div>
+      )}
+      {models.flatMap((m) =>
+        m.tiers.map((tier) => {
+          const price = m.prices?.find((p) => p.tier === tier)
+          return (
+            <MenuItem key={`${m.id}/${tier}`} picked={m.id === recipe.model && tier === recipe.tier} onPick={() => pick(m.id, tier)}>
+              {modelLabel(m.name, m.tiers, tier)}
+              {price && <span className="quiet-inline">{priceText(price)}</span>}
+            </MenuItem>
+          )
+        }),
+      )}
+    </div>
+  ))
+}
+
+function Bar({
+  recipe,
+  details,
+  backend,
+  set,
+  submit,
+  autoFocus,
+  onEscape,
+  head,
+  inputs,
+  results,
+  status,
+  actions,
+  lastSeed,
+  onKeys,
+}: BarProps) {
   const [negative, setNegative] = useState(false)
   const model = backend.models.find((m) => m.id === recipe.model)
   const limits = model?.limits
@@ -151,25 +220,21 @@ function Bar({ recipe, details, backend, set, submit, autoFocus, onEscape, head,
             }
           </Chip>
         )}
-        <Chip label={`${model?.name ?? recipe.model} · ${tierName(recipe.tier)}`} title="模型和档位">
-          {(close) =>
-            backend.models
-              .filter((m) => canMake(backend, m.id, recipe.output))
-              .flatMap((m) =>
-                m.tiers.map((tier) => (
-                  <MenuItem
-                    key={`${m.id}/${tier}`}
-                    picked={m.id === recipe.model && tier === recipe.tier}
-                    onPick={() => {
-                      fit({ model: m.id, tier })
-                      close()
-                    }}
-                  >
-                    {m.name} · {tierName(tier)}
-                  </MenuItem>
-                )),
-              )
-          }
+        <Chip label={modelLabel(model?.name ?? recipe.model, model?.tiers ?? [], recipe.tier)} title="模型和档位">
+          {(close) => (
+            <ModelMenu
+              backend={backend}
+              recipe={recipe}
+              pick={(m, tier) => {
+                fit({ model: m, tier })
+                close()
+              }}
+              onKeys={(plugin) => {
+                close()
+                onKeys(plugin)
+              }}
+            />
+          )}
         </Chip>
         <Chip label={size ? size.label : `${recipe.width}×${recipe.height}`} title={`尺寸 ${recipe.width}×${recipe.height}`}>
           {(close) =>
@@ -514,6 +579,7 @@ export function NodeBar({
     <Bar
       recipe={p.recipe}
       backend={backend}
+      onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => void act.setRecipe(store, id, patch)}
       submit={(prompt) => void act.setRecipe(store, id, { prompt }).then(go)}
       head={head}
@@ -576,6 +642,7 @@ export function DraftBar({
     <Bar
       recipe={draft.recipe}
       backend={backend}
+      onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
       submit={() => create(true)}
       autoFocus

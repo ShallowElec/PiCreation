@@ -45,6 +45,12 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     setCard(section)
   }
   const close = () => setPanel(null)
+  const settingsAt = useStore(store, (s) => s.settingsAt)
+  useEffect(() => {
+    if (!settingsAt) return
+    setPanel(null)
+    setCard(settingsAt.section)
+  }, [settingsAt])
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
@@ -202,7 +208,17 @@ export function Corners({ store, view }: { store: Store; view: View }) {
           </Flyout>
         )}
       </div>
-      {card && <SettingsCard store={store} section={card} onSection={setCard} onClose={() => setCard(null)} />}
+      {card && (
+        <SettingsCard
+          store={store}
+          section={card}
+          onSection={setCard}
+          onClose={() => {
+            setCard(null)
+            store.set({ settingsAt: null })
+          }}
+        />
+      )}
       <DeliveryHost store={store} />
       <Toasts />
     </>

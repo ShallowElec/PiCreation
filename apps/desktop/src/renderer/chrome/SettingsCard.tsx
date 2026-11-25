@@ -4,7 +4,7 @@
  * right; every change is saved as it is made. Changing section never cuts: the pages crossfade and the highlight in the
  * navigation glides to the chosen item.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   DownloadInfo,
   DownloadState,
@@ -33,7 +33,7 @@ import { Choice } from '../canvas/controls'
 import { CancelButton, Heart } from '../icons'
 import { canMake } from '@picreation/kernel/shared/image'
 import { isEnter } from '../keys'
-import { MOD, money, tierName } from '../labels'
+import { MOD, money, needsText, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkle, sparkleOutline } from '../sparkle'
 import type { Shell } from '../../shared/shell'
@@ -331,9 +331,21 @@ function Group({ title, note, children }: { title?: string; note?: string | unde
  * One setting: its name and one sentence on what it does on the left, its control at the right edge. `detail` is a
  * value shown under the sentence, such as a path, that is too long to sit beside the control.
  */
-function Row({ label, note, detail, children }: { label: string; note?: string | undefined; detail?: ReactNode; children?: ReactNode }) {
+function Row({
+  label,
+  note,
+  detail,
+  className,
+  children,
+}: {
+  label: string
+  note?: string | undefined
+  detail?: ReactNode
+  className?: string
+  children?: ReactNode
+}) {
   return (
-    <div className="pref">
+    <div className={className ? `pref ${className}` : 'pref'}>
       <div className="pref-label">
         <span>{label}</span>
         {note && <small>{note}</small>}
@@ -460,22 +472,53 @@ function NewPictures({ store }: { store: Store }) {
     void api.saveSettings(next).catch(act.failed)
   }
   const model = backend.models.find((m) => m.id === settings.model)
+  const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
+  // One row per backend that offers models, its own first; a cloud backend says so, and what it still needs.
+  const groups = backend.backends.flatMap((b) => {
+    const models = pictures.filter((m) => m.backend === b.id)
+    return models.length ? [{ b, models }] : []
+  })
+  groups.sort((x, y) => Number(y.b.id === backend.id) - Number(x.b.id === backend.id))
   return (
     <Group title="默认参数">
-      <Row label="模型" note="新图片使用的生成模型。">
-        {backend.models.length ? (
-          <Choice
-            value={settings.model}
-            options={backend.models.filter((m) => canMake(backend, m.id, 'image')).map((m) => ({ value: m.id, label: m.name }))}
-            onChange={(id) => {
-              const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
-              save({ model: id, tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? '') })
-            }}
-          />
-        ) : (
+      {groups.length ? (
+        groups.map(({ b, models }) => (
+          <Row
+            key={b.id}
+            className="model-row"
+            label={groups.length > 1 ? `模型 · ${b.name}` : '模型'}
+            note={groups.length > 1 ? undefined : '新图片使用的生成模型。'}
+            detail={
+              (b.cloud || b.missing) && (
+                <span className="links">
+                  {b.cloud && <span className="badge">云端</span>}
+                  {b.missing && (
+                    <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins', plugin: b.plugin } })}>
+                      {needsText(b.missing)}
+                    </button>
+                  )}
+                </span>
+              )
+            }
+          >
+            <Choice
+              value={settings.model}
+              options={models.map((m) => ({ value: m.id, label: m.name }))}
+              onChange={(id) => {
+                const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
+                save({
+                  model: id,
+                  tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? ''),
+                })
+              }}
+            />
+          </Row>
+        ))
+      ) : (
+        <Row label="模型" note="新图片使用的生成模型。">
           <span className="quiet">暂无可用模型</span>
-        )}
-      </Row>
+        </Row>
+      )}
       {model && (
         <Row label="质量档位" note="档位越高，画面越精细，耗时也越长。">
           <Choice
@@ -1076,7 +1119,10 @@ const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
 /** Each plugin on this machine: what it is, whether it runs, its settings, and where it lives. */
 function PluginList({ store }: { store: Store }) {
   const { plugins, problems } = useStore(store, (s) => s.plugins)
-  const [open, setOpen] = useState<string | null>(null)
+  // Opened to fill in a plugin's credentials, from a model it offers: its settings show unfolded, in view.
+  const wanted = useStore(store, (s) => s.settingsAt?.plugin ?? null)
+  const [open, setOpen] = useState<string | null>(wanted)
+  const unfolded = useCallback((el: HTMLLIElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
   const install = (kind: 'folder' | 'archive') =>
     void act.installPlugin(kind).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
@@ -1084,7 +1130,7 @@ function PluginList({ store }: { store: Store }) {
       <Group title="已安装的插件">
         <ul className="library">
           {plugins.map((p) => (
-            <li key={p.id} className={`library-item plugin${p.enabled ? '' : ' off'}`}>
+            <li key={p.id} ref={p.id === wanted ? unfolded : undefined} className={`library-item plugin${p.enabled ? '' : ' off'}`}>
               <div className="plugin-head">
                 <div className="library-text">
                   <span className="library-name">

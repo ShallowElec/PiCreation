@@ -274,17 +274,47 @@ export class Backends {
     this.#emit()
   }
 
+  /** A backend's catalog, or an empty one saying why there is none. */
+  #catalogOf(backend: string): BackendCatalog {
+    const declared = this.#declared.some((d) => d.id === backend)
+    return (
+      this.#catalogs.get(backend) ??
+      nothing(!this.#calls ? '正在启动插件' : declared ? '后端还在启动' : `没有找到后端 ${backend}，请在模型面板里换一个`)
+    )
+  }
+
+  /** The backend that offers `model`: the active one when it does, else the first other that is ready and does. */
+  #ownerOf(model: string): string | undefined {
+    const offers = (id: string) => this.#catalogs.get(id)?.models.some((m) => m.id === model)
+    if (offers(this.#active)) return this.#active
+    return this.#declared.find((d) => this.#catalogs.get(d.id)?.ready && offers(d.id))?.id
+  }
+
   info(): BackendInfo {
     const declared = this.#declared.find((d) => d.id === this.#active)
     const library = this.#libraries.get(this.#active)
-    const catalog =
-      this.#catalogs.get(this.#active) ??
-      nothing(!this.#calls ? '正在启动插件' : declared ? '后端还在启动' : `没有找到后端 ${this.#active}，请在模型面板里换一个`)
+    const catalog = this.#catalogOf(this.#active)
+    const others = this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready)
+    const models = [{ id: this.#active, catalog }, ...others.map((d) => ({ id: d.id, catalog: this.#catalogOf(d.id) }))].flatMap(
+      ({ id, catalog: c }) => c.models.map((m) => ({ ...m, capabilities: m.capabilities ?? c.capabilities, backend: id })),
+    )
     return {
       ...catalog,
+      models,
       id: this.#active,
       name: declared?.name ?? this.#active,
-      backends: this.#declared.map((d) => ({ id: d.id, name: d.name, ready: this.#catalogs.get(d.id)?.ready ?? false })),
+      backends: this.#declared.map((d) => {
+        const c = this.#catalogs.get(d.id)
+        const missing = this.#credentials(d.plugin).missing
+        return {
+          id: d.id,
+          name: d.name,
+          plugin: d.plugin,
+          ready: c?.ready ?? false,
+          ...(c?.cloud ? { cloud: true } : {}),
+          ...(missing ? { missing } : {}),
+        }
+      }),
       settings: declared ? this.#settings(declared.plugin) : [],
       credentials: declared ? this.#credentials(declared.plugin).fields : [],
       ...(library ? { library } : {}),
@@ -293,7 +323,7 @@ export class Backends {
 
   /** What is left on the active backend's account; null when it does not tell. */
   async balance(): Promise<Cost | null> {
-    const { backend, calls, credentials } = this.#ready()
+    const { backend, calls, credentials } = this.#reach(this.#active)
     return calls.balance(backend, credentials)
   }
 
@@ -320,23 +350,30 @@ export class Backends {
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
-    const { backend, catalog, calls, credentials } = this.#ready()
+    const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model)
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
   }
 
-  #ready(): Ready {
-    const info = this.info()
-    if (!info.ready || !this.#calls) throw new Error(info.problem ?? '后端还没准备好')
-    const plugin = this.#declared.find((d) => d.id === this.#active)?.plugin
-    const credentials = plugin ? this.#credentials(plugin) : { fields: [], values: {} }
-    if (credentials.missing) throw new Error(`请先在「设置 › 插件」中填写「${info.name}」的${credentials.missing}`)
-    return { backend: this.#active, catalog: info, calls: this.#calls, credentials: credentials.values }
+  /** The backend that runs `model`, ready to take a request; the active one when no backend offers it. */
+  #ready(model: string): Ready {
+    return this.#reach(this.#ownerOf(model) ?? this.#active)
+  }
+
+  #reach(backend: string): Ready {
+    const catalog = this.#catalogOf(backend)
+    if (!catalog.ready || !this.#calls) throw new Error(catalog.problem ?? '后端还没准备好')
+    const declared = this.#declared.find((d) => d.id === backend)
+    const credentials = declared ? this.#credentials(declared.plugin) : { fields: [], values: {} }
+    if (credentials.missing) throw new Error(`请先在「设置 › 插件」中填写「${declared?.name ?? backend}」的${credentials.missing}`)
+    return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
-  async #started(signal: AbortSignal): Promise<Ready> {
+  async #started(signal: AbortSignal, model: string): Promise<Ready> {
     const deadline = Date.now() + START_WAIT_MS
-    while (!this.#catalogs.has(this.#active) && Date.now() < deadline && !signal.aborted) {
+    // Until every backend has reported, the one that offers the model may still be starting.
+    const waiting = () => !this.#ownerOf(model) && !this.#declared.every((d) => this.#catalogs.has(d.id))
+    while ((!this.#calls || waiting()) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)
@@ -349,12 +386,12 @@ export class Backends {
       })
     }
     if (signal.aborted) throw signal.reason as Error
-    return this.#ready()
+    return this.#ready(model)
   }
 
   async #generate(job: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
     const { signal } = hooks
-    const { backend, catalog, calls, credentials } = await this.#started(signal)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, job.recipe.model)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {
@@ -398,7 +435,7 @@ export class Backends {
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
   ): Promise<{ bitmap: Bitmap; seed: number }> {
-    const { backend, catalog, calls, credentials } = await this.#started(signal)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
     const needs = mask ? 'inpaint' : 'image-to-image'
     const can = catalog.models.find((m) => m.id === recipe.model)?.capabilities ?? catalog.capabilities
     if (!can.includes(needs)) throw new Error(mask ? '当前模型不能局部重绘' : '当前模型不能重绘')

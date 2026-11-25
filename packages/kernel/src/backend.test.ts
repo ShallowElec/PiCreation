@@ -1,7 +1,7 @@
 import type { LibraryState } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
-import { Backends, estimated, requestFor, type BackendCalls, type Job } from './backend'
+import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials } from './backend'
 
 const recipe: Recipe = {
   output: 'image',
@@ -118,6 +118,51 @@ describe('Backends', () => {
     expect(shown.at(-1)).toBe(state)
     await backends.libraryCall('download', ['engine:cu13'])
     expect(libraryCall).toHaveBeenCalledWith('moss', 'download', ['engine:cu13'])
+  })
+
+  it('lists the models of every ready backend after the active one’s, and checks a run on the backend whose model it uses', async () => {
+    const check = vi.fn(async () => ({ ok: true }))
+    const backends = new Backends(
+      'local',
+      () => [],
+      (plugin): PluginCredentials =>
+        plugin === 'q' ? { fields: [], values: { apiKey: 'k' } } : { fields: [], values: {}, missing: 'API 密钥' },
+      () => undefined,
+    )
+    backends.attach(
+      [
+        { id: 'local', name: '本地', plugin: 'p' },
+        { id: 'cloud', name: '云端', plugin: 'q' },
+        { id: 'off', name: '未就绪', plugin: 'q' },
+      ],
+      { check } as unknown as BackendCalls,
+    )
+    const offering = (ids: string[], ready = true, cloud?: boolean) => ({
+      ready,
+      ...(cloud ? { cloud } : {}),
+      models: ids.map((id) => ({ id, name: id, tiers: ['standard'] })),
+      capabilities: ['text-to-image' as const],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    backends.catalog('local', offering(['m']))
+    backends.catalog('cloud', offering(['c'], true, true))
+    backends.catalog('off', offering(['x'], false))
+    const info = backends.info()
+    expect(info.models.map((m) => [m.id, m.backend, m.capabilities])).toEqual([
+      ['m', 'local', ['text-to-image']],
+      ['c', 'cloud', ['text-to-image']],
+    ])
+    expect(info.backends.map((b) => [b.id, b.cloud, b.missing])).toEqual([
+      ['local', undefined, 'API 密钥'],
+      ['cloud', true, undefined],
+      ['off', undefined, undefined],
+    ])
+    await backends.check(job([], { model: 'c' }), files)
+    expect(check).toHaveBeenCalledWith('cloud', expect.objectContaining({ model: 'c' }), { apiKey: 'k' })
   })
 
   it('refuses to run until the plugin’s credentials are filled in', async () => {
