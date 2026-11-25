@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "id": "google",
+  "note": "Google Gemini 云端：Nano Banana 生成与编辑图片，Gemini Omni 生成视频，按用量计费。",
+  "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+  "auth": { "header": "x-goog-api-key", "value": "{{credentials.apiKey}}" },
+  "currency": "USD",
+  "models": [
+    {
+      "id": "gemini-nano-banana-2.1",
+      "name": "Nano Banana 2.1",
+      "seconds": 20,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1344, "height": 768 },
+          { "width": 768, "height": 1344 },
+          { "width": 1184, "height": 864 },
+          { "width": 864, "height": 1184 }
+        ]
+      },
+      "price": [{ "amount": 0.0336 }],
+      "params": { "imageSize": "1K" },
+      "uses": {
+        "text-to-image": { "operation": "image" },
+        "image-to-image": { "operation": "image" },
+        "references": { "operation": "image" }
+      }
+    },
+    {
+      "id": "gemini-3-pro-image",
+      "name": "Nano Banana Pro",
+      "seconds": 40,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1344, "height": 768 },
+          { "width": 768, "height": 1344 },
+          { "width": 1184, "height": 864 },
+          { "width": 864, "height": 1184 }
+        ]
+      },
+      "price": [{ "amount": 0.134 }],
+      "params": { "imageSize": "1K" },
+      "uses": {
+        "text-to-image": { "operation": "image" },
+        "image-to-image": { "operation": "image" },
+        "references": { "operation": "image" }
+      }
+    },
+    {
+      "id": "gemini-omni-1.2-flash",
+      "name": "Gemini Omni 1.2 Flash",
+      "note": "生成带声音的视频",
+      "seconds": 180,
+      "limits": {
+        "sizes": [
+          { "width": 1280, "height": 720 },
+          { "width": 720, "height": 1280 },
+          { "width": 1920, "height": 1080 },
+          { "width": 1080, "height": 1920 }
+        ],
+        "durations": [4, 6, 8, 10],
+        "fps": [24]
+      },
+      "price": [
+        { "amount": 0.104, "per": "second", "when": { "sizes": ["1920x1080", "1080x1920"] } },
+        { "amount": 0.07, "per": "second" }
+      ],
+      "uses": {
+        "text-to-video": { "operation": "video" },
+        "image-to-video": { "operation": "video", "params": { "frames": "The image is the first frame of the video." } },
+        "last-frame": {
+          "operation": "video",
+          "params": { "frames": "The first image is the first frame of the video and the second image is its last frame." }
+        }
+      }
+    }
+  ],
+  "operations": {
+    "image": {
+      "submit": {
+        "url": "/models/{{model}}:generateContent",
+        "json": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                { "text": "{{prompt}}" },
+                { "$if": "init", "then": { "inline_data": { "mime_type": "{{init.mime}}", "data": "{{init.base64}}" } } },
+                { "$each": "references", "do": { "inline_data": { "mime_type": "{{item.mime}}", "data": "{{item.base64}}" } } }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": { "aspectRatio": "{{aspect}}", "imageSize": "{{params.imageSize}}" }
+          }
+        }
+      },
+      "outputs": {
+        "list": "candidates[].content.parts[]",
+        "base64": "inlineData.data",
+        "mime": "inlineData.mimeType",
+        "refusal": [
+          { "path": "promptFeedback.blockReason" },
+          {
+            "path": "candidates[].finishReason",
+            "values": [
+              "SAFETY",
+              "PROHIBITED_CONTENT",
+              "BLOCKLIST",
+              "SPII",
+              "RECITATION",
+              "IMAGE_SAFETY",
+              "IMAGE_PROHIBITED_CONTENT",
+              "IMAGE_RECITATION"
+            ]
+          }
+        ]
+      }
+    },
+    "video": {
+      "submit": {
+        "url": "/interactions",
+        "json": {
+          "model": "{{model}}",
+          "input": [
+            { "$if": "firstFrame", "then": { "type": "image", "mime_type": "{{firstFrame.mime}}", "data": "{{firstFrame.base64}}" } },
+            { "$if": "lastFrame", "then": { "type": "image", "mime_type": "{{lastFrame.mime}}", "data": "{{lastFrame.base64}}" } },
+            { "$if": "params.frames", "then": { "type": "text", "text": "{{params.frames}}" } },
+            { "type": "text", "text": "{{prompt}}" }
+          ],
+          "response_format": {
+            "type": "video",
+            "aspect_ratio": "{{aspect}}",
+            "resolution": "{{resolution}}",
+            "duration": "{{duration}}s"
+          },
+          "background": true
+        }
+      },
+      "job": { "id": "id" },
+      "poll": {
+        "call": { "url": "/interactions/{{job.id}}" },
+        "every": 10,
+        "max": 20,
+        "status": "status",
+        "done": ["completed"],
+        "failed": ["failed", "cancelled", "incomplete"]
+      },
+      "cancel": { "method": "POST", "url": "/interactions/{{job.id}}/cancel" },
+      "outputs": { "list": "steps[].content[]", "base64": "data", "mime": "mime_type" }
+    }
+  },
+  "errors": {
+    "message": ["error.message"],
+    "code": ["error.details[].reason", "error.status", "error.code"],
+    "refused": [
+      "safety",
+      "prohibited_content",
+      "image_safety",
+      "image_prohibited_content",
+      "image_recitation",
+      "image_other",
+      "content_blocked"
+    ],
+    "quota": ["payment_required"],
+    "auth": ["API_KEY_INVALID", "PERMISSION_DENIED", "authentication", "permission_denied"]
+  }
+}

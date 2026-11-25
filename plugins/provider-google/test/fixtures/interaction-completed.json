@@ -1,0 +1,35 @@
+{
+  "id": "v1_ChdpbnRlcmFjdGlvbi0xMjM0NTY3ODk",
+  "model": "gemini-omni-1.2-flash",
+  "status": "completed",
+  "steps": [
+    {
+      "type": "user_input",
+      "content": [
+        {
+          "type": "image",
+          "mime_type": "image/png",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR4nGNomLDgPyWYYdSAUQNGDRguBgAAB02vH0O5zekAAAAASUVORK5CYII="
+        },
+        {
+          "type": "text",
+          "text": "a lighthouse at dusk"
+        }
+      ]
+    },
+    {
+      "type": "model_output",
+      "content": [
+        {
+          "type": "video",
+          "mime_type": "video/mp4",
+          "data": "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE="
+        }
+      ]
+    }
+  ],
+  "usage": {
+    "total_input_tokens": 1300,
+    "total_output_tokens": 58000
+  }
+}
