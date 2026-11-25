@@ -26,6 +26,7 @@ export interface HostedPlugin {
   /** The plugin's own folder for caches; the kernel creates it. */
   dataDir: string
   settings: Record<string, unknown>
+  credentials: Credentials
   /** The backend ids its manifest declares; it may register only these. */
   backends: string[]
 }
@@ -36,6 +37,8 @@ export type KernelMessage =
   | { type: 'activate'; plugins: HostedPlugin[] }
   /** The user changed a plugin's settings. */
   | { type: 'settings'; id: string; settings: Record<string, unknown> }
+  /** The user saved or removed one of a plugin's credentials; these are all of them now. */
+  | { type: 'credentials'; id: string; credentials: Credentials }
   /**
    * Ask a backend something; the answer comes back as a `result` with the same `call`. A `generate` with `state` picks
    * up a job submitted before a restart, by the backend's `resume`.

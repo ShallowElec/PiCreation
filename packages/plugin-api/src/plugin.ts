@@ -19,6 +19,15 @@ export interface PluginContext extends PluginServices {
     /** Calls `listener` after the user changes any of them; returns how to stop. */
     onChange(listener: () => void): () => void
   }
+  /**
+   * The credentials the manifest declares, as the user saved them; one not saved is absent. Runs get them with every
+   * call; these are for what a backend needs outside a run, such as the address of the server whose models it lists.
+   */
+  readonly credentials: {
+    get(key: string): string | undefined
+    /** Calls `listener` after the user saves or removes any of them; returns how to stop. */
+    onChange(listener: () => void): () => void
+  }
   readonly backends: {
     /** Offers a backend the manifest declares. */
     register(backend: Backend): void
