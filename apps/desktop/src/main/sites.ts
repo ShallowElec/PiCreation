@@ -35,6 +35,8 @@ export interface Site {
   hosts: readonly string[]
   /** Other hosts the window may go to, to sign in. */
   signIn?: string[]
+  /** The paths on its own hosts that answer with a file, by a redirect to wherever the file is stored. */
+  downloads: RegExp
   /** The API address describing the model on `page`; null when it is not a model's page. */
   api(page: URL): string | null
   /** The model, from what the API answered for `page`. */
@@ -45,6 +47,10 @@ const isModelFile = (name: string): boolean => !!MODEL_FORMATS[/\.[^./]+$/.exec(
 
 /** Whether the site's window may go to `url`: an https address on its own hosts or those it signs in through. */
 export const onSite = (site: Site, url: string): boolean => onHosts(url, [...site.hosts, ...(site.signIn ?? [])])
+
+/** Whether `url` is one of the site's download addresses, whose redirect elsewhere is to the file itself. */
+export const isDownload = (site: Site, url: string): boolean =>
+  onHosts(url, site.hosts) && site.downloads.test(URL.parse(url)?.pathname ?? '')
 
 /** A path an API names that would leave the folder it is put in: absolute, or with a `..` segment. */
 const unsafe = (path: string) => /^([a-z]:)?[\\/]/i.test(path) || path.split(/[\\/]/).includes('..')
@@ -88,6 +94,7 @@ const huggingFace: Site = {
   id: 'huggingface',
   home: 'https://huggingface.co/models?pipeline_tag=text-to-image',
   hosts: MODEL_SITE_HOSTS.huggingface,
+  downloads: /^\/[^/]+\/[^/]+\/resolve\//,
   api(page) {
     const [owner, name, view, rev] = segments(page, 'huggingface.co') ?? []
     if (!owner || !name || HF_RESERVED.has(owner)) return null
@@ -156,6 +163,7 @@ const civitai: Site = {
   id: 'civitai',
   home: 'https://civitai.com/models',
   hosts: MODEL_SITE_HOSTS.civitai,
+  downloads: /^\/api\/download\//,
   // Civitai signs in through these providers, in the same window so the login lands in the site's session.
   signIn: ['accounts.google.com', 'github.com', 'discord.com', 'reddit.com'],
   api(page) {

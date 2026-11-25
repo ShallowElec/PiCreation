@@ -154,11 +154,14 @@ describe('Downloads', () => {
     expect(JSON.stringify(queue.list())).not.toContain('secret')
   })
 
-  it('forgets a request’s headers once the download ends', async () => {
+  it.each([
+    ['forgets', 'is done', sha256, false],
+    ['keeps', 'failed, to be resumed,', '0'.repeat(64), true],
+  ])('%s a request’s headers once the download %s', async (_, _ended, checksum, kept) => {
     const { queue } = await open()
-    const id = queue.add('test', request('private', { headers: { cookie: 'session=secret' } }))
-    await queue.finished(id)
+    const id = queue.add('test', request('private', { sha256: checksum, headers: { cookie: 'session=secret' } }))
+    await queue.finished(id).catch(() => undefined)
     await queue.close()
-    expect(await readFile(join(dir, 'downloads.json'), 'utf8')).not.toContain('secret')
+    expect((await readFile(join(dir, 'downloads.json'), 'utf8')).includes('secret')).toBe(kept)
   })
 })

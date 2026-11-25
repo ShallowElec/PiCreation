@@ -212,8 +212,8 @@ export class Downloads {
 
   #end(item: Item, state: 'done' | 'failed' | 'cancelled', problem?: string): void {
     if (problem) item.problem = problem
-    // Credentials and cookies are kept no longer than they are needed; a failed download resumed goes without them.
-    delete item.headers
+    // Credentials and cookies are kept no longer than they are needed; a failed download keeps them to be resumed.
+    if (state !== 'failed') delete item.headers
     this.#set(item, state)
     const waiting = this.#waiting.get(item.id) ?? []
     this.#waiting.delete(item.id)
