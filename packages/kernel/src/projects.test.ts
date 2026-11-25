@@ -1,0 +1,194 @@
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { NodeRecord } from '@picreation/core'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { FORMAT } from './formats'
+import { PrefsStore } from './prefs'
+import { Projects } from './projects'
+import { IMAGE } from './shared/image'
+import { Workspace } from './workspace'
+
+let root = ''
+let folder = ''
+let open: string | null = null
+let library: Projects
+let warn: (message: string) => void
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
+  folder = join(root, 'projects')
+  open = null
+  warn = (message) => {
+    throw new Error(message)
+  }
+  const workspace = new Workspace(folder, join(root, 'prefs.json'))
+  const prefs = new PrefsStore(workspace)
+  await prefs.load()
+  library = new Projects({ workspace, prefs, open: () => open, warn: (message) => warn(message) })
+})
+
+/** A folder without permissions only keeps out a process that is not root, on a system with POSIX permissions. */
+const lockable = process.platform !== 'win32' && process.getuid?.() !== 0
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+const asset = (n: number) => `${n.toString(16).padStart(64, '0')}.png`
+
+const picture = (n: number, size: number): NodeRecord => ({
+  id: `p${n}`,
+  type: IMAGE,
+  position: { x: n * 10, y: 0 },
+  params: { name: `p${n}`, recipe: null, results: [{ asset: asset(n), width: 100, height: 50 }], current: 0, size, steps: [], outputs: {} },
+})
+
+async function project(dir: string, name = 'P', nodes: NodeRecord[] = []): Promise<string> {
+  await mkdir(join(dir, 'assets'), { recursive: true })
+  const document = { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} }
+  await writeFile(join(dir, 'project.json'), JSON.stringify({ version: FORMAT, app: '1.2.3', name, document }))
+  return dir
+}
+
+it('lists projects in the folder and recents outside it', async () => {
+  const a = await project(join(folder, 'A'))
+  const b = await project(join(folder, 'B'))
+  await mkdir(join(folder, 'not a project'))
+  const outside = await project(join(root, 'elsewhere', 'C'))
+  await library.opened(a)
+  await library.opened(outside)
+  open = a
+  const listed = await library.list()
+  expect(listed.map((s) => [s.dir, s.opened, s.open])).toEqual([
+    [outside, 0, false],
+    [a, 1, true],
+    [b, undefined, false],
+  ])
+})
+
+it('marks a recent whose folder is gone as missing', async () => {
+  const gone = await project(join(root, 'elsewhere', 'D'))
+  await library.opened(gone)
+  await rm(gone, { recursive: true })
+  expect(await library.list()).toMatchObject([{ dir: gone, missing: true }])
+})
+
+it('forgets a recent without touching its folder', async () => {
+  const outside = await project(join(root, 'elsewhere', 'C'))
+  await library.opened(outside)
+  await library.forget(outside)
+  expect(await library.list()).toEqual([])
+  expect(await readdir(outside)).toContain('project.json')
+})
+
+it('remembers the 50 projects opened last', async () => {
+  for (let n = 0; n < 55; n++) await library.opened(join(root, `gone ${n}`))
+  const listed = await library.list()
+  expect(listed).toHaveLength(50)
+  expect(listed[0]?.dir).toBe(join(root, 'gone 54'))
+})
+
+it('caps an island layout at 48 pictures', async () => {
+  const nodes = Array.from({ length: 60 }, (_, i) => picture(i + 1, i + 1))
+  await project(join(folder, 'Big'), 'Big', nodes)
+  const [summary] = await library.list()
+  expect(summary?.pictures).toBe(60)
+  expect(summary?.layout).toHaveLength(48)
+  // The largest pictures are the ones kept.
+  expect(Math.min(...(summary?.layout ?? []).map((item) => item.w))).toBe(13)
+  const assets = new Set(nodes.map((_, i) => asset(i + 1)))
+  expect(summary?.layout.every((item) => item.thumb !== null && assets.has(item.thumb))).toBe(true)
+})
+
+it('reads a project again once its file changed', async () => {
+  const dir = await project(join(folder, 'A'), 'Before')
+  await library.list()
+  await project(dir, 'After')
+  const later = new Date(Date.now() + 60_000)
+  await utimes(join(dir, 'project.json'), later, later)
+  expect((await library.list())[0]?.name).toBe('After')
+})
+
+it.skipIf(!lockable)('lists the other projects when a project folder cannot be looked into', async () => {
+  const a = await project(join(folder, 'A'))
+  const recent = await project(join(folder, 'Recent'))
+  const stranger = await project(join(folder, 'Stranger'))
+  await library.opened(recent)
+  const warnings: string[] = []
+  warn = (message) => warnings.push(message)
+  await chmod(recent, 0)
+  await chmod(stranger, 0)
+  try {
+    const listed = await library.list()
+    expect(listed.map((s) => [s.dir, s.problem !== undefined])).toEqual([
+      [recent, true],
+      [a, false],
+    ])
+    expect(warnings).toEqual([expect.stringContaining(stranger)])
+  } finally {
+    await chmod(recent, 0o755)
+    await chmod(stranger, 0o755)
+  }
+})
+
+it.skipIf(!lockable)('reads a project again once a failure to read it is gone', async () => {
+  const dir = await project(join(folder, 'A'), 'A', [picture(1, 1)])
+  await writeFile(join(dir, 'assets', asset(1)), 'x')
+  await library.opened(dir)
+  await chmod(join(dir, 'assets'), 0)
+  try {
+    expect((await library.list())[0]?.problem).toBeDefined()
+  } finally {
+    await chmod(join(dir, 'assets'), 0o755)
+  }
+  const [summary] = await library.list()
+  expect(summary?.problem).toBeUndefined()
+  expect(summary).toMatchObject({ pictures: 1, bytes: 1 })
+})
+
+it('refuses to trash the open project', async () => {
+  open = await project(join(folder, 'A'))
+  await expect(library.trash(open)).rejects.toThrow('先打开其他项目')
+  expect(await readdir(open)).toContain('project.json')
+})
+
+it.each([
+  ['a project outside the projects folder', () => join(root, 'elsewhere', 'C')],
+  ['the trash', () => join(folder, '.trash')],
+  ['the projects folder itself', () => folder],
+])('refuses to trash %s', async (_, dir) => {
+  await project(dir())
+  await expect(library.trash(dir())).rejects.toMatchObject({ code: 'refused' })
+  expect(await readdir(dir())).toContain('project.json')
+})
+
+it('restores a trashed project under a free name when its name was taken', async () => {
+  const b = await project(join(folder, 'B'), 'Old B')
+  const { batch } = await library.trash(b)
+  await project(b, 'New B')
+  await library.restore(batch)
+  expect(JSON.parse(await readFile(join(folder, 'B 2', 'project.json'), 'utf8'))).toMatchObject({ name: 'Old B' })
+  expect(await readdir(join(folder, '.trash'))).toEqual([])
+})
+
+it('puts a restored project back where it was among the recent ones', async () => {
+  const a = await project(join(folder, 'A'))
+  const b = await project(join(folder, 'B'))
+  await library.opened(b)
+  await library.opened(a)
+  const { batch } = await library.trash(b)
+  expect((await library.list()).map((s) => s.opened)).toEqual([0])
+  await library.restore(batch)
+  expect((await library.list()).map((s) => [s.dir, s.opened])).toEqual([
+    [a, 0],
+    [b, 1],
+  ])
+})
+
+it('empties trash older than 30 days', async () => {
+  await mkdir(join(folder, '.trash', 'Old-20200101000000'), { recursive: true })
+  const { batch } = await library.trash(await project(join(folder, 'B')))
+  await library.list()
+  expect(await readdir(join(folder, '.trash'))).toEqual([batch])
+})

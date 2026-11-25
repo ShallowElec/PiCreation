@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,10 +6,20 @@ import { fileURLToPath } from 'node:url'
 import type { NodeRecord } from '@picreation/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RPC_BODY_LIMIT, serve, type Server } from './http'
+import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
 import type { AskRequest, PendingAsk } from './shared/ask'
-import { PROTOCOL, type BackendInfo, type ContributionsState, type LogBatch, type LogState, type Session, type Update } from './shared/api'
+import {
+  PROTOCOL,
+  type BackendInfo,
+  type ContributionsState,
+  type LogBatch,
+  type LogState,
+  type ProjectSummary,
+  type Session,
+  type Update,
+} from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
 
@@ -236,6 +247,31 @@ describe('the HTTP layer', () => {
     expect(res.headers.get('cache-control')).toContain('immutable')
     const thumb = await fetch(`${base}/thumbs/${id}`, { headers: auth })
     expect(thumb.headers.get('content-type')).toBe('image/jpeg')
+  })
+
+  it('serves a library thumbnail only for a listed key', async () => {
+    const id = `${createHash('sha256').update(PNG).digest('hex')}.png`
+    const other = join(dir, 'projects', 'Other')
+    await mkdir(join(other, 'assets'), { recursive: true })
+    await writeFile(join(other, 'assets', id), PNG)
+    const node = {
+      id: 'n',
+      type: IMAGE,
+      position: { x: 0, y: 0 },
+      params: { name: 'n', recipe: null, results: [{ asset: id, width: 1, height: 1 }], current: 0, size: 100 },
+    }
+    await writeFile(
+      join(other, 'project.json'),
+      JSON.stringify({ version: FORMAT, name: 'Other', document: { nodes: { n: node }, edges: {} } }),
+    )
+    const { body } = await call('listProjects')
+    const listed = (body as ProjectSummary[]).find((p) => p.dir === other)
+    expect(listed?.layout[0]?.thumb).toBe(id)
+    const thumb = (key: string, asset: string) => fetch(`${base}/library/${key}/thumbs/${asset}`, { headers: auth })
+    const served = await thumb(listed!.key, id)
+    expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/jpeg'])
+    expect((await thumb('0123456789abcdef', id)).status).toBe(404)
+    expect((await thumb(listed!.key, 'project.json')).status).toBe(404)
   })
 
   it('lets a page in by the token in its address, with a cookie its pictures and events carry too', async () => {

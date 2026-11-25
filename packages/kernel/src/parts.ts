@@ -8,6 +8,7 @@ import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
+import type { Projects } from './projects'
 import type { Session } from './session'
 import type { Shares } from './shares'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
@@ -20,6 +21,8 @@ export interface KernelParts {
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore
   workspace: Workspace
+  /** Every project, for the library, and the trash. */
+  projects: Projects
   /** The open project's session; throws KernelError('unavailable') when none is open. */
   current(): Session
   /** Opens the project in `dir` in place of the open one, and tells the pages to load it. */

@@ -28,6 +28,8 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
 
 const prefsSchema = z.object({
   lastProject: z.string().optional(),
+  /** The projects opened last, most recent first; see projects.ts. */
+  recentProjects: z.array(z.string()).optional(),
   settings: settingsSchema.optional(),
   /** The backend the user picked. */
   backend: z.string().optional(),
@@ -90,8 +92,8 @@ export class Workspace {
     return saved
   }
 
-  /** A folder name for a new project that no project uses yet: 未命名项目, 未命名项目 2, … */
-  async freeName(): Promise<string> {
+  /** A folder name in the projects folder that nothing uses yet: `base`, `base 2`, … */
+  async freeName(base: string): Promise<string> {
     const taken = new Set(
       await readdir(this.projects).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return []
@@ -99,7 +101,7 @@ export class Workspace {
       }),
     )
     for (let n = 1; ; n++) {
-      const name = n === 1 ? NEW_PROJECT : `${NEW_PROJECT} ${n}`
+      const name = n === 1 ? base : `${base} ${n}`
       if (!taken.has(name)) return name
     }
   }
