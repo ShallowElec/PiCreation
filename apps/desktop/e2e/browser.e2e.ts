@@ -1,5 +1,5 @@
 import { chromium, expect, test, type Page } from '@playwright/test'
-import { makePicture, newHome, node, startKernel } from './app'
+import { makePicture, newHome, node, startKernel, TWO_RUNS } from './app'
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
 const NETWORK_NAME = 'picreation.test'
@@ -63,7 +63,7 @@ test('in a browser, a share link opens the shared pictures, and a viewer’s lik
   try {
     await makePicture(page, [0.3, 0.4], '雾中灯塔')
     await makePicture(page, [0.7, 0.4], '海边的小屋')
-    await expect(node(page, '海边的小屋')).toBeVisible()
+    await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
     await page.getByRole('button', { name: '交付', exact: true }).click()
@@ -91,7 +91,7 @@ test('on a plain-HTTP network address, copying a share link selects it for copyi
     expect(await page.evaluate(() => isSecureContext)).toBe(false)
     await makePicture(page, [0.3, 0.4], '雾中灯塔')
     await makePicture(page, [0.7, 0.4], '海边的小屋')
-    await expect(node(page, '海边的小屋')).toBeVisible()
+    await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
     await page.getByRole('button', { name: '交付', exact: true }).click()
