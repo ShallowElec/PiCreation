@@ -2,6 +2,7 @@
  * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
  * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
  */
+import type { Cost } from '@picreation/plugin-api'
 import type { RunProgress as Progress } from './backend'
 import type { RunState } from './shared/api'
 
@@ -23,6 +24,8 @@ export interface RunHooks {
 interface Job {
   node: string
   run: Run
+  /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
+  cost?: { cost: Cost; spent: boolean }
 }
 
 interface Running {
@@ -54,9 +57,10 @@ export class RunQueue {
         ...(progress.phase ? { phase: progress.phase } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(preview ? { preview: preview.count } : {}),
+        ...(job.cost ? { cost: job.cost.cost } : {}),
       })
     }
-    for (const job of this.#waiting) states.push({ node: job.node, state: 'queued' })
+    for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })
     for (const [node, message] of this.#failed) states.push({ node, state: 'failed', message })
     return states
   }
@@ -85,6 +89,29 @@ export class RunQueue {
     this.#waiting.push({ node, run })
     this.#changed()
     this.#pump()
+  }
+
+  /**
+   * Shows about what `run` will cost beside it while it is queued or running. It is found by the run itself, not its
+   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one.
+   */
+  estimated(run: Run, cost: Cost): void {
+    const job = this.#jobOf(run)
+    if (!job || job.cost?.spent) return
+    job.cost = { cost, spent: false }
+    this.#changed()
+  }
+
+  /** Shows what `run` has spent so far, in place of its estimate. */
+  spent(run: Run, cost: Cost): void {
+    const job = this.#jobOf(run)
+    if (!job) return
+    job.cost = { cost, spent: true }
+    this.#changed()
+  }
+
+  #jobOf(run: Run): Job | undefined {
+    return this.#running?.job.run === run ? this.#running.job : this.#waiting.find((j) => j.run === run)
   }
 
   #has(node: string): boolean {

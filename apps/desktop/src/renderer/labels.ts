@@ -21,6 +21,9 @@ export const money = ({ amount, currency }: Cost): string =>
     ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
     : `${Number(amount.toFixed(3))} ${currency}`
 
+/** What a run under way costs, to follow its state: ` · 约 ¥0.30`; a run with no price says nothing. */
+export const costText = ({ cost }: { cost?: Cost }): string => (cost ? ` · 约 ${money(cost)}` : '')
+
 const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel: '百万像素' }
 
 /** A model's price as the user reads it: US$0.04/次, ¥0.99/秒. */
