@@ -9,6 +9,7 @@ import { api } from '../bridge'
 import * as act from '../actions'
 import { Choice } from '../canvas/controls'
 import { Copy, Folder, IconButton } from '../icons'
+import { MOD } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -35,6 +36,8 @@ export function LogPanel({ store }: { store: Store }) {
   const [source, setSource] = useState('')
   const list = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
+  const stopCopyByHand = useRef<() => void>(undefined)
+  useEffect(() => () => stopCopyByHand.current?.(), [])
 
   useEffect(() => {
     // Lines pushed while the log is fetched are kept and merged by their number, so none is lost or doubled.
@@ -77,8 +80,29 @@ export function LogPanel({ store }: { store: Store }) {
       await navigator.clipboard.writeText(text)
       toast(`已复制 ${entries.length} 条日志`)
     } catch {
-      // A page served over plain HTTP to another machine has no clipboard access.
-      toast('无法写入剪贴板')
+      // A page served over plain HTTP to another machine has no clipboard access, but a copy the user starts may still
+      // fill it. The list is selected to show what Ctrl+C acts on; the copy then carries `text`, not the filtered,
+      // unlabelled lines the list renders.
+      const el = list.current
+      const selection = getSelection()
+      if (el && selection) {
+        stopCopyByHand.current?.()
+        selection.selectAllChildren(el)
+        const copy = (e: ClipboardEvent) => {
+          // Once the user selects something else, a copy is theirs again.
+          if (selection.anchorNode !== el || !e.clipboardData) return stopCopyByHand.current?.()
+          e.clipboardData.setData('text/plain', text)
+          e.preventDefault()
+          // The canvas copies its selected pictures on the window; this copy is the log's.
+          e.stopPropagation()
+        }
+        document.addEventListener('copy', copy)
+        stopCopyByHand.current = () => {
+          document.removeEventListener('copy', copy)
+          stopCopyByHand.current = undefined
+        }
+      }
+      toast(`无法写入剪贴板，请按 ${MOD}C 复制全部 ${entries.length} 条日志`, 8000)
     }
   }
 
