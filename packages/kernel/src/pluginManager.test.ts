@@ -73,6 +73,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
   )
   const attach = vi.spyOn(backends, 'attach')
   const logs = new Logs(() => {})
+  const contributions = new Contributions(APP_MANIFEST, () => {})
   plugins = new PluginManager({
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
@@ -86,9 +87,10 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
       join(data, 'models'),
       () => {},
       () => {},
+      contributions,
     ),
     queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }),
-    contributions: new Contributions(APP_MANIFEST, () => {}),
+    contributions,
     net: () => DEFAULT_NET,
     changed: () => {},
   })
