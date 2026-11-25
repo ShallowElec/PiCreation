@@ -3,47 +3,37 @@
  * events of `Api`. It knows nothing of how it is reached: `serve` puts it on HTTP, tests call it in-process.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, join, resolve, sep } from 'node:path'
-import type { Manifest } from '@picreation/plugin-api'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { basename, join, sep } from 'node:path'
 import sharp from 'sharp'
-import { Backends, type PluginCredentials } from './backend'
+import { Backends } from './backend'
 import { codec, thumbnail } from './codec'
 import { Components } from './components'
 import { embeddedRecipe } from './embedded'
 import { fetchPicture } from './fetchPicture'
 import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from './delivery'
 import { useProxy } from './download'
-import { Downloads, requestSchema } from './downloads'
+import { Downloads } from './downloads'
 import { folderRoots, listFolder } from './files'
-import { PluginHost } from './pluginHost'
-import { installPlugin } from './pluginInstall'
 import { KeptRuns } from './keptRuns'
 import { Logs } from './logs'
-import { ModelLibrary, ruleSchema, toldSchema } from './modelLibrary'
-import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
+import { ModelLibrary } from './modelLibrary'
+import type { KernelParts } from './parts'
+import { PluginManager } from './pluginManager'
+import { PrefsStore } from './prefs'
 import { Project, writeAtomic } from './project'
-import { machineVault, type SecretStore, type Secrets } from './secrets'
+import { machineVault, type SecretStore } from './secrets'
 import { bindCalls } from './routes'
+import { backendsRoutes } from './routes/backends'
+import { pluginsRoutes } from './routes/plugins'
 import { Session } from './session'
 import { Shares, type Access } from './shares'
-import {
-  CALLS,
-  type Api,
-  type Channel,
-  type CredentialInfo,
-  type Events,
-  type PluginInfo,
-  type Plugins,
-  type PluginSetting,
-  type Session as SessionData,
-  type Settings,
-} from './shared/api'
+import { CALLS, type Api, type Channel, type Events, type Session as SessionData, type Settings } from './shared/api'
 import { day, extensionOf, type PicturePick } from './shared/delivery'
 import { ASSET_ID, defaultRecipe, isPictureAsset, readImage } from './shared/image'
 import type { NetSettings } from './shared/models'
-import { absolutePath, KernelError, type CallContext, type Handlers } from './shared/rpc'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, Workspace, type Prefs } from './workspace'
+import { KernelError, type CallContext, type Handlers } from './shared/rpc'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, Workspace } from './workspace'
 
 export interface KernelOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
@@ -95,9 +85,6 @@ const DOWNLOAD_MS = 10 * 60 * 1000
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
 const COMPONENT_CHECK_MS = 6 * 60 * 60 * 1000
 
-/** What a plugin's `register` says of a model file or folder, which it names by its full path. */
-const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') })
-
 /**
  * Opens the project used last (when it is gone, the default one) and returns the kernel. The plugins start after it
  * returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
@@ -105,81 +92,68 @@ const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') 
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version } = options
   const workspace = new Workspace(options.projectsDir, join(dataDir, 'prefs.json'))
+  const prefs = new PrefsStore(workspace)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const emit = <C extends Channel>(channel: C, payload: Events[C]) => {
     for (const listener of listeners.get(channel) ?? []) (listener as (payload: Events[C]) => void)(payload)
   }
 
   let session: Session | null = null
-  let prefs: Prefs = {}
-  let host: PluginHost | null = null
-  /** The plugins turned on, for the settings they declare. */
-  let manifests: Manifest[] = []
-  /** Everything the last look for plugins found, usable or not. */
-  let found: { plugins: FoundPlugin[]; problems: PluginProblem[] } = { plugins: [], problems: [] }
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
-  const vault = options.secrets ?? machineVault(join(dataDir, 'credentials.bin'))
-  let secrets: Secrets = {}
-
-  /** The settings a plugin declares, with what the user set. */
-  function pluginSettings(plugin: string): PluginSetting[] {
-    const manifest = manifests.find((m) => m.id === plugin)
-    return Object.entries(manifest?.settings ?? {}).map(([key, s]) => ({
-      plugin,
-      key,
-      ...s,
-      value: prefs.plugins?.[plugin]?.[key] ?? (s.type === 'folders' ? [] : s.type === 'choice' ? s.options[0]?.value : ''),
-    }))
-  }
-
-  /** The credentials a plugin declares, with whether each is saved; a secret's value never leaves the kernel. */
-  function pluginCredentials(plugin: string): CredentialInfo[] {
-    const manifest = manifests.find((m) => m.id === plugin) ?? found.plugins.find((p) => p.manifest.id === plugin)?.manifest
-    return Object.entries(manifest?.credentials ?? {}).map(([key, c]) => {
-      const value = secrets[plugin]?.[key]
-      return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
-    })
-  }
-
-  /** What a backend's plugin gets with every call, and the first credential it needs that is missing. */
-  function credentialsOf(plugin: string): PluginCredentials {
-    const fields = pluginCredentials(plugin)
-    const missing = fields.find((c) => !c.saved && !c.optional)
-    return { fields, values: { ...secrets[plugin] }, ...(missing ? { missing: missing.title } : {}) }
-  }
 
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
-  const preferences = () => ({ ...defaultPreferences(version), ...prefs.preferences })
-  const backends = new Backends(options.backend ?? 'moss', pluginSettings, credentialsOf, (info) => emit('backend', info))
-  const settings = (): Settings => prefs.settings ?? defaultSettings(backends.info().models)
-  const net = (): NetSettings => prefs.net ?? DEFAULT_NET
+  const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
+  // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
+  // closures reach `plugins`, which is built before any of them is called.
+  const backends = new Backends(
+    options.backend ?? 'moss',
+    (plugin) => plugins.settingsOf(plugin),
+    (plugin) => plugins.credentialsOf(plugin),
+    (info) => emit('backend', info),
+  )
+  const settings = (): Settings => prefs.value.settings ?? defaultSettings(backends.info().models)
+  const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
 
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
     join(dataDir, 'models'),
     (state) => {
       emit('models', state)
-      host?.models(library.dir, state.models)
+      plugins.models(library.dir, state.models)
     },
     (message) => logs.add('kernel', 'warn', message),
   )
   const queue = new Downloads(join(dataDir, 'downloads.json'), {
     changed: (downloads) => {
       emit('downloads', { downloads, net: net() })
-      host?.downloads(downloads)
+      plugins.downloads(downloads)
     },
     finished: async ({ file, urls, sha256, model }) => {
       if (file.startsWith(library.dir + sep)) await library.downloaded(file, { url: urls[0], ...(sha256 ? { sha256 } : {}), ...model })
     },
     error: (message) => logs.add('kernel', 'error', message),
   })
+  const plugins: PluginManager = new PluginManager({
+    dataDir,
+    builtIn: options.builtInPlugins,
+    pluginDirs: options.pluginDirs,
+    vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
+    prefs,
+    logs,
+    components,
+    backends,
+    library,
+    queue,
+    net,
+    changed: (info) => emit('plugins', info),
+  })
   /** Puts the network settings to work: in the kernel, the plugin host and the queue. */
   const applyNet = () => {
     const n = net()
     useProxy(n.proxy)
-    host?.proxy(n.proxy)
+    plugins.proxy(n.proxy)
     queue.limit(n.parallel, n.bandwidth)
   }
 
@@ -226,108 +200,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       kept,
     )
     session.resume()
-    prefs = { ...prefs, lastProject: dir }
-    await workspace.savePrefs(prefs)
+    await prefs.update({ lastProject: dir })
   }
 
   /** Opens another project; pages hear it and load the new session. */
   async function switchProject(dir: string, name: string): Promise<void> {
     await openProject(dir, name)
     emit('project', null)
-  }
-
-  const builtIn = options.builtInPlugins
-  /** Where plugins the user installs go; plugins' own data lives beside it, under plugins/<id>. */
-  const installedPlugins = join(dataDir, 'installed-plugins')
-  const isBuiltIn = (dir: string) => builtIn !== undefined && dir.startsWith(builtIn)
-
-  /** Every plugin found and where it stands, for the plugins section of settings. */
-  function pluginsInfo(): Plugins {
-    const off = new Set(prefs.disabledPlugins)
-    return {
-      plugins: found.plugins.map(({ manifest, dir, entry }): PluginInfo => {
-        const status = off.has(manifest.id) ? undefined : host?.status(manifest.id)
-        return {
-          id: manifest.id,
-          name: manifest.name,
-          version: manifest.version,
-          dir,
-          builtIn: isBuiltIn(dir),
-          enabled: !off.has(manifest.id),
-          state: off.has(manifest.id) ? 'off' : !entry ? 'idle' : (status?.state ?? 'starting'),
-          ...(status?.state === 'failed' ? { reason: status.reason } : {}),
-          settings: pluginSettings(manifest.id),
-          credentials: pluginCredentials(manifest.id),
-        }
-      }),
-      problems: found.problems,
-    }
-  }
-
-  /** Built-in plugins, the ones the user installed, then the extra folders. */
-  async function loadPlugins(): Promise<void> {
-    found = await discoverPlugins([...(builtIn ? [builtIn] : []), installedPlugins, ...(options.pluginDirs ?? [])])
-    const { plugins, problems } = found
-    for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
-    const off = new Set(prefs.disabledPlugins)
-    const on = plugins.filter((p) => !off.has(p.manifest.id))
-    manifests = on.map((p) => p.manifest)
-    const hosted = await Promise.all(
-      on.flatMap(({ manifest, entry }) => {
-        if (!entry) return []
-        const pluginData = join(dataDir, 'plugins', manifest.id)
-        return [
-          mkdir(pluginData, { recursive: true }).then(() => ({
-            id: manifest.id,
-            entry,
-            dataDir: pluginData,
-            settings: prefs.plugins?.[manifest.id] ?? {},
-            credentials: { ...secrets[manifest.id] },
-            backends: manifest.backends?.map((b) => b.id) ?? [],
-          })),
-        ]
-      }),
-    )
-    host = new PluginHost(hosted, {
-      catalog: (backend, catalog) => backends.catalog(backend, catalog),
-      library: (backend, state) => backends.library(backend, state),
-      status: () => emit('plugins', pluginsInfo()),
-      need: (id) => components.need(id),
-      log: (source, level, message) => logs.add(source, level, message),
-      shared: () => ({ dir: library.dir, models: library.list(), downloads: queue.list(), proxy: net().proxy }),
-      register: async (_, entry) => {
-        const { card, ...told } = registeredSchema.parse(entry)
-        await library.register({ ...told, ...(card ? { card } : {}) })
-      },
-      classify: (plugin, rule) => {
-        const parsed = ruleSchema.safeParse(rule)
-        if (parsed.success) library.classify(parsed.data)
-        else logs.add(plugin, 'error', `a model classifier rule was refused: ${parsed.error.message}`)
-      },
-      enqueue: async (plugin, id, wanted) => {
-        const { file, into, ...request } = requestSchema.parse(wanted)
-        const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
-        const target = resolve(root, file)
-        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
-        return queue.add(plugin, { ...request, file: target }, id)
-      },
-      cancelDownload: (plugin, id) => {
-        if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
-        queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'error', `could not cancel a download: ${String(error)}`))
-      },
-    })
-    backends.attach(
-      manifests.flatMap((m) => (m.backends ?? []).map((b) => ({ ...b, plugin: m.id }))),
-      host,
-    )
-    emit('plugins', pluginsInfo())
-  }
-
-  /** Stops the plugins and loads them again, after one was turned on or off, installed or removed. */
-  async function reloadPlugins(): Promise<void> {
-    await host?.stop()
-    host = null
-    await loadPlugins()
   }
 
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
@@ -368,7 +247,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return known.id
   }
 
+  const parts: KernelParts = {
+    version,
+    dataDir,
+    emit,
+    prefs,
+    workspace,
+    current,
+    openProject: switchProject,
+    logs,
+    components,
+    backends,
+    library,
+    queue,
+    shares,
+    plugins,
+    net,
+    settings,
+    preferences,
+  }
+
   const handlers: Handlers<typeof CALLS> = {
+    ...pluginsRoutes(parts),
+    ...backendsRoutes(parts),
     async session(): Promise<SessionData> {
       const s = current()
       const data: SessionData = {
@@ -380,7 +281,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         runs: s.runs.states(),
         settings: settings(),
         preferences: preferences(),
-        plugins: pluginsInfo(),
+        plugins: plugins.info(),
         components: components.list(),
         models: library.state(),
         downloads: { downloads: queue.list(), net: net() },
@@ -422,18 +323,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
       return missing
     },
-    async saveSettings(next) {
-      prefs = { ...prefs, settings: next }
-      await workspace.savePrefs(prefs)
-    },
-    async savePreferences(next) {
-      prefs = { ...prefs, preferences: next }
-      await workspace.savePrefs(prefs)
-    },
+    saveSettings: (next) => prefs.update({ settings: next }),
+    savePreferences: (next) => prefs.update({ preferences: next }),
     async moveProjects(dir) {
       workspace.projects = dir
-      prefs = { ...prefs, projects: workspace.projects }
-      await workspace.savePrefs(prefs)
+      await prefs.update({ projects: workspace.projects })
       return workspace.projects
     },
     async newProject() {
@@ -448,41 +342,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     check: (node, recipe) => current().check(node, recipe),
     stepsCost: (node) => current().stepsCost(node),
-    async useBackend(id) {
-      backends.use(id)
-      prefs = { ...prefs, backend: id }
-      await workspace.savePrefs(prefs)
-    },
-    async savePluginSetting(plugin, key, value) {
-      const setting = pluginSettings(plugin).find((s) => s.key === key)
-      if (!setting) throw new KernelError('not-found', `no setting ${key} in ${plugin}`)
-      const ok =
-        setting.type === 'file'
-          ? typeof value === 'string'
-          : setting.type === 'choice'
-            ? setting.options?.some((o) => o.value === value)
-            : Array.isArray(value) && value.every((v) => typeof v === 'string')
-      if (!ok) throw new KernelError('invalid', `setting ${setting.key} does not take ${JSON.stringify(value)}`)
-      const values = { ...prefs.plugins?.[setting.plugin], [setting.key]: value }
-      prefs = { ...prefs, plugins: { ...prefs.plugins, [setting.plugin]: values } }
-      await workspace.savePrefs(prefs)
-      host?.settings(setting.plugin, values)
-      backends.refresh()
-    },
-    async saveCredential(plugin, key, value) {
-      const credential = pluginCredentials(plugin).find((c) => c.key === key)
-      if (!credential) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
-      const { [credential.key]: _replaced, ...others } = secrets[credential.plugin] ?? {}
-      const values = value.trim() ? { ...others, [credential.key]: value.trim() } : others
-      const next = { ...secrets, [credential.plugin]: values }
-      await vault.save(next)
-      secrets = next
-      host?.credentials(credential.plugin, values)
-      emit('plugins', pluginsInfo())
-      backends.refresh()
-    },
-    balance: () => backends.balance(),
-    libraryCall: (method, args) => backends.libraryCall(method, args),
     importModels: (paths) => library.import(paths),
     forgetModels: (path) => library.forget(path),
     removeModel: (id) => library.remove(id),
@@ -493,32 +352,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     cancelDownload: (id) => queue.cancel(id),
     clearDownloads: () => queue.clear(),
     async saveNetSettings(settings) {
-      prefs = { ...prefs, net: settings }
-      await workspace.savePrefs(prefs)
+      await prefs.update({ net: settings })
       applyNet()
       emit('downloads', { downloads: queue.list(), net: net() })
-    },
-    async enablePlugin(id, on) {
-      if (!found.plugins.some((p) => p.manifest.id === id)) throw new KernelError('not-found', `no plugin ${id}`)
-      const off = new Set(prefs.disabledPlugins)
-      if (on) off.delete(id)
-      else off.add(id)
-      prefs = { ...prefs, disabledPlugins: [...off] }
-      await workspace.savePrefs(prefs)
-      await reloadPlugins()
-    },
-    async installPlugin(source) {
-      const taken = new Set(found.plugins.filter((p) => isBuiltIn(p.dir)).map((p) => p.manifest.id))
-      const manifest = await installPlugin(source, installedPlugins, taken)
-      await reloadPlugins()
-      return manifest.name
-    },
-    async removePlugin(id) {
-      const plugin = found.plugins.find((p) => p.manifest.id === id)
-      if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
-      if (isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')
-      await rm(plugin.dir, { recursive: true, force: true })
-      await reloadPlugins()
     },
     componentInstall: (id) => components.install(componentId(id)),
     componentRemove: (id) => components.remove(componentId(id)),
@@ -614,8 +450,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The plugins stop first, so no backend hears its runs cancelled: they are kept and picked up at the next start.
       // The session closes in the same tick, before its runs hear their requests fail, so it keeps them rather than
       // forgetting them as failed.
-      const stopped = host?.stop()
-      host = null
+      const stopped = plugins.stop()
       const closing = session?.close(true)
       await stopped
       await queue.close()
@@ -627,17 +462,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   await mkdir(dataDir, { recursive: true })
   await shares.load()
-  prefs = await workspace.prefs()
-  try {
-    secrets = await vault.load()
-  } catch (error) {
-    // Without them a provider asks for its key again; the app itself still works.
-    logs.add('kernel', 'error', `could not read the saved credentials: ${error instanceof Error ? error.message : String(error)}`)
-    notice = '保存的插件凭据无法读取，需要重新填写。'
-  }
-  if (!options.backend && prefs.backend) backends.use(prefs.backend)
-  if (prefs.projects) workspace.projects = prefs.projects
-  const last = prefs.lastProject
+  await prefs.load()
+  notice = await plugins.loadSecrets()
+  const { backend, projects, lastProject: last } = prefs.value
+  if (!options.backend && backend) backends.use(backend)
+  if (projects) workspace.projects = projects
   let opened = false
   if (last) {
     try {
@@ -657,8 +486,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   void components.detect().then(() => components.check())
   const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)
   checking.unref()
-  loadPlugins().catch((error: unknown) =>
-    logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
-  )
+  plugins
+    .load()
+    .catch((error: unknown) =>
+      logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
+    )
   return kernel
 }
