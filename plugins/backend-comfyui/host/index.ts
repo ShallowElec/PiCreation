@@ -1,7 +1,8 @@
 /**
- * Makes pictures with ComfyUI, one the user runs at the address in the plugin's credentials (http://127.0.0.1:8188
- * when none is saved). Each checkpoint it can load is a model that runs in a built-in workflow; each workflow the user
- * exported in API format into one of the folders in the settings is a model of its own, filled in from the request.
+ * Makes pictures with ComfyUI: one the user runs, at the address in the plugin's credentials, else the one PiCreation
+ * installed and runs itself (see managed.ts), else one at ComfyUI's usual http://127.0.0.1:8188. Each checkpoint it can
+ * load is a model that runs in a built-in workflow; each workflow the user exported in API format into one of the
+ * folders in the settings is a model of its own, filled in from the request.
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
  */
 import { randomInt } from 'node:crypto'
@@ -14,6 +15,7 @@ import type {
   GenerateRequest,
   JobContext,
   JobState,
+  Library,
   LogLevel,
   Made,
   ModelChoice,
@@ -21,6 +23,7 @@ import type {
   PluginContext,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued } from './client.ts'
+import { Managed } from './managed.ts'
 import { builtIn, capabilitiesOf, fill, isGraph, type Graph } from './workflows.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:8188'
@@ -44,8 +47,17 @@ interface Workflow {
   capabilities: Capability[]
 }
 
-/** What a run kept to be picked up after a restart: the queued workflow, the server it is on and the seed it has. */
-type Kept = Queued & { server: string; seed: number }
+/**
+ * What a run kept to be picked up after a restart: the queued workflow, the server it is on, whether that is the
+ * plugin's own ComfyUI, and the seed it has.
+ */
+type Kept = Queued & { server: string; managed: boolean; seed: number }
+
+/**
+ * A ComfyUI the plugin installs and runs, as its library shows it, with the address it answers at once started; null
+ * when none is installed. `idle` says no run uses it but the one asking, so it may be started again (see managed.ts).
+ */
+export type Runner = Library & { url(idle: boolean): Promise<string | null> }
 
 /** What the backend needs of its plugin's context. */
 export type Host = Pick<PluginContext, 'credentials' | 'settings'> & { log(message: string, level: LogLevel): void }
@@ -64,6 +76,7 @@ async function outputOf(file: string, r: GenerateRequest): Promise<Output | null
 
 export class ComfyBackend implements Backend {
   readonly id = 'comfyui'
+  readonly library: Runner | undefined
   readonly #host: Host
   readonly #listeners = new Set<() => void>()
   #offers: Offers | null = null
@@ -72,11 +85,14 @@ export class ComfyBackend implements Backend {
   #base = DEFAULT_URL
   /** Bumped by every refresh, so a slower earlier one does not overwrite a later one. */
   #refreshes = 0
+  /** Runs under way, so the plugin's own ComfyUI is never restarted under one. */
+  #runs = 0
   /** Workflow files already reported as unusable, so each is logged once and not every refresh. */
   readonly #skipped = new Set<string>()
 
-  constructor(host: Host) {
+  constructor(host: Host, managed?: Runner) {
     this.#host = host
+    this.library = managed
   }
 
   catalog(): BackendCatalog {
@@ -111,18 +127,27 @@ export class ComfyBackend implements Backend {
     return () => this.#listeners.delete(listener)
   }
 
-  #comfy(server: string | undefined): Comfy {
-    return new Comfy(server || DEFAULT_URL, (message) => this.#host.log(message, 'warn'))
+  #comfy(server: string): Comfy {
+    return new Comfy(server, (message) => this.#host.log(message, 'warn'))
+  }
+
+  /** The ComfyUI to use: the one at the address saved, else the managed one, started if need be, else the usual one. */
+  async #address(saved: string | undefined, idle: boolean): Promise<{ url: string; managed: boolean }> {
+    if (saved) return { url: saved, managed: false }
+    const managed = await this.library?.url(idle)
+    return managed ? { url: managed, managed: true } : { url: DEFAULT_URL, managed: false }
   }
 
   /** Asks ComfyUI what it offers and reads the workflow folders again; tells listeners when that changed. */
   async refresh(): Promise<void> {
     const refresh = ++this.#refreshes
-    const comfy = this.#comfy(this.#host.credentials.get('url'))
-    const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
+    const saved = this.#host.credentials.get('url')
+    let comfy = this.#comfy(saved || DEFAULT_URL)
     let offers: Offers | null = null
     let problem: string | undefined
     try {
+      comfy = this.#comfy((await this.#address(saved, this.#runs === 0)).url)
+      const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
       const [[checkpoints], [samplers, schedulers], [loras], [vaes]] = await Promise.all([
         comfy.options('CheckpointLoaderSimple', ['ckpt_name'], signal),
         comfy.options('KSampler', ['sampler_name', 'scheduler'], signal),
@@ -132,6 +157,8 @@ export class ComfyBackend implements Backend {
       offers = { checkpoints: checkpoints!, samplers: samplers!, schedulers: schedulers!, loras: loras!, vaes: vaes! }
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
+      if (!saved && this.library?.state().items[0]?.state === 'available')
+        problem = '未找到 ComfyUI：可在「设置 › 引擎」中安装由 PiCreation 运行的 ComfyUI，或在插件设置中填写已在运行的 ComfyUI 的地址'
     }
     const workflows = await this.#readWorkflows()
     if (refresh !== this.#refreshes) return
@@ -199,14 +226,28 @@ export class ComfyBackend implements Backend {
 
   async #run(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
     if (r.kind !== 'image') throw new Error('ComfyUI 后端只能生成图片')
-    const comfy = this.#comfy(kept?.server ?? job.credentials['url'])
+    this.#runs++
+    try {
+      return await this.#make(r, job, kept)
+    } finally {
+      this.#runs--
+    }
+  }
+
+  async #make(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
+    const address = await this.#address(job.credentials['url'], this.#runs === 1)
     const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
     const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
-    // A workflow the server no longer has, because it restarted too, runs again from the start.
-    let images: Image[] | null = kept && (await comfy.resume(kept, follow))
+    let comfy = this.#comfy(kept?.server ?? address.url)
+    // The plugin's own ComfyUI takes a new port each time it starts, so one kept from before then is gone, and its
+    // queue with it. A workflow the server no longer has, because it restarted too, runs again from the start.
+    const gone = kept?.managed && kept.server !== address.url
+    if (gone) this.#host.log(`the ComfyUI ${kept.prompt} was queued on has started again since; running it again`, 'info')
+    let images: Image[] | null = kept && !gone ? await comfy.resume(kept, follow) : null
     if (!images) {
+      comfy = this.#comfy(address.url)
       const graph = await this.#graph(r, comfy, seed)
-      images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server: comfy.base, seed }))
+      images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server: address.url, managed: address.managed, seed }))
     }
     job.progress({ phase: '取回结果', fraction: 1 })
     const outputs: Output[] = []
@@ -223,14 +264,21 @@ export class ComfyBackend implements Backend {
 }
 
 export function activate(context: PluginContext): void {
-  const backend = new ComfyBackend({
-    credentials: context.credentials,
-    settings: context.settings,
-    log: (message, level) => context.log(message, level),
-  })
+  const log = (message: string, level: LogLevel) => context.log(message, level)
+  const managed = new Managed({ ...context, log })
+  const backend = new ComfyBackend({ credentials: context.credentials, settings: context.settings, log }, managed)
   context.backends.register(backend)
   context.credentials.onChange(() => void backend.refresh())
   context.settings.onChange(() => void backend.refresh())
-  void backend.refresh()
+  // An install that finished or was removed changes which ComfyUI there is; its progress does not.
+  let installed = ''
+  managed.onChange(() => {
+    const now = JSON.stringify(managed.state().items.map((i) => i.state === 'installed' || i.state === 'update'))
+    if (now === installed) return
+    installed = now
+    void backend.refresh()
+  })
+  // Reading the install fails only into the engine's state, which says why.
+  void managed.start()
   setInterval(() => void backend.refresh(), REFRESH_MS).unref()
 }
