@@ -81,6 +81,8 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 大多数云端后端是一份服务商定义（`packages/provider-kit/src/definition.ts`）：用 zod 校验、以 `schemaVersion` 标明版本的 JSON，写明各区域的 API 地址、请求如何登录（用插件凭据填写的请求头或查询参数）、各个模型及其能力、取值限制、通常耗时和价格规则（按次、按秒或按百万像素，可按档位、尺寸和能力区分），以及每种能力由哪个操作完成。操作用模板从 `GenerateRequest` 写出请求（描述、尺寸、宽高比、种子、时长，输入图片可作为 data URL、base64、multipart 文件或先上传，蒙版也可转成某些 API 要求的透明蒙版），再按路径读取应答：要么直接拿到文件，要么记下任务 id，以逐渐变长的间隔轮询、取回结果，并能取消。出错的应答按定义列出的错误码（安全审核拒绝、余额不足、密钥错误）或按状态码变成正式的中文提示；429，以及带 Retry-After 的 503，按要求的时间等待，没有说明时按指数退避，最多再试三次。记录的花费以应答给出的为准，没有时用估算值。插件调用 `context.providers.define(definition, hooks)`，其中小的钩子函数处理定义表达不了的变量或应答，再注册得到的后端。这套实现放在应用里而不是每个插件里，因为安装后的插件没有 `node_modules`；插件的测试用 `@picreation/provider-kit/testing` 运行自己的定义：一个按 fixture 应答的本地 HTTP 服务器，所有请求不论原本发往哪个主机都会发到它。内置的服务商有 fal.ai、OpenAI、Black Forest Labs、Google Gemini 和火山方舟（`plugins/provider-*`），各自的 README 列出编写时依据的 API 文档。
 
+用户自己运行的出图服务也是后端，各是一个直接使用该服务 API 的插件，而不是服务商定义，因为它们能提供什么取决于服务上装了什么：`plugins/backend-a1111` 连接以 `--api` 启动的 AUTOMATIC1111 或 Forge WebUI，地址写在它的凭据里。它用到的接口和尚未确定的地方见其 README。
+
 页面能看到所有就绪后端的模型，排在当前后端的模型之后，每个模型都标明由哪个后端运行；生成、检查和编辑步骤都交给提供该配方所用模型的后端，所以本地模型和云端模型可以在同一张画布上并用。模型选择按后端分组，云端后端标有「云端」并显示每次的价格，还缺 API 密钥的后端会链接到它所属插件的设置。
 
 插件连接服务商需要的东西，比如 API 密钥、令牌、区域或地址，在清单的 `credentials` 下声明，类型为 `secret` 或 `text`，并注明是否选填。内核把它们放在项目和偏好设置之外，存在 `SecretStore` 里（`packages/kernel/src/secrets.ts`）：默认是数据文件夹里一个 AES-256-GCM 加密文件，只有当前用户可读，密钥由本机和当前账户派生，复制到别处无法打开；有系统钥匙串的外壳可以通过 `KernelOptions.secrets` 传入自己的实现。每次调用都会把它们交给后端，插件在运行之外需要它们时（比如列出某台服务器上的模型要用它的地址）通过 `context.credentials` 读取；缺少非选填的凭据时拒绝运行。页面用 `saveCredential` 设置凭据，在设置里当前后端和每个插件下都能填写；保存后，密钥只显示为已保存，不会把值发回页面。
