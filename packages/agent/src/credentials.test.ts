@@ -1,4 +1,5 @@
 import type { Credential } from '@earendil-works/pi-ai'
+import { manifestSchema } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { agentVault, type SecretStore } from './credentials'
 
@@ -48,7 +49,7 @@ describe('agentVault', () => {
     await Promise.all([credentials.modify('anthropic', async () => key('a')), credentials.modify('openrouter', async () => key('b'))])
     expect(store.data()).toEqual({
       'picreation.openai': { apiKey: 'sk-plugin' },
-      'picreation.agent': { anthropic: JSON.stringify(key('a')), openrouter: JSON.stringify(key('b')) },
+      'picreation.agent.credentials': { anthropic: JSON.stringify(key('a')), openrouter: JSON.stringify(key('b')) },
     })
   })
 
@@ -66,5 +67,15 @@ describe('agentVault', () => {
     const [a, b] = await Promise.all([vault.deviceId(), vault.deviceId()])
     expect(a).toMatch(/^[0-9a-f-]{36}$/)
     expect([b, await agentVault(store).deviceId()]).toEqual([a, a])
+  })
+
+  it('keeps its secrets under names no plugin id can take, so no plugin is handed them', async () => {
+    const store = memoryStore()
+    const vault = agentVault(store)
+    await vault.credentials.modify('anthropic', async () => key('a'))
+    await vault.deviceId()
+    const names = Object.keys(store.data())
+    expect(names).toHaveLength(2)
+    expect(names.filter((name) => manifestSchema.shape.id.safeParse(name).success)).toEqual([])
   })
 })

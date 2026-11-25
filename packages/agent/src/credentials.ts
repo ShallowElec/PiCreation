@@ -7,9 +7,10 @@ export interface SecretStore {
   save(secrets: Record<string, Record<string, string>>): Promise<void>
 }
 
+// The plugin manager hands a plugin every secret under its id, and plugin ids are publisher.name, so the agent keeps
+// its own under names with a third part that no plugin can take.
 /** pi's credentials, as JSON by pi provider id. */
-const CREDENTIALS = 'picreation.agent'
-/** Not a plugin id (those are publisher.name), so no plugin's secrets can land here. */
+const CREDENTIALS = 'picreation.agent.credentials'
 const DEVICE = 'picreation.agent.device'
 
 /** Runs tasks one after another; a failed task fails its caller and the next still runs. */

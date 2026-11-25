@@ -61,11 +61,11 @@ describe('createAgentModels', () => {
     await expect(models.login(provider.id, missing, answering('x'))).rejects.toThrow(`does not support ${missing} login`)
   })
 
-  it('keeps an API key in the vault under picreation.agent and resolves the newest Opus with it', async () => {
+  it('keeps an API key in the vault under picreation.agent.credentials and resolves the newest Opus with it', async () => {
     const secrets = memoryStore()
     const models = createAgentModels({ providers: [anthropic], secrets })
     await models.login('anthropic', 'api_key', answering('sk-ant-test'))
-    expect(JSON.parse(secrets.data()['picreation.agent']?.anthropic ?? '{}')).toEqual({ type: 'api_key', key: 'sk-ant-test' })
+    expect(JSON.parse(secrets.data()['picreation.agent.credentials']?.anthropic ?? '{}')).toEqual({ type: 'api_key', key: 'sk-ant-test' })
     expect((await models.status())[0]?.loggedIn).toBe('api_key')
     expect((await models.resolve('anthropic')).id).toBe('claude-opus-5-5')
   })
