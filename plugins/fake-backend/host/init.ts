@@ -1,14 +1,15 @@
 /**
  * How the stand-in honours an input picture: it mixes the painted scene into the picture to redraw, by the request's
  * strength and, with a mask, only where the mask is white, so a redraw or an inpaint visibly changes what it should and
- * keeps the rest. Only PNG inputs are read; this stand-in has no decoder for JPEG or WebP, and draws over those.
+ * keeps the rest. Only PNG inputs are read, here and for a video's first and last frames; this stand-in has no decoder
+ * for JPEG or WebP, and draws over those.
  */
 import { readFile } from 'node:fs/promises'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { decodePng, isPng } from './png.ts'
 
 /** A PNG's pixels sampled to `width` × `height`, nearest pixel; null for a file that is not a PNG. */
-async function readSized(path: string, width: number, height: number): Promise<Uint8Array | null> {
+export async function readSized(path: string, width: number, height: number): Promise<Uint8Array | null> {
   const bytes = await readFile(path)
   if (!isPng(bytes)) return null
   const png = decodePng(bytes)

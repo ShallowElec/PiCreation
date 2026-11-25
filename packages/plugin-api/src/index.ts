@@ -10,6 +10,7 @@ export type {
   Cost,
   GenerateRequest,
   JobContext,
+  JobState,
   Limits,
   Made,
   MediaKind,

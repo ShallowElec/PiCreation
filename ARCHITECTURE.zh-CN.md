@@ -24,7 +24,7 @@
 
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入；返回结果的 JSON，或带 4xx、5xx 状态码的 `{ error }`。
 - 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`）。
-- 图片、视频和声音是 `GET /assets/<id>`；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
+- 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
 - 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
 
@@ -54,6 +54,8 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 生成队列（`packages/kernel/src/runs.ts`）按请求顺序一次跑一张图，用的是入队时那张图的配方和输入；一次运行是生成这张图，或者跑它的编辑步骤。生成时按张数逐张向当前后端发请求（`packages/kernel/src/backend.ts`），每个请求写进一个专属的空文件夹，内核再把生成的文件复制进项目。生成图片时，后端可以反复改写内核在请求里指定的预览 PNG，并在进度里告知（`Progress.preview`）；内核立即读取，只在内存里保留最新的一张，计数写在运行状态里，运行结束即丢弃。后端报告进度却不给完成比例时，按已用时间与模型声明的一次生成通常耗时来估算，且不会估到完成。生成完的图由一条 `system` 命令加入，所以撤销能撤回生成前后的编辑，但不会单独撤回一次生成。
 
+这类运行在进行期间保存在磁盘上，位于数据文件夹的 `runs/` 下，每个项目一个文件（`packages/kernel/src/keptRuns.ts`）：入队时的任务、已完成请求的结果，以及服务商接下的那个请求由后端交出的状态。退出应用时先停插件、再停运行，所以后端不会收到取消；项目再次打开时，保存的运行重新入队：带状态的请求交给后端的 `resume` 收取结果，其余的重新运行。运行结束、失败或被取消后就不再保存；打开另一个项目会取消前一个项目的运行。
+
 图片通过 `importImage`（页面手里的字节）或 `importUrl`（内核自己下载的 http 或 https 地址，最多 50 MB、30 秒，`packages/kernel/src/fetchPicture.ts`；GIF、AVIF、HEIF 和 TIFF 转成 PNG）进入项目。之后 `pictureInfo` 给出存下的图的尺寸和文件里带的配方（`embedded.ts`）：PiCreation 自己的，A1111 和 Forge 的 `parameters`（PNG 文本、EXIF UserComment 或 XMP），或 ComfyUI 的 `prompt` 或 `workflow` 图，叠加在新图默认的配方上。这样的图导入时带着这份配方，可以重新生成。在画布上，粘贴或拖入（`canvas/incoming.ts`）可以带来在 PiCreation 里复制的图、图片文件、复制或拖入的网页中的图片或图片地址、配方文件的文本，其他文字则作为新图的描述；图片落在指针周围，不与其他图重叠，落在一张图的左边缘时像连线一样成为它的输入。
 
 画布（`apps/desktop/src/renderer/canvas/`）是 DOM，由一个 CSS 变换（即摄像机）移动。选中的图下方，以及还没生成的新图下方，有一条配方条，放大多数生成要用的设置。打开一张图时，同一个摄像机倾斜进 3D，在图下方叠出几张和图一样大的卡片，每张对应一组不常改的设置（采样、LoRA、模型、输入），卡片上只写这一层是什么。摄像机一次正对一张卡片，旁边的面板用来改这张卡片的设置。
@@ -72,7 +74,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
 
-后端（`packages/plugin-api/src/backend.ts`）在目录里说明它能提供什么：它的模型，每个模型具备的能力（文生图或文生视频、重绘、局部重绘、参考图、构图控制、由首帧和尾帧生成视频、声音……）、接受的取值（尺寸、步数、时长、帧率）以及一次生成通常耗时多久。请求说明要生成什么，并写进指定的文件夹；`generate` 返回生成的文件（图片、视频或声音，附尺寸、时长、帧率、类型，以及视频的封面图）、所用种子和花费。`check` 在运行前说明能否运行、大约多久和大约花费多少。演示后端（`plugins/fake-backend`）按描述里的词和参数画一张场景，每一步耗时 `PICREATION_MOCK_STEP_MS`。
+后端（`packages/plugin-api/src/backend.ts`）在目录里说明它能提供什么：它的模型，每个模型具备的能力（文生图或文生视频、重绘、局部重绘、参考图、构图控制、由首帧和尾帧生成视频、声音……）、接受的取值（尺寸、步数、时长、帧率）以及一次生成通常耗时多久。请求说明要生成什么，并写进指定的文件夹；`generate` 返回生成的文件（图片、视频或声音，附尺寸、时长、帧率、类型，以及视频的封面图）、所用种子和花费。服务商接下任务后，后端交出用来重新找到它的状态（`JobContext.submitted`），重启后由 `resume` 据此完成。`check` 在运行前说明能否运行、大约多久和大约花费多少。演示后端（`plugins/fake-backend`）按描述里的词和参数画一张场景，每一步耗时 `PICREATION_MOCK_STEP_MS`；它还有一个视频模型，像服务商的任务一样运行：提交、轮询 30 步的时间、计费，最后写成由未压缩（I_PCM）帧组成的 H.264 MP4，不需要编码器。
 
 插件的 host 入口都在同一个插件宿主进程里运行，由内核 fork 出来（`packages/kernel/src/plugin-host/`）。它依次 import 每个入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告，后面的照常运行。同步的死循环仍会卡住宿主。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。宿主进程意外退出时，内核最多重启它 3 次，之后不再重启；有两次崩溃时都正在激活的插件从此停用，其他插件照常激活。这是按时间判断的，所以一个在激活之后才把宿主弄崩的插件，可能让另一个插件背锅。每记一次都用掉 3 次重启中的一次，所以如果有两个插件都在激活时弄崩宿主，重启次数会用完，宿主就此停下。窗口始终正常工作。
 

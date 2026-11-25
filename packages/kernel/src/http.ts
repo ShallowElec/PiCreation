@@ -1,8 +1,8 @@
 /**
  * The kernel on HTTP, the one way shells and pages reach it: calls as `POST /rpc/<name>` with a JSON array of
  * arguments, pushed events as one Server-Sent Events stream at `GET /events` (event name = channel), pictures, videos
- * and sound at `GET /assets/<id>` and small pictures at `GET /thumbs/<id>`, a running picture's newest preview at
- * `GET /previews/<node>`, imports as
+ * and sound at `GET /assets/<id>` (with byte ranges, so a video can be sought without loading it all) and small
+ * pictures at `GET /thumbs/<id>`, a running picture's newest preview at `GET /previews/<node>`, imports as
  * `POST /assets`, and the web UI itself from `webRoot`.
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`.
@@ -17,7 +17,9 @@
  * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
  */
 import { timingSafeEqual } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { pipeline } from 'node:stream/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
@@ -103,6 +105,44 @@ const writer = (res: ServerResponse) => (chunk: Uint8Array) =>
     res.once('close', () => reject(new Error('the download was stopped')))
   })
 
+/**
+ * Sends a file, or the one byte range a `Range` header asks for, which is how a browser seeks in a video; false when
+ * there is no such file. Several ranges in one request are answered with the whole file, which the standard allows.
+ */
+async function sendFile(req: IncomingMessage, res: ServerResponse, path: string, type: string): Promise<boolean> {
+  const size = await stat(path).then(
+    (s) => (s.isFile() ? s.size : null),
+    (error: unknown) => {
+      if (missing(error)) return null
+      throw error
+    },
+  )
+  if (size === null) return false
+  const headers = { 'content-type': type, 'cache-control': IMMUTABLE, 'accept-ranges': 'bytes' }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  let [start, end] = [0, size - 1]
+  if (range && (range[1] || range[2])) {
+    // `bytes=-n` is the last n bytes.
+    ;[start, end] = range[1]
+      ? [Number(range[1]), range[2] ? Math.min(Number(range[2]), size - 1) : size - 1]
+      : [Math.max(0, size - Number(range[2])), size - 1]
+    if (start > end || start >= size) {
+      res.writeHead(416, { 'content-range': `bytes */${size}` }).end()
+      return true
+    }
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 })
+  } else res.writeHead(200, { ...headers, 'content-length': size })
+  if (size === 0) {
+    res.end()
+    return true
+  }
+  // A browser that seeks again drops the request it no longer needs; that is not a failure.
+  await pipeline(createReadStream(path, { start, end }), res).catch((error: unknown) => {
+    if (!res.destroyed) throw error
+  })
+  return true
+}
+
 const NOT_SHARED = '此分享链接无效或已被撤销。'
 
 const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
@@ -155,20 +195,14 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     })
   }
 
-  async function picture(res: ServerResponse, kind: string, id: string) {
-    const bytes = kind === 'thumbs' ? await kernel.thumbnail(id) : await readAsset(id)
-    if (!bytes) return fail(res, 404, 'no such picture')
-    const type = kind === 'thumbs' ? 'image/jpeg' : (TYPES[extname(id)] ?? 'application/octet-stream')
-    res.writeHead(200, { 'content-type': type, 'cache-control': IMMUTABLE }).end(bytes)
-  }
-
-  async function readAsset(id: string): Promise<Buffer | null> {
+  async function picture(req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
+    if (kind === 'thumbs') {
+      const bytes = await kernel.thumbnail(id)
+      if (!bytes) return fail(res, 404, 'no such picture')
+      return res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': IMMUTABLE }).end(bytes)
+    }
     const path = kernel.assetPath(id)
-    if (!path) return null
-    return readFile(path).catch((error: unknown) => {
-      if (missing(error)) return null
-      throw error
-    })
+    if (!path || !(await sendFile(req, res, path, TYPES[extname(id)] ?? 'application/octet-stream'))) fail(res, 404, 'no such picture')
   }
 
   /** A share link's requests: the page, the share's data and pictures, and likes; all need the share's key. */
@@ -268,7 +302,7 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
     if (!get) return fail(res, 405, 'not allowed')
     if (pathname === '/events') return events(req, res)
-    if ((first === 'assets' || first === 'thumbs') && rest) return picture(res, first, rest)
+    if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')
       if (!download) return fail(res, 404, '下载已过期，请重新导出')
