@@ -627,7 +627,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     }
     const rect = target ? byId.get(target)?.rect : undefined
     if (!target || !rect) return { target, zone: 'reference' }
-    const usable = roles.filter((r) => !connectBlocker(doc, from, target, r, backend.inputs, rewire))
+    const usable = roles.filter((r) => !connectBlocker(doc, from, target, r, backend, rewire))
     return { target, zone: socketAt(rect, world.y, usable) }
   }
 
@@ -643,7 +643,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       return world.y >= rect.y && world.y <= rect.y + rect.h && world.x >= rect.x - SOCKET_REACH / 2 / z && world.x <= rect.x + reach
     })
     if (!hit) return null
-    const usable = roles.filter((r) => !connectBlocker(doc, null, hit.node.id, r, backend.inputs))
+    const usable = roles.filter((r) => !connectBlocker(doc, null, hit.node.id, r, backend))
     return { node: hit.node.id, zone: socketAt(hit.rect, world.y, usable) }
   }
 
@@ -1146,15 +1146,16 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       ? {
           zone: link.zone,
           blockers: Object.fromEntries(
-            roles.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend.inputs, link.rewire)]),
+            roles.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
           ) as Record<Role, string | null>,
         }
       : dropping?.into
         ? {
             zone: dropping.into.zone,
-            blockers: Object.fromEntries(
-              roles.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend.inputs)]),
-            ) as Record<Role, string | null>,
+            blockers: Object.fromEntries(roles.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)])) as Record<
+              Role,
+              string | null
+            >,
           }
         : null
   const zonesOn = link?.target ?? dropping?.into?.node ?? null

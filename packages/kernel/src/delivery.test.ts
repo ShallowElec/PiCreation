@@ -26,7 +26,7 @@ afterAll(async () => {
 const recipe = (prompt: string, seed: number): Recipe => ({
   ...defaultRecipe(
     { model: 'moss-image', tier: 'high', width: 128, height: 96, count: 1 },
-    { models: [], samplers: [], schedulers: [], inputs: { init: true, references: true, controls: [] } },
+    { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] },
   ),
   prompt,
   negative: '模糊',

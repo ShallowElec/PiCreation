@@ -46,7 +46,7 @@ import {
   type PicturePick,
   type SheetOptions,
 } from './shared/delivery'
-import { ASSET_ID, defaultRecipe, readImage } from './shared/image'
+import { ASSET_ID, defaultRecipe, isPictureAsset, readImage } from './shared/image'
 import type { NetSettings } from './shared/models'
 import {
   DEFAULT_NET,
@@ -541,7 +541,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     preview: (node) => session?.runs.preview(node) ?? null,
     async thumbnail(id) {
       const path = session?.project.assetPath(id)
-      return path ? thumbnailAt(id, path) : null
+      return path && isPictureAsset(id) ? thumbnailAt(id, path) : null
     },
     thumbnailAt,
     async exportPictures(options, folder, job) {
@@ -595,6 +595,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const o = shareSchema.parse({ pictures: picks, title })
       const s = current()
       const pictures = await picturesOf(o.pictures)
+      if (pictures.some((p) => p.kind !== 'image')) throw new Error('分享链接只能分享图片，请不要选择视频')
       return shares.create(
         s.project.dir,
         o.title || s.project.name,

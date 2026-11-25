@@ -76,7 +76,7 @@ describe('Project', () => {
     })
     expect(params.results[0]?.made.recipe).toEqual(params.recipe)
     expect(JSON.parse(await readFile(join(dir, 'project.v1.json'), 'utf8'))).toEqual(v1)
-    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 2, app: '0.2.0' })
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 3, app: '0.2.0' })
   })
 
   it('refuses a project saved by a later version of the app, and says to update', async () => {

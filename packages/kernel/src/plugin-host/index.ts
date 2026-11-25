@@ -1,14 +1,6 @@
 // The plugin host process: activates each plugin's host entry in turn, keeps the backends they register, and answers
 // the kernel's calls to them. The kernel forks it with an IPC channel.
-import type {
-  ComponentId,
-  DownloadInfo,
-  DownloadQueue,
-  ImageBackend,
-  ModelEntry,
-  ModelLibrary,
-  PluginContext,
-} from '@picreation/plugin-api'
+import type { Backend, ComponentId, DownloadInfo, DownloadQueue, ModelEntry, ModelLibrary, PluginContext } from '@picreation/plugin-api'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { download, useProxy } from '../download.ts'
@@ -24,7 +16,7 @@ const LIBRARY_EVERY_MS = 250
 const send = (message: HostMessage) => process.send?.(message)
 const settings = new Map<string, Record<string, unknown>>()
 const settingsListeners = new Map<string, Set<() => void>>()
-const backends = new Map<string, ImageBackend>()
+const backends = new Map<string, Backend>()
 const calls = new Map<number, AbortController>()
 const needs = new Map<number, { resolve(path: string): void; reject(error: Error): void }>()
 let nextNeed = 1
@@ -208,9 +200,10 @@ async function call(message: Extract<KernelMessage, { type: 'call' }>): Promise<
     }
     const abort = new AbortController()
     calls.set(message.call, abort)
-    const value = await backend.generate(message.request, abort.signal, (progress) =>
-      send({ type: 'progress', call: message.call, progress }),
-    )
+    const value = await backend.generate(message.request, {
+      signal: abort.signal,
+      progress: (progress) => send({ type: 'progress', call: message.call, progress }),
+    })
     send({ type: 'result', call: message.call, ok: true, value })
   } catch (error) {
     send({ type: 'result', call: message.call, ok: false, error: error instanceof Error ? error.message : String(error) })

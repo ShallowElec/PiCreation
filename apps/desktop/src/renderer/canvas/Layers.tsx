@@ -405,7 +405,7 @@ export function useCardContent(
           <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
         </Field>
       )}
-      {inputs.some((i) => i.role === 'control') && <ControlFields recipe={recipe} controls={backend.inputs.controls} set={set} />}
+      {inputs.some((i) => i.role === 'control') && <ControlFields recipe={recipe} controls={backend.controls} set={set} />}
     </>,
   ]
 

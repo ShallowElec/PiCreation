@@ -1,4 +1,4 @@
-import type { ImageBackend } from './backend'
+import type { Backend } from './backend'
 import type { PluginServices } from './services'
 
 /** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
@@ -20,6 +20,6 @@ export interface PluginContext extends PluginServices {
   }
   readonly backends: {
     /** Offers a backend the manifest declares. */
-    register(backend: ImageBackend): void
+    register(backend: Backend): void
   }
 }

@@ -8,10 +8,10 @@ export interface EngineParams {
 }
 
 /**
- * `edit` is the LoRA that makes reference pictures work; it is added when the request has references and does not
+ * `output` is the PNG to write. `edit` is the LoRA that makes reference pictures work; it is added when the request has references and does not
  * already use it, since the engine takes references only alongside such an adapter.
  */
-export function engineParams(r: GenerateRequest, source: ModelSource, edit: string | undefined): EngineParams {
+export function engineParams(r: GenerateRequest, source: ModelSource, edit: string | undefined, output: string): EngineParams {
   if (r.references?.length && !edit) throw new Error('使用参考图需要编辑 LoRA，请在「设置 › 模型」中下载「MOSS-Image 编辑 LoRA」')
   const loras = r.loras.map((l) => ({ path: l.id, strength: l.strength }))
   if (r.references?.length && edit && !loras.some((l) => l.path === edit)) loras.push({ path: edit, strength: 1 })
@@ -24,7 +24,7 @@ export function engineParams(r: GenerateRequest, source: ModelSource, edit: stri
       ...(r.vae || source.vae ? { vae_file: r.vae || source.vae } : {}),
     },
     generate: {
-      output: r.output,
+      output,
       prompt: r.prompt,
       negative_prompt: r.negative,
       width: r.width,
