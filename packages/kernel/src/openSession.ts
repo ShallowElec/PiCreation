@@ -34,6 +34,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
     {
       runner: (assetPath) => backends.runner(assetPath, codec),
       check: (job, assetPath) => backends.check(job, assetPath),
+      priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
       checkEdit: (recipe, step, size) => backends.checkEdit(recipe, step, size),
       newRecipe: () => defaultRecipe(parts.settings(), backends.info()),
     },

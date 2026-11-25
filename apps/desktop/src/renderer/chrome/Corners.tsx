@@ -6,7 +6,7 @@
  */
 import { motion } from '@picreation/starry'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { projectCost, readImage } from '@picreation/kernel/shared/image'
+import { projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { api } from '../bridge'
 import * as act from '../actions'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
@@ -15,7 +15,7 @@ import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
-import { MOD, money } from '../labels'
+import { costText, MOD, money } from '../labels'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
@@ -304,6 +304,13 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   const doc = useStore(store, (s) => s.doc)
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
   const spent = projectCost(doc)
+  const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
+  const totals = [
+    coming.length ? `进行中合计约 ${coming.map(money).join(' + ')}` : '',
+    spent.length ? `本项目已花费 ${spent.map(money).join(' + ')}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const show = (id: string) => {
     const node = doc.nodes[id]
     const p = readImage(node)
@@ -317,9 +324,9 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
         const p = readImage(doc.nodes[r.node])
         const text =
           r.state === 'running'
-            ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
+            ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%${costText(r)}`
             : r.state === 'queued'
-              ? '排队中'
+              ? `排队中${costText(r)}`
               : `失败：${r.message}`
         return (
           <div key={r.node} className="run">
@@ -336,7 +343,7 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
           </div>
         )
       })}
-      {spent.length > 0 && <p className="quiet spent">本项目已花费 {spent.map(money).join(' + ')}</p>}
+      {totals && <p className="quiet spent">{totals}</p>}
     </Flyout>
   )
 }

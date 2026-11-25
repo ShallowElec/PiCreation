@@ -19,7 +19,8 @@ const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255,
 
 /**
  * A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. An
- * upscale costs ¥0.5, as on a cloud model, and so does each engine call of an edit step it is asked about.
+ * upscale costs ¥0.5, as on a cloud model, and so does each engine call of an edit step it is asked about. Model
+ * `cloud` has a price: a check says ¥0.25 a picture, and each picture then costs ¥0.2.
  */
 const backends: SessionBackends = {
   runner: () => ({
@@ -30,14 +31,19 @@ const backends: SessionBackends = {
     generate: async (job, hooks) => {
       const { width, height, count, seed } = job.recipe
       if (width * height > 4e6) throw new Error('显存不足')
-      for (let i = 0; i < count; i++) {
+      for (let i = hooks.from?.index ?? 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
         await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
-        await hooks.made(i, { outputs: [{ kind: 'image', file, mime: 'image/png', width, height }], seed: (seed ?? 0) + i })
+        await hooks.made(i, {
+          outputs: [{ kind: 'image', file, mime: 'image/png', width, height }],
+          seed: (seed ?? 0) + i,
+          ...(job.recipe.model === 'cloud' ? { cost: yuan(0.2) } : {}),
+        })
       }
     },
   }),
-  check: async () => ({ ok: true }),
+  check: async () => ({ ok: true, cost: yuan(0.25) }),
+  priced: (model) => model === 'cloud',
   checkEdit: async (_recipe, step, size) => {
     checked.push(`${step.kind} ${size.width}×${size.height}`)
     return { ok: true, cost: yuan(0.5) }
@@ -93,6 +99,8 @@ const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageP
 async function open() {
   let ids = 0
   let runs: RunState[] = []
+  /** Every list of runs the session reported, oldest first. */
+  const reported: RunState[][] = []
   const waiting: (() => void)[] = []
   const busy = () => runs.some((r) => r.state !== 'failed')
   const session = new Session(
@@ -102,6 +110,7 @@ async function open() {
       update: () => undefined,
       runs: (r) => {
         runs = r
+        reported.push(r)
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
       error: (e) => {
@@ -121,7 +130,7 @@ async function open() {
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs }
+  return { session, create, idle, runs: () => runs, reported }
 }
 
 describe('Session', () => {
@@ -235,6 +244,29 @@ describe('Session', () => {
     const outcome = session.execute({ command, args: args(id) })
     expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图的参数不对') })
     expect(readImage(session.bus.document.nodes[id])).not.toBeNull()
+  })
+
+  it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
+    const { session, create, idle, reported } = await open()
+    session.runs.start([create(params({ model: 'cloud' }))])
+    await idle()
+    const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
+    expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual([0.5, 0.2, 0.4])
+  })
+
+  it.each([
+    ['about what it will cost when it has made nothing yet', 0, [0.5, 0.2, 0.4]],
+    ['what it has spent when it has made a picture already', 1, [0.2, 0.4]],
+  ])('shows a priced run kept from before a restart with %s', async (_, made, expected) => {
+    const recipe = { ...params({ model: 'cloud' }).recipe!, count: 2 }
+    const result = { asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made: { recipe, inputs: [], seed: 7, cost: yuan(0.2) } }
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: 'gone', recipe, inputs: [] }, results: Array<typeof result>(made).fill(result), index: made })
+    const { session, idle, reported } = await open()
+    session.resume()
+    await idle()
+    const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
+    expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
   })
 
   it('reports a run the backend refuses as failed with its reason', async () => {
