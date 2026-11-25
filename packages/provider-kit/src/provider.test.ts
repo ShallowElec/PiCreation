@@ -1,0 +1,208 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createProvider } from './provider'
+import { fakeProvider, inputPicture, png, runOn, type FakeProvider, type Routes } from '../test/fake'
+
+/** A small provider: a sync image call and an async video job, with every template form in its bodies. */
+const definition = {
+  schemaVersion: 1,
+  id: 'demo',
+  baseUrl: { world: 'https://api.demo.test/v1', cn: 'https://cn.demo.test/v1' },
+  region: 'region',
+  auth: { header: 'authorization', value: 'Bearer {{credentials.apiKey}}' },
+  currency: 'USD',
+  models: [
+    {
+      id: 'pic',
+      name: 'Pic',
+      price: [{ amount: 0.02, per: 'megapixel', first: 0.03 }],
+      uses: { 'text-to-image': { operation: 'image' }, references: { operation: 'image' } },
+    },
+    {
+      id: 'clip',
+      name: 'Clip',
+      limits: { durations: [5, 10] },
+      price: [{ amount: 0.1, per: 'second' }],
+      uses: { 'text-to-video': { operation: 'video' } },
+    },
+    {
+      id: 'big',
+      name: 'Big',
+      limits: { sizes: [{ width: 1024, height: 1024 }] },
+      price: [{ amount: 0.2, when: { sizes: ['2048x2048'] } }, { amount: 0.1 }],
+      uses: { 'text-to-image': { operation: 'image' } },
+    },
+  ],
+  operations: {
+    image: {
+      submit: {
+        url: '/images',
+        json: {
+          prompt: '{{prompt}}',
+          negative_prompt: '{{negative}}',
+          seed: '{{seed}}',
+          size: { w: '{{width}}', h: '{{height}}' },
+          ratio: '{{aspect}}',
+          refs: [{ $each: 'references', do: { data: '{{item.dataUrl}}' } }],
+        },
+      },
+      outputs: { list: 'data[]', base64: 'b64' },
+    },
+    video: {
+      submit: { url: '/videos', json: { prompt: '{{prompt}}', seconds: '{{duration|string}}' } },
+      job: { id: 'id' },
+      poll: { call: { url: '/videos/{{job.id}}' }, status: 'status', done: ['done'], queued: ['waiting'], every: 2, max: 3 },
+      cancel: { method: 'DELETE', url: '/videos/{{job.id}}' },
+      outputs: { list: 'video', url: 'url' },
+    },
+  },
+  errors: { message: ['error.message'], code: ['error.code'], refused: ['unsafe'] },
+}
+
+const picture = { json: { data: [{ b64: Buffer.from(png(8, 4)).toString('base64') }] } }
+
+let fake: FakeProvider
+const provider = async (routes: Routes) => {
+  fake = await fakeProvider(routes)
+  return createProvider(definition, {}, fake)
+}
+afterEach(() => fake?.close())
+
+describe('a provider definition', () => {
+  it('writes a request from its templates, leaving out what the request does not set', async () => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    const reference = await inputPicture(2, 2)
+    await runOn(backend, { model: 'pic', seed: null, width: 1280, height: 720, references: [reference] })
+    const sent = fake.received[0]
+    expect(sent?.headers.get('authorization')).toBe('Bearer test-key')
+    expect(sent?.json).toEqual({
+      prompt: 'a lighthouse at dusk',
+      size: { w: 1280, h: 720 },
+      ratio: '16:9',
+      refs: [{ data: expect.stringMatching(/^data:image\/png;base64,iVBOR/) as unknown }],
+    })
+  })
+
+  it('saves what an answer holds with the size its header says, and estimates the cost from the price rule', async () => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': picture })
+    const { made } = await runOn(backend, { model: 'pic', width: 2048, height: 1024 })
+    expect(made.outputs).toEqual([
+      { kind: 'image', file: expect.stringMatching(/output-1\.png$/) as unknown, mime: 'image/png', width: 8, height: 4 },
+    ])
+    expect(made.cost).toEqual({ amount: 0.05, currency: 'USD' })
+  })
+
+  it('sends a request to the base URL of the region the credentials name', async () => {
+    const backend = await provider({ 'POST cn.demo.test/v1/images': picture })
+    await runOn(backend, { model: 'pic' }, { credentials: { apiKey: 'k', region: 'cn' } })
+    expect(fake.received[0]?.url.host).toBe('cn.demo.test')
+  })
+
+  it('polls a submitted job with a growing wait, and picks it up from its state after a restart', async () => {
+    const backend = await provider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-1' } },
+      'GET api.demo.test/v1/videos/job-1': [
+        { json: { status: 'waiting' } },
+        { json: { status: 'running' } },
+        { json: { status: 'done', video: { url: 'https://files.demo.test/v.mp4' } } },
+      ],
+      'GET files.demo.test/v.mp4': { bytes: Buffer.from('000000186674797069736f6d0000020069736f6d', 'hex') },
+    })
+    const first = await runOn(backend, { kind: 'video', model: 'clip', duration: 5, fps: 24 })
+    expect(fake.received[0]?.json).toEqual({ prompt: 'a lighthouse at dusk', seconds: '5' })
+    expect(first.submitted).toEqual([{ operation: 'video', job: { id: 'job-1' } }])
+    expect(fake.waits).toEqual([2000, 3000, 3000])
+    expect(first.phases).toEqual(['提交中', '排队中', '生成中', '下载结果'])
+    expect(first.made.outputs[0]).toMatchObject({ kind: 'video', mime: 'video/mp4', duration: 5, fps: 24 })
+    expect(first.made.cost).toEqual({ amount: 0.5, currency: 'USD' })
+
+    const again = await runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { state: first.submitted[0] })
+    expect(again.submitted).toEqual([])
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+    expect(again.made.outputs).toHaveLength(1)
+  })
+
+  it('cancels a job at the provider when the run is called off', async () => {
+    const abort = new AbortController()
+    const backend = await provider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-2' } },
+      'GET api.demo.test/v1/videos/job-2': () => {
+        abort.abort(new Error('cancelled'))
+        return { json: { status: 'running' } }
+      },
+      'DELETE api.demo.test/v1/videos/job-2': { json: {} },
+    })
+    await expect(runOn(backend, { kind: 'video', model: 'clip', duration: 5 }, { signal: abort.signal })).rejects.toThrow('cancelled')
+    expect(fake.received.at(-1)?.method).toBe('DELETE')
+  })
+
+  it('waits as long as a 429 asks, then tries again', async () => {
+    const backend = await provider({
+      'POST api.demo.test/v1/images': [
+        { status: 429, headers: { 'retry-after': '7' }, json: { error: { message: 'slow down' } } },
+        picture,
+      ],
+    })
+    const { made, phases } = await runOn(backend, { model: 'pic' })
+    expect(fake.waits).toEqual([7000])
+    expect(phases).toContain('请求过多，7 秒后重试')
+    expect(made.outputs).toHaveLength(1)
+  })
+
+  it.each([
+    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或没有权限，请在「设置 › 插件」中检查后重试'],
+    [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
+    [{ status: 400, json: { error: { code: 'unsafe', message: 'no' } } }, '内容未通过平台的安全审核，请修改描述或输入图片后重试'],
+    [{ status: 400, json: { error: { message: 'width too large' } } }, '平台拒绝了这个请求（HTTP 400）：width too large'],
+    [{ status: 429, json: {} }, '平台的请求过多，暂时不接受新的请求，请稍后重试'],
+  ])('turns an error answer into words for the user: %j', async (reply, message) => {
+    const backend = await provider({ 'POST api.demo.test/v1/images': reply })
+    await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
+  })
+
+  it('refuses a request its model cannot run before calling the provider', async () => {
+    const backend = await provider({})
+    expect(await backend.check!({ ...base, model: 'clip', kind: 'video', duration: 7 }, {})).toEqual({
+      ok: false,
+      reason: '「Clip」不能生成 7 秒的视频',
+    })
+    expect(await backend.check!({ ...base, model: 'clip', kind: 'video', duration: 5, firstFrame: 'a.png' }, {})).toEqual({
+      ok: false,
+      reason: '「Clip」不能从首帧生成视频',
+    })
+    expect(fake.received).toEqual([])
+  })
+
+  it('offers its models with the price of a run at their first size, as a cloud backend', () => {
+    const catalog = createProvider(definition).catalog()
+    expect(catalog.cloud).toBe(true)
+    expect(catalog.models.map((m) => [m.id, m.capabilities, m.prices])).toEqual([
+      ['pic', ['text-to-image', 'references'], [{ tier: 'standard', amount: 0.03, currency: 'USD', per: 'megapixel' }]],
+      ['clip', ['text-to-video'], [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'second' }]],
+      ['big', ['text-to-image'], [{ tier: 'standard', amount: 0.1, currency: 'USD', per: 'run' }]],
+    ])
+  })
+
+  it('throws on a definition whose model uses an operation it does not define', () => {
+    const broken = { ...definition, models: [{ id: 'x', name: 'X', uses: { 'text-to-image': { operation: 'nope' } } }] }
+    expect(() => createProvider(broken)).toThrow(/uses operation nope/)
+  })
+})
+
+const base = {
+  kind: 'image' as const,
+  prompt: '',
+  negative: '',
+  model: '',
+  tier: 'standard',
+  vae: '',
+  loras: [],
+  sampler: '',
+  scheduler: '',
+  steps: 30,
+  cfg: 3,
+  shift: 5,
+  seed: null,
+  width: 1024,
+  height: 1024,
+  dir: '/tmp',
+}

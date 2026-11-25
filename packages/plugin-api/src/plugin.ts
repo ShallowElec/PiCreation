@@ -1,4 +1,5 @@
 import type { Backend } from './backend'
+import type { ProviderHooks } from './provider'
 import type { PluginServices } from './services'
 
 /** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
@@ -21,5 +22,12 @@ export interface PluginContext extends PluginServices {
   readonly backends: {
     /** Offers a backend the manifest declares. */
     register(backend: Backend): void
+  }
+  readonly providers: {
+    /**
+     * The backend a provider definition describes (the format is `@picreation/provider-kit`'s `definition.ts`), with
+     * `hooks` for what it cannot say; throws when the definition is not valid. Register it like any other.
+     */
+    define(definition: unknown, hooks?: ProviderHooks): Backend
   }
 }

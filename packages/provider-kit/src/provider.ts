@@ -1,0 +1,444 @@
+/**
+ * A provider definition as a backend: its catalog comes from the definition's models, `check` validates a request
+ * against them and estimates its cost, and `generate` writes the calls, polls a job until it ends, and saves what it
+ * made into the request's folder. A submitted job is handed to the app (`JobContext.submitted`) with what the
+ * definition keeps of it, which is all `resume` needs.
+ */
+import { readFile, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import type {
+  Backend,
+  BackendCatalog,
+  CancelSignal,
+  Capability,
+  CheckResult,
+  Cost,
+  Credentials,
+  GenerateRequest,
+  JobContext,
+  JobState,
+  Json,
+  Made,
+  Output,
+  ProviderHooks,
+} from '@picreation/plugin-api'
+import { readProvider, type ProviderCall, type ProviderDefinition, type ProviderModel, type ProviderOperation } from './definition.ts'
+import { build, known, MESSAGES, said, send, type Transport } from './http.ts'
+import { extension, pictureSize, sniff } from './media.ts'
+import { decodePng, encodePng } from './png.ts'
+import { first, select, type Lazy } from './template.ts'
+
+/** What a capability lets a model do, for "「model」不能…". */
+const DOES: Record<Capability, string> = {
+  'text-to-image': '根据描述生成图片',
+  'image-to-image': '重绘图片',
+  inpaint: '局部重绘',
+  outpaint: '向外扩展画面',
+  upscale: '放大图片',
+  references: '参考图片生成',
+  control: '按控制图构图',
+  'text-to-video': '根据描述生成视频',
+  'image-to-video': '从首帧生成视频',
+  'last-frame': '按首尾帧生成视频',
+  'video-extend': '延长视频',
+  'text-to-audio': '生成声音',
+}
+
+/** The one capability a request needs its model to have, which picks the operation that runs it. */
+function needs(r: GenerateRequest): Capability {
+  if (r.kind === 'video') return r.lastFrame ? 'last-frame' : r.firstFrame ? 'image-to-video' : 'text-to-video'
+  if (r.kind === 'audio') return 'text-to-audio'
+  return r.mask ? 'inpaint' : r.init ? 'image-to-image' : r.references?.length ? 'references' : 'text-to-image'
+}
+
+/** Aspect ratios providers name, so a size off by a few pixels still gets one: 854×480 is 16:9. */
+const RATIOS = ['21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '9:21'].map((name) => {
+  const [w, h] = name.split(':').map(Number)
+  return { name, value: (w ?? 1) / (h ?? 1) }
+})
+const aspect = (width: number, height: number) =>
+  RATIOS.reduce((a, b) => (Math.abs(Math.log(b.value * (height / width))) < Math.abs(Math.log(a.value * (height / width))) ? b : a)).name
+
+/** The first of a model's price rules that holds for this tier, size (`1024x1024`) and capability. */
+const priceRule = (model: ProviderModel, tier: string, size: string, capability: Capability) =>
+  model.price?.find(
+    ({ when: w }) =>
+      (!w?.tier || w.tier === tier) && (!w?.sizes || w.sizes.includes(size)) && (!w?.capability || w.capability === capability),
+  )
+
+const among = (list: Json[], value: unknown) => value !== undefined && list.some((v) => v === value)
+
+const megapixels = (r: GenerateRequest) => (r.width * r.height) / 2 ** 20
+
+/** A user's mask (white is drawn again) as a PNG that is transparent where it is drawn again, black elsewhere. */
+function alphaMask(png: Uint8Array): Uint8Array {
+  const { rgba, width, height } = decodePng(png)
+  const out = new Uint8Array(rgba.length)
+  for (let i = 0; i < rgba.length; i += 4) out[i + 3] = 255 - (rgba[i] ?? 0)
+  return encodePng(out, width, height)
+}
+
+/** An input picture, encoded only in the forms a template asks for. */
+class Picture implements Lazy {
+  readonly path: string
+  readonly read: () => Promise<Uint8Array>
+  readonly upload: (picture: Picture) => Promise<string>
+  #bytes: Promise<Uint8Array> | undefined
+  #url: Promise<string> | undefined
+  constructor(path: string, read: () => Promise<Uint8Array>, upload: (picture: Picture) => Promise<string>) {
+    this.path = path
+    this.read = read
+    this.upload = upload
+  }
+
+  bytes(): Promise<Uint8Array> {
+    return (this.#bytes ??= this.read())
+  }
+
+  async mime(): Promise<string> {
+    return sniff(await this.bytes()) ?? 'application/octet-stream'
+  }
+
+  async name(): Promise<string> {
+    return `${basename(this.path).replace(/\.[^.]*$/, '')}.${extension(await this.mime())}`
+  }
+
+  async get(part: string): Promise<unknown> {
+    switch (part) {
+      case 'mime':
+        return this.mime()
+      case 'name':
+        return this.name()
+      case 'base64':
+        return Buffer.from(await this.bytes()).toString('base64')
+      case 'dataUrl':
+        return `data:${await this.mime()};base64,${Buffer.from(await this.bytes()).toString('base64')}`
+      case 'url':
+        return (this.#url ??= this.upload(this))
+      case 'file':
+        return new File([new Uint8Array(await this.bytes())], await this.name(), { type: await this.mime() })
+      default:
+        throw new Error(`a picture has no ${part}; use mime, name, base64, dataUrl, url or file`)
+    }
+  }
+}
+
+/** What the app keeps of a submitted job: the operation and what the definition's `job` kept of the submit's answer. */
+interface Kept {
+  operation: string
+  job: Record<string, Json>
+}
+
+function kept(state: JobState): Kept {
+  const s = state as Partial<Kept> | null
+  if (typeof s?.operation !== 'string' || !s.job || typeof s.job !== 'object' || Array.isArray(s.job))
+    throw new Error('这个任务的记录不完整，无法继续')
+  return { operation: s.operation, job: s.job }
+}
+
+const defaultWait = (ms: number, signal: CancelSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason as Error)
+      return
+    }
+    const abort = () => {
+      clearTimeout(timer)
+      reject(signal.reason as Error)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+
+/** How long a cancel may take at the provider once the user has called a run off; the run ends either way. */
+const CANCEL_MS = 15_000
+
+/**
+ * The backend `definition` describes. Throws when the definition is not valid. `transport` is for tests: a fake
+ * provider and a clock that does not wait.
+ */
+export function createProvider(definition: unknown, hooks: ProviderHooks = {}, transport: Partial<Transport> = {}): Backend {
+  const read = readProvider(definition)
+  if (!read.ok) throw new Error(`the provider definition is not valid:\n${read.reason}`)
+  const def: ProviderDefinition = read.definition
+  const net: Transport = { fetch: transport.fetch ?? fetch, wait: transport.wait ?? defaultWait }
+
+  const catalog: BackendCatalog = {
+    ready: true,
+    cloud: true,
+    ...(def.note ? { note: def.note } : {}),
+    models: def.models.map((m) => ({
+      id: m.id,
+      name: m.name,
+      ...(m.note ? { note: m.note } : {}),
+      tiers: m.tiers,
+      capabilities: Object.keys(m.uses) as Capability[],
+      ...(m.limits ? { limits: m.limits } : {}),
+      ...(m.seconds ? { seconds: m.seconds } : {}),
+      ...(m.price
+        ? {
+            // The price of a run as the model is first offered: its first size and the first thing it does.
+            prices: m.tiers.flatMap((tier) => {
+              const size = m.limits?.sizes?.[0] ?? { width: 1024, height: 1024 }
+              const rule = priceRule(m, tier, `${size.width}x${size.height}`, Object.keys(m.uses)[0] as Capability)
+              return rule ? [{ tier, amount: rule.first ?? rule.amount, currency: def.currency, per: rule.per }] : []
+            }),
+          }
+        : {}),
+    })),
+    capabilities: [],
+    vaes: [],
+    loras: [],
+    samplers: [],
+    schedulers: [],
+    controls: [],
+  }
+
+  /** The model and operation a request runs on, or why it cannot run. */
+  function route(r: GenerateRequest): { model: ProviderModel; operation: string; params: Record<string, Json> } | string {
+    const model = def.models.find((m) => m.id === r.model)
+    if (!model) return `没有这个模型：${r.model}`
+    const capability = needs(r)
+    const use = model.uses[capability]
+    if (!use) return `「${model.name}」不能${DOES[capability]}`
+    if (r.kind === 'image' && capability !== 'references' && r.references?.length && !model.uses.references)
+      return `「${model.name}」不能${DOES.references}`
+    const sizes = model.limits?.sizes
+    if (sizes && !sizes.some((s) => s.width === r.width && s.height === r.height) && capability !== 'inpaint' && !r.init)
+      return `「${model.name}」不能生成 ${r.width}×${r.height} 的${r.kind === 'video' ? '视频' : '图片'}`
+    const durations = model.limits?.durations
+    if (r.kind === 'video' && durations && !durations.includes(r.duration ?? 0)) return `「${model.name}」不能生成 ${r.duration} 秒的视频`
+    return { model, operation: use.operation, params: { ...model.params, ...use.params } }
+  }
+
+  function estimate(model: ProviderModel, r: GenerateRequest): Cost | undefined {
+    const rule = priceRule(model, r.tier, `${r.width}x${r.height}`, needs(r))
+    if (!rule) return undefined
+    const mp = megapixels(r)
+    const amount =
+      rule.per === 'run'
+        ? rule.amount
+        : rule.per === 'second'
+          ? rule.amount * (r.duration ?? 0)
+          : rule.first === undefined
+            ? rule.amount * mp
+            : rule.first + Math.max(0, Math.ceil(mp) - 1) * rule.amount
+    return { amount: Math.round(amount * 1e6) / 1e6, currency: def.currency }
+  }
+
+  /** Sends a call and runs the answer through the hook. */
+  async function call(
+    operation: string,
+    c: ProviderCall,
+    variables: Record<string, unknown>,
+    job: Pick<JobContext, 'signal' | 'progress'>,
+  ) {
+    const answer = await send(def, net, await build(def, c, variables), job.signal, job.progress)
+    return hooks.response ? hooks.response(operation, answer) : answer
+  }
+
+  /** Uploads a picture through the definition's `upload` and answers its address. */
+  async function upload(picture: Picture, variables: Record<string, unknown>, signal: CancelSignal): Promise<string> {
+    if (!def.upload) throw new Error(`provider ${def.id} asks for a picture's url but defines no upload`)
+    const answer = await send(def, net, await build(def, def.upload.call, { ...variables, file: picture }), signal)
+    const url = first(answer, def.upload.url)
+    if (typeof url !== 'string') throw new Error('平台没有给出上传后的地址')
+    if (def.upload.put) {
+      const target = first(answer, def.upload.put)
+      if (typeof target !== 'string') throw new Error('平台没有给出上传的地址')
+      const put = await net.fetch(target, {
+        method: 'PUT',
+        headers: { 'content-type': await picture.mime() },
+        body: new Uint8Array(await picture.bytes()),
+        signal: signal as AbortSignal,
+      })
+      if (!put.ok) throw new Error(`上传输入图片失败（HTTP ${put.status}）`)
+    }
+    return url
+  }
+
+  function variables(r: GenerateRequest, params: Record<string, Json>, job: JobContext, kept: Record<string, Json>) {
+    const vars: Record<string, unknown> = {
+      prompt: r.prompt,
+      ...(r.negative ? { negative: r.negative } : {}),
+      ...(r.seed === null ? {} : { seed: r.seed }),
+      steps: r.steps,
+      cfg: r.cfg,
+      width: r.width,
+      height: r.height,
+      size: `${r.width}x${r.height}`,
+      aspect: aspect(r.width, r.height),
+      resolution: `${Math.min(r.width, r.height)}p`,
+      megapixels: megapixels(r),
+      ...(r.duration === undefined ? {} : { duration: r.duration }),
+      ...(r.fps === undefined ? {} : { fps: r.fps }),
+      tier: r.tier,
+      model: r.model,
+      ...(r.init ? { strength: r.init.strength } : {}),
+      params,
+      credentials: job.credentials,
+      job: kept,
+    }
+    const picture = (path: string, read: () => Promise<Uint8Array> = () => readFile(path)) =>
+      new Picture(path, read, (p) => {
+        job.progress({ phase: '上传输入图片' })
+        return upload(p, vars, job.signal)
+      })
+    if (r.init) vars['init'] = picture(r.init.path)
+    if (r.mask) {
+      const mask = r.mask
+      vars['mask'] = picture(mask)
+      vars['maskAlpha'] = picture(mask, () => readFile(mask).then((b) => alphaMask(new Uint8Array(b))))
+    }
+    if (r.firstFrame) vars['firstFrame'] = picture(r.firstFrame)
+    if (r.lastFrame) vars['lastFrame'] = picture(r.lastFrame)
+    if (r.references?.length) vars['references'] = r.references.map((p) => picture(p))
+    const input = vars['init'] ?? (vars['references'] as Picture[] | undefined)?.[0]
+    if (input) vars['input'] = input
+    return hooks.variables ? hooks.variables(vars, r) : vars
+  }
+
+  /** Polls a submitted job until it ends and answers what holds its outputs; cancels it at the provider when called off. */
+  async function follow(name: string, op: ProviderOperation, vars: Record<string, unknown>, job: JobContext): Promise<Json> {
+    const poll = op.poll
+    if (!poll) throw new Error(`operation ${name} keeps a job but does not say how to poll it`)
+    let interval = poll.every
+    try {
+      for (;;) {
+        await net.wait(interval * 1000, job.signal)
+        const answer = await call(name, poll.call, vars, job)
+        const status = first(answer, poll.status)
+        const error = poll.error === undefined ? undefined : first(answer, poll.error)
+        if (among(poll.refused, status)) throw new Error(MESSAGES.refused)
+        if (error !== undefined || among(poll.failed, status)) {
+          const { codes, message } = said(def, answer)
+          throw new Error(known(def, codes) ?? `平台上的任务失败了：${String(typeof error === 'string' ? error : message || status)}`)
+        }
+        if (among(poll.done, status)) return op.result ? await call(name, op.result, vars, job) : answer
+        job.progress({ phase: among(poll.queued, status) ? '排队中' : '生成中' })
+        interval = Math.min(poll.max, interval * 1.5)
+      }
+    } catch (error) {
+      if (!job.signal.aborted || !op.cancel) throw error
+      const cancelled = await send(def, net, await build(def, op.cancel, vars), AbortSignal.timeout(CANCEL_MS)).then(
+        () => true,
+        () => false,
+      )
+      if (!cancelled) throw new Error('已取消运行，但没能取消平台上的任务，它可能仍会计费', { cause: error })
+      throw error
+    }
+  }
+
+  /** Saves the files an answer holds into the request's folder. */
+  async function save(
+    op: ProviderOperation,
+    answer: Json,
+    r: GenerateRequest,
+    credentials: Credentials,
+    signal: CancelSignal,
+  ): Promise<Output[]> {
+    const spec = op.outputs
+    const outputs: Output[] = []
+    for (const [i, item] of select(answer, spec.list).entries()) {
+      const url = spec.url ? first(item, spec.url) : undefined
+      const base64 = spec.base64 ? first(item, spec.base64) : undefined
+      let bytes: Uint8Array
+      if (typeof base64 === 'string') bytes = Buffer.from(base64.replace(/^data:[^,]*,/, ''), 'base64')
+      else if (typeof url === 'string' && url.startsWith('data:')) bytes = Buffer.from(url.replace(/^data:[^,]*,/, ''), 'base64')
+      else if (typeof url === 'string') {
+        const request = spec.auth
+          ? await build(def, { url, method: 'GET' }, { credentials })
+          : { url: new URL(url), init: { method: 'GET' } }
+        const response = await net.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
+        if (!response.ok) throw new Error(`下载结果失败（HTTP ${response.status}）`)
+        bytes = new Uint8Array(await response.arrayBuffer())
+      } else continue
+      const said = spec.mime ? first(item, spec.mime) : undefined
+      const mime = sniff(bytes) ?? (typeof said === 'string' ? said : r.kind === 'video' ? 'video/mp4' : 'image/png')
+      const file = join(r.dir, `output-${i + 1}.${extension(mime)}`)
+      await writeFile(file, bytes)
+      const number = (path: string | undefined) => {
+        const v = path ? first(item, path) : undefined
+        return typeof v === 'number' && v > 0 ? v : undefined
+      }
+      const size = pictureSize(bytes) ?? { width: number(spec.width) ?? r.width, height: number(spec.height) ?? r.height }
+      if (mime.startsWith('video/')) {
+        outputs.push({ kind: 'video', file, mime, width: size.width, height: size.height, duration: r.duration ?? 0, fps: r.fps ?? 24 })
+      } else outputs.push({ kind: 'image', file, mime, ...size })
+    }
+    if (outputs.length) return outputs
+    const refused = spec.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
+    throw new Error(refused ? MESSAGES.refused : '平台没有返回结果')
+  }
+
+  async function run(r: GenerateRequest, job: JobContext, state?: JobState): Promise<Made> {
+    const routed = route(r)
+    if (typeof routed === 'string') throw new Error(routed)
+    const { model, params } = routed
+    const resumed = state === undefined ? undefined : kept(state)
+    const name = resumed?.operation ?? routed.operation
+    const op = def.operations[name]
+    if (!op) throw new Error(`这个任务的操作 ${name} 已不存在，无法继续`)
+    let found = resumed?.job ?? {}
+    const vars = variables(r, params, job, found)
+    let answer: Json
+    if (!op.job) {
+      job.progress({ phase: '生成中' })
+      answer = await call(name, op.submit, vars, job)
+    } else {
+      if (!resumed) {
+        job.progress({ phase: '提交中' })
+        const submitted = await call(name, op.submit, vars, job)
+        found = Object.fromEntries(
+          Object.entries(op.job).flatMap(([key, path]) => {
+            const value = first(submitted, path)
+            return value === undefined ? [] : [[key, value as Json]]
+          }),
+        )
+        vars['job'] = found
+        job.submitted({ operation: name, job: found })
+      }
+      answer = await follow(name, op, vars, job)
+    }
+    job.progress({ phase: '下载结果' })
+    const outputs = await save(op, answer, r, job.credentials, job.signal)
+    const where = { response: answer, job: found }
+    const seed = op.seed ? Number(first(where, op.seed)) : NaN
+    // The actual cost where the answer says it, else the estimate: some providers send it only now and then.
+    const values = (model.cost ?? op.cost ?? []).map((t) => ({ value: first(where, t.path), rate: t.rate }))
+    const cost: Cost | undefined = values.some((v) => v.value !== undefined)
+      ? {
+          amount: Math.round(values.reduce((sum, v) => sum + Number(v.value ?? 0) * v.rate, 0) * 1e6) / 1e6,
+          currency: def.currency,
+        }
+      : estimate(model, r)
+    return { outputs, ...(Number.isFinite(seed) ? { seed } : {}), ...(cost ? { cost } : {}) }
+  }
+
+  const backend: Backend = {
+    id: def.id,
+    catalog: () => catalog,
+    // The definition is fixed, so the catalog never changes.
+    onCatalog: () => () => undefined,
+    check: async (r): Promise<CheckResult> => {
+      const routed = route(r)
+      if (typeof routed === 'string') return { ok: false, reason: routed }
+      const cost = estimate(routed.model, r)
+      return { ok: true, ...(routed.model.seconds ? { seconds: routed.model.seconds } : {}), ...(cost ? { cost } : {}) }
+    },
+    generate: (r, job) => run(r, job),
+    resume: (r, state, job) => run(r, job, state),
+  }
+  const balance = def.balance
+  if (balance)
+    backend.balance = async (credentials) => {
+      const answer = await send(def, net, await build(def, balance.call, { credentials }), new AbortController().signal)
+      const amount = Number(first(answer, balance.amount))
+      if (!Number.isFinite(amount)) throw new Error('平台没有给出余额')
+      return { amount: Math.round(amount * balance.rate * 1e6) / 1e6, currency: def.currency }
+    }
+  return backend
+}

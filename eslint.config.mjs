@@ -29,14 +29,28 @@ const boundaries = [
     message: 'core is pure TypeScript: no Electron, no Node, and no workspace package except plugin-api.',
   },
   {
+    files: ['packages/provider-kit/**'],
+    patterns: ['@picreation/*', '!@picreation/provider-kit', '!@picreation/plugin-api'],
+    message: 'The provider kit runs in the plugin host: no Electron, and no workspace package except plugin-api.',
+  },
+  {
     files: ['plugins/**'],
+    ignores: ['plugins/**/*.test.ts'],
     patterns: ['@picreation/*', '!@picreation/plugin-api', '!@picreation/starry'],
     message: 'Plugins use only the public API: @picreation/plugin-api, and @picreation/starry for UI.',
   },
   {
+    // An installed plugin has no node_modules, so its host code gets the provider kit from the app, through
+    // context.providers; only its tests run the kit directly, against a fake provider.
+    files: ['plugins/**/*.test.ts'],
+    patterns: ['@picreation/*', '!@picreation/plugin-api', '!@picreation/starry', '!@picreation/provider-kit'],
+    message: 'Plugin tests may also use @picreation/provider-kit, to run a definition against a fake provider.',
+  },
+  {
     files: ['packages/kernel/**'],
-    patterns: ['@picreation/*', '!@picreation/kernel', '!@picreation/core', '!@picreation/plugin-api'],
-    message: 'The kernel is plain Node that any shell runs: no Electron, and no workspace package except core and plugin-api.',
+    patterns: ['@picreation/*', '!@picreation/kernel', '!@picreation/core', '!@picreation/plugin-api', '!@picreation/provider-kit'],
+    message:
+      'The kernel is plain Node that any shell runs: no Electron, and no workspace package except core, plugin-api and provider-kit.',
   },
   {
     files: ['packages/kernel/src/shared/**'],
@@ -103,8 +117,9 @@ export default tseslint.config(
       'vitest/no-focused-tests': 'error',
     },
   },
-  ...boundaries.map(({ files, patterns, builtins, regex, message }) => ({
+  ...boundaries.map(({ files, ignores, patterns, builtins, regex, message }) => ({
     files,
+    ...(ignores ? { ignores } : {}),
     rules: {
       'no-restricted-imports': [
         'error',

@@ -1,0 +1,222 @@
+/**
+ * Provider definitions: a cloud image or video API described as data, which the app turns into a `Backend`
+ * (`PluginContext.providers.define`). A definition says where the API is and how to sign in, which models it offers
+ * with what they can do and cost, how each request is written from the app's `GenerateRequest`, and how the answer is
+ * read: at once, or as a job that is polled until done. It is plain JSON, checked by `providerSchema`, so it can come
+ * from a file or a list online as well as from code; `schemaVersion` changes whenever a definition must be written
+ * differently.
+ *
+ * Templates. Any JSON value in a request is a template: a string that is exactly `{{name}}` becomes that variable's
+ * value with its type (a number stays a number; `{{name|string}}` makes it text), and `{{name}}` inside a longer
+ * string is replaced by its text. A key or array item whose variable has no value is left out, so a request carries
+ * only what the user set. `{ "$if": "name", "then": value }` stands for `value` only when `name` has a value, and in an
+ * array `{ "$each": "name", "do": value }` for one `value` per item of the list `name`, with the item as `item`.
+ *
+ * Variables: `prompt`, `negative` (absent when empty), `seed` (absent when the app leaves it to the provider), `steps`,
+ * `cfg`, `width`, `height`, `size` (`1024x768`), `aspect` (the nearest common ratio, `16:9`), `resolution` (`720p`,
+ * from the shorter side), `megapixels`, `duration`, `fps`, `tier`, `model` (the model's id), `strength` (how far a
+ * redraw may move), `params.*` (the model's and its use's `params`), `credentials.*`, and once a job is submitted
+ * `job.*` (what `job` kept of the submit's answer). Input pictures are `init`, `mask` (white is drawn again),
+ * `maskAlpha` (the mask as a PNG that is transparent where the picture is drawn again), `firstFrame`, `lastFrame`, the
+ * list `references` and `input` (the picture a request starts from: `init`, else the first reference); each offers
+ * `.dataUrl`, `.base64`, `.mime`, `.url` (uploaded through `upload` first) and, in a multipart body, `.file`.
+ *
+ * Paths into an answer are dotted keys, with `[]` for every item of an array: `data[].b64_json`.
+ */
+import { z } from 'zod'
+
+/** The definition format this app reads. */
+const PROVIDER_SCHEMA_VERSION = 1
+
+const capabilities = [
+  'text-to-image',
+  'image-to-image',
+  'inpaint',
+  'outpaint',
+  'upscale',
+  'references',
+  'control',
+  'text-to-video',
+  'image-to-video',
+  'last-frame',
+  'video-extend',
+  'text-to-audio',
+] as const
+
+const path = z.string().regex(/^[\w$-]+(\[\])?(\.[\w$-]+(\[\])?)*$/, 'a path is dotted keys, with [] for each item of an array')
+const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
+
+/** One HTTP request. `url` is a path below the base URL, or a whole URL such as one the provider answered with. */
+const call = z.strictObject({
+  /** GET without a body, POST with one, unless said. */
+  method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(),
+  url: z.string().min(1),
+  query: z.record(z.string(), z.json()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  json: z.json().optional(),
+  /** Form fields; a picture's `.file` is sent as a file. */
+  multipart: z.record(z.string(), z.json()).optional(),
+})
+
+/** Where the files a run made are in an answer: `list` finds the items, the other paths are read inside each item. */
+const outputs = z
+  .strictObject({
+    list: path,
+    url: path.optional(),
+    base64: path.optional(),
+    mime: path.optional(),
+    width: path.optional(),
+    height: path.optional(),
+    /** The output URLs need the API key too. */
+    auth: z.boolean().optional(),
+    /**
+     * When nothing came back, a value at one of these paths (one of `values`, when given) means the provider's safety
+     * check withheld it.
+     */
+    refusal: z.array(z.strictObject({ path, values: z.array(scalar).optional() })).optional(),
+  })
+  .refine((o) => o.url || o.base64, 'outputs need a url or a base64 path')
+
+/** Polling a job until it ends. The wait starts at `every` seconds and grows by half each time up to `max`. */
+const poll = z.strictObject({
+  call,
+  every: z.number().positive().default(2),
+  max: z.number().positive().default(15),
+  /** Where the job's status is, and which values mean what; any other value means it is still running. */
+  status: path,
+  done: z.array(scalar),
+  failed: z.array(scalar).default([]),
+  /** The provider's safety check refused the job. */
+  refused: z.array(scalar).default([]),
+  /** Waiting for its turn, shown as 排队中 rather than 生成中. */
+  queued: z.array(scalar).default([]),
+  /** A value here means the job failed, with this as the provider's message. */
+  error: path.optional(),
+  /** The share done, 0–1. */
+  progress: path.optional(),
+})
+
+const operation = z.strictObject({
+  submit: call,
+  /**
+   * For a job: what to keep of the submit's answer, by name, to find it again after a restart. Without `job` the
+   * submit's answer holds the outputs.
+   */
+  job: z.record(z.string().regex(/^\w+$/), path).optional(),
+  poll: poll.optional(),
+  /** Asked once the job is done, when the poll's answer does not hold the outputs. */
+  result: call.optional(),
+  /** Asked when the user cancels a submitted job. */
+  cancel: call.optional(),
+  outputs,
+  /** The seed used, in `response` (the answer holding the outputs) or `job`. */
+  seed: path.optional(),
+  /**
+   * The actual cost: the sum of the values at these paths in `response` or `job`, each times its rate. When none has a
+   * value, and without `cost`, the estimate from the model's `price` is recorded.
+   */
+  cost: z.array(z.strictObject({ path, rate: z.number() })).optional(),
+})
+
+/** What one run costs: the first rule whose `when` matches the request. */
+const price = z.strictObject({
+  amount: z.number().nonnegative(),
+  /**
+   * Per run, per second of video, or per megapixel (1024 × 1024 pixels); with `first`, the first megapixel costs that
+   * and each one started after it `amount`.
+   */
+  per: z.enum(['run', 'second', 'megapixel']).default('run'),
+  first: z.number().nonnegative().optional(),
+  when: z
+    .strictObject({
+      tier: z.string().optional(),
+      /** `1024x1024`. */
+      sizes: z.array(z.string().regex(/^\d+x\d+$/)).optional(),
+      capability: z.enum(capabilities).optional(),
+    })
+    .optional(),
+})
+
+const params = z.record(z.string(), z.json())
+
+const model = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  note: z.string().optional(),
+  /** Quality tiers, best first; `tier` in templates. */
+  tiers: z.array(z.string().min(1)).min(1).default(['standard']),
+  limits: z
+    .strictObject({
+      sizes: z
+        .array(z.strictObject({ width: z.number().int().positive(), height: z.number().int().positive() }))
+        .min(1)
+        .optional(),
+      steps: z.strictObject({ min: z.number().int(), max: z.number().int() }).optional(),
+      durations: z.array(z.number().positive()).min(1).optional(),
+      fps: z.array(z.number().positive()).min(1).optional(),
+    })
+    .optional(),
+  /** About how long a run takes, in seconds. */
+  seconds: z.number().positive().optional(),
+  price: z.array(price).optional(),
+  /** Overrides the operation's `cost` for this model. */
+  cost: operation.shape.cost,
+  params: params.optional(),
+  /** What it can do, each with the operation that does it: its capabilities are these keys. */
+  uses: z.partialRecord(z.enum(capabilities), z.strictObject({ operation: z.string(), params: params.optional() })),
+})
+
+const providerSchema = z
+  .strictObject({
+    schemaVersion: z.literal(PROVIDER_SCHEMA_VERSION),
+    /** The backend's id, declared in the plugin's manifest. */
+    id: z.string().regex(/^[a-z0-9-]+$/),
+    note: z.string().optional(),
+    /** The API's address, or one per region with the default first. */
+    baseUrl: z.union([z.url(), z.record(z.string(), z.url())]),
+    /** The credential that names the region, a key of `baseUrl`. */
+    region: z.string().optional(),
+    /** How a request signs in: a header or a query parameter, whose value is a template such as `Bearer {{credentials.apiKey}}`. */
+    auth: z.union([z.strictObject({ header: z.string(), value: z.string() }), z.strictObject({ query: z.string(), value: z.string() })]),
+    /** The currency of prices, costs and the balance: an ISO 4217 code or the provider's own unit. */
+    currency: z.string().min(1),
+    models: z.array(model).min(1),
+    operations: z.record(z.string(), operation),
+    errors: z
+      .strictObject({
+        /** Where an error answer says what went wrong, and its code; the first path with a value wins. */
+        message: z.array(path).default([]),
+        code: z.array(path).default([]),
+        /** Codes that mean the provider's safety check refused the request, the account has no money left, or the key is wrong. */
+        refused: z.array(z.string()).default([]),
+        quota: z.array(z.string()).default([]),
+        auth: z.array(z.string()).default([]),
+      })
+      .prefault({}),
+    /**
+     * Uploads a picture for its `.url`. The call sees it as `file` (with `.name` too); `url` is where the answer has the
+     * address to use. With `put`, the answer instead has, at that path, an address the bytes are PUT to.
+     */
+    upload: z.strictObject({ call, url: path, put: path.optional() }).optional(),
+    /** What is left on the account: `amount` times `rate`. */
+    balance: z.strictObject({ call, amount: path, rate: z.number().default(1) }).optional(),
+  })
+  .superRefine((d, ctx) => {
+    for (const m of d.models)
+      for (const [capability, use] of Object.entries(m.uses))
+        if (use && !d.operations[use.operation])
+          ctx.addIssue({ code: 'custom', message: `model ${m.id} uses operation ${use.operation} for ${capability}, which is not defined` })
+  })
+
+export type ProviderDefinition = z.output<typeof providerSchema>
+
+type ProviderResult = { ok: true; definition: ProviderDefinition } | { ok: false; reason: string }
+
+/** Validates a parsed provider definition. */
+export function readProvider(json: unknown): ProviderResult {
+  const parsed = providerSchema.safeParse(json)
+  return parsed.success ? { ok: true, definition: parsed.data } : { ok: false, reason: z.prettifyError(parsed.error) }
+}
+export type ProviderModel = ProviderDefinition['models'][number]
+export type ProviderOperation = ProviderDefinition['operations'][string]
+export type ProviderCall = ProviderOperation['submit']

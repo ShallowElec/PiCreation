@@ -1,0 +1,22 @@
+{
+  "name": "@picreation/provider-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turns a provider definition, a cloud image or video API described as data, into a backend; and fakes providers for tests.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./test/fake.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
