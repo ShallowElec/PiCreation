@@ -1,10 +1,10 @@
 import { join } from 'node:path'
-import type { Capability, GenerateRequest, LibraryState } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, LibraryState, ModelChoice } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
 import type { Codec, Redraw } from './edits'
-import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials } from './backend'
+import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
 
 const recipe: Recipe = {
   output: 'image',
@@ -187,6 +187,92 @@ describe('Backends', () => {
       controls: [],
     })
     await expect(backends.check(job([]), files)).rejects.toThrow('请先在「设置 › 插件」中填写「云端」的API 密钥')
+  })
+
+  describe('engine tasks', () => {
+    /** A model that cuts subjects out, named as its id in capitals. */
+    const cut = (id: string): ModelChoice => ({ id, name: id.toUpperCase(), tiers: ['standard'], capabilities: ['remove-background'] })
+    // The recipe's model `r` lives on the active backend and only draws from words.
+    const r: ModelChoice = { id: 'r', name: 'R', tiers: ['high'], capabilities: ['text-to-image'] }
+    const call = (overrides: Partial<TaskCall> = {}): TaskCall => ({
+      task: 'remove-background',
+      recipe: { ...recipe, model: 'r' },
+      width: 64,
+      height: 64,
+      ...overrides,
+    })
+
+    /** Three ready backends, the cloud one declared first, offering these models; reached through `calls`. */
+    function tasks(models: { active: ModelChoice[]; local: ModelChoice[]; cloud: ModelChoice[] }, calls: Partial<BackendCalls>) {
+      const backends = new Backends(
+        'active',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+      )
+      backends.attach(
+        [
+          { id: 'cloud', name: '云端', plugin: 'c' },
+          { id: 'active', name: '当前', plugin: 'a' },
+          { id: 'local', name: '本机', plugin: 'l' },
+        ],
+        calls as BackendCalls,
+      )
+      for (const [id, list] of Object.entries(models))
+        backends.catalog(id, {
+          ready: true,
+          ...(id === 'cloud' ? { cloud: true } : {}),
+          models: list,
+          capabilities: [],
+          vaes: [],
+          loras: [],
+          samplers: [],
+          schedulers: [],
+          controls: [],
+        })
+      return backends
+    }
+
+    it.each([
+      ['the step’s model', { active: [r, cut('a')], local: [], cloud: [cut('c')] }, { model: 'c' }, '云端 · C'],
+      ['the recipe’s model', { active: [cut('a')], local: [cut('l')], cloud: [] }, { recipe: { ...recipe, model: 'l' } }, '本机 · L'],
+      ['the active backend', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, '当前 · A'],
+      ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, '本机 · L'],
+      ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, '云端 · C'],
+    ])('a task goes to %s', async (_, models, overrides, runs) => {
+      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
+      expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs })
+      expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.split(' · ')[1]?.toLowerCase() })
+    })
+
+    it.each([
+      ['no backend offers it', {}, '没有可用的后端能「去除背景」'],
+      ['the model chosen for it cannot do it', { model: 'r' }, '「R」不能去除背景'],
+    ])('a task is refused with a reason when %s', async (_, overrides, reason) => {
+      const check = vi.fn()
+      expect(await tasks({ active: [r], local: [], cloud: [] }, { check }).checkTask(call(overrides))).toEqual({ ok: false, reason })
+      expect(check).not.toHaveBeenCalled()
+    })
+
+    it('a task sends the files and parameters it works on to the backend, writing into the folder it is given', async () => {
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'cut.png'), mime: 'image/png', width: 64, height: 64 }],
+      }))
+      const made = await tasks({ active: [cut('a')], local: [], cloud: [] }, { generate }).task(
+        call({ media: ['/in.png'], params: { points: [{ x: 1, y: 2, include: true }] } }),
+        '/tmp/task',
+        new AbortController().signal,
+        () => {},
+      )
+      expect(generate.mock.calls[0]?.[1]).toMatchObject({
+        task: 'remove-background',
+        model: 'a',
+        media: ['/in.png'],
+        params: { points: [{ x: 1, y: 2, include: true }] },
+        dir: '/tmp/task',
+      })
+      expect(made.outputs[0]?.file).toBe('/tmp/task/cut.png')
+    })
   })
 
   describe('edit steps', () => {

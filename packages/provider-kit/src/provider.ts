@@ -27,25 +27,11 @@ import { build, known, MESSAGES, said, send, type Transport } from './http.ts'
 import { extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
 import { first, select, type Lazy } from './template.ts'
-
-/** What a capability lets a model do, for "「model」不能…". */
-const DOES: Record<Capability, string> = {
-  'text-to-image': '根据描述生成图片',
-  'image-to-image': '重绘图片',
-  inpaint: '局部重绘',
-  outpaint: '向外扩展画面',
-  upscale: '放大图片',
-  references: '参考图片生成',
-  control: '按控制图构图',
-  'text-to-video': '根据描述生成视频',
-  'image-to-video': '从首帧生成视频',
-  'last-frame': '按首尾帧生成视频',
-  'video-extend': '延长视频',
-  'text-to-audio': '生成声音',
-}
+import { capabilityVerb } from './verbs.ts'
 
 /** The one capability a request needs its model to have, which picks the operation that runs it. */
 function needs(r: GenerateRequest): Capability {
+  if (r.task) return r.task
   if (r.kind === 'video') return r.lastFrame ? 'last-frame' : r.firstFrame ? 'image-to-video' : 'text-to-video'
   if (r.kind === 'audio') return 'text-to-audio'
   return r.mask ? 'inpaint' : r.init ? 'image-to-image' : r.references?.length ? 'references' : 'text-to-image'
@@ -203,9 +189,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     if (!model) return `没有这个模型：${r.model}`
     const capability = needs(r)
     const use = model.uses[capability]
-    if (!use) return `「${model.name}」不能${DOES[capability]}`
+    if (!use) return `「${model.name}」不能${capabilityVerb(capability)}`
     if (r.kind === 'image' && capability !== 'references' && r.references?.length && !model.uses.references)
-      return `「${model.name}」不能${DOES.references}`
+      return `「${model.name}」不能${capabilityVerb('references')}`
     const sizes = model.limits?.sizes
     if (sizes && !sizes.some((s) => s.width === r.width && s.height === r.height) && capability !== 'inpaint' && !r.init)
       return `「${model.name}」不能生成 ${r.width}×${r.height} 的${r.kind === 'video' ? '视频' : '图片'}`

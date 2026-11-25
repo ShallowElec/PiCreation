@@ -39,6 +39,7 @@ export type {
   GenerateRequest,
   JobContext,
   JobState,
+  KnownCapability,
   Limits,
   Made,
   MediaKind,

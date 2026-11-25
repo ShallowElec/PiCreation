@@ -172,6 +172,24 @@ describe('a provider definition', () => {
     expect(fake.received).toEqual([])
   })
 
+  it('a request naming a task runs the operation mapped to it', async () => {
+    const pic = { ...definition.models[0], uses: { 'text-to-image': { operation: 'image' }, 'remove-background': { operation: 'cutout' } } }
+    const cutout = { submit: { url: '/cutout', json: { prompt: '{{prompt}}' } }, outputs: { list: 'data[]', base64: 'b64' } }
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': picture, 'POST api.demo.test/v1/cutout': picture })
+    const backend = createProvider({ ...definition, models: [pic], operations: { ...definition.operations, cutout } }, {}, fake)
+    await runOn(backend, { model: 'pic', task: 'remove-background' })
+    await runOn(backend, { model: 'pic' })
+    expect(fake.received.map((r) => r.url.pathname)).toEqual(['/v1/cutout', '/v1/images'])
+  })
+
+  it.each([
+    ['segment', '「Pic」不能选出物体'],
+    ['colorize', '「Pic」不能执行「colorize」'],
+  ])('says in words that a model cannot do the task %s', async (task, reason) => {
+    const backend = await provider({})
+    expect(await backend.check!({ ...base, model: 'pic', task }, {})).toEqual({ ok: false, reason })
+  })
+
   it('offers its models with the price of a run at their first size, as a cloud backend', () => {
     const catalog = createProvider(definition).catalog()
     expect(catalog.cloud).toBe(true)
