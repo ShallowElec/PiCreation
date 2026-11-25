@@ -48,5 +48,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      # Runs under xvfb-run on Linux (apps/desktop/e2e/run.mjs).
+      # Each worker starts its own Xvfb on Linux (apps/desktop/e2e/app.ts).
       - run: pnpm test:e2e
