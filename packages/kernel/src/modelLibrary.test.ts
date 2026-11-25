@@ -49,6 +49,18 @@ describe('ModelLibrary', () => {
     expect(await readdir(join(dir, 'data'))).toEqual(['library.json'])
   })
 
+  it('writes nothing more once closed, even with a scan under way when it was', async () => {
+    for (let i = 0; i < 40; i++) await safetensors(join(dir, `many/loras/l${i}.safetensors`), LORA, String(i))
+    const library = await open()
+    const scanning = library.import([join(dir, 'many')])
+    await library.close()
+    const after = await stat(join(dir, 'data/library.json'))
+    await scanning.catch(() => undefined)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect((await stat(join(dir, 'data/library.json'))).mtimeMs).toBe(after.mtimeMs)
+    expect((await readdir(join(dir, 'data'))).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
   it('lists the same bytes in two places once, as the app’s own copy with the other as a copy', async () => {
     const own = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
     const theirs = await safetensors(join(dir, 'ComfyUI/models/loras/film-copy.safetensors'), LORA)
