@@ -135,8 +135,8 @@ export interface GenerateRequest {
   /** An empty folder of this request's own: the backend writes what it makes here, and the app takes it from there. */
   dir: string
   /**
-   * A PNG the backend may rewrite while it samples, with a coarse look at the picture so far; it says so each time with
-   * `Progress.preview`. A backend that cannot preview leaves it alone.
+   * A file the backend may rewrite while it samples, with a coarse look at the picture so far as a PNG or a JPEG; it
+   * says so each time with `Progress.preview`. A backend that cannot preview leaves it alone.
    */
   preview?: string
 }

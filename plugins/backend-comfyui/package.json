@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-backend-comfyui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Makes pictures with ComfyUI through its API: built-in workflows for checkpoints, and workflows the user imports.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
