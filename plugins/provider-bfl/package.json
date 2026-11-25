@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-provider-bfl",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Black Forest Labs' FLUX API as a backend: making, editing and inpainting pictures as polled jobs.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

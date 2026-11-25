@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "id": "bfl",
+  "note": "Black Forest Labs 云端：FLUX 官方 API，可生成、按参考图修改和局部重绘图片，按张计费。",
+  "baseUrl": {
+    "global": "https://api.bfl.ai/v1",
+    "eu": "https://api.eu.bfl.ai/v1",
+    "us": "https://api.us.bfl.ai/v1"
+  },
+  "region": "region",
+  "auth": { "header": "x-key", "value": "{{credentials.apiKey}}" },
+  "currency": "USD",
+  "models": [
+    {
+      "id": "flux-2-pro",
+      "name": "FLUX.2 [pro]",
+      "seconds": 15,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1344, "height": 768 },
+          { "width": 768, "height": 1344 },
+          { "width": 1152, "height": 896 },
+          { "width": 896, "height": 1152 },
+          { "width": 2048, "height": 2048 }
+        ]
+      },
+      "price": [{ "first": 0.03, "amount": 0.015, "per": "megapixel" }],
+      "params": { "sized": true },
+      "uses": { "text-to-image": { "operation": "flux" } }
+    },
+    {
+      "id": "flux-pro-1.1",
+      "name": "FLUX1.1 [pro]",
+      "seconds": 10,
+      "limits": {
+        "sizes": [
+          { "width": 1024, "height": 1024 },
+          { "width": 1344, "height": 768 },
+          { "width": 768, "height": 1344 },
+          { "width": 1152, "height": 896 },
+          { "width": 896, "height": 1152 }
+        ]
+      },
+      "price": [{ "amount": 0.04 }],
+      "params": { "sized": true },
+      "uses": { "text-to-image": { "operation": "flux" } }
+    },
+    {
+      "id": "flux-kontext-pro",
+      "name": "FLUX.1 Kontext [pro]",
+      "note": "按描述修改一张输入图片",
+      "seconds": 15,
+      "price": [{ "amount": 0.04 }],
+      "params": { "kontext": true },
+      "uses": { "image-to-image": { "operation": "flux" }, "references": { "operation": "flux" } }
+    },
+    {
+      "id": "flux-pro-1.0-fill",
+      "name": "FLUX.1 Fill [pro]",
+      "note": "局部重绘",
+      "seconds": 20,
+      "price": [{ "amount": 0.05 }],
+      "params": { "fill": true },
+      "uses": { "inpaint": { "operation": "flux" } }
+    }
+  ],
+  "operations": {
+    "flux": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": {
+          "prompt": "{{prompt}}",
+          "seed": "{{seed}}",
+          "width": { "$if": "params.sized", "then": "{{width}}" },
+          "height": { "$if": "params.sized", "then": "{{height}}" },
+          "input_image": { "$if": "params.kontext", "then": "{{input.base64}}" },
+          "aspect_ratio": { "$if": "params.kontext", "then": "{{aspect}}" },
+          "image": { "$if": "params.fill", "then": "{{init.base64}}" },
+          "mask": { "$if": "params.fill", "then": "{{mask.base64}}" },
+          "output_format": "png"
+        }
+      },
+      "job": { "id": "id", "polling": "polling_url", "cost": "cost" },
+      "poll": {
+        "call": { "url": "{{job.polling}}" },
+        "every": 1,
+        "max": 4,
+        "status": "status",
+        "done": ["Ready"],
+        "refused": ["Request Moderated", "Content Moderated"],
+        "failed": ["Error", "Failed", "Task not found", "No Card Generated"],
+        "queued": ["Pending"]
+      },
+      "outputs": { "list": "result", "url": "sample" },
+      "cost": [{ "path": "job.cost", "rate": 0.01 }]
+    }
+  },
+  "errors": {
+    "message": ["detail[].msg", "detail", "message"],
+    "code": ["detail[].type"]
+  },
+  "balance": { "call": { "url": "/credits" }, "amount": "credits", "rate": 0.01 }
+}

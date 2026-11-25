@@ -1,0 +1,7 @@
+{
+  "id": "9f4c2b0e-5b8c-4d3c-9a35-2f0e6c1d7a11",
+  "polling_url": "https://api.us1.bfl.ai/v1/get_result?id=9f4c2b0e-5b8c-4d3c-9a35-2f0e6c1d7a11",
+  "cost": 4.0,
+  "input_mp": 0.0,
+  "output_mp": 1.05
+}

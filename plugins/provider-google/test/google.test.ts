@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createProvider } from '@picreation/provider-kit'
+import { fakeProvider, inputPicture, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import definition from '../provider.json' with { type: 'json' }
+import { hooks } from '../host/index.ts'
+import exhausted from './fixtures/exhausted.json' with { type: 'json' }
+import imageBlocked from './fixtures/image-blocked.json' with { type: 'json' }
+import image from './fixtures/image.json' with { type: 'json' }
+import completed from './fixtures/interaction-completed.json' with { type: 'json' }
+import created from './fixtures/interaction-created.json' with { type: 'json' }
+import running from './fixtures/interaction-running.json' with { type: 'json' }
+import invalidKey from './fixtures/invalid-key.json' with { type: 'json' }
+
+const api = 'generativelanguage.googleapis.com/v1beta'
+const generate = `POST ${api}/models/gemini-nano-banana-2.1:generateContent`
+const interaction = `GET ${api}/interactions/${created.id}`
+
+let fake: FakeProvider
+const google = async (routes: Routes) => {
+  fake = await fakeProvider(routes)
+  return createProvider(definition, hooks, fake)
+}
+afterEach(() => fake?.close())
+
+describe('Google Gemini', () => {
+  it('makes a picture with Nano Banana from a description and a reference, and keeps only the picture it answers', async () => {
+    const backend = await google({ [generate]: { json: image } })
+    const reference = await inputPicture()
+    const { made } = await runOn(backend, { model: 'gemini-nano-banana-2.1', width: 1344, height: 768, references: [reference] })
+    expect(fake.received[0]?.headers.get('x-goog-api-key')).toBe('test-key')
+    expect(fake.received[0]?.json).toEqual({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'a lighthouse at dusk' },
+            { inline_data: { mime_type: 'image/png', data: expect.stringMatching(/^iVBOR/) as unknown } },
+          ],
+        },
+      ],
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9', imageSize: '1K' } },
+    })
+    expect(made).toMatchObject({ outputs: [{ kind: 'image', mime: 'image/png', width: 16, height: 16 }], cost: { amount: 0.0336 } })
+  })
+
+  it('reports a description the safety filter blocked', async () => {
+    const backend = await google({ [generate]: { json: imageBlocked } })
+    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('内容未通过平台的安全审核')
+  })
+
+  it('makes a video between a first and last frame as a background interaction, and collects it after a restart', async () => {
+    const backend = await google({
+      [`POST ${api}/interactions`]: { json: created },
+      [interaction]: [{ json: running }, { json: completed }],
+    })
+    const frame = await inputPicture()
+    const video = { kind: 'video' as const, model: 'gemini-omni-1.2-flash', width: 1280, height: 720, duration: 8, fps: 24 }
+    const first = await runOn(backend, { ...video, firstFrame: frame, lastFrame: frame })
+    expect(fake.received[0]?.json).toMatchObject({
+      model: 'gemini-omni-1.2-flash',
+      input: [
+        { type: 'image', mime_type: 'image/png' },
+        { type: 'image', mime_type: 'image/png' },
+        { type: 'text', text: 'The first image is the first frame of the video and the second image is its last frame.' },
+        { type: 'text', text: 'a lighthouse at dusk' },
+      ],
+      response_format: { type: 'video', aspect_ratio: '16:9', resolution: '720p', duration: '8s' },
+      background: true,
+    })
+    expect(first.submitted).toEqual([{ operation: 'video', job: { id: created.id } }])
+    expect(first.made).toMatchObject({ outputs: [{ kind: 'video', mime: 'video/mp4', duration: 8 }], cost: { amount: 0.56 } })
+
+    const again = await runOn(backend, video, { state: first.submitted[0] })
+    expect(fake.received.filter((r) => r.method === 'POST')).toHaveLength(1)
+    expect(again.made.outputs).toHaveLength(1)
+  })
+
+  it('says the key is wrong when Google answers API_KEY_INVALID, which comes as a 400', async () => {
+    const backend = await google({ [generate]: { status: 400, json: invalidKey } })
+    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('API 密钥无效或没有权限')
+  })
+
+  it('backs off and tries again when the quota per minute is used up', async () => {
+    const backend = await google({ [generate]: [{ status: 429, json: exhausted }, { status: 429, json: exhausted }, { json: image }] })
+    await runOn(backend, { model: 'gemini-nano-banana-2.1' })
+    expect(fake.waits).toEqual([1000, 2000])
+  })
+})
