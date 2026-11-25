@@ -1,28 +1,30 @@
-import { chromium, expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { makePicture, newHome, node, startKernel, TWO_RUNS } from './app'
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
 const NETWORK_NAME = 'picreation.test'
 
+// The browser is Chrome, which CI runners have, launched once for the file by Playwright's worker-scoped `browser`,
+// whose launch has no timeout of its own. Launched inside a test, Chrome's cold start on a CI runner (21–24 s) left the
+// first test too little of its 30 s. The rule maps only NETWORK_NAME, so it leaves tests on loopback addresses alone.
+test.use({
+  channel: 'chrome',
+  launchOptions: { args: [`--host-resolver-rules=MAP ${NETWORK_NAME} 127.0.0.1`] },
+  viewport: { width: 1600, height: 1000 },
+})
+
 /**
- * The kernel on its own and a browser at the address it printed; the browser is Chrome, which CI runners have. Over the
- * network, the kernel serves every address and the browser reaches it by a name it resolves to this machine, as a phone
- * on the same Wi-Fi would by the computer's address: plain HTTP to such an origin gets no clipboard.
+ * The kernel on its own, and the test's page at the address it printed. Over the network, the kernel serves every
+ * address and the page reaches it by a name the browser resolves to this machine, as a phone on the same Wi-Fi would by
+ * the computer's address: plain HTTP to such an origin gets no clipboard.
  */
-async function open({ overNetwork = false } = {}): Promise<{ page: Page; close(): Promise<void> }> {
+async function open(page: Page, { overNetwork = false } = {}): Promise<{ close(): Promise<void> }> {
   const { kernel, url } = await startKernel(newHome(), overNetwork ? ['--host', '0.0.0.0'] : [])
-  const browser = await chromium.launch({
-    channel: 'chrome',
-    args: overNetwork ? [`--host-resolver-rules=MAP ${NETWORK_NAME} 127.0.0.1`] : [],
-  })
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
   const address = new URL(url)
   if (overNetwork) address.hostname = NETWORK_NAME
   await page.goto(address.href)
   return {
-    page,
     close: async () => {
-      await browser.close()
       const exited = new Promise((resolve) => kernel.once('exit', resolve))
       kernel.kill('SIGTERM')
       await exited
@@ -30,8 +32,8 @@ async function open({ overNetwork = false } = {}): Promise<{ page: Page; close()
   }
 }
 
-test('in a browser, the page the kernel serves makes a picture where the user double-clicks and shows it', async () => {
-  const { page, close } = await open()
+test('in a browser, the page the kernel serves makes a picture where the user double-clicks and shows it', async ({ page }) => {
+  const { close } = await open(page)
   try {
     await makePicture(page, [0.5, 0.5], '雾中灯塔')
     const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
@@ -41,8 +43,8 @@ test('in a browser, the page the kernel serves makes a picture where the user do
   }
 })
 
-test('in a browser, opening a project picks its folder in the file browser, which Escape closes', async () => {
-  const { page, close } = await open()
+test('in a browser, opening a project picks its folder in the file browser, which Escape closes', async ({ page }) => {
+  const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
     await page.getByRole('button', { name: '菜单' }).click()
@@ -58,8 +60,8 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   }
 })
 
-test('in a browser, a share link opens the shared pictures, and a viewer’s like stays with the share', async () => {
-  const { page, close } = await open()
+test('in a browser, a share link opens the shared pictures, and a viewer’s like stays with the share', async ({ page, browser }) => {
+  const { close } = await open(page)
   try {
     await makePicture(page, [0.3, 0.4], '雾中灯塔')
     await makePicture(page, [0.7, 0.4], '海边的小屋')
@@ -71,22 +73,27 @@ test('in a browser, a share link opens the shared pictures, and a viewer’s lik
     await page.getByRole('button', { name: '创建链接' }).click()
     const link = await page.getByRole('textbox', { name: '分享链接' }).inputValue()
 
-    // Another browser, without the owner's cookie: the link alone opens it.
-    const viewer = await page.context().browser()!.newPage()
-    await viewer.goto(link)
-    const tile = viewer.getByRole('figure').filter({ hasText: '雾中灯塔' })
-    await expect(viewer.getByRole('figure')).toHaveCount(2)
-    await tile.getByRole('button', { name: '喜欢' }).click()
-    await expect(tile.getByRole('button', { name: '取消喜欢' })).toHaveText('1')
-    await viewer.reload()
-    await expect(viewer.getByRole('figure').filter({ hasText: '雾中灯塔' }).getByRole('button', { name: '取消喜欢' })).toHaveText('1')
+    // A page in a context of its own, without the owner's cookie: the link alone opens it. Playwright closes only the
+    // test's own page, and the browser serves the whole file, so the viewer is closed here.
+    const viewer = await browser.newPage()
+    try {
+      await viewer.goto(link)
+      const tile = viewer.getByRole('figure').filter({ hasText: '雾中灯塔' })
+      await expect(viewer.getByRole('figure')).toHaveCount(2)
+      await tile.getByRole('button', { name: '喜欢' }).click()
+      await expect(tile.getByRole('button', { name: '取消喜欢' })).toHaveText('1')
+      await viewer.reload()
+      await expect(viewer.getByRole('figure').filter({ hasText: '雾中灯塔' }).getByRole('button', { name: '取消喜欢' })).toHaveText('1')
+    } finally {
+      await viewer.close()
+    }
   } finally {
     await close()
   }
 })
 
-test('on a plain-HTTP network address, copying a share link selects it for copying by hand', async () => {
-  const { page, close } = await open({ overNetwork: true })
+test('on a plain-HTTP network address, copying a share link selects it for copying by hand', async ({ page }) => {
+  const { close } = await open(page, { overNetwork: true })
   try {
     expect(await page.evaluate(() => isSecureContext)).toBe(false)
     await makePicture(page, [0.3, 0.4], '雾中灯塔')
@@ -109,8 +116,8 @@ test('on a plain-HTTP network address, copying a share link selects it for copyi
   }
 })
 
-test('on a plain-HTTP network address, copying the log by hand copies every line, labelled, whatever the filter', async () => {
-  const { page, close } = await open({ overNetwork: true })
+test('on a plain-HTTP network address, copying the log by hand copies every line, labelled, whatever the filter', async ({ page }) => {
+  const { close } = await open(page, { overNetwork: true })
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
