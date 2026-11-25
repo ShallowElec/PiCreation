@@ -9,6 +9,7 @@ import { api } from '../bridge'
 import * as act from '../actions'
 import { Choice } from '../canvas/controls'
 import { Copy, Folder, IconButton } from '../icons'
+import { MOD } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -77,8 +78,9 @@ export function LogPanel({ store }: { store: Store }) {
       await navigator.clipboard.writeText(text)
       toast(`已复制 ${entries.length} 条日志`)
     } catch {
-      // A page served over plain HTTP to another machine has no clipboard access.
-      toast('无法写入剪贴板')
+      // A page served over plain HTTP to another machine has no clipboard access; the lines it shows are its text to copy.
+      if (list.current) getSelection()?.selectAllChildren(list.current)
+      toast(`无法写入剪贴板，已选中显示的日志，请按 ${MOD}C 复制`, 8000)
     }
   }
 
