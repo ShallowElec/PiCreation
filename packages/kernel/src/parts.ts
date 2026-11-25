@@ -35,6 +35,8 @@ export interface KernelParts {
   /** Questions to the person at a page. */
   asks: Ask
   net(): NetSettings
+  /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
+  proxyChanged(proxy: string): void
   settings(): Settings
   preferences(): Preferences
 }

@@ -3,8 +3,8 @@
  * open, token included.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
- * `{ type: 'failed', message }`; it shuts down after the last save when told `{ type: 'shutdown' }` or when the shell
- * goes away.
+ * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
+ * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away.
  */
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -14,7 +14,11 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 
 /** What the kernel tells the shell that started it. */
-export type KernelReport = { type: 'ready'; port: number } | { type: 'failed'; message: string }
+export type KernelReport =
+  | { type: 'ready'; port: number }
+  | { type: 'failed'; message: string }
+  /** The proxy the user set, empty for none. */
+  | { type: 'proxy'; proxy: string }
 /** What a shell tells the kernel it started. */
 export type ShellMessage = { type: 'shutdown' }
 
@@ -58,6 +62,8 @@ try {
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     version: values['app-version'] ?? version,
     ...(values.backend ? { backend: values.backend } : {}),
+    // Without an IPC channel there is no shell to tell, and `report` sends nothing.
+    proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
   })
   server = await serve(kernel, {
     host: values.host,
