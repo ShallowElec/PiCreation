@@ -5,7 +5,16 @@
  * navigation glides to the chosen item.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { LibraryItem, LibraryKind, LibraryState } from '@picreation/plugin-api'
+import type {
+  DownloadInfo,
+  DownloadState,
+  LibraryItem,
+  LibraryState,
+  ModelCard,
+  ModelEntry,
+  ModelFormat,
+  ModelKind,
+} from '@picreation/plugin-api'
 import {
   thumbUrl,
   type AnimationId,
@@ -16,10 +25,12 @@ import {
   type Settings,
 } from '@picreation/kernel/shared/api'
 import { shareUrl, type ShareInfo } from '@picreation/kernel/shared/delivery'
+import type { NetSettings } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice } from '../canvas/controls'
 import { CancelButton, Heart } from '../icons'
+import { isEnter } from '../keys'
 import { MOD, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkle, sparkleOutline } from '../sparkle'
@@ -31,7 +42,7 @@ import { copyLink, loopback, LOOPBACK_NOTE } from './ExportCard'
 import { browsing } from './FileBrowser'
 
 export type Section =
-  'general' | 'motion' | 'new' | 'engine' | 'models' | 'plugins' | 'components' | 'keys' | 'storage' | 'shares' | 'about'
+  'general' | 'motion' | 'new' | 'engine' | 'models' | 'downloads' | 'plugins' | 'components' | 'keys' | 'storage' | 'shares' | 'about'
 
 /**
  * The sections by what they are about: how the app behaves, what makes pictures, what extends it, and the app itself.
@@ -51,7 +62,12 @@ const NAV: { title: string; sections: { id: Section; name: string; intro: string
     title: '生成',
     sections: [
       { id: 'engine', name: '引擎', intro: '用于生成图片的后端与推理引擎。' },
-      { id: 'models', name: '模型', intro: '生成时可使用的模型文件，包括下载的模型与本机已有的模型。' },
+      {
+        id: 'models',
+        name: '模型',
+        intro: '本机的全部模型：应用下载的、导入的，以及与其他工具共用的文件夹中的。相同的文件只列出一次，导入的文件不会被复制。',
+      },
+      { id: 'downloads', name: '下载', intro: '模型与引擎的下载任务，以及下载使用的网络设置。' },
       {
         id: 'components',
         name: '运行环境',
@@ -287,6 +303,7 @@ function Page({ store, section }: { store: Store; section: Section }) {
       {section === 'new' && <NewPictures store={store} />}
       {section === 'engine' && <Engine store={store} />}
       {section === 'models' && <Models store={store} />}
+      {section === 'downloads' && <DownloadList store={store} />}
       {section === 'plugins' && <PluginList store={store} />}
       {section === 'components' && <ComponentList store={store} />}
       {section === 'keys' && <Keys />}
@@ -503,7 +520,10 @@ const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
   failed: '下载失败',
 }
 
-/** One engine build or model file the backend can fetch: what it is, where it stands, and the one thing to do next. */
+/**
+ * One engine build or model file the backend can fetch: what it is, where it stands, and the one thing to do next. A
+ * downloaded model is deleted from the model library's list, which holds it.
+ */
 function LibraryRow({ item }: { item: LibraryItem }) {
   const lib = act.library
   const progress = item.progress
@@ -560,7 +580,7 @@ function LibraryRow({ item }: { item: LibraryItem }) {
             使用
           </button>
         )}
-        {(item.state === 'installed' || item.state === 'update') && (
+        {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && (
           <button className="link quiet-link" onClick={() => void lib.remove(item.id)}>
             删除
           </button>
@@ -634,61 +654,139 @@ function Engine({ store }: { store: Store }) {
   )
 }
 
-const KINDS: { kind: LibraryKind; label: string }[] = [
+const KINDS: { kind: ModelKind; label: string }[] = [
   { kind: 'model', label: '基础模型' },
-  { kind: 'text-encoder', label: '文本编码器' },
-  { kind: 'vae', label: 'VAE' },
+  { kind: 'video', label: '视频模型' },
   { kind: 'lora', label: 'LoRA' },
   { kind: 'control', label: '构图适配器' },
+  { kind: 'text-encoder', label: '文本编码器' },
+  { kind: 'vae', label: 'VAE' },
+  { kind: 'embedding', label: '文本嵌入' },
+  { kind: 'upscaler', label: '放大模型' },
+  { kind: 'other', label: '其他' },
 ]
 
+/** Model families by the library's names for them. */
+const FAMILIES: Record<string, string> = {
+  sd1: 'SD 1.5',
+  sd2: 'SD 2',
+  sdxl: 'SDXL',
+  sd3: 'SD 3',
+  flux: 'Flux',
+  'moss-image': 'MOSS-Image',
+  wan: 'Wan',
+  'hunyuan-video': 'HunyuanVideo',
+  ltx: 'LTX-Video',
+  clip: 'CLIP',
+  t5: 'T5',
+}
+
+const FORMATS: Record<ModelFormat, string | null> = { safetensors: null, gguf: 'GGUF', ckpt: 'CKPT', folder: '文件夹' }
+
+const total = (models: ModelEntry[]) => models.reduce((sum, m) => sum + m.size, 0)
+
+/** How many models there are and the disk they take, and how much of it the app downloaded. */
+function usage(models: ModelEntry[]): string {
+  if (!models.length) return '共 0 个模型'
+  const own = total(models.filter((m) => m.downloaded))
+  return `共 ${models.length} 个模型，占用 ${bytes(total(models))}${own ? `，其中应用下载 ${bytes(own)}` : ''}`
+}
+
+/** The app's model library: every model by kind, the folders it reads, and what the backend offers to download. */
 function Models({ store }: { store: Store }) {
-  const backend = useStore(store, (s) => s.backend)
-  const models = useStore(store, (s) => s.models)
-  const library = backend.library
-  if (!library) {
-    return (
-      <Group>
-        <Row label="模型管理" note="当前后端自行管理模型，无需在此下载或导入。" />
-      </Group>
-    )
-  }
+  const library = useStore(store, (s) => s.backend.library)
+  const offered = library?.items.filter((i) => i.kind !== 'engine') ?? []
+  const { models, folders, found, busy } = useStore(store, (s) => s.models)
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState<ModelKind | 'all'>('all')
+  const present = KINDS.filter((k) => models.some((m) => m.kind === k.kind))
+  const words = query.trim().toLowerCase()
+  const shown = models.filter(
+    (m) =>
+      (kind === 'all' || m.kind === kind) &&
+      (!words || [m.card.name, m.path, m.architecture, ...(m.card.triggerWords ?? [])].some((t) => t?.toLowerCase().includes(words))),
+  )
   return (
     <>
-      <Group title="本机模型文件夹" note="仅记录文件位置，不复制文件。其他工具的模型文件夹可直接共用。">
+      {models.length > 0 && (
+        <div className="model-filter">
+          <input
+            type="search"
+            placeholder="搜索名称、路径或触发词"
+            aria-label="搜索模型"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {present.length > 1 && (
+            <Choice
+              value={kind}
+              options={[{ value: 'all', label: '全部' }, ...present.map((k) => ({ value: k.kind, label: k.label }))]}
+              onChange={(v) => setKind(v as ModelKind | 'all')}
+            />
+          )}
+        </div>
+      )}
+      {models.length === 0 && (
+        <Group>
+          <Row label="模型库为空" note="下载推荐模型，或导入本机已有的模型文件与文件夹。" />
+        </Group>
+      )}
+      {models.length > 0 && shown.length === 0 && (
+        <Group>
+          <Row label="没有符合条件的模型" />
+        </Group>
+      )}
+      {KINDS.map(({ kind: k, label }) => {
+        const items = shown.filter((m) => m.kind === k)
+        return (
+          items.length > 0 && (
+            <Group key={k} title={`${label} · ${items.length} 个 · ${bytes(total(items))}`}>
+              <ul className="library">
+                {items.map((m) => (
+                  <ModelRow key={m.id} model={m} imported={folders.some((f) => f.path === m.path)} />
+                ))}
+              </ul>
+            </Group>
+          )
+        )
+      })}
+      <Group title="模型文件夹" note="导入仅记录位置，不复制文件。其他工具的模型文件夹可直接共用。">
         <ul className="library">
-          {models.folders
-            .filter((f) => !f.own)
-            .map((i) => (
-              <li key={i.path} className="library-item">
-                <div className="library-text">
-                  <span className="library-name">
-                    {i.tool && <span className="badge">{i.tool}</span>}
-                    <span className="path">{i.path}</span>
-                  </span>
-                  <small className={i.problem ? 'bad' : ''}>
-                    {i.problem ?? (i.count === undefined ? '正在扫描…' : `已导入 · ${i.count} 个可用文件`)}
-                  </small>
-                </div>
-                <span className="links">
-                  <button className="link quiet-link" onClick={() => void act.models.forget(i.path)}>
+          {folders.map((f) => (
+            <li key={f.path} className="library-item">
+              <div className="library-text">
+                <span className="library-name">
+                  {f.own ? <span className="badge on">应用下载</span> : f.tool && <span className="badge">{f.tool}</span>}
+                  <span className="path">{f.path}</span>
+                </span>
+                <small className={f.problem ? 'bad' : ''}>{f.problem ?? (f.count === undefined ? '正在扫描…' : `${f.count} 个模型`)}</small>
+              </div>
+              <span className="links">
+                {shell && (
+                  <button className="link quiet-link" onClick={() => void shell?.reveal(f.path).catch(act.failed)}>
+                    在文件夹中显示
+                  </button>
+                )}
+                {!f.own && (
+                  <button className="link quiet-link" onClick={() => void act.models.forget(f.path)}>
                     移除
                   </button>
-                </span>
-              </li>
-            ))}
-          {models.found.map((f) => (
+                )}
+              </span>
+            </li>
+          ))}
+          {found.map((f) => (
             <li key={f.path} className="library-item found-folder">
               <div className="library-text">
                 <span className="library-name">
                   <span className="badge">{f.tool}</span>
                   <span className="path">{f.path}</span>
                 </span>
-                <small>在本机发现，尚未导入</small>
+                <small>在本机发现，尚未共用</small>
               </div>
               <span className="links">
                 <button className="link" onClick={() => void act.models.import([f.path])}>
-                  导入
+                  共用
                 </button>
               </span>
             </li>
@@ -703,21 +801,255 @@ function Models({ store }: { store: Store }) {
           </button>
         </span>
       </Group>
-      {KINDS.map(({ kind, label }) => {
-        const items = library.items.filter((i) => i.kind === kind)
-        return (
-          items.length > 0 && (
-            <Group key={kind} title={label}>
-              <ul className="library">
-                {items.map((item) => (
-                  <LibraryRow key={item.id} item={item} />
-                ))}
-              </ul>
-            </Group>
-          )
-        )
-      })}
-      <Refreshed library={library} />
+      {offered.length > 0 && (
+        <Group title="可下载" note="当前后端推荐的模型，下载后加入模型库。">
+          <ul className="library">
+            {offered.map((item) => (
+              <LibraryRow key={item.id} item={item} />
+            ))}
+          </ul>
+        </Group>
+      )}
+      <Foot text={busy ? '正在扫描模型文件…' : usage(models)}>
+        <button className="link" onClick={() => void act.models.rescan(true)}>
+          重新扫描
+        </button>
+      </Foot>
+    </>
+  )
+}
+
+/** One model: what it is, where it is and came from, its card to fill in, and removing it. */
+function ModelRow({ model, imported }: { model: ModelEntry; imported: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const { card, source } = model
+  const format = FORMATS[model.format]
+  return (
+    <li className="library-item model">
+      <div className="library-text">
+        <span className="library-name">
+          {card.name}
+          {model.architecture && <span className="badge">{FAMILIES[model.architecture] ?? model.architecture}</span>}
+          {format && <span className="badge">{format}</span>}
+        </span>
+        <small>
+          {[
+            bytes(model.size),
+            model.downloaded ? '应用下载' : (source.tool ?? '已导入'),
+            source.site,
+            model.copies.length ? `另有 ${model.copies.length} 处相同文件` : '',
+            card.triggerWords?.length ? `触发词：${card.triggerWords.join('、')}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </small>
+        <span className="path">{model.path}</span>
+        {open && <CardFields model={model} />}
+      </div>
+      <span className="links">
+        <button className="link" onClick={() => setOpen(!open)}>
+          {open ? '收起' : '资料'}
+        </button>
+        {shell && (
+          <button className="link quiet-link" onClick={() => void shell?.reveal(model.path).catch(act.failed)}>
+            在文件夹中显示
+          </button>
+        )}
+        {model.downloaded &&
+          (removing ? (
+            <button className="link bad" onClick={() => void act.models.remove(model.id)}>
+              确认删除
+            </button>
+          ) : (
+            <button className="link quiet-link" onClick={() => setRemoving(true)}>
+              删除
+            </button>
+          ))}
+        {!model.downloaded && imported && (
+          <button className="link quiet-link" onClick={() => void act.models.forget(model.path)}>
+            移除
+          </button>
+        )}
+      </span>
+    </li>
+  )
+}
+
+/** A model's card, each field saved when left; an emptied field goes back to what the library knows. */
+function CardFields({ model }: { model: ModelEntry }) {
+  const { card, source } = model
+  const save = (patch: Partial<ModelCard>) => void act.models.setCard(model.id, patch)
+  const field = (label: string, value: string, put: (value: string) => void, placeholder?: string) => (
+    <label className="card-field">
+      <span>{label}</span>
+      <input
+        defaultValue={value}
+        placeholder={placeholder}
+        onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
+        onBlur={(e) => e.currentTarget.value.trim() !== value && put(e.currentTarget.value.trim())}
+      />
+    </label>
+  )
+  return (
+    <div className="model-card">
+      {field('名称', card.name, (name) => save({ name }))}
+      {field(
+        '触发词',
+        (card.triggerWords ?? []).join(', '),
+        (words) =>
+          save({
+            triggerWords: words
+              .split(/[,，]/)
+              .map((w) => w.trim())
+              .filter(Boolean),
+          }),
+        '以逗号分隔',
+      )}
+      {field('许可', card.licence ?? '', (licence) => save({ licence }))}
+      {field('封面地址', card.cover ?? '', (cover) => save({ cover }), 'https://')}
+      {field('备注', card.notes ?? '', (notes) => save({ notes }))}
+      {card.settings && (
+        <small>
+          推荐设置：
+          {Object.entries(card.settings)
+            .map(([k, v]) => `${k} ${v}`)
+            .join(' · ')}
+        </small>
+      )}
+      <span className="links">
+        {source.page && (
+          <a className="link" href={source.page} target="_blank" rel="noreferrer">
+            {source.site ? `在 ${source.site} 查看` : '来源页面'}
+          </a>
+        )}
+        {card.cover && (
+          <a className="link" href={card.cover} target="_blank" rel="noreferrer">
+            查看封面
+          </a>
+        )}
+      </span>
+    </div>
+  )
+}
+
+const DOWNLOAD_STATE: Record<DownloadState, string> = {
+  queued: '排队中',
+  running: '下载中',
+  paused: '已暂停',
+  done: '已完成',
+  failed: '下载失败',
+  cancelled: '已取消',
+}
+
+/** Seconds in words: 40 秒, 12 分钟, 1.5 小时. */
+function remaining(seconds: number): string {
+  if (seconds < 90) return `${Math.ceil(seconds)} 秒`
+  if (seconds < 5400) return `${Math.round(seconds / 60)} 分钟`
+  return `${(seconds / 3600).toFixed(1)} 小时`
+}
+
+/** One download: how far it is, how fast, and pausing, resuming or cancelling it. */
+function DownloadRow({ d }: { d: DownloadInfo }) {
+  const fraction = d.size ? d.bytes / d.size : 0
+  const running = d.state === 'running'
+  const said =
+    d.state === 'failed'
+      ? `${DOWNLOAD_STATE.failed}：${d.problem ?? ''}`
+      : [
+          running ? `${DOWNLOAD_STATE.running} ${Math.round(fraction * 100)}%` : DOWNLOAD_STATE[d.state],
+          d.size && d.state !== 'done' ? `${d.bytes ? bytes(d.bytes) : '0'} / ${bytes(d.size)}` : bytes(d.size),
+          running && d.bytesPerSecond ? `${bytes(d.bytesPerSecond)}/s` : '',
+          running && d.etaSeconds !== undefined ? `剩余约 ${remaining(d.etaSeconds)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+  return (
+    <li className={`library-item download ${d.state}`}>
+      <div className="library-text">
+        <span className="library-name">{d.name}</span>
+        <small>{said}</small>
+        {(running || d.state === 'paused') && (
+          <span className="library-bar">
+            <span style={{ width: `${fraction * 100}%` }} />
+          </span>
+        )}
+      </div>
+      <span className="links">
+        {(running || d.state === 'queued') && (
+          <button className="link" onClick={() => void act.downloads.pause(d.id)}>
+            暂停
+          </button>
+        )}
+        {(d.state === 'paused' || d.state === 'failed') && (
+          <button className="link" onClick={() => void act.downloads.resume(d.id)}>
+            {d.state === 'failed' ? '重试' : '继续'}
+          </button>
+        )}
+        {d.state !== 'done' && d.state !== 'cancelled' && (
+          <button className="link quiet-link" onClick={() => void act.downloads.cancel(d.id)}>
+            取消
+          </button>
+        )}
+      </span>
+    </li>
+  )
+}
+
+const BANDWIDTHS = [0, 1, 5, 10, 50]
+
+/** The download queue, and how downloads reach the network. */
+function DownloadList({ store }: { store: Store }) {
+  const { downloads, net } = useStore(store, (s) => s.downloads)
+  const save = (patch: Partial<NetSettings>) => void act.downloads.save({ ...net, ...patch })
+  const ended = downloads.some((d) => d.state === 'done' || d.state === 'failed' || d.state === 'cancelled')
+  return (
+    <>
+      <Group title="下载队列">
+        {downloads.length === 0 ? (
+          <Row label="没有下载任务" note="下载的模型与引擎在此排队，可暂停、继续或取消；退出后再次启动时将自动继续。" />
+        ) : (
+          <ul className="library">
+            {downloads.map((d) => (
+              <DownloadRow key={d.id} d={d} />
+            ))}
+          </ul>
+        )}
+      </Group>
+      <Group title="网络">
+        <Row label="代理服务器" note="所有下载与联网请求经此代理，支持 HTTP 与 HTTPS 代理；留空则直接连接。">
+          <input
+            className="pref-input"
+            key={net.proxy}
+            defaultValue={net.proxy}
+            placeholder="http://127.0.0.1:7890"
+            aria-label="代理服务器"
+            onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
+            onBlur={(e) => e.currentTarget.value.trim() !== net.proxy && save({ proxy: e.currentTarget.value.trim() })}
+          />
+        </Row>
+        <Row label="带宽限制" note="所有下载共用的最高速度。">
+          <Choice
+            value={String(net.bandwidth)}
+            options={BANDWIDTHS.map((mb) => ({ value: String(mb * 1e6), label: mb ? `${mb} MB/s` : '不限' }))}
+            onChange={(v) => save({ bandwidth: Number(v) })}
+          />
+        </Row>
+        <Row label="同时下载" note="同时进行的下载任务数。">
+          <Choice
+            value={String(net.parallel)}
+            options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
+            onChange={(v) => save({ parallel: Number(v) })}
+          />
+        </Row>
+      </Group>
+      <Foot text="下载请求附带的登录凭据仅保存在本机，不写入日志，也不在界面中显示。">
+        {ended && (
+          <button className="link" onClick={() => void act.downloads.clear()}>
+            清除已结束的任务
+          </button>
+        )}
+      </Foot>
     </>
   )
 }

@@ -23,8 +23,9 @@ import type { Rect } from './canvas/camera'
 import { besides, bounds, nodeRect, placeAround } from './canvas/geometry'
 import type { Source } from './canvas/incoming'
 import { FRAME, type FrameParams } from '@picreation/kernel/shared/frame'
-import type { ComponentId } from '@picreation/plugin-api'
+import type { ComponentId, ModelCard } from '@picreation/plugin-api'
 import { assetUrl, type LibraryMethod, type PictureInfo, type RecipeSource } from '@picreation/kernel/shared/api'
+import type { NetSettings } from '@picreation/kernel/shared/models'
 import { pickPath, pickPaths, shell } from './shell'
 import type { Store } from './store'
 import { toast } from './toast'
@@ -360,6 +361,18 @@ export const models = {
     if (paths.length) await api.importModels(paths).catch(failed)
   },
   forget: (path: string) => api.forgetModels(path).catch(failed),
+  remove: (id: string) => api.removeModel(id).catch(failed),
+  setCard: (id: string, card: Partial<ModelCard>) => api.setModelCard(id, card).catch(failed),
+  rescan: (tools = false) => api.rescanModels(tools).catch(failed),
+}
+
+/** The download queue (`state.downloads`). Failures are said in a toast. */
+export const downloads = {
+  pause: (id: string) => api.pauseDownload(id).catch(failed),
+  resume: (id: string) => api.resumeDownload(id).catch(failed),
+  cancel: (id: string) => api.cancelDownload(id).catch(failed),
+  clear: () => api.clearDownloads().catch(failed),
+  save: (net: NetSettings) => api.saveNetSettings(net).catch(failed),
 }
 
 /** The runtimes the app provides to plugins; their state is `state.components`. Failures are said in a toast. */
