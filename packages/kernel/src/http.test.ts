@@ -122,6 +122,7 @@ describe('the HTTP layer', () => {
     ['removing a built-in plugin', 'removePlugin', ['picreation.fake-backend'], 422, 'refused', '内置插件无法卸载，可将其停用'],
     ['removing a plugin that is not there', 'removePlugin', ['nobody.nothing'], 404, 'not-found', 'no plugin nobody.nothing'],
     ['a call that is not there', 'noSuchCall', [], 404, 'not-found', 'no call noSuchCall'],
+    ['revoking a share that is not there', 'revokeShare', ['nobody'], 404, 'not-found', '没有这个分享'],
   ])('answers %s with its message and the status and code of why it failed', async (_, name, args, status, code, error) => {
     // The plugins are found after the kernel starts.
     await backendReady

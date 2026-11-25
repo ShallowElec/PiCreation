@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { ShareInfo, ShareView } from './shared/delivery'
 import { ASSET_ID } from './shared/image'
+import { KernelError } from './shared/rpc'
 
 const recordSchema = z.object({
   id: z.string(),
@@ -85,7 +86,7 @@ export class Shares {
   /** Ends a share: its link stops working at once. */
   async revoke(project: string, id: string): Promise<void> {
     const shares = this.#projects.get(project) ?? []
-    if (!shares.some((s) => s.id === id)) throw new Error('没有这个分享')
+    if (!shares.some((s) => s.id === id)) throw new KernelError('not-found', '没有这个分享')
     this.#projects.set(
       project,
       shares.filter((s) => s.id !== id),
