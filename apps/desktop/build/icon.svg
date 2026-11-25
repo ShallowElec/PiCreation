@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    The app's icon: the star from the corner of the canvas, lit, on the canvas's dark ground. The ground is Apple's
+    824-unit rounded square in the 1024 canvas, so the icon sits in the macOS Dock at the size of its neighbours.
+    Colours are Starry's tokens (packages/starry/src/tokens.css) in sRGB: the ground runs from s2 #1b1815 to void
+    #090705, and the star is star #fbf6ec. scripts/icon.mjs renders this file to the PNGs the app and its installers use.
+  -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b1815" />
+      <stop offset="1" stop-color="#090705" />
+    </linearGradient>
+    <!-- The glow the star has in the corner when it is lit. -->
+    <radialGradient id="glow" cx="512" cy="512" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fbf6ec" stop-opacity="0.22" />
+      <stop offset="1" stop-color="#fbf6ec" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ground)" />
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#glow)" />
+  <!-- The path and its round stroke are the Star icon's in src/renderer/icons.tsx, on its 24-unit grid. -->
+  <path
+    transform="translate(512 512) scale(27) translate(-12 -12)"
+    d="M12 2.5C12.7 8 16 11.3 21.5 12 16 12.7 12.7 16 12 21.5 11.3 16 8 12.7 2.5 12 8 11.3 11.3 8 12 2.5Z"
+    fill="#fbf6ec"
+    stroke="#fbf6ec"
+    stroke-width="1.7"
+    stroke-linejoin="round"
+  />
+</svg>

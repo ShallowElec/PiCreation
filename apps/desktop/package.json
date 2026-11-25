@@ -12,7 +12,8 @@
     "build": "pnpm --filter @picreation/kernel build && electron-vite build",
     "typecheck": "tsc -p . && tsc -p src/renderer && tsc -p e2e",
     "test:e2e": "node e2e/run.mjs",
-    "dist": "pnpm build && node scripts/runtime.mjs && electron-builder --publish never"
+    "dist": "pnpm build && node scripts/runtime.mjs && electron-builder --publish never",
+    "icon": "node scripts/icon.mjs"
   },
   "devDependencies": {
     "@picreation/core": "workspace:*",
@@ -30,6 +31,7 @@
     "electron-vite": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sharp": "^0.35.5",
     "typescript": "catalog:",
     "vite": "^8.3.8"
   }

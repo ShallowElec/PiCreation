@@ -15,6 +15,7 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type UpdatePreferences } from '../shared/shell'
 import { Updates } from './updates'
+import icon from '../../build/icon.png?asset'
 
 // Tests (and anyone who wants a separate setup) move everything the app writes under one folder.
 const home = process.env['PICREATION_HOME']
@@ -171,6 +172,8 @@ async function openWindow(port: number, token: string): Promise<void> {
     show: false,
     // Matches Starry's --sr-void, so the window never flashes white before the page paints.
     backgroundColor: '#090705',
+    // macOS and Windows take the window's icon from the app's package; on Linux the window carries its own.
+    ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
