@@ -36,7 +36,7 @@ import { isEnter } from '../keys'
 import { MOD, money, needsText, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkle, sparkleOutline } from '../sparkle'
-import type { Shell } from '../../shared/shell'
+import { MODEL_SITES, type Shell } from '../../shared/shell'
 import { pickPath, shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -854,6 +854,19 @@ function Models({ store }: { store: Store }) {
             导入文件…
           </button>
         </span>
+      </Group>
+      <Group title="模型网站" note="在模型页点击「安装到 PiCreation」，模型即下载到模型库。各网站的登录分开保存。">
+        {shell ? (
+          <span className="library-more links">
+            {MODEL_SITES.map((site) => (
+              <button key={site.id} className="link" onClick={() => void shell?.openSite(site.id).catch(act.failed)}>
+                打开 {site.name}
+              </button>
+            ))}
+          </span>
+        ) : (
+          <Row label="仅桌面应用可用" note="模型网站在应用的独立窗口中打开，浏览器中无法嵌入。" />
+        )}
       </Group>
       {offered.length > 0 && (
         <Group title="可下载" note="当前后端推荐的模型，下载后加入模型库。">

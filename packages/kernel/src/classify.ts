@@ -7,21 +7,12 @@
 import { open, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { ClassifierRule, ModelFormat, ModelKind } from '@picreation/plugin-api'
+import { MODEL_FORMATS } from './shared/models'
 
 export interface Classified {
   kind: ModelKind
   architecture?: string
   format: Exclude<ModelFormat, 'folder'>
-}
-
-/** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
-export const FORMATS: Record<string, Classified['format']> = {
-  '.safetensors': 'safetensors',
-  '.sft': 'safetensors',
-  '.gguf': 'gguf',
-  '.ckpt': 'ckpt',
-  '.pt': 'ckpt',
-  '.pth': 'ckpt',
 }
 
 /** A header larger than this is not a real one; the format caps it at 100 MB. */
@@ -192,7 +183,7 @@ export async function classifyFolder(dir: string, names: string[], rules: Classi
 
 /** What the model file at `path` is; null when it is not a model file the library lists. */
 export async function classifyFile(path: string, rules: ClassifierRule[] = []): Promise<Classified | null> {
-  const format = FORMATS[extname(path).toLowerCase()]
+  const format = MODEL_FORMATS[extname(path).toLowerCase()]
   if (!format) return null
   const header = format === 'safetensors' ? await readHeader(path) : null
   const found = header ? classifyTensors(header.names, header.metadata, rules) : { kind: 'other' as const }

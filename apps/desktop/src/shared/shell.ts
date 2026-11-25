@@ -17,6 +17,13 @@ export type UpdateState =
 
 export type UpdatePreferences = Pick<Preferences, 'updateChannel' | 'autoUpdate'>
 
+/** The model sites the shell opens, each in a window of its own whose login is kept apart from the others'. */
+export const MODEL_SITES = [
+  { id: 'huggingface', name: 'Hugging Face' },
+  { id: 'civitai', name: 'Civitai' },
+] as const
+export type SiteId = (typeof MODEL_SITES)[number]['id']
+
 export interface Shell {
   versions: { electron: string; chromium: string }
   /** Asks the user for a file or a folder; null when they cancel. `extensions` limits the files offered. */
@@ -39,6 +46,8 @@ export interface Shell {
   /** Quits, installs the downloaded update and starts the new version. */
   installUpdate(): Promise<void>
   onUpdates(listener: (state: UpdateState) => void): () => void
+  /** Opens a model site, or brings its window to the front; a model's page there offers to download it into the library. */
+  openSite(site: SiteId): Promise<void>
 }
 
 export const shellChannels = {
@@ -52,4 +61,5 @@ export const shellChannels = {
   checkUpdates: 'updates:check',
   installUpdate: 'updates:install',
   updateState: 'updates:state',
+  openSite: 'site:open',
 } as const
