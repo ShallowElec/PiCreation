@@ -154,7 +154,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   async function openProject(dir: string, name: string): Promise<void> {
-    session = await openSession(parts, dir, name, session)
+    const start = await openSession(parts, dir, name)
+    await session?.close()
+    session = start()
     await prefs.update({ lastProject: dir })
   }
 

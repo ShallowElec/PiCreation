@@ -9,18 +9,24 @@ import { Session } from './session'
 import { defaultRecipe, readImage } from './shared/image'
 
 /**
- * Opens the project in `dir` as a session wired to the kernel's backends, log and events, with the runs kept from its
- * last time resumed. `previous` closes only once the project has opened, so a project that cannot open leaves it be.
+ * Opens the project in `dir` and the runs kept from its last time, and returns how to start it as a session wired to
+ * the kernel's backends, log and events. The caller closes its current session between the two, reading which one that
+ * is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has its session
+ * closed rather than left running.
  */
-export async function openSession(parts: KernelParts, dir: string, name: string, previous: Session | null): Promise<Session> {
-  const { dataDir, version, backends, logs, emit } = parts
+export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Session> {
+  const { dataDir, version, logs } = parts
   const project = await Project.open(dir, name, version)
   const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
   await mkdir(join(dataDir, 'runs'), { recursive: true })
   const kept = await KeptRuns.open(keptFile, (error) =>
     logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
   )
-  await previous?.close()
+  return () => start(parts, project, kept)
+}
+
+function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
+  const { backends, logs, emit } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
   const session: Session = new Session(
