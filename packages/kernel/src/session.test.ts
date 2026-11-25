@@ -31,7 +31,7 @@ const backends: SessionBackends = {
     generate: async (job, hooks) => {
       const { width, height, count, seed } = job.recipe
       if (width * height > 4e6) throw new Error('显存不足')
-      for (let i = 0; i < count; i++) {
+      for (let i = hooks.from?.index ?? 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
         await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
         await hooks.made(i, {
@@ -252,6 +252,21 @@ describe('Session', () => {
     await idle()
     const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual([0.5, 0.2, 0.4])
+  })
+
+  it.each([
+    ['about what it will cost when it has made nothing yet', 0, [0.5, 0.2, 0.4]],
+    ['what it has spent when it has made a picture already', 1, [0.2, 0.4]],
+  ])('shows a priced run kept from before a restart with %s', async (_, made, expected) => {
+    const recipe = { ...params({ model: 'cloud' }).recipe!, count: 2 }
+    const result = { asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made: { recipe, inputs: [], seed: 7, cost: yuan(0.2) } }
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: 'gone', recipe, inputs: [] }, results: Array<typeof result>(made).fill(result), index: made })
+    const { session, idle, reported } = await open()
+    session.resume()
+    await idle()
+    const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
+    expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
   })
 
   it('reports a run the backend refuses as failed with its reason', async () => {

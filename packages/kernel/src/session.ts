@@ -34,6 +34,11 @@ import { RunQueue, type Run } from './runs'
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
 
+/** What a run's results have cost so far; one run's requests all go to one backend, which charges in one currency. */
+function spentOn(results: Result[]): Cost | undefined {
+  return sumCosts(results.flatMap((r) => r.made?.cost ?? []))[0]
+}
+
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
  * step before it runs, whether a model has a price, and the recipe a new picture would get, which edits of an imported
@@ -153,7 +158,11 @@ export class Session {
 
   /** Queues the runs kept from before, to finish what they started. */
   resume(): void {
-    for (const kept of this.#kept.list()) this.runs.add(kept.job.node, this.#generate(kept))
+    for (const kept of this.#kept.list()) {
+      const run = this.#generate(kept)
+      this.runs.add(kept.job.node, run)
+      this.#price(kept, run)
+    }
   }
 
   /**
@@ -209,13 +218,26 @@ export class Session {
     const kept: KeptRun = { job, results: [], index: 0 }
     this.#keep(kept)
     const run = this.#generate(kept)
-    void estimate(job, {
+    this.#price(kept, run)
+    return run
+  }
+
+  /**
+   * Puts a cost beside a queued `run`: what it has spent, for one kept from before a restart that already made some
+   * results, else an estimate once it comes. Spend is reported at once, so `run` must be in the queue by then.
+   */
+  #price(kept: KeptRun, run: Run): void {
+    const spent = spentOn(kept.results)
+    if (spent) {
+      this.runs.spent(run, spent)
+      return
+    }
+    void estimate(kept.job, {
       priced: (model) => this.#backends.priced(model),
       check: (j) => this.#backends.check(j, (asset) => this.project.assetPath(asset)),
     }).then((cost) => {
       if (cost) this.runs.estimated(run, cost)
     })
-    return run
   }
 
   /** Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end. */
@@ -235,8 +257,7 @@ export class Session {
           const results = await this.#store(kept.job, made)
           kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
           this.#keep(kept)
-          // One run's requests all go to one backend, which charges in one currency.
-          const [spent] = sumCosts(kept.results.flatMap((r) => r.made?.cost ?? []))
+          const spent = spentOn(kept.results)
           if (spent) this.runs.spent(run, spent)
         },
       })

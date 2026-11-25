@@ -1,6 +1,9 @@
+import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
 import { RunQueue, type Run } from './runs'
+
+const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 
 /** Runs that finish or fail only when the test says so. */
 function controlled() {
@@ -83,6 +86,33 @@ describe('RunQueue', () => {
     expect(done).toEqual([])
     expect(ctl.started).toEqual(['a', 'b'])
     expect(states()).toEqual([{ node: 'b', state: 'running', progress: 0 }])
+  })
+
+  it.each([
+    [
+      'leaves an estimate for a cancelled run off the node\'s next run',
+      async (runs: RunQueue, first: Run, next: Run, settle: () => Promise<unknown>) => {
+        runs.add('a', first)
+        runs.cancel('a')
+        await settle()
+        runs.add('a', next)
+        runs.estimated(first, yuan(1))
+      },
+      undefined,
+    ],
+    [
+      'keeps what a run has spent when its estimate arrives late',
+      async (runs: RunQueue, first: Run) => {
+        runs.add('a', first)
+        runs.spent(first, yuan(0.2))
+        runs.estimated(first, yuan(1))
+      },
+      yuan(0.2),
+    ],
+  ])('%s', async (_, steps, cost) => {
+    const { runs, ctl, states, settle } = queue()
+    await steps(runs, ctl.run('a'), ctl.run('a'), settle)
+    expect(states().find((s) => s.node === 'a')).toEqual({ node: 'a', state: 'running', progress: 0, ...(cost ? { cost } : {}) })
   })
 
   it('keeps the newest preview of a run only while that run lasts, so a late one never reaches the next run', async () => {
