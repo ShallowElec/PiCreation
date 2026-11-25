@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
-import { aligned, besides, distributed, intersects, placeAround, snap, socketAt } from './geometry'
+import { aligned, besides, distributed, intersects, placeAround, selectionBarAnchor, snap, socketAt } from './geometry'
 
 describe('besides', () => {
   const source = { x: 0, y: 0, w: 200, h: 150 }
@@ -124,5 +124,23 @@ describe('snap', () => {
 
   it('leaves a picture alone when nothing is within reach', () => {
     expect(snap({ x: 0, y: 150, w: 120, h: 30 }, [other], 8)).toEqual({ dx: 0, dy: 0, guides: [] })
+  })
+})
+
+describe('selectionBarAnchor', () => {
+  const left = { x: 0, y: 0, w: 200, h: 150 }
+  const right = { x: 240, y: 0, w: 200, h: 150 }
+  const under = { x: 0, y: 300, w: 200, h: 150 }
+
+  // A status line is 10 world units under its picture and 26 px tall on screen: 13 units at zoom 2, 52 at zoom 0.5.
+  it.each([
+    { case: 'statuses on the bottom row, zoomed in', members: [left, right], says: [true, false], zoom: 2, y: 173 },
+    { case: 'statuses on the bottom row, zoomed out', members: [left, right], says: [true, true], zoom: 0.5, y: 212 },
+    { case: 'a status only on an upper row', members: [left, under], says: [true, false], zoom: 2, y: 450 },
+    { case: 'no statuses', members: [left, right], says: [false, false], zoom: 2, y: 150 },
+  ])('hangs the bar below every status line that reaches out of the box: $case', ({ members, says, zoom, y }) => {
+    const box = { x: 0, y: 0, w: 440, h: Math.max(...members.map((r) => r.y + r.h)) }
+    const items = members.map((rect, i) => ({ rect, showsStatus: says[i] ?? false }))
+    expect(selectionBarAnchor(box, items, zoom)).toBe(y)
   })
 })

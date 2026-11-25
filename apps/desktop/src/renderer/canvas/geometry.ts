@@ -12,6 +12,22 @@ export function bounds(rects: Rect[]): Rect | null {
   return { x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y }
 }
 
+/** The gap, in world units, between a picture and the status line under it. */
+export const STATUS_GAP = 10
+
+/** The status line's height on screen, in px, at any zoom: its small run button (`.icon-button.small`). */
+const STATUS_HEIGHT = 26
+
+/**
+ * The world y the bar under several selected pictures hangs from: the bottom of the `box` around them, or lower, past
+ * the status lines that reach out of it, so each picture's run button stays in reach. A status line keeps its size on
+ * screen, so how far it reaches into the world depends on the `zoom`.
+ */
+export function selectionBarAnchor(box: Rect, members: { rect: Rect; showsStatus: boolean }[], zoom: number): number {
+  const reach = STATUS_GAP + STATUS_HEIGHT / zoom
+  return Math.max(box.y + box.h, ...members.filter((m) => m.showsStatus).map((m) => m.rect.y + m.rect.h + reach))
+}
+
 export const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 /** The rect spanned by two corners, in either order. */
