@@ -260,11 +260,14 @@ def generate(rid, p):
         args["mask_image"] = Image.open(p["mask"]).convert("L").resize((width, height), Image.Resampling.LANCZOS)
     # Flux takes no negative prompt in its distilled guidance; each pipeline gets only what it accepts.
     accepted = inspect.signature(pipe.__call__).parameters
-    image = pipe(**{k: v for k, v in args.items() if k in accepted and v is not None}).images[0]
-    # A pipeline made with from_pipe shares the models but not the base's offload hooks, so it leaves the last model it
-    # ran on the GPU; the base puts every model back where its offloading keeps them.
-    if pipe is not base:
-        base.maybe_free_model_hooks()
+    try:
+        image = pipe(**{k: v for k, v in args.items() if k in accepted and v is not None}).images[0]
+    finally:
+        # A pipeline made with from_pipe shares the models but not the base's offload hooks, so it leaves the last model
+        # it ran on the GPU, also when cancelled or out of memory; the base puts every model back where offloading keeps
+        # them.
+        if pipe is not base:
+            base.maybe_free_model_hooks()
     image.save(p["output"])
     return {"seed": seed, "width": image.width, "height": image.height}
 

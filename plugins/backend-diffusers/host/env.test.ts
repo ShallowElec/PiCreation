@@ -6,15 +6,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { flavourFor, PythonEnv, SyncProgress, type Gpu } from './env.ts'
 
 /**
- * A uv that writes what it was asked and where to, fills its cache, says what it downloads as uv does, and exits with
- * FAKE_UV_EXIT, saying why as uv does.
+ * A uv that writes what it was asked and where to, fills its cache (with a folder that cannot be emptied when
+ * FAKE_UV_LOCK_CACHE is set, as a virus scanner holding a file would leave it), says what it downloads as uv does, and
+ * exits with FAKE_UV_EXIT, saying why as uv does.
  */
 const FAKE_UV = `#!/usr/bin/env node
 const fs = require('node:fs')
 const { UV_PROJECT_ENVIRONMENT: env, UV_CACHE_DIR: cache, FAKE_UV_EXIT: exit } = process.env
-fs.writeFileSync(process.env.FAKE_UV_ASKED, JSON.stringify({ args: process.argv.slice(2), env, cache }))
-fs.mkdirSync(cache, { recursive: true })
-fs.writeFileSync(cache + '/torch.whl', '')
+const { UV_PYTHON_PREFERENCE: preference, UV_PYTHON_INSTALL_DIR: pythons } = process.env
+fs.writeFileSync(process.env.FAKE_UV_ASKED, JSON.stringify({ args: process.argv.slice(2), env, cache, preference, pythons }))
+fs.mkdirSync(cache + '/held', { recursive: true })
+fs.writeFileSync(cache + '/held/torch.whl', '')
+if (process.env.FAKE_UV_LOCK_CACHE) fs.chmodSync(cache + '/held', 0o555)
 process.stderr.write('Downloading torch (528.9MiB)\\n Downloading torch\\n')
 if (exit) process.stderr.write('error: No interpreter found for Python 3.12\\n  Caused by: no network\\n')
 else process.stderr.write('Installed 71 packages in 237ms\\n')
@@ -34,6 +37,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   delete process.env['FAKE_UV_EXIT']
+  delete process.env['FAKE_UV_LOCK_CACHE']
+  await chmod(join(dir, 'data', 'uv-cache', 'held'), 0o755).catch(() => undefined)
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -96,10 +101,22 @@ describe('the Python environment', () => {
     expect(env.python()).toContain(join(dir, 'data', 'env'))
   })
 
-  it('asks uv for a Python every locked package has wheels for, not the first one on the machine', async () => {
+  it('asks uv for a Python every locked package has wheels for, one it keeps in the data folder, never the machine’s', async () => {
     await install(await environment())
-    const { args } = JSON.parse(await readFile(asked, 'utf8')) as { args: string[] }
+    const { args, preference, pythons } = JSON.parse(await readFile(asked, 'utf8')) as {
+      args: string[]
+      preference: string
+      pythons: string
+    }
     expect(args.slice(args.indexOf('--python'), args.indexOf('--python') + 2)).toEqual(['--python', '3.12'])
+    expect([preference, pythons]).toEqual(['only-managed', join(dir, 'data', 'python')])
+  })
+
+  it('counts as installed when its download cache cannot be deleted', async () => {
+    process.env['FAKE_UV_LOCK_CACHE'] = '1'
+    const env = await environment()
+    expect(await install(env)).toMatchObject({ state: 'installed' })
+    expect(env.python()).not.toBeNull()
   })
 
   it('downloads into a cache of its own in the data folder and deletes it once installed', async () => {
