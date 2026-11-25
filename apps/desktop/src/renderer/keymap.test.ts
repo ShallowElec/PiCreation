@@ -36,6 +36,7 @@ describe('matchKey', () => {
     ['C', press('c'), on('canvas', 'selection'), 'compare'],
     ['Mod++, which needs Shift on a US keyboard', press('+', { ...MOD, shiftKey: true }), on('canvas'), 'zoomIn'],
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
+    ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
   ])('matches each binding from its key event: %s', (_, event, contexts, id) => {
     expect(matchKey(event, contexts, KEYMAP)?.id).toBe(id)
   })

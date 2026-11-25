@@ -63,7 +63,10 @@ function pressed(chord: string, e: KeyEvent): boolean {
   const plain = !e.metaKey && !e.ctrlKey
   if ((has('Mod') ? !mod : !plain) || has('Alt') !== e.altKey) return false
   // Digits by their place on the keyboard: with Shift, or on a layout such as AZERTY, the row types other characters.
-  if (/^\d$/.test(key)) return has('Shift') === e.shiftKey && (e.code === `Digit${key}` || e.code === `Numpad${key}`)
+  // The number pad only when it types the digit: with NumLock off its keys are arrows, End, Page Down and the like.
+  if (/^\d$/.test(key)) {
+    return has('Shift') === e.shiftKey && (e.code === `Digit${key}` || (e.code === `Numpad${key}` && e.key === key))
+  }
   if (/^[a-z]$/i.test(key)) return has('Shift') === e.shiftKey && e.key.toLowerCase() === key.toLowerCase()
   if (key.length > 1) return has('Shift') === e.shiftKey && e.key === key
   // Punctuation: whether typing it needs Shift depends on the layout, so Shift is not part of it.
