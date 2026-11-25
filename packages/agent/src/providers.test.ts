@@ -47,10 +47,10 @@ afterEach(() => {
 })
 
 describe('createAgentModels', () => {
-  it('refuses Claude.ai login for Anthropic even when the data asks for it', () => {
-    expect(() => createAgentModels({ providers: [{ ...anthropic, auth: ['api_key', 'oauth'] }], secrets: memoryStore() })).toThrow(
-      'anthropic offers API-key login only',
-    )
+  it('leaves out Anthropic when its data asks for Claude.ai login, and says why', async () => {
+    const models = createAgentModels({ providers: [{ ...anthropic, auth: ['api_key', 'oauth'] }], secrets: memoryStore() })
+    expect(models.skipped.map((s) => s.reason)).toEqual([expect.stringContaining('anthropic offers API-key login only')])
+    expect(await models.status()).toEqual([])
   })
 
   it.each([
@@ -77,10 +77,17 @@ describe('createAgentModels', () => {
     await expect(models.resolve('anthropic')).rejects.toThrow('Anthropic is not logged in')
   })
 
-  it('refuses two login providers on one pi provider, which would share one credential', () => {
-    expect(() =>
-      createAgentModels({ providers: [chatgpt, { ...chatgpt, id: 'openai', auth: ['api_key'] }], secrets: memoryStore() }),
-    ).toThrow('login providers chatgpt and openai both use openai')
+  it.each<[string, LoginProvider, string]>([
+    [
+      'one pi provider, which keeps one credential',
+      { ...chatgpt, id: 'openai', auth: ['api_key'] },
+      'login providers chatgpt and openai both use openai',
+    ],
+    ['one id', { ...chatgpt, piProvider: 'openrouter' }, 'login provider chatgpt is given twice'],
+  ])('keeps the first of two login providers on %s and reports the second', async (_, second, reason) => {
+    const models = createAgentModels({ providers: [chatgpt, second], secrets: memoryStore() })
+    expect(models.skipped).toEqual([{ entry: second, reason }])
+    expect(await models.status()).toEqual([{ id: 'chatgpt', name: 'ChatGPT', auth: ['oauth'], billing: 'plan', loggedIn: null }])
   })
 })
 

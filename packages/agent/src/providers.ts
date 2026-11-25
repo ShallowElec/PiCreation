@@ -16,15 +16,22 @@ const FACTORIES: Record<LoginProvider['piProvider'], () => Provider> = {
   openrouter: openrouterProvider,
 }
 
-/** The pi provider with only the login methods the data lists. */
-function piProvider(entry: LoginProvider): Provider {
+/** Why `entry` cannot be offered beside the entries already taken, or undefined when it can. */
+function refusal(entry: LoginProvider, taken: ReadonlyMap<string, LoginProvider>): string | undefined {
+  if (taken.has(entry.id)) return `login provider ${entry.id} is given twice`
+  // pi keeps one credential per pi provider, so two logins on one would overwrite each other's.
+  const other = [...taken.values()].find((e) => e.piProvider === entry.piProvider)
+  if (other) return `login providers ${other.id} and ${entry.id} both use ${entry.piProvider}`
   // Checked here as well as in the data schema, since this is what reaches pi: Anthropic's terms forbid other apps
   // from offering Claude.ai (Pro/Max) login, which pi's anthropic provider has.
   if (entry.piProvider === 'anthropic' && entry.auth.includes('oauth')) {
-    throw new Error(
-      `login provider ${entry.id}: anthropic offers API-key login only, as Anthropic's terms forbid other apps from offering Claude.ai login`,
-    )
+    return `login provider ${entry.id}: anthropic offers API-key login only, as Anthropic's terms forbid other apps from offering Claude.ai login`
   }
+  return undefined
+}
+
+/** The pi provider with only the login methods the data lists. */
+function piProvider(entry: LoginProvider): Provider {
   const base = FACTORIES[entry.piProvider]()
   return {
     ...base,
@@ -44,7 +51,16 @@ export interface ProviderStatus {
   loggedIn: AuthType | null
 }
 
+/** A login provider left out, so the kernel can log it and show it among the plugin problems. */
+export interface SkippedProvider {
+  /** The entry as given, so the kernel can tell which plugin's file it came from. */
+  entry: LoginProvider
+  reason: string
+}
+
 export interface AgentModels {
+  /** The entries left out; the first of two that conflict is kept, so one plugin cannot take the others away. */
+  skipped: readonly SkippedProvider[]
   status(): Promise<ProviderStatus[]>
   /** Runs the provider's login flow, asking through `interaction`, and keeps the credential in the vault. */
   login(id: string, type: AuthType, interaction: AuthInteraction): Promise<void>
@@ -62,11 +78,13 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
     identity: { userAgent: { custom: 'PiCreation' } },
   })
   const entries = new Map<string, LoginProvider>()
+  const skipped: SkippedProvider[] = []
   for (const entry of o.providers) {
-    if (entries.has(entry.id)) throw new Error(`login provider ${entry.id} is given twice`)
-    // pi keeps one credential per pi provider, so two logins on one would overwrite each other's.
-    const other = [...entries.values()].find((e) => e.piProvider === entry.piProvider)
-    if (other) throw new Error(`login providers ${other.id} and ${entry.id} both use ${entry.piProvider}`)
+    const reason = refusal(entry, entries)
+    if (reason) {
+      skipped.push({ entry, reason })
+      continue
+    }
     models.setProvider(piProvider(entry))
     entries.set(entry.id, entry)
   }
@@ -77,6 +95,7 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
   }
 
   return {
+    skipped,
     status: () =>
       Promise.all(
         [...entries.values()].map(async ({ id, name, auth, billing, piProvider }) => ({
