@@ -1,6 +1,6 @@
 /**
- * The canvas's keyboard shortcuts as one table, read by the canvas's key handler and, later, by the shortcuts page, so
- * the two cannot drift apart.
+ * The canvas's keyboard shortcuts as one table, read by the canvas's key handler and by the shortcuts page, so the two
+ * cannot drift apart.
  */
 
 /** A mode the canvas can be in; a binding works only in the modes it names. */
@@ -55,20 +55,32 @@ const MAC = navigator.platform.startsWith('Mac')
 
 type KeyEvent = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing'>
 
-function pressed(chord: string, e: KeyEvent): boolean {
+/** A chord of KeyBinding.keys taken apart, for matching it and for showing it. */
+interface Chord {
+  mod: boolean
+  shift: boolean
+  alt: boolean
+  key: string
+}
+
+export function parseChord(chord: string): Chord {
   // The key may itself be `+`, so the modifiers are taken from the front.
   const [, mods = '', key = ''] = /^((?:(?:Mod|Shift|Alt)\+)*)(.+)$/.exec(chord) ?? []
-  const has = (m: string) => mods.includes(`${m}+`)
-  const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+  return { mod: mods.includes('Mod+'), shift: mods.includes('Shift+'), alt: mods.includes('Alt+'), key }
+}
+
+function pressed(chord: string, e: KeyEvent): boolean {
+  const { mod, shift, alt, key } = parseChord(chord)
+  const modDown = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
   const plain = !e.metaKey && !e.ctrlKey
-  if ((has('Mod') ? !mod : !plain) || has('Alt') !== e.altKey) return false
+  if ((mod ? !modDown : !plain) || alt !== e.altKey) return false
   // Digits by their place on the keyboard: with Shift, or on a layout such as AZERTY, the row types other characters.
   // The number pad only when it types the digit: with NumLock off its keys are arrows, End, Page Down and the like.
   if (/^\d$/.test(key)) {
-    return has('Shift') === e.shiftKey && (e.code === `Digit${key}` || (e.code === `Numpad${key}` && e.key === key))
+    return shift === e.shiftKey && (e.code === `Digit${key}` || (e.code === `Numpad${key}` && e.key === key))
   }
-  if (/^[a-z]$/i.test(key)) return has('Shift') === e.shiftKey && e.key.toLowerCase() === key.toLowerCase()
-  if (key.length > 1) return has('Shift') === e.shiftKey && e.key === key
+  if (/^[a-z]$/i.test(key)) return shift === e.shiftKey && e.key.toLowerCase() === key.toLowerCase()
+  if (key.length > 1) return shift === e.shiftKey && e.key === key
   // Punctuation: whether typing it needs Shift depends on the layout, so Shift is not part of it.
   return e.key === key
 }
