@@ -78,7 +78,7 @@ export class PluginManager {
   settingsOf(plugin: string): PluginSetting[] {
     const manifest = this.#manifests.find((m) => m.id === plugin)
     const set = this.#o.prefs.value.plugins?.[plugin]
-    return Object.entries(manifest?.settings ?? {}).map(([key, s]) => ({
+    return Object.entries(manifest?.contributes?.settings ?? {}).map(([key, s]) => ({
       plugin,
       key,
       ...s,
@@ -89,7 +89,7 @@ export class PluginManager {
   /** The credentials a plugin declares, with whether each is saved; a secret's value never leaves the kernel. */
   credentialsInfo(plugin: string): CredentialInfo[] {
     const manifest = this.#manifests.find((m) => m.id === plugin) ?? this.#found.plugins.find((p) => p.manifest.id === plugin)?.manifest
-    return Object.entries(manifest?.credentials ?? {}).map(([key, c]) => {
+    return Object.entries(manifest?.contributes?.credentials ?? {}).map(([key, c]) => {
       const value = this.#secrets[plugin]?.[key]
       return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
     })
@@ -145,7 +145,7 @@ export class PluginManager {
             dataDir: pluginData,
             settings: prefs.value.plugins?.[manifest.id] ?? {},
             credentials: { ...this.#secrets[manifest.id] },
-            backends: manifest.backends?.map((b) => b.id) ?? [],
+            backends: manifest.contributes?.backends?.map((b) => b.id) ?? [],
           })),
         ]
       }),
@@ -179,7 +179,7 @@ export class PluginManager {
       },
     })
     backends.attach(
-      this.#manifests.flatMap((m) => (m.backends ?? []).map((b) => ({ ...b, plugin: m.id }))),
+      this.#manifests.flatMap((m) => (m.contributes?.backends ?? []).map((b) => ({ ...b, plugin: m.id }))),
       this.#host,
     )
     this.#o.changed(this.info())

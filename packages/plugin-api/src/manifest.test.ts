@@ -19,22 +19,25 @@ describe('satisfiesCaret', () => {
 })
 
 const valid = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   id: 'picreation.nodes',
   version: '0.1.0',
   name: 'Nodes',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
   host: 'host/index.ts',
-  backends: [{ id: 'moss', name: 'MOSS 本地引擎' }],
-  settings: {
-    modelRoots: { type: 'folders', title: '模型文件夹' },
-    source: { type: 'choice', title: '下载源', options: [{ value: 'auto', title: '自动' }] },
-  },
-  credentials: {
-    apiKey: { type: 'secret', title: 'API 密钥' },
-    region: { type: 'text', title: '区域', optional: true },
+  contributes: {
+    backends: [{ id: 'moss', name: 'MOSS 本地引擎' }],
+    settings: {
+      modelRoots: { type: 'folders', title: '模型文件夹' },
+      source: { type: 'choice', title: '下载源', options: [{ value: 'auto', title: '自动' }] },
+    },
+    credentials: {
+      apiKey: { type: 'secret', title: 'API 密钥' },
+      region: { type: 'text', title: '区域', optional: true },
+    },
   },
 }
+const contributing = (contributes: object) => ({ ...valid, contributes: { ...valid.contributes, ...contributes } })
 
 describe('readManifest', () => {
   it('accepts a complete manifest', () => {
@@ -49,9 +52,27 @@ describe('readManifest', () => {
     ['a host entry on a network share', { ...valid, host: '\\\\server\\share\\index.ts' }, 'inside the plugin folder'],
     ['a host entry on a drive', { ...valid, host: 'C:index.ts' }, 'inside the plugin folder'],
     ['a field the format does not know', { ...valid, extra: true }, 'extra'],
-    ['a setting of a kind the app cannot show', { ...valid, settings: { x: { type: 'colour', title: 'x' } } }, 'settings'],
-    ['a credential of a kind the app cannot keep', { ...valid, credentials: { key: { type: 'file', title: 'x' } } }, 'credentials'],
-    ['a choice without options', { ...valid, settings: { x: { type: 'choice', title: 'x', options: [] } } }, 'options'],
+    ['a setting of a kind the app cannot show', contributing({ settings: { x: { type: 'colour', title: 'x' } } }), 'settings'],
+    ['a credential of a kind the app cannot keep', contributing({ credentials: { key: { type: 'file', title: 'x' } } }), 'credentials'],
+    ['a choice without options', contributing({ settings: { x: { type: 'choice', title: 'x', options: [] } } }), 'options'],
+    [
+      'two backends with one id',
+      contributing({ backends: [valid.contributes.backends[0], valid.contributes.backends[0]] }),
+      'id of its own',
+    ],
+    ['an unknown contribution kind', contributing({ teleporters: [] }), 'teleporters'],
+    [
+      'a v1 manifest',
+      {
+        schemaVersion: 1,
+        id: valid.id,
+        version: valid.version,
+        name: valid.name,
+        engines: valid.engines,
+        backends: valid.contributes.backends,
+      },
+      'schemaVersion',
+    ],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
   ])('rejects %s and says why', (_, manifest, reason) => {
     const result = readManifest(manifest)

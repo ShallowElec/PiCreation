@@ -1,12 +1,14 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "picreation.google",
   "version": "0.1.0",
   "name": "Google Gemini",
-  "engines": { "@picreation/plugin-api": "^0.3.0" },
+  "engines": { "@picreation/plugin-api": "^0.4.0" },
   "host": "host/index.ts",
-  "backends": [{ "id": "google", "name": "Google Gemini" }],
-  "credentials": {
-    "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 Google AI Studio 的 API Keys 页面创建，需开通付费。" }
+  "contributes": {
+    "backends": [{ "id": "google", "name": "Google Gemini" }],
+    "credentials": {
+      "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 Google AI Studio 的 API Keys 页面创建，需开通付费。" }
+    }
   }
 }
