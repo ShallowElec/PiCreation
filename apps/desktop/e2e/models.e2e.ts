@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
-import { launch, newHome } from './app'
+import { expect } from '@playwright/test'
+import { launch, newHome, test } from './app'
 
 /** A safetensors file of one-byte tensors with these names: enough for the library to tell what it is. */
 function safetensors(path: string, names: string[]): void {

@@ -3,9 +3,50 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron as electron, type Page } from '@playwright/test'
+import { _electron as electron, test as playwrightTest, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
+
+/** Apps the running test has launched and not closed yet. */
+const open = new Set<ElectronApplication>()
+const launches = new WeakMap<TestInfo, number>()
+
+/**
+ * The tests' `test`. It closes the apps a test leaves open, so a test that times out before its own `finally` still
+ * saves their traces.
+ */
+export const test = playwrightTest.extend<{ closeLeftoverApps: void }>({
+  closeLeftoverApps: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern; it has none.
+    async ({}, use) => {
+      await use()
+      await Promise.all([...open].map((app) => app.close()))
+    },
+    { auto: true },
+  ],
+})
+
+/**
+ * Playwright's `trace` option records only the browser contexts it creates itself, not an Electron app's, so each app
+ * records its own trace and saves it into the test's results as it closes. `preserveOutput` in the config keeps the
+ * file only when the test fails. The context is gone once the app has closed, so tracing stops just before.
+ */
+async function record(app: ElectronApplication) {
+  const testInfo = test.info()
+  const count = (launches.get(testInfo) ?? 0) + 1
+  launches.set(testInfo, count)
+  const path = testInfo.outputPath(`electron-trace-${count}.zip`)
+  const context = app.context()
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: true, title: testInfo.title })
+  open.add(app)
+  const close = app.close.bind(app)
+  app.close = async () => {
+    open.delete(app)
+    // An app that quit or crashed by itself has no context left to stop tracing in.
+    if (!context.isClosed()) await context.tracing.stop({ path })
+    await close()
+  }
+}
 
 const homes: string[] = []
 process.on('exit', () => homes.forEach((home) => rmSync(home, { recursive: true, force: true })))
@@ -27,7 +68,9 @@ let xServer: Promise<string> | undefined
  */
 function display(): Promise<string> {
   xServer ??= new Promise((resolve, reject) => {
-    const server = spawn('Xvfb', ['-displayfd', '1', '-nolisten', 'tcp', '-screen', '0', '640x480x24'], {
+    // Without -noreset, Xvfb resets when its last client disconnects, and an app that connects during the reset fails
+    // with "Missing X server or $DISPLAY". A worker launches its next app right after the previous one disconnected.
+    const server = spawn('Xvfb', ['-displayfd', '1', '-noreset', '-nolisten', 'tcp', '-screen', '0', '640x480x24'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     // The watchdog's stdin closes however this worker ends, even when a signal kills it, and it then stops the server.
@@ -51,10 +94,12 @@ export async function launch(home = newHome(), env: Record<string, string> = {})
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()
   }
-  return electron.launch({
+  const app = await electron.launch({
     args: [appDir],
     env: { ...base, PICREATION_HOME: home, PICREATION_MOCK_STEP_MS: '0', PICREATION_BACKEND: 'fake', ...env },
   })
+  await record(app)
+  return app
 }
 
 /** Double-clicks empty canvas at a share of the window and writes a description in the new picture's bar. */

@@ -61,3 +61,11 @@ jobs:
         run: |
           echo "::warning::E2E failed; it does not block a PR into $BASE_REF"
           echo "E2E failed; it does not block a PR into \`$BASE_REF\`." >> "$GITHUB_STEP_SUMMARY"
+      # A failed test's traces; open one with `npx playwright show-trace <file>`.
+      # failure() stays false when continue-on-error swallows the E2E failure, so test the step outcome.
+      - if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test-results
+          path: apps/desktop/test-results
+          retention-days: 14
