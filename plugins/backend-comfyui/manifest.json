@@ -17,7 +17,7 @@
     "url": {
       "type": "text",
       "title": "ComfyUI 地址",
-      "description": "已在运行的 ComfyUI 的地址；留空时使用 http://127.0.0.1:8188。",
+      "description": "已在运行的 ComfyUI 的地址。留空时使用在「设置 › 引擎」中安装、由 PiCreation 运行的 ComfyUI；没有安装时使用 http://127.0.0.1:8188。",
       "optional": true
     }
   }
