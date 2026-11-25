@@ -27,6 +27,7 @@ describe('KINDS', () => {
         { id: 'region', data: { type: 'text', title: '区域', optional: true } },
       ],
     ],
+    ['mirrors', ['mirrors/huggingface.json'], [{ id: 'mirrors/huggingface.json', data: { file: 'mirrors/huggingface.json' } }]],
   ])('%s entries are keyed by what each declares', (kind, value, expected) => {
     const def = KINDS[kind]
     // Each kind's entries take its own schema's value; the table mixes kinds, so parse and flatten per kind.

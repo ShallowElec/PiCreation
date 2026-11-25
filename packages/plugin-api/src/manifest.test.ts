@@ -61,6 +61,7 @@ describe('readManifest', () => {
       'id of its own',
     ],
     ['an unknown contribution kind', contributing({ teleporters: [] }), 'teleporters'],
+    ['a mirrors file outside the plugin', contributing({ mirrors: ['../other/mirrors.json'] }), 'inside the plugin folder'],
     [
       'a v1 manifest',
       {
