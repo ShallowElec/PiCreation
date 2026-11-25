@@ -17,6 +17,9 @@ export function serverParams(r: GenerateRequest, source: Source, output: string)
     height: r.height,
     sampler: r.sampler,
     scheduler: r.scheduler,
+    ...(r.init ? { init: r.init } : {}),
+    ...(r.init && r.mask ? { mask: r.mask } : {}),
+    ...(r.preview ? { preview: r.preview } : {}),
   }
 }
 
@@ -24,10 +27,10 @@ export function serverParams(r: GenerateRequest, source: Source, output: string)
 const SAMPLING = 0.95
 
 export function progressOf(event: ServerEvent): Progress {
-  const { phase, step, steps } = event
+  const { phase, step, steps, preview } = event
   const fraction = typeof step === 'number' && typeof steps === 'number' && steps > 0 ? (SAMPLING * step) / steps : undefined
   const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : '采样'
-  return { phase: name, ...(fraction !== undefined ? { fraction } : {}) }
+  return { phase: name, ...(fraction !== undefined ? { fraction } : {}), ...(preview === true ? { preview: true } : {}) }
 }
 
 /** A server error in words for the user; the server's message stays for the details. */

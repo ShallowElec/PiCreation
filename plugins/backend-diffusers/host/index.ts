@@ -14,7 +14,7 @@ import { Server, ServerError } from './server.ts'
 const PROJECT = fileURLToPath(new URL('../python', import.meta.url))
 /** The file a request's picture is written to, in its folder. */
 const PICTURE = 'picture.png'
-const CAPABILITIES: Capability[] = ['text-to-image']
+const CAPABILITIES: Capability[] = ['text-to-image', 'image-to-image', 'inpaint']
 const SAMPLERS = ['euler', 'euler_a', 'dpmpp_2m', 'dpmpp_2m_sde', 'ddim', 'unipc']
 const SCHEDULERS = ['normal', 'karras']
 
