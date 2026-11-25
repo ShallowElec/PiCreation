@@ -1,6 +1,6 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import type { NodeRecord } from '@picreation/core'
-import { roles, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { rolesFor, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 
 /** A picture's box in world units: its width is the node's size, its height follows the picture's shape. */
@@ -90,20 +90,19 @@ export function placeAround(sizes: { w: number; h: number }[], at: Point, others
   return offsets.map((o) => ({ x: start.x + o.x, y: start.y + o.y }))
 }
 
-/**
- * Which role a point dropped on `target` gives a new input: its top third is a reference, the middle the picture to
- * redraw, the bottom the layout to follow. Points above or below count as the nearest third.
- */
+/** A role's socket, counted from the top: its place among the inputs of a picture, or of a video. */
+const slot = (role: Role): number => Math.max(rolesFor('image').indexOf(role), rolesFor('video').indexOf(role))
+
 /** Where a line arriving in `role` ends: on the target's left edge, level with that role's socket (its third). */
-export const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (to.h * (roles.indexOf(role) + 0.5)) / 3 })
+export const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (to.h * (slot(role) + 0.5)) / 3 })
 
 /**
  * The socket a line dragged to height `y` over `target` snaps to: the nearest of the roles it may take, or the nearest
- * of all when it may take none, so the reason can be shown there.
+ * of its `sockets` when it may take none, so the reason can be shown there.
  */
-export function socketAt(target: Rect, y: number, usable: readonly Role[]): Role {
+export function socketAt(target: Rect, y: number, usable: readonly Role[], sockets: readonly Role[]): Role {
   const away = (r: Role) => Math.abs(edgeEnd(target, r).y - y)
-  return [...(usable.length ? usable : roles)].sort((a, b) => away(a) - away(b))[0] ?? 'reference'
+  return [...(usable.length ? usable : sockets)].sort((a, b) => away(a) - away(b))[0] ?? 'reference'
 }
 
 /** An edge leaves the right side of its source and arrives at the left side of its target, at its role's socket. */

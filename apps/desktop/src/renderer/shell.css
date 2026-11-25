@@ -270,8 +270,78 @@ button:disabled {
   transition: filter 700ms var(--sr-drift);
 }
 
-.node.stale .card img {
+.card video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: filter 700ms var(--sr-drift);
+}
+
+.node.stale .card img,
+.node.stale .card video {
   filter: brightness(0.62) saturate(0.5);
+}
+
+/* A video's length, counting down while it plays; the same size at any zoom, in the corner the heart leaves free. */
+.clip-length {
+  position: absolute;
+  right: 0;
+  top: 0;
+  transform: translate(-10px, 10px) scale(var(--inv));
+  transform-origin: 100% 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sr-t1);
+  background: oklch(0.12 0.01 60 / 0.62);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+/* The scrubber: a hairline along the bottom of a hovered or selected video, which thickens under the pointer. */
+.scrub {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(22px * var(--inv));
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--sr-quick);
+}
+
+.node:hover .scrub,
+.node.selected .scrub {
+  opacity: 1;
+}
+
+.scrub::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(3px * var(--inv));
+  background: oklch(0.97 0.01 85 / 0.22);
+  transition: height var(--sr-quick);
+}
+
+.scrub-done {
+  position: relative;
+  height: calc(3px * var(--inv));
+  background: var(--sr-star);
+  box-shadow: 0 0 calc(8px * var(--inv)) oklch(0.97 0.03 85 / 0.6);
+  transition: height var(--sr-quick);
+}
+
+.scrub:hover::before,
+.scrub:hover .scrub-done {
+  height: calc(6px * var(--inv));
 }
 
 .veil {
@@ -1343,6 +1413,14 @@ input.number {
 
 .flyout p {
   margin: 0 0 4px;
+}
+
+/* What the project's runs cost so far, under the queue. */
+.flyout .spent {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
+  font-variant-numeric: tabular-nums;
 }
 
 .flyout .row {
@@ -2870,7 +2948,8 @@ input.frame-name {
   cursor: grabbing;
 }
 
-.compare-slot img {
+.compare-slot img,
+.compare-slot video {
   display: block;
   width: 100%;
   height: 100%;
@@ -3215,6 +3294,31 @@ input.frame-name {
 
 .deliver-input:focus {
   background: oklch(0.975 0.014 85 / 0.1);
+}
+
+/* A credential: the field a key is typed into, with saving or clearing beside it. */
+.credential {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.credential input {
+  width: 240px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: oklch(0.975 0.014 85 / 0.06);
+  outline: none;
+  transition: background var(--sr-quick);
+}
+
+.credential input:focus {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+.credential input::placeholder {
+  color: var(--sr-t3);
 }
 
 .deliver-unit {

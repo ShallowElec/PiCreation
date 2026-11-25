@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { rolesFor } from '@picreation/kernel/shared/image'
 import { aligned, besides, distributed, intersects, placeAround, snap, socketAt } from './geometry'
 
 describe('besides', () => {
@@ -67,7 +68,14 @@ describe('socketAt', () => {
     [120, ['control'], 'control'],
     [120, [], 'reference'],
   ] as const)('snaps a line at y %d, with %j open, to %s', (y, usable, role) => {
-    expect(socketAt(target, y, usable)).toBe(role)
+    expect(socketAt(target, y, usable, rolesFor('image'))).toBe(role)
+  })
+
+  it.each([
+    [250, 'first'],
+    [500, 'last'],
+  ] as const)('snaps a line at y %d over a video to its %s frame', (y, role) => {
+    expect(socketAt(target, y, [], rolesFor('video'))).toBe(role)
   })
 })
 

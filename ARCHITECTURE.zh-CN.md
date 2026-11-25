@@ -60,6 +60,8 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 画布（`apps/desktop/src/renderer/canvas/`）是 DOM，由一个 CSS 变换（即摄像机）移动。选中的图下方，以及还没生成的新图下方，有一条配方条，放大多数生成要用的设置。打开一张图时，同一个摄像机倾斜进 3D，在图下方叠出几张和图一样大的卡片，每张对应一组不常改的设置（采样、LoRA、模型、输入），卡片上只写这一层是什么。摄像机一次正对一张卡片，旁边的面板用来改这张卡片的设置。
 
+视频在鼠标移上去或被选中前显示封面图，之后静音播放，底部有进度条可拖动，角上显示时长；它较早的结果以封面图叠在下面，对比时视频并排播放。有模型能生成视频时，配方条提供“视频”选项，之后只列出该模型接受的模型、尺寸、时长和帧率；后端给出估价时，配方条显示一次运行的预计花费，每个结果也显示它的花费。队列面板按币种汇总项目的总花费（`projectCost`）。
+
 ## 导出与分享
 
 图片有四种方式离开应用，取的都是图显示的样子（经过编辑步骤之后），或者喜欢但没在显示的候选图生成时的样子（`packages/kernel/src/delivery.ts`、`shares.ts`、`zip.ts`，以及 `src/shared/delivery.ts` 和 `recipe.ts`）。页面通过同一张卡片发起，卡片从按下的按钮展开（`apps/desktop/src/renderer/chrome/ExportCard.tsx`）。

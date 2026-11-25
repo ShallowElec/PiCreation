@@ -9,8 +9,9 @@
  *   pictures: [{
  *     name, size (width on the canvas), position (its top-left corner, from the middle of all of them),
  *     model: { id, name? } — the name the backend gave the model, for a reader whose backend does not have it,
- *     recipe: the whole recipe (description, what must not appear, model id, tier, sampler, scheduler, steps, CFG,
- *             shift, seed, size, count, LoRAs, VAE, redraw strength, layout control),
+ *     recipe: the whole recipe (what it makes, description, what must not appear, model id, tier, sampler, scheduler,
+ *             steps, CFG, shift, seed, size, count, a video's length and frame rate, LoRAs, VAE, redraw strength,
+ *             layout control); one written before videos reads as a picture's,
  *     edits: the edit steps' settings, in order; their outputs are pictures and stay out, and so does an inpaint mask,
  *     inputs: [{ role, name of the picture it came from, from: that picture's index here when it is in the file }] }] }
  * ```

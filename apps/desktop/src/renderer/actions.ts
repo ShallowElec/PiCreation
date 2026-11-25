@@ -11,6 +11,7 @@ import {
   OUT,
   readImage,
   shownResult,
+  stillOf,
   type ImageParams,
   type Recipe,
   type Role,
@@ -459,8 +460,10 @@ export async function importRecipeFile(store: Store, at: { x: number; y: number 
 export async function copyImage(store: Store, id: string, text: string): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   const shown = p && shownResult(p)
-  if (!shown) return
-  const png = fetch(assetUrl(shown.asset)).then(async (res) => pngOf(await res.blob()))
+  // A video goes on the clipboard as its poster, the picture other apps can take.
+  const still = shown && stillOf(shown)
+  if (!still) return
+  const png = fetch(assetUrl(still)).then(async (res) => pngOf(await res.blob()))
   if (shell) return shell.copyImage(await png, text)
   // Without a secure origin (a kernel reached over the network by its address) the browser keeps the clipboard to text.
   if (!navigator.clipboard?.write) return
