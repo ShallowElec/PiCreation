@@ -128,26 +128,6 @@ function allRects(store: Store) {
   })
 }
 
-/**
- * Adds a picture made from `recipe` beside picture `id`, clear of `taken`, with the same name and inputs, and starts it.
- * Returns its id and where it went.
- */
-async function addBeside(store: Store, id: string, recipe: Recipe, taken: Rect[]): Promise<{ id: string; rect: Rect } | null> {
-  const node = store.state.doc.nodes[id]
-  const p = readImage(node)
-  if (!node || !p) return null
-  const size = { w: p.size, h: (p.size * recipe.height) / recipe.width }
-  const at = besides(nodeRect(node, p), size, taken)
-  const params: ImageParams = { name: p.name, recipe, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
-  const created = createdId(await send('node.create', { type: IMAGE, position: at, params }))
-  if (!created) return null
-  for (const edge of Object.values(store.state.doc.edges)) {
-    if (edge.to.node === id) await send('edge.connect', { from: edge.from, to: { node: created, port: edge.to.port } })
-  }
-  await api.run([created]).catch(failed)
-  return { id: created, rect: { ...at, ...size } }
-}
-
 /** Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
   const node = store.state.doc.nodes[id]
@@ -183,24 +163,44 @@ export interface ModelPick {
   tier: string
 }
 
+/** Starts the given pictures; false, said in a toast, when the kernel did not take them. */
+const started = (ids: string[]): Promise<boolean> =>
+  api.run(ids).then(
+    () => true,
+    (error: unknown) => {
+      failed(error)
+      return false
+    },
+  )
+
 /**
- * Starts picture `id` and, around it, one picture for each of `others`: the same recipe and inputs, fitted to that
- * model. Returns their ids, `id` first.
+ * Starts picture `id` and, around it, one picture for each of `others` with the same name, inputs and recipe, fitted
+ * to that model; the new pictures and their lines are one undo step, so undo never leaves one waiting without its
+ * inputs. Returns all their ids, `id` first, or none when a run could not be started.
  */
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
-  const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe) return []
-  await api.run([id]).catch(failed)
-  const ids = [id]
-  // The document may not show a picture just added yet, so each new one also keeps the next out of its place.
+  const node = store.state.doc.nodes[id]
+  const p = readImage(node)
+  if (!node || !p?.recipe) return []
+  const recipe = p.recipe
+  if (!(await started([id]))) return []
+  const source = nodeRect(node, p)
+  // All are placed before any is added, so each keeps the next out of its place.
   const taken = allRects(store)
-  for (const pick of others) {
-    const added = await addBeside(store, id, fitRecipe({ ...p.recipe, ...pick }, store.state.backend), taken)
-    if (!added) continue
-    ids.push(added.id)
-    taken.push(added.rect)
-  }
-  return ids
+  const nodes = others.map((pick, i) => {
+    const fitted = fitRecipe({ ...recipe, ...pick }, store.state.backend)
+    const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
+    const position = besides(source, size, taken)
+    taken.push({ ...position, ...size })
+    const params: ImageParams = { name: p.name, recipe: fitted, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+    return { key: `beside-${i}`, type: IMAGE, position, params }
+  })
+  const inputs = Object.values(store.state.doc.edges).filter((e) => e.to.node === id)
+  const edges = nodes.flatMap(({ key }) => inputs.map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })))
+  const outcome = await send('canvas.paste', { nodes, edges })
+  if (!outcome.ok) return [id]
+  const ids = (outcome.result as { ids: string[] }).ids
+  return (await started(ids)) ? [id, ...ids] : []
 }
 
 /** The picture formats a project stores. */

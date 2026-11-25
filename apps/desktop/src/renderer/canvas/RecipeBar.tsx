@@ -148,10 +148,12 @@ function ModelMenu({
                 {name}
                 {price && <span className="quiet-inline">{priceText(price)}</span>}
               </MenuItem>
-              {!own && (
+              {own ? (
+                <span className="menu-also" />
+              ) : (
                 <button
                   className="menu-also"
-                  role="checkbox"
+                  role="menuitemcheckbox"
                   aria-checked={added}
                   aria-label={`同时用 ${name} 生成`}
                   title="同时用这个模型生成一张，生成后并排对比"
@@ -460,15 +462,18 @@ function useCheck(store: Store, id: string, others: act.ModelPick[]): { model: s
     let live = true
     const timer = setTimeout(() => {
       const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-      // A check that cannot be made says nothing; the run itself reports what goes wrong.
-      void Promise.all(
-        picks.map(async (pick, i) => ({
-          model: modelName(backend, pick.model, pick.tier),
-          result: await api.check(id, i ? fitRecipe({ ...recipe, ...pick }, backend) : undefined),
-        })),
-      ).then(
-        (r) => live && setResult(r),
-        () => live && setResult(null),
+      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitRecipe({ ...recipe, ...pick }, backend) : undefined))).then(
+        (settled) => {
+          // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
+          // alone says nothing, and the run itself reports what goes wrong.
+          const checks = settled.flatMap((s, i) => {
+            const model = modelName(backend, picks[i]?.model ?? '', picks[i]?.tier ?? '')
+            if (s.status === 'fulfilled') return [{ model, result: s.value }]
+            const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
+            return picks.length > 1 ? [{ model, result: { ok: false, reason } }] : []
+          })
+          if (live) setResult(checks.length ? checks : null)
+        },
       )
     }, CHECK_AFTER_MS)
     return () => {
@@ -481,9 +486,9 @@ function useCheck(store: Store, id: string, others: act.ModelPick[]): { model: s
 }
 
 /**
- * The status with the backends' checks added, one per model the run makes the recipe with: a refusal always shows,
- * naming its model when there are several; how long and what a run would cost, summed over the models, only while
- * nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
+ * The status with the backends' checks added, one per model the run makes the recipe with: refusals always show,
+ * naming their models when there are several; how long and what a run would cost, summed over the models that would
+ * run, only while nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
  */
 function withCheck(
   status: { text: string; bad: boolean } | null,
@@ -492,16 +497,19 @@ function withCheck(
   count: number,
 ) {
   if (!checks || busy) return status
-  const refused = checks.find((c) => !c.result.ok)
-  if (refused) return { text: `${checks.length > 1 ? `${refused.model}：` : ''}${refused.result.reason ?? '后端说这样跑不了'}`, bad: true }
-  const timed = checks.flatMap((c) => c.result.seconds ?? [])
-  const costs = sumCosts(checks.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
+  const refusals = checks
+    .filter((c) => !c.result.ok)
+    .map((c) => `${checks.length > 1 ? `${c.model}：` : ''}${c.result.reason ?? '后端说这样跑不了'}`)
+  const fine = checks.filter((c) => c.result.ok)
+  const timed = fine.flatMap((c) => c.result.seconds ?? [])
+  const costs = sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
   const estimate = [
     timed.length ? `约 ${Math.max(1, Math.round(timed.reduce((a, b) => a + b, 0)))} 秒` : '',
     costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
   ]
     .filter(Boolean)
     .join(' · ')
+  if (refusals.length) return { text: [...refusals, estimate].filter(Boolean).join(' · '), bad: true }
   if (!estimate) return status
   return status ? { ...status, text: `${status.text} · ${estimate}` } : { text: estimate, bad: false }
 }
@@ -523,6 +531,8 @@ export function NodeBar({
   onVariant,
   onOpen,
   onDraw,
+  also,
+  setAlso,
   onModels,
 }: {
   store: Store
@@ -533,6 +543,9 @@ export function NodeBar({
   onVariant(): void
   onOpen(): void
   onDraw(): void
+  /** The other models picked to make the recipe with too. */
+  also: act.ModelPick[]
+  setAlso(also: act.ModelPick[]): void
   /** Runs the picture and makes its recipe with each of `others` too. */
   onModels(others: act.ModelPick[]): void
 }) {
@@ -540,7 +553,6 @@ export function NodeBar({
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
-  const [also, setAlso] = useState<act.ModelPick[]>([])
   const p = readImage(doc.nodes[id])
   const others = p?.recipe ? othersOf(also, p.recipe, backend) : []
   const check = useCheck(store, id, others)

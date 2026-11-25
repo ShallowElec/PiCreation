@@ -766,12 +766,11 @@ button:disabled {
   color: var(--sr-star);
 }
 
-/* A model and, at its right, the toggle that adds it to the run; the recipe's own model keeps the toggle's room. */
+/* A model and, at its right, the toggle that adds it to the run; the recipe's own model keeps an empty cell there. */
 .menu-row {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-right: 28px;
 }
 
 .menu-row .menu-item {
@@ -779,9 +778,9 @@ button:disabled {
 }
 
 .menu-also {
+  flex: none;
   width: 26px;
   height: 26px;
-  margin-right: -28px;
   border-radius: 8px;
   color: var(--sr-t4);
   font-size: 13px;
@@ -790,7 +789,7 @@ button:disabled {
     color var(--sr-quick);
 }
 
-.menu-also:hover {
+button.menu-also:hover {
   background: var(--sr-s3);
   color: var(--sr-t1);
 }

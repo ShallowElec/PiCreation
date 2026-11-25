@@ -354,7 +354,7 @@ test('a recipe made with a second model too lands as two pictures, which compare
     await window.keyboard.type('雾中灯塔')
     const bar = window.locator('.bar')
     await bar.getByTitle('模型和档位').click()
-    await window.getByRole('checkbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
     await window.keyboard.press('Escape')
     await expect(bar.getByTitle('模型和档位')).toHaveText('MOSS-Image SFT · 高 +1')
     await bar.getByRole('button', { name: '生成', exact: true }).click()
