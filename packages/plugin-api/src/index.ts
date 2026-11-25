@@ -8,6 +8,7 @@ export type {
   Choice,
   ControlChoice,
   Cost,
+  Credentials,
   GenerateRequest,
   JobContext,
   JobState,

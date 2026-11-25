@@ -36,6 +36,22 @@ export const manifestSchema = z.strictObject({
       ]),
     )
     .optional(),
+  /**
+   * What the plugin needs to reach a provider: `secret` is an API key or token, which the app keeps encrypted and never
+   * shows again; `text` is something like a region or a base URL. The app asks for them in its settings and hands them
+   * to the backend with every call; one not marked `optional` must be filled in before a run.
+   */
+  credentials: z
+    .record(
+      z.string().regex(/^[a-zA-Z][a-zA-Z0-9]*$/),
+      z.strictObject({
+        type: z.enum(['secret', 'text']),
+        title: z.string().min(1),
+        description: z.string().optional(),
+        optional: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 })
 
 export type Manifest = z.infer<typeof manifestSchema>

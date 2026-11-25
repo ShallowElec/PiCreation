@@ -1,4 +1,5 @@
 /** How the backend's words are shown. */
+import type { Cost } from '@picreation/plugin-api'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import type { Role } from '@picreation/kernel/shared/image'
 
@@ -6,6 +7,12 @@ const tiers: Record<string, string> = { reference: '精确', high: '高', turbo:
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
 export const loraName = (backend: BackendInfo, id: string): string => backend.loras.find((l) => l.id === id)?.name ?? id
+
+/** An amount as the user reads it: ¥0.50, US$0.04, or `120 credits` for a provider's own unit. */
+export const money = ({ amount, currency }: Cost): string =>
+  /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
+    : `${Number(amount.toFixed(3))} ${currency}`
 
 /** The core's command titles, as the undo menu shows them. */
 const steps: Record<string, string> = {

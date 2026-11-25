@@ -7,7 +7,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
 import sharp from 'sharp'
-import { Backends } from './backend'
+import { Backends, type PluginCredentials } from './backend'
 import { codec, thumbnail } from './codec'
 import { Components } from './components'
 import { embeddedRecipe } from './embedded'
@@ -23,12 +23,14 @@ import { Logs } from './logs'
 import { cardSchema, ModelLibrary, ruleSchema, toldSchema } from './modelLibrary'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import { Project, writeAtomic } from './project'
+import { machineVault, type SecretStore, type Secrets } from './secrets'
 import { Session } from './session'
 import { Shares, type Access } from './shares'
 import {
   LIBRARY_METHODS,
   type Api,
   type Channel,
+  type CredentialInfo,
   type Events,
   type LibraryMethod,
   type PluginInfo,
@@ -74,6 +76,8 @@ export interface KernelOptions {
   version: string
   /** The backend to use whatever the user picked last, as tests do with `fake`. */
   backend?: string
+  /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless the shell has a keychain to offer. */
+  secrets?: SecretStore
 }
 
 export interface Kernel extends Api {
@@ -143,6 +147,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let found: { plugins: FoundPlugin[]; problems: PluginProblem[] } = { plugins: [], problems: [] }
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
+  const vault = options.secrets ?? machineVault(join(dataDir, 'credentials.bin'))
+  let secrets: Secrets = {}
 
   /** The settings a plugin declares, with what the user set. */
   function pluginSettings(plugin: string): PluginSetting[] {
@@ -155,10 +161,26 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     }))
   }
 
+  /** The credentials a plugin declares, with whether each is saved; a secret's value never leaves the kernel. */
+  function pluginCredentials(plugin: string): CredentialInfo[] {
+    const manifest = manifests.find((m) => m.id === plugin) ?? found.plugins.find((p) => p.manifest.id === plugin)?.manifest
+    return Object.entries(manifest?.credentials ?? {}).map(([key, c]) => {
+      const value = secrets[plugin]?.[key]
+      return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
+    })
+  }
+
+  /** What a backend's plugin gets with every call, and the first credential it needs that is missing. */
+  function credentialsOf(plugin: string): PluginCredentials {
+    const fields = pluginCredentials(plugin)
+    const missing = fields.find((c) => !c.saved && !c.optional)
+    return { fields, values: { ...secrets[plugin] }, ...(missing ? { missing: missing.title } : {}) }
+  }
+
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.preferences })
-  const backends = new Backends(options.backend ?? 'moss', pluginSettings, (info) => emit('backend', info))
+  const backends = new Backends(options.backend ?? 'moss', pluginSettings, credentialsOf, (info) => emit('backend', info))
   const settings = (): Settings => prefs.settings ?? defaultSettings(backends.info().models)
   const net = (): NetSettings => prefs.net ?? DEFAULT_NET
 
@@ -262,6 +284,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           state: off.has(manifest.id) ? 'off' : !entry ? 'idle' : (status?.state ?? 'starting'),
           ...(status?.state === 'failed' ? { reason: status.reason } : {}),
           settings: pluginSettings(manifest.id),
+          credentials: pluginCredentials(manifest.id),
         }
       }),
       problems: found.problems,
@@ -490,6 +513,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       host?.settings(setting.plugin, values)
       backends.refresh()
     },
+    async saveCredential(plugin, key, value) {
+      const credential = pluginCredentials(String(plugin)).find((c) => c.key === key)
+      if (!credential || typeof value !== 'string') throw new Error(`no credential ${String(key)} in ${String(plugin)}`)
+      const { [credential.key]: _replaced, ...others } = secrets[credential.plugin] ?? {}
+      const values = value.trim() ? { ...others, [credential.key]: value.trim() } : others
+      const next = { ...secrets, [credential.plugin]: values }
+      await vault.save(next)
+      secrets = next
+      emit('plugins', pluginsInfo())
+      backends.refresh()
+    },
+    balance: () => backends.balance(),
     async libraryCall(method, args) {
       if (!LIBRARY_METHODS.includes(method)) throw new Error(`no library method ${String(method)}`)
       const text = (a: unknown) => typeof a === 'string'
@@ -637,6 +672,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await mkdir(dataDir, { recursive: true })
   await shares.load()
   prefs = await workspace.prefs()
+  try {
+    secrets = await vault.load()
+  } catch (error) {
+    // Without them a provider asks for its key again; the app itself still works.
+    logs.add('kernel', 'error', `could not read the saved credentials: ${error instanceof Error ? error.message : String(error)}`)
+    notice = '保存的插件凭据无法读取，需要重新填写。'
+  }
   if (!options.backend && prefs.backend) backends.use(prefs.backend)
   if (prefs.projects) workspace.projects = prefs.projects
   const last = prefs.lastProject

@@ -101,6 +101,7 @@ describe('Backends', () => {
     const backends = new Backends(
       'moss',
       () => [],
+      () => ({ fields: [], values: {} }),
       (info) => shown.push(info.library),
     )
     backends.attach(
@@ -117,5 +118,26 @@ describe('Backends', () => {
     expect(shown.at(-1)).toBe(state)
     await backends.libraryCall('download', ['engine:cu13'])
     expect(libraryCall).toHaveBeenCalledWith('moss', 'download', ['engine:cu13'])
+  })
+
+  it('refuses to run until the plugin’s credentials are filled in', async () => {
+    const backends = new Backends(
+      'cloud',
+      () => [],
+      () => ({ fields: [], values: {}, missing: 'API 密钥' }),
+      () => undefined,
+    )
+    backends.attach([{ id: 'cloud', name: '云端', plugin: 'p' }], { check: vi.fn() } as unknown as BackendCalls)
+    backends.catalog('cloud', {
+      ready: true,
+      models: [],
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    await expect(backends.check(job([]), files)).rejects.toThrow('请先在「设置 › 插件」中填写「云端」的API 密钥')
   })
 })

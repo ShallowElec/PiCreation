@@ -1,6 +1,6 @@
 /** What the kernel offers a page: the calls it answers and the events it pushes, as in-process types and over HTTP. */
 import type { Broadcast, Invocation, Outcome, ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, CheckResult, ComponentId, Library, LibraryState, LogLevel, ModelCard } from '@picreation/plugin-api'
+import type { BackendCatalog, CheckResult, ComponentId, Cost, Library, LibraryState, LogLevel, ModelCard } from '@picreation/plugin-api'
 import type { ExportOptions, ExportProgress, ExportResult, PicturePick, SheetOptions, ShareInfo } from './delivery'
 import type { Recipe } from './image'
 import type { DownloadsState, ModelsState, NetSettings } from './models'
@@ -17,6 +17,22 @@ export interface PluginSetting {
   value: unknown
 }
 
+/**
+ * A credential a plugin asks for. A `secret` never comes back to a page once saved, only that it is; a `text`, such as
+ * a region, does.
+ */
+export interface CredentialInfo {
+  plugin: string
+  key: string
+  type: 'secret' | 'text'
+  title: string
+  description?: string
+  optional?: boolean
+  saved: boolean
+  /** A saved `text`. */
+  value?: string
+}
+
 /** What the page may ask of the active backend's library. */
 export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 export const LIBRARY_METHODS: readonly LibraryMethod[] = ['download', 'cancel', 'remove', 'use', 'refresh']
@@ -28,6 +44,8 @@ export interface BackendInfo extends BackendCatalog {
   backends: { id: string; name: string; ready: boolean }[]
   /** The settings of the plugin the backend comes from. */
   settings: PluginSetting[]
+  /** The credentials that plugin asks for. */
+  credentials: CredentialInfo[]
   /** The engines and models it offers to download, when it has any. */
   library?: LibraryState
 }
@@ -88,6 +106,7 @@ export interface PluginInfo {
   state: 'starting' | 'active' | 'failed' | 'struck' | 'off' | 'idle'
   reason?: string
   settings: PluginSetting[]
+  credentials: CredentialInfo[]
 }
 
 export interface Plugins {
@@ -258,6 +277,10 @@ export interface Calls {
   check(node: string): Promise<CheckResult>
   useBackend(id: string): Promise<void>
   savePluginSetting(plugin: string, key: string, value: unknown): Promise<void>
+  /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */
+  saveCredential(plugin: string, key: string, value: string): Promise<void>
+  /** What is left on the active backend's account; null when it does not tell. */
+  balance(): Promise<Cost | null>
   /** Acts on the active backend's library, e.g. `libraryCall('download', [id])`; see the plugin-api's Library. */
   libraryCall(method: LibraryMethod, args: unknown[]): Promise<void>
   /** Uses model files or folders where they are, never copying them. */
@@ -364,6 +387,8 @@ export const RPC_CALLS = [
   'check',
   'useBackend',
   'savePluginSetting',
+  'saveCredential',
+  'balance',
   'libraryCall',
   'importModels',
   'forgetModels',

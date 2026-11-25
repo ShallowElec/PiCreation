@@ -5,5 +5,8 @@
   "name": "演示后端",
   "engines": { "@picreation/plugin-api": "^0.3.0" },
   "host": "host/index.ts",
-  "backends": [{ "id": "fake", "name": "演示后端" }]
+  "backends": [{ "id": "fake", "name": "演示后端" }],
+  "credentials": {
+    "apiKey": { "type": "secret", "title": "API 密钥", "description": "演示用，可填任意内容；填写后可查看余额。", "optional": true }
+  }
 }
