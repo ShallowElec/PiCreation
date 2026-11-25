@@ -6,53 +6,30 @@
 import { StarField } from '@picreation/starry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import {
-  connectBlocker,
-  freshness,
-  kindOf,
-  readImage,
-  roles,
-  rolesFor,
-  shownResult,
-  stillOf,
-  type Role,
-} from '@picreation/kernel/shared/image'
+import { connectBlocker, kindOf, readImage, roles, rolesFor, shownResult, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { roleHue } from '../labels'
 import { duration } from '../motion'
 import { shell } from '../shell'
 import { sparkleOutline, sparkleTrail } from '../sparkle'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import {
-  cardCentre,
-  clampZoom,
-  fit,
-  PERSPECTIVE,
-  toScreen,
-  toWorld,
-  worldTransform,
-  zoomAt,
-  type Camera,
-  type Point,
-  type Rect,
-} from './camera'
+import { clampZoom, fit, PERSPECTIVE, toScreen, toWorld, worldTransform, zoomAt, type Camera, type Point, type Rect } from './camera'
 import { copy } from './clipboard'
-import { FrameBar, FrameNode } from './FrameNode'
-import { besides, bounds, edgeEnd, edgePath, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
+import { besides, bounds, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
 import { incoming, type Incoming } from './incoming'
-import { Minimap } from './Minimap'
-import { SelectionBar } from './SelectionBar'
-import { EdgeChip } from './EdgeChip'
 import { openDelivery } from '../chrome/ExportCard'
-import { Onboarding } from '../chrome/Onboarding'
 import { settle, type Awaiting } from './awaiting'
-import { CompareView } from './CompareView'
-import { EditBar, editFrame, EditTool } from './EditLayer'
-import { ImageNode, type DropZones, type NodeActions } from './ImageNode'
-import { CardFlight, LayerCards, LAYERS, type Flight } from './Layers'
-import { DraftBar, NodeBar, othersOf } from './RecipeBar'
+import { editFrame } from './EditLayer'
+import type { NodeActions } from './ImageNode'
+import { LAYERS, type Flight } from './Layers'
+import { BarsLayer } from './layers/BarsLayer'
+import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
+import { FramesLayer } from './layers/FramesLayer'
+import { NodesLayer, type Dropping } from './layers/NodesLayer'
+import { ScreenLayer } from './layers/ScreenLayer'
+import { Mount } from './Mount'
+import { othersOf } from './RecipeBar'
 import { useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 
@@ -75,8 +52,6 @@ const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
-/** Below this zoom the tags on lines show only for selected pictures and lines, so a far view stays quiet. */
-const CHIPS_FROM = 0.35
 /** How close, in screen pixels, a dragged line has to come to a picture to land on it: as far as its sockets reach. */
 const SNAP = 88
 /** Room, in screen pixels, kept at the window's edges for pictures brought in; below them their bar opens. */
@@ -393,16 +368,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
     [targetOf, gesture],
   )
-
-  /** The world layer's transform as the camera is now, with `rect` the open picture's. */
-  const worldNow = (rect: Rect) => {
-    const open = view.open
-    return worldTransform(
-      view.camera,
-      view.viewport,
-      open ? { rect, depth: open.depth, focus: open.focus, count: LAYERS.length } : undefined,
-    )
-  }
 
   const local = (e: { clientX: number; clientY: number }): Point => {
     const box = rootRef.current?.getBoundingClientRect()
@@ -805,7 +770,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   }
 
   /** While something is dragged over the canvas: the glow where it will land, and the picture it would feed, if any. */
-  const [dropping, setDropping] = useState<{ rects: Rect[]; into: { node: string; zone: Role } | null } | null>(null)
+  const [dropping, setDropping] = useState<Dropping | null>(null)
   const dragOver = (e: React.DragEvent) => {
     e.preventDefault()
     const { items: dragged, types } = e.dataTransfer
@@ -1147,53 +1112,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   }
 
   const ghost = draft ? draftRect(draft) : null
-  // Several pictures selected: the bar under them acts on all of them.
-  const multiple = [...selected].flatMap((id) => {
-    const rect = byId.get(id)?.rect
-    return rect && !hidden.has(id) ? [{ id, rect }] : []
-  })
-  const multipleBox = bounds(multiple.map((m) => m.rect))
-  const soloFrameItem = soloFrame ? frameById.get(soloFrame) : undefined
-  // A line to a picture in a folded frame ends at the frame; a line within one is not drawn.
-  const end = (id: string) => rectOf(hidden.get(id) ?? id)
-  const edges = [
-    ...Object.values(doc.edges).flatMap((edge) => {
-      if (hidden.has(edge.from.node) && hidden.get(edge.from.node) === hidden.get(edge.to.node)) return []
-      const a = end(edge.from.node)
-      const b = end(edge.to.node)
-      const role = roles.find((r) => r === edge.to.port)
-      return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, role, real: true }] : []
-    }),
-    ...(draft && ghost
-      ? draft.inputs.flatMap((input) => {
-          const a = rectOf(input.from)
-          return a ? [{ id: `draft-${input.from}`, from: input.from, to: '', a, b: ghost, role: input.role, real: false }] : []
-        })
-      : []),
-  ]
+  const edges = lines(doc, hidden, rectOf, draft, ghost)
   const link = gesture?.kind === 'link' ? gesture : null
-  const linkFrom = link ? rectOf(link.from) : null
-  const linkTo = link?.target ? rectOf(link.target) : null
-  const zones: DropZones | null =
-    link?.target != null
-      ? {
-          zone: link.zone,
-          blockers: Object.fromEntries(
-            roles.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
-          ) as Record<Role, string | null>,
-        }
-      : dropping?.into
-        ? {
-            zone: dropping.into.zone,
-            blockers: Object.fromEntries(roles.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)])) as Record<
-              Role,
-              string | null
-            >,
-          }
-        : null
-  const zonesOn = link?.target ?? dropping?.into?.node ?? null
-  const marquee = gesture?.kind === 'marquee' ? spanned(gesture.start, gesture.now) : null
-  const soloRect = solo && !openNode && !draft ? rectOf(solo) : null
   const openItem = openNode ? byId.get(openNode) : undefined
 
   return (
@@ -1216,282 +1136,111 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     >
       {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
       <div ref={worldRef} className="world">
-        {frames.map(({ node, f }) => {
-          const box = rectOf(node.id)
-          const members = f.collapsed ? membersOfFrame(node.id) : []
-          return box ? (
-            <FrameNode
-              key={node.id}
-              node={node}
-              f={f}
-              box={box}
-              selected={selected.has(node.id)}
-              count={members.length}
-              thumbs={members
-                .flatMap((m) => {
-                  const p = byId.get(m)?.p
-                  const r = p?.results[p.current]
-                  const still = r && stillOf(r)
-                  return still ? [still] : []
-                })
-                .slice(0, 3)}
-            />
-          ) : null
-        })}
-        <svg className="edges" width="1" height="1" aria-hidden="true">
-          {edges.map(({ id, a, b, role, real }) => {
-            const d = edgePath(a, b, role)
-            return (
-              <g
-                key={id}
-                data-edge={real ? id : undefined}
-                style={{ '--hue': roleHue[role] } as React.CSSProperties}
-                className={`${edgeSelected === id ? 'selected' : ''}${real ? '' : ' pending'}${link?.rewire === id ? ' moving' : ''}`}
-              >
-                {real && <path className="hit" d={d} />}
-                <path className="line" d={d} />
-                <path className="flow" d={d} />
-              </g>
-            )
-          })}
-          {link && linkFrom && (
-            <path
-              className="line preview"
-              style={linkTo ? ({ '--hue': roleHue[link.zone] } as React.CSSProperties) : undefined}
-              d={edgePath(linkFrom, linkTo ?? link.at, linkTo ? link.zone : undefined)}
-            />
-          )}
-        </svg>
-        {!openNode &&
-          edges
-            .filter(
-              (e) =>
-                e.real &&
-                link?.rewire !== e.id &&
-                (zoom >= CHIPS_FROM || edgeSelected === e.id || selected.has(e.from) || selected.has(e.to)),
-            )
-            .map(({ id, a, b, role, to }) => {
-              const tip = edgeEnd(b, role)
-              const at = { x: (a.x + a.w + tip.x) / 2, y: (a.y + a.h / 2 + tip.y) / 2 }
-              return <EdgeChip key={id} store={store} id={id} role={role} to={to} at={at} />
-            })}
-        {items.map(({ node, p }) => {
-          const id = node.id
-          const rect = rectOf(id)
-          if (!rect || hidden.has(id)) return null
-          // Far out of view and not being worked on: not drawn at all.
-          const busyHere = selected.has(id) || openNode === id || (gesture?.kind === 'move' && gesture.ids.includes(id))
-          if (!busyHere && !intersects(rect, near)) return null
-          const open = openNode === id
-          return (
-            <ImageNode
-              key={id}
-              node={node}
-              p={p}
-              rect={rect}
-              freshness={freshness(doc, id)}
-              run={runs.get(id)}
-              selected={selected.has(id)}
-              solo={solo === id}
-              open={open}
-              focused={open && layer === 0}
-              drop={zonesOn === id ? zones : null}
-              actions={actions}
-              zoom={zoom}
-              show={editing?.node === id ? byId.get(id)?.frame : undefined}
-            />
-          )
-        })}
-        {openItem && layer !== null && (
-          <LayerCards store={store} id={openItem.node.id} rect={openItem.rect} focused={layer} out={new Set(pulled.map((p) => p.layer))} />
-        )}
-        {dropping?.rects.map((r, i) => (
-          <div
-            key={i}
-            className="drop-glow"
-            style={{ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h, animationDelay: `${-i * 0.3}s` }}
-          />
-        ))}
-        {draft && ghost && (
-          <>
-            <div className="ghost" style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)`, width: ghost.w, height: ghost.h }} />
-            <div
-              className="bar-anchor"
-              style={
-                {
-                  transform: `translate(${ghost.x}px, ${ghost.y + ghost.h}px) scale(var(--inv))`,
-                  '--w': `${ghost.w}px`,
-                } as React.CSSProperties
-              }
-            >
-              <DraftBar
-                store={store}
-                draft={draft}
-                change={changeDraft}
-                create={(start, others) => void finishDraft(start, others)}
-                cancel={() => setDraft(null)}
-              />
-            </div>
-          </>
-        )}
-        {solo && soloRect && !gesture && (
-          <div
-            className="bar-anchor"
-            style={
-              {
-                transform: `translate(${soloRect.x}px, ${soloRect.y + soloRect.h}px) scale(var(--inv))`,
-                '--w': `${soloRect.w}px`,
-              } as React.CSSProperties
-            }
-          >
-            <NodeBar
-              key={solo}
-              store={store}
-              id={solo}
-              tab={details.id === solo ? details.tab : null}
-              onTab={(tab) => setDetails({ id: solo, tab })}
-              onVariant={() => variant(solo)}
-              onOpen={() => openDepth(solo)}
-              onDraw={() => drawFrom(solo)}
-              also={picks[solo] ?? []}
-              setAlso={(also) => setPicks((p) => ({ ...p, [solo]: also }))}
-              onModels={(others) => void runModels(solo, others)}
-            />
-          </div>
-        )}
-        {/* Above the pictures, so the end of a line on a picture's edge can be picked up rather than the picture. */}
-        {!openNode && (
-          <svg className="edges ends" width="1" height="1" aria-hidden="true">
-            {edges.map(({ id, b, role, real }) =>
-              real && link?.rewire !== id ? (
-                <circle
-                  key={id}
-                  className="end"
-                  data-edge-end={id}
-                  style={{ '--hue': roleHue[role] } as React.CSSProperties}
-                  cx={edgeEnd(b, role).x}
-                  cy={edgeEnd(b, role).y}
-                />
-              ) : null,
-            )}
-          </svg>
-        )}
-        {editing && byId.get(editing.node) && (
-          <EditTool
+        <Mount id="canvas.world.frames">
+          <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} />
+        </Mount>
+        <Mount id="canvas.world.edges">
+          <EdgesLayer
             store={store}
-            id={editing.node}
-            step={editing.step}
-            rect={byId.get(editing.node)!.rect}
-            frame={byId.get(editing.node)!.frame}
+            edges={edges}
+            link={link}
+            rectOf={rectOf}
+            edgeSelected={edgeSelected}
+            selected={selected}
+            zoom={zoom}
+            depth={!!openNode}
           />
-        )}
-        {gesture?.kind === 'move' && <Guides guides={gesture.guides} />}
-        {!gesture && !openNode && !draft && multiple.length >= 2 && multipleBox && (
-          <div
-            className="bar-anchor"
-            style={
-              {
-                transform: `translate(${multipleBox.x}px, ${multipleBox.y + multipleBox.h}px) scale(var(--inv))`,
-                '--w': '0px',
-              } as React.CSSProperties
-            }
-          >
-            <SelectionBar store={store} items={multiple} onGroup={groupSelected} onCompare={compareSelected} />
-          </div>
-        )}
-        {!gesture && !openNode && !draft && soloFrameItem && (
-          <div
-            className="bar-anchor"
-            style={
-              {
-                transform: `translate(${soloFrameItem.box.x}px, ${soloFrameItem.box.y + soloFrameItem.box.h}px) scale(var(--inv))`,
-                '--w': '0px',
-              } as React.CSSProperties
-            }
-          >
-            <FrameBar store={store} id={soloFrameItem.node.id} f={soloFrameItem.f} members={membersOfFrame(soloFrameItem.node.id)} />
-          </div>
-        )}
+        </Mount>
+        <Mount id="canvas.world.nodes">
+          <NodesLayer
+            store={store}
+            doc={doc}
+            runs={runs}
+            backend={backend}
+            items={items}
+            rectOf={rectOf}
+            hidden={hidden}
+            selected={selected}
+            solo={solo}
+            open={openItem}
+            layer={layer}
+            moving={gesture?.kind === 'move' ? gesture.ids : []}
+            near={near}
+            zoom={zoom}
+            actions={actions}
+            editing={editing?.node ?? null}
+            link={link}
+            dropping={dropping}
+            pulled={pulled}
+            ghost={ghost}
+          />
+        </Mount>
+        <Mount id="canvas.world.adornments">
+          <EdgeEnds edges={edges} link={link} depth={!!openNode} />
+        </Mount>
+        <Mount id="canvas.world.bars">
+          <BarsLayer
+            store={store}
+            draft={draft}
+            ghost={ghost}
+            changeDraft={changeDraft}
+            finishDraft={(start, others) => void finishDraft(start, others)}
+            cancelDraft={() => setDraft(null)}
+            solo={solo}
+            rectOf={rectOf}
+            depth={!!openNode}
+            still={!gesture}
+            details={details}
+            setDetails={setDetails}
+            variant={variant}
+            openDepth={openDepth}
+            drawFrom={drawFrom}
+            picks={picks}
+            setPicks={setPicks}
+            runModels={(id, others) => void runModels(id, others)}
+            editing={editing}
+            byId={byId}
+            guides={gesture?.kind === 'move' ? gesture.guides : null}
+            selected={selected}
+            hidden={hidden}
+            soloFrame={soloFrame ? frameById.get(soloFrame) : undefined}
+            membersOf={membersOfFrame}
+            group={groupSelected}
+            compare={compareSelected}
+          />
+        </Mount>
       </div>
-      {showMinimap && items.length > 0 && !openNode && (
-        <Minimap view={view} pictures={mapPictures} frames={mapFrames} selected={mapSelected} />
-      )}
-      {editing && (
-        <EditBar
-          store={store}
-          id={editing.node}
-          step={editing.step}
-          onStep={(step) => setEditing((e) => (e ? { ...e, step } : e))}
-          onExit={exitEdit}
-        />
-      )}
-      {comparing && (
-        <CompareView
-          store={store}
-          ids={comparing}
-          viewport={view.viewport}
-          from={(id) => {
-            const r = rectOf(id)
-            if (!r) return null
-            const at = toScreen(view.camera, r)
-            return { x: at.x, y: at.y, w: r.w * view.camera.z, h: r.h * view.camera.z }
-          }}
-          onClose={() => setComparing(null)}
-        />
-      )}
-      {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
-      {openItem &&
-        worldRef.current &&
-        pulled.map((flight) => (
-          <CardFlight
-            key={flight.layer}
-            store={store}
-            id={openItem.node.id}
-            flight={flight}
-            rect={openItem.rect}
-            run={runs.get(openItem.node.id)}
-            freshness={freshness(doc, openItem.node.id)}
-            world={worldRef.current as HTMLElement}
-            worldMatrix={() => new DOMMatrix(worldNow(openItem.rect))}
-            centre={() =>
-              cardCentre(view.camera, view.viewport, openItem.rect, flight.layer, view.open?.layer ?? flight.layer, LAYERS.length)
-            }
-            viewport={view.viewport}
-            onBack={() => back(flight.layer)}
-          />
-        ))}
-      {onboarding && !draft && (
-        <Onboarding
-          store={store}
-          onDone={() => setOnboarding(false)}
-          onFirstPicture={() => {
-            setSelection(NOTHING)
-            const recipe = { ...act.newRecipe(store), prompt: FIRST_PROMPT }
-            setDraft({ at: toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), recipe, inputs: [] })
-          }}
-        />
-      )}
-      {items.length === 0 && !draft && !onboarding && (
-        <div className="empty">
-          <p>双击任意处，新建一张图</p>
-          <p className="hint">或者把图片拖进来、粘贴进来</p>
-        </div>
-      )}
+      <ScreenLayer
+        store={store}
+        view={view}
+        doc={doc}
+        runs={runs}
+        empty={items.length === 0}
+        depth={!!openNode}
+        drafting={draft !== null}
+        showMinimap={showMinimap}
+        mapPictures={mapPictures}
+        mapFrames={mapFrames}
+        mapSelected={mapSelected}
+        editing={editing}
+        onStep={(step) => setEditing((e) => (e ? { ...e, step } : e))}
+        exitEdit={exitEdit}
+        comparing={comparing}
+        closeCompare={() => setComparing(null)}
+        rectOf={rectOf}
+        marquee={gesture?.kind === 'marquee' ? gesture : null}
+        open={openItem}
+        pulled={pulled}
+        world={worldRef.current}
+        back={back}
+        onboarding={onboarding}
+        onboardingDone={() => setOnboarding(false)}
+        onFirstPicture={() => {
+          setSelection(NOTHING)
+          const recipe = { ...act.newRecipe(store), prompt: FIRST_PROMPT }
+          setDraft({ at: toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), recipe, inputs: [] })
+        }}
+      />
     </div>
-  )
-}
-
-/** The lines that show what a dragged picture lined up with, a hairline at any zoom. */
-function Guides({ guides }: { guides: Guide[] }) {
-  return (
-    <svg className="guides" width="1" height="1" aria-hidden="true">
-      {guides.map((g) =>
-        g.axis === 'x' ? (
-          <line key={`x${g.at}`} x1={g.at} x2={g.at} y1={g.from} y2={g.to} />
-        ) : (
-          <line key={`y${g.at}`} y1={g.at} y2={g.at} x1={g.from} x2={g.to} />
-        ),
-      )}
-    </svg>
   )
 }

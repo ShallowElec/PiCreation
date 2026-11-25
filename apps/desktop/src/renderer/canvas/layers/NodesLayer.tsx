@@ -1,0 +1,135 @@
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
+import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import type { Store } from '../../store'
+import type { Rect } from '../camera'
+import type { Frame } from '../EditLayer'
+import { intersects } from '../geometry'
+import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
+import { LayerCards, type Flight } from '../Layers'
+
+/** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
+export interface Picture {
+  node: NodeRecord
+  p: ImageParams
+  rect: Rect
+  frame: Frame | undefined
+}
+
+/** What is being dragged over the canvas: where it will land, and the picture it would feed, if any. */
+export interface Dropping {
+  rects: Rect[]
+  into: { node: string; zone: Role } | null
+}
+
+/** The pictures in reach of the view, the open picture's detail cards, and where a drop or a new picture will land. */
+export function NodesLayer({
+  store,
+  doc,
+  runs,
+  backend,
+  items,
+  rectOf,
+  hidden,
+  selected,
+  solo,
+  open,
+  layer,
+  moving,
+  near,
+  zoom,
+  actions,
+  editing,
+  link,
+  dropping,
+  pulled,
+  ghost,
+}: {
+  store: Store
+  doc: ProjectDocument
+  runs: ReadonlyMap<string, RunState>
+  backend: BackendInfo
+  items: readonly Picture[]
+  rectOf(id: string): Rect | null
+  hidden: ReadonlyMap<string, string>
+  selected: ReadonlySet<string>
+  solo: string | null
+  /** The picture open in depth. */
+  open: Picture | undefined
+  layer: number | null
+  /** The pictures being dragged. */
+  moving: readonly string[]
+  /** The part of the world near enough to the view to draw. */
+  near: Rect
+  zoom: number
+  actions: NodeActions
+  /** The picture being edited on its own. */
+  editing: string | null
+  link: { from: string; target: string | null; zone: Role; rewire?: string } | null
+  dropping: Dropping | null
+  pulled: readonly Flight[]
+  /** Where the picture being drafted will be. */
+  ghost: Rect | null
+}) {
+  const openNode = open?.node.id
+  const zones: DropZones | null =
+    link?.target != null
+      ? {
+          zone: link.zone,
+          blockers: Object.fromEntries(
+            roles.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
+          ) as Record<Role, string | null>,
+        }
+      : dropping?.into
+        ? {
+            zone: dropping.into.zone,
+            blockers: Object.fromEntries(roles.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)])) as Record<
+              Role,
+              string | null
+            >,
+          }
+        : null
+  const zonesOn = link?.target ?? dropping?.into?.node ?? null
+  return (
+    <>
+      {items.map(({ node, p, frame }) => {
+        const id = node.id
+        const rect = rectOf(id)
+        if (!rect || hidden.has(id)) return null
+        // Far out of view and not being worked on: not drawn at all.
+        const busyHere = selected.has(id) || openNode === id || moving.includes(id)
+        if (!busyHere && !intersects(rect, near)) return null
+        const isOpen = openNode === id
+        return (
+          <ImageNode
+            key={id}
+            node={node}
+            p={p}
+            rect={rect}
+            freshness={freshness(doc, id)}
+            run={runs.get(id)}
+            selected={selected.has(id)}
+            solo={solo === id}
+            open={isOpen}
+            focused={isOpen && layer === 0}
+            drop={zonesOn === id ? zones : null}
+            actions={actions}
+            zoom={zoom}
+            show={editing === id ? frame : undefined}
+          />
+        )
+      })}
+      {open && layer !== null && (
+        <LayerCards store={store} id={open.node.id} rect={open.rect} focused={layer} out={new Set(pulled.map((p) => p.layer))} />
+      )}
+      {dropping?.rects.map((r, i) => (
+        <div
+          key={i}
+          className="drop-glow"
+          style={{ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h, animationDelay: `${-i * 0.3}s` }}
+        />
+      ))}
+      {ghost && <div className="ghost" style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)`, width: ghost.w, height: ghost.h }} />}
+    </>
+  )
+}
