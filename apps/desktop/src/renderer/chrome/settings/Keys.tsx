@@ -1,57 +1,56 @@
+import { KEYMAP, parseChord } from '../../keymap'
 import { MOD } from '../../labels'
 import { Group, Row } from './primitives'
 
-/** Shortcuts by where they act; alternatives for one action are separated by ' / '. */
-const KEYS: { title: string; keys: [string, string][] }[] = [
-  {
-    title: '画布',
-    keys: [
-      ['新建图片', '双击空白处'],
-      ['平移画布', '右键或中键拖动 / 空格 + 拖动 / 双指滑动'],
-      ['缩放画布', '鼠标滚轮 / 双指捏合'],
-      ['显示全部', '⇧1'],
-      ['显示所选', '⇧2'],
-      ['缩放至 100%', `${MOD}0`],
-    ],
-  },
-  {
-    title: '图片',
-    keys: [
-      ['连接或派生图片', '从图片右侧的连接点拖出'],
-      ['编辑图片', '双击图片'],
-      ['生成所选图片', `${MOD}Enter`],
-      ['生成变体', `${MOD}D`],
-      ['喜欢所选图片', 'L'],
-      ['只看喜欢的图片', '⇧L'],
-      ['并排对比所选图片', 'C'],
-      ['导出所选图片', `${MOD}E`],
-      ['复制所选图片（同时作为图片放入剪贴板）', `${MOD}C`],
-      ['粘贴图片、图片链接或文字', `${MOD}V`],
-      ['将图片拖出到其他应用', 'Alt / ⌥ + 拖动图片'],
-      ['删除所选图片或连线', 'Delete'],
-      ['撤销', `${MOD}Z`],
-      ['重做', `${MOD}⇧Z`],
-      ['退出或取消选择', 'Esc'],
-    ],
-  },
-  {
-    title: '细节层',
-    keys: [
-      ['打开细节层', 'Enter / 图片下方的细节按钮'],
-      ['切换细节层', '滚轮 / ↑ ↓ / 1–5'],
-    ],
-  },
+interface Shortcut {
+  label: string
+  group: string
+  /** Each alternative as it is shown, one key cap each. */
+  keys: readonly string[]
+}
+
+const MAC = MOD === '⌘'
+
+/**
+ * What the page lists besides KEYMAP: pointer gestures, Space-pan and the clipboard, whose keys are the system's copy,
+ * cut and paste events rather than bindings of the canvas. Each goes under KEYMAP's group of the same name, after its
+ * keys.
+ */
+const GESTURES: Shortcut[] = [
+  { label: '新建图片', group: '画布', keys: ['双击空白处'] },
+  { label: '平移画布', group: '画布', keys: ['右键或中键拖动', '空格 + 拖动', '双指滑动'] },
+  { label: '缩放画布', group: '画布', keys: ['鼠标滚轮', '双指捏合'] },
+  { label: '连接或派生图片', group: '图片', keys: ['从图片右侧的连接点拖出'] },
+  { label: '编辑图片', group: '图片', keys: ['双击图片'] },
+  { label: '复制所选图片（同时作为图片放入剪贴板）', group: '图片', keys: [`${MOD}C`] },
+  { label: '粘贴图片、图片链接或文字', group: '图片', keys: [`${MOD}V`] },
+  { label: '将图片拖出到其他应用', group: '图片', keys: [`${MAC ? '⌥' : 'Alt'} + 拖动图片`] },
+  { label: '切换细节层', group: '细节层', keys: ['滚轮'] },
 ]
+
+const ALT = MAC ? '⌥' : 'Alt+'
+const NAMES: Record<string, string> = { Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
+
+/** A chord as the canvas's other hints write it: `Ctrl+⇧Z` or `⌘⇧Z`. */
+function chordText(chord: string): string {
+  const { mod, shift, alt, key } = parseChord(chord)
+  return `${mod ? MOD : ''}${alt ? ALT : ''}${shift ? '⇧' : ''}${NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key)}`
+}
+
+const SHORTCUTS = Map.groupBy<string, Shortcut>(
+  [...KEYMAP.map((b) => ({ label: b.label, group: b.group, keys: b.keys.map(chordText) })), ...GESTURES],
+  (s) => s.group,
+)
 
 export function Keys() {
   return (
     <>
-      {KEYS.map((g) => (
-        <Group key={g.title} title={g.title}>
-          {g.keys.map(([action, keys]) => (
-            <Row key={action} label={action}>
+      {[...SHORTCUTS].map(([title, shortcuts]) => (
+        <Group key={title} title={title}>
+          {shortcuts.map((s) => (
+            <Row key={s.label} label={s.label}>
               <span className="keycaps">
-                {keys.split(' / ').map((k) => (
+                {s.keys.map((k) => (
                   <kbd key={k}>{k}</kbd>
                 ))}
               </span>
