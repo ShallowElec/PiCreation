@@ -1,0 +1,236 @@
+/**
+ * Makes pictures with ComfyUI, one the user runs at the address in the plugin's credentials (http://127.0.0.1:8188
+ * when none is saved). Each checkpoint it can load is a model that runs in a built-in workflow; each workflow the user
+ * exported in API format into one of the folders in the settings is a model of its own, filled in from the request.
+ * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
+ */
+import { randomInt } from 'node:crypto'
+import { open, readdir, readFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import type {
+  Backend,
+  BackendCatalog,
+  Capability,
+  GenerateRequest,
+  JobContext,
+  JobState,
+  LogLevel,
+  Made,
+  ModelChoice,
+  Output,
+  PluginContext,
+} from '@picreation/plugin-api'
+import { Comfy, type Image, type Queued } from './client.ts'
+import { builtIn, capabilitiesOf, fill, isGraph, type Graph } from './workflows.ts'
+
+const DEFAULT_URL = 'http://127.0.0.1:8188'
+/** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
+const REFRESH_MS = 30_000
+const LIST_TIMEOUT_MS = 10_000
+/** An imported workflow's model id is this, then its file's path. */
+const WORKFLOW = 'workflow:'
+
+interface Offers {
+  checkpoints: string[]
+  samplers: string[]
+  schedulers: string[]
+  loras: string[]
+  vaes: string[]
+}
+
+interface Workflow {
+  path: string
+  name: string
+  capabilities: Capability[]
+}
+
+/** What a run kept to be picked up after a restart: the queued workflow, the server it is on and the seed it has. */
+type Kept = Queued & { server: string; seed: number }
+
+/** What the backend needs of its plugin's context. */
+export type Host = Pick<PluginContext, 'credentials' | 'settings'> & { log(message: string, level: LogLevel): void }
+
+/** A picture's type by its first bytes, and a PNG's size from its header; null for anything else. */
+async function outputOf(file: string, r: GenerateRequest): Promise<Output | null> {
+  const handle = await open(file)
+  const head = Buffer.alloc(24)
+  await handle.read(head, 0, 24, 0).finally(() => handle.close())
+  if (head.subarray(1, 4).toString('latin1') === 'PNG')
+    return { kind: 'image', file, mime: 'image/png', width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
+  const mime =
+    head[0] === 0xff && head[1] === 0xd8 ? 'image/jpeg' : head.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : null
+  return mime && { kind: 'image', file, mime, width: r.width, height: r.height }
+}
+
+export class ComfyBackend implements Backend {
+  readonly id = 'comfyui'
+  readonly #host: Host
+  readonly #listeners = new Set<() => void>()
+  #offers: Offers | null = null
+  #workflows: Workflow[] = []
+  #problem: string | undefined = '正在连接 ComfyUI'
+  #base = DEFAULT_URL
+  /** Bumped by every refresh, so a slower earlier one does not overwrite a later one. */
+  #refreshes = 0
+  /** Workflow files already reported as unusable, so each is logged once and not every refresh. */
+  readonly #skipped = new Set<string>()
+
+  constructor(host: Host) {
+    this.#host = host
+  }
+
+  catalog(): BackendCatalog {
+    const offers = this.#offers
+    const models: ModelChoice[] = [
+      ...(offers?.checkpoints ?? []).map((name) => ({ id: name, name: name.replace(/\.[^.]+$/, ''), tiers: [] })),
+      ...(offers ? this.#workflows : []).map((w) => ({
+        id: `${WORKFLOW}${w.path}`,
+        name: w.name,
+        note: '工作流',
+        tiers: [],
+        capabilities: w.capabilities,
+      })),
+    ]
+    const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
+    return {
+      ready: !this.#problem && models.length > 0,
+      ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty }),
+      note: `使用 ${this.#base} 上的 ComfyUI 生成图片。`,
+      models,
+      capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
+      vaes: (offers?.vaes ?? []).map((id) => ({ id, name: id })),
+      loras: (offers?.loras ?? []).map((id) => ({ id, name: id.replace(/\.[^.]+$/, '') })),
+      samplers: offers?.samplers ?? [],
+      schedulers: offers?.schedulers ?? [],
+      controls: [],
+    }
+  }
+
+  onCatalog(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  #comfy(server: string | undefined): Comfy {
+    return new Comfy(server || DEFAULT_URL, (message) => this.#host.log(message, 'warn'))
+  }
+
+  /** Asks ComfyUI what it offers and reads the workflow folders again; tells listeners when that changed. */
+  async refresh(): Promise<void> {
+    const refresh = ++this.#refreshes
+    const comfy = this.#comfy(this.#host.credentials.get('url'))
+    const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
+    let offers: Offers | null = null
+    let problem: string | undefined
+    try {
+      const [[checkpoints], [samplers, schedulers], [loras], [vaes]] = await Promise.all([
+        comfy.options('CheckpointLoaderSimple', ['ckpt_name'], signal),
+        comfy.options('KSampler', ['sampler_name', 'scheduler'], signal),
+        comfy.options('LoraLoader', ['lora_name'], signal),
+        comfy.options('VAELoader', ['vae_name'], signal),
+      ])
+      offers = { checkpoints: checkpoints!, samplers: samplers!, schedulers: schedulers!, loras: loras!, vaes: vaes! }
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error)
+    }
+    const workflows = await this.#readWorkflows()
+    if (refresh !== this.#refreshes) return
+    const before = JSON.stringify(this.catalog())
+    this.#base = comfy.base
+    this.#offers = offers
+    this.#problem = problem
+    this.#workflows = workflows
+    if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
+  }
+
+  /** The API-format workflows in the folders the settings name; files that are not one are logged and left out. */
+  async #readWorkflows(): Promise<Workflow[]> {
+    const skip = (path: string, why: string) => {
+      if (this.#skipped.has(path)) return
+      this.#skipped.add(path)
+      this.#host.log(`skipped workflow ${path}: ${why}`, 'warn')
+    }
+    const folders = this.#host.settings.get('workflows')
+    const found: Workflow[] = []
+    for (const folder of Array.isArray(folders) ? (folders as string[]) : []) {
+      const names = await readdir(folder).catch((error: unknown) => {
+        skip(folder, String(error))
+        return []
+      })
+      for (const name of names.filter((n) => n.toLowerCase().endsWith('.json')).sort()) {
+        const path = join(folder, name)
+        const graph = await this.#read(path).catch((error: unknown) => {
+          skip(path, error instanceof Error ? error.message : String(error))
+          return null
+        })
+        if (graph) found.push({ path, name: name.replace(/\.json$/i, ''), capabilities: capabilitiesOf(graph) })
+      }
+    }
+    return found
+  }
+
+  async #read(path: string): Promise<Graph> {
+    const graph: unknown = JSON.parse(await readFile(path, 'utf8'))
+    if (!isGraph(graph)) throw new Error(`${basename(path)} 不是 API 格式的 ComfyUI 工作流：请在 ComfyUI 中用「导出（API）」保存`)
+    return graph
+  }
+
+  /** The workflow a request asks for: a built-in one for a checkpoint, else the imported file filled in. */
+  async #graph(r: GenerateRequest, comfy: Comfy, seed: number): Promise<Graph> {
+    const workflow = r.model.startsWith(WORKFLOW) ? this.#workflows.find((w) => `${WORKFLOW}${w.path}` === r.model) : undefined
+    if (r.model.startsWith(WORKFLOW) && !workflow) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
+    const uploaded = {
+      ...(r.init ? { image: await comfy.upload(r.init.path) } : {}),
+      ...(r.mask ? { mask: await comfy.upload(r.mask) } : {}),
+    }
+    const asked = { ...r, seed }
+    return workflow
+      ? fill(await this.#read(workflow.path), asked, uploaded)
+      : builtIn(asked, uploaded, this.#offers ?? { samplers: [], schedulers: [] })
+  }
+
+  generate(r: GenerateRequest, job: JobContext): Promise<Made> {
+    return this.#run(r, job, null)
+  }
+
+  resume(r: GenerateRequest, state: JobState, job: JobContext): Promise<Made> {
+    return this.#run(r, job, state as unknown as Kept)
+  }
+
+  async #run(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
+    if (r.kind !== 'image') throw new Error('ComfyUI 后端只能生成图片')
+    const comfy = this.#comfy(kept?.server ?? job.credentials['url'])
+    const follow = { signal: job.signal, progress: job.progress, ...(r.preview ? { preview: r.preview } : {}) }
+    const seed = kept?.seed ?? r.seed ?? randomInt(2 ** 32)
+    // A workflow the server no longer has, because it restarted too, runs again from the start.
+    let images: Image[] | null = kept && (await comfy.resume(kept, follow))
+    if (!images) {
+      const graph = await this.#graph(r, comfy, seed)
+      images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server: comfy.base, seed }))
+    }
+    job.progress({ phase: '取回结果', fraction: 1 })
+    const outputs: Output[] = []
+    for (const [i, image] of images.entries()) {
+      const file = join(r.dir, `${i + 1}-${basename(image.filename)}`)
+      await comfy.download(image, file)
+      const output = await outputOf(file, r)
+      if (output) outputs.push(output)
+      else this.#host.log(`left out ${image.filename}: the app takes PNG, JPEG and WebP pictures from ComfyUI`, 'warn')
+    }
+    if (!outputs.length) throw new Error('工作流没有输出图片：需要一个 SaveImage 或 PreviewImage 节点')
+    return { outputs, seed }
+  }
+}
+
+export function activate(context: PluginContext): void {
+  const backend = new ComfyBackend({
+    credentials: context.credentials,
+    settings: context.settings,
+    log: (message, level) => context.log(message, level),
+  })
+  context.backends.register(backend)
+  context.credentials.onChange(() => void backend.refresh())
+  context.settings.onChange(() => void backend.refresh())
+  void backend.refresh()
+  setInterval(() => void backend.refresh(), REFRESH_MS).unref()
+}
