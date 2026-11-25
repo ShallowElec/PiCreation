@@ -27,7 +27,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
-import { MOD, modelName, money, needsText, priceText } from '../labels'
+import { costText, MOD, modelName, money, needsText, priceText } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -432,9 +432,9 @@ function Details({
 export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof freshness>): { text: string; bad: boolean } | null {
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? ` · 剩余约 ${Math.ceil(run.etaSeconds)} 秒` : ''
-    return { text: `${run.phase ?? '生成中'} ${Math.round(run.progress * 100)}%${eta}`, bad: false }
+    return { text: `${run.phase ?? '生成中'} ${Math.round(run.progress * 100)}%${eta}${costText(run)}`, bad: false }
   }
-  if (run?.state === 'queued') return { text: '排队中', bad: false }
+  if (run?.state === 'queued') return { text: `排队中${costText(run)}`, bad: false }
   if (run?.state === 'failed') return { text: `生成失败：${run.message}`, bad: true }
   if (fresh === 'empty') return { text: '尚未生成', bad: false }
   if (fresh === 'stale-recipe') return { text: '已过期：描述或参数已更改', bad: false }

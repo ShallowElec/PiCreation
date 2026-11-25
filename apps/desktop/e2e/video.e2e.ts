@@ -112,8 +112,8 @@ test('asks before a new video that would take the project past its budget with a
     const dialog = await asked
     expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
     await dialog.accept()
-    // Queued behind the first, which takes 30 steps' time.
-    await expect(bar.locator('.bar-status')).toHaveText(/^排队中/)
+    // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
+    await expect(bar.locator('.bar-status')).toHaveText('排队中 · 约 ¥1.00')
   } finally {
     await app.close()
   }

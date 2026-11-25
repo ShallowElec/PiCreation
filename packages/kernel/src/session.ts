@@ -16,6 +16,7 @@ import {
   readImage,
   runBlocker,
   stepChain,
+  sumCosts,
   type Input,
   type Recipe,
   type Result,
@@ -25,6 +26,7 @@ import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
 import type { Redraw } from './edits'
 import { appCommands } from './commands'
+import { estimate } from './estimate'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Project } from './project'
 import { RunQueue, type Run } from './runs'
@@ -34,11 +36,13 @@ const SOUND_STRIP = { width: 1024, height: 256 }
 
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
- * step before it runs, and the recipe a new picture would get, which edits of an imported picture draw with.
+ * step before it runs, whether a model has a price, and the recipe a new picture would get, which edits of an imported
+ * picture draw with.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
+  priced(model: string): boolean
   checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult>
   newRecipe(): Recipe
 }
@@ -204,13 +208,20 @@ export class Session {
     if (typeof job === 'string') return job
     const kept: KeptRun = { job, results: [], index: 0 }
     this.#keep(kept)
-    return this.#generate(kept)
+    const run = this.#generate(kept)
+    void estimate(job, {
+      priced: (model) => this.#backends.priced(model),
+      check: (j) => this.#backends.check(j, (asset) => this.project.assetPath(asset)),
+    }).then((cost) => {
+      if (cost) this.runs.estimated(run, cost)
+    })
+    return run
   }
 
   /** Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end. */
   #generate(start: KeptRun): Run {
     let kept = start
-    return async (signal, progress, preview) => {
+    const run: Run = async (signal, progress, preview) => {
       await this.#runner.generate(kept.job, {
         signal,
         progress,
@@ -224,10 +235,14 @@ export class Session {
           const results = await this.#store(kept.job, made)
           kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
           this.#keep(kept)
+          // One run's requests all go to one backend, which charges in one currency.
+          const [spent] = sumCosts(kept.results.flatMap((r) => r.made?.cost ?? []))
+          if (spent) this.runs.spent(run, spent)
         },
       })
       this.#done(kept.job, kept.results, signal)
     }
+    return run
   }
 
   /** Keeps a run as it is now; a session closed without keeping its runs keeps nothing more. */

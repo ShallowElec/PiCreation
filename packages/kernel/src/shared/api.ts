@@ -86,12 +86,13 @@ export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
 }
 
 export type RunState =
-  | { node: string; state: 'queued' }
+  /** `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. */
+  | { node: string; state: 'queued'; cost?: Cost }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `preview` counts the previews so far; the newest is
    * at `previewUrl(node, preview)` until the run ends.
    */
-  | { node: string; state: 'running'; progress: number; phase?: string; etaSeconds?: number; preview?: number }
+  | { node: string; state: 'running'; progress: number; phase?: string; etaSeconds?: number; preview?: number; cost?: Cost }
   | { node: string; state: 'failed'; message: string }
 
 /** Defaults for a new picture. */

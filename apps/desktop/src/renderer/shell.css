@@ -1476,7 +1476,7 @@ input.number {
   margin: 0 0 4px;
 }
 
-/* What the project's runs cost so far, under the queue. */
+/* What the runs under way will cost and what the project has spent, under the queue. */
 .flyout .spent {
   margin-top: 10px;
   padding-top: 10px;
