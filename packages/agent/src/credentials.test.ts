@@ -1,21 +1,21 @@
 import type { Credential } from '@earendil-works/pi-ai'
 import { manifestSchema } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { agentVault, type SecretStore } from './credentials'
+import { agentVault, type AgentSecrets } from './credentials'
 
 type Secrets = Record<string, Record<string, string>>
 
-/** The kernel vault's shape in memory; each call yields once, as the file does, so concurrent writes interleave. */
-function memoryStore(initial: Secrets = {}): SecretStore & { data(): Secrets } {
-  let data = structuredClone(initial)
+/** The kernel's view in memory; each call yields once, as a save does, so concurrent writes interleave. */
+function memoryStore(): AgentSecrets & { data(): Secrets } {
+  const data: Secrets = {}
   return {
-    load: async () => {
+    get: async (namespace) => {
       await Promise.resolve()
-      return structuredClone(data)
+      return { ...data[namespace] }
     },
-    save: async (secrets) => {
+    set: async (namespace, entries) => {
       await Promise.resolve()
-      data = structuredClone(secrets)
+      data[namespace] = { ...entries }
     },
     data: () => data,
   }
@@ -44,11 +44,10 @@ describe('agentVault', () => {
   })
 
   it('keeps both credentials when two providers save at once', async () => {
-    const store = memoryStore({ 'picreation.openai': { apiKey: 'sk-plugin' } })
+    const store = memoryStore()
     const { credentials } = agentVault(store)
     await Promise.all([credentials.modify('anthropic', async () => key('a')), credentials.modify('openrouter', async () => key('b'))])
     expect(store.data()).toEqual({
-      'picreation.openai': { apiKey: 'sk-plugin' },
       'picreation.agent.credentials': { anthropic: JSON.stringify(key('a')), openrouter: JSON.stringify(key('b')) },
     })
   })

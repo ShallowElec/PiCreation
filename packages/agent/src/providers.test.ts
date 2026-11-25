@@ -5,17 +5,17 @@ import { openaiProvider } from '@earendil-works/pi-ai/providers/openai'
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
 import { loginProviderSchema, manifestSchema, type LoginProvider } from '@picreation/plugin-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SecretStore } from './credentials'
+import type { AgentSecrets } from './credentials'
 import { latestModel } from './latest'
 import { createAgentModels } from './providers'
 
 type Secrets = Record<string, Record<string, string>>
 
-function memoryStore(): SecretStore & { data(): Secrets } {
-  let data: Secrets = {}
+function memoryStore(): AgentSecrets & { data(): Secrets } {
+  const data: Secrets = {}
   return {
-    load: async () => structuredClone(data),
-    save: async (secrets) => void (data = structuredClone(secrets)),
+    get: async (namespace) => ({ ...data[namespace] }),
+    set: async (namespace, entries) => void (data[namespace] = { ...entries }),
     data: () => data,
   }
 }

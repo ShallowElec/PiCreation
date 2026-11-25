@@ -3,7 +3,7 @@ import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai'
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
 import type { LoginProvider } from '@picreation/plugin-api'
-import { agentVault, type SecretStore } from './credentials'
+import { agentVault, type AgentSecrets } from './credentials'
 import { latestModel } from './latest'
 
 /**
@@ -53,7 +53,7 @@ export interface AgentModels {
   resolve(id: string, model?: string): Promise<Model<Api>>
 }
 
-export function createAgentModels(o: { providers: readonly LoginProvider[]; secrets: SecretStore }): AgentModels {
+export function createAgentModels(o: { providers: readonly LoginProvider[]; secrets: AgentSecrets }): AgentModels {
   const vault = agentVault(o.secrets)
   const models = createModels({
     credentials: vault.credentials,
