@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
-import { expect, test } from '@playwright/test'
-import { launch as launchApp } from './app'
+import { expect } from '@playwright/test'
+import { launch as launchApp, test } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders and collects what the main process logs. */

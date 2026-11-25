@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
-import { launch, makePicture, newHome, node } from './app'
+import { expect, type Page } from '@playwright/test'
+import { launch, makePicture, newHome, node, test } from './app'
 
 test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
   const home = newHome()

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { launch, makePicture, newHome, node } from './app'
+import { expect } from '@playwright/test'
+import { launch, makePicture, newHome, node, test } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()

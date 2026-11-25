@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { launch } from './app'
+import { expect } from '@playwright/test'
+import { launch, test } from './app'
 
 test('opens one window titled PiCreation whose star field resizes its canvas', async () => {
   const app = await launch()

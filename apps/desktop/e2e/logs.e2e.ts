@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test'
-import { launch, makePicture, node } from './app'
+import { expect } from '@playwright/test'
+import { launch, makePicture, node, test } from './app'
 
 test('what the backend logs while it makes a picture shows in the log, under the plugin name', async () => {
   const app = await launch()
