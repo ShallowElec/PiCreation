@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import { createKernel } from './kernel'
 import { Session } from './session'
+import type { FoundFolder } from './shared/models'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -76,6 +77,43 @@ it('classifies models by the families an enabled plugin declares', async () => {
     )
     expect(named).toMatchObject({ path: join(dir, 'data/models/mochi-1'), kind: 'video', format: 'folder' })
   } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('offers the tool folders an enabled plugin declares', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  vi.stubEnv('PICREATION_TEST_TOOL', join(dir, 'tool'))
+  const folders = [{ path: '$PICREATION_TEST_TOOL/models', holds: ['model'] }]
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.tool',
+    version: '0.1.0',
+    name: 'Tool',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    contributes: { toolFolders: [{ id: 'tool', name: 'Tool', tool: 'Tool', folders }] },
+  }
+  await mkdir(join(dir, 'plugins/tool'), { recursive: true })
+  await writeFile(join(dir, 'plugins/tool/manifest.json'), JSON.stringify(manifest))
+  await mkdir(join(dir, 'tool/models'), { recursive: true })
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    backend: 'fake',
+  })
+  try {
+    const offered = await new Promise<FoundFolder>((resolve) =>
+      kernel.on('models', ({ found }) => {
+        const folder = found.find((f) => f.tool === 'Tool')
+        if (folder) resolve(folder)
+      }),
+    )
+    expect(offered.path).toBe(join(dir, 'tool/models'))
+  } finally {
+    vi.unstubAllEnvs()
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
   }

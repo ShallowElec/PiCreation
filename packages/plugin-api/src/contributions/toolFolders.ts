@@ -50,3 +50,5 @@ export const toolFolders = defineKind({
     .refine(uniqueIds, 'each tool needs an id of its own'),
   entries: (list) => list.map(({ id, ...data }) => ({ id, data })),
 })
+
+export type ToolFolders = z.infer<typeof toolFolders.schema>[number]

@@ -137,6 +137,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       plugins.models(library.dir, state.models)
     },
     (message) => logs.add('kernel', 'warn', message),
+    contributions,
   )
   const queue = new Downloads(join(dataDir, 'downloads.json'), {
     changed: (downloads) => {

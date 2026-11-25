@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { findToolFolders, webuiFlags, yamlFolders } from './toolFolders'
 
 let dir: string
@@ -9,6 +9,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-tools-'))
 })
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -47,6 +48,33 @@ describe('findToolFolders', () => {
     await mkdir(join(dir, 'base/models'), { recursive: true })
     await put('profile/config.json', JSON.stringify({ basePath: join(dir, 'base') }))
     expect(await findToolFolders([], [join(dir, 'profile')])).toEqual([{ path: join(dir, 'base/models'), tool: 'ComfyUI Desktop' }])
+  })
+
+  it('offers a declared folder that exists, under the tool its contribution names', async () => {
+    await mkdir(join(dir, 'invoke/models'), { recursive: true })
+    vi.stubEnv('PICREATION_TEST_ROOT', dir)
+    const declared = [
+      {
+        id: 'invoke',
+        name: 'Invoke',
+        tool: 'Invoke',
+        folders: [{ path: '$PICREATION_TEST_ROOT/invoke/models', holds: ['model' as const] }],
+      },
+    ]
+    expect(await findToolFolders([], [], declared)).toEqual([{ path: join(dir, 'invoke/models'), tool: 'Invoke' }])
+  })
+
+  const elsewhere = process.platform === 'win32' ? 'linux' : 'win32'
+  it.each([
+    ['meant for another system', '$PICREATION_TEST_ROOT/models', [elsewhere] as const],
+    ['under a variable that is not set', '$PICREATION_TEST_UNSET/models', undefined],
+    ['missing', '$PICREATION_TEST_ROOT/gone', undefined],
+  ])('leaves out a declared folder %s', async (_, path, os) => {
+    await mkdir(join(dir, 'models'))
+    vi.stubEnv('PICREATION_TEST_ROOT', dir)
+    vi.stubEnv('PICREATION_TEST_UNSET', undefined)
+    const folder = { path, holds: ['model' as const], ...(os ? { os: [...os] } : {}) }
+    expect(await findToolFolders([], [], [{ id: 'tool', name: 'Tool', tool: 'Tool', folders: [folder] }])).toEqual([])
   })
 })
 

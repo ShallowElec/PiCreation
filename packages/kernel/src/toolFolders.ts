@@ -1,11 +1,13 @@
 /**
  * Other image tools' model folders on this machine, so the user can share them in place instead of downloading the
  * same files again: ComfyUI (its models/ folder, extra_model_paths.yaml, and ComfyUI Desktop's config) and Stable
- * Diffusion WebUI or Forge (models/, and the folder flags in webui-user.sh / .bat). Only folders that exist are named.
+ * Diffusion WebUI or Forge (models/, and the folder flags in webui-user.sh / .bat), and the folders that the app's and
+ * plugins' `toolFolders` contributions declare. Only folders that exist are named.
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import type { ToolFolders } from '@picreation/plugin-api'
 import type { FoundFolder } from './shared/models'
 
 const isFile = async (path: string) => (await stat(path).catch(() => null))?.isFile() ?? false
@@ -115,6 +117,27 @@ async function desktopProfile(dir: string): Promise<FoundFolder[]> {
   return folders.map((path) => ({ path, tool: 'ComfyUI Desktop' }))
 }
 
+/** A declared folder's path on this machine, with its `~`, `$NAME` or `%NAME%` filled in; null when the variable is not set. */
+function expand(path: string): string | null {
+  const start = /^(?:~|%([A-Za-z_]\w*)%|\$([A-Za-z_]\w*))/.exec(path)
+  if (!start) return resolve(path)
+  const name = start[1] ?? start[2]
+  const base = name === undefined ? homedir() : process.env[name]
+  return base ? join(base, path.slice(start[0].length)) : null
+}
+
+/** The declared folders meant for this system whose start can be filled in, with the tool each belongs to. */
+function declaredFolders(declared: ToolFolders[]): FoundFolder[] {
+  const found: FoundFolder[] = []
+  for (const { tool, folders } of declared)
+    for (const { path, os } of folders) {
+      if (os && !os.some((system) => system === process.platform)) continue
+      const at = expand(path)
+      if (at) found.push({ path: at, tool })
+    }
+  return found
+}
+
 /** Where tools are usually put, and where ComfyUI Desktop keeps its config. */
 export function usualPlaces(): { places: string[]; profiles: string[] } {
   const home = homedir()
@@ -134,10 +157,10 @@ export function usualPlaces(): { places: string[]; profiles: string[] } {
 
 /**
  * The model folders of tools in `places` (each place and the folders right inside it, and their ComfyUI/ or webui/
- * subfolder) and in ComfyUI Desktop's `profiles`. A folder inside another one found is left out, since importing the
- * outer one covers it.
+ * subfolder), in ComfyUI Desktop's `profiles` and in the `declared` contributions. A folder found twice keeps the tool
+ * it was first found with, and one inside another found is left out, since importing the outer one covers it.
  */
-export async function findToolFolders(places: string[], profiles: string[]): Promise<FoundFolder[]> {
+export async function findToolFolders(places: string[], profiles: string[], declared: ToolFolders[] = []): Promise<FoundFolder[]> {
   const candidates = new Set<string>()
   for (const place of places) {
     candidates.add(place)
@@ -148,6 +171,7 @@ export async function findToolFolders(places: string[], profiles: string[]): Pro
   const found: FoundFolder[] = []
   for (const dir of candidates) for (const at of [dir, join(dir, 'ComfyUI'), join(dir, 'webui')]) found.push(...(await installedAt(at)))
   for (const profile of profiles) found.push(...(await desktopProfile(profile)))
+  found.push(...declaredFolders(declared))
   const existing: FoundFolder[] = []
   for (const f of found) if (!existing.some((e) => e.path === f.path) && (await isDir(f.path))) existing.push(f)
   return existing.filter((f) => !existing.some((o) => o !== f && f.path.startsWith(o.path + sep)))

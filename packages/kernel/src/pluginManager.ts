@@ -148,7 +148,7 @@ export class PluginManager {
       ...left.flatMap(({ plugin, reason }) => plugins.filter((p) => p.manifest.id === plugin).map(({ dir }) => ({ dir, reason }))),
     ]
     const declared = contributions.list('backends', { enabled: true })
-    library.families(contributions.list('modelFamilies', { enabled: true }).map(({ id, data }) => ({ id, ...data })))
+    library.declarationsChanged()
     const on = plugins.filter((p) => !off.has(p.manifest.id))
     const hosted = await Promise.all(
       on.flatMap(({ manifest, entry }) => {

@@ -9,8 +9,9 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
-import type { ClassifierRule, ModelCard, ModelEntry, ModelFamily, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
+import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { Contributions } from './contributions'
 import { classifyFile, classifyFolder, familyOrder, FORMATS } from './classify'
 import { writeAtomic } from './project'
 import { cardSchema, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
@@ -95,7 +96,10 @@ export class ModelLibrary {
   #missing = new Set<string>()
   #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
-  #families = familyOrder([])
+  readonly #contributions: Contributions
+  /** What the index listed of families and tool folders when last read. */
+  #families
+  #declared
   /** Files to open again: a plugin's rule may name what the app's table could not. */
   readonly #reread = new Set<string>()
   /** SHA-256 of files the queue checked as it downloaded them, so they need not be read again. */
@@ -113,7 +117,16 @@ export class ModelLibrary {
   #saving = Promise.resolve()
   #closed = false
 
-  constructor(file: string, dir: string, changed: (state: ModelsState) => void, log: (message: string) => void) {
+  constructor(
+    file: string,
+    dir: string,
+    changed: (state: ModelsState) => void,
+    log: (message: string) => void,
+    contributions: Contributions,
+  ) {
+    this.#contributions = contributions
+    this.#families = this.#familyOrder()
+    this.#declared = this.#toolFolders()
     this.#file = file
     this.dir = dir
     this.#changed = changed
@@ -257,12 +270,29 @@ export class ModelLibrary {
     void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
   }
 
-  /** The families the contributions index lists for the app and the enabled plugins; the next scan reads folders and safetensors files again when they changed. */
-  families(plugins: ModelFamily[]): void {
-    const order = familyOrder(plugins)
-    if (JSON.stringify(order) === JSON.stringify(this.#families)) return
-    this.#families = order
-    void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+  #familyOrder() {
+    return familyOrder(this.#contributions.list('modelFamilies', { enabled: true }).map(({ id, data }) => ({ id, ...data })))
+  }
+
+  #toolFolders() {
+    return this.#contributions.list('toolFolders', { enabled: true }).map(({ id, data }) => ({ id, ...data }))
+  }
+
+  /**
+   * The index was rebuilt. When its families changed, the next scan reads folders and safetensors files again; when its
+   * tool folders did, the library looks for other tools' folders again.
+   */
+  declarationsChanged(): void {
+    const families = this.#familyOrder()
+    if (JSON.stringify(families) !== JSON.stringify(this.#families)) {
+      this.#families = families
+      void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+    }
+    const declared = this.#toolFolders()
+    if (JSON.stringify(declared) !== JSON.stringify(this.#declared)) {
+      this.#declared = declared
+      void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+    }
   }
 
   /** A download into the app's folder is done: what its asker said of it, and the hash the queue checked. */
@@ -302,7 +332,7 @@ export class ModelLibrary {
     try {
       if (tools) {
         const { places, profiles } = usualPlaces()
-        this.#found = await findToolFolders(places, profiles)
+        this.#found = await findToolFolders(places, profiles, this.#declared)
       }
       const seen: Seen[] = []
       this.#missing = new Set()

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
+import { Contributions } from './contributions'
 import { ModelLibrary } from './modelLibrary'
 
 let dir: string
@@ -30,6 +31,7 @@ async function open(): Promise<ModelLibrary> {
     join(dir, 'data/models'),
     () => {},
     () => {},
+    new Contributions(APP_MANIFEST, () => {}),
   )
   await mkdir(join(dir, 'data'), { recursive: true })
   await library.load()
@@ -107,9 +109,6 @@ describe('ModelLibrary', () => {
     await mkdir(join(dir, 'data'), { recursive: true })
     await writeFile(join(dir, 'data/library.json'), JSON.stringify({ imports: [], known, told: {}, cards: {}, sources: {} }))
     const library = await open()
-    library.families(APP_MANIFEST.contributes?.modelFamilies ?? [])
-    await library.rescan()
-    await library.idle()
     expect(library.list()).toMatchObject([{ path: folder, kind: 'video', architecture: 'ltx2' }])
   })
 

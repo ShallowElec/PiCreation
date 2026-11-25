@@ -62,7 +62,7 @@ export const APP_MANIFEST: Manifest = {
       {
         id: 'comfyui-desktop',
         name: 'ComfyUI 桌面版',
-        tool: 'ComfyUI',
+        tool: 'ComfyUI Desktop',
         folders: under('~/Documents/ComfyUI/models', COMFYUI, ['win32', 'darwin']),
       },
       {
