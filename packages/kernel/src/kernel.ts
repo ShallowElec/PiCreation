@@ -2,7 +2,7 @@
  * The kernel: the open project, its runs, the plugins and the runtimes they share, as one object with the calls and
  * events of `Api`. It knows nothing of how it is reached: `serve` puts it on HTTP, tests call it in-process.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
@@ -18,6 +18,7 @@ import { Downloads, requestSchema } from './downloads'
 import { folderRoots, listFolder } from './files'
 import { PluginHost } from './pluginHost'
 import { installPlugin } from './pluginInstall'
+import { KeptRuns } from './keptRuns'
 import { Logs } from './logs'
 import { cardSchema, ModelLibrary, ruleSchema, toldSchema } from './modelLibrary'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
@@ -195,6 +196,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   async function openProject(dir: string, name: string): Promise<void> {
     const project = await Project.open(dir, name, version)
+    const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
+    await mkdir(join(dataDir, 'runs'), { recursive: true })
+    const kept = await KeptRuns.open(keptFile, (error) =>
+      logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
+    )
     await session?.close()
     /** The pictures whose failure is in the log already, so each failure is logged once. */
     let failed = new Set<string>()
@@ -222,7 +228,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         },
       },
       randomUUID,
+      kept,
     )
+    session.resume()
     prefs = { ...prefs, lastProject: dir }
     await workspace.savePrefs(prefs)
   }
@@ -612,11 +620,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     markLogsSeen: async () => logs.markSeen(),
     async close() {
       clearInterval(checking)
-      await host?.stop()
+      // The plugins stop first, so no backend hears its runs cancelled: they are kept and picked up at the next start.
+      // The session closes in the same tick, before its runs hear their requests fail, so it keeps them rather than
+      // forgetting them as failed.
+      const stopped = host?.stop()
       host = null
+      const closing = session?.close(true)
+      await stopped
       await queue.close()
       await library.close()
-      await session?.close()
+      await closing
       await logs.close()
     },
   }

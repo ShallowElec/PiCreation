@@ -1,6 +1,7 @@
 /**
  * One open project: its document behind the command bus, the run queue, and saving. The kernel is the only place
- * the document changes; pages send requests and get every change back as an update.
+ * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
+ * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
 import { builtinCommands, CommandBus, type Outcome } from '@picreation/core'
 import type { History, Request, RunState, Update } from './shared/api'
@@ -23,6 +24,7 @@ import { editOf, shown, staleSteps, stepBlocker, stepName, type Output } from '.
 import type { CheckResult, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
 import { appCommands } from './commands'
+import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Project } from './project'
 import { RunQueue, type Run } from './runs'
 
@@ -51,13 +53,19 @@ export class Session {
   readonly runs: RunQueue
   readonly project: Project
   #closed = false
+  /** Closed with its runs kept for the next start, so what they still do is kept too. */
+  #keeping = false
   readonly #unsubscribe: () => void
   readonly #backends: SessionBackends
   readonly #runner: Runner
+  readonly #kept: KeptRuns
+  /** Where a failed save of the kept runs is reported. */
+  readonly #keepError: (error: unknown) => void
 
-  constructor(project: Project, backends: SessionBackends, events: SessionEvents, newId: () => string) {
+  constructor(project: Project, backends: SessionBackends, events: SessionEvents, newId: () => string, kept: KeptRuns) {
     this.project = project
     this.#backends = backends
+    this.#kept = kept
     // A closed session's late runs and saves must not reach the pages, which by then show another project.
     const open =
       <A extends unknown[]>(fn: (...args: A) => void) =>
@@ -68,8 +76,14 @@ export class Session {
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     this.runs = new RunQueue({
       job: (node, kind) => (kind === 'steps' ? this.#stepsRun(node) : this.#generateRun(node)),
-      changed: open(events.runs),
+      changed: open((runs) => {
+        // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
+        const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
+        this.#kept.forget((node) => live.has(node)).catch(events.error)
+        events.runs(runs)
+      }),
     })
+    this.#keepError = events.error
     const update = open(events.update)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
@@ -109,12 +123,22 @@ export class Session {
     return this.project.saved()
   }
 
-  /** Stops the runs and stops telling the pages anything, then waits for the last save. */
-  close(): Promise<void> {
+  /** Queues the runs kept from before, to finish what they started. */
+  resume(): void {
+    for (const kept of this.#kept.list()) this.runs.add(kept.job.node, this.#generate(kept))
+  }
+
+  /**
+   * Stops the runs and stops telling the pages anything, then waits for the last save. With `keepRuns`, for when the
+   * app quits, the runs stay kept for the next start; the plugins must be stopped first, so no backend hears a cancel.
+   */
+  close(keepRuns = false): Promise<void> {
     this.#closed = true
+    this.#keeping = keepRuns
     this.#unsubscribe()
     for (const run of this.runs.states()) this.runs.cancel(run.node)
-    return this.flush()
+    const forgotten = keepRuns ? Promise.resolve() : this.#kept.forget(() => false)
+    return Promise.all([forgotten, this.flush()]).then(() => undefined)
   }
 
   #imageProblem(command: string, args: unknown): string | null {
@@ -154,18 +178,38 @@ export class Session {
   #generateRun(node: string): Run | string {
     const job = this.#job(node)
     if (typeof job === 'string') return job
+    const kept: KeptRun = { job, results: [], index: 0 }
+    this.#keep(kept)
+    return this.#generate(kept)
+  }
+
+  /** Makes a job's pictures from where `kept` got to, keeping each step on disk, and adds them to its node at the end. */
+  #generate(start: KeptRun): Run {
+    let kept = start
     return async (signal, progress, preview) => {
-      const results: Result[] = []
-      await this.#runner.generate(job, {
+      await this.#runner.generate(kept.job, {
         signal,
         progress,
         preview,
-        made: async (made) => {
-          results.push(...(await this.#store(job, made)))
+        from: { index: kept.index, ...(kept.state === undefined ? {} : { state: kept.state }) },
+        submitted: (index, state) => {
+          kept = { ...kept, index, state }
+          this.#keep(kept)
+        },
+        made: async (index, made) => {
+          const results = await this.#store(kept.job, made)
+          kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
+          this.#keep(kept)
         },
       })
-      this.#done(job, results, signal)
+      this.#done(kept.job, kept.results, signal)
     }
+  }
+
+  /** Keeps a run as it is now; a session closed without keeping its runs keeps nothing more. */
+  #keep(kept: KeptRun): void {
+    if (this.#closed && !this.#keeping) return
+    this.#kept.set(kept).catch(this.#keepError)
   }
 
   /** Stores the files one request made as results, with what they were made from; a cost is shared among them. */

@@ -7,6 +7,7 @@ import type {
   DownloadInfo,
   DownloadRequest,
   GenerateRequest,
+  JobState,
   LibraryState,
   LogLevel,
   Made,
@@ -33,8 +34,12 @@ export type KernelMessage =
   | { type: 'activate'; plugins: HostedPlugin[] }
   /** The user changed a plugin's settings. */
   | { type: 'settings'; id: string; settings: Record<string, unknown> }
-  /** Ask a backend something; the answer comes back as a `result` with the same `call`. */
-  | { type: 'call'; call: number; backend: string; method: 'check' | 'generate'; request: GenerateRequest }
+  /**
+   * Ask a backend something; the answer comes back as a `result` with the same `call`. A `generate` with `state` picks
+   * up a job submitted before a restart, by the backend's `resume`.
+   */
+  | { type: 'call'; call: number; backend: string; method: 'check'; request: GenerateRequest }
+  | { type: 'call'; call: number; backend: string; method: 'generate'; request: GenerateRequest; state?: JobState }
   /** Ask a backend's library to do something; answered by a `result` with the same `call`. */
   | { type: 'library-call'; call: number; backend: string; method: LibraryMethod; args: unknown[] }
   | { type: 'cancel'; call: number }
@@ -62,6 +67,8 @@ export type HostMessage =
   /** A backend with a library registered, or its library changed; at most a few times a second during downloads. */
   | { type: 'library'; backend: string; state: LibraryState }
   | { type: 'progress'; call: number; progress: Progress }
+  /** A `generate` call's job was handed to a provider; `state` finds it again. */
+  | { type: 'submitted'; call: number; state: JobState }
   /** A plugin needs a runtime; the kernel finds or downloads it, however long that takes, and answers with `needed`. */
   | { type: 'need'; request: number; id: ComponentId }
   /** A plugin tells the model library of a file or folder; answered by `answered`. */

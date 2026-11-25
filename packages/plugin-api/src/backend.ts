@@ -1,8 +1,12 @@
 /**
  * Backends: what a plugin implements to make pictures, videos and sound, on this machine or at a provider. A backend
  * says what it and each of its models can do now (its catalog), can check a request before it runs and estimate its
- * cost, and runs a request into one or more files, reporting progress on the way. The app owns the project, the queue
- * and the files; a backend only reads the input files it is given and writes into the folder it is told to.
+ * cost, and runs a request into one or more files, reporting progress on the way.
+ *
+ * A request may run for minutes on someone else's machine. Once a provider has accepted it, the backend hands the app
+ * what it needs to find the job again (`JobContext.submitted`); the app keeps that until the job ends, and after a
+ * restart asks the backend to `resume` it rather than pay for it twice. The app owns the project, the queue and the
+ * files; a backend only reads the input files it is given and writes into the folder it is told to.
  */
 import type { Library } from './library'
 
@@ -190,12 +194,20 @@ export interface CancelSignal {
   removeEventListener(type: 'abort', listener: () => void): void
 }
 
+/** JSON, which is all the app keeps of a job. */
+export type JobState = string | number | boolean | null | JobState[] | { [key: string]: JobState }
+
 /** What a run gets besides its request. */
 export interface JobContext {
   /** Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. */
   readonly signal: CancelSignal
   /** Report now and then, with or without a `fraction`. */
   progress(progress: Progress): void
+  /**
+   * Says the job now lives somewhere that outlives the app, such as a provider's queue, with what `resume` needs to
+   * find it again (its id, the endpoint). The app keeps the latest state until the job ends.
+   */
+  submitted(state: JobState): void
 }
 
 export interface Backend {
@@ -209,4 +221,9 @@ export interface Backend {
   check?(request: GenerateRequest): Promise<CheckResult>
   /** Runs one request into `request.dir`. Rejects when `job.signal` aborts. */
   generate(request: GenerateRequest, job: JobContext): Promise<Made>
+  /**
+   * Finishes a job `generate` submitted before the app stopped, from the state it handed over. A backend without it has
+   * such a request run again from the start.
+   */
+  resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
 }

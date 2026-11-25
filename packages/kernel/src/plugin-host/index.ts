@@ -1,6 +1,16 @@
 // The plugin host process: activates each plugin's host entry in turn, keeps the backends they register, and answers
 // the kernel's calls to them. The kernel forks it with an IPC channel.
-import type { Backend, ComponentId, DownloadInfo, DownloadQueue, ModelEntry, ModelLibrary, PluginContext } from '@picreation/plugin-api'
+import type {
+  Backend,
+  ComponentId,
+  DownloadInfo,
+  DownloadQueue,
+  JobState,
+  ModelEntry,
+  ModelLibrary,
+  PluginContext,
+  Progress,
+} from '@picreation/plugin-api'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { download, useProxy } from '../download.ts'
@@ -200,10 +210,16 @@ async function call(message: Extract<KernelMessage, { type: 'call' }>): Promise<
     }
     const abort = new AbortController()
     calls.set(message.call, abort)
-    const value = await backend.generate(message.request, {
+    const job = {
       signal: abort.signal,
-      progress: (progress) => send({ type: 'progress', call: message.call, progress }),
-    })
+      progress: (progress: Progress) => send({ type: 'progress', call: message.call, progress }),
+      submitted: (state: JobState) => send({ type: 'submitted', call: message.call, state }),
+    }
+    const { state } = message
+    const value =
+      state !== undefined && backend.resume
+        ? await backend.resume(message.request, state, job)
+        : await backend.generate(message.request, job)
     send({ type: 'result', call: message.call, ok: true, value })
   } catch (error) {
     send({ type: 'result', call: message.call, ok: false, error: error instanceof Error ? error.message : String(error) })

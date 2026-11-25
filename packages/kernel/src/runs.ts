@@ -69,7 +69,7 @@ export class RunQueue {
   /** Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. */
   start(nodes: string[], kind: RunKind = 'generate'): void {
     for (const node of nodes) {
-      if (this.#running?.job.node === node || this.#waiting.some((j) => j.node === node)) continue
+      if (this.#has(node)) continue
       this.#failed.delete(node)
       const run = this.#hooks.job(node, kind)
       if (typeof run === 'string') this.#failed.set(node, run)
@@ -77,6 +77,18 @@ export class RunQueue {
     }
     this.#changed()
     this.#pump()
+  }
+
+  /** Queues a run made elsewhere, such as one picked up after a restart, unless the node already has one. */
+  add(node: string, run: Run): void {
+    if (this.#has(node)) return
+    this.#waiting.push({ node, run })
+    this.#changed()
+    this.#pump()
+  }
+
+  #has(node: string): boolean {
+    return this.#running?.job.node === node || this.#waiting.some((j) => j.node === node)
   }
 
   /** Stops a node's run, or takes it out of the queue, and forgets its failure. */

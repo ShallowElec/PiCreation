@@ -6,7 +6,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import type { BackendCatalog, CheckResult, GenerateRequest, LibraryState, Made, Output, Progress } from '@picreation/plugin-api'
+import type { BackendCatalog, CheckResult, GenerateRequest, JobState, LibraryState, Made, Output, Progress } from '@picreation/plugin-api'
 import type { BackendInfo, LibraryMethod, PluginSetting } from './shared/api'
 import type { Input, Recipe } from './shared/image'
 import type { Size, Step } from './shared/steps'
@@ -29,14 +29,18 @@ interface EditJob {
 /** A run's progress as the queue shows it: the share done is always known, estimated when the backend did not say. */
 export type RunProgress = Omit<Progress, 'fraction'> & { fraction: number }
 
-/** What a run of a job reports. */
+/** What a run of a job reports, and where it starts. */
 export interface GenerateHooks {
   signal: AbortSignal
   progress(progress: RunProgress): void
   /** Each preview PNG as it comes. */
   preview(png: Uint8Array): void
-  /** Takes what one request made, with the seed it used, before its files are deleted. */
-  made(made: Made & { seed: number }): Promise<void>
+  /** Where to start after a restart: the first request not finished, and the state its backend handed over, if any. */
+  from?: { index: number; state?: JobState }
+  /** Request `index` was handed to a provider; `state` finds it again. */
+  submitted(index: number, state: JobState): void
+  /** Takes what request `index` made, with the seed it used, before its files are deleted. */
+  made(index: number, made: Made & { seed: number }): Promise<void>
 }
 
 /** What runs a picture's jobs. */
@@ -50,10 +54,12 @@ export interface Runner {
   ): Promise<{ bytes: Uint8Array; width: number; height: number; seed?: number }>
 }
 
-/** One call to a backend's `generate`. */
+/** One call to a backend's `generate` (or its `resume`, with `state`). */
 export interface Call {
   signal: AbortSignal
   progress(progress: Progress): void
+  submitted(state: JobState): void
+  state?: JobState
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
@@ -313,14 +319,17 @@ export class Backends {
     const { backend, catalog, calls } = await this.#started(signal)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
-    for (let i = 0; i < count; i++) {
+    for (let i = hooks.from?.index ?? 0; i < count; i++) {
       const dir = await mkdtemp(join(tmpdir(), 'picreation-run-'))
       try {
         const request = { ...requestFor(job, i, catalog, assetPath, dir), preview: join(dir, 'preview.png') }
         const started = Date.now()
         let last = 0
+        const state = i === hooks.from?.index ? hooks.from.state : undefined
         const made = await calls.generate(backend, request, {
           signal,
+          ...(state === undefined ? {} : { state }),
+          submitted: (s) => hooks.submitted(i, s),
           progress: ({ preview: rewritten, ...p }) => {
             const now = estimated(p, (Date.now() - started) / 1000, typical, last)
             last = Math.max(0, Math.min(1, now.fraction))
@@ -333,7 +342,7 @@ export class Backends {
               )
           },
         })
-        await hooks.made({ ...validOutputs(made, dir), seed: made.seed ?? request.seed ?? 0 })
+        await hooks.made(i, { ...validOutputs(made, dir), seed: made.seed ?? request.seed ?? 0 })
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
@@ -376,6 +385,8 @@ export class Backends {
       const made = validOutputs(
         await calls.generate(backend, request, {
           signal,
+          // An edit step runs again after a restart rather than being picked up, so there is nothing to keep.
+          submitted: () => undefined,
           progress: (p) => {
             last = p.fraction ?? last
             progress({ ...p, fraction: last })
