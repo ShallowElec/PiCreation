@@ -2,16 +2,11 @@
  * What the user can do to the project, each as the commands it sends to main. Components call these instead of
  * building commands themselves, so every way to do a thing (button, shortcut, drag) does it the same way.
  */
-import type { Outcome } from '@picreation/core'
 import {
-  connectBlocker,
   defaultRecipe,
   fitRecipe,
   IMAGE,
   nameFromPrompt,
-  OUT,
-  pastBudget,
-  projectCost,
   readImage,
   shownResult,
   stillOf,
@@ -20,38 +15,39 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
-import type { Step } from '@picreation/kernel/shared/steps'
-import { api } from './bridge'
-import { assetsOf, placed, type Copied } from './canvas/clipboard'
-import type { Rect } from './canvas/camera'
-import { besides, bounds, nodeRect, placeAround } from './canvas/geometry'
-import type { Source } from './canvas/incoming'
+import { api } from '../bridge'
+import type { Rect } from '../canvas/camera'
+import { besides, bounds, nodeRect, placeAround } from '../canvas/geometry'
+import type { Source } from '../canvas/incoming'
 import { FRAME, type FrameParams } from '@picreation/kernel/shared/frame'
-import type { ComponentId, ModelCard } from '@picreation/plugin-api'
-import { assetUrl, type LibraryMethod, type PictureInfo, type RecipeSource } from '@picreation/kernel/shared/api'
-import type { NetSettings } from '@picreation/kernel/shared/models'
-import { money } from './labels'
-import { pickPath, pickPaths, shell } from './shell'
-import { noteSent, type Store } from './store'
-import { toast } from './toast'
+import { assetUrl, type PictureInfo, type RecipeSource } from '@picreation/kernel/shared/api'
+import { pickPath, shell } from '../shell'
+import type { Store } from '../store'
+import { toast } from '../toast'
+import { runAsked, withinBudget, type Job } from './budget'
+import { connect, createdId, failed, send } from './commands'
+
+export {
+  connect,
+  disconnect,
+  failed,
+  like,
+  move,
+  paste,
+  redo,
+  remove,
+  rename,
+  rewire,
+  setCurrent,
+  setRecipe,
+  setSteps,
+  undo,
+} from './commands'
+export { run, runSteps } from './budget'
+export { components, downloads, library, models } from './library'
 
 /** A new picture's width on the canvas, in world units. */
 export const NODE_SIZE = 260
-
-/** A failure in words for the user; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>): string {
-  if (outcome.code === 'invalid_args' && outcome.message.startsWith('图的参数不对')) return outcome.message
-  if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
-  console.warn('[command]', outcome.code, outcome.message)
-  return '没做成，这一步没有生效'
-}
-
-/** Says why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
-export function failed(error: unknown): void {
-  console.error(error)
-  const text = error instanceof Error ? error.message : String(error)
-  toast(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
-}
 
 /** Asks for a project folder and opens it; the page loads anew with it. */
 export async function openProject(): Promise<void> {
@@ -70,22 +66,6 @@ export async function installPlugin(kind: 'folder' | 'archive'): Promise<string 
   const source =
     kind === 'archive' ? await pickPath('file', '选择插件压缩包', ['zip', 'tgz', 'gz']) : await pickPath('folder', '选择插件文件夹')
   return source && api.installPlugin(source)
-}
-
-async function send(command: string, args: unknown): Promise<Outcome> {
-  const outcome = await api.execute({ command, args }).catch((error: unknown) => {
-    failed(error)
-    return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
-  })
-  if (!outcome.ok && outcome.rev >= 0) toast(explain(outcome))
-  noteSent(outcome.rev)
-  return outcome
-}
-
-const createdId = (outcome: Outcome): string | null => {
-  if (!outcome.ok) return null
-  const result = outcome.result as { id?: unknown }
-  return typeof result.id === 'string' ? result.id : null
 }
 
 /** The recipe a new picture starts from, with the user's defaults and the active backend's choices. */
@@ -310,80 +290,6 @@ export async function importPictures(store: Store, sources: Source[], landing: L
   return ids
 }
 
-export async function connect(store: Store, from: string, to: string, role: Role): Promise<void> {
-  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend)
-  if (blocker) {
-    toast(blocker)
-    return
-  }
-  await send('edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role } })
-}
-
-export const disconnect = (edge: string) => send('edge.disconnect', { id: edge })
-
-/** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
-export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {
-  const items = ids.flatMap((id) => {
-    const p = readImage(store.state.doc.nodes[id])
-    return p?.results[p.current] ? [{ id, index: p.current }] : []
-  })
-  if (items.length) await send('image.like', { items, liked })
-}
-
-/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
-export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
-  if (!readImage(store.state.doc.nodes[id])) return
-  await send('image.setSteps', { id, steps })
-}
-
-/**
- * Runs picture `id`'s edit steps that are out of date, in order; it shows in the runs like making a picture. When what
- * they would cost takes the project past the budget, the user is asked first and may go ahead.
- */
-export async function runSteps(store: Store, id: string): Promise<void> {
-  if (await withinBudget(store, [], id)) await api.runSteps(id).catch(failed)
-}
-
-/** Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. */
-export async function rewire(store: Store, edge: string, to: string, role: Role): Promise<void> {
-  const from = store.state.doc.edges[edge]?.from.node
-  if (!from) return
-  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend, edge)
-  if (blocker) {
-    toast(blocker)
-    return
-  }
-  await send('edge.rewire', { id: edge, to: { node: to, port: role } })
-}
-
-export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
-  const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe) return
-  if (Object.entries(patch).every(([k, v]) => JSON.stringify(p.recipe?.[k as keyof Recipe]) === JSON.stringify(v))) return
-  // Only the fields that changed go to main, which merges them into its own copy of the recipe.
-  const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
-  // The name follows the description until the user names the picture.
-  if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
-  await send('image.setRecipe', args)
-}
-
-/**
- * Pastes copied pictures centred on `at`, as one undoable step; pictures copied from another project bring their files
- * over first. Returns the new pictures' ids.
- */
-export async function paste(store: Store, copied: Copied, at: { x: number; y: number }): Promise<string[]> {
-  if (copied.project !== store.state.project.dir) {
-    const missing = await api.adoptAssets(copied.project, assetsOf(copied)).catch((error: unknown) => {
-      failed(error)
-      return null
-    })
-    if (missing === null) return []
-    if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
-  }
-  const outcome = await send('canvas.paste', { nodes: placed(copied, at), edges: copied.edges })
-  return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
-}
-
 /** Puts the given pictures in a new frame around them, named after how many frames there are. */
 export async function group(store: Store, rects: { x: number; y: number; w: number; h: number }[]): Promise<string | null> {
   const box = bounds(rects)
@@ -395,127 +301,6 @@ export async function group(store: Store, rects: { x: number; y: number; w: numb
 }
 
 export const setFrame = (id: string, params: Partial<FrameParams>) => send('node.setParams', { id, params })
-
-export const setCurrent = (id: string, index: number) => send('node.setParams', { id, params: { current: index } })
-export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
-export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
-export const remove = (ids: string[]) => send('node.delete', { ids })
-
-/**
- * Starts the given pictures; imported ones are skipped, since there is nothing to make. When what they would cost takes
- * the project past the budget, the user is asked first and may go ahead.
- */
-export async function run(store: Store, ids: string[]): Promise<void> {
-  const runnable = ids.flatMap((id) => {
-    const recipe = readImage(store.state.doc.nodes[id])?.recipe
-    return recipe ? [{ id, recipe }] : []
-  })
-  if (runnable.length) await runAsked(store, runnable)
-}
-
-async function runAsked(store: Store, jobs: { id: string; recipe: Recipe }[]): Promise<void> {
-  if (await withinBudget(store, jobs)) await api.run(jobs.map((j) => j.id)).catch(failed)
-}
-
-/**
- * A picture to run, as the budget weighs it. One not added yet has an id of its own making and is checked `on` the
- * picture whose inputs it will take, with its own recipe.
- */
-interface Job {
-  id: string
-  recipe: Recipe
-  on?: string
-}
-
-/**
- * Whether runs may start as far as the budget goes: what they, the edit steps of picture `steps`, and the runs already
- * queued or running would cost, on top of what the project has spent. Only models with a price are checked, since a
- * backend's check can take seconds (an engine still loading) and a free run cannot take the spend anywhere.
- */
-async function withinBudget(store: Store, jobs: Job[], steps?: string): Promise<boolean> {
-  const { budget } = store.state.preferences
-  if (!budget) return true
-  const { doc, runs, backend } = store.state
-  const priced = (recipe: Recipe | null | undefined) => !!backend.models.find((m) => m.id === recipe?.model)?.prices?.length
-  // A picture already queued or running is not queued again, so it counts once, as under way.
-  const going = [...runs.values()].filter((r) => r.state !== 'failed').map((r) => r.node)
-  const fresh = jobs.filter((j) => !going.includes(j.id) && priced(j.recipe))
-  // An imported picture's steps draw with the recipe a new picture would get.
-  const edited = steps === undefined ? undefined : readImage(doc.nodes[steps])
-  const editing = steps !== undefined && !going.includes(steps) && !!edited && priced(edited.recipe ?? newRecipe(store))
-  if (!fresh.length && !editing) return true
-  const under = going.flatMap((id): Job[] => {
-    const recipe = readImage(doc.nodes[id])?.recipe
-    return recipe && priced(recipe) ? [{ id, recipe }] : []
-  })
-  const estimate = await Promise.all(
-    [...fresh, ...under].map(async ({ id, recipe, on }) => {
-      // A check that cannot be made adds nothing; the run itself reports what goes wrong.
-      const cost = await api.check(on ?? id, on ? recipe : undefined).then(
-        (c) => c.cost,
-        () => undefined,
-      )
-      // A run of several makes each with a request of its own.
-      return cost ? [{ ...cost, amount: cost.amount * recipe.count }] : []
-    }),
-  )
-  const stepsCost = editing ? await api.stepsCost(steps).catch(() => []) : []
-  const total = pastBudget(budget, projectCost(store.state.doc), [...estimate.flat(), ...stepsCost])
-  const verb = editing && !fresh.length ? '运行' : '生成'
-  return !total || confirm(`${verb}后，本项目的花费预计达到 ${money(total)}，超出预算 ${money(budget)}。仍要${verb}吗？`)
-}
-
-/**
- * What the user can do in the active backend's library; its state comes with the backend (`state.backend.library`).
- * Failures are said in a toast.
- */
-const libraryCall = (method: LibraryMethod, args: string[] = []) => api.libraryCall(method, args).catch(failed)
-export const library = {
-  download: (id: string) => libraryCall('download', [id]),
-  cancel: (id: string) => libraryCall('cancel', [id]),
-  remove: (id: string) => libraryCall('remove', [id]),
-  use: (id: string) => libraryCall('use', [id]),
-  refresh: () => libraryCall('refresh'),
-}
-
-/** The app's model library (`state.models`). Failures are said in a toast. `importPaths` asks for the files or folders first. */
-export const models = {
-  import: (paths: string[]) => api.importModels(paths).catch(failed),
-  importPaths: async (kind: 'file' | 'folder') => {
-    const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹').catch((error: unknown) => (failed(error), []))
-    if (paths.length) await api.importModels(paths).catch(failed)
-  },
-  forget: (path: string) => api.forgetModels(path).catch(failed),
-  remove: (id: string) => api.removeModel(id).catch(failed),
-  setCard: (id: string, card: Partial<ModelCard>) => api.setModelCard(id, card).catch(failed),
-  rescan: (tools = false) => api.rescanModels(tools).catch(failed),
-}
-
-/** The download queue (`state.downloads`). Failures are said in a toast. */
-export const downloads = {
-  pause: (id: string) => api.pauseDownload(id).catch(failed),
-  resume: (id: string) => api.resumeDownload(id).catch(failed),
-  cancel: (id: string) => api.cancelDownload(id).catch(failed),
-  clear: () => api.clearDownloads().catch(failed),
-  save: (net: NetSettings) => api.saveNetSettings(net).catch(failed),
-}
-
-/** The runtimes the app provides to plugins; their state is `state.components`. Failures are said in a toast. */
-export const components = {
-  install: (id: ComponentId) => api.componentInstall(id).catch(failed),
-  remove: (id: ComponentId) => api.componentRemove(id).catch(failed),
-  check: () => api.componentCheck().catch(failed),
-}
-
-export async function undo(): Promise<void> {
-  const outcome = await api.undo().catch(failed)
-  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_undo') toast(explain(outcome))
-}
-
-export async function redo(): Promise<void> {
-  const outcome = await api.redo().catch(failed)
-  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_redo') toast(explain(outcome))
-}
 
 /** Hands the user a file: a browser downloads it, the desktop app asks where to save it. */
 export function download(url: string, name = ''): void {
