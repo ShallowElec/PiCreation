@@ -71,7 +71,7 @@ const ATTEMPTS = 5
 /** The limit of the fetch standard. */
 const REDIRECTS = 10
 /** Answers that say this source lacks the file or the range asked, not that its host is having trouble. */
-const LACKS = new Set([403, 404, 416])
+export const LACKS = new Set([403, 404, 416])
 const NONE: ReadonlyMap<Source, number> = new Map()
 const NO_SOURCE = '没有能下载这个文件的地址'
 
@@ -126,13 +126,14 @@ export async function scopedFetch(
   url: string,
   init: Omit<RequestInit, 'headers' | 'redirect'> & { headers?: Record<string, string> },
   headers: Record<string, string> = {},
+  fetcher: typeof fetch = fetch,
 ): Promise<{ response: Response; url: string }> {
   const origin = new URL(url).origin
   let at = new URL(url)
   let scoped = true
   for (let hop = 0; ; hop++) {
     scoped &&= at.origin === origin
-    const response = await fetch(at, { ...init, headers: { ...init.headers, ...(scoped ? headers : {}) }, redirect: 'manual' })
+    const response = await fetcher(at, { ...init, headers: { ...init.headers, ...(scoped ? headers : {}) }, redirect: 'manual' })
     const location = response.headers.get('location')
     if (response.status < 300 || response.status > 399 || location === null) return { response, url: at.href }
     await response.body?.cancel()
@@ -146,7 +147,7 @@ export async function scopedFetch(
 }
 
 /** Milliseconds from a Retry-After value, which is seconds or a date. */
-function retryAfter(value: string | null): number | undefined {
+export function retryAfter(value: string | null): number | undefined {
   if (value === null) return undefined
   const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
   return Number.isNaN(ms) ? undefined : Math.max(0, ms)
