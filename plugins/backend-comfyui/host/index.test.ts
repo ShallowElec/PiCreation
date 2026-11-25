@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { JobContext, JobState, Progress } from '@picreation/plugin-api'
 import { inputPicture, png, requestFor } from '@picreation/provider-kit/testing'
 import { fakeComfy, playsOut, type FakeComfy } from '../test/fakeComfy.ts'
-import { ComfyBackend } from './index.ts'
+import { ComfyBackend, type Runner } from './index.ts'
 import type { Graph } from './workflows.ts'
 
 let fake: FakeComfy
@@ -25,14 +25,35 @@ afterEach(() => fake.close())
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
 
-const backendOn = async (url: string | undefined, workflows: string[] = []) => {
-  const backend = new ComfyBackend({
-    credentials: { get: (key) => (key === 'url' ? url : undefined), onChange: () => () => {} },
-    settings: { get: (key) => (key === 'workflows' ? workflows : undefined), onChange: () => () => {} },
-    log: (message) => logs.push(message),
-  })
+const backendOn = async (url: string | undefined, workflows: string[] = [], managed?: Runner) => {
+  const backend = new ComfyBackend(
+    {
+      credentials: { get: (key) => (key === 'url' ? url : undefined), onChange: () => () => {} },
+      settings: { get: (key) => (key === 'workflows' ? workflows : undefined), onChange: () => () => {} },
+      log: (message) => logs.push(message),
+    },
+    managed,
+  )
   await backend.refresh()
   return backend
+}
+
+/** The plugin's own ComfyUI as the backend sees it, running at the fake's address, and what each `url` call asked. */
+const ownComfy = () => {
+  const asked: boolean[] = []
+  const managed: Runner = {
+    state: () => ({ items: [{ id: 'comfyui', kind: 'engine', name: 'ComfyUI', state: 'installed' }] }),
+    url: async (run) => {
+      asked.push(run)
+      return fake.url
+    },
+    onChange: () => () => {},
+    download: () => {},
+    cancel: () => {},
+    remove: async () => {},
+    refresh: async () => {},
+  }
+  return { managed, asked }
 }
 
 const job = (signal = new AbortController().signal) => {
@@ -109,6 +130,38 @@ describe('the ComfyUI backend', () => {
     fake = await fakeComfy()
   })
 
+  it('uses the ComfyUI it runs itself when no address is saved, and never lets a refresh start it again under a run', async () => {
+    const { managed, asked } = ownComfy()
+    const backend = await backendOn(undefined, [], managed)
+    // A refresh while the run is under way.
+    fake.play = (queued) => {
+      void backend.refresh()
+      playsOut(fake, OUTPUT)(queued)
+    }
+    expect(backend.catalog()).toMatchObject({ ready: true, note: `使用 ${fake.url} 上的 ComfyUI 生成图片。` })
+    const { context, submitted } = job()
+    await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...context, credentials: {} })
+    expect(asked).toEqual([true, true, false])
+    expect(submitted).toMatchObject([{ server: fake.url, managed: true }])
+  })
+
+  it.each([
+    ['runs again a workflow kept from its own ComfyUI before that started again', true, 'made, seed 4', 1],
+    ['does not run again a workflow kept from a ComfyUI it cannot reach, which may still have it', false, '无法连接到', 0],
+  ])('%s', async (_, managed, outcome, queued) => {
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    const state = { prompt: 'p-9', client: 'c-9', server: 'http://127.0.0.1:9', managed, seed: 4 }
+    const resumed = backend.resume(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), state, { ...job().context, credentials: {} })
+    expect(
+      await resumed.then(
+        (made) => `made, seed ${made.seed}`,
+        (error: Error) => error.message,
+      ),
+    ).toContain(outcome)
+    expect(fake.queued).toHaveLength(queued)
+  })
+
   it('makes a picture from a checkpoint in the built-in workflow, with progress, a preview and what finds it again', async () => {
     fake.play = playsOut(fake, OUTPUT)
     const backend = await backendOn(fake.url)
@@ -137,7 +190,7 @@ describe('the ComfyUI backend', () => {
       scheduler: 'karras',
       denoise: 1,
     })
-    expect(submitted).toEqual([{ prompt: queued?.prompt, client: queued?.client, server: fake.url, seed: 42 }])
+    expect(submitted).toEqual([{ prompt: queued?.prompt, client: queued?.client, server: fake.url, managed: false, seed: 42 }])
     expect(progress.map((p) => p.fraction)).toEqual(expect.arrayContaining([0.5, 1]))
     expect(progress).toContainEqual({ phase: '生成中', fraction: 0.5, preview: true })
     expect((await readFile(preview)).toString()).toBe('jpeg preview')
@@ -231,7 +284,7 @@ describe('the ComfyUI backend', () => {
     if (finished === 'before') done()
     if (finished === 'between') fake.before = (r) => r.path === '/queue' && done()
     const backend = await backendOn(fake.url)
-    const state = { prompt: 'p-1', client: 'c-1', server: fake.url, seed: 9 }
+    const state = { prompt: 'p-1', client: 'c-1', server: fake.url, managed: false, seed: 9 }
     const made = await backend.resume(await requestFor({ model: 'sd_xl_base_1.0.safetensors', seed: null }), state, job().context)
     expect(made).toMatchObject({ seed: 9, outputs: [{ width: 96, height: 64 }] })
     expect(fake.queued).toHaveLength(queuedAgain)
@@ -242,7 +295,7 @@ describe('the ComfyUI backend', () => {
     const backend = await backendOn(fake.url)
     const running = backend.resume(
       await requestFor({ model: 'sd_xl_base_1.0.safetensors' }),
-      { prompt: 'p-2', client: 'c-2', server: fake.url, seed: 3 },
+      { prompt: 'p-2', client: 'c-2', server: fake.url, managed: false, seed: 3 },
       job().context,
     )
     await expect.poll(() => fake.received.some((r) => r.path === '/queue')).toBe(true)
