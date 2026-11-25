@@ -70,8 +70,6 @@ const PARALLEL = 3
 const ATTEMPTS = 5
 /** The limit of the fetch standard. */
 const REDIRECTS = 10
-/** Answers that say this source lacks the file or the range asked, not that its host is having trouble. */
-const LACKS = new Set([403, 404, 416])
 const NONE: ReadonlyMap<Source, number> = new Map()
 const NO_SOURCE = '没有能下载这个文件的地址'
 
@@ -126,13 +124,14 @@ export async function scopedFetch(
   url: string,
   init: Omit<RequestInit, 'headers' | 'redirect'> & { headers?: Record<string, string> },
   headers: Record<string, string> = {},
+  fetcher: typeof fetch = fetch,
 ): Promise<{ response: Response; url: string }> {
   const origin = new URL(url).origin
   let at = new URL(url)
   let scoped = true
   for (let hop = 0; ; hop++) {
     scoped &&= at.origin === origin
-    const response = await fetch(at, { ...init, headers: { ...init.headers, ...(scoped ? headers : {}) }, redirect: 'manual' })
+    const response = await fetcher(at, { ...init, headers: { ...init.headers, ...(scoped ? headers : {}) }, redirect: 'manual' })
     const location = response.headers.get('location')
     if (response.status < 300 || response.status > 399 || location === null) return { response, url: at.href }
     await response.body?.cancel()
@@ -145,8 +144,18 @@ export async function scopedFetch(
   }
 }
 
+/**
+ * Whether a failure says something about the whole host rather than this URL: no answer, a transfer cut short, a server
+ * error, or a request turned away for load. Any other answer (401, 403, 404, 410, 416…) is about one file or one
+ * credential: the source lacks the file, and cooling its host would steer every other download away from a host that
+ * works.
+ */
+export function hostTrouble(status: number | undefined): boolean {
+  return status === undefined || status < 300 || status === 429 || status >= 500
+}
+
 /** Milliseconds from a Retry-After value, which is seconds or a date. */
-function retryAfter(value: string | null): number | undefined {
+export function retryAfter(value: string | null): number | undefined {
   if (value === null) return undefined
   const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
   return Number.isNaN(ms) ? undefined : Math.max(0, ms)
@@ -362,7 +371,7 @@ async function chunked(
             break
           } catch (error) {
             if (signal.aborted) throw signal.reason
-            if (error instanceof HttpError && LACKS.has(error.status)) failed.add(source)
+            if (error instanceof HttpError && !hostTrouble(error.status)) failed.add(source)
             lastError = error
             if (attempt >= attempts) throw error
           } finally {
