@@ -28,23 +28,21 @@ export class RuleFiles {
 
   /** Reads the files of the plugins turned on, in index order, and makes their rules the ones in force. */
   read(index: Pick<Contributions, 'list' | 'fileOf'>): void {
-    const declared = index
-      .list('mirrors', { enabled: true })
-      .map(({ plugin, data }) => ({ plugin, file: data.file, path: index.fileOf(plugin, data.file) }))
-    const reading = Promise.all(declared.map(async ({ plugin, file, path }) => ({ plugin, file, read: await parse(path) }))).then(
-      (files) => {
-        const problems: string[] = []
-        const parsed: { plugin: string; file: MirrorsFile }[] = []
-        for (const { plugin, file, read } of files) {
-          if (typeof read === 'string') problems.push(`${plugin}: ${file}: ${read}`)
-          else parsed.push({ plugin, file: read })
-        }
-        const rules = compile(parsed)
-        rules.problems.unshift(...problems)
-        for (const problem of rules.problems) this.#log(problem)
-        return rules
-      },
-    )
+    const declared = index.list('mirrors', { enabled: true }).map(({ plugin, data }) => ({ plugin, file: data.file }))
+    const reading = Promise.all(
+      declared.map(async ({ plugin, file }) => ({ plugin, file, read: await parse(await index.fileOf(plugin, file)) })),
+    ).then((files) => {
+      const problems: string[] = []
+      const parsed: { plugin: string; file: MirrorsFile }[] = []
+      for (const { plugin, file, read } of files) {
+        if (typeof read === 'string') problems.push(`${plugin}: ${file}: ${read}`)
+        else parsed.push({ plugin, file: read })
+      }
+      const rules = compile(parsed)
+      rules.problems.unshift(...problems)
+      for (const problem of rules.problems) this.#log(problem)
+      return rules
+    })
     this.#latest = reading
     this.#first(reading)
   }
@@ -52,11 +50,14 @@ export class RuleFiles {
 
 /** A mirrors file's rules, or why it cannot be used: one plugin's broken file leaves the others' rules in force. */
 async function parse(path: string | undefined): Promise<MirrorsFile | string> {
-  if (path === undefined) return 'the plugin’s folder is not known'
+  if (path === undefined) return 'not a file inside the plugin’s folder'
+  let json: unknown
   try {
-    const result = mirrorsFileSchema.safeParse(JSON.parse(await readFile(path, 'utf8')))
-    return result.success ? result.data : result.error.message
+    json = JSON.parse(await readFile(path, 'utf8'))
   } catch (error) {
-    return error instanceof Error ? error.message : String(error)
+    // The parser's message quotes the file, and the log reaches pages and remote clients.
+    return error instanceof SyntaxError ? 'not valid JSON' : String(error)
   }
+  const result = mirrorsFileSchema.safeParse(json)
+  return result.success ? result.data : result.error.message
 }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
@@ -34,11 +34,11 @@ const hf = {
   ],
 }
 
-/** A plugin folder in `dir` whose manifest lists `mirrors.json`, holding `file`. */
+/** A plugin folder in `dir` whose manifest lists `mirrors.json`, holding `file`, or the text given. */
 async function plugin(id: string, file: unknown, enabled = true) {
   const at = join(dir, id)
   await mkdir(at)
-  await writeFile(join(at, 'mirrors.json'), JSON.stringify(file))
+  await writeFile(join(at, 'mirrors.json'), typeof file === 'string' ? file : JSON.stringify(file))
   const manifest: Manifest = {
     schemaVersion: 2,
     id,
@@ -57,13 +57,27 @@ describe('RuleFiles', () => {
     const index = new Contributions(APP_MANIFEST, () => files.read(index))
     index.rebuild([
       await plugin('acme.broken', { schemaVersion: 1, mirrors: [{ id: 'x' }] }),
+      await plugin('acme.garbled', '-----BEGIN PRIVATE KEY-----'),
       await plugin('picreation.mirrors', hf),
       await plugin('acme.off', { ...hf, upstreams: [{ ...hf.upstreams[0], id: 'off' }], mirrors: [] }, false),
     ])
     const rules = await files.rules()
     expect(rules.upstreams.map((u) => u.id)).toEqual(['huggingface'])
     expect(rules.mirrors.map((m) => m.id)).toEqual(['hf-mirror'])
-    expect(problems).toEqual([expect.stringMatching(/^acme\.broken: mirrors\.json: /)])
+    expect(problems).toEqual([expect.stringMatching(/^acme\.broken: mirrors\.json: /), 'acme.garbled: mirrors.json: not valid JSON'])
+  })
+
+  it('leaves out a mirrors file that a link takes outside its plugin folder', async () => {
+    const problems: string[] = []
+    const files = new RuleFiles((problem) => problems.push(problem))
+    const index = new Contributions(APP_MANIFEST, () => files.read(index))
+    const linked = await plugin('acme.linked', {})
+    await writeFile(join(dir, 'elsewhere.json'), JSON.stringify(hf))
+    await unlink(join(linked.dir, 'mirrors.json'))
+    await symlink(join(dir, 'elsewhere.json'), join(linked.dir, 'mirrors.json'))
+    index.rebuild([linked])
+    expect((await files.rules()).mirrors).toEqual([])
+    expect(problems).toEqual(['acme.linked: mirrors.json: not a file inside the plugin’s folder'])
   })
 
   it('makes a download that asks before the plugins are found wait for their rules', async () => {

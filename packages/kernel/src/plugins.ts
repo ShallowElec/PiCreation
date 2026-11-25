@@ -48,7 +48,7 @@ export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundP
       }
       let entry: string | undefined
       if (manifest.host) {
-        entry = await hostEntry(dir, manifest.host)
+        entry = await fileInside(dir, manifest.host)
         if (!entry) {
           problems.push({ dir, reason: `host ${manifest.host} does not exist inside the plugin folder` })
           continue
@@ -60,10 +60,10 @@ export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundP
   return { plugins, problems }
 }
 
-/** The real path of a host entry, or undefined when it is missing or lies outside the plugin folder, following links. */
-async function hostEntry(dir: string, host: string): Promise<string | undefined> {
+/** The real path of a file a plugin names, or undefined when it is missing or lies outside the plugin folder, following links. */
+export async function fileInside(dir: string, file: string): Promise<string | undefined> {
   try {
-    const [realDir, entry] = await Promise.all([realpath(dir), realpath(resolve(dir, host))])
+    const [realDir, entry] = await Promise.all([realpath(dir), realpath(resolve(dir, file))])
     const inside = relative(realDir, entry)
     const outside = inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)
     return inside && !outside ? entry : undefined

@@ -2,8 +2,8 @@
  * The one index of what the app and its plugins contribute, by kind: the kernel's parts and the pages read every
  * declaration from here rather than from manifests.
  */
-import { join } from 'node:path'
 import { KINDS, type Kind, type Manifest } from '@picreation/plugin-api'
+import { fileInside } from './plugins'
 import type { Contribution, ContributionsState } from './shared/api'
 
 /** A found plugin's manifest and where it stands. */
@@ -84,12 +84,12 @@ export class Contributions {
   }
 
   /**
-   * Where a file that a plugin's declaration names lies; its kind's schema keeps the name inside the plugin's folder.
-   * Undefined for a plugin whose folder is not known, such as the app.
+   * The real path of a file that a plugin's declaration names. Undefined when it is missing, when a link takes it outside
+   * the plugin's folder, or for a plugin whose folder is not known, such as the app.
    */
-  fileOf(plugin: string, file: string): string | undefined {
+  async fileOf(plugin: string, file: string): Promise<string | undefined> {
     const dir = this.#dirs.get(plugin)
-    return dir === undefined ? undefined : join(dir, file)
+    return dir === undefined ? undefined : fileInside(dir, file)
   }
 
   state(): ContributionsState {
