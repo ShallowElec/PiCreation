@@ -3,6 +3,29 @@ export { contributesSchema, KINDS, type ContributionData, type Contributes, type
 export { fieldSchema, type Field } from './contributions/fields'
 export { defineKind, type KindDef } from './contributions/kind'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
+export {
+  assetFields,
+  editStepContributionSchema,
+  fieldBlocker,
+  settingsSchema,
+  stepFieldSchema,
+  stepKind,
+  type EditStepContribution,
+  type StepField,
+} from './contributions/editSteps'
+export type {
+  Bitmap,
+  Drawn,
+  EditStepRunner,
+  EngineCall,
+  RedrawRequest,
+  StepCall,
+  StepMade,
+  StepMedia,
+  StepPlan,
+  StepRunContext,
+  TaskRequest,
+} from './editSteps'
 export type {
   Backend,
   BackendCatalog,
