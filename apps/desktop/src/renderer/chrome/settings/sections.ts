@@ -1,0 +1,88 @@
+/**
+ * The settings sections, in navigation order. A section is one component file plus one entry here; the card builds its
+ * navigation and pages from this list alone.
+ */
+import type { ReactNode } from 'react'
+import { shell } from '../../shell'
+import type { Store } from '../../store'
+import { General } from './General'
+import { Motion } from './Motion'
+import { NewPictures } from './NewPictures'
+import { About, ComponentList, DownloadList, Engine, Keys, Models, PluginList, ShareList, Storage } from './SettingsCard'
+
+/** The navigation groups, by what their sections are about: how the app behaves, what makes pictures, what extends it, and the app itself. */
+export const GROUPS = ['偏好设置', '生成', '扩展', '应用'] as const
+
+export interface SectionDef {
+  /** What `settingsAt` names to open the section. */
+  id: string
+  group: (typeof GROUPS)[number]
+  name: string
+  /** One sentence under the section's title. */
+  intro: string
+  Component: (props: { store: Store }) => ReactNode
+}
+
+// A tuple type, so the first section, the fallback, exists without a check.
+export const SECTIONS: [SectionDef, ...SectionDef[]] = [
+  { id: 'general', group: '偏好设置', name: '通用', intro: '画布的基本操作方式与图片详情的显示方式。', Component: General },
+  { id: 'motion', group: '偏好设置', name: '外观与动画', intro: '画布的显示内容，以及界面动画的速度与开关。', Component: Motion },
+  {
+    id: 'new',
+    group: '偏好设置',
+    name: '新建图片',
+    intro: '在画布空白处双击新建图片时使用的默认参数。创建后，每张图片可单独修改。',
+    Component: NewPictures,
+  },
+  { id: 'keys', group: '偏好设置', name: '快捷键', intro: '画布与图片的常用操作。', Component: Keys },
+  {
+    id: 'engine',
+    group: '生成',
+    name: '引擎',
+    intro: '用于生成图片和视频的后端与推理引擎、后端的账户，以及花费与预算。',
+    Component: Engine,
+  },
+  {
+    id: 'models',
+    group: '生成',
+    name: '模型',
+    intro: '本机的全部模型：应用下载的、导入的，以及与其他工具共用的文件夹中的。相同的文件只列出一次，导入的文件不会被复制。',
+    Component: Models,
+  },
+  { id: 'downloads', group: '生成', name: '下载', intro: '模型与引擎的下载任务，以及下载使用的网络设置。', Component: DownloadList },
+  {
+    id: 'components',
+    group: '生成',
+    name: '运行环境',
+    intro:
+      '插件所需的运行环境由此统一提供：优先使用本机已安装的版本，缺失时才下载。下载内容仅保存在 PiCreation 的数据文件夹中，不修改系统。',
+    Component: ComponentList,
+  },
+  {
+    id: 'plugins',
+    group: '扩展',
+    name: '插件',
+    intro: '为 PiCreation 增加后端、引擎与功能。可从文件夹或压缩包安装，安装后立即加载。',
+    Component: PluginList,
+  },
+  { id: 'storage', group: '应用', name: '存储', intro: '项目文件的存放位置。', Component: Storage },
+  {
+    id: 'shares',
+    group: '应用',
+    name: '分享',
+    intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
+    Component: ShareList,
+  },
+  {
+    id: 'about',
+    group: '应用',
+    // In a browser there is no app to update, only the kernel it talks to.
+    ...(shell ? { name: '关于与更新', intro: '版本信息与软件更新。' } : { name: '关于', intro: '版本信息。' }),
+    Component: About,
+  },
+]
+
+/** The section with this id; an unknown id opens the first section rather than an empty card. */
+export function sectionOf(id: string): SectionDef {
+  return SECTIONS.find((s) => s.id === id) ?? SECTIONS[0]
+}
