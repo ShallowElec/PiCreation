@@ -141,9 +141,10 @@ test('weighs a video made with a second priced model against the budget as a who
     const dialog = await asked
     expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
     await dialog.dismiss()
+    // The new picture is kept, not made, and stays selected with its second model, to try again.
     await expect(window.locator('.node')).toHaveCount(1)
-    await window.locator('.node').click()
     await expect(bar.locator('.bar-status')).toHaveText(/^尚未生成/)
+    await expect(bar.getByTitle('模型和档位')).toHaveText('演示视频 · 高 +1')
   } finally {
     await app.close()
   }

@@ -64,6 +64,14 @@ function applyBroadcast(doc: ProjectDocument, broadcast: Broadcast): ProjectDocu
 
 const fromSession = (session: Session) => ({ ...session, doc: session.document, runs: runMap(session.runs) })
 
+/** The newest revision the page's own commands brought the document to, since the session was last taken. */
+let sent = 0
+
+/** Notes that a command of the page brought the document to `rev`. */
+export function noteSent(rev: number): void {
+  sent = Math.max(sent, rev)
+}
+
 export class Store {
   #state: State
   readonly #listeners = new Set<() => void>()
@@ -98,9 +106,28 @@ export class Store {
     this.set({ doc: applyBroadcast(this.#state.doc, broadcast), rev: broadcast.rev, history })
   }
 
+  /**
+   * Resolves once this copy shows every change the page's own commands made: the kernel answers a command and
+   * broadcasts its change separately, so the answer can come first.
+   */
+  caughtUp(): Promise<void> {
+    return new Promise((resolve) => {
+      const look = () => {
+        if (this.#state.rev < sent) return
+        stop()
+        resolve()
+      }
+      const stop = this.subscribe(look)
+      look()
+    })
+  }
+
   /** Takes the whole session again, after the page may have missed changes; changes made meanwhile still count. */
   async reload(): Promise<void> {
     this.#held = []
+    // The kernel may have restarted, its revisions counting from 0 again; the session taken now has whatever the page's
+    // commands made before, and commands from here on count anew.
+    sent = 0
     try {
       this.set(fromSession(await api.session()))
     } finally {

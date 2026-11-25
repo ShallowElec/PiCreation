@@ -245,7 +245,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     async (id: string, others: act.ModelPick[]) => {
       const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
       const ids = await act.runWithModels(store, id, others)
-      if (!ids.length) return
+      if (!ids.length) {
+        // Nothing ran: the picture stays selected with its picks, as a new picture's draft had them, to try again.
+        setPicks((p) => ({ ...p, [id]: others }))
+        setSelection(new Set([id]))
+        return
+      }
       setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
       setSelection(new Set(ids))
       if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })

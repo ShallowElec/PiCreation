@@ -32,7 +32,7 @@ import { assetUrl, type LibraryMethod, type PictureInfo, type RecipeSource } fro
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { money } from './labels'
 import { pickPath, pickPaths, shell } from './shell'
-import type { Store } from './store'
+import { noteSent, type Store } from './store'
 import { toast } from './toast'
 
 /** A new picture's width on the canvas, in world units. */
@@ -72,33 +72,14 @@ export async function installPlugin(kind: 'folder' | 'archive'): Promise<string 
   return source && api.installPlugin(source)
 }
 
-/** The newest revision this page's commands brought the document to. */
-let sent = 0
-
 async function send(command: string, args: unknown): Promise<Outcome> {
   const outcome = await api.execute({ command, args }).catch((error: unknown) => {
     failed(error)
     return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
   })
   if (!outcome.ok && outcome.rev >= 0) toast(explain(outcome))
-  sent = Math.max(sent, outcome.rev)
+  noteSent(outcome.rev)
   return outcome
-}
-
-/**
- * Resolves once the page's copy of the document shows every change this page's commands made: the kernel answers a
- * command and broadcasts its change separately, so the answer can come first.
- */
-function caughtUp(store: Store): Promise<void> {
-  return new Promise((resolve) => {
-    const look = () => {
-      if (store.state.rev < sent) return
-      stop()
-      resolve()
-    }
-    const stop = store.subscribe(look)
-    look()
-  })
 }
 
 const createdId = (outcome: Outcome): string | null => {
@@ -201,7 +182,7 @@ const started = (ids: string[]): Promise<boolean> =>
  */
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
-  await caughtUp(store)
+  await store.caughtUp()
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return []
