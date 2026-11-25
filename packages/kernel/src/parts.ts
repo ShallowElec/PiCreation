@@ -1,0 +1,35 @@
+/** What the kernel's route modules share: its parts, built once by `createKernel`. */
+import type { Backends } from './backend'
+import type { Components } from './components'
+import type { Downloads } from './downloads'
+import type { Logs } from './logs'
+import type { ModelLibrary } from './modelLibrary'
+import type { PluginManager } from './pluginManager'
+import type { PrefsStore } from './prefs'
+import type { Session } from './session'
+import type { Shares } from './shares'
+import type { Channel, Events, Preferences, Settings } from './shared/api'
+import type { NetSettings } from './shared/models'
+import type { Workspace } from './workspace'
+
+export interface KernelParts {
+  version: string
+  dataDir: string
+  emit<C extends Channel>(channel: C, payload: Events[C]): void
+  prefs: PrefsStore
+  workspace: Workspace
+  /** The open project's session; throws KernelError('unavailable') when none is open. */
+  current(): Session
+  /** Opens the project in `dir` in place of the open one, and tells the pages to load it. */
+  openProject(dir: string, name: string): Promise<void>
+  logs: Logs
+  components: Components
+  backends: Backends
+  library: ModelLibrary
+  queue: Downloads
+  shares: Shares
+  plugins: PluginManager
+  net(): NetSettings
+  settings(): Settings
+  preferences(): Preferences
+}
