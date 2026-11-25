@@ -70,8 +70,6 @@ const PARALLEL = 3
 const ATTEMPTS = 5
 /** The limit of the fetch standard. */
 const REDIRECTS = 10
-/** Answers that say this source lacks the file or the range asked, not that its host is having trouble. */
-const LACKS = new Set([403, 404, 416])
 const NONE: ReadonlyMap<Source, number> = new Map()
 const NO_SOURCE = '没有能下载这个文件的地址'
 
@@ -144,6 +142,16 @@ export async function scopedFetch(
     if (hop + 1 >= REDIRECTS) throw new Error('下载地址跳转次数太多')
     at = next
   }
+}
+
+/**
+ * Whether a failure says something about the whole host rather than this URL: no answer, a transfer cut short, a server
+ * error, or a request turned away for load. Any other answer (401, 403, 404, 410, 416…) is about one file or one
+ * credential: the source lacks the file, and cooling its host would steer every other download away from a host that
+ * works.
+ */
+export function hostTrouble(status: number | undefined): boolean {
+  return status === undefined || status < 300 || status === 429 || status >= 500
 }
 
 /** Milliseconds from a Retry-After value, which is seconds or a date. */
@@ -363,7 +371,7 @@ async function chunked(
             break
           } catch (error) {
             if (signal.aborted) throw signal.reason
-            if (error instanceof HttpError && LACKS.has(error.status)) failed.add(source)
+            if (error instanceof HttpError && !hostTrouble(error.status)) failed.add(source)
             lastError = error
             if (attempt >= attempts) throw error
           } finally {
