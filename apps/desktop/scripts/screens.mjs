@@ -117,15 +117,16 @@ await desktop({}, async (window) => {
 
 // A phone reaches the kernel through its browser; Chrome's phone emulation stands in for one.
 const { kernel, url } = await startKernel(newHome())
-const browser = await chromium.launch({ channel: 'chrome' })
+let browser
 try {
+  browser = await chromium.launch({ channel: 'chrome' })
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
   await page.goto(url)
   await makePicture(page, [0.5, 0.35], '雾中灯塔')
   await node(page, '雾中灯塔').waitFor()
   await shot(page, 'phone')
 } finally {
-  await browser.close()
+  await browser?.close()
   // Exiting removes the kernel's home (newHome), so the kernel must be done writing to it first.
   const exited = new Promise((resolve) => kernel.once('exit', resolve))
   kernel.kill('SIGTERM')
