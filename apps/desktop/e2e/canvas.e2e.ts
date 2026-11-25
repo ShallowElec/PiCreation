@@ -324,6 +324,28 @@ test('several selected pictures can be grouped, and moving the group moves the p
   }
 })
 
+test('a box dragged from empty canvas selects the pictures it reaches into and no others', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '甲')
+    await makePicture(window, [0.6, 0.3], '乙')
+    await expect(node(window, '甲')).toBeVisible()
+    await expect(node(window, '乙')).toBeVisible()
+    await window.mouse.click(40, 600)
+    const box = await node(window, '甲').boundingBox()
+    if (!box) throw new Error('甲 is not on screen')
+    await window.mouse.move(box.x - 20, box.y - 20)
+    await window.mouse.down()
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 })
+    await window.mouse.up()
+    await expect(node(window, '甲')).toHaveClass(/\bselected\b/)
+    await expect(node(window, '乙')).not.toHaveClass(/\bselected\b/)
+  } finally {
+    await app.close()
+  }
+})
+
 test('selected pictures compare side by side, a like given there stays on the canvas, and Escape brings them back', async () => {
   const app = await launch()
   try {
