@@ -484,7 +484,8 @@ export class Backends {
 
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on the active backend, then on a ready local one, then on a ready cloud one. A string says why there is none.
+   * can on the active backend, then on a ready local one, then on a ready cloud one. A string says why there is none:
+   * what a backend able to do it lacks, that backends are still starting, or that none offers it.
    */
   #choose(call: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const verb = capabilityVerb(call.task)
@@ -502,18 +503,23 @@ export class Backends {
       const ready = this.#usable(owner)
       return typeof ready === 'string' ? ready : { ready, model }
     }
-    const started = (cloud: boolean) =>
-      this.#declared.filter((d) => this.#catalogs.get(d.id)?.ready && !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
+    const where = (cloud: boolean) => this.#declared.filter((d) => !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
     const tries: [string | undefined, string?][] = [
       [this.#ownerOf(call.recipe.model), call.recipe.model],
       [this.#active],
-      ...[...started(false), ...started(true)].map((id): [string] => [id]),
+      ...[...where(false), ...where(true)].map((id): [string] => [id]),
     ]
+    // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
+    let blocked: string | undefined
     for (const [backend, id] of tries) {
       const model = able(backend, id)
-      const ready = backend === undefined || !model ? undefined : this.#usable(backend)
-      if (model && ready && typeof ready !== 'string') return { ready, model }
+      if (backend === undefined || !model) continue
+      const ready = this.#usable(backend)
+      if (typeof ready !== 'string') return { ready, model }
+      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}，但${ready}`
     }
+    if (blocked) return blocked
+    if (!this.#calls || !this.#declared.every((d) => this.#catalogs.has(d.id))) return `后端还在启动，还不知道哪个能「${verb}」`
     return `没有可用的后端能「${verb}」`
   }
 

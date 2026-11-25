@@ -202,12 +202,19 @@ describe('Backends', () => {
       ...overrides,
     })
 
-    /** Three ready backends, the cloud one declared first, offering these models; reached through `calls`. */
-    function tasks(models: { active: ModelChoice[]; local: ModelChoice[]; cloud: ModelChoice[] }, calls: Partial<BackendCalls>) {
+    /**
+     * Three backends, the cloud one declared first, reached through `calls`; those given models are ready and offer them,
+     * the others are still starting. The plugin of `keyless` has no API key yet.
+     */
+    function tasks(
+      models: { active?: ModelChoice[]; local?: ModelChoice[]; cloud?: ModelChoice[] },
+      calls: Partial<BackendCalls>,
+      keyless?: string,
+    ) {
       const backends = new Backends(
         'active',
         () => [],
-        () => ({ fields: [], values: {} }),
+        (plugin) => (plugin === keyless ? { fields: [], values: {}, missing: 'API 密钥' } : { fields: [], values: {} }),
         () => undefined,
       )
       backends.attach(
@@ -246,11 +253,18 @@ describe('Backends', () => {
     })
 
     it.each([
-      ['no backend offers it', {}, '没有可用的后端能「去除背景」'],
-      ['the model chosen for it cannot do it', { model: 'r' }, '「R」不能去除背景'],
-    ])('a task is refused with a reason when %s', async (_, overrides, reason) => {
+      ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有可用的后端能「去除背景」'],
+      ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能去除背景'],
+      [
+        'it is offered only by a backend without credentials, naming the missing one',
+        { active: [r], local: [], cloud: [cut('c')] },
+        {},
+        '「云端」能去除背景，但请先在「设置 › 插件」中填写「云端」的API 密钥',
+      ],
+      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '后端还在启动，还不知道哪个能「去除背景」'],
+    ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
-      expect(await tasks({ active: [r], local: [], cloud: [] }, { check }).checkTask(call(overrides))).toEqual({ ok: false, reason })
+      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
     })
 
