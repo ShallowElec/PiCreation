@@ -4,8 +4,28 @@ import { launch, makePicture, node } from './app'
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
+/**
+ * A picture's box once it has stopped moving. A picture that lands out of sight takes the camera along for a moment, so
+ * a box read as soon as the picture shows is somewhere along the way; the camera moves on every frame until it is there.
+ */
 async function boxOf(window: Page, name: string) {
-  const box = await node(window, name).boundingBox()
+  const picture = node(window, name)
+  await picture.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        let at = ''
+        let still = 0
+        const frame = () => {
+          const { x, y } = el.getBoundingClientRect()
+          still = `${x},${y}` === at ? still + 1 : 0
+          at = `${x},${y}`
+          if (still >= 3) resolve()
+          else requestAnimationFrame(frame)
+        }
+        frame()
+      }),
+  )
+  const box = await picture.boundingBox()
   if (!box) throw new Error(`no picture ${name}`)
   return box
 }
@@ -74,8 +94,9 @@ test('two image files dragged over the canvas glow where they will land, and lan
     expect(glows.some((g) => overlap(g, under))).toBe(false)
     await canvas.dispatchEvent('drop', { dataTransfer, ...at })
     await expect(window.locator('.drop-glow')).toHaveCount(0)
-    const [red, blue] = [await boxOf(window, '红'), await boxOf(window, '蓝')]
-    expect([overlap(red, blue), overlap(red, under), overlap(blue, under)]).toEqual([false, false, false])
+    // The camera may have moved to bring them in, so the picture under them is measured again with the camera where it ends.
+    const [red, blue, still] = [await boxOf(window, '红'), await boxOf(window, '蓝'), await boxOf(window, '原图')]
+    expect([overlap(red, blue), overlap(red, still), overlap(blue, still)]).toEqual([false, false, false])
     expect(Math.abs(red.y + red.height / 2 - (blue.y + blue.height / 2))).toBeLessThan(2)
   } finally {
     await app.close()
