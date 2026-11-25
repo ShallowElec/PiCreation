@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
@@ -13,23 +13,23 @@ let root = ''
 let folder = ''
 let open: string | null = null
 let library: Projects
+let warn: (message: string) => void
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-projects-'))
   folder = join(root, 'projects')
   open = null
+  warn = (message) => {
+    throw new Error(message)
+  }
   const workspace = new Workspace(folder, join(root, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   await prefs.load()
-  library = new Projects({
-    workspace,
-    prefs,
-    open: () => open,
-    warn: (message) => {
-      throw new Error(message)
-    },
-  })
+  library = new Projects({ workspace, prefs, open: () => open, warn: (message) => warn(message) })
 })
+
+/** A folder without permissions only keeps out a process that is not root, on a system with POSIX permissions. */
+const lockable = process.platform !== 'win32' && process.getuid?.() !== 0
 
 afterEach(async () => {
   await rm(root, { recursive: true, force: true })
@@ -108,6 +108,43 @@ it('reads a project again once its file changed', async () => {
   const later = new Date(Date.now() + 60_000)
   await utimes(join(dir, 'project.json'), later, later)
   expect((await library.list())[0]?.name).toBe('After')
+})
+
+it.skipIf(!lockable)('lists the other projects when a project folder cannot be looked into', async () => {
+  const a = await project(join(folder, 'A'))
+  const recent = await project(join(folder, 'Recent'))
+  const stranger = await project(join(folder, 'Stranger'))
+  await library.opened(recent)
+  const warnings: string[] = []
+  warn = (message) => warnings.push(message)
+  await chmod(recent, 0)
+  await chmod(stranger, 0)
+  try {
+    const listed = await library.list()
+    expect(listed.map((s) => [s.dir, s.problem !== undefined])).toEqual([
+      [recent, true],
+      [a, false],
+    ])
+    expect(warnings).toEqual([expect.stringContaining(stranger)])
+  } finally {
+    await chmod(recent, 0o755)
+    await chmod(stranger, 0o755)
+  }
+})
+
+it.skipIf(!lockable)('reads a project again once a failure to read it is gone', async () => {
+  const dir = await project(join(folder, 'A'), 'A', [picture(1, 1)])
+  await writeFile(join(dir, 'assets', asset(1)), 'x')
+  await library.opened(dir)
+  await chmod(join(dir, 'assets'), 0)
+  try {
+    expect((await library.list())[0]?.problem).toBeDefined()
+  } finally {
+    await chmod(join(dir, 'assets'), 0o755)
+  }
+  const [summary] = await library.list()
+  expect(summary?.problem).toBeUndefined()
+  expect(summary).toMatchObject({ pictures: 1, bytes: 1 })
 })
 
 it('refuses to trash the open project', async () => {

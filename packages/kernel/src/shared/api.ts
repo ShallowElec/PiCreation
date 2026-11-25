@@ -235,7 +235,10 @@ export interface ProjectSummary {
   open: boolean
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
-  /** Why its project.json cannot be read by this app, such as a newer format; it then shows no pictures. */
+  /**
+   * Why its project cannot be read by this app, such as a newer format or a folder it may not open; it then shows no
+   * pictures.
+   */
   problem?: string
   /** The box around all its pictures. */
   bounds: { x: number; y: number; w: number; h: number }

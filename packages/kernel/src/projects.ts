@@ -41,7 +41,20 @@ async function assetBytes(dir: string): Promise<number> {
     if (gone(error)) return []
     throw error
   })
-  const sizes = await Promise.all(entries.filter((e) => e.isFile()).map(async (e) => (await stat(join(dir, ASSETS, e.name))).size))
+  // A file being written sits under a temporary name that is renamed away, maybe before it is measured.
+  const sizes = await Promise.all(
+    entries
+      .filter((e) => e.isFile())
+      .map((e) =>
+        stat(join(dir, ASSETS, e.name)).then(
+          (s) => s.size,
+          (error: unknown) => {
+            if (gone(error)) return 0
+            throw error
+          },
+        ),
+      ),
+  )
   return sizes.reduce((sum, size) => sum + size, 0)
 }
 
@@ -124,8 +137,8 @@ export class Projects {
     const recent = this.#recent()
     const open = this.#open()
     const inFolder = await readdir(this.#projects, { withFileTypes: true }).catch((error: unknown) => {
-      if (gone(error)) return []
-      throw error
+      if (!gone(error)) this.#o.warn(`could not read the projects folder: ${messageOf(error)}`)
+      return []
     })
     const dirs = new Set([
       ...recent,
@@ -137,33 +150,30 @@ export class Projects {
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
         const about = { key: createHash('sha256').update(dir).digest('hex').slice(0, 16), dir, open: dir === open }
-        const mtime = await stat(join(dir, FILE)).then(
-          (s) => s.mtimeMs,
-          (error: unknown) => {
-            if (gone(error)) return null
-            throw error
-          },
-        )
-        if (mtime === null) {
+        const blank = { ...about, name: basename(dir), modified: 0, format: 0, pictures: 0, bytes: 0, bounds: NOWHERE, layout: [] }
+        try {
+          const mtime = await stat(join(dir, FILE)).then(
+            (s) => s.mtimeMs,
+            (error: unknown) => {
+              if (gone(error)) return null
+              throw error
+            },
+          )
           // A folder of the projects folder without a project is not one; a recent one was, and is gone.
-          if (opened < 0) return null
-          return {
-            ...about,
-            name: basename(dir),
-            modified: 0,
-            opened,
-            format: 0,
-            pictures: 0,
-            bytes: 0,
-            bounds: NOWHERE,
-            layout: [],
-            missing: true,
+          if (mtime === null) return opened < 0 ? null : { ...blank, opened, missing: true }
+          const kept = this.#read.get(dir)
+          const contents = kept?.mtime === mtime ? kept.contents : await this.#contents(dir)
+          read.set(dir, { mtime, contents })
+          return { ...about, ...contents, modified: mtime, ...(opened >= 0 ? { opened } : {}) }
+        } catch (error) {
+          // Not kept, so the next listing tries again. A folder in the projects folder that cannot be looked into may
+          // be no project at all, and could not be trashed either, so only one opened before is shown.
+          if (opened < 0 && !about.open) {
+            this.#o.warn(`could not read ${dir} for the project library: ${messageOf(error)}`)
+            return null
           }
+          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem: messageOf(error) }
         }
-        const kept = this.#read.get(dir)
-        const contents = kept?.mtime === mtime ? kept.contents : await this.#contents(dir)
-        read.set(dir, { mtime, contents })
-        return { ...about, ...contents, modified: mtime, ...(opened >= 0 ? { opened } : {}) }
       }),
     )
     this.#read = read
@@ -173,17 +183,21 @@ export class Projects {
   }
 
   /**
-   * What a project's files say. One that cannot be read, such as one of a newer format, is still listed, with why, so
-   * a project never quietly drops out of the library.
+   * What a project's files say. One whose project.json this app cannot use, such as one of a newer format, is still
+   * listed, with why, so a project never quietly drops out of the library. A failure to read the files is thrown
+   * instead: it may pass, so it must not be kept as what the file says.
    */
   async #contents(dir: string): Promise<Contents> {
+    const text = await readFile(join(dir, FILE), 'utf8')
     let file: RawProject | undefined
+    let pictures: Pick<Contents, 'pictures' | 'bounds' | 'layout'>
     try {
-      file = JSON.parse(await readFile(join(dir, FILE), 'utf8')) as RawProject
-      return { ...this.#about(dir, file), ...miniature(migrate(file)), bytes: await assetBytes(dir) }
+      file = JSON.parse(text) as RawProject
+      pictures = miniature(migrate(file))
     } catch (error) {
       return { ...this.#about(dir, file), pictures: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
+    return { ...this.#about(dir, file), ...pictures, bytes: await assetBytes(dir) }
   }
 
   #about(dir: string, file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {
@@ -256,8 +270,8 @@ export class Projects {
   async #emptyTrash(): Promise<void> {
     const trash = join(this.#projects, TRASH)
     const batches = await readdir(trash).catch((error: unknown) => {
-      if (gone(error)) return []
-      throw error
+      if (!gone(error)) this.#o.warn(`could not read the project trash: ${messageOf(error)}`)
+      return []
     })
     const before = Date.now() - TRASH_KEPT_MS
     await Promise.all(
