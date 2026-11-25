@@ -164,6 +164,7 @@ export class ModelLibrary {
    * folders. A scan asked for while one runs runs once after it.
    */
   rescan(tools = false): Promise<void> {
+    if (this.#closed) return this.#running
     this.#tools ||= tools
     if (this.#queued) return this.#queued
     const scan = () => {
@@ -285,10 +286,11 @@ export class ModelLibrary {
     await this.rescan()
   }
 
-  /** Stops hashing and waits for the last save. */
+  /** Stops hashing and waits for the scan under way and the last save, so nothing is written after it resolves. */
   async close(): Promise<void> {
     this.#closed = true
     clearTimeout(this.#timer)
+    await this.#running
     await this.#hashing
     await this.#saving
   }
@@ -465,6 +467,8 @@ export class ModelLibrary {
   }
 
   #save(): Promise<void> {
+    // Closed: whatever was still under way keeps its changes in memory only, so the folder is left alone.
+    if (this.#closed) return this.#saving
     const write = () => writeAtomic(this.#file, JSON.stringify(this.#saved))
     // Saves run one after another; one that failed was reported to its caller and does not stop the next.
     this.#saving = this.#saving.then(write, write)
