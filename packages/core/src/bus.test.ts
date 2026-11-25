@@ -88,18 +88,144 @@ describe('CommandBus', () => {
     expect(run('edge.connect', edge)).toMatchObject({ code: 'failed' })
   })
 
-  it('undoes one agent turn as one step, and a person editing in between splits the turn', () => {
+  it('undoes one agent turn as one step, and a person editing in between keeps their edit', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    create(agent)
+    const mine = create()
+    run('node.setParams', { id: mine, params: { prompt: 'mine' } })
+    create(agent)
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加图', kept: 0 } })
+    expect(Object.values(bus.document.nodes)).toMatchObject([{ id: mine, params: { prompt: 'mine' } }])
+  })
+
+  it('keeps a later write by someone else to a field the turn wrote, and counts it as kept', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, agent)
+    run('node.setParams', { id: a, params: { prompt: 'cat' } })
+    run('node.move', { moves: [{ id: a, position: { x: 5, y: 5 } }] }, agent)
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(bus.document.nodes[a]).toMatchObject({ params: { prompt: 'cat' }, position: { x: 0, y: 0 } })
+  })
+
+  it('does not count a record the turn made and someone else deleted as kept', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
     const a = create(agent)
-    const b = create(agent)
-    run('node.setParams', { id: a, params: { prompt: 'mine' } })
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, agent)
+    run('node.delete', { ids: [a] }, { actor: 'system' })
+    create(agent)
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { kept: 0 } })
+  })
+
+  it('leaves other steps alone when a turn continues after its step was dropped with nothing to take back', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, agent)
+    run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
+    expect(bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_undo' })
+    create()
     create(agent)
     bus.undo({ actor: 'user' })
     bus.undo({ actor: 'user' })
-    expect(Object.keys(bus.document.nodes).sort()).toEqual([a, b].sort())
-    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true })
-    expect(bus.document).toEqual(emptyDocument())
+    expect(Object.keys(bus.document.nodes)).toEqual([a])
+  })
+
+  it('undoes a turn that is not the newest step and leaves the steps made after it', () => {
+    const { bus, run, create } = setup()
+    create({ actor: 'agent:s1', turn: 't1' })
+    const mine = create()
+    run('node.setParams', { id: mine, params: { prompt: 'mine' } })
+    expect(bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(Object.values(bus.document.nodes)).toMatchObject([{ id: mine, params: { prompt: 'mine' } }])
+    expect(bus.undoLabel).toBe('修改')
+    expect(bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_undo' })
+  })
+
+  it('redoes a turn undone out of order, after which the turn can be undone by name again', () => {
+    const { bus, create } = setup()
+    const a = create({ actor: 'agent:s1', turn: 't1' })
+    create()
+    bus.undoTurn('t1', { actor: 'user' })
+    bus.redo({ actor: 'user' })
+    expect(bus.document.nodes[a]).toBeDefined()
+    expect(bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(bus.document.nodes[a]).toBeUndefined()
+  })
+
+  it("undoByActor reverts one actor's newest step and keeps another's later edit", () => {
+    const { bus, run, create } = setup()
+    const a = create()
+    run('node.setParams', { id: a, params: { prompt: 'fox', steps: 4 } }, { actor: 'external:c1' })
+    run('node.setParams', { id: a, params: { steps: 8 } })
+    expect(bus.undoByActor('external:c1', { actor: 'user' })).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(bus.document.nodes[a]?.params).toEqual({ steps: 8 })
+    expect(bus.undoLabel).toBe('修改')
+  })
+
+  it('previews the later writes an undo keeps or deletes without changing the document', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1', turnLabel: 'Agent：换成夜景' } as const
+    const a = create()
+    const b = create(agent)
+    run('node.setParams', { id: a, params: { prompt: 'night' } }, agent)
+    run('node.setParams', { id: a, params: { prompt: 'day' } })
+    run('node.setParams', { id: b, params: { prompt: 'mine' } })
+    run('edge.connect', { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } })
+    const [edge] = Object.keys(bus.document.edges)
+    const { document, rev } = bus
+    const preview = bus.undoPreview({ turn: 't1' })
+    expect(preview?.label).toBe('Agent：换成夜景')
+    expect(preview?.conflicts).toEqual(
+      expect.arrayContaining([
+        { table: 'nodes', id: a, kind: 'kept' },
+        { table: 'nodes', id: b, kind: 'removes-edited' },
+        { table: 'edges', id: edge, kind: 'removes-edited' },
+      ]),
+    )
+    expect(preview?.conflicts).toHaveLength(3)
+    expect(bus.document).toBe(document)
+    expect(bus.rev).toBe(rev)
+  })
+
+  it.each([
+    ['undoTurn of another turn', (bus: CommandBus) => bus.undoTurn('t2', { actor: 'user' })],
+    ['undoByActor', (bus: CommandBus) => bus.undoByActor('external:c1', { actor: 'user' })],
+    ['endTurn', (bus: CommandBus) => bus.endTurn('t1')],
+  ])('ends a turn on %s, so its next command is a step of its own', (_, end) => {
+    const { bus, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    create({ actor: 'agent:s1', turn: 't2' })
+    create({ actor: 'external:c1' })
+    const a = create(agent)
+    end(bus)
+    create(agent)
+    bus.undo({ actor: 'user' })
+    expect(bus.document.nodes[a]).toBeDefined()
+  })
+
+  it('ends only the turn endTurn names', () => {
+    const { bus, create } = setup()
+    const a = create({ actor: 'agent:s1', turn: 't1' })
+    create({ actor: 'agent:s2', turn: 't2' })
+    bus.endTurn('t1')
+    create({ actor: 'agent:s2', turn: 't2' })
+    bus.undo({ actor: 'user' })
+    expect(Object.keys(bus.document.nodes)).toEqual([a])
+  })
+
+  it.each([
+    ['its label when the turn has one', { turnLabel: 'Agent：换成夜景' }, 'Agent：换成夜景'],
+    ['its first command otherwise', {}, '添加图'],
+  ])('names a turn in the undo history after %s', (_, extra, label) => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1', ...extra } as const
+    const a = create(agent)
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, agent)
+    expect(bus.undoLabel).toBe(label)
   })
 
   it('keeps a later system write when undoing the edit it landed on', () => {
@@ -127,7 +253,7 @@ describe('CommandBus', () => {
     const a = create()
     run('node.setParams', { id: a, params: { prompt: 'fox' } })
     run('node.setParams', { id: a, params: { result: 'run1' } }, { actor: 'system' })
-    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: '修改' })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '修改', kept: 0 } })
     expect(bus.document.nodes[a]?.params).toEqual({ result: 'run1' })
   })
 
@@ -136,7 +262,7 @@ describe('CommandBus', () => {
     const a = create()
     run('node.setParams', { id: a, params: { prompt: 'fox' } })
     run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
-    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: '添加图' })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加图' } })
     expect(bus.document).toEqual(emptyDocument())
   })
 
