@@ -2,7 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { classifyFile } from './classify'
+import { APP_MANIFEST } from './appManifest'
+import { classifyFile, classifyFolder, familyOrder } from './classify'
+
+// The classifier's own table alone, and with the app's own families, as the library has them.
+const TABLE = familyOrder([])
+const APP = familyOrder(APP_MANIFEST.contributes?.modelFamilies ?? [])
 
 let dir: string
 beforeEach(async () => {
@@ -43,6 +48,28 @@ describe('classifyFile', () => {
       'hunyuan-video',
     ],
     ['an LTX video model', ['patchify_proj.weight', 'adaln_single.emb.timestep_embedder.linear_1.weight'], 'video', 'ltx'],
+    [
+      'an LTX-2 model',
+      [
+        'model.diffusion_model.patchify_proj.weight',
+        'model.diffusion_model.adaln_single.emb.timestep_embedder.linear_1.weight',
+        'model.diffusion_model.audio_patchify_proj.weight',
+        'model.diffusion_model.audio_adaln_single.emb.timestep_embedder.linear_1.weight',
+      ],
+      'video',
+      'ltx2',
+    ],
+    [
+      'a HunyuanVideo 1.5 model',
+      [
+        'double_blocks.0.img_attn_qkv.weight',
+        'txt_in.individual_token_refiner.blocks.0.norm1.weight',
+        'byt5_in.fc1.weight',
+        'cond_type_embedding.weight',
+      ],
+      'video',
+      'hunyuan-video-1.5',
+    ],
     ['an SDXL LoRA', ['lora_te2_text_model_encoder_layers_0_mlp_fc1.lora_down.weight'], 'lora', 'sdxl'],
     ['a Flux LoRA', ['lora_unet_double_blocks_0_img_attn_qkv.lora_up.weight'], 'lora', 'flux'],
     ['a LyCORIS LoHa', ['lora_unet_input_blocks_1_1_proj_in.hada_w1_a'], 'lora', 'sd1'],
@@ -54,7 +81,7 @@ describe('classifyFile', () => {
     ['a T5 text encoder', ['encoder.block.0.layer.0.SelfAttention.q.weight'], 'text-encoder', 't5'],
     ['something else', ['some.weight'], 'other', undefined],
   ])('tells %s by its tensor names', async (_, names, kind, architecture) => {
-    expect(await classifyFile(await safetensors('m.safetensors', names))).toEqual({
+    expect(await classifyFile(await safetensors('m.safetensors', names), [], APP)).toEqual({
       kind,
       ...(architecture ? { architecture } : {}),
       format: 'safetensors',
@@ -63,12 +90,12 @@ describe('classifyFile', () => {
 
   it('takes the family a LoRA’s metadata names over what its tensors suggest', async () => {
     const file = await safetensors('m.safetensors', ['lora_unet_x.lora_down.weight'], { ss_base_model_version: 'sdxl_base_v1-0' })
-    expect(await classifyFile(file)).toMatchObject({ kind: 'lora', architecture: 'sdxl' })
+    expect(await classifyFile(file, [], TABLE)).toMatchObject({ kind: 'lora', architecture: 'sdxl' })
   })
 
   it('lets a plugin’s rule name what the app’s table does not know', async () => {
     const file = await safetensors('m.safetensors', ['moss.blocks.0.attn.weight'])
-    expect(await classifyFile(file, [{ kind: 'model', architecture: 'moss-image', tensors: ['moss.blocks'] }])).toMatchObject({
+    expect(await classifyFile(file, [{ kind: 'model', architecture: 'moss-image', tensors: ['moss.blocks'] }], TABLE)).toMatchObject({
       kind: 'model',
       architecture: 'moss-image',
     })
@@ -78,12 +105,62 @@ describe('classifyFile', () => {
     await mkdir(join(dir, 'ComfyUI/models/loras'), { recursive: true })
     await writeFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), 'not read')
     await writeFile(join(dir, 'flux-q4.gguf'), 'not read')
-    expect(await classifyFile(join(dir, 'ComfyUI/models/loras/style.ckpt'))).toEqual({ kind: 'lora', format: 'ckpt' })
-    expect(await classifyFile(join(dir, 'flux-q4.gguf'))).toEqual({ kind: 'other', format: 'gguf' })
+    expect(await classifyFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), [], TABLE)).toEqual({ kind: 'lora', format: 'ckpt' })
+    expect(await classifyFile(join(dir, 'flux-q4.gguf'), [], TABLE)).toEqual({ kind: 'other', format: 'gguf' })
   })
 
   it('ignores files that are not model files', async () => {
     await writeFile(join(dir, 'readme.txt'), 'hello')
-    expect(await classifyFile(join(dir, 'readme.txt'))).toBeNull()
+    expect(await classifyFile(join(dir, 'readme.txt'), [], TABLE)).toBeNull()
+  })
+})
+
+describe('familyOrder', () => {
+  it('puts a family before one listed after it, and the rest in the order listed', () => {
+    const family = (id: string, before?: string) => ({ id, name: id, kind: 'image' as const, ...(before ? { before } : {}) })
+    const order = familyOrder([family('a', 'c'), family('b'), family('c')]).map((f) => f.id)
+    expect(order.slice(-3)).toEqual(['b', 'a', 'c'])
+  })
+})
+
+describe('classifyFolder', () => {
+  /** A diffusers folder whose model_index.json names `pipeline`. */
+  async function diffusers(pipeline: string): Promise<string> {
+    const folder = join(dir, pipeline)
+    await mkdir(folder)
+    await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: pipeline, _diffusers_version: '0.36.0' }))
+    return folder
+  }
+
+  it.each([
+    ['CogVideoXPipeline', 'video', 'cogvideox'],
+    ['CogVideoXImageToVideoPipeline', 'video', 'cogvideox'],
+    ['LTX2Pipeline', 'video', 'ltx2'],
+    ['LTXPipeline', 'video', 'ltx'],
+    ['LTXConditionPipeline', 'video', 'ltx'],
+    ['HunyuanVideo15Pipeline', 'video', 'hunyuan-video-1.5'],
+    ['HunyuanVideo15ImageToVideoPipeline', 'video', 'hunyuan-video-1.5'],
+    ['HunyuanVideoPipeline', 'video', 'hunyuan-video'],
+    ['HunyuanVideoImageToVideoPipeline', 'video', 'hunyuan-video'],
+    ['StableDiffusionXLPipeline', 'model', 'sdxl'],
+    ['StableDiffusionPipeline', 'model', 'sd1'],
+  ])('tells a diffusers folder of %s by its pipeline', async (pipeline, kind, architecture) => {
+    expect(await classifyFolder(await diffusers(pipeline), ['model_index.json'], [], APP)).toEqual({ kind, architecture })
+  })
+
+  it('tries a family from a plugin after the built-ins and before the family it names', async () => {
+    const families = familyOrder([
+      ...(APP_MANIFEST.contributes?.modelFamilies ?? []),
+      { id: 'flux-fill', name: 'Flux Fill', kind: 'image', diffusersClass: 'FluxFill' },
+      { id: 'wan-vace', name: 'Wan VACE', kind: 'video', diffusersClass: 'WanVACE', before: 'wan' },
+    ])
+    expect(await classifyFolder(await diffusers('FluxFillPipeline'), ['model_index.json'], [], families)).toEqual({
+      kind: 'model',
+      architecture: 'flux',
+    })
+    expect(await classifyFolder(await diffusers('WanVACEPipeline'), ['model_index.json'], [], families)).toEqual({
+      kind: 'video',
+      architecture: 'wan-vace',
+    })
   })
 })

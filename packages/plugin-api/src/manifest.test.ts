@@ -63,6 +63,13 @@ describe('readManifest', () => {
     ['an unknown contribution kind', contributing({ teleporters: [] }), 'teleporters'],
     ['a mirrors file outside the plugin', contributing({ mirrors: ['../other/mirrors.json'] }), 'inside the plugin folder'],
     [
+      'a tool folder that is not absolute once filled in',
+      contributing({
+        toolFolders: [{ id: 'comfyui', name: 'ComfyUI', tool: 'ComfyUI', folders: [{ path: 'ComfyUI/models', holds: ['model'] }] }],
+      }),
+      'starts at ~',
+    ],
+    [
       'a v1 manifest',
       {
         schemaVersion: 1,

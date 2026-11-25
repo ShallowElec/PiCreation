@@ -1,7 +1,10 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Contributes, Manifest } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { APP_MANIFEST } from './appManifest'
+import { Contributions } from './contributions'
 import { ModelLibrary } from './modelLibrary'
 
 let dir: string
@@ -23,12 +26,13 @@ async function safetensors(path: string, names: string[], extra = ''): Promise<s
   return path
 }
 
-async function open(): Promise<ModelLibrary> {
+async function open(index = new Contributions(APP_MANIFEST, () => {})): Promise<ModelLibrary> {
   const library = new ModelLibrary(
     join(dir, 'data/library.json'),
     join(dir, 'data/models'),
     () => {},
     () => {},
+    index,
   )
   await mkdir(join(dir, 'data'), { recursive: true })
   await library.load()
@@ -95,6 +99,69 @@ describe('ModelLibrary', () => {
     expect(library.list()).toMatchObject([
       { path: join(dir, 'data/models/MOSS-Image'), format: 'folder', kind: 'model', architecture: 'moss-image' },
     ])
+  })
+
+  it('names a folder again that it worked out with other families, such as before an update', async () => {
+    const folder = join(dir, 'data/models/LTX-2')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'LTX2Pipeline' }))
+    const { size, mtimeMs } = await stat(join(folder, 'model_index.json'))
+    const known = { [folder]: { size, modified: mtimeMs, format: 'folder', kind: 'video', architecture: 'ltx' } }
+    await mkdir(join(dir, 'data'), { recursive: true })
+    await writeFile(join(dir, 'data/library.json'), JSON.stringify({ imports: [], known, told: {}, cards: {}, sources: {} }))
+    const library = await open()
+    expect(library.list()).toMatchObject([{ path: folder, kind: 'video', architecture: 'ltx2' }])
+  })
+
+  describe('families from the contributions index', () => {
+    const mochi: Contributes = { modelFamilies: [{ id: 'mochi', name: 'Mochi', kind: 'video', diffusersClass: 'Mochi' }] }
+    const plugin = (enabled: boolean) => ({
+      manifest: {
+        schemaVersion: 2,
+        id: 'test.mochi',
+        version: '0.1.0',
+        name: 'Mochi',
+        engines: { '@picreation/plugin-api': '^0.4.0' },
+        contributes: mochi,
+      } satisfies Manifest,
+      builtIn: false,
+      enabled,
+    })
+
+    it('uses the families of an enabled plugin and drops them when it is turned off', async () => {
+      const folder = join(dir, 'data/models/mochi-1')
+      await mkdir(folder, { recursive: true })
+      await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'MochiPipeline' }))
+      const index = new Contributions(APP_MANIFEST, () => {})
+      const library = await open(index)
+      expect(library.list()).toMatchObject([{ path: folder, kind: 'model' }])
+      expect(library.list()[0]?.architecture).toBeUndefined()
+      index.rebuild([plugin(true)])
+      library.declarationsChanged()
+      await library.idle()
+      expect(library.list()).toMatchObject([{ path: folder, kind: 'video', architecture: 'mochi' }])
+      index.rebuild([plugin(false)])
+      library.declarationsChanged()
+      await library.idle()
+      expect(library.list()[0]?.architecture).toBeUndefined()
+    })
+
+    it('keeps what it worked out when it starts again with the same families', async () => {
+      const folder = join(dir, 'data/models/LTX-2')
+      await mkdir(folder, { recursive: true })
+      await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'LTX2Pipeline' }))
+      const first = new Contributions(APP_MANIFEST, () => {})
+      first.rebuild([plugin(true)])
+      await (await open(first)).close()
+      const saved = JSON.parse(await readFile(join(dir, 'data/library.json'), 'utf8')) as {
+        known: Record<string, { architecture: string }>
+      }
+      saved.known[folder]!.architecture = 'kept'
+      await writeFile(join(dir, 'data/library.json'), JSON.stringify(saved))
+      const again = new Contributions(APP_MANIFEST, () => {})
+      again.rebuild([plugin(true)])
+      expect((await open(again)).list()).toMatchObject([{ path: folder, architecture: 'kept' }])
+    })
   })
 
   it('lists a finished download with where it came from and the card its asker gave it', async () => {

@@ -132,9 +132,12 @@ export class PluginManager {
     }
   }
 
-  /** Built-in plugins, the ones the user installed, then the extra folders. */
-  async load(): Promise<void> {
-    const { dataDir, builtIn, pluginDirs, prefs, logs, components, backends, library, queue, contributions } = this.#o
+  /**
+   * Finds the plugins, built-in ones, the ones the user installed, then the extra folders, and indexes what they declare.
+   * This only reads manifests, so the library can scan with the declarations of the plugins turned on.
+   */
+  async discover(): Promise<void> {
+    const { builtIn, pluginDirs, prefs, logs, contributions } = this.#o
     const { plugins, problems } = await discoverPlugins([...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])])
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
     const off = new Set(prefs.value.disabledPlugins)
@@ -147,8 +150,14 @@ export class PluginManager {
       ...problems,
       ...left.flatMap(({ plugin, reason }) => plugins.filter((p) => p.manifest.id === plugin).map(({ dir }) => ({ dir, reason }))),
     ]
+  }
+
+  /** Starts the plugin host with the plugins turned on, from those `discover` found. */
+  async start(): Promise<void> {
+    const { dataDir, prefs, logs, components, backends, library, queue, contributions } = this.#o
+    const off = new Set(prefs.value.disabledPlugins)
     const declared = contributions.list('backends', { enabled: true })
-    const on = plugins.filter((p) => !off.has(p.manifest.id))
+    const on = this.#found.filter((p) => !off.has(p.manifest.id))
     const hosted = await Promise.all(
       on.flatMap(({ manifest, entry }) => {
         if (!entry) return []
@@ -204,7 +213,8 @@ export class PluginManager {
   async reload(): Promise<void> {
     await this.#host?.stop()
     this.#host = null
-    await this.load()
+    await this.discover()
+    await this.start()
   }
 
   /**
