@@ -291,6 +291,29 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(await managed.url(true)).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
   })
 
+  it('waits only the base time after the first failure of a reinstalled ComfyUI', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { managed, work } = await installed({ retryMs: 1000 })
+    const goesDown = async () => {
+      process.kill(await pid(work), 'SIGKILL')
+      await expect.poll(() => managed.state().items[0]?.state).toBe('failed')
+    }
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms)
+    await managed.url(true)
+    await goesDown()
+    later(1100)
+    await managed.url(true)
+    await goesDown()
+    await managed.remove()
+    const reinstalled = new Promise<void>((resolve) => managed.onChange(() => managed.state().items[0]?.state === 'installed' && resolve()))
+    managed.download()
+    await reinstalled
+    await managed.url(true)
+    await goesDown()
+    later(1100)
+    expect(await managed.url(true)).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+  })
+
   it('lets a ComfyUI being stopped exit before another starts, also when two ask for it at once', async () => {
     const { managed, work, library } = await installed()
     await managed.url(true)

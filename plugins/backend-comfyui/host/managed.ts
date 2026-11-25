@@ -250,13 +250,20 @@ export class Managed implements Library {
     this.#installing?.abort.abort(new Error('cancelled'))
   }
 
+  /** A fresh install, or none, starts with the base wait: an old one's failures say nothing about it. */
+  #forgetFailures(): void {
+    this.#down = undefined
+    this.#lastWait = undefined
+    this.#upSince = undefined
+  }
+
   async remove(): Promise<void> {
     const installing = this.#installing
     this.cancel()
     // An install called off between its last step and its end must not mark the folder removed here as installed.
     await installing?.done
     this.#installed = null
-    this.#down = undefined
+    this.#forgetFailures()
     await this.stop()
     await rm(this.#root, { recursive: true, force: true })
     this.#changed()
@@ -330,7 +337,7 @@ export class Managed implements Library {
     await writeFile(join(target, INSTALLED), `${new Date().toISOString()}\n`)
     // From here on a start is of the new release, so none of the old one begins while its folder is removed.
     this.#installed = tag
-    this.#down = undefined
+    this.#forgetFailures()
     await this.stop()
     for (const old of await readdir(this.#root))
       if (old !== tag && !old.startsWith('.')) await rm(join(this.#root, old), { recursive: true, force: true })
