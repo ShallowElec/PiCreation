@@ -49,7 +49,8 @@ let opened = () => {}
  * listeners hear `false` and then, once it is back, `true`: the page may have missed events in between.
  */
 function listen(): void {
-  const source = new EventSource('/events')
+  // The same id as the calls carry: while this stream is open, the kernel counts the tab as there to answer questions.
+  const source = new EventSource(`/events?client=${client}`)
   for (const channel of CHANNELS) {
     source.addEventListener(channel, (event) => {
       const payload = JSON.parse((event as MessageEvent<string>).data) as never

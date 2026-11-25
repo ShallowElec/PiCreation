@@ -8,7 +8,9 @@
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { APP_MANIFEST } from './appManifest'
+import { Ask } from './ask'
 import { Backends } from './backend'
+import { Clients } from './clients'
 import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
@@ -24,6 +26,7 @@ import { backendsRoutes } from './routes/backends'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
+import { askRoutes } from './routes/ask'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { logsRoutes } from './routes/logs'
@@ -33,6 +36,7 @@ import { projectRoutes } from './routes/project'
 import { machineVault, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
+import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type Settings } from './shared/api'
 import { isPictureAsset } from './shared/image'
 import type { NetSettings } from './shared/models'
@@ -63,6 +67,13 @@ export interface Kernel extends Api {
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
   assetPath(id: string): string | null
+  /**
+   * Counts the page `client` as there while its event stream is open; returns what to call when the stream closes.
+   * A page's last stream closing ends the questions put to it.
+   */
+  connect(client: string): () => void
+  /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
+  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** A small JPEG of an asset, made on first use and kept; null when the project has no such asset. */
   thumbnail(id: string): Promise<Uint8Array | null>
   /** The newest preview PNG of a running picture; null when it is not running or has none yet. */
@@ -149,6 +160,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
+  const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
+  const clients = new Clients((client) => asks.cancel((ask) => ask.client === client))
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
 
@@ -183,6 +196,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     shares,
     plugins,
     contributions,
+    asks,
     net,
     settings,
     preferences,
@@ -205,6 +219,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...filesRoutes(parts),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
+    ...askRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
 
@@ -219,6 +234,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...calls,
     dispatch,
     importImage: importImage(parts),
+    connect: (client) => clients.connect(client),
+    ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,
     async thumbnail(id) {
@@ -230,6 +247,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     share: (id, key) => shares.open(id, key),
     async close() {
       clearInterval(checking)
+      // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
+      asks.cancel(() => true)
       // The plugins stop first, so no backend hears its runs cancelled: they are kept and picked up at the next start.
       // The session closes in the same tick, before its runs hear their requests fail, so it keeps them rather than
       // forgetting them as failed.
