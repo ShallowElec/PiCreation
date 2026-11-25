@@ -20,8 +20,8 @@ import {
   type Recipe,
   type Result,
 } from './shared/image'
-import { editOf, shown, staleSteps, stepBlocker, stepName, type Output } from './shared/steps'
-import type { CheckResult, Made } from '@picreation/plugin-api'
+import { editOf, engineSize, outputSize, shown, staleSteps, stepBlocker, stepName, type Edit, type Output, type Size } from './shared/steps'
+import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
 import { appCommands } from './commands'
 import type { KeptRun, KeptRuns } from './keptRuns'
@@ -32,12 +32,13 @@ import { RunQueue, type Run } from './runs'
 const SOUND_STRIP = { width: 1024, height: 256 }
 
 /**
- * What a session needs from the backends: something to run its jobs, a check of a job before it runs, and the recipe a
- * new picture would get, which edits of an imported picture draw with.
+ * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
+ * step before it runs, and the recipe a new picture would get, which edits of an imported picture draw with.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
+  checkEdit(recipe: Recipe, step: Edit, size: Size): Promise<CheckResult>
   newRecipe(): Recipe
 }
 
@@ -116,6 +117,27 @@ export class Session {
     const job = this.#job(node)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
     return this.#backends.check(recipe ? { ...job, recipe } : job, (asset) => this.project.assetPath(asset))
+  }
+
+  /**
+   * What running picture `node`'s edit steps that are out of date would cost: the backend's estimate of each engine
+   * call they would make, at the size it would draw, for the calls it names a cost for.
+   */
+  async stepsCost(node: string): Promise<Cost[]> {
+    const p = readImage(this.bus.document.nodes[node])
+    if (!p) return []
+    const links = stepChain(p)
+    const first = shown(currentResult(p), links)
+    if (!first || kindOf(first) !== 'image') return []
+    const recipe = p.recipe ?? this.#backends.newRecipe()
+    const checks: Promise<CheckResult>[] = []
+    let input: Size = first
+    for (const { step } of staleSteps(links)) {
+      const size = engineSize(step, input)
+      if (size) checks.push(this.#backends.checkEdit(recipe, editOf(step), size))
+      input = outputSize(step, input)
+    }
+    return (await Promise.all(checks)).flatMap((c) => c.cost ?? [])
   }
 
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
@@ -262,7 +284,12 @@ export class Session {
           asset: await this.project.putAsset(made.bytes),
           width: made.width,
           height: made.height,
-          made: { input: input.asset, edit: editOf(step), ...(made.seed === undefined ? {} : { seed: made.seed }) },
+          made: {
+            input: input.asset,
+            edit: editOf(step),
+            ...(made.seed === undefined ? {} : { seed: made.seed }),
+            ...(made.cost ? { cost: made.cost } : {}),
+          },
         }
         const now = readImage(this.bus.document.nodes[node])
         if (signal.aborted || this.#closed || !now) return

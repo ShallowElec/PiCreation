@@ -7,7 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Cost, MediaKind } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { chain, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
+import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 
 export const IMAGE = 'image'
 /** The port a picture leaves by; the port it arrives at is its role. */
@@ -109,8 +109,6 @@ const asset = z.string().regex(ASSET_ID)
 
 export const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>
-
-const costSchema = z.object({ amount: z.number().min(0), currency: z.string().min(1) })
 
 export const resultSchema = z.object({
   /** Absent for a picture. */
@@ -372,9 +370,18 @@ export function sumCosts(costs: Cost[]): Cost[] {
   return [...sums].map(([currency, amount]) => ({ amount, currency }))
 }
 
-/** What the project's runs cost, summed per currency, in the order the currencies first appear. */
+/**
+ * What the project's runs cost, summed per currency, in the order the currencies first appear: its pictures' results,
+ * and the outputs of the edit steps they still have.
+ */
 export const projectCost = (doc: ProjectDocument): Cost[] =>
-  sumCosts(Object.values(doc.nodes).flatMap((node) => (readImage(node)?.results ?? []).flatMap((r) => r.made?.cost ?? [])))
+  sumCosts(
+    Object.values(doc.nodes).flatMap((node) => {
+      const p = readImage(node)
+      if (!p) return []
+      return [...p.results.flatMap((r) => r.made?.cost ?? []), ...p.steps.flatMap((s) => p.outputs[s.id]?.made.cost ?? [])]
+    }),
+  )
 
 /**
  * What the project's spend would come to with costs `more` added, when that goes past `budget`; null when it stays
