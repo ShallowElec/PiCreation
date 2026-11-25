@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
-import { freshness, IMAGE, readImage, shownResult, type ImageParams } from './shared/image'
+import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
 import type { SessionBackends } from './session'
 import { KeptRuns } from './keptRuns'
@@ -12,14 +12,20 @@ import { Session } from './session'
 
 /** Each edit the backend ran, as `step<input asset`. */
 let edits: string[] = []
+/** Each engine call of an edit step the backend was asked about, as `kind width×height`. */
+let checked: string[] = []
+const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
 
-/** A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. */
+/**
+ * A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. An
+ * upscale costs ¥0.5, as on a cloud model, and so does each engine call of an edit step it is asked about.
+ */
 const backends: SessionBackends = {
   runner: () => ({
     edit: async ({ step, input }) => {
       edits.push(`${step.id}<${input.asset}`)
-      return { bytes: picture(), width: input.width, height: input.height }
+      return { bytes: picture(), width: input.width, height: input.height, ...(step.kind === 'upscale' ? { cost: yuan(0.5) } : {}) }
     },
     generate: async (job, hooks) => {
       const { width, height, count, seed } = job.recipe
@@ -32,6 +38,10 @@ const backends: SessionBackends = {
     },
   }),
   check: async () => ({ ok: true }),
+  checkEdit: async (_recipe, step, size) => {
+    checked.push(`${step.kind} ${size.width}×${size.height}`)
+    return { ok: true, cost: yuan(0.5) }
+  },
   newRecipe: () => params().recipe!,
 }
 
@@ -39,6 +49,7 @@ let dir: string
 const sessions: Session[] = []
 beforeEach(async () => {
   edits = []
+  checked = []
   dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
 })
 afterEach(async () => {
@@ -238,10 +249,10 @@ describe('Session', () => {
   describe('edit steps', () => {
     const adjust = (id: string, brightness = 0): Step => ({ id, on: true, ...newEdit('adjust'), brightness }) as Step
 
-    /** A made picture with `steps`, and a function that runs them and waits. */
-    async function edited(steps: Step[]) {
+    /** A made picture with `steps`, of the size `recipe` says, and a function that runs them and waits. */
+    async function edited(steps: Step[], recipe: Partial<ImageParams['recipe'] & object> = {}) {
       const opened = await open()
-      const id = opened.create(params({ count: 1 }))
+      const id = opened.create(params({ count: 1, ...recipe }))
       opened.session.runs.start([id])
       await opened.idle()
       opened.session.execute({ command: 'image.setSteps', args: { id, steps } })
@@ -287,6 +298,30 @@ describe('Session', () => {
       expect(freshness(session.bus.document, fed)).toBe('fresh')
       await run()
       expect(freshness(session.bus.document, fed)).toBe('stale-inputs')
+    })
+
+    it('records what each step cost, which the project’s spend counts while the picture has the step', async () => {
+      const upscale = { id: 'u', on: true, ...newEdit('upscale') } as Step
+      const { session, id, run } = await edited([adjust('a'), upscale])
+      await run()
+      expect(projectCost(session.bus.document)).toEqual([yuan(0.5)])
+      session.execute({ command: 'image.setSteps', args: { id, steps: [adjust('a')] } })
+      expect(projectCost(session.bus.document)).toEqual([])
+    })
+
+    it('estimates the steps out of date by each engine call they would make, at the size each would draw', async () => {
+      const steps = [
+        { ...adjust('a'), crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90 },
+        { id: 'i', on: true, ...newEdit('inpaint'), mask: `${'0'.repeat(64)}.png` },
+        { id: 'o', on: true, ...newEdit('outpaint'), pad: { left: 0, top: 0, right: 10, bottom: 0 } },
+        { id: 'u', on: true, ...newEdit('upscale') },
+      ] as Step[]
+      const { session, id } = await edited(steps, { width: 100, height: 70 })
+      // 100×70 cropped to 50×70 and turned to 70×50, which the inpaint draws at 80×64 on the engine's grid of 16 and
+      // cuts back; the outpaint extends it to 80×50 and keeps the grid's padding, 80×64; upscaled twice. The adjust
+      // needs no engine.
+      expect(await session.stepsCost(id)).toEqual([yuan(0.5), yuan(0.5), yuan(0.5)])
+      expect(checked).toEqual(['inpaint 80×64', 'outpaint 80×64', 'upscale 160×128'])
     })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {

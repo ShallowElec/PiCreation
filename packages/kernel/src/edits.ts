@@ -3,7 +3,8 @@
  * bitmaps, and the redrawing by the engine. Decoding, encoding and resizing are passed in as a codec (sharp's, in
  * codec.ts), so the pixel work is tested on plain arrays.
  */
-import { engineSize, upscaled, type Edit, type Size } from './shared/steps'
+import type { Cost } from '@picreation/plugin-api'
+import { cropBox, engineSize, upscaled, type Edit, type Size } from './shared/steps'
 
 /** Raw pixels, four bytes each in R, G, B, A order. */
 export interface Bitmap {
@@ -23,13 +24,14 @@ export interface Codec {
 
 /**
  * One engine call: `init` drawn again where `mask` is white (all of it with no mask), at `init`'s size, `strength`
- * (0–1) away from it. Returns the picture and the seed used.
+ * (0–1) away from it. Returns the picture, the seed used and what it cost.
  */
 export type Engine = (init: Bitmap, mask: Bitmap | null, o: { prompt: string; strength: number; seed: number | null }) => Promise<Drawn>
 
 interface Drawn {
   bitmap: Bitmap
   seed?: number
+  cost?: Cost
 }
 
 interface EditTools {
@@ -48,6 +50,24 @@ interface EditTools {
  */
 export const feather = (input: Size): number => Math.max(32, Math.round(0.06 * Math.min(input.width, input.height)))
 
+/** A step that has the engine redraw its picture. */
+export type Redraw = Exclude<Edit, { kind: 'adjust' }>
+
+/**
+ * What the engine call of `step` asks for, `prompt` being the picture's own description, and whether a mask limits it:
+ * an upscale redraws all of its picture, the others only what their mask lets through.
+ */
+export function engineAsk(step: Redraw, prompt: string): Parameters<Engine>[2] & { masked: boolean } {
+  switch (step.kind) {
+    case 'upscale':
+      return { prompt: prompt || DETAIL, strength: step.strength, seed: step.seed, masked: false }
+    case 'inpaint':
+      return { prompt: step.prompt || prompt, strength: step.strength, seed: step.seed, masked: true }
+    case 'outpaint':
+      return { prompt: step.prompt || prompt, strength: 1, seed: step.seed, masked: true }
+  }
+}
+
 /** Runs one step on `input`. */
 export async function runEdit(step: Edit, input: Bitmap, tools: EditTools): Promise<Drawn> {
   const { codec, engine } = tools
@@ -58,7 +78,7 @@ export async function runEdit(step: Edit, input: Bitmap, tools: EditTools): Prom
     case 'upscale': {
       const big = await sized(codec, input, upscaled(step.factor, input))
       if (step.strength === 0 || !size) return { bitmap: big }
-      const drawn = await engine(padded(big, size), null, { prompt: tools.prompt || DETAIL, strength: step.strength, seed: step.seed })
+      const drawn = await engine(padded(big, size), null, engineAsk(step, tools.prompt))
       return { ...drawn, bitmap: cut(drawn.bitmap, big) }
     }
     case 'inpaint': {
@@ -67,14 +87,14 @@ export async function runEdit(step: Edit, input: Bitmap, tools: EditTools): Prom
       const grid = size ?? input
       const init = padded(input, grid)
       const mask = padded(await sized(codec, gray(await tools.asset(step.mask)), input), grid)
-      const drawn = await engine(init, mask, { prompt: step.prompt || tools.prompt, strength: step.strength, seed: step.seed })
+      const drawn = await engine(init, mask, engineAsk(step, tools.prompt))
       return { ...drawn, bitmap: cut(blend(init, matchTone(init, drawn.bitmap, mask), mask), input) }
     }
     case 'outpaint': {
       const canvas = size ?? input
       const init = extend(input, step.pad, canvas)
       const mask = seam(input, step.pad, canvas, feather(input))
-      const drawn = await engine(init, mask, { prompt: step.prompt || tools.prompt, strength: 1, seed: step.seed })
+      const drawn = await engine(init, mask, engineAsk(step, tools.prompt))
       return { ...drawn, bitmap: blend(init, matchTone(init, drawn.bitmap, mask), mask) }
     }
   }
@@ -270,11 +290,8 @@ function remap(b: Bitmap, width: number, height: number, at: (x: number, y: numb
 }
 
 function crop(b: Bitmap, c: NonNullable<Adjust['crop']>): Bitmap {
-  const x0 = Math.min(b.width - 1, Math.round(c.x * b.width))
-  const y0 = Math.min(b.height - 1, Math.round(c.y * b.height))
-  const w = Math.max(1, Math.min(b.width - x0, Math.round(c.w * b.width)))
-  const h = Math.max(1, Math.min(b.height - y0, Math.round(c.h * b.height)))
-  return remap(b, w, h, (x, y) => [x0 + x, y0 + y])
+  const box = cropBox(c, b)
+  return remap(b, box.width, box.height, (x, y) => [box.x + x, box.y + y])
 }
 
 /** Turns clockwise. */

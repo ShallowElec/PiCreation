@@ -336,8 +336,13 @@ export async function setSteps(store: Store, id: string, steps: Step[]): Promise
   await send('image.setSteps', { id, steps })
 }
 
-/** Runs picture `id`'s edit steps that are out of date, in order; it shows in the runs like making a picture. */
-export const runSteps = (id: string) => api.runSteps(id).catch(failed)
+/**
+ * Runs picture `id`'s edit steps that are out of date, in order; it shows in the runs like making a picture. When what
+ * they would cost takes the project past the budget, the user is asked first and may go ahead.
+ */
+export async function runSteps(store: Store, id: string): Promise<void> {
+  if (await withinBudget(store, [], id)) await api.runSteps(id).catch(failed)
+}
 
 /** Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. */
 export async function rewire(store: Store, edge: string, to: string, role: Role): Promise<void> {
@@ -423,11 +428,11 @@ interface Job {
 }
 
 /**
- * Whether runs may start as far as the budget goes: what they and the runs already queued or running would cost, on
- * top of what the project has spent. Only models with a price are checked, since a backend's check can take seconds
- * (an engine still loading) and a free run cannot take the spend anywhere.
+ * Whether runs may start as far as the budget goes: what they, the edit steps of picture `steps`, and the runs already
+ * queued or running would cost, on top of what the project has spent. Only models with a price are checked, since a
+ * backend's check can take seconds (an engine still loading) and a free run cannot take the spend anywhere.
  */
-async function withinBudget(store: Store, jobs: Job[]): Promise<boolean> {
+async function withinBudget(store: Store, jobs: Job[], steps?: string): Promise<boolean> {
   const { budget } = store.state.preferences
   if (!budget) return true
   const { doc, runs, backend } = store.state
@@ -435,7 +440,10 @@ async function withinBudget(store: Store, jobs: Job[]): Promise<boolean> {
   // A picture already queued or running is not queued again, so it counts once, as under way.
   const going = [...runs.values()].filter((r) => r.state !== 'failed').map((r) => r.node)
   const fresh = jobs.filter((j) => !going.includes(j.id) && priced(j.recipe))
-  if (!fresh.length) return true
+  // An imported picture's steps draw with the recipe a new picture would get.
+  const edited = steps === undefined ? undefined : readImage(doc.nodes[steps])
+  const editing = steps !== undefined && !going.includes(steps) && !!edited && priced(edited.recipe ?? newRecipe(store))
+  if (!fresh.length && !editing) return true
   const under = going.flatMap((id): Job[] => {
     const recipe = readImage(doc.nodes[id])?.recipe
     return recipe && priced(recipe) ? [{ id, recipe }] : []
@@ -451,8 +459,10 @@ async function withinBudget(store: Store, jobs: Job[]): Promise<boolean> {
       return cost ? [{ ...cost, amount: cost.amount * recipe.count }] : []
     }),
   )
-  const total = pastBudget(budget, projectCost(store.state.doc), estimate.flat())
-  return !total || confirm(`生成后，本项目的花费预计达到 ${money(total)}，超出预算 ${money(budget)}。仍要生成吗？`)
+  const stepsCost = editing ? await api.stepsCost(steps).catch(() => []) : []
+  const total = pastBudget(budget, projectCost(store.state.doc), [...estimate.flat(), ...stepsCost])
+  const verb = editing && !fresh.length ? '运行' : '生成'
+  return !total || confirm(`${verb}后，本项目的花费预计达到 ${money(total)}，超出预算 ${money(budget)}。仍要${verb}吗？`)
 }
 
 /**

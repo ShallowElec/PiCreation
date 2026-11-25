@@ -302,6 +302,8 @@ export interface Calls {
    * take and what it would cost.
    */
   check(node: string, recipe?: Recipe): Promise<CheckResult>
+  /** About what running a picture's edit steps that are out of date would cost: one cost per priced engine call. */
+  stepsCost(node: string): Promise<Cost[]>
   useBackend(id: string): Promise<void>
   savePluginSetting(plugin: string, key: string, value: unknown): Promise<void>
   /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */
@@ -412,6 +414,7 @@ export const RPC_CALLS = [
   'openProject',
   'renameProject',
   'check',
+  'stepsCost',
   'useBackend',
   'savePluginSetting',
   'saveCredential',

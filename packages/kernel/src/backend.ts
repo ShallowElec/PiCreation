@@ -21,7 +21,7 @@ import type {
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
 import type { Input, Recipe } from './shared/image'
 import type { Size, Step } from './shared/steps'
-import { runEdit, type Bitmap, type Codec, type Engine } from './edits'
+import { engineAsk, runEdit, type Bitmap, type Codec, type Engine, type Redraw } from './edits'
 
 /** One run: a node's recipe and inputs as they were when the run was asked for. */
 export interface Job {
@@ -57,12 +57,12 @@ export interface GenerateHooks {
 /** What runs a picture's jobs. */
 export interface Runner {
   generate(job: Job, hooks: GenerateHooks): Promise<void>
-  /** The step's output as PNG; `seed` is missing when no engine drew it. */
+  /** The step's output as PNG; `seed` is missing when no engine drew it, `cost` when that was free. */
   edit(
     job: EditJob,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
-  ): Promise<{ bytes: Uint8Array; width: number; height: number; seed?: number }>
+  ): Promise<{ bytes: Uint8Array; width: number; height: number; seed?: number; cost?: Cost }>
 }
 
 /** One call to a backend's `generate` (or its `resume`, with `state`). */
@@ -179,6 +179,28 @@ export function requestFor(
     ...(last ? { lastFrame: path(last) } : {}),
     dir,
   }
+}
+
+/** One engine call of an edit step at `size`: its picture, and mask if any, are files in `dir`; it writes into `dir/out`. */
+function editRequest(recipe: Recipe, o: Parameters<Engine>[2], size: Size, mask: boolean, dir: string): GenerateRequest {
+  return {
+    kind: 'image',
+    ...sampling(recipe),
+    prompt: o.prompt,
+    seed: o.seed,
+    width: size.width,
+    height: size.height,
+    init: { path: join(dir, 'init.png'), strength: o.strength },
+    ...(mask ? { mask: join(dir, 'mask.png') } : {}),
+    dir: join(dir, 'out'),
+  }
+}
+
+/** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
+function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean): string | null {
+  const can = catalog.models.find((m) => m.id === model)?.capabilities ?? catalog.capabilities
+  if (can.includes(masked ? 'inpaint' : 'image-to-image')) return null
+  return masked ? '当前模型不能局部重绘' : '当前模型不能重绘'
 }
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
@@ -338,13 +360,19 @@ export class Backends {
           return codec.read(file)
         }
         const engine: Engine = (init, mask, o) => this.#draw(job.recipe, codec, init, mask, o, signal, progress)
-        const { bitmap, seed } = await runEdit(job.step, await read(job.input.asset), {
+        const { bitmap, seed, cost } = await runEdit(job.step, await read(job.input.asset), {
           codec,
           asset: read,
           engine,
           prompt: job.recipe.prompt,
         })
-        return { bytes: await codec.encode(bitmap), width: bitmap.width, height: bitmap.height, ...(seed === undefined ? {} : { seed }) }
+        return {
+          bytes: await codec.encode(bitmap),
+          width: bitmap.width,
+          height: bitmap.height,
+          ...(seed === undefined ? {} : { seed }),
+          ...(cost ? { cost } : {}),
+        }
       },
     }
   }
@@ -352,6 +380,15 @@ export class Backends {
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
     const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model)
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
+  }
+
+  /** Whether the engine call of edit `step` drawing a picture of `size` would run, and what it would cost. */
+  async checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult> {
+    const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
+    const ask = engineAsk(step, recipe.prompt)
+    const blocker = redrawBlocker(catalog, recipe.model, ask.masked)
+    if (blocker) return { ok: false, reason: blocker }
+    return calls.check(backend, editRequest(recipe, ask, size, ask.masked, join(tmpdir(), 'picreation-check')), credentials)
   }
 
   /** The backend that runs `model`, ready to take a request; the active one when no backend offers it. */
@@ -434,29 +471,16 @@ export class Backends {
     o: Parameters<Engine>[2],
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
-  ): Promise<{ bitmap: Bitmap; seed: number }> {
+  ): Promise<{ bitmap: Bitmap; seed: number; cost?: Cost }> {
     const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
-    const needs = mask ? 'inpaint' : 'image-to-image'
-    const can = catalog.models.find((m) => m.id === recipe.model)?.capabilities ?? catalog.capabilities
-    if (!can.includes(needs)) throw new Error(mask ? '当前模型不能局部重绘' : '当前模型不能重绘')
+    const blocker = redrawBlocker(catalog, recipe.model, !!mask)
+    if (blocker) throw new Error(blocker)
     const dir = await mkdtemp(join(tmpdir(), 'picreation-edit-'))
     try {
-      const [initFile, maskFile] = [join(dir, 'init.png'), join(dir, 'mask.png')]
-      await writeFile(initFile, await codec.encode(init))
-      if (mask) await writeFile(maskFile, await codec.encode(mask))
-      const out = join(dir, 'out')
-      await mkdir(out)
-      const request: GenerateRequest = {
-        kind: 'image',
-        ...sampling(recipe),
-        prompt: o.prompt,
-        seed: o.seed,
-        width: init.width,
-        height: init.height,
-        init: { path: initFile, strength: o.strength },
-        ...(mask ? { mask: maskFile } : {}),
-        dir: out,
-      }
+      const request = editRequest(recipe, o, init, !!mask, dir)
+      await writeFile(join(dir, 'init.png'), await codec.encode(init))
+      if (mask) await writeFile(join(dir, 'mask.png'), await codec.encode(mask))
+      await mkdir(request.dir)
       let last = 0
       const made = validOutputs(
         await calls.generate(backend, request, {
@@ -469,11 +493,11 @@ export class Backends {
             progress({ ...p, fraction: last })
           },
         }),
-        out,
+        request.dir,
       )
       const picture = made.outputs.find((output) => output.kind === 'image')
       if (!picture) throw new Error('后端没有画出图片')
-      return { bitmap: await codec.read(picture.file), seed: made.seed ?? o.seed ?? 0 }
+      return { bitmap: await codec.read(picture.file), seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
