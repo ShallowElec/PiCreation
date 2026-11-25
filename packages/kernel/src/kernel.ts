@@ -116,7 +116,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
-  const contributions = new Contributions(APP_MANIFEST, (state) => emit('contributions', state))
+  const contributions = new Contributions(APP_MANIFEST, (state) => {
+    emit('contributions', state)
+    library.declarationsChanged()
+  })
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
@@ -137,6 +140,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       plugins.models(library.dir, state.models)
     },
     (message) => logs.add('kernel', 'warn', message),
+    contributions,
   )
   const queue = new Downloads(join(dataDir, 'downloads.json'), {
     changed: (downloads) => {
@@ -302,14 +306,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
 
   applyNet(parts)
+  // The library's first scan reads the declarations of the plugins turned on, so they are indexed before it.
+  const found = plugins.discover()
+  await found.catch(() => undefined)
   await library.load()
   await queue.load()
 
   void components.detect().then(() => components.check())
   const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)
   checking.unref()
-  plugins
-    .load()
+  found
+    .then(() => plugins.start())
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )

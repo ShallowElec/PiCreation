@@ -1,15 +1,94 @@
-import { API_VERSION, type Manifest } from '@picreation/plugin-api'
-
 /**
  * What the app itself contributes, declared as a plugin would, so the contributions index holds the app's entries beside
- * the plugins' and reads them first. The app is not a plugin: it is never listed among them, turned off or removed. Its
- * version is the plugin-api's, which its declarations change with; the app's own version can be a nightly one, which a
- * manifest does not take.
+ * the plugins' and reads them first: model families beyond the classifier's own table, and where other tools keep their
+ * model files by default. The app is not a plugin: it is never listed among them, turned off or removed. Its version is
+ * the plugin-api's, which its declarations change with; the app's own version can be a nightly one, which a manifest
+ * does not take.
  */
+import { API_VERSION, type Manifest, type ModelKind } from '@picreation/plugin-api'
+
+type System = 'linux' | 'darwin' | 'win32'
+
+/** A tool's model folders under `root`, by what each holds. */
+const under = (root: string, folders: Record<string, ModelKind[]>, os?: System[]) =>
+  Object.entries(folders).map(([folder, holds]) => ({ path: `${root}/${folder}`, holds, ...(os ? { os } : {}) }))
+
+/** ComfyUI's folders inside its models/, which ComfyUI Desktop keeps too. */
+const COMFYUI: Record<string, ModelKind[]> = {
+  checkpoints: ['model', 'video'],
+  diffusion_models: ['model', 'video'],
+  loras: ['lora'],
+  vae: ['vae'],
+  text_encoders: ['text-encoder'],
+  controlnet: ['control'],
+  upscale_models: ['upscaler'],
+  embeddings: ['embedding'],
+}
+
+/** Invoke sorts its models into folders by family and kind itself, so the library takes its models/ as one. */
+const INVOKE: ModelKind[] = ['model', 'lora', 'vae', 'control', 'embedding', 'text-encoder', 'upscaler']
+
 export const APP_MANIFEST: Manifest = {
   schemaVersion: 2,
   id: 'picreation.app',
   version: API_VERSION,
   name: 'PiCreation',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+  contributes: {
+    // Each new one shares a pipeline class prefix or tensor names with an older family, so it goes just before it.
+    // The signatures are tensor names of Lightricks/LTX-2 ltx-2-19b-dev-fp8 and of Comfy-Org's HunyuanVideo 1.5
+    // repackaged t2v 720p and i2v 480p files, which LTX-Video 0.9.6, HunyuanVideo 1.0 and HunyuanImage 2.1 lack.
+    modelFamilies: [
+      { id: 'cogvideox', name: 'CogVideoX', kind: 'video', diffusersClass: 'CogVideoX' },
+      {
+        id: 'ltx2',
+        name: 'LTX-2',
+        kind: 'video',
+        diffusersClass: 'LTX2',
+        before: 'ltx',
+        signature: ['audio_patchify_proj', 'audio_adaln_single'],
+      },
+      {
+        id: 'hunyuan-video-1.5',
+        name: 'HunyuanVideo 1.5',
+        kind: 'video',
+        diffusersClass: 'HunyuanVideo15',
+        before: 'hunyuan-video',
+        signature: ['double_blocks', 'byt5_in.', 'cond_type_embedding'],
+      },
+    ],
+    toolFolders: [
+      { id: 'comfyui', name: 'ComfyUI', tool: 'ComfyUI', folders: under('~/ComfyUI/models', COMFYUI) },
+      {
+        id: 'comfyui-desktop',
+        name: 'ComfyUI 桌面版',
+        tool: 'ComfyUI Desktop',
+        folders: under('~/Documents/ComfyUI/models', COMFYUI, ['win32', 'darwin']),
+      },
+      {
+        id: 'a1111',
+        name: 'Stable Diffusion WebUI',
+        tool: 'Stable Diffusion WebUI',
+        folders: under('~/stable-diffusion-webui', {
+          'models/Stable-diffusion': ['model'],
+          'models/Lora': ['lora'],
+          'models/VAE': ['vae'],
+          'models/ControlNet': ['control'],
+          'models/ESRGAN': ['upscaler'],
+          embeddings: ['embedding'],
+        }),
+      },
+      {
+        id: 'invoke',
+        name: 'Invoke',
+        tool: 'Invoke',
+        folders: [
+          { path: '~/invokeai/models', holds: INVOKE },
+          // Invoke's own setting for where it lives, when it is not the default.
+          { path: '$INVOKEAI_ROOT/models', os: ['linux', 'darwin'], holds: INVOKE },
+          { path: '%INVOKEAI_ROOT%/models', os: ['win32'], holds: INVOKE },
+        ],
+      },
+    ],
+  },
 }
