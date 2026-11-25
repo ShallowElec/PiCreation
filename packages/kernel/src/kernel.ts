@@ -20,6 +20,7 @@ import { openSession } from './openSession'
 import type { KernelParts } from './parts'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
+import { Projects } from './projects'
 import { bindCalls } from './routes'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
@@ -86,6 +87,8 @@ export interface Kernel extends Api {
   share(id: string, key: string): Access | null
   /** A small JPEG of the picture `asset` in the file at `path`, as `thumbnail` makes and keeps them. */
   thumbnailAt(asset: string, path: string): Promise<Uint8Array | null>
+  /** A small JPEG of a picture of the project `key` names in the last `listProjects`; null for any other. */
+  libraryThumbnail(key: string, asset: string): Promise<Uint8Array | null>
   /** Stops the plugins and waits for the last save. */
   close(): Promise<void>
 }
@@ -166,6 +169,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const clients = new Clients((client) => asks.cancel((ask) => ask.client === client))
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
+  const projects = new Projects({
+    workspace,
+    prefs,
+    open: () => session?.project.dir ?? null,
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
 
   function current(): Session {
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
@@ -176,7 +185,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const start = await openSession(parts, dir, name)
     await session?.close()
     session = start()
-    await prefs.update({ lastProject: dir })
+    await projects.opened(dir)
   }
 
   const parts: KernelParts = {
@@ -185,6 +194,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     emit,
     prefs,
     workspace,
+    projects,
     current,
     openProject: async (dir, name) => {
       await openProject(dir, name)
@@ -246,6 +256,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return path && isPictureAsset(id) ? thumbnailAt(id, path) : null
     },
     thumbnailAt,
+    async libraryThumbnail(key, asset) {
+      const path = projects.pictureOf(key, asset)
+      return path ? thumbnailAt(asset, path) : null
+    },
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
     async close() {
@@ -269,9 +283,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await shares.load()
   await prefs.load()
   notice = await plugins.loadSecrets()
-  const { backend, projects, lastProject: last } = prefs.value
+  const { backend, projects: folder, lastProject: last } = prefs.value
   if (!options.backend && backend) backends.use(backend)
-  if (projects) workspace.projects = projects
+  if (folder) workspace.projects = folder
   let opened = false
   if (last) {
     try {

@@ -178,6 +178,13 @@ export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.ass
 /** What the picture shows, and what lines leaving it carry: the current result as far as its edit steps are current. */
 export const shownResult = (p: ImageParams): Result | Output | undefined => shown(currentResult(p), stepChain(p))
 
+/** A picture's box in world units: its width is the node's size, its height follows the picture's shape. */
+export function nodeRect(node: NodeRecord, p: ImageParams): { x: number; y: number; w: number; h: number } {
+  const result = shownResult(p)
+  const aspect = result ? result.height / result.width : p.recipe ? p.recipe.height / p.recipe.width : 0.75
+  return { x: node.position.x, y: node.position.y, w: p.size, h: p.size * aspect }
+}
+
 /** Every edge arriving at a node, with its role. Edges whose port is not a role are not inputs. */
 export function inputEdges(doc: ProjectDocument, node: string): { edge: EdgeRecord; role: Role }[] {
   const found: { edge: EdgeRecord; role: Role }[] = []

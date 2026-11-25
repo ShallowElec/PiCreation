@@ -26,7 +26,7 @@
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入，最大 32 MiB；返回结果的 JSON，或 `{ error, code }`。`code` 说明失败的原因，并决定状态码：`invalid` 400（请求体超限时是 413）、`not-found` 404、`conflict` 409、`refused` 422、`unavailable` 503（比如没有打开的项目），内核没料到的错误是 `internal` 500，同时写进日志。页面在 `x-picreation-client` 请求头里带上自己标签页的 id，处理函数从 `ctx.client` 拿到它。
 - 每个调用只在 `src/shared/calls/<领域>.ts` 里定义一次，带参数的 schema 和结果的类型；`src/shared/api.ts` 把它们合成 `CALLS`，页面的客户端、路由表和处理函数的类型都由它推出。内核在处理函数运行前按 schema 检查每个调用的参数，进程内调用和 HTTP 调用一样（`src/routes/index.ts`）。`createKernel` 只构建一次内核的各个部件（`src/parts.ts`），再由按领域划分的路由模块（`src/routes/<领域>.ts`）在这些部件之上处理调用。
 - 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`contributions`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`、`asks`）。
-- 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
+- 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里；`GET /library/<key>/thumbs/<id>` 是最近一次 `listProjects` 列出的项目里某张图的同样缩略图。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
 - 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
 
@@ -51,6 +51,8 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 ## 项目、图和生成
 
 一个项目是一个文件夹：`project.json` 存名字和文档，`assets/` 存所有图片（PNG、JPEG、WebP）、视频（MP4、WebM）和声音（WAV、MP3），文件名是字节的 SHA-256，格式由文件开头的字节判断（`packages/kernel/src/project.ts`）。内核打开上次用的项目，没有就打开项目文件夹里的 `未命名项目`（桌面应用里是 `文档/PiCreation`）；桌面应用里 `PICREATION_HOME` 可以把项目和偏好设置挪到别处。页面把命令发给内核的命令总线，并根据它的广播维护一份文档副本（`apps/desktop/src/renderer/store.ts`）；每次修改后内核都会保存项目。
+
+项目库（`packages/kernel/src/projects.ts`）包括项目文件夹下一层里每个有 `project.json` 的文件夹，以及最近打开过的 50 个项目，不论它们在哪里（偏好设置里的 `recentProjects`）。`listProjects` 为每个项目整理出画缩略岛所需的信息：名字、格式和保存它的应用版本、保存时间、在最近打开的项目里排第几、图的张数和 `assets/` 的字节数、所有图的外框，以及最大的 48 张图（一样大时新的优先）和每张图缩小显示的素材。文件夹已经不在的最近项目标为 `missing`；这个版本读不了的项目（比如格式更新的）在 `problem` 里说明原因。摘要保存在内存里，直到 `project.json` 改变。地址里用 `key` 指代项目，即项目文件夹路径的 SHA-256 的前 16 位十六进制，所以页面从不按路径请求文件。`trashProject` 把项目文件夹里的项目（打开着的除外）移到 `<projects>/.trash/<名字>-<UTC 的 yyyymmddHHMMss>/`；`restoreProject` 把它移回来，原名被占用时改名为 `<名字> 2`…；列出项目时会删掉在回收站里超过 30 天的项目。其他位置的项目在用户自己的文件夹里，所以 `forgetProject` 只把它从最近打开的项目里去掉。
 
 每个节点都是一张图（`type: "image"`，`packages/kernel/src/shared/image.ts`）；视频是会动的图。它的 params 包括：名字；配方（生成什么，`image` 或 `video`；描述、不要出现的内容、模型、档位、LoRA、采样器、调度器、步数、CFG、VAE、种子、尺寸、张数；视频的时长和帧率），导入的图为 `null`；历次生成的结果，每个结果记着生成它的配方、输入图和花费；当前结果；以及它在画布上的宽度。结果默认是图片，`kind` 为 `video` 或 `audio` 时记着时长，视频还有帧率和静止时显示的图（`poster`）。连线把源头的当前图作为参考、重绘的底图或要遵循的构图送进目标，送进视频时则作为它的首帧或尾帧（`to.port` 为 `reference`、`init`、`control`、`first` 或 `last`）；一张图只提供它所生成内容的输入口，并且只接受它的模型能做的（`connectBlocker`）。用户改了生成内容或模型后，`fitRecipe` 把配方调整到模型接受的范围内。每次修改图的 params 前，内核都会先校验；`image.setRecipe` 只改传入的那几个配方字段。“过时”是算出来的，不存储：当前结果的配方或输入图与节点现在的不同。
 

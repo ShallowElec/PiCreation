@@ -5,7 +5,8 @@
  * pictures at `GET /thumbs/<id>`, a running picture's newest preview at `GET /previews/<node>`, imports as
  * `POST /assets`, and the web UI itself from `webRoot`.
  *
- * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`.
+ * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
+ * library `GET /library/<key>/thumbs/<id>`, by the key `listProjects` gave it.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open.
@@ -331,6 +332,12 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
       })
       await download.send(writer(res))
       return res.end()
+    }
+    if (first === 'library' && rest) {
+      const [, key, asset] = rest.match(/^([0-9a-f]{16})\/thumbs\/([^/]+)$/) ?? []
+      const bytes = key && asset ? await kernel.libraryThumbnail(key, asset) : null
+      if (!bytes) return fail(res, 404, 'no such picture')
+      return res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': IMMUTABLE }).end(bytes)
     }
     if (first === 'previews' && rest) {
       const png = kernel.preview(decodeURIComponent(rest))

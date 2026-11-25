@@ -2,11 +2,12 @@ import { basename } from 'node:path'
 import type { KernelParts } from '../parts'
 import type { projectCalls } from '../shared/calls/project'
 import type { Handlers } from '../shared/rpc'
+import { NEW_PROJECT } from '../workspace'
 
-export function projectRoutes({ current, prefs, workspace, openProject }: KernelParts): Handlers<typeof projectCalls> {
+export function projectRoutes({ current, prefs, workspace, projects, openProject }: KernelParts): Handlers<typeof projectCalls> {
   return {
     async newProject() {
-      const name = await workspace.freeName()
+      const name = await workspace.freeName(NEW_PROJECT)
       await openProject(workspace.dirOf(name), name)
     },
     openProject: (dir) => openProject(dir, basename(dir)),
@@ -20,6 +21,10 @@ export function projectRoutes({ current, prefs, workspace, openProject }: Kernel
       await prefs.update({ projects: workspace.projects })
       return workspace.projects
     },
+    listProjects: () => projects.list(),
+    trashProject: (dir) => projects.trash(dir),
+    restoreProject: (batch) => projects.restore(batch),
+    forgetProject: (dir) => projects.forget(dir),
     saveSettings: (next) => prefs.update({ settings: next }),
     savePreferences: (next) => prefs.update({ preferences: next }),
   }
