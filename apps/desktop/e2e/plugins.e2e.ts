@@ -13,6 +13,15 @@ async function launch(pluginDir: string) {
   return { app, lines }
 }
 
+/**
+ * Waits for the plugin host's restarts one at a time: each wait then covers one host start (about 1 s, at most 1.6 s
+ * with eight workers), or the app's start and the first (at most 3.1 s). All of them in one wait come close to or past
+ * the poll's 5 s, as app start and four host starts take 5.2 s on the median.
+ */
+async function restarts(lines: string[], count: number) {
+  for (let n = 1; n <= count; n++) await expect.poll(() => lines).toContain(`[kernel] plugin host exited with code 3; restarting (${n}/3)`)
+}
+
 test('activates valid plugins in the plugin host and reports the ones that fail, without stopping the app', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
@@ -29,6 +38,7 @@ test('activates valid plugins in the plugin host and reports the ones that fail,
 test('turns off a plugin that crashes the host while activating twice, and activates the others after the restarts', async () => {
   const { app, lines } = await launch(fixtures('crashing'))
   try {
+    await restarts(lines, 2)
     await expect.poll(() => lines).toContain('[kernel] activated plugin test.good')
     expect(lines).toContain('[kernel] plugin test.crash was activating during 2 host crashes; it stays off')
     expect(lines.filter((l) => l.includes('restarting ('))).toEqual([
@@ -43,6 +53,7 @@ test('turns off a plugin that crashes the host while activating twice, and activ
 test('restarts a host that keeps crashing after activation three times, then leaves it stopped', async () => {
   const { app, lines } = await launch(fixtures('crash-later'))
   try {
+    await restarts(lines, 3)
     await expect.poll(() => lines).toContain('[kernel] plugin host exited with code 3; not restarting after 3 restarts')
     expect(lines.filter((l) => l.includes('restarting ('))).toHaveLength(3)
     await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
