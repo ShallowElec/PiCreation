@@ -2,7 +2,7 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     "apps/desktop": {
-      "entry": ["e2e/fixtures/**/host.ts"],
+      "entry": ["e2e/fixtures/**/host.ts", "scripts/screens.mjs"],
       "ignoreBinaries": ["Xvfb"]
     },
     "plugins/*": {
