@@ -4,7 +4,7 @@ import meinaMix from './fixtures/civitai-meinamix.json' with { type: 'json' }
 import realisticVision from './fixtures/civitai-realistic-vision.json' with { type: 'json' }
 import fluxKoda from './fixtures/huggingface-flux-koda.json' with { type: 'json' }
 import pixelArt from './fixtures/huggingface-pixel-art-xl.json' with { type: 'json' }
-import { onSite, SITES } from './sites'
+import { isDownload, onSite, SITES } from './sites'
 
 const { huggingface, civitai } = SITES
 const HF_API = 'https://huggingface.co/api/models/nerijs/pixel-art-xl'
@@ -45,6 +45,19 @@ describe('keeping the window on its site', () => {
     ['civitai', 'https://example.com/', false],
   ] as const)('%s: %s is on the site: %s', (site, url, on) => {
     expect(onSite(SITES[site], url)).toBe(on)
+  })
+})
+
+describe('letting a download redirect off the site', () => {
+  it.each([
+    ['huggingface', 'https://huggingface.co/nerijs/pixel-art-xl/resolve/main/pixel-art-xl.safetensors?download=true', true],
+    ['huggingface', 'https://huggingface.co/nerijs/pixel-art-xl/blob/main/pixel-art-xl.safetensors', false],
+    ['huggingface', 'https://evil.example/nerijs/pixel-art-xl/resolve/main/x.safetensors', false],
+    ['civitai', 'https://civitai.com/api/download/models/135931?fileId=99321', true],
+    ['civitai', 'https://civitai.com/api/v1/models/120096', false],
+    ['civitai', 'https://accounts.google.com/api/download/x', false],
+  ] as const)('%s: %s is a download address: %s', (site, url, download) => {
+    expect(isDownload(SITES[site], url)).toBe(download)
   })
 })
 

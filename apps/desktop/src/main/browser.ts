@@ -10,7 +10,7 @@ import { BrowserWindow, dialog, ipcMain, Menu, session, shell, type Session, typ
 import { onHosts, type ModelDownload } from '@picreation/kernel/shared/models'
 import { MODEL_SITES, type SiteId } from '../shared/shell'
 import { siteChannels } from '../shared/site'
-import { onSite, SITES, type Site, type SiteFile, type SiteModel } from './sites'
+import { isDownload, onSite, SITES, type Site, type SiteFile, type SiteModel } from './sites'
 
 type Download = (request: ModelDownload) => Promise<void>
 
@@ -144,8 +144,14 @@ export function openSite(id: SiteId, download: Download): void {
     event.preventDefault()
     leave(event.url)
   })
+  // A redirect off the site goes to the system browser, unless the navigation began on one of the site's download
+  // addresses: that redirect leads to where the file is stored, and will-download decides what to take over.
+  let started = ''
+  contents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) started = event.url
+  })
   contents.on('will-redirect', (event) => {
-    if (!event.isMainFrame || onSite(site, event.url)) return
+    if (!event.isMainFrame || onSite(site, event.url) || isDownload(site, started)) return
     event.preventDefault()
     leave(event.url)
   })

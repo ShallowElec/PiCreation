@@ -111,7 +111,10 @@ export interface DownloadRequest {
   sha256?: string
   /** Higher goes first; 0 when left out. */
   priority?: number
-  /** Sent with every request for it, e.g. Authorization or Cookie. Kept with the queue, never logged or shown. */
+  /**
+   * Sent with every request for it, e.g. Authorization or Cookie. Kept with the queue until the download is done or
+   * cancelled, never logged or shown.
+   */
   headers?: Record<string, string>
   /** For a download `into` the models: what the library should know of it once it is there. */
   model?: { kind?: ModelKind; architecture?: string; card?: Partial<ModelCard>; site?: string; page?: string }
