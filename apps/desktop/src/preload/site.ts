@@ -29,12 +29,14 @@ button.addEventListener('click', (event) => {
   if (event.isTrusted) ipcRenderer.send(siteChannels.install)
 })
 
-// Appended late, and again when the site's own scripts replaced the page body.
+// Appended once there is a body, and again whenever the site's own scripts have taken it out.
 const place = () => {
   if (!host.isConnected) document.body.append(host)
 }
 ipcRenderer.on(siteChannels.model, (_event, shown: boolean) => {
   button.textContent = LABEL
+  // A page found not to be a model's before its body was there cancels the button still waiting for it.
+  document.removeEventListener('DOMContentLoaded', place)
   if (!shown) host.remove()
   else if (document.body) place()
   else document.addEventListener('DOMContentLoaded', place, { once: true })

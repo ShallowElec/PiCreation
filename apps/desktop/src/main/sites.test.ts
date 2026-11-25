@@ -1,43 +1,50 @@
 import { describe, expect, it } from 'vitest'
 import blindbox from './fixtures/civitai-blindbox.json' with { type: 'json' }
+import meinaMix from './fixtures/civitai-meinamix.json' with { type: 'json' }
 import realisticVision from './fixtures/civitai-realistic-vision.json' with { type: 'json' }
 import fluxKoda from './fixtures/huggingface-flux-koda.json' with { type: 'json' }
 import pixelArt from './fixtures/huggingface-pixel-art-xl.json' with { type: 'json' }
 import { onSite, SITES } from './sites'
 
 const { huggingface, civitai } = SITES
+const HF_API = 'https://huggingface.co/api/models/nerijs/pixel-art-xl'
 
 describe('recognising a model page', () => {
   it.each([
-    [huggingface, 'https://huggingface.co/nerijs/pixel-art-xl', 'https://huggingface.co/api/models/nerijs/pixel-art-xl?blobs=true'],
+    ['huggingface', 'https://huggingface.co/nerijs/pixel-art-xl', `${HF_API}?blobs=true`],
+    ['huggingface', 'https://huggingface.co/nerijs/pixel-art-xl/discussions', `${HF_API}?blobs=true`],
+    ['huggingface', 'https://huggingface.co/nerijs/pixel-art-xl/tree/v1.0', `${HF_API}/revision/v1.0?blobs=true`],
     [
-      huggingface,
-      'https://huggingface.co/nerijs/pixel-art-xl/blob/main/pixel-art-xl.safetensors',
-      'https://huggingface.co/api/models/nerijs/pixel-art-xl?blobs=true',
+      'huggingface',
+      'https://huggingface.co/nerijs/pixel-art-xl/blob/refs%2Fpr%2F3/a.safetensors',
+      `${HF_API}/revision/refs%2Fpr%2F3?blobs=true`,
     ],
-    [huggingface, 'https://huggingface.co/nerijs', null],
-    [huggingface, 'https://huggingface.co/datasets/nerijs/pixelparti-128-v0.1', null],
-    [huggingface, 'https://huggingface.co/spaces/nerijs/pixel-art-xl', null],
-    [huggingface, 'http://huggingface.co/nerijs/pixel-art-xl', null],
-    [civitai, 'https://civitai.com/models/120096/pixel-art-xl?modelVersionId=135931', 'https://civitai.com/api/v1/models/120096'],
-    [civitai, 'https://civitai.com/models/120096', 'https://civitai.com/api/v1/models/120096'],
-    [civitai, 'https://civitai.com/models', null],
-    [civitai, 'https://civitai.com/images/1234567', null],
-    [civitai, 'https://civitai.com.example.org/models/120096', null],
-  ])('%#: asks %s', (site, page, api) => {
-    expect(site.api(new URL(page))).toBe(api)
+    ['huggingface', 'https://huggingface.co/nerijs', null],
+    ['huggingface', 'https://huggingface.co/datasets/nerijs/pixelparti-128-v0.1', null],
+    ['huggingface', 'https://huggingface.co/spaces/nerijs/pixel-art-xl', null],
+    ['huggingface', 'http://huggingface.co/nerijs/pixel-art-xl', null],
+    ['civitai', 'https://civitai.com/models/120096/pixel-art-xl?modelVersionId=135931', 'https://civitai.com/api/v1/models/120096'],
+    ['civitai', 'https://civitai.com/models/120096', 'https://civitai.com/api/v1/models/120096'],
+    ['civitai', 'https://civitai.com/models', null],
+    ['civitai', 'https://civitai.com/images/1234567', null],
+    ['civitai', 'https://civitai.com.example.org/models/120096', null],
+  ] as const)('%s: %s asks %s', (site, page, api) => {
+    expect(SITES[site].api(new URL(page))).toBe(api)
   })
 })
 
 describe('keeping the window on its site', () => {
   it.each([
-    ['https://huggingface.co/login', true],
-    ['https://cdn-lfs.hf.co/repos/x', true],
-    ['https://evilhuggingface.co/login', false],
-    ['http://huggingface.co/login', false],
-    ['https://example.com/', false],
-  ])('%s is on Hugging Face: %s', (url, on) => {
-    expect(onSite(huggingface, url)).toBe(on)
+    ['huggingface', 'https://huggingface.co/login', true],
+    ['huggingface', 'https://cdn-lfs.hf.co/repos/x', true],
+    ['huggingface', 'https://evilhuggingface.co/login', false],
+    ['huggingface', 'http://huggingface.co/login', false],
+    ['huggingface', 'https://accounts.google.com/', false],
+    ['civitai', 'https://b2.civitai.com/file/x.safetensors', true],
+    ['civitai', 'https://accounts.google.com/o/oauth2', true],
+    ['civitai', 'https://example.com/', false],
+  ] as const)('%s: %s is on the site: %s', (site, url, on) => {
+    expect(onSite(SITES[site], url)).toBe(on)
   })
 })
 
@@ -75,7 +82,6 @@ describe('Civitai', () => {
   it('maps a LoRA version to its kind, trigger words, safe cover and lower-case SHA-256', () => {
     expect(civitai.model(blindbox, new URL('https://civitai.com/models/25995/blindbox'))).toEqual({
       page: 'https://civitai.com/models/25995?modelVersionId=32988',
-      kind: 'lora',
       card: {
         name: 'blindbox/大概是盲盒 blindbox_v1_mix',
         cover: 'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/4b7a4f48-77a5-4f0f-745b-d80df908dc00/original=true/375787.jpeg',
@@ -86,8 +92,9 @@ describe('Civitai', () => {
         {
           name: 'blindbox_v1_mix.safetensors',
           url: 'https://civitai.com/api/download/models/32988?fileId=27171',
-          file: 'civitai/25995/blindbox_v1_mix.safetensors',
+          file: 'civitai/25995/32988/blindbox_v1_mix.safetensors',
           sha256: '525491e6289d1912839c0bb5e3c3c390fead13c46cdd435c1b6a6ab3ea9ac14f',
+          kind: 'lora',
         },
       ],
     })
@@ -98,7 +105,31 @@ describe('Civitai', () => {
     ['the newest version when the page names none', '', 'Realistic Vision V6.0 B1 V5.1 Hyper (VAE)', 2],
   ])('offers the files of %s', (_, query, name, files) => {
     const model = civitai.model(realisticVision, new URL(`https://civitai.com/models/4201/realistic-vision-v60-b1${query}`))
-    expect(model).toMatchObject({ kind: 'model', card: { name } })
+    expect(model.card.name).toBe(name)
     expect(model.files).toHaveLength(files)
+  })
+
+  it('takes a checkpoint’s VAE file for a VAE, not a checkpoint', () => {
+    const model = civitai.model(meinaMix, new URL('https://civitai.com/models/7240/meinamix'))
+    expect(model.files.map((f) => [f.name, f.kind])).toEqual([
+      ['Meina V12.safetensors', 'model'],
+      ['kl-f8-anime2.safetensors', 'vae'],
+    ])
+  })
+})
+
+describe('file names from an API', () => {
+  const hf = (rfilename: string) => ({ ...pixelArt, siblings: [{ rfilename }] })
+  const cv = (name: string) => ({
+    ...blindbox,
+    modelVersions: [{ ...blindbox.modelVersions[0]!, files: [{ ...blindbox.modelVersions[0]!.files[0]!, name }] }],
+  })
+  it.each([
+    ['huggingface', hf('../../escape.safetensors')],
+    ['huggingface', hf('/etc/escape.safetensors')],
+    ['civitai', cv('..\\escape.safetensors')],
+    ['civitai', cv('C:\\escape.safetensors')],
+  ] as const)('%s: a name leading out of its folder is not offered', (site, answer) => {
+    expect(SITES[site].model(answer, new URL('https://huggingface.co/nerijs/pixel-art-xl')).files).toEqual([])
   })
 })

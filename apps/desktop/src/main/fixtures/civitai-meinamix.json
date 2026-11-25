@@ -1,0 +1,53 @@
+{
+  "id": 7240,
+  "name": "MeinaMix",
+  "type": "Checkpoint",
+  "nsfw": false,
+  "modelVersions": [
+    {
+      "id": 948574,
+      "name": "V12 - Final",
+      "baseModel": "SD 1.5",
+      "files": [
+        {
+          "name": "Meina V12.safetensors",
+          "type": "Model",
+          "sizeKB": 2082667.759765625,
+          "primary": true,
+          "downloadUrl": "https://civitai.com/api/download/models/948574?fileId=855431",
+          "hashes": { "SHA256": "A5E5A941A3217247DBCECEEE5B67F8D6B1EF2514260E08A5757436BEC7035F93" }
+        },
+        {
+          "name": "kl-f8-anime2.safetensors",
+          "type": "VAE",
+          "sizeKB": 395099.1865234375,
+          "downloadUrl": "https://civitai.com/api/download/models/948574?type=VAE&format=SafeTensor",
+          "hashes": { "SHA256": "B8821A5D58746D1A6306ECC99EDA3B0268FF3DA84C40D18CE68698E3BD402635" }
+        }
+      ],
+      "images": [
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/c3baf04d-8088-47d1-8a10-ea84c2fa84ad/original=true/34463585.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 1024,
+          "height": 2048
+        },
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/c1d9b098-976c-429f-9749-a75658570629/original=true/34216734.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 1024,
+          "height": 2048
+        },
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/62e250cf-d123-4302-b5cb-14c75bebe08b/original=true/34216724.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 1024,
+          "height": 2048
+        }
+      ]
+    }
+  ]
+}

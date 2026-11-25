@@ -15,7 +15,7 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import type { ModelDownload } from '@picreation/kernel/shared/models'
 import { MODEL_SITES, shellChannels, type UpdatePreferences } from '../shared/shell'
-import { handleSites, openSite } from './browser'
+import { closeSites, handleSites, openSite } from './browser'
 import { Updates } from './updates'
 
 // Tests (and anyone who wants a separate setup) move everything the app writes under one folder.
@@ -198,6 +198,7 @@ async function openWindow(port: number, token: string): Promise<void> {
   })
   const opened = window
   opened.once('ready-to-show', () => opened.show())
+  opened.on('closed', closeSites)
   // The window only ever shows our own page: no pop-ups, no navigating away.
   // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
   opened.webContents.setWindowOpenHandler(({ url }) => {
