@@ -142,6 +142,13 @@ export class PluginHost {
     this.#send({ type: 'settings', id, settings })
   }
 
+  /** Tells a plugin its credentials changed. */
+  credentials(id: string, credentials: Credentials): void {
+    const plugin = this.#plugins.find((p) => p.id === id)
+    if (plugin) plugin.credentials = credentials
+    this.#send({ type: 'credentials', id, credentials })
+  }
+
   check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult> {
     return this.#call({ type: 'call', call: 0, backend, method: 'check', request, credentials }) as Promise<CheckResult>
   }
