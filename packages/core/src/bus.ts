@@ -1,14 +1,19 @@
 import type { Actor, CommandDef } from './commands'
 import { deepFreeze, emptyDocument, type Change, type ProjectDocument } from './document'
-import { revert, type HistoryEntry } from './history'
+import { rebase, revert, type Conflict, type HistoryEntry, type Write } from './history'
 import { CommandError, Transaction } from './transaction'
 
 export interface Invocation {
   command: string
   args: unknown
   actor: Actor
-  /** An agent's turn; its consecutive commands undo as one step. */
+  /**
+   * An agent's turn, a plugin action or an external agent's task. Its commands from one actor undo as one step, also
+   * when others edit in between, until the turn ends or anyone undoes or redoes.
+   */
   turn?: string
+  /** The name of the whole turn in the undo history; without it the turn is named after its first command. */
+  turnLabel?: string
   /** The revision the sender last saw. A write based on an older one is refused, so nobody edits what they have not seen. */
   baseRev?: number
 }
@@ -18,6 +23,21 @@ export interface Travel {
   actor: Actor
   baseRev?: number
 }
+
+/** The result of a successful undo or redo: the step's name and how many records keep someone else's later value. */
+export interface Undone {
+  label: string
+  kept: number
+}
+
+/** What undoing a step would do, worked out on the current document without changing it. */
+export interface UndoPreview {
+  label: string
+  conflicts: Conflict[]
+}
+
+/** The step a selective undo takes back: a turn's newest, or the newest an actor made, wherever it is in history. */
+export type UndoTarget = { turn: string } | { actor: Actor }
 
 export type Outcome =
   | { ok: true; result: unknown; rev: number }
@@ -60,8 +80,8 @@ export class CommandBus {
   #rev = 0
   #undo: HistoryEntry[] = []
   #redo: HistoryEntry[] = []
-  /** Set by undo and redo: the entry on top of the undo stack is closed, so no turn continues into it. */
-  #sealed = false
+  /** The entries of turns still running, which their next command joins wherever they are in history. */
+  readonly #open = new Set<HistoryEntry>()
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -112,7 +132,13 @@ export class CommandBus {
     const changes = tx.changes()
     if (changes.length > 0) {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
-      if (invocation.actor !== 'system') this.#record({ actor: invocation.actor, label: command.title, changes, ...turnOf(invocation) })
+      if (invocation.actor !== 'system')
+        this.#record({
+          actor: invocation.actor,
+          label: invocation.turnLabel ?? command.title,
+          changes: written(changes, this.#rev + 1),
+          ...turnOf(invocation),
+        })
       this.#commit(tx.document, invocation.actor, command.id, changes)
     }
     return { ok: true, result, rev: this.#rev }
@@ -120,41 +146,83 @@ export class CommandBus {
 
   /** Takes back the latest step that still has an effect, whoever made it; history is one timeline. */
   undo(travel: Travel): Outcome {
-    return this.#travel(travel, this.#undo, this.#redo, 'undo')
+    return this.#travel(travel, this.#undo, this.#redo, 'undo', undefined)
   }
 
   redo(travel: Travel): Outcome {
-    return this.#travel(travel, this.#redo, this.#undo, 'redo')
+    return this.#travel(travel, this.#redo, this.#undo, 'redo', undefined)
   }
 
-  #travel({ actor, baseRev }: Travel, from: HistoryEntry[], to: HistoryEntry[], command: 'undo' | 'redo'): Outcome {
+  /** Takes back the newest step of `turn` and leaves the steps made after it, so other actors' later edits survive. */
+  undoTurn(turn: string, travel: Travel): Outcome {
+    return this.#travel(travel, this.#undo, this.#redo, 'undo', { turn })
+  }
+
+  /** Takes back the newest step `actor` made and leaves the steps others made after it. */
+  undoByActor(actor: Actor, travel: Travel): Outcome {
+    return this.#travel(travel, this.#undo, this.#redo, 'undo', { actor })
+  }
+
+  /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */
+  undoPreview(target?: UndoTarget): UndoPreview | null {
+    for (const entry of this.#undo.toReversed()) {
+      if (!matches(entry, target)) continue
+      const { applied, conflicts } = revert(this.#doc, entry.changes)
+      if (applied.length > 0) return { label: entry.label, conflicts }
+    }
+    return null
+  }
+
+  /** Ends `turn`: its next command starts a step of its own. */
+  endTurn(turn: string): void {
+    for (const entry of this.#open) if (entry.turn === turn) this.#open.delete(entry)
+  }
+
+  #travel(
+    { actor, baseRev }: Travel,
+    from: HistoryEntry[],
+    to: HistoryEntry[],
+    command: 'undo' | 'redo',
+    target: UndoTarget | undefined,
+  ): Outcome {
     if (this.#stale(baseRev)) return this.#staleOutcome(baseRev)
-    // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
-    for (let entry = from.pop(); entry; entry = from.pop()) {
-      const { doc, applied } = revert(this.#doc, entry.changes)
+    for (let i = from.length - 1; i >= 0; i--) {
+      const entry = from[i]!
+      if (!matches(entry, target)) continue
+      // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
+      from.splice(i, 1)
+      this.#open.delete(entry)
+      const { doc, applied, conflicts } = revert(this.#doc, entry.changes)
+      // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
+      // way, undoing those steps later must put back what was there before this one, not this one's values.
+      if (command === 'undo') rebase(from, entry.changes)
       if (applied.length === 0) continue
-      // The turn ends here: an agent command after a person's undo or redo is a step of its own.
-      to.push({ actor: entry.actor, label: entry.label, changes: applied })
-      this.#sealed = true
+      // The step keeps its turn, so the turn can still be undone by name after a redo.
+      to.push({ ...entry, changes: written(applied, this.#rev + 1) })
+      // Every turn ends here: a command after an undo or redo is a step of its own.
+      this.#open.clear()
       this.#commit(doc, actor, command, applied)
-      return { ok: true, result: entry.label, rev: this.#rev }
+      const result: Undone = { label: entry.label, kept: conflicts.filter((c) => c.kind === 'kept').length }
+      return { ok: true, result, rev: this.#rev }
     }
     return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
   }
 
   #record(entry: HistoryEntry): void {
-    const last = this.#undo.at(-1)
-    if (!this.#sealed && entry.turn && last && last.turn === entry.turn && last.actor === entry.actor) {
-      this.#undo[this.#undo.length - 1] = { ...last, changes: deepFreeze([...last.changes, ...entry.changes]) }
-    } else {
-      this.#undo.push(entry)
+    const open = entry.turn ? [...this.#open].find((e) => e.turn === entry.turn && e.actor === entry.actor) : undefined
+    if (open) {
+      // The turn's latest command is the newest thing in history, so undo takes the turn back before older steps.
+      this.#undo.splice(this.#undo.indexOf(open), 1)
+      this.#open.delete(open)
+      entry = { ...open, changes: deepFreeze([...open.changes, ...entry.changes]) }
     }
-    this.#sealed = false
+    this.#undo.push(entry)
+    if (entry.turn) this.#open.add(entry)
     this.#redo = []
   }
 
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
-    // The same frozen list goes to history and to subscribers, so no subscriber can rewrite history.
+    // Frozen, and history keeps its own copies, so no subscriber can rewrite history.
     deepFreeze(changes)
     this.#doc = doc
     this.#rev += 1
@@ -195,6 +263,11 @@ export class CommandBus {
 }
 
 const turnOf = ({ turn }: Invocation) => (turn ? { turn } : {})
+
+const written = (changes: Change[], rev: number): Write[] => deepFreeze(changes.map((change) => ({ ...change, rev })))
+
+const matches = (entry: HistoryEntry, target: UndoTarget | undefined) =>
+  !target || ('turn' in target ? entry.turn === target.turn : entry.actor === target.actor)
 
 /** Arguments are JSON by contract (they cross processes as JSON), so a JSON round trip is a full copy. */
 const jsonCopy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T))
