@@ -17,7 +17,7 @@ afterEach(async () => {
 /** A plugin folder at `at` with the given manifest id and a marker file. */
 async function plugin(at: string, id: string, version = '1.0.0') {
   await mkdir(at, { recursive: true })
-  const manifest = { schemaVersion: 1, id, version, name: id, engines: { '@picreation/plugin-api': `^${API_VERSION}` } }
+  const manifest = { schemaVersion: 2, id, version, name: id, engines: { '@picreation/plugin-api': `^${API_VERSION}` } }
   await writeFile(join(at, 'manifest.json'), JSON.stringify(manifest))
   await writeFile(join(at, 'marker.txt'), version)
 }

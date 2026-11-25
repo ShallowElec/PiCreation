@@ -1,0 +1,19 @@
+import type { z } from 'zod'
+
+/** One kind of contribution a manifest declares under `contributes`. */
+export interface KindDef<V, D> {
+  /** The value under `contributes.<kind>` in manifest.json. */
+  schema: z.ZodType<V>
+  /** Flattens the value into index entries; ids are unique per plugin and kind. */
+  entries(value: V): { id: string; data: D }[]
+}
+
+/** Ties a kind's `entries` to the value its schema reads, so each kind file type-checks on its own. */
+export function defineKind<V, D>(def: KindDef<V, D>): KindDef<V, D> {
+  return def
+}
+
+/** Entries for a kind declared as a record, keyed by its keys. */
+export function byKey<D>(value: Record<string, D>): { id: string; data: D }[] {
+  return Object.entries(value).map(([id, data]) => ({ id, data }))
+}
