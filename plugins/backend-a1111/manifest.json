@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "picreation.a1111",
+  "version": "0.1.0",
+  "name": "AUTOMATIC1111 / Forge",
+  "engines": { "@picreation/plugin-api": "^0.3.0" },
+  "host": "host/index.ts",
+  "backends": [{ "id": "a1111", "name": "AUTOMATIC1111 / Forge" }],
+  "credentials": {
+    "url": {
+      "type": "text",
+      "title": "WebUI 地址",
+      "description": "以 --api 参数启动的 AUTOMATIC1111 或 Forge WebUI 的地址；留空时使用 http://127.0.0.1:7860。",
+      "optional": true
+    },
+    "auth": {
+      "type": "secret",
+      "title": "API 登录",
+      "description": "WebUI 以 --api-auth 启动时填写，格式与该参数相同：用户名:密码。",
+      "optional": true
+    }
+  }
+}
