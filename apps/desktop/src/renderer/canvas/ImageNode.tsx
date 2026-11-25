@@ -25,12 +25,16 @@ import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '../labels'
 import { duration } from '../motion'
 import { LAYER_WIDTH, type Rect } from './camera'
+import { STATUS_GAP } from './geometry'
 import { runLabel, statusOf } from './RecipeBar'
 
 export interface NodeActions {
   run(id: string): void
   cancel(id: string): void
 }
+
+/** What the status line under a picture says, or null when it shows none: only a recipe has runs to report on. */
+export const statusLine = (p: ImageParams, run: RunState | undefined, fresh: Freshness) => (p.recipe ? statusOf(run, fresh) : null)
 
 /** A line being dragged onto this picture: the socket it would land on, and why each role cannot be taken. */
 export interface DropZones {
@@ -193,7 +197,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
 
   const currentLiked = !!p.results[p.current]?.liked
   const older = p.results.filter((_, i) => i !== p.current).slice(-PEEK)
-  const said = p.recipe ? statusOf(run, freshness) : null
+  const said = statusLine(p, run, freshness)
   const style = {
     transform: `translate(${rect.x}px, ${rect.y}px)`,
     width: rect.w,
@@ -272,7 +276,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
       {currentLiked && !open && <span className="liked" aria-label="喜欢" />}
       {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
-        <div className="below" style={{ top: rect.h + 10 }}>
+        <div className="below" style={{ top: rect.h + STATUS_GAP }}>
           <span className={`status${said.bad ? ' bad' : ''}`}>{said.text}</span>
           {busy ? (
             <CancelButton small onClick={() => actions.cancel(node.id)} />

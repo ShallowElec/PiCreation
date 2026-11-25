@@ -4,15 +4,17 @@ import type { Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
-import { bounds, type Guide } from '../geometry'
+import { bounds, selectionBarAnchor, type Guide } from '../geometry'
 import { DraftBar, NodeBar } from '../RecipeBar'
 import { SelectionBar } from '../SelectionBar'
+import { useView, type View } from '../view'
 import type { FramePiece } from './FramesLayer'
 import type { Picture } from './NodesLayer'
 
 /** The bars under what is selected or drafted, the editing tools on the edited picture, and the snap guides. */
 export function BarsLayer({
   store,
+  view,
   draft,
   ghost,
   changeDraft,
@@ -35,12 +37,14 @@ export function BarsLayer({
   guides,
   selected,
   hidden,
+  showsStatus,
   soloFrame,
   membersOf,
   group,
   compare,
 }: {
   store: Store
+  view: View
   draft: Draft | null
   ghost: Rect | null
   changeDraft(update: (d: Draft) => Draft): void
@@ -67,6 +71,8 @@ export function BarsLayer({
   guides: Guide[] | null
   selected: ReadonlySet<string>
   hidden: ReadonlyMap<string, string>
+  /** The picture shows a status line under it. */
+  showsStatus(id: string): boolean
   /** The one selected frame, if what is selected is one frame. */
   soloFrame: FramePiece | undefined
   membersOf(id: string): string[]
@@ -78,7 +84,7 @@ export function BarsLayer({
   // Several pictures selected: the bar under them acts on all of them.
   const multiple = [...selected].flatMap((id) => {
     const rect = byId.get(id)?.rect
-    return rect && !hidden.has(id) ? [{ id, rect }] : []
+    return rect && !hidden.has(id) ? [{ id, rect, showsStatus: showsStatus(id) }] : []
   })
   const multipleBox = bounds(multiple.map((m) => m.rect))
   const quiet = still && !depth && !draft
@@ -109,9 +115,9 @@ export function BarsLayer({
       {editing && edited && <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />}
       {guides && <Guides guides={guides} />}
       {quiet && multiple.length >= 2 && multipleBox && (
-        <Anchor x={multipleBox.x} y={multipleBox.y + multipleBox.h} w={0}>
+        <ClearOfStatus view={view} box={multipleBox} members={multiple}>
           <SelectionBar store={store} items={multiple} onGroup={group} onCompare={compare} />
-        </Anchor>
+        </ClearOfStatus>
       )}
       {quiet && soloFrame && (
         <Anchor x={soloFrame.box.x} y={soloFrame.box.y + soloFrame.box.h} w={0}>
@@ -131,6 +137,29 @@ function Anchor({ x, y, w, children }: { x: number; y: number; w: number; childr
     >
       {children}
     </div>
+  )
+}
+
+/**
+ * Holds the bar under several pictures below their status lines too, so each one's run button stays in reach. A status
+ * line keeps its size on screen, so the bar follows the camera's zoom as it changes, not the coarse zoom React has.
+ */
+function ClearOfStatus({
+  view,
+  box,
+  members,
+  children,
+}: {
+  view: View
+  box: Rect
+  members: { rect: Rect; showsStatus: boolean }[]
+  children: ReactNode
+}) {
+  const zoom = useView(view, (v) => v.camera.z)
+  return (
+    <Anchor x={box.x} y={selectionBarAnchor(box, members, zoom)} w={0}>
+      {children}
+    </Anchor>
   )
 }
 

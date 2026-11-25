@@ -324,6 +324,36 @@ test('several selected pictures can be grouped, and moving the group moves the p
   }
 })
 
+test('with two pictures selected side by side, the run button under each stays clickable below their bar', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    // A draft left by clicking away is made but not run, so it says it is not made yet, with its run button.
+    for (const [x, prompt] of [
+      [0.3, '甲'],
+      [0.6, '乙'],
+    ] as const) {
+      await window.mouse.dblclick((size[0] ?? 0) * x, (size[1] ?? 0) * 0.3)
+      await window.keyboard.type(prompt)
+      await window.mouse.click((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.9)
+    }
+    // 乙 is selected once it is made; Shift adds 甲.
+    const pictures = window.locator('.node')
+    await expect(pictures).toHaveCount(2)
+    await expect(pictures.nth(1)).toHaveClass(/\bselected\b/)
+    await pictures.first().click({ modifiers: ['Shift'] })
+    await expect(window.locator('.selection-bar')).toContainText('已选 2 张')
+    await expect(window.locator('.node .below .status')).toHaveText(['尚未生成', '尚未生成'])
+    // The bar starts at the left picture, so its status line is the one the bar would cover.
+    await pictures.first().locator('.below').getByRole('button', { name: '生成' }).click()
+    await expect(node(window, '甲')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a box dragged from empty canvas selects the pictures it reaches into and no others', async () => {
   const app = await launch()
   try {

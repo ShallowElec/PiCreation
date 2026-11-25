@@ -6,7 +6,7 @@
 import { StarField } from '@picreation/starry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { connectBlocker, kindOf, readImage, roles, rolesFor, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { connectBlocker, freshness, kindOf, readImage, roles, rolesFor, shownResult, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { duration } from '../motion'
@@ -21,7 +21,7 @@ import { incoming, type Incoming } from './incoming'
 import { openDelivery } from '../chrome/ExportCard'
 import { settle, type Awaiting } from './awaiting'
 import { editFrame } from './EditLayer'
-import type { NodeActions } from './ImageNode'
+import { statusLine, type NodeActions } from './ImageNode'
 import { LAYERS, type Flight } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
@@ -1113,6 +1113,11 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
   }
 
+  const showsStatus = (id: string) => {
+    const p = byId.get(id)?.p
+    return !!p && statusLine(p, runs.get(id), freshness(doc, id)) !== null
+  }
+
   const ghost = draft ? draftRect(draft) : null
   const edges = lines(doc, hidden, rectOf, draft, ghost)
   const link = gesture?.kind === 'link' ? gesture : null
@@ -1191,6 +1196,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         <Mount id="canvas.world.bars">
           <BarsLayer
             store={store}
+            view={view}
             draft={draft}
             ghost={ghost}
             changeDraft={changeDraft}
@@ -1213,6 +1219,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
             guides={gesture?.kind === 'move' ? gesture.guides : null}
             selected={selected}
             hidden={hidden}
+            showsStatus={showsStatus}
             soloFrame={soloFrame ? frameById.get(soloFrame) : undefined}
             membersOf={membersOfFrame}
             group={groupSelected}
