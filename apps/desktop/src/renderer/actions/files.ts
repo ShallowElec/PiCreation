@@ -1,0 +1,111 @@
+/** Files and folders the user chooses or is handed: projects, plugins, recipe files, and pictures for other apps. */
+import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { assetUrl } from '@picreation/kernel/shared/api'
+import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
+import { api } from '../bridge'
+import { pickPath, shell } from '../shell'
+import type { Store } from '../store'
+import { toast } from '../toast'
+import { send } from './commands'
+import { pngOf } from './incoming'
+
+/** Asks for a project folder and opens it; the page loads anew with it. */
+export async function openProject(): Promise<void> {
+  const dir = await pickPath('folder', '打开项目')
+  if (dir) await api.openProject(dir)
+}
+
+/** Asks for a new folder for new projects; returns it, or null when the user cancels. */
+export async function moveProjects(): Promise<string | null> {
+  const dir = await pickPath('folder', '新项目放在哪里')
+  return dir && api.moveProjects(dir)
+}
+
+/** Asks for a plugin folder or archive and installs it; returns its name, or null when the user cancels. */
+export async function installPlugin(kind: 'folder' | 'archive'): Promise<string | null> {
+  const source =
+    kind === 'archive' ? await pickPath('file', '选择插件压缩包', ['zip', 'tgz', 'gz']) : await pickPath('folder', '选择插件文件夹')
+  return source && api.installPlugin(source)
+}
+
+/** Hands the user a file: a browser downloads it, the desktop app asks where to save it. */
+export function download(url: string, name = ''): void {
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+}
+
+/** Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. */
+export function exportRecipeFile(store: Store, ids: string[]): void {
+  const { doc, backend, project } = store.state
+  const file = recipeFile(doc, ids, backend.models)
+  if (!file) {
+    toast('所选的图都是导入的图，没有配方可导出')
+    return
+  }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }))
+  download(url, `${file.pictures.length === 1 ? (file.pictures[0]?.name ?? '') : project.name}${RECIPE_EXTENSION}`)
+  // The download has its own copy once it starts; the address is only needed until then.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  toast(`已导出 ${file.pictures.length} 张图的配方`)
+}
+
+/** Lets the user choose one file; null when they cancel. In the desktop app the chooser is the system's own. */
+function chooseFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = accept
+    input.addEventListener('change', () => resolve(input.files?.[0] ?? null))
+    input.addEventListener('cancel', () => resolve(null))
+    input.click()
+  })
+}
+
+/**
+ * Adds the pictures of a recipe file's `text` centred on `at`, not made yet, with the lines among them, as one undo
+ * step. A model the backend does not have is kept and shows as unavailable on its picture. Returns the new pictures' ids.
+ */
+export async function pasteRecipes(store: Store, text: string, at: { x: number; y: number }): Promise<string[]> {
+  const plan = importRecipes(text, at)
+  if (typeof plan === 'string') {
+    toast(plan)
+    return []
+  }
+  const outcome = await send('canvas.paste', plan)
+  if (!outcome.ok) return []
+  const models = new Set(store.state.backend.models.map((m) => m.id))
+  const missing = plan.nodes.filter((n) => n.params.recipe && !models.has(n.params.recipe.model)).length
+  const count = plan.nodes.length
+  toast(missing ? `已导入 ${count} 张图的配方，其中 ${missing} 张所用的模型在当前后端不可用。` : `已导入 ${count} 张图的配方，尚未生成。`)
+  return (outcome.result as { ids: string[] }).ids
+}
+
+/** Asks for a recipe file and adds its pictures centred on `at` as `pasteRecipes` does. */
+export async function importRecipeFile(store: Store, at: { x: number; y: number }): Promise<string[]> {
+  const file = await chooseFile(`${RECIPE_EXTENSION},.json,application/json`)
+  return file ? pasteRecipes(store, await file.text(), at) : []
+}
+
+/**
+ * Puts picture `id`'s image, as it shows, on the system clipboard as a PNG for other apps, with `text` beside it: through
+ * the desktop app's shell, or where a browser allows a page to write pictures.
+ */
+export async function copyImage(store: Store, id: string, text: string): Promise<void> {
+  const p = readImage(store.state.doc.nodes[id])
+  const shown = p && shownResult(p)
+  // A video goes on the clipboard as its poster, the picture other apps can take.
+  const still = shown && stillOf(shown)
+  if (!still) return
+  const png = fetch(assetUrl(still)).then(async (res) => pngOf(await res.blob()))
+  if (shell) return shell.copyImage(await png, text)
+  // Without a secure origin (a kernel reached over the network by its address) the browser keeps the clipboard to text.
+  if (!navigator.clipboard?.write) return
+  // The picture is handed over as a promise, so the write starts while the copy still counts as the user's.
+  const item = new ClipboardItem({
+    'image/png': png.then((b) => new Blob([b as Uint8Array<ArrayBuffer>], { type: 'image/png' })),
+    'text/plain': new Blob([text], { type: 'text/plain' }),
+  })
+  await navigator.clipboard.write([item])
+}
