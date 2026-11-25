@@ -30,7 +30,7 @@ function display(): Promise<string> {
     const server = spawn('Xvfb', ['-displayfd', '1', '-nolisten', 'tcp', '-screen', '0', '640x480x24'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    // The watchdog's stdin closes however this worker ends, killed by a signal included, and it then stops the server.
+    // The watchdog's stdin closes however this worker ends, even when a signal kills it, and it then stops the server.
     spawn('sh', ['-c', 'read -r _; kill "$0"', String(server.pid)], { stdio: ['pipe', 'ignore', 'ignore'] })
     let errors = ''
     server.stderr.on('data', (chunk: Buffer) => (errors += chunk.toString()))
