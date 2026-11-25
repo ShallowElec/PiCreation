@@ -93,9 +93,18 @@ export class PluginHost {
   }
 
   /** Stops the host for good, e.g. to start one with another set of plugins; what it was doing is called off. */
-  stop(): void {
+  /**
+   * Stops the host for good. Resolves once its process has exited, so nothing it was writing in a plugin's data folder
+   * is still being written when the caller goes on, e.g. to delete that folder.
+   */
+  stop(): Promise<void> {
     this.#quitting = true
-    this.#host?.kill()
+    const child = this.#host
+    const gone =
+      child && child.exitCode === null && child.signalCode === null
+        ? new Promise<void>((resolve) => child.once('exit', () => resolve()))
+        : Promise.resolve()
+    child?.kill()
     for (const pending of this.#pending.values()) pending.reject(new Error('插件正在重新加载'))
     this.#pending.clear()
     for (const backend of this.#backends) {
@@ -103,6 +112,7 @@ export class PluginHost {
       this.#events.library(backend, null)
     }
     this.#backends.clear()
+    return gone
   }
 
   /** Tells the plugins the model library changed. */

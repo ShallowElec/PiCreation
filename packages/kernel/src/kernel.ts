@@ -320,7 +320,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   /** Stops the plugins and loads them again, after one was turned on or off, installed or removed. */
   async function reloadPlugins(): Promise<void> {
-    host?.stop()
+    await host?.stop()
     host = null
     await loadPlugins()
   }
@@ -611,7 +611,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     markLogsSeen: async () => logs.markSeen(),
     async close() {
       clearInterval(checking)
-      host?.stop()
+      await host?.stop()
       host = null
       await queue.close()
       await library.close()
