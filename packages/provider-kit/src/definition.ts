@@ -28,20 +28,11 @@ import { z } from 'zod'
 /** The definition format this app reads. */
 const PROVIDER_SCHEMA_VERSION = 1
 
-const capabilities = [
-  'text-to-image',
-  'image-to-image',
-  'inpaint',
-  'outpaint',
-  'upscale',
-  'references',
-  'control',
-  'text-to-video',
-  'image-to-video',
-  'last-frame',
-  'video-extend',
-  'text-to-audio',
-] as const
+/**
+ * A capability by its name: one of plugin-api's known tasks (`KnownCapability`, such as `text-to-image` or
+ * `remove-background`), or one a step plugin asks for by a name of its own.
+ */
+const capability = z.string().regex(/^[a-z][a-z0-9-]*$/, 'a capability is a task name in lower case, such as text-to-image')
 
 const path = z.string().regex(/^[\w$-]+(\[\])?(\.[\w$-]+(\[\])?)*$/, 'a path is dotted keys, with [] for each item of an array')
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
@@ -132,7 +123,7 @@ const price = z.strictObject({
       tier: z.string().optional(),
       /** `1024x1024`. */
       sizes: z.array(z.string().regex(/^\d+x\d+$/)).optional(),
-      capability: z.enum(capabilities).optional(),
+      capability: capability.optional(),
     })
     .optional(),
 })
@@ -163,7 +154,7 @@ const model = z.strictObject({
   cost: operation.shape.cost,
   params: params.optional(),
   /** What it can do, each with the operation that does it: its capabilities are these keys. */
-  uses: z.partialRecord(z.enum(capabilities), z.strictObject({ operation: z.string(), params: params.optional() })),
+  uses: z.record(capability, z.strictObject({ operation: z.string(), params: params.optional() })),
 })
 
 const providerSchema = z
