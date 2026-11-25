@@ -73,6 +73,11 @@ export class KeptRuns {
     return this.#runs.size === before ? this.#saving : this.#save()
   }
 
+  /** Waits for every save asked for so far. */
+  saved(): Promise<void> {
+    return this.#saving
+  }
+
   /** Saves one after another, so an older list never lands after a newer one. */
   #save(): Promise<void> {
     const data = JSON.stringify(this.list())

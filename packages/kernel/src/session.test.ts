@@ -128,6 +128,14 @@ describe('Session', () => {
     expect(freshness(session.bus.document, id)).toBe('fresh')
   })
 
+  it('has the finished run forgotten on disk once a flush returns', async () => {
+    const { session, create, idle } = await open()
+    session.runs.start([create(params())])
+    await idle()
+    await session.flush()
+    expect((await KeptRuns.open(join(dir, 'runs.json'), () => undefined)).list()).toEqual([])
+  })
+
   it('keeps a finished run when undo takes back the edit made before it', async () => {
     const { session, create, idle } = await open()
     const id = create(params())

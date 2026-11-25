@@ -120,7 +120,7 @@ export class Session {
 
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
   flush(): Promise<void> {
-    return this.project.saved()
+    return Promise.all([this.project.saved(), this.#kept.saved()]).then(() => undefined)
   }
 
   /** Queues the runs kept from before, to finish what they started. */
