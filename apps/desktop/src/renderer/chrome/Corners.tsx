@@ -20,7 +20,7 @@ import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { LogPanel } from './LogPanel'
-import { SettingsCard, type Section } from './SettingsCard'
+import { SettingsCard } from './settings/SettingsCard'
 
 type Panel = 'project' | 'queue' | 'zoom' | 'logs'
 
@@ -38,9 +38,9 @@ export function Corners({ store, view }: { store: Store; view: View }) {
   const active = shown.filter((r) => r.state !== 'failed').length
   const failed = shown.filter((r) => r.state === 'failed').length
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
-  const [card, setCard] = useState<Section | null>(null)
+  const [card, setCard] = useState<string | null>(null)
   const backend = useStore(store, (s) => s.backend)
-  const openCard = (section: Section) => {
+  const openCard = (section: string) => {
     setPanel(null)
     setCard(section)
   }
