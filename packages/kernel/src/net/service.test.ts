@@ -90,11 +90,12 @@ describe('Net', () => {
     expect(seen.filter((s) => s.auth)).toEqual(seen.filter((s) => !s.url.startsWith('/mirror/')))
   })
 
-  it.each<[string, boolean, number, string[]]>([
-    ['stays on the origin by default', false, 503, ['/meta']],
-    ['asks the mirrors when told to', true, 200, ['/meta', '/mirror/meta']],
-  ])('fetches metadata: %s', async (_, mirrors, status, asked) => {
-    const response = await net().fetch(`${base}/meta`, { mirrors })
+  it.each<[string, Partial<MirrorSettings>, { mirrors?: boolean }, number, string[]]>([
+    ['stays on the origin by default', {}, {}, 503, ['/meta']],
+    ['stays on the origin by default, even past a picked mirror', picked, {}, 503, ['/meta']],
+    ['asks the mirrors when told to', {}, { mirrors: true }, 200, ['/meta', '/mirror/meta']],
+  ])('fetches metadata: %s', async (_, settings, init, status, asked) => {
+    const response = await net(settings).fetch(`${base}/meta`, init)
     expect(response.status).toBe(status)
     expect(seen.map((s) => s.url)).toEqual(asked)
   })

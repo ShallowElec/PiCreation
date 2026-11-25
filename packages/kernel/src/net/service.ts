@@ -65,6 +65,8 @@ const SPEED_MS = 1000
 /** A metadata request answers within seconds on a working line; one that takes longer is better retried by the user. */
 const FETCH_TIMEOUT = 20_000
 const NONE: ReadonlyMap<Source, number> = new Map()
+/** Keeps a request on its canonical URLs, even past a mirror the user picked. */
+const ORIGIN_ONLY: MirrorSettings = { mirrors: 'off', picks: {} }
 
 export class Net {
   readonly #deps: NetDeps
@@ -165,7 +167,8 @@ export class Net {
     const { mirrors = false, timeoutMs = FETCH_TIMEOUT, signal, headers, method, body } = init
     const timeout = AbortSignal.timeout(timeoutMs)
     const abort = signal ? AbortSignal.any([signal, timeout]) : timeout
-    const sources = await this.#sources([url], headers && { [new URL(url).origin]: headers }, { checked: mirrors })
+    const scoped = headers && { [new URL(url).origin]: headers }
+    const sources = await this.#sources([url], scoped, { checked: true }, mirrors ? undefined : ORIGIN_ONLY)
     const route = await this.#health.route([...sources.keys()], {}, abort)
     const tried = new Set<Source>()
     let answer: Response | undefined
@@ -207,14 +210,18 @@ export class Net {
     return (await response.json()) as T
   }
 
-  /** The sources `urls` expand to under the rules and settings of now, each with the candidate it came from. */
+  /**
+   * The sources `urls` expand to under the rules of now and `settings`, by default the user's, each with the candidate
+   * it came from.
+   */
   async #sources(
     urls: string[],
     headers: Record<string, Record<string, string>> | undefined,
     file: { sha256?: string; checked?: boolean },
+    settings?: MirrorSettings,
   ): Promise<Map<Source, Candidate>> {
     const rules = await this.#deps.rules()
-    const { mirrors = 'auto', picks = {} } = this.#deps.settings()
+    const { mirrors = 'auto', picks = {} } = settings ?? this.#deps.settings()
     return new Map(
       expand(urls, rules, { mirrors, picks }, file).map((candidate) => {
         // A mirror is a third party: a credential for the origin must never reach it.
