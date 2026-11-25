@@ -20,13 +20,25 @@ const request: GenerateRequest = {
   height: 512,
   dir: '/out',
 }
-const source = { path: '/m.safetensors', architecture: 'sd1' }
+const sources = new Map([
+  ['/m.safetensors', { path: '/m.safetensors', architecture: 'sd1' }],
+  ['/sd1-lora.safetensors', { path: '/sd1-lora.safetensors', architecture: 'sd1' }],
+  ['/sdxl-lora.safetensors', { path: '/sdxl-lora.safetensors', architecture: 'sdxl' }],
+])
 
 describe('the app’s request, in the server’s terms', () => {
   it('redraws a picture where its mask is white, and only with a picture to redraw', () => {
-    const inpaint = serverParams({ ...request, init: { path: '/init.png', strength: 0.7 }, mask: '/mask.png' }, source, '/out/p.png')
+    const inpaint = serverParams({ ...request, init: { path: '/init.png', strength: 0.7 }, mask: '/mask.png' }, sources, '/out/p.png')
     expect(inpaint).toMatchObject({ init: { path: '/init.png', strength: 0.7 }, mask: '/mask.png' })
-    expect(serverParams({ ...request, mask: '/mask.png' }, source, '/out/p.png')).not.toHaveProperty('mask')
+    expect(serverParams({ ...request, mask: '/mask.png' }, sources, '/out/p.png')).not.toHaveProperty('mask')
+  })
+
+  it('passes the LoRAs of the model’s family with their strengths, and refuses one of another family', () => {
+    const lora = (id: string) => ({ ...request, loras: [{ id, strength: 0.8 }] })
+    expect(serverParams(lora('/sd1-lora.safetensors'), sources, '/out/p.png')).toMatchObject({
+      loras: [{ path: '/sd1-lora.safetensors', strength: 0.8 }],
+    })
+    expect(() => serverParams(lora('/sdxl-lora.safetensors'), sources, '/out/p.png')).toThrow('与模型不是同一系列')
   })
 })
 
