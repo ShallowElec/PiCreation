@@ -1,0 +1,140 @@
+import type { ProjectDocument } from '@picreation/core'
+import type { RunState } from '@picreation/kernel/shared/api'
+import { freshness } from '@picreation/kernel/shared/image'
+import { Onboarding } from '../../chrome/Onboarding'
+import type { Store } from '../../store'
+import { cardCentre, toScreen, worldTransform, type Point, type Rect } from '../camera'
+import { CompareView } from '../CompareView'
+import { EditBar } from '../EditLayer'
+import { spanned } from '../geometry'
+import { CardFlight, LAYERS, type Flight } from '../Layers'
+import { Minimap } from '../Minimap'
+import { Mount } from '../Mount'
+import type { View } from '../view'
+import type { Picture } from './NodesLayer'
+
+/**
+ * What is drawn flat on the window over the world: the minimap in its corner, the editing timeline at the bottom, and
+ * on the stage comparing, the selection box, cards out of the open picture's stack, the first-run constellation and
+ * the empty canvas's hint. Each of the three places is a mount of its own.
+ */
+export function ScreenLayer({
+  store,
+  view,
+  doc,
+  runs,
+  empty,
+  depth,
+  drafting,
+  showMinimap,
+  mapPictures,
+  mapFrames,
+  mapSelected,
+  editing,
+  onStep,
+  exitEdit,
+  comparing,
+  closeCompare,
+  rectOf,
+  marquee,
+  open,
+  pulled,
+  world,
+  back,
+  onboarding,
+  onboardingDone,
+  onFirstPicture,
+}: {
+  store: Store
+  view: View
+  doc: ProjectDocument
+  runs: ReadonlyMap<string, RunState>
+  /** The canvas has no pictures. */
+  empty: boolean
+  /** A picture is open in depth. */
+  depth: boolean
+  /** A new picture is being written. */
+  drafting: boolean
+  showMinimap: boolean
+  mapPictures: Rect[]
+  mapFrames: Rect[]
+  mapSelected: Rect[]
+  editing: { node: string; step: string | null } | null
+  onStep(step: string | null): void
+  exitEdit(): void
+  comparing: string[] | null
+  closeCompare(): void
+  rectOf(id: string): Rect | null
+  /** Where a box being dragged to select started and is now, on screen. */
+  marquee: { start: Point; now: Point } | null
+  /** The picture open in depth. */
+  open: Picture | undefined
+  pulled: readonly Flight[]
+  /** The world layer, where the cards out of the stack fly. */
+  world: HTMLElement | null
+  back(layer: number): void
+  onboarding: boolean | null
+  onboardingDone(): void
+  onFirstPicture(): void
+}) {
+  /** The world layer's transform as the camera is now, with `rect` the open picture's. */
+  const worldNow = (rect: Rect) => {
+    const o = view.open
+    return worldTransform(view.camera, view.viewport, o ? { rect, depth: o.depth, focus: o.focus, count: LAYERS.length } : undefined)
+  }
+  const box = marquee ? spanned(marquee.start, marquee.now) : null
+  return (
+    <>
+      <Mount id="canvas.screen.corner">
+        {showMinimap && !empty && !depth && <Minimap view={view} pictures={mapPictures} frames={mapFrames} selected={mapSelected} />}
+      </Mount>
+      <Mount id="canvas.screen.bottom">
+        {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onExit={exitEdit} />}
+      </Mount>
+      <Mount id="canvas.screen.stage">
+        {comparing && (
+          <CompareView
+            store={store}
+            ids={comparing}
+            viewport={view.viewport}
+            from={(id) => {
+              const r = rectOf(id)
+              if (!r) return null
+              const at = toScreen(view.camera, r)
+              return { x: at.x, y: at.y, w: r.w * view.camera.z, h: r.h * view.camera.z }
+            }}
+            onClose={closeCompare}
+          />
+        )}
+        {box && <div className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
+        {open &&
+          world &&
+          pulled.map((flight) => (
+            <CardFlight
+              key={flight.layer}
+              store={store}
+              id={open.node.id}
+              flight={flight}
+              rect={open.rect}
+              run={runs.get(open.node.id)}
+              freshness={freshness(doc, open.node.id)}
+              world={world}
+              worldMatrix={() => new DOMMatrix(worldNow(open.rect))}
+              centre={() =>
+                cardCentre(view.camera, view.viewport, open.rect, flight.layer, view.open?.layer ?? flight.layer, LAYERS.length)
+              }
+              viewport={view.viewport}
+              onBack={() => back(flight.layer)}
+            />
+          ))}
+        {onboarding && !drafting && <Onboarding store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
+        {empty && !drafting && !onboarding && (
+          <div className="empty">
+            <p>双击任意处，新建一张图</p>
+            <p className="hint">或者把图片拖进来、粘贴进来</p>
+          </div>
+        )}
+      </Mount>
+    </>
+  )
+}
