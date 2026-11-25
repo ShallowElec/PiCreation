@@ -53,6 +53,7 @@ import { EditBar, editFrame, EditTool } from './EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from './ImageNode'
 import { CardFlight, LayerCards, LAYERS, type Flight } from './Layers'
 import { DraftBar, NodeBar, othersOf } from './RecipeBar'
+import { useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 
 type Gesture =
@@ -91,9 +92,6 @@ const COAST_WINDOW = 80
 /** A pause, in ms, after which the next wheel event starts a new gesture. */
 const WHEEL_GAP = 250
 
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-
 /** Distance from `p` to the nearest point of `r`, 0 inside it. */
 const distance = (r: Rect, p: Point) => Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.w), Math.max(r.y - p.y, 0, p.y - r.y - r.h))
 
@@ -118,7 +116,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const worldRef = useRef<HTMLDivElement>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
   const sky = useRef<StarField | null>(null)
-  const space = useRef(false)
   const gestureRef = useRef<Gesture | null>(null)
   /** Where the pointer is over the canvas, on screen; null when it is elsewhere. Pasted things land there. */
   const pointer = useRef<Point | null>(null)
@@ -1051,133 +1048,86 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     else if (!id) startDraft(toWorld(view.camera, local(e)))
   }
 
-  // Keys. Typing in a field keeps its keys, except Escape.
-  useEffect(() => {
-    // Settings open over the canvas: its keys are the settings card's.
-    const covered = () => document.documentElement.dataset['modal'] !== undefined
-    const down = (e: KeyboardEvent) => {
-      // Settings or the comparison over the canvas: the keys are theirs.
-      if (covered() || comparingRef.current) return
-      const mod = e.metaKey || e.ctrlKey
-      const typing = isTyping(e.target)
-      if (e.key === 'Escape') {
-        if (draftRef.current) setDraft(null)
-        else if (editingRef.current) exitEdit()
-        else if (view.open) view.closeDepth()
-        else {
-          setSelection(NOTHING)
-          setEdgeSelected(null)
-        }
-        return
-      }
-      if (typing) return
-      const key = e.key.toLowerCase()
-      if (e.code === 'Space') {
-        space.current = true
-        rootRef.current?.classList.add('panning')
-        e.preventDefault()
-      } else if (mod && key === 'z') {
-        e.preventDefault()
-        void (e.shiftKey ? act.redo() : act.undo())
-      } else if (mod && key === 'y') {
-        e.preventDefault()
-        void act.redo()
-      } else if (view.open) {
-        const digit = Number(e.key)
-        if (digit >= 1 && digit <= LAYERS.length) focusLayer(digit - 1)
-        else if (e.key === 'ArrowDown') focusLayer(view.open.layer + 1)
-        else if (e.key === 'ArrowUp') focusLayer(view.open.layer - 1)
-        else if (mod && e.key === 'Enter') runPicture(view.open.node)
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
-        else if (selected.size) void act.remove([...selected])
-      } else if (mod && e.key === 'Enter') {
-        e.preventDefault()
-        if (solo) runPicture(solo)
-        else void act.run(store, [...selected])
-      } else if (e.key === 'Enter' && solo) {
-        openDepth(solo)
-      } else if (key === 'c' && !mod && !e.shiftKey) {
-        compareSelected()
-      } else if (key === 'l' && e.shiftKey && !mod) {
-        store.set({ onlyLiked: !store.state.onlyLiked })
-      } else if (key === 'l' && !mod && selected.size) {
-        // Liked if any was not: one key both marks a selection and, pressed again, clears it.
-        const ids = [...selected].filter((i) => byId.has(i))
-        const all = ids.every((i) => {
-          const p = byId.get(i)?.p
-          return p?.results[p.current]?.liked
-        })
-        void act.like(store, ids, !all)
-      } else if (mod && key === 'e' && selected.size) {
-        e.preventDefault()
-        openDelivery(store, 'export', [...selected])
-      } else if (mod && key === 'd') {
-        e.preventDefault()
-        if (solo) variant(solo)
-      } else if (mod && key === 'g') {
-        e.preventDefault()
-        if (e.shiftKey) {
+  const space = useCanvasKeys(
+    {
+      comparing: comparing !== null,
+      drafting: draft !== null,
+      editing: editing !== null,
+      depth: openNode !== null,
+      selected: selected.size > 0,
+      cancelDraft: () => setDraft(null),
+      exitEdit,
+      closeDepth: () => view.closeDepth(),
+      deselect: () => {
+        setSelection(NOTHING)
+        setEdgeSelected(null)
+      },
+      handlers: {
+        undo: () => void act.undo(),
+        redo: () => void act.redo(),
+        // The digit's place on the keyboard: that is what the binding matched.
+        layer: (e) => focusLayer(Number(e.code.at(-1)) - 1),
+        layerDown: () => view.open && focusLayer(view.open.layer + 1),
+        layerUp: () => view.open && focusLayer(view.open.layer - 1),
+        runOpen: () => view.open && runPicture(view.open.node),
+        remove: () => {
+          if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
+          else if (selected.size) void act.remove([...selected])
+        },
+        run: () => {
+          if (solo) runPicture(solo)
+          else void act.run(store, [...selected])
+        },
+        openDepth: () => solo && openDepth(solo),
+        compare: () => compareSelected(),
+        onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
+        like: () => {
+          // Liked if any was not: one key both marks a selection and, pressed again, clears it.
+          const ids = [...selected].filter((i) => byId.has(i))
+          const all = ids.every((i) => {
+            const p = byId.get(i)?.p
+            return p?.results[p.current]?.liked
+          })
+          void act.like(store, ids, !all)
+        },
+        export: () => openDelivery(store, 'export', [...selected]),
+        variant: () => solo && variant(solo),
+        group: () => groupSelected(),
+        ungroup: () => {
           const ungroup = [...selected].filter((i) => frameById.has(i))
           if (ungroup.length) void act.remove(ungroup)
-        } else groupSelected()
-      } else if (mod && key === 'a') {
+        },
+        selectAll: () => setSelection(new Set(items.map((i) => i.node.id))),
+        fitAll: () => fitTo(null),
+        fitSelection: () => fitTo(selected.size ? selected : null),
+        zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
+        zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
+        zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
+      },
+      // Pictures go to the clipboard as text, so a copy can be pasted into another project.
+      copy: (e, cut) => {
+        if (view.open) return
+        const copied = copy(doc, selected, store.state.project.dir)
+        if (!copied || !e.clipboardData) return
         e.preventDefault()
-        setSelection(new Set(items.map((i) => i.node.id)))
-      } else if (e.shiftKey && e.code === 'Digit1') fitTo(null)
-      else if (e.shiftKey && e.code === 'Digit2') fitTo(selected.size ? selected : null)
-      else if (mod && e.key === '0') {
+        const text = JSON.stringify(copied)
+        e.clipboardData.setData('text/plain', text)
+        // One picture also goes as an image, for chat apps and image editors; pasting here still takes the pictures.
+        const [only] = copied.nodes
+        if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, text).catch(act.failed)
+        if (cut) void act.remove(copied.nodes.map((n) => n.key))
+      },
+      paste: (e) => {
+        const data = e.clipboardData
+        if (busyElsewhere() || !data) return
+        const what = incoming([...data.files], (type) => data.getData(type))
+        if (!what) return
         e.preventDefault()
-        const c = center()
-        const at = toScreen(view.camera, c)
-        view.glide(zoomAt(view.camera, at, 1 / view.camera.z))
-      } else if (mod && (e.key === '=' || e.key === '+' || e.key === '-')) {
-        e.preventDefault()
-        view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, e.key === '-' ? 1 / 1.5 : 1.5), 200)
-      }
-    }
-    const up = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        space.current = false
-        rootRef.current?.classList.remove('panning')
-      }
-    }
-    // Pictures go to the clipboard as text, so a copy can be pasted into another project.
-    const copyOut = (e: ClipboardEvent, cut: boolean) => {
-      if (covered() || isTyping(e.target) || view.open) return
-      const copied = copy(doc, selected, store.state.project.dir)
-      if (!copied || !e.clipboardData) return
-      e.preventDefault()
-      const text = JSON.stringify(copied)
-      e.clipboardData.setData('text/plain', text)
-      // One picture also goes as an image, for chat apps and image editors; pasting here still takes the pictures.
-      const [only] = copied.nodes
-      if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, text).catch(act.failed)
-      if (cut) void act.remove(copied.nodes.map((n) => n.key))
-    }
-    const onCopy = (e: ClipboardEvent) => copyOut(e, false)
-    const onCut = (e: ClipboardEvent) => copyOut(e, true)
-    const paste = (e: ClipboardEvent) => {
-      const data = e.clipboardData
-      if (covered() || isTyping(e.target) || busyElsewhere() || !data) return
-      const what = incoming([...data.files], (type) => data.getData(type))
-      if (!what) return
-      e.preventDefault()
-      bringIn(what, pointer.current ? toWorld(view.camera, pointer.current) : center())
-    }
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    window.addEventListener('paste', paste)
-    window.addEventListener('copy', onCopy)
-    window.addEventListener('cut', onCut)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-      window.removeEventListener('paste', paste)
-      window.removeEventListener('copy', onCopy)
-      window.removeEventListener('cut', onCut)
-    }
-  })
+        bringIn(what, pointer.current ? toWorld(view.camera, pointer.current) : center())
+      },
+    },
+    rootRef,
+  )
 
   /** Compares the selected pictures, left to right and top to bottom as they lie on the canvas. */
   const compareSelected = () => {
