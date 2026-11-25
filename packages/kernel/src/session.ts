@@ -20,9 +20,10 @@ import {
   type Recipe,
   type Result,
 } from './shared/image'
-import { editOf, engineSize, outputSize, shown, staleSteps, stepBlocker, stepName, type Edit, type Output, type Size } from './shared/steps'
+import { editOf, engineSize, outputSize, shown, staleSteps, stepBlocker, stepName, type Output, type Size } from './shared/steps'
 import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
+import type { Redraw } from './edits'
 import { appCommands } from './commands'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Project } from './project'
@@ -38,7 +39,7 @@ const SOUND_STRIP = { width: 1024, height: 256 }
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
-  checkEdit(recipe: Recipe, step: Edit, size: Size): Promise<CheckResult>
+  checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult>
   newRecipe(): Recipe
 }
 
@@ -133,9 +134,10 @@ export class Session {
     const checks: Promise<CheckResult>[] = []
     let input: Size = first
     for (const { step } of staleSteps(links)) {
-      const size = engineSize(step, input)
-      if (size) checks.push(this.#backends.checkEdit(recipe, editOf(step), size))
-      input = outputSize(step, input)
+      const edit = editOf(step)
+      const size = engineSize(edit, input)
+      if (size && edit.kind !== 'adjust') checks.push(this.#backends.checkEdit(recipe, edit, size))
+      input = outputSize(edit, input)
     }
     return (await Promise.all(checks)).flatMap((c) => c.cost ?? [])
   }

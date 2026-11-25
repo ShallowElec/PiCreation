@@ -20,8 +20,8 @@ import type {
 } from '@picreation/plugin-api'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
 import type { Input, Recipe } from './shared/image'
-import type { Edit, Size, Step } from './shared/steps'
-import { runEdit, type Bitmap, type Codec, type Engine } from './edits'
+import type { Size, Step } from './shared/steps'
+import { engineAsk, runEdit, type Bitmap, type Codec, type Engine, type Redraw } from './edits'
 
 /** One run: a node's recipe and inputs as they were when the run was asked for. */
 export interface Job {
@@ -194,6 +194,13 @@ function editRequest(recipe: Recipe, o: Parameters<Engine>[2], size: Size, mask:
     ...(mask ? { mask: join(dir, 'mask.png') } : {}),
     dir: join(dir, 'out'),
   }
+}
+
+/** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
+function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean): string | null {
+  const can = catalog.models.find((m) => m.id === model)?.capabilities ?? catalog.capabilities
+  if (can.includes(masked ? 'inpaint' : 'image-to-image')) return null
+  return masked ? '当前模型不能局部重绘' : '当前模型不能重绘'
 }
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
@@ -375,21 +382,13 @@ export class Backends {
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
   }
 
-  /**
-   * Whether the engine call of edit `step` drawing a picture of `size` would run, and what it would cost. An upscale
-   * redraws all of its picture; the others only what their mask lets through.
-   */
-  async checkEdit(recipe: Recipe, step: Edit, size: Size): Promise<CheckResult> {
-    const { backend, calls, credentials } = this.#ready(recipe.model)
-    const strength = step.kind === 'inpaint' || step.kind === 'upscale' ? step.strength : 1
-    const request = editRequest(
-      recipe,
-      { prompt: recipe.prompt, strength, seed: null },
-      size,
-      step.kind !== 'upscale',
-      join(tmpdir(), 'picreation-check'),
-    )
-    return calls.check(backend, request, credentials)
+  /** Whether the engine call of edit `step` drawing a picture of `size` would run, and what it would cost. */
+  async checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult> {
+    const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
+    const ask = engineAsk(step, recipe.prompt)
+    const blocker = redrawBlocker(catalog, recipe.model, ask.masked)
+    if (blocker) return { ok: false, reason: blocker }
+    return calls.check(backend, editRequest(recipe, ask, size, ask.masked, join(tmpdir(), 'picreation-check')), credentials)
   }
 
   /** The backend that runs `model`, ready to take a request; the active one when no backend offers it. */
@@ -474,9 +473,8 @@ export class Backends {
     progress: (progress: RunProgress) => void,
   ): Promise<{ bitmap: Bitmap; seed: number; cost?: Cost }> {
     const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
-    const needs = mask ? 'inpaint' : 'image-to-image'
-    const can = catalog.models.find((m) => m.id === recipe.model)?.capabilities ?? catalog.capabilities
-    if (!can.includes(needs)) throw new Error(mask ? '当前模型不能局部重绘' : '当前模型不能重绘')
+    const blocker = redrawBlocker(catalog, recipe.model, !!mask)
+    if (blocker) throw new Error(blocker)
     const dir = await mkdtemp(join(tmpdir(), 'picreation-edit-'))
     try {
       const request = editRequest(recipe, o, init, !!mask, dir)

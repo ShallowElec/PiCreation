@@ -1,9 +1,9 @@
 import { join } from 'node:path'
-import type { GenerateRequest, LibraryState } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, LibraryState } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
-import type { Codec } from './edits'
+import type { Codec, Redraw } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials } from './backend'
 
 const recipe: Recipe = {
@@ -190,8 +190,8 @@ describe('Backends', () => {
   })
 
   describe('edit steps', () => {
-    /** Backends whose only one is ready, offers model `m` for redrawing, and is reached through `calls`. */
-    function editing(calls: Partial<BackendCalls>) {
+    /** Backends whose only one is ready, offers model `m` for redrawing as `can` says, and is reached through `calls`. */
+    function editing(calls: Partial<BackendCalls>, can: Capability[] = ['image-to-image', 'inpaint']) {
       const backends = new Backends(
         'cloud',
         () => [],
@@ -202,7 +202,7 @@ describe('Backends', () => {
       backends.catalog('cloud', {
         ready: true,
         models: [{ id: 'm', name: 'm', tiers: ['high'] }],
-        capabilities: ['image-to-image', 'inpaint'],
+        capabilities: can,
         vaes: [],
         loras: [],
         samplers: [],
@@ -212,16 +212,26 @@ describe('Backends', () => {
       return backends
     }
 
+    // The picture's description is 灯塔; a step's own prompt replaces it.
     it.each([
-      ['inpaint', 1, true],
-      ['outpaint', 1, true],
-      ['upscale', 0.3, false],
-    ] as const)('checks the engine call of a %s step as the step would make it', async (kind, strength, masked) => {
+      ['inpaint', { strength: 0.6 }, { prompt: '灯塔', init: { strength: 0.6 } }, true],
+      ['outpaint', { prompt: '海浪' }, { prompt: '海浪', init: { strength: 1 } }, true],
+      ['upscale', {}, { prompt: '灯塔', init: { strength: 0.3 } }, false],
+    ] as const)('checks the engine call of a %s step as the step would make it', async (kind, settings, asked, masked) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
-      await editing({ check }).checkEdit({ ...recipe, model: 'm' }, newEdit(kind), { width: 512, height: 384 })
+      const step = { ...newEdit(kind), ...settings } as Redraw
+      await editing({ check }).checkEdit({ ...recipe, model: 'm' }, step, { width: 512, height: 384 })
       const request = check.mock.calls[0]?.[1]
-      expect(request).toMatchObject({ kind: 'image', model: 'm', width: 512, height: 384, init: { strength } })
+      expect(request).toMatchObject({ kind: 'image', model: 'm', width: 512, height: 384, ...asked })
       expect(request?.mask !== undefined).toBe(masked)
+    })
+
+    it('says a redraw the model cannot do will not run, without asking the backend', async () => {
+      const check = vi.fn(async () => ({ ok: true }))
+      const step = newEdit('inpaint') as Redraw
+      const result = await editing({ check }, ['image-to-image']).checkEdit({ ...recipe, model: 'm' }, step, { width: 512, height: 384 })
+      expect(result).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
+      expect(check).not.toHaveBeenCalled()
     })
 
     it('keeps what the engine call of a step cost', async () => {

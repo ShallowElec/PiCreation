@@ -249,10 +249,10 @@ describe('Session', () => {
   describe('edit steps', () => {
     const adjust = (id: string, brightness = 0): Step => ({ id, on: true, ...newEdit('adjust'), brightness }) as Step
 
-    /** A made picture with `steps`, and a function that runs them and waits. */
-    async function edited(steps: Step[]) {
+    /** A made picture with `steps`, of the size `recipe` says, and a function that runs them and waits. */
+    async function edited(steps: Step[], recipe: Partial<ImageParams['recipe'] & object> = {}) {
       const opened = await open()
-      const id = opened.create(params({ count: 1 }))
+      const id = opened.create(params({ count: 1, ...recipe }))
       opened.session.runs.start([id])
       await opened.idle()
       opened.session.execute({ command: 'image.setSteps', args: { id, steps } })
@@ -312,13 +312,16 @@ describe('Session', () => {
     it('estimates the steps out of date by each engine call they would make, at the size each would draw', async () => {
       const steps = [
         { ...adjust('a'), crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90 },
-        { id: 'o', on: true, ...newEdit('outpaint'), pad: { left: 0, top: 0, right: 16, bottom: 0 } },
+        { id: 'i', on: true, ...newEdit('inpaint'), mask: `${'0'.repeat(64)}.png` },
+        { id: 'o', on: true, ...newEdit('outpaint'), pad: { left: 0, top: 0, right: 10, bottom: 0 } },
         { id: 'u', on: true, ...newEdit('upscale') },
       ] as Step[]
-      const { session, id } = await edited(steps)
-      // 96×64 cropped to 48×64 and turned to 64×48; extended to 80×48; upscaled twice. The adjust needs no engine.
-      expect(await session.stepsCost(id)).toEqual([yuan(0.5), yuan(0.5)])
-      expect(checked).toEqual(['outpaint 80×48', 'upscale 160×96'])
+      const { session, id } = await edited(steps, { width: 100, height: 70 })
+      // 100×70 cropped to 50×70 and turned to 70×50, which the inpaint draws at 80×64 on the engine's grid of 16 and
+      // cuts back; the outpaint extends it to 80×50 and keeps the grid's padding, 80×64; upscaled twice. The adjust
+      // needs no engine.
+      expect(await session.stepsCost(id)).toEqual([yuan(0.5), yuan(0.5), yuan(0.5)])
+      expect(checked).toEqual(['inpaint 80×64', 'outpaint 80×64', 'upscale 160×128'])
     })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
