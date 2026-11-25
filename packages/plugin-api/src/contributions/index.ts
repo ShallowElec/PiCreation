@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import { backends } from './backends'
 import { credentials } from './credentials'
+import { editSteps } from './editSteps'
 import { mirrors } from './mirrors'
 import { settings } from './settings'
 
 /** Every kind a manifest may declare under `contributes`. A new kind is a file of its own and a line here. */
-export const KINDS = { backends, settings, credentials, mirrors } as const
+export const KINDS = { backends, settings, credentials, mirrors, editSteps } as const
 
 export type Kind = keyof typeof KINDS
 /** What an index entry of each kind carries besides its id. */

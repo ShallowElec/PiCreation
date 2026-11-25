@@ -28,6 +28,11 @@ describe('KINDS', () => {
       ],
     ],
     ['mirrors', ['mirrors/huggingface.json'], [{ id: 'mirrors/huggingface.json', data: { file: 'mirrors/huggingface.json' } }]],
+    [
+      'editSteps',
+      [{ id: 'flip', name: '翻转', hue: 22, version: 1, media: ['image'], settings: {}, defaults: {} }],
+      [{ id: 'flip', data: { name: '翻转', hue: 22, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} } }],
+    ],
   ])('%s entries are keyed by what each declares', (kind, value, expected) => {
     const def = KINDS[kind]
     // Each kind's entries take its own schema's value; the table mixes kinds, so parse and flatten per kind.
