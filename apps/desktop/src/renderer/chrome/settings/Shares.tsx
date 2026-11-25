@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react'
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import { shareUrl, type ShareInfo } from '@picreation/kernel/shared/delivery'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { Heart } from '../../icons'
+import { copyLink, loopback, LOOPBACK_NOTE } from '../ExportCard'
+import { Foot, Group, Row } from './primitives'
+
+/** The open project's share links, newest first, with what viewers did with them; they change as viewers like. */
+export function ShareList() {
+  const [shares, setShares] = useState<ShareInfo[] | null>(null)
+  const [revoking, setRevoking] = useState<string | null>(null)
+  useEffect(() => {
+    const stop = api.on('shares', setShares)
+    void api.listShares().then(setShares, act.failed)
+    return stop
+  }, [])
+  if (!shares) return null
+  return (
+    <>
+      <Group title="分享链接" note={loopback ? LOOPBACK_NOTE : undefined}>
+        {shares.length === 0 ? (
+          <Row label="尚未分享" note="在画布上选中图片，点击选择栏中的「分享」即可创建只读链接。" />
+        ) : (
+          <ul className="library">
+            {shares.map((s) => {
+              const likes = s.pictures.reduce((n, p) => n + p.likes.length, 0)
+              return (
+                <li key={s.id} className="library-item share">
+                  <div className="library-text">
+                    <span className="library-name">
+                      {s.title}
+                      <span className="badge">{s.pictures.length} 张</span>
+                    </span>
+                    <small>{`创建于 ${new Date(s.created).toLocaleString()} · 访问 ${s.views} 次 · 喜欢 ${likes} 次`}</small>
+                    <span className="share-pictures">
+                      {s.pictures.map((p, i) => {
+                        const names = p.likes.flatMap((l) => (l.name ? [l.name] : []))
+                        const anonymous = p.likes.length - names.length
+                        const who = [...names, ...(anonymous ? [`${anonymous} 位未署名的访客`] : [])].join('、')
+                        return (
+                          <span
+                            key={i}
+                            className="share-picture"
+                            data-tip={p.likes.length ? `${p.name}：${who} 喜欢` : `${p.name}：暂无喜欢`}
+                          >
+                            <img src={thumbUrl(p.asset)} alt={p.name} />
+                            {p.likes.length > 0 && (
+                              <span className="share-likes">
+                                <Heart filled />
+                                {p.likes.length}
+                              </span>
+                            )}
+                          </span>
+                        )
+                      })}
+                    </span>
+                  </div>
+                  <span className="links">
+                    <button className="link" onClick={() => void copyLink(shareUrl(location.origin, s))}>
+                      复制链接
+                    </button>
+                    {revoking === s.id ? (
+                      <button className="link bad" onClick={() => void api.revokeShare(s.id).catch(act.failed)}>
+                        确认撤销
+                      </button>
+                    ) : (
+                      <button className="link quiet-link" onClick={() => setRevoking(s.id)}>
+                        撤销
+                      </button>
+                    )}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Group>
+      <Foot text="撤销后链接立即失效，访客无法再打开；项目中的图片不受影响。">{null}</Foot>
+    </>
+  )
+}
