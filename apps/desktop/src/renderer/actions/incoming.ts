@@ -1,0 +1,111 @@
+/** Bringing pictures in from files, the clipboard or the web, each with the recipe its file carries. */
+import { IMAGE, nameFromPrompt, readImage, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import type { PictureInfo, RecipeSource } from '@picreation/kernel/shared/api'
+import { api } from '../bridge'
+import type { Rect } from '../canvas/camera'
+import { nodeRect, placeAround } from '../canvas/geometry'
+import type { Source } from '../canvas/incoming'
+import type { Store } from '../store'
+import { toast } from '../toast'
+import { connect, failed, send } from './commands'
+import { allRects, NODE_SIZE } from './image'
+
+/** The picture formats a project stores. */
+const IMPORTABLE = new Set(['image/png', 'image/jpeg', 'image/webp'])
+
+/** A picture as PNG bytes, by drawing it: for formats a project does not store, and for the system clipboard. */
+export async function pngOf(blob: Blob): Promise<Uint8Array> {
+  const bitmap = await createImageBitmap(blob)
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('无法读取这张图片')
+  context.drawImage(bitmap, 0, 0)
+  bitmap.close()
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+}
+
+/** The tools whose recipes a picture file can carry, as the user knows them. */
+const SOURCE_NAMES: Record<RecipeSource, string> = { PiCreation: 'PiCreation', A1111: 'A1111 / Forge', ComfyUI: 'ComfyUI' }
+
+/** Stores one picture brought in and returns its asset and the name its file or address suggests. */
+async function bring(source: Source): Promise<{ asset: string; name: string }> {
+  if ('file' in source) {
+    const { file } = source
+    if (!file.type.startsWith('image/')) throw new Error(`「${file.name}」不是图片，没有导入`)
+    const bytes = IMPORTABLE.has(file.type) ? new Uint8Array(await file.arrayBuffer()) : await pngOf(file)
+    // A picture pasted from the clipboard comes as "image.png", which says nothing.
+    const stem = file.name.replace(/\.[^.]+$/, '')
+    return { asset: await api.importImage(bytes), name: stem && stem !== 'image' ? stem : '导入的图' }
+  }
+  const { url } = source
+  if (url.startsWith('data:')) {
+    const type = url.slice(5, url.indexOf(';'))
+    const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1).replace(/\s/g, '')), (c) => c.charCodeAt(0))
+    return { asset: await api.importImage(IMPORTABLE.has(type) ? bytes : await pngOf(new Blob([bytes]))), name: '导入的图' }
+  }
+  const file = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '').replace(/\.[^.]+$/, '')
+  return { asset: await api.importUrl(url), name: file || '网页图片' }
+}
+
+/** Where pictures brought in go: around a point, or beside picture `into`, feeding it in `role`. */
+export type Landing = { at: { x: number; y: number } } | { into: string; role: Role }
+
+/** The top-left corners pictures of `sizes` brought in take: around the point, or to the left of the picture they feed. */
+export function placeIncoming(store: Store, sizes: { w: number; h: number }[], landing: Landing, view?: Rect): { x: number; y: number }[] {
+  let at = 'at' in landing ? landing.at : null
+  if ('into' in landing) {
+    const node = store.state.doc.nodes[landing.into]
+    const p = readImage(node)
+    const r = node && p ? nodeRect(node, p) : null
+    // Far enough left that the new picture's bar, wider than the picture, leaves the target's own words clear.
+    at = r && { x: r.x - 160 - NODE_SIZE / 2, y: r.y + r.h / 2 }
+  }
+  return at ? placeAround(sizes, at, allRects(store), view) : []
+}
+
+/**
+ * Brings pictures in, side by side where `landing` says, clear of the pictures there and inside `view` when there is
+ * room, as one undo step. A picture whose file carries its recipe gets it, so it can be made again; one that fails is
+ * named and skipped. Returns the new pictures' ids.
+ */
+export async function importPictures(store: Store, sources: Source[], landing: Landing, view?: Rect): Promise<string[]> {
+  const brought: { asset: string; name: string; info: PictureInfo }[] = []
+  for (const source of sources) {
+    try {
+      const { asset, name } = await bring(source)
+      brought.push({ asset, name, info: await api.pictureInfo(asset) })
+    } catch (error) {
+      failed(error)
+    }
+  }
+  if (!brought.length) return []
+  const sizes = brought.map(({ info }) => ({ w: NODE_SIZE, h: (NODE_SIZE * info.height) / info.width }))
+  const places = placeIncoming(store, sizes, landing, view)
+  if (!places.length) return []
+  const nodes = brought.map(({ asset, name, info }, i) => {
+    const { recipe, width, height } = info
+    // Made with a known seed: the picture is what its recipe gives, until the recipe changes.
+    const made = recipe && recipe.seed !== null ? { made: { recipe, inputs: [], seed: recipe.seed } } : {}
+    const params: ImageParams = {
+      name: info.name ?? (recipe ? nameFromPrompt(recipe.prompt) : name),
+      recipe,
+      results: [{ asset, width, height, ...made }],
+      current: 0,
+      size: NODE_SIZE,
+      steps: [],
+      outputs: {},
+    }
+    return { key: String(i), type: IMAGE, position: places[i], params }
+  })
+  const outcome = await send('canvas.paste', { nodes, edges: [] })
+  if (!outcome.ok) return []
+  const ids = (outcome.result as { ids: string[] }).ids
+  if ('into' in landing) for (const id of ids) await connect(store, id, landing.into, landing.role)
+  const read = brought.flatMap((b) => (b.info.recipe ? [b.info.recipe] : []))
+  const from = [...new Set(brought.flatMap((b) => (b.info.source ? [SOURCE_NAMES[b.info.source]] : [])))].join('、')
+  const models = new Set(store.state.backend.models.map((m) => m.id))
+  const missing = read.filter((r) => !models.has(r.model)).length
+  const unavailable = missing ? `，${read.length === 1 ? '' : `其中 ${missing} 张`}所用的模型在当前后端不可用` : ''
+  if (read.length) toast(`${brought.length === 1 ? '已读取配方' : `已读取 ${read.length} 张图的配方`}（来源：${from}）${unavailable}`)
+  return ids
+}
