@@ -11,6 +11,7 @@ import { toast } from '../toast'
 function explain(outcome: Extract<Outcome, { ok: false }>): string {
   if (outcome.code === 'invalid_args' && outcome.message.startsWith('图的参数不对')) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
+  if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
   return '没做成，这一步没有生效'
 }

@@ -24,6 +24,7 @@ import {
 import { editOf, engineSize, outputSize, shown, staleSteps, stepBlocker, stepName, type Output, type Size } from './shared/steps'
 import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
+import { authorizer, type Grants } from './permissions'
 import type { Redraw } from './edits'
 import { appCommands } from './commands'
 import { estimate } from './estimate'
@@ -73,7 +74,8 @@ export class Session {
   /** Where a failed save of the kept runs is reported. */
   readonly #keepError: (error: unknown) => void
 
-  constructor(project: Project, backends: SessionBackends, events: SessionEvents, newId: () => string, kept: KeptRuns) {
+  /** `grants` are the kernel's; the bus checks them for actors other than the person and the app. */
+  constructor(project: Project, backends: SessionBackends, events: SessionEvents, newId: () => string, kept: KeptRuns, grants: Grants) {
     this.project = project
     this.#backends = backends
     this.#kept = kept
@@ -83,7 +85,12 @@ export class Session {
       (...args: A) => {
         if (!this.#closed) fn(...args)
       }
-    this.bus = new CommandBus([...builtinCommands, ...appCommands], { newId, document: project.document, onListenerError: events.error })
+    this.bus = new CommandBus([...builtinCommands, ...appCommands], {
+      newId,
+      document: project.document,
+      onListenerError: events.error,
+      authorize: authorizer(grants),
+    })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     this.runs = new RunQueue({
       job: (node, kind) => (kind === 'steps' ? this.#stepsRun(node) : this.#generateRun(node)),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { CommandBus, type Broadcast, type Invocation } from './bus'
+import { CommandBus, type Broadcast, type BusOptions, type Invocation } from './bus'
 import { builtinCommands } from './builtins'
 import { defineCommand } from './commands'
 import { emptyDocument } from './document'
@@ -10,9 +10,9 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup() {
+function setup(options: Pick<BusOptions, 'authorize'> = {}) {
   let n = 0
-  const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow })
+  const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
   const create = (extra: Partial<Invocation> = {}) => {
     const outcome = run('node.create', { type: 'generate', position: { x: 0, y: 0 } }, extra)
@@ -59,11 +59,30 @@ describe('CommandBus', () => {
     expect(bus.document).toBe(before)
   })
 
-  it('refuses a write based on an older revision, and accepts one based on the current revision', () => {
+  it.each([
+    ['a record untouched since', 'a', 2, { ok: true, rev: 4 }],
+    ['a record written since', 'b', 2, { ok: false, code: 'stale', rev: 3 }],
+    ['a record it creates', 'new', 2, { ok: true, rev: 4 }],
+    ['a revision the document never reached', 'a', 9, { ok: false, code: 'stale', rev: 3 }],
+  ] as const)('judges a write based on an older revision by what it changes: %s', (_, target, baseRev, outcome) => {
     const { run, create } = setup()
+    const ids = { a: create(), b: create() }
+    run('node.setParams', { id: ids.b, params: { prompt: 'a fox' } })
+    const write =
+      target === 'new'
+        ? run('node.create', { type: 'generate', position: { x: 0, y: 0 } }, { baseRev })
+        : run('node.setParams', { id: ids[target], params: { steps: 20 } }, { baseRev })
+    expect(write).toMatchObject(outcome)
+  })
+
+  it('refuses what authorize refuses before running it, leaving the document and revision as they were', () => {
+    const { bus, run, create } = setup({
+      authorize: ({ actor }, { effect }) => (actor !== 'user' && effect === 'destructive' ? 'not allowed' : null),
+    })
     const a = create()
-    expect(run('node.setParams', { id: a, params: { steps: 20 } }, { baseRev: 0 })).toMatchObject({ ok: false, code: 'stale' })
-    expect(run('node.setParams', { id: a, params: { steps: 20 } }, { baseRev: 1 })).toMatchObject({ ok: true, rev: 2 })
+    const before = bus.document
+    expect(run('node.delete', { ids: [a] }, { actor: 'agent:x' })).toEqual({ ok: false, code: 'denied', message: 'not allowed', rev: 1 })
+    expect(bus.document).toBe(before)
   })
 
   it('deletes the edges of deleted nodes, and undo brings both back', () => {

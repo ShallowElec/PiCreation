@@ -5,6 +5,7 @@ import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { Logs } from './logs'
+import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
@@ -37,6 +38,8 @@ export interface KernelParts {
   contributions: Contributions
   /** Questions to the person at a page. */
   asks: Ask
+  /** Single-use approvals for commands that actors other than the person may not run on their own. */
+  grants: Grants
   net(): NetSettings
   /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
   proxyChanged(proxy: string): void
