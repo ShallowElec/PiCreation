@@ -1,10 +1,11 @@
 /**
  * Large-file downloads that survive a dropped connection, a quit app or a power cut: the file is fetched in Range
  * chunks, a few at a time, into `<target>.part`, and the chunks already written are listed in `<target>.part.json`, so
- * a new attempt fetches only what is missing. Every URL must serve the same bytes (mirrors of one file); a chunk that
- * fails is tried again from the next URL. The finished file is checked against its SHA-256 before it takes its name.
- * Shared by the kernel, whose download queue runs it, and the plugin host, where plugins reach it through their
- * context's `net.download`.
+ * a new attempt fetches only what is missing. Every source must serve the same bytes (mirrors of one file); a route
+ * picks the source of each request and learns from how it went, and a request that fails is tried again from the
+ * source it picks next. The finished file is checked against its SHA-256 before it takes its name. Shared by the
+ * kernel, whose download queue runs it, and the plugin host, where plugins reach it through their context's
+ * `net.download`.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -12,15 +13,46 @@ import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/prom
 import { setGlobalProxyFromEnv } from 'node:http'
 import { dirname } from 'node:path'
 
+/** One place a file can be fetched from. */
+export interface Source {
+  url: string
+  /** Who serves this copy: a mirror's id, or the host of a URL taken as it is. */
+  via: string
+  /** Sent only to this source's own origin, and no more once a redirect leaves it: e.g. Authorization or a cookie. */
+  headers?: Record<string, string>
+  /** An independent copy that may hold other bytes, to use only after every exact source lacks the file. */
+  loose?: boolean
+}
+
+/** How one request to a source went. */
+export interface Sample {
+  source: Source
+  ok: boolean
+  /** Bytes received, those of a request that broke off included. */
+  bytes: number
+  ms: number
+  status?: number
+  /** The wait the server asked for in Retry-After. */
+  retryAfterMs?: number
+}
+
+/** Chooses the source of each request of one download. */
+export interface Route {
+  /**
+   * The source for the next request, or null when none is left. `inFlight` counts the requests under way per source;
+   * `failed` holds the sources that lack the file.
+   */
+  pick(inFlight: ReadonlyMap<Source, number>, failed: ReadonlySet<Source>): Source | null
+  /** Told after every GET of the download, except one the download called off. */
+  report(sample: Sample): void
+}
+
 export interface FileToFetch {
-  /** Mirrors of the same file, tried in turn. */
-  urls: string[]
+  sources: Source[]
   target: string
-  /** Bytes; asked of the server when not given. */
+  /** Bytes; asked of the sources when not given. */
   size?: number
   sha256?: string
-  /** Sent with every request, e.g. Authorization. */
-  headers?: Record<string, string>
 }
 
 export interface DownloadOptions {
@@ -28,12 +60,20 @@ export interface DownloadOptions {
   chunk?: number
   /** Waits as long as receiving `bytes` more should take, to keep within a bandwidth limit. */
   throttle?(bytes: number): Promise<void>
+  /** Where each request goes; `inOrder(file.sources)` when not given. */
+  route?: Route
 }
 
 const CHUNK = 16 * 2 ** 20
 const PARALLEL = 3
 /** Multi-gigabyte downloads over home connections see resets and mirror hiccups; each chunk gets this many tries. */
 const ATTEMPTS = 5
+/** The limit of the fetch standard. */
+const REDIRECTS = 10
+/** Answers that say this source lacks the file or the range asked, not that its host is having trouble. */
+const LACKS = new Set([403, 404, 416])
+const NONE: ReadonlyMap<Source, number> = new Map()
+const NO_SOURCE = '没有能下载这个文件的地址'
 
 interface Progress {
   size: number
@@ -42,23 +82,121 @@ interface Progress {
   done: number[]
 }
 
+class HttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(`HTTP ${status}`)
+    this.status = status
+  }
+}
+
 export async function sha256Of(path: string): Promise<string> {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
   return hash.digest('hex')
 }
 
-/** The file's size from the first mirror that answers, or null when it does not say. */
-async function sizeOf(file: FileToFetch, signal: AbortSignal): Promise<number | null> {
-  for (const [i, url] of file.urls.entries()) {
+/** Sources for URLs taken as they are, no mirror known: each URL is its own origin and gets `headers`. */
+export function sourcesOf(urls: readonly string[], headers?: Record<string, string>): Source[] {
+  return urls.map((url) => ({ url, via: new URL(url).host, ...(headers ? { headers } : {}) }))
+}
+
+/**
+ * The sources in the order given: the first that does not lack the file, exact ones before loose ones. A source whose
+ * request went wrong moves to the back, so a host that is down or flaky hands over to the next one.
+ */
+export function inOrder(sources: readonly Source[]): Route {
+  const order = [...sources]
+  return {
+    pick: (_, failed) => order.find((s) => !s.loose && !failed.has(s)) ?? order.find((s) => !failed.has(s)) ?? null,
+    report(sample) {
+      const at = order.indexOf(sample.source)
+      if (!sample.ok && at >= 0) order.push(...order.splice(at, 1))
+    },
+  }
+}
+
+/**
+ * Fetches `url`, following redirects itself so that `headers` reach only the URL's own origin and are not sent again
+ * once a redirect leaves it; fetch would keep every header but Authorization, and an API key or a cookie would reach
+ * the CDN. A redirect from https to anything but https is refused. Meant for GET and HEAD, as a redirect repeats the
+ * request unchanged. Returns the last response and the URL that gave it.
+ */
+export async function scopedFetch(
+  url: string,
+  init: Omit<RequestInit, 'headers' | 'redirect'> & { headers?: Record<string, string> },
+  headers: Record<string, string> = {},
+): Promise<{ response: Response; url: string }> {
+  const origin = new URL(url).origin
+  let at = new URL(url)
+  let scoped = true
+  for (let hop = 0; ; hop++) {
+    scoped &&= at.origin === origin
+    const response = await fetch(at, { ...init, headers: { ...init.headers, ...(scoped ? headers : {}) }, redirect: 'manual' })
+    const location = response.headers.get('location')
+    if (response.status < 300 || response.status > 399 || location === null) return { response, url: at.href }
+    await response.body?.cancel()
+    const next = new URL(location, at)
+    if (next.protocol !== 'https:' && !(next.protocol === 'http:' && at.protocol === 'http:')) {
+      throw new Error(`下载地址从 ${at.protocol} 跳转到 ${next.protocol}，不安全，已拒绝`)
+    }
+    if (hop + 1 >= REDIRECTS) throw new Error('下载地址跳转次数太多')
+    at = next
+  }
+}
+
+/** Milliseconds from a Retry-After value, which is seconds or a date. */
+function retryAfter(value: string | null): number | undefined {
+  if (value === null) return undefined
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isNaN(ms) ? undefined : Math.max(0, ms)
+}
+
+/** One GET to `source`, whose response `take` reads, counting the bytes it gets; the route learns how it went. */
+async function get(
+  source: Source,
+  route: Route,
+  signal: AbortSignal,
+  headers: Record<string, string>,
+  take: (response: Response, count: (bytes: number) => void) => Promise<void>,
+): Promise<void> {
+  const sample: Sample = { source, ok: false, bytes: 0, ms: 0 }
+  const started = performance.now()
+  try {
+    const { response } = await scopedFetch(source.url, { headers, signal }, source.headers)
+    sample.status = response.status
+    const wait = retryAfter(response.headers.get('retry-after'))
+    if (wait !== undefined) sample.retryAfterMs = wait
+    await take(response, (bytes) => (sample.bytes += bytes))
+    sample.ok = true
+  } finally {
+    sample.ms = performance.now() - started
+    // A request the download called off says nothing about the source.
+    if (!signal.aborted) route.report(sample)
+  }
+}
+
+/**
+ * The file's size from the first source, in route order, that answers with one; null when those that answer do not
+ * say. A mirror that lacks the file must not hide the size another one knows, so every source gets asked.
+ */
+async function sizeOf(route: Route, signal: AbortSignal): Promise<number | null> {
+  const tried = new Set<Source>()
+  let answered = false
+  let error: unknown
+  for (let source = route.pick(NONE, tried); source; source = route.pick(NONE, tried)) {
+    tried.add(source)
     try {
-      const response = await fetch(url, { method: 'HEAD', headers: file.headers ?? {}, redirect: 'follow', signal })
+      const { response } = await scopedFetch(source.url, { method: 'HEAD', signal }, source.headers)
+      answered = true
       const length = Number(response.headers.get('content-length'))
-      return response.ok && length > 0 ? length : null
-    } catch (error) {
-      if (signal.aborted || i === file.urls.length - 1) throw error
+      if (response.ok && length > 0) return length
+    } catch (failure) {
+      if (signal.aborted) throw failure
+      error = failure
     }
   }
+  if (!answered && error !== undefined) throw error
   return null
 }
 
@@ -73,40 +211,75 @@ export function useProxy(proxy: string): void {
   unsetProxy = proxy ? setGlobalProxyFromEnv({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1,::1' }) : undefined
 }
 
-/** A file of unknown size cannot be fetched in chunks; it comes in one piece and starts over when interrupted. */
-async function whole(file: FileToFetch, signal: AbortSignal, received: (bytes: number) => void, options: DownloadOptions): Promise<void> {
-  const response = await fetch(file.urls[0]!, { headers: file.headers ?? {}, redirect: 'follow', signal })
-  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
-  const handle = await open(`${file.target}.part`, 'w')
-  let bytes = 0
-  try {
-    for await (const piece of response.body) {
-      await handle.write(piece)
-      bytes += piece.byteLength
-      received(bytes)
-      await options.throttle?.(piece.byteLength)
+/**
+ * A file of unknown size cannot be fetched in chunks; it comes in one piece, and a source that fails hands over to
+ * the next, which starts the part file over. Returns the source that delivered it.
+ */
+async function whole(
+  file: FileToFetch,
+  route: Route,
+  signal: AbortSignal,
+  received: (bytes: number) => void,
+  options: DownloadOptions,
+): Promise<Source> {
+  const failed = new Set<Source>()
+  let error: unknown = new Error(NO_SOURCE)
+  for (let source = route.pick(NONE, failed); source; source = route.pick(NONE, failed)) {
+    try {
+      await get(source, route, signal, {}, async (response, count) => {
+        if (!response.ok || !response.body) {
+          await response.body?.cancel()
+          throw new HttpError(response.status)
+        }
+        const handle = await open(`${file.target}.part`, 'w')
+        let bytes = 0
+        try {
+          for await (const piece of response.body) {
+            await handle.write(piece)
+            bytes += piece.byteLength
+            count(piece.byteLength)
+            received(bytes)
+            await options.throttle?.(piece.byteLength)
+          }
+        } finally {
+          await handle.close()
+        }
+      })
+      return source
+    } catch (failure) {
+      if (signal.aborted) throw failure
+      // Each source gets one go: a retry would start the whole file over anyway.
+      failed.add(source)
+      error = failure
     }
-  } finally {
-    await handle.close()
   }
+  throw error
 }
 
 /**
  * Fetches `file` to its target, resuming a part file left by an earlier attempt. `received` gets the bytes on disk
- * and, once known, the whole size.
+ * and, once known, the whole size. Resolves with the source that delivered the most bytes.
  */
 export async function download(
   file: FileToFetch,
   signal: AbortSignal,
   received: (bytes: number, total?: number) => void,
   options: DownloadOptions = {},
-): Promise<void> {
+): Promise<{ served: Source }> {
+  const [first] = file.sources
+  if (!first) throw new Error(NO_SOURCE)
+  const route = options.route ?? inOrder(file.sources)
   const part = `${file.target}.part`
   const map = `${part}.json`
   await mkdir(dirname(file.target), { recursive: true })
-  const size = file.size ?? (await sizeOf(file, signal))
-  if (size === null) await whole(file, signal, received, options)
-  else await chunked({ ...file, size }, signal, (bytes) => received(bytes, size), options)
+  const size = file.size ?? (await sizeOf(route, signal))
+  let served: Source
+  if (size === null) served = await whole(file, route, signal, received, options)
+  else {
+    const delivered = await chunked({ ...file, size }, route, signal, (bytes) => received(bytes, size), options)
+    // Chunks an earlier attempt finished got no bytes now, and where they came from was not kept.
+    served = [...delivered].sort((a, b) => b[1] - a[1])[0]?.[0] ?? first
+  }
   if (file.sha256 && (await sha256Of(part)) !== file.sha256) {
     await rm(part, { force: true })
     await rm(map, { force: true })
@@ -114,14 +287,17 @@ export async function download(
   }
   await rename(part, file.target)
   await rm(map, { force: true })
+  return { served }
 }
 
+/** Fetches the chunks still missing; resolves with the bytes each source delivered. */
 async function chunked(
   file: FileToFetch & { size: number },
+  route: Route,
   signal: AbortSignal,
   received: (bytes: number) => void,
   options: DownloadOptions,
-): Promise<void> {
+): Promise<Map<Source, number>> {
   const chunk = options.chunk ?? CHUNK
   const part = `${file.target}.part`
   const map = `${part}.json`
@@ -136,45 +312,61 @@ async function chunked(
   const length = (i: number) => Math.min(chunk, file.size - i * chunk)
   let bytes = [...done].reduce((sum, i) => sum + length(i), 0)
   received(bytes)
+  const delivered = new Map<Source, number>()
   const handle = await open(part, resumes ? 'r+' : 'w+')
   try {
     const queue = Array.from({ length: count }, (_, i) => i).filter((i) => !done.has(i))
-    const fetchChunk = async (i: number, url: string) => {
+    const fetchChunk = (i: number, source: Source) => {
       const start = i * chunk
       const end = start + length(i) - 1
-      const response = await fetch(url, { headers: { ...file.headers, range: `bytes=${start}-${end}` }, redirect: 'follow', signal })
-      // A server may answer a range that covers the whole file with the whole file.
-      const whole = response.status === 200 && start === 0 && end === file.size - 1
-      if ((response.status !== 206 && !whole) || !response.body) {
-        await response.body?.cancel()
-        throw new Error(`HTTP ${response.status}`)
-      }
-      let at = start
-      try {
-        for await (const piece of response.body) {
-          if (at + piece.byteLength > end + 1) throw new Error('服务器发来的数据比要的多')
-          await handle.write(piece, 0, piece.byteLength, at)
-          at += piece.byteLength
-          bytes += piece.byteLength
-          received(bytes)
-          await options.throttle?.(piece.byteLength)
+      return get(source, route, signal, { range: `bytes=${start}-${end}` }, async (response, counted) => {
+        // A server may answer a range that covers the whole file with the whole file.
+        const whole = response.status === 200 && start === 0 && end === file.size - 1
+        if ((response.status !== 206 && !whole) || !response.body) {
+          await response.body?.cancel()
+          throw new HttpError(response.status)
         }
-        if (at !== end + 1) throw new Error('连接断了，这一段没下完')
-      } catch (error) {
-        // The chunk is fetched again whole, so what it got so far no longer counts.
-        bytes -= at - start
-        throw error
-      }
+        let at = start
+        try {
+          for await (const piece of response.body) {
+            if (at + piece.byteLength > end + 1) throw new Error('服务器发来的数据比要的多')
+            await handle.write(piece, 0, piece.byteLength, at)
+            at += piece.byteLength
+            bytes += piece.byteLength
+            counted(piece.byteLength)
+            received(bytes)
+            await options.throttle?.(piece.byteLength)
+          }
+          if (at !== end + 1) throw new Error('连接断了，这一段没下完')
+        } catch (error) {
+          // The chunk is fetched again whole, so what it got so far no longer counts.
+          bytes -= at - start
+          throw error
+        }
+      })
     }
+    // A source that lacks the file stays out for the rest of this download; every source gets two goes at a chunk.
+    const attempts = Math.max(ATTEMPTS, 2 * file.sources.length)
+    const inFlight = new Map<Source, number>()
+    const failed = new Set<Source>()
+    let lastError: unknown = new Error(NO_SOURCE)
     const worker = async () => {
       for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
-        for (let attempt = 0; ; attempt++) {
+        for (let attempt = 1; ; attempt++) {
+          const source = route.pick(inFlight, failed)
+          if (!source) throw lastError
+          inFlight.set(source, (inFlight.get(source) ?? 0) + 1)
           try {
-            await fetchChunk(i, file.urls[attempt % file.urls.length]!)
+            await fetchChunk(i, source)
+            delivered.set(source, (delivered.get(source) ?? 0) + length(i))
             break
           } catch (error) {
             if (signal.aborted) throw signal.reason
-            if (attempt + 1 >= ATTEMPTS) throw error
+            if (error instanceof HttpError && LACKS.has(error.status)) failed.add(source)
+            lastError = error
+            if (attempt >= attempts) throw error
+          } finally {
+            inFlight.set(source, inFlight.get(source)! - 1)
           }
         }
         done.add(i)
@@ -186,4 +378,5 @@ async function chunked(
   } finally {
     await handle.close()
   }
+  return delivered
 }

@@ -15,7 +15,7 @@ import type {
 import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { createProvider } from '@picreation/provider-kit'
-import { download, useProxy } from '../download.ts'
+import { download, sourcesOf, useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { activatePlugin } from './activate.ts'
 import type { HostedPlugin, HostMessage, KernelMessage } from './protocol.ts'
@@ -160,17 +160,18 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     models: modelsFor(plugin.id),
     downloads: downloadsFor(plugin.id),
     net: {
-      download: (url, file, options = {}) =>
-        download(
+      download: async (url, file, options = {}) => {
+        await download(
           {
-            urls: Array.isArray(url) ? url : [url],
+            sources: sourcesOf(Array.isArray(url) ? url : [url]),
             target: file,
             ...(options.size !== undefined ? { size: options.size } : {}),
             ...(options.sha256 ? { sha256: options.sha256 } : {}),
           },
           (options.signal as AbortSignal | undefined) ?? new AbortController().signal,
           (bytes, total) => options.onProgress?.(bytes, total),
-        ),
+        )
+      },
     },
     archive: { extract: (archive, into) => extract(archive, into) },
     providers: { define: (definition, hooks) => createProvider(definition, hooks) },

@@ -4,64 +4,231 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { download } from './download'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { download, inOrder, scopedFetch, sourcesOf, type Route, type Sample, type Source } from './download'
 
 const CHUNK = 8
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
+const CHUNKS = Math.ceil(content.length / CHUNK)
 const sha256 = createHash('sha256').update(content).digest('hex')
+const KEY = { 'x-api-key': 'secret' }
 let dir: string
-let server: Server
-let url: string
-const ranges: string[] = []
+const servers: Server[] = []
+
+interface Seen {
+  method: string
+  path: string
+  range?: string
+  key?: string
+}
+
+/**
+ * A server on its own port, so its own origin. `/file` serves the content, `/missing` answers 404, `/broken` 500,
+ * `/unsized` serves it whole but answers HEAD with 405, `/busy` asks the first GET to wait 3 s, and `/go?to=<url>`
+ * redirects.
+ */
+async function serve() {
+  const seen: Seen[] = []
+  let busy = true
+  const server = createServer((request, response) => {
+    const url = new URL(request.url!, 'http://localhost')
+    const range = request.headers.range
+    const key = request.headers['x-api-key'] as string | undefined
+    seen.push({ method: request.method!, path: url.pathname, ...(range ? { range } : {}), ...(key ? { key } : {}) })
+    const to = url.searchParams.get('to')
+    if (to) return response.writeHead(302, { location: to }).end()
+    if (url.pathname === '/missing') return response.writeHead(404).end()
+    if (url.pathname === '/broken') return response.writeHead(500).end()
+    if (url.pathname === '/unsized') return request.method === 'HEAD' ? response.writeHead(405).end() : response.end(content)
+    if (url.pathname === '/busy' && request.method === 'GET' && busy) {
+      busy = false
+      return response.writeHead(429, { 'retry-after': '3' }).end()
+    }
+    if (request.method === 'HEAD') return response.writeHead(200, { 'content-length': content.length }).end()
+    const [, start, end] = /bytes=(\d+)-(\d+)/.exec(range ?? '')?.map(Number) ?? [0, 0, content.length - 1]
+    response.writeHead(range ? 206 : 200, range ? { 'content-range': `bytes ${start}-${end}/${content.length}` } : {})
+    response.end(content.subarray(start, end! + 1))
+  })
+  servers.push(server)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  return { origin, seen, gets: (path: string) => seen.filter((s) => s.method === 'GET' && s.path === path) }
+}
+
+const source = (url: string, extra: Partial<Source> = {}): Source => ({ url, via: new URL(url).host, ...extra })
+const fetchTo = (target: string, sources: Source[], options: { size?: number; route?: Route } = {}) =>
+  download({ sources, target, sha256, ...(options.size ? { size: options.size } : {}) }, new AbortController().signal, () => {}, {
+    chunk: CHUNK,
+    ...(options.route ? { route: options.route } : {}),
+  })
+/** A route that picks as `pick` says, learns nothing, and keeps every Sample. */
+function spy(pick: (n: number, failed: ReadonlySet<Source>) => Source | null): Route & { samples: Sample[] } {
+  let n = 0
+  const samples: Sample[] = []
+  return { samples, pick: (_, failed) => pick(n++, failed), report: (sample) => samples.push(sample) }
+}
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-download-'))
-  ranges.length = 0
-  server = createServer((request, response) => {
-    if (request.method === 'HEAD') {
-      response.writeHead(200, { 'content-length': content.length })
-      response.end()
-      return
-    }
-    const [, start, end] = /bytes=(\d+)-(\d+)/.exec(request.headers.range ?? '')!.map(Number) as [number, number, number]
-    ranges.push(`${start}-${end}`)
-    response.writeHead(206, { 'content-range': `bytes ${start}-${end}/${content.length}` })
-    response.end(content.subarray(start, end + 1))
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/file`
 })
 afterEach(async () => {
-  server.close()
+  for (const server of servers.splice(0)) server.close()
+  vi.unstubAllGlobals()
   await rm(dir, { recursive: true, force: true })
 })
 
 describe('download', () => {
   it('fetches only the chunks an earlier attempt did not finish, and checks the whole file', async () => {
+    const mirror = await serve()
     const target = join(dir, 'model.safetensors')
     await writeFile(`${target}.part`, Buffer.concat([content.subarray(0, 16), Buffer.alloc(content.length - 16)]))
     await writeFile(`${target}.part.json`, JSON.stringify({ size: content.length, chunk: CHUNK, sha256, done: [0, 1] }))
-    await download({ urls: [url], target, size: content.length, sha256 }, new AbortController().signal, () => {}, { chunk: CHUNK })
-    expect(ranges.sort()).toEqual(['16-23', '24-31', '32-35'])
+    await fetchTo(target, sourcesOf([`${mirror.origin}/file`]), { size: content.length })
+    expect(
+      mirror
+        .gets('/file')
+        .map((s) => s.range)
+        .sort(),
+    ).toEqual(['bytes=16-23', 'bytes=24-31', 'bytes=32-35'])
     expect(await readFile(target)).toEqual(content)
     await expect(stat(`${target}.part.json`)).rejects.toThrow()
   })
 
   it('asks the server for the size when it is not given', async () => {
+    const mirror = await serve()
     const target = join(dir, 'uv.tar.gz')
     const totals: (number | undefined)[] = []
-    await download({ urls: [url], target, sha256 }, new AbortController().signal, (_, total) => totals.push(total), { chunk: CHUNK })
+    await download(
+      { sources: sourcesOf([`${mirror.origin}/file`]), target, sha256 },
+      new AbortController().signal,
+      (_, total) => totals.push(total),
+      {
+        chunk: CHUNK,
+      },
+    )
     expect(await readFile(target)).toEqual(content)
     expect(totals.at(-1)).toBe(content.length)
   })
 
   it('refuses a file whose checksum is wrong and keeps nothing of it', async () => {
+    const mirror = await serve()
     const target = join(dir, 'model.safetensors')
     const wrong = 'f'.repeat(64)
     await expect(
-      download({ urls: [url], target, size: content.length, sha256: wrong }, new AbortController().signal, () => {}, { chunk: CHUNK }),
+      download(
+        { sources: sourcesOf([`${mirror.origin}/file`]), target, size: content.length, sha256: wrong },
+        new AbortController().signal,
+        () => {},
+        {
+          chunk: CHUNK,
+        },
+      ),
     ).rejects.toThrow('SHA-256')
     for (const path of [target, `${target}.part`, `${target}.part.json`]) await expect(stat(path)).rejects.toThrow()
+  })
+
+  it('takes the size from the next source when one lacks the file', async () => {
+    const [a, b] = [await serve(), await serve()]
+    const target = join(dir, 'model.safetensors')
+    const totals: (number | undefined)[] = []
+    await download(
+      { sources: sourcesOf([`${a.origin}/missing`, `${b.origin}/file`]), target, sha256 },
+      new AbortController().signal,
+      (_, total) => totals.push(total),
+      { chunk: CHUNK },
+    )
+    expect(totals.at(-1)).toBe(content.length)
+    expect(b.gets('/file').every((s) => s.range)).toBe(true)
+  })
+
+  it('fetches a file of unknown size from the next source when the first fails', async () => {
+    const [a, b] = [await serve(), await serve()]
+    const target = join(dir, 'model.safetensors')
+    const sources = sourcesOf([`${a.origin}/broken`, `${b.origin}/unsized`])
+    const { served } = await fetchTo(target, sources)
+    expect(await readFile(target)).toEqual(content)
+    expect(served).toBe(sources[1])
+  })
+
+  it('stops asking a source that lacks the file for chunks', async () => {
+    const [a, b] = [await serve(), await serve()]
+    const target = join(dir, 'model.safetensors')
+    const sources = sourcesOf([`${a.origin}/missing`, `${b.origin}/file`])
+    const route = spy((_, failed) => sources.find((s) => !failed.has(s)) ?? null)
+    await fetchTo(target, sources, { size: content.length, route })
+    expect(await readFile(target)).toEqual(content)
+    // Each worker may have asked once before the first 404 came back, but no chunk after that.
+    expect(a.gets('/missing').length).toBeLessThan(CHUNKS)
+  })
+
+  it('hands chunks over from a host that is down to the next source', async () => {
+    const dead = await serve()
+    servers.pop()!.close()
+    const b = await serve()
+    const target = join(dir, 'model.safetensors')
+    await fetchTo(target, sourcesOf([`${dead.origin}/file`, `${b.origin}/file`]), { size: content.length })
+    expect(await readFile(target)).toEqual(content)
+  })
+
+  it('spreads chunks over the sources the route picks and reports each response once', async () => {
+    const [a, b] = [await serve(), await serve()]
+    const sources = sourcesOf([`${a.origin}/file`, `${b.origin}/file`])
+    const route = spy((n) => sources[n % 2]!)
+    await fetchTo(join(dir, 'model.safetensors'), sources, { size: content.length, route })
+    expect(a.gets('/file').length).toBeGreaterThan(0)
+    expect(b.gets('/file').length).toBeGreaterThan(0)
+    expect(route.samples.filter((s) => s.source === sources[0])).toHaveLength(a.gets('/file').length)
+    expect(route.samples.filter((s) => s.source === sources[1])).toHaveLength(b.gets('/file').length)
+    expect(route.samples.every((s) => s.ok && s.status === 206)).toBe(true)
+    expect(route.samples.reduce((sum, s) => sum + s.bytes, 0)).toBe(content.length)
+  })
+
+  it('reports the wait a busy source asks for', async () => {
+    const mirror = await serve()
+    const sources = sourcesOf([`${mirror.origin}/busy`])
+    const route = spy(() => sources[0]!)
+    await fetchTo(join(dir, 'model.safetensors'), sources, { size: content.length, route })
+    expect(route.samples).toContainEqual(expect.objectContaining({ ok: false, status: 429, retryAfterMs: 3000 }))
+  })
+
+  it('says the source that delivered the most bytes served the file', async () => {
+    const [a, b] = [await serve(), await serve()]
+    const sources = sourcesOf([`${a.origin}/file`, `${b.origin}/file`])
+    const { served } = await fetchTo(join(dir, 'model.safetensors'), sources, {
+      size: content.length,
+      route: spy((n) => sources[n === 0 ? 1 : 0]!),
+    })
+    expect(served).toBe(sources[0])
+  })
+
+  it.each([
+    ['not to a second source', false, (a: string, b: string) => [source(`${a}/missing`, { headers: KEY }), source(`${b}/file`)]],
+    ['not after a redirect to another origin', false, (a: string, b: string) => [source(`${a}/file?to=${b}/file`, { headers: KEY })]],
+    ['still after a redirect within it', true, (a: string) => [source(`${a}/missing?to=/file`, { headers: KEY })]],
+  ])('sends headers only to their own origin: %s', async (_, sent, sources) => {
+    const [a, b] = [await serve(), await serve()]
+    await fetchTo(join(dir, 'model.safetensors'), sources(a.origin, b.origin), { size: content.length })
+    const landed = sent ? a : b
+    expect(landed.gets('/file').length).toBeGreaterThan(0)
+    expect(landed.gets('/file').every((s) => s.key === (sent ? KEY['x-api-key'] : undefined))).toBe(true)
+  })
+})
+
+describe('inOrder', () => {
+  it('offers a loose source only once every exact one lacks the file', () => {
+    const [loose, exact] = [source('https://a.test/f', { loose: true }), source('https://b.test/f')]
+    const route = inOrder([loose, exact])
+    route.report({ source: exact, ok: false, bytes: 0, ms: 1, status: 500 })
+    expect(route.pick(new Map(), new Set())).toBe(exact)
+    expect(route.pick(new Map(), new Set([exact]))).toBe(loose)
+  })
+})
+
+describe('scopedFetch', () => {
+  it('refuses a redirect from https to http', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'http://example.test/file' } }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(scopedFetch('https://example.test/file', {})).rejects.toThrow('不安全')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
