@@ -24,7 +24,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import type { Kernel } from './kernel'
-import { CHANNELS, PROTOCOL, RPC_CALLS, type Hello } from './shared/api'
+import { CHANNELS, PROTOCOL, type Hello } from './shared/api'
+import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 
 export interface ServeOptions {
   /** 127.0.0.1 to serve this machine only; another address or 0.0.0.0 to serve a network. */
@@ -45,6 +46,8 @@ export interface Server {
 
 /** Pictures are content-addressed, so a browser may keep them for good. */
 const IMMUTABLE = 'private, max-age=31536000, immutable'
+/** The largest call body taken, in bytes: well above any list of arguments, so only a broken or hostile client meets it. */
+export const RPC_BODY_LIMIT = 32 * 1024 * 1024
 /** A stream with nothing to say is still written to now and then, so a tunnel or proxy that drops idle connections keeps it. */
 const KEEPALIVE_MS = 25_000
 
@@ -68,6 +71,8 @@ const TYPES: Record<string, string> = {
 const json = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value ?? null))
 const fail = (res: ServerResponse, status: number, error: string) => json(res, status, { error })
+/** A failed call: the message, and the code a client acts on. */
+const failCall = (res: ServerResponse, status: number, code: ErrorCode, error: string) => json(res, status, { error, code })
 
 /**
  * Turns away a request without the token: a person who opened the address in a browser reads why on a page, a
@@ -85,14 +90,20 @@ function refuse(req: IncomingMessage, res: ServerResponse, reason: string, statu
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page)
 }
 
+class TooLarge extends Error {}
+
+/**
+ * The request's body. One over `limit` is read to its end but not kept, then refused: stopping early would drop the
+ * connection before the sender could read why.
+ */
 async function body(req: IncomingMessage, limit = Infinity): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > limit) throw new Error('the body is too large')
-    chunks.push(chunk as Buffer)
+    if (size <= limit) chunks.push(chunk as Buffer)
   }
+  if (size > limit) throw new TooLarge(`the body is larger than ${limit} bytes`)
   return Buffer.concat(chunks)
 }
 
@@ -165,19 +176,20 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
   }
 
   async function rpc(name: string, req: IncomingMessage, res: ServerResponse) {
-    const call = RPC_CALLS.find((c) => c === name)
-    if (!call) return fail(res, 404, `no call ${name}`)
     let args: unknown
     try {
-      args = JSON.parse((await body(req)).toString('utf8') || '[]')
-    } catch {
-      return fail(res, 400, 'the body is not JSON')
-    }
-    if (!Array.isArray(args)) return fail(res, 400, 'the body must be the list of arguments')
-    try {
-      json(res, 200, await (kernel[call] as (...a: unknown[]) => Promise<unknown>)(...args))
+      args = JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')
     } catch (error) {
-      fail(res, 500, error instanceof Error ? error.message : String(error))
+      if (error instanceof TooLarge) return failCall(res, 413, 'invalid', error.message)
+      return failCall(res, 400, 'invalid', 'the body is not JSON')
+    }
+    const client = req.headers[CLIENT_HEADER]
+    try {
+      json(res, 200, await kernel.dispatch(name, args, typeof client === 'string' ? { client } : {}))
+    } catch (error) {
+      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+      console.error('[rpc]', name, error)
+      failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
     }
   }
 

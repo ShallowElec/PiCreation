@@ -3,18 +3,34 @@
  * this page. Calls carry the kernel's cookie, which the page got when it was first opened with the token.
  */
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
+import { CLIENT_HEADER, KernelError, type ErrorCode } from '@picreation/kernel/shared/rpc'
 
-/** The kernel's `{ error }` as an Error, or a word on the status when it gave none. */
+/** The kernel's `{ error, code }` as a KernelError, or a word on the status when it gave none. */
 async function answer(res: Response): Promise<unknown> {
   const body = (await res.json()) as unknown
-  if (!res.ok) throw new Error((body as { error?: string } | null)?.error ?? `内核没有答应（${res.status}）`)
+  if (!res.ok) {
+    const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode }
+    throw new KernelError(code ?? 'internal', error ?? `内核没有答应（${res.status}）`)
+  }
   return body
 }
 
+/** This tab, as the kernel tells its pages apart. Not randomUUID: that needs a secure context, and a kernel reached by a network address is none. */
+const client = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+
 const call =
   (name: string) =>
-  async (...args: unknown[]): Promise<unknown> =>
-    answer(await fetch(`/rpc/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) }))
+  async (...args: unknown[]): Promise<unknown> => {
+    // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
+    while (args.length && args.at(-1) === undefined) args.pop()
+    return answer(
+      await fetch(`/rpc/${name}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client },
+        body: JSON.stringify(args),
+      }),
+    )
+  }
 
 const listeners = new Map<Channel, Set<(payload: never) => void>>()
 const connection = new Set<(online: boolean) => void>()

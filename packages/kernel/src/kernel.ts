@@ -4,7 +4,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import type { Manifest } from '@picreation/plugin-api'
 import sharp from 'sharp'
 import { Backends, type PluginCredentials } from './backend'
@@ -20,48 +20,30 @@ import { PluginHost } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { KeptRuns } from './keptRuns'
 import { Logs } from './logs'
-import { cardSchema, ModelLibrary, ruleSchema, toldSchema } from './modelLibrary'
+import { ModelLibrary, ruleSchema, toldSchema } from './modelLibrary'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import { Project, writeAtomic } from './project'
 import { machineVault, type SecretStore, type Secrets } from './secrets'
+import { bindCalls } from './routes'
 import { Session } from './session'
 import { Shares, type Access } from './shares'
 import {
-  LIBRARY_METHODS,
+  CALLS,
   type Api,
   type Channel,
   type CredentialInfo,
   type Events,
-  type LibraryMethod,
   type PluginInfo,
   type Plugins,
   type PluginSetting,
   type Session as SessionData,
   type Settings,
 } from './shared/api'
-import {
-  day,
-  extensionOf,
-  exportSchema,
-  sheetSchema,
-  shareSchema,
-  type ExportOptions,
-  type PicturePick,
-  type SheetOptions,
-} from './shared/delivery'
-import { ASSET_ID, defaultRecipe, isPictureAsset, readImage, recipeSchema } from './shared/image'
+import { day, extensionOf, type PicturePick } from './shared/delivery'
+import { ASSET_ID, defaultRecipe, isPictureAsset, readImage } from './shared/image'
 import type { NetSettings } from './shared/models'
-import {
-  DEFAULT_NET,
-  defaultPreferences,
-  defaultSettings,
-  NEW_PROJECT,
-  netSchema,
-  preferencesSchema,
-  settingsSchema,
-  Workspace,
-  type Prefs,
-} from './workspace'
+import { absolutePath, KernelError, type CallContext, type Handlers } from './shared/rpc'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, Workspace, type Prefs } from './workspace'
 
 export interface KernelOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
@@ -82,6 +64,8 @@ export interface KernelOptions {
 
 export interface Kernel extends Api {
   readonly version: string
+  /** Answers a call that came over HTTP, by name, with its arguments as they arrived; the calls above go through it too. */
+  dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
   assetPath(id: string): string | null
   /** A small JPEG of an asset, made on first use and kept; null when the project has no such asset. */
@@ -111,20 +95,8 @@ const DOWNLOAD_MS = 10 * 60 * 1000
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
 const COMPONENT_CHECK_MS = 6 * 60 * 60 * 1000
 
-const strings = (value: unknown): string[] => {
-  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) throw new Error('expected a list of node ids')
-  return value
-}
-const revOf = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined)
-const text = (value: unknown, what: string): string => {
-  if (typeof value !== 'string') throw new Error(`expected ${what}`)
-  return value
-}
-/** Paths come from pages, which may run on another machine; a relative one would quietly mean the kernel's own folder. */
-const absolute = (value: unknown, what: string): string => {
-  if (typeof value !== 'string' || !isAbsolute(value)) throw new Error(`${what}要用完整路径`)
-  return value
-}
+/** What a plugin's `register` says of a model file or folder, which it names by its full path. */
+const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') })
 
 /**
  * Opens the project used last (when it is gone, the default one) and returns the kernel. The plugins start after it
@@ -212,7 +184,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   function current(): Session {
-    if (!session) throw new Error('no project is open')
+    if (!session) throw new KernelError('unavailable', '没有打开的项目')
     return session
   }
 
@@ -324,8 +296,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ dir: library.dir, models: library.list(), downloads: queue.list(), proxy: net().proxy }),
       register: async (_, entry) => {
-        const { card, ...told } = toldSchema.parse(entry)
-        await library.register({ path: absolute(entry.path, '模型位置'), ...told, ...(card ? { card } : {}) })
+        const { card, ...told } = registeredSchema.parse(entry)
+        await library.register({ ...told, ...(card ? { card } : {}) })
       },
       classify: (plugin, rule) => {
         const parsed = ruleSchema.safeParse(rule)
@@ -367,7 +339,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   async function picturesOf(picks: PicturePick[]): Promise<Picture[]> {
     const s = current()
     const found = await resolvePictures(s.bus.document, picks, (a) => s.project.assetPath(a), backends.info().models)
-    if (found.length === 0) throw new Error('所选的图都还没有画面')
+    if (found.length === 0) throw new KernelError('refused', '所选的图都还没有画面')
     return found
   }
 
@@ -390,20 +362,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return made
   }
 
-  const componentId = (id: unknown) => {
+  const componentId = (id: string) => {
     const known = components.list().find((c) => c.id === id)
-    if (!known) throw new Error(`没有叫 ${String(id)} 的组件`)
+    if (!known) throw new KernelError('not-found', `没有叫 ${id} 的组件`)
     return known.id
   }
 
-  const kernel: Kernel = {
-    version,
-    on(channel, listener) {
-      const set = listeners.get(channel) ?? new Set()
-      listeners.set(channel, set)
-      set.add(listener)
-      return () => set.delete(listener)
-    },
+  const handlers: Handlers<typeof CALLS> = {
     async session(): Promise<SessionData> {
       const s = current()
       const data: SessionData = {
@@ -426,23 +391,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       notice = undefined
       return data
     },
-    execute: async (request) => current().execute(request),
-    undo: async (baseRev) => current().bus.undo({ actor: 'user', baseRev: revOf(baseRev) }),
-    redo: async (baseRev) => current().bus.redo({ actor: 'user', baseRev: revOf(baseRev) }),
-    run: async (nodes) => current().runs.start(strings(nodes)),
-    cancel: async (node) => current().runs.cancel(strings([node])[0] ?? ''),
-    runSteps: async (node) => current().runSteps(strings([node])[0] ?? ''),
-    importImage: async (bytes) => {
-      if (!(bytes instanceof Uint8Array)) throw new Error('expected the picture as bytes')
-      return current().project.putAsset(bytes)
-    },
-    importUrl: async (url) => {
-      if (typeof url !== 'string') throw new Error('expected an address')
-      return current().project.putAsset(await fetchPicture(url))
-    },
+    execute: (request) => current().execute(request),
+    undo: (baseRev) => current().bus.undo({ actor: 'user', baseRev }),
+    redo: (baseRev) => current().bus.redo({ actor: 'user', baseRev }),
+    run: (nodes) => current().runs.start(nodes),
+    cancel: (node) => current().runs.cancel(node),
+    runSteps: (node) => current().runSteps(node),
+    importUrl: async (url) => current().project.putAsset(await fetchPicture(url)),
     async pictureInfo(asset) {
-      const path = typeof asset === 'string' ? current().project.assetPath(asset) : null
-      if (!path) throw new Error('expected an asset id')
+      const path = current().project.assetPath(asset)
+      if (!path) throw new KernelError('not-found', `no asset ${asset}`)
       const meta = await sharp(path).metadata()
       // Turned as EXIF says, which is how the page shows it.
       const { width, height } = meta.autoOrient
@@ -455,25 +413,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async adoptAssets(from, assets) {
       const s = current()
       const missing: string[] = []
-      for (const id of strings(assets)) {
+      for (const id of assets) {
         // Ids come from the page, so only well-formed asset names are read, and only from that project's assets folder.
         if (!ASSET_ID.test(id)) continue
-        const bytes = await readFile(join(absolute(from, '项目文件夹'), 'assets', id)).catch(() => null)
+        const bytes = await readFile(join(from, 'assets', id)).catch(() => null)
         if (bytes) await s.project.putAsset(bytes)
         else missing.push(id)
       }
       return missing
     },
     async saveSettings(next) {
-      prefs = { ...prefs, settings: settingsSchema.parse(next) }
+      prefs = { ...prefs, settings: next }
       await workspace.savePrefs(prefs)
     },
     async savePreferences(next) {
-      prefs = { ...prefs, preferences: preferencesSchema.parse(next) }
+      prefs = { ...prefs, preferences: next }
       await workspace.savePrefs(prefs)
     },
     async moveProjects(dir) {
-      workspace.projects = absolute(dir, '项目位置')
+      workspace.projects = dir
       prefs = { ...prefs, projects: workspace.projects }
       await workspace.savePrefs(prefs)
       return workspace.projects
@@ -482,34 +440,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const name = await workspace.freeName()
       await switchProject(workspace.dirOf(name), name)
     },
-    async openProject(dir) {
-      const path = absolute(dir, '项目文件夹')
-      await switchProject(path, basename(path))
-    },
+    openProject: (dir) => switchProject(dir, basename(dir)),
     async renameProject(name) {
-      if (typeof name !== 'string' || !name.trim()) throw new Error('a project needs a name')
       const s = current()
-      s.project.name = name.trim()
+      s.project.name = name
       await s.project.save(s.bus.document)
     },
-    check: (node, recipe) => current().check(strings([node])[0] ?? '', recipe ? recipeSchema.parse(recipe) : undefined),
-    stepsCost: (node) => current().stepsCost(strings([node])[0] ?? ''),
+    check: (node, recipe) => current().check(node, recipe),
+    stepsCost: (node) => current().stepsCost(node),
     async useBackend(id) {
-      if (typeof id !== 'string') throw new Error('expected a backend id')
       backends.use(id)
       prefs = { ...prefs, backend: id }
       await workspace.savePrefs(prefs)
     },
     async savePluginSetting(plugin, key, value) {
-      const setting = pluginSettings(String(plugin)).find((s) => s.key === key)
-      if (!setting) throw new Error(`no setting ${String(key)} in ${String(plugin)}`)
+      const setting = pluginSettings(plugin).find((s) => s.key === key)
+      if (!setting) throw new KernelError('not-found', `no setting ${key} in ${plugin}`)
       const ok =
         setting.type === 'file'
           ? typeof value === 'string'
           : setting.type === 'choice'
             ? setting.options?.some((o) => o.value === value)
             : Array.isArray(value) && value.every((v) => typeof v === 'string')
-      if (!ok) throw new Error(`setting ${setting.key} does not take ${JSON.stringify(value)}`)
+      if (!ok) throw new KernelError('invalid', `setting ${setting.key} does not take ${JSON.stringify(value)}`)
       const values = { ...prefs.plugins?.[setting.plugin], [setting.key]: value }
       prefs = { ...prefs, plugins: { ...prefs.plugins, [setting.plugin]: values } }
       await workspace.savePrefs(prefs)
@@ -517,8 +470,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       backends.refresh()
     },
     async saveCredential(plugin, key, value) {
-      const credential = pluginCredentials(String(plugin)).find((c) => c.key === key)
-      if (!credential || typeof value !== 'string') throw new Error(`no credential ${String(key)} in ${String(plugin)}`)
+      const credential = pluginCredentials(plugin).find((c) => c.key === key)
+      if (!credential) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
       const { [credential.key]: _replaced, ...others } = secrets[credential.plugin] ?? {}
       const values = value.trim() ? { ...others, [credential.key]: value.trim() } : others
       const next = { ...secrets, [credential.plugin]: values }
@@ -529,34 +482,24 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       backends.refresh()
     },
     balance: () => backends.balance(),
-    async libraryCall(method, args) {
-      if (!LIBRARY_METHODS.includes(method)) throw new Error(`no library method ${String(method)}`)
-      const text = (a: unknown) => typeof a === 'string'
-      if (!Array.isArray(args) || args.length > 1 || !args.every((a) => text(a) || (Array.isArray(a) && a.every(text)))) {
-        throw new Error('library calls take a string or a list of strings')
-      }
-      return backends.libraryCall(method as LibraryMethod, args)
-    },
-    async importModels(paths) {
-      if (!Array.isArray(paths)) throw new Error('expected a list of paths')
-      await library.import(paths.map((p) => absolute(p, '模型位置')))
-    },
-    forgetModels: (path) => library.forget(absolute(path, '模型位置')),
-    removeModel: (id) => library.remove(text(id, 'a model id')),
-    setModelCard: (id, card) => library.setCard(text(id, 'a model id'), cardSchema.parse(card)),
+    libraryCall: (method, args) => backends.libraryCall(method, args),
+    importModels: (paths) => library.import(paths),
+    forgetModels: (path) => library.forget(path),
+    removeModel: (id) => library.remove(id),
+    setModelCard: (id, card) => library.setCard(id, card),
     rescanModels: (tools) => library.rescan(tools === true),
-    pauseDownload: async (id) => queue.pause(text(id, 'a download id')),
-    resumeDownload: async (id) => queue.resume(text(id, 'a download id')),
-    cancelDownload: (id) => queue.cancel(text(id, 'a download id')),
-    clearDownloads: async () => queue.clear(),
+    pauseDownload: (id) => queue.pause(id),
+    resumeDownload: (id) => queue.resume(id),
+    cancelDownload: (id) => queue.cancel(id),
+    clearDownloads: () => queue.clear(),
     async saveNetSettings(settings) {
-      prefs = { ...prefs, net: netSchema.parse(settings) }
+      prefs = { ...prefs, net: settings }
       await workspace.savePrefs(prefs)
       applyNet()
       emit('downloads', { downloads: queue.list(), net: net() })
     },
     async enablePlugin(id, on) {
-      if (!found.plugins.some((p) => p.manifest.id === id) || typeof on !== 'boolean') throw new Error(`no plugin ${String(id)}`)
+      if (!found.plugins.some((p) => p.manifest.id === id)) throw new KernelError('not-found', `no plugin ${id}`)
       const off = new Set(prefs.disabledPlugins)
       if (on) off.delete(id)
       else off.add(id)
@@ -566,13 +509,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     async installPlugin(source) {
       const taken = new Set(found.plugins.filter((p) => isBuiltIn(p.dir)).map((p) => p.manifest.id))
-      const manifest = await installPlugin(absolute(source, '插件位置'), installedPlugins, taken)
+      const manifest = await installPlugin(source, installedPlugins, taken)
       await reloadPlugins()
       return manifest.name
     },
     async removePlugin(id) {
       const plugin = found.plugins.find((p) => p.manifest.id === id)
-      if (!plugin || isBuiltIn(plugin.dir)) throw new Error('内置插件无法卸载，可将其停用')
+      if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
+      if (isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')
       await rm(plugin.dir, { recursive: true, force: true })
       await reloadPlugins()
     },
@@ -582,28 +526,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await components.detect()
       await components.check()
     },
-    listFolder: (path) => listFolder(absolute(path, '文件夹')),
+    listFolder: (path) => listFolder(path),
     folderRoots: () => folderRoots(workspace.projects),
-    assetPath: (id) => session?.project.assetPath(id) ?? null,
-    preview: (node) => session?.runs.preview(node) ?? null,
-    async thumbnail(id) {
-      const path = session?.project.assetPath(id)
-      return path && isPictureAsset(id) ? thumbnailAt(id, path) : null
-    },
-    thumbnailAt,
     async exportPictures(options, folder, job) {
-      const o = exportSchema.parse(options)
-      const pictures = await picturesOf(o.pictures)
+      const pictures = await picturesOf(options.pictures)
       const total = pictures.length
-      const name = typeof job === 'string' ? job : ''
-      return exportToFolder(pictures, o, absolute(folder, '导出位置'), (done) => emit('export', { job: name, done, total }))
+      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }))
     },
-    async saveSheet(options, folder) {
-      const o = sheetSchema.parse(options)
-      const sheet = await contactSheet(await picturesOf(o.pictures), o)
-      const dir = absolute(folder, '保存位置')
-      const extension = extensionOf[o.format]
-      const name = `${await freeName(dir, `${o.title.trim() || current().project.name} ${day(new Date())}`, extension)}.${extension}`
+    async saveSheet(options, dir) {
+      const sheet = await contactSheet(await picturesOf(options.pictures), options)
+      const extension = extensionOf[options.format]
+      const name = `${await freeName(dir, `${options.title.trim() || current().project.name} ${day(new Date())}`, extension)}.${extension}`
       await writeFile(join(dir, name), sheet, { flag: 'wx' })
       return { files: 1, bytes: sheet.length, folder: dir }
     },
@@ -613,50 +546,69 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const id = randomUUID()
       const stamp = day(new Date())
       let download: Download
-      if (kind === 'zip') {
-        const o: ExportOptions = exportSchema.parse(options)
-        const pictures = await picturesOf(o.pictures)
+      // Each kind has its own options, and only these two have `naming` and `columns`.
+      if (kind === 'zip' && 'naming' in options) {
+        const pictures = await picturesOf(options.pictures)
         download = {
           name: `${current().project.name} ${stamp}.zip`,
           type: 'application/zip',
-          send: (write) => exportZip(pictures, o, write),
+          send: (write) => exportZip(pictures, options, write),
         }
-      } else if (kind === 'sheet') {
-        const o: SheetOptions = sheetSchema.parse(options)
-        const pictures = await picturesOf(o.pictures)
-        const extension = extensionOf[o.format]
+      } else if (kind === 'sheet' && 'columns' in options) {
+        const pictures = await picturesOf(options.pictures)
+        const extension = extensionOf[options.format]
         download = {
-          name: `${o.title.trim() || current().project.name} ${stamp}.${extension}`,
-          type: o.format === 'jpeg' ? 'image/jpeg' : `image/${o.format}`,
-          send: async (write) => write(await contactSheet(pictures, o)),
+          name: `${options.title.trim() || current().project.name} ${stamp}.${extension}`,
+          type: options.format === 'jpeg' ? 'image/jpeg' : `image/${options.format}`,
+          send: async (write) => write(await contactSheet(pictures, options)),
         }
-      } else throw new Error(`no download of kind ${String(kind)}`)
+      } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
       downloads.set(id, { ...download, expires: now + DOWNLOAD_MS })
       return `/export/${id}/${encodeURIComponent(download.name)}`
     },
-    download(id) {
-      const d = downloads.get(id)
-      return d && d.expires >= Date.now() ? d : null
-    },
     async createShare(picks, title) {
-      const o = shareSchema.parse({ pictures: picks, title })
       const s = current()
-      const pictures = await picturesOf(o.pictures)
-      if (pictures.some((p) => p.kind !== 'image')) throw new Error('分享链接只能分享图片，请不要选择视频')
+      const pictures = await picturesOf(picks)
+      if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只能分享图片，请不要选择视频')
       return shares.create(
         s.project.dir,
-        o.title || s.project.name,
+        title || s.project.name,
         pictures.map(({ name, asset, width, height }) => ({ name, asset, width, height })),
       )
     },
     listShares: async () => shares.list(current().project.dir),
-    async revokeShare(id) {
-      if (typeof id !== 'string') throw new Error('expected a share id')
-      await shares.revoke(current().project.dir, id)
+    revokeShare: (id) => shares.revoke(current().project.dir, id),
+    logs: () => logs.state(),
+    markLogsSeen: () => logs.markSeen(),
+  }
+  const { calls, dispatch } = bindCalls(CALLS, handlers)
+
+  const kernel: Kernel = {
+    version,
+    on(channel, listener) {
+      const set = listeners.get(channel) ?? new Set()
+      listeners.set(channel, set)
+      set.add(listener)
+      return () => set.delete(listener)
+    },
+    ...calls,
+    dispatch,
+    importImage: async (bytes) => {
+      if (!(bytes instanceof Uint8Array)) throw new KernelError('invalid', 'expected the picture as bytes')
+      return current().project.putAsset(bytes)
+    },
+    assetPath: (id) => session?.project.assetPath(id) ?? null,
+    preview: (node) => session?.runs.preview(node) ?? null,
+    async thumbnail(id) {
+      const path = session?.project.assetPath(id)
+      return path && isPictureAsset(id) ? thumbnailAt(id, path) : null
+    },
+    thumbnailAt,
+    download(id) {
+      const d = downloads.get(id)
+      return d && d.expires >= Date.now() ? d : null
     },
     share: (id, key) => shares.open(id, key),
-    logs: async () => logs.state(),
-    markLogsSeen: async () => logs.markSeen(),
     async close() {
       clearInterval(checking)
       // The plugins stop first, so no backend hears its runs cancelled: they are kept and picked up at the next start.
