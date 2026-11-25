@@ -16,7 +16,12 @@ export interface HistoryEntry {
   label: string
   /** Set for a turn's commands; they form one entry until the turn ends. */
   turn?: string
-  changes: Change[]
+  changes: Write[]
+}
+
+/** A change as history keeps it, with the revision it was made at: a turn's entry holds writes older than steps below it. */
+export interface Write extends Change {
+  rev: number
 }
 
 /**
@@ -94,4 +99,56 @@ export function revert(doc: ProjectDocument, changes: Change[]): { doc: ProjectD
     applied.push({ table, id, ...(current ? { before: current } : {}), ...(next ? { after: next } : {}) })
   }
   return { doc, applied: compact(applied), conflicts: [...conflicts.values()] }
+}
+
+/**
+ * Rewrites `history` in place as if the `reverted` writes had never been made, so that undoing the steps left does not
+ * bring a reverted value back. The first later write to each value a reverted write changed gets that value's `before`
+ * from it; the later writes to a record whose creation was reverted are dropped, since the record is gone.
+ */
+export function rebase(history: HistoryEntry[], reverted: readonly Write[]): void {
+  // Newest first, so a value two reverted writes changed ends up with the older one's `before`.
+  for (const { table, id, rev, before, after } of reverted.toSorted((a, b) => b.rev - a.rev)) {
+    const isLater = (write: Write) => write.table === table && write.id === id && write.rev > rev
+    if (!before) {
+      for (const entry of history) if (entry.changes.some(isLater)) entry.changes = entry.changes.filter((w) => !isLater(w))
+      continue
+    }
+    if (!after) continue
+    const later = history
+      .flatMap((entry) => entry.changes.flatMap((write, index) => (isLater(write) ? [{ entry, index }] : [])))
+      .sort((a, b) => a.entry.changes[a.index]!.rev - b.entry.changes[b.index]!.rev)
+    rebaseValue(later, [], before, after)
+  }
+}
+
+/** Gives the first of `later` that changes the value at `path` the reverted `before`, if it overwrote the reverted `after`. */
+function rebaseValue(later: { entry: HistoryEntry; index: number }[], path: string[], before: unknown, after: unknown): void {
+  for (const [n, { entry, index }] of later.entries()) {
+    const write = entry.changes[index]!
+    const was = valueAt(write.before, path)
+    if (equal(was, valueAt(write.after, path))) continue
+    // Compared key by key as revert does, so a later write to one key does not take the reverted value of another.
+    if (isPlainObject(was) && isPlainObject(after) && (before === undefined || isPlainObject(before))) {
+      for (const key of new Set([...Object.keys(before ?? {}), ...Object.keys(after)]))
+        if (!equal(before?.[key], after[key])) rebaseValue(later.slice(n), [...path, key], before?.[key], after[key])
+    } else if (equal(was, after)) {
+      entry.changes = entry.changes.with(index, { ...write, before: deepFreeze(withValue(write.before, path, before)) as AnyRecord })
+    }
+    return
+  }
+}
+
+const valueAt = (value: unknown, path: string[]): unknown =>
+  path.reduce<unknown>((inner, key) => (isPlainObject(inner) ? inner[key] : undefined), value)
+
+/** A copy of `value` with `path` set to `next`; `undefined` removes the key. */
+function withValue(value: unknown, path: string[], next: unknown): unknown {
+  const [key, ...rest] = path
+  if (key === undefined) return next
+  const result: Record<string, unknown> = { ...(isPlainObject(value) ? value : {}) }
+  const inner = withValue(result[key], rest, next)
+  if (inner === undefined) delete result[key]
+  else result[key] = inner
+  return result
 }

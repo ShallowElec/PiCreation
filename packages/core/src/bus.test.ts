@@ -110,6 +110,61 @@ describe('CommandBus', () => {
     expect(bus.document.nodes[a]).toMatchObject({ params: { prompt: 'cat' }, position: { x: 0, y: 0 } })
   })
 
+  it.each([
+    ['undoing every step', (bus: CommandBus) => undoAll(bus)],
+    ['undoing the turn by name first', (bus: CommandBus) => (bus.undoTurn('t1', { actor: 'user' }), undoAll(bus))],
+  ])('returns to the start after %s when a person edits a field inside an agent turn', (_, undo) => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create({ actor: 'system' })
+    const b = create({ actor: 'system' })
+    const start = bus.document
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, agent)
+    run('node.setParams', { id: a, params: { prompt: 'cat' } })
+    run('node.move', { moves: [{ id: b, position: { x: 5, y: 5 } }] }, agent)
+    undo(bus)
+    expect(bus.document).toEqual(start)
+  })
+
+  it.each([
+    [
+      'the turn wrote the field twice',
+      [
+        ['agent:s1', { prompt: 'fox' }],
+        ['agent:s1', { prompt: 'wolf' }],
+        ['user', { prompt: 'dog' }],
+      ],
+      {},
+    ],
+    [
+      'a system write landed in between',
+      [
+        ['agent:s1', { prompt: 'fox' }],
+        ['system', { seed: 7 }],
+        ['user', { prompt: 'cat' }],
+      ],
+      { seed: 7 },
+    ],
+  ] as const)('puts back the parameters from before an agent turn after undoing everything, when %s', (_, writes, start) => {
+    const { bus, run, create } = setup()
+    const a = create({ actor: 'system' })
+    const b = create({ actor: 'system' })
+    for (const [actor, params] of writes) run('node.setParams', { id: a, params }, actor === 'agent:s1' ? { actor, turn: 't1' } : { actor })
+    run('node.move', { moves: [{ id: b, position: { x: 5, y: 5 } }] }, { actor: 'agent:s1', turn: 't1' })
+    undoAll(bus)
+    expect(bus.document.nodes[a]?.params).toEqual(start)
+  })
+
+  it('does not bring back a node an agent turn made and a person then deleted once both are undone', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create(agent)
+    run('node.delete', { ids: [a] })
+    create(agent)
+    undoAll(bus)
+    expect(bus.document).toEqual(emptyDocument())
+  })
+
   it('does not count a record the turn made and someone else deleted as kept', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
@@ -410,28 +465,31 @@ describe('CommandBus', () => {
       const { bus, run, create } = setup()
       const random = mulberry32(seed)
       const pick = <T>(items: T[]) => items[Math.floor(random() * items.length)]
-      let steps = 0
       for (let i = 0; i < 40; i++) {
         const ids = Object.keys(bus.document.nodes)
         const edges = Object.keys(bus.document.edges)
         const roll = random()
-        const before = bus.rev
-        if (roll < 0.3 || ids.length < 2) create()
-        else if (roll < 0.45) run('node.move', { moves: [{ id: pick(ids), position: { x: i, y: -i } }] })
-        else if (roll < 0.6) run('node.setParams', { id: pick(ids), params: { [`k${i % 3}`]: i } })
-        else if (roll < 0.75) run('edge.connect', { from: { node: pick(ids), port: 'out' }, to: { node: pick(ids), port: 'in' } })
-        else if (roll < 0.85 && edges.length > 0) run('edge.disconnect', { id: pick(edges) })
-        else run('node.delete', { ids: [pick(ids)] })
-        if (bus.rev > before) steps++
+        // Agent turns interleave with a person's steps, so a turn's step moves above edits made after its first command.
+        const by: Partial<Invocation> = random() < 0.5 ? {} : { actor: 'agent:s1', turn: pick(['t1', 't2', 't3']) }
+        if (roll < 0.3 || ids.length < 2) create(by)
+        else if (roll < 0.45) run('node.move', { moves: [{ id: pick(ids), position: { x: i, y: -i } }] }, by)
+        else if (roll < 0.6) run('node.setParams', { id: pick(ids), params: { [`k${i % 3}`]: i } }, by)
+        else if (roll < 0.75) run('edge.connect', { from: { node: pick(ids), port: 'out' }, to: { node: pick(ids), port: 'in' } }, by)
+        else if (roll < 0.85 && edges.length > 0) run('edge.disconnect', { id: pick(edges) }, by)
+        else run('node.delete', { ids: [pick(ids)] }, by)
       }
       const end = bus.document
-      for (let i = 0; i < steps; i++) expect(bus.undo({ actor: 'user' }).ok).toBe(true)
+      undoAll(bus)
       expect(bus.document).toEqual(emptyDocument())
-      for (let i = 0; i < steps; i++) expect(bus.redo({ actor: 'user' }).ok).toBe(true)
+      while (bus.redo({ actor: 'user' }).ok);
       expect(bus.document).toEqual(end)
     }
   })
 })
+
+function undoAll(bus: CommandBus) {
+  while (bus.undo({ actor: 'user' }).ok);
+}
 
 /** A small seeded random generator, so a failing sequence can be replayed. */
 function mulberry32(seed: number): () => number {

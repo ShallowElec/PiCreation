@@ -1,6 +1,6 @@
 import type { Actor, CommandDef } from './commands'
 import { deepFreeze, emptyDocument, type Change, type ProjectDocument } from './document'
-import { revert, type Conflict, type HistoryEntry } from './history'
+import { rebase, revert, type Conflict, type HistoryEntry, type Write } from './history'
 import { CommandError, Transaction } from './transaction'
 
 export interface Invocation {
@@ -133,7 +133,12 @@ export class CommandBus {
     if (changes.length > 0) {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (invocation.actor !== 'system')
-        this.#record({ actor: invocation.actor, label: invocation.turnLabel ?? command.title, changes, ...turnOf(invocation) })
+        this.#record({
+          actor: invocation.actor,
+          label: invocation.turnLabel ?? command.title,
+          changes: written(changes, this.#rev + 1),
+          ...turnOf(invocation),
+        })
       this.#commit(tx.document, invocation.actor, command.id, changes)
     }
     return { ok: true, result, rev: this.#rev }
@@ -188,9 +193,12 @@ export class CommandBus {
       from.splice(i, 1)
       this.#open.delete(entry)
       const { doc, applied, conflicts } = revert(this.#doc, entry.changes)
+      // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
+      // way, undoing those steps later must put back what was there before this one, not this one's values.
+      if (command === 'undo') rebase(from, entry.changes)
       if (applied.length === 0) continue
       // The step keeps its turn, so the turn can still be undone by name after a redo.
-      to.push({ ...entry, changes: applied })
+      to.push({ ...entry, changes: written(applied, this.#rev + 1) })
       // Every turn ends here: a command after an undo or redo is a step of its own.
       this.#open.clear()
       this.#commit(doc, actor, command, applied)
@@ -214,7 +222,7 @@ export class CommandBus {
   }
 
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
-    // The same frozen list goes to history and to subscribers, so no subscriber can rewrite history.
+    // Frozen, and history keeps its own copies, so no subscriber can rewrite history.
     deepFreeze(changes)
     this.#doc = doc
     this.#rev += 1
@@ -255,6 +263,8 @@ export class CommandBus {
 }
 
 const turnOf = ({ turn }: Invocation) => (turn ? { turn } : {})
+
+const written = (changes: Change[], rev: number): Write[] => deepFreeze(changes.map((change) => ({ ...change, rev })))
 
 const matches = (entry: HistoryEntry, target: UndoTarget | undefined) =>
   !target || ('turn' in target ? entry.turn === target.turn : entry.actor === target.actor)
