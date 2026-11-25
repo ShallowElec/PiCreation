@@ -139,10 +139,10 @@ export interface PluginInfo {
   builtIn: boolean
   enabled: boolean
   /**
-   * `off` is turned off by the user, `struck` left off after crashing the plugin host; `idle` has nothing to run (no
-   * host code).
+   * `off` is turned off by the user; `crashed` waits to restart after its process exited, and `struck` is left off
+   * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code).
    */
-  state: 'starting' | 'active' | 'failed' | 'struck' | 'off' | 'idle'
+  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle'
   reason?: string
   settings: PluginSetting[]
   credentials: CredentialInfo[]

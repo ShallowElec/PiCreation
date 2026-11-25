@@ -13,6 +13,7 @@ const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   starting: '启动中',
   active: '运行中',
   failed: '启动失败',
+  crashed: '插件进程崩溃，正在重启',
   struck: '已停用：插件进程多次崩溃',
   off: '已停用',
   idle: '无需运行',
