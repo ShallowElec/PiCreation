@@ -192,3 +192,23 @@ it('empties trash older than 30 days', async () => {
   await library.list()
   expect(await readdir(join(folder, '.trash'))).toEqual([batch])
 })
+
+it('reports what a lossy down step drops and touches no project until forced', async () => {
+  const video: NodeRecord = {
+    ...picture(2, 1),
+    params: { ...picture(2, 1).params, results: [{ kind: 'video', asset: asset(2).replace('png', 'mp4'), width: 100, height: 50 }] },
+  }
+  const dirs = [await project(join(folder, 'Lossy'), 'Lossy', [video]), await project(join(folder, 'Plain'), 'Plain', [picture(1, 1)])]
+  const files = () => Promise.all(dirs.map((dir) => readFile(join(dir, 'project.json'), 'utf8')))
+  const before = await files()
+  const report = [
+    { dir: dirs[0], name: 'Lossy', lost: ['1 个视频结果'] },
+    { dir: dirs[1], name: 'Plain', lost: [] },
+  ]
+  const byName = (r: { name: string }[]) => [...r].sort((a, b) => a.name.localeCompare(b.name))
+  expect(byName(await library.downgrade(2, false))).toEqual(report)
+  expect(await files()).toEqual(before)
+  expect(byName(await library.downgrade(2, true))).toEqual(report)
+  expect((await files()).map((text) => (JSON.parse(text) as { version: number }).version)).toEqual([2, 2])
+  expect(await Promise.all(dirs.map((dir) => readFile(join(dir, `project.v${FORMAT}.json`), 'utf8')))).toEqual(before)
+})

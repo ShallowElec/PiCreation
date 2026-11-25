@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
+import { FORMAT } from './formats'
 import { createKernel } from './kernel'
 import { Session } from './session'
 import type { FoundFolder } from './shared/models'
@@ -115,6 +116,25 @@ it('offers the tool folders an enabled plugin declares', async () => {
   } finally {
     vi.unstubAllEnvs()
     await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('records the app versions it ran as with their project format', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const start = (version: string) =>
+    createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version, backend: 'fake' })
+  try {
+    const first = await start('1.0.0')
+    expect(await first.installs()).toBeNull()
+    await first.close()
+    const second = await start('1.1.0')
+    try {
+      expect(await second.installs()).toMatchObject({ version: '1.0.0', format: FORMAT })
+    } finally {
+      await second.close()
+    }
+  } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })

@@ -247,6 +247,13 @@ export interface ProjectSummary {
   layout: IslandItem[]
 }
 
+/** An app version run on this machine, the project format it wrote, and when it last started, in ms since the epoch. */
+export interface Install {
+  version: string
+  format: number
+  at: number
+}
+
 /** How many pictures a project's miniature shows at most. */
 export const LAYOUT_LIMIT = 48
 

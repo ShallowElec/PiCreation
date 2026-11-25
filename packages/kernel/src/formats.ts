@@ -2,7 +2,11 @@
  * The project file's format, and how an older one becomes the current one. Each change to what project.json holds
  * gets the next number and a step from the one before; opening runs every step from the file's number up. A file of a
  * later number than this app knows is refused: its meaning cannot be guessed, and saving it would lose what is new.
+ *
+ * Each step up has one back down, for going back to an older app: only the newer app knows both formats, so it takes
+ * the projects down before the older one is installed, and says what the older format cannot hold.
  */
+import { equal } from '@picreation/core'
 
 /** The format this app writes. */
 export const FORMAT = 3
@@ -18,42 +22,141 @@ export interface RawProject {
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** Applies `change` to the params of every image node. */
+function mapParams(file: Json, change: (params: Json) => Json): Json {
+  const document = isObject(file['document']) ? file['document'] : {}
+  const nodes = isObject(document['nodes']) ? document['nodes'] : {}
+  const changed = Object.fromEntries(
+    Object.entries(nodes).map(([id, node]) =>
+      isObject(node) && node['type'] === 'image' && isObject(node['params'])
+        ? [id, { ...node, params: change(node['params']) }]
+        : [id, node],
+    ),
+  )
+  return { ...file, document: { ...document, nodes: changed } }
+}
+
+/**
+ * Applies `change` to a picture's recipe and to the recipe each of its results was made from, so a picture up to date
+ * stays up to date.
+ */
+function mapRecipes(params: Json, change: (recipe: Json) => Json): Json {
+  const results = Array.isArray(params['results'])
+    ? params['results'].map((r: unknown) =>
+        isObject(r) && isObject(r['made']) && isObject(r['made']['recipe'])
+          ? { ...r, made: { ...r['made'], recipe: change(r['made']['recipe']) } }
+          : r,
+      )
+    : params['results']
+  return { ...params, recipe: isObject(params['recipe']) ? change(params['recipe']) : params['recipe'], results }
+}
+
+/** What a recipe of format 1, which has neither, reads as in format 2. */
+const SHIFT_BEFORE_2 = 5
+const CONTROL_BEFORE_2 = { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 }
+
 /** Format 1 → 2: recipes follow MOSS-Image's engine (no CLIP skip; shift; the layout input's settings; '' for the model's own VAE). */
-function recipeTo2(recipe: unknown): unknown {
-  if (!isObject(recipe)) return recipe
+function recipeTo2(recipe: Json): Json {
   const { clipSkip: _dropped, ...rest } = recipe
   return {
     ...rest,
     vae: rest['vae'] === 'auto' ? '' : (rest['vae'] ?? ''),
-    shift: rest['shift'] ?? 5,
-    control: rest['control'] ?? { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+    shift: rest['shift'] ?? SHIFT_BEFORE_2,
+    control: rest['control'] ?? CONTROL_BEFORE_2,
   }
 }
 
 const steps: Record<number, (file: Json) => Json> = {
-  1: (file) => {
-    const document = isObject(file['document']) ? file['document'] : {}
-    const nodes = isObject(document['nodes']) ? document['nodes'] : {}
-    const migrated = Object.fromEntries(
-      Object.entries(nodes).map(([id, node]) => {
-        if (!isObject(node) || node['type'] !== 'image' || !isObject(node['params'])) return [id, node]
-        const params = node['params']
-        // The recipe each result was made from changes the same way, so a picture up to date stays up to date.
-        const results = Array.isArray(params['results'])
-          ? params['results'].map((r: unknown) =>
-              isObject(r) && isObject(r['made']) ? { ...r, made: { ...r['made'], recipe: recipeTo2(r['made']['recipe']) } } : r,
-            )
-          : params['results']
-        return [id, { ...node, params: { ...params, recipe: params['recipe'] === null ? null : recipeTo2(params['recipe']), results } }]
-      }),
-    )
-    return { ...file, version: 2, document: { ...document, nodes: migrated } }
-  },
+  1: (file) => ({ ...mapParams(file, (params) => mapRecipes(params, recipeTo2)), version: 2 }),
   // Format 3 adds videos and sound: a recipe's output, duration and frame rate, and a result's kind, poster and cost.
   // What format 2 holds reads as pictures by those fields' defaults; the new number keeps an older app from opening,
   // and saving away, a project with videos in it.
   2: (file) => ({ ...file, version: 3 }),
 }
+
+/** Counts what a down step drops, worded as `2 个视频结果`; each `what` starts with its measure word. */
+function tally(): { lose(what: string): void; lost(): string[] } {
+  const counts = new Map<string, number>()
+  return {
+    lose: (what) => counts.set(what, (counts.get(what) ?? 0) + 1),
+    lost: () => [...counts].map(([what, n]) => `${n} ${what}`),
+  }
+}
+
+/** What format 2 has no place for, by the word for it. */
+const MEDIA: Record<string, string> = { video: '视频', audio: '声音' }
+const mediaOf = (kind: unknown): string | undefined => (typeof kind === 'string' ? MEDIA[kind] : undefined)
+
+/** Format 3 → 2: pictures only. Videos and sound go, with their lines in, and so do the costs, which format 2 cannot hold. */
+function to2(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const pictureRecipe = (recipe: Json): Json => {
+    const { output, duration: _duration, fps: _fps, ...rest } = recipe
+    const media = mediaOf(output)
+    if (media) lose(`个${media}配方`)
+    return rest
+  }
+  const withoutCost = (made: Json): Json => {
+    const { cost, ...rest } = made
+    if (cost !== undefined) lose('个费用记录')
+    return rest
+  }
+  const pictures = mapParams(file, (params) => {
+    const { results, current, outputs } = params
+    const next = { ...params }
+    if (Array.isArray(results)) {
+      const kept: unknown[] = []
+      // Where each result before the one shown lands, so the picture goes on showing it, or for a video the picture before.
+      let shown = 0
+      for (const [i, r] of (results as unknown[]).entries()) {
+        const media = isObject(r) ? mediaOf(r['kind']) : undefined
+        if (media) {
+          lose(`个${media}结果`)
+          continue
+        }
+        if (typeof current === 'number' && i <= current) shown = kept.length
+        if (!isObject(r)) {
+          kept.push(r)
+          continue
+        }
+        const { kind: _kind, duration: _duration, fps: _fps, poster: _poster, ...rest } = r
+        kept.push(isObject(rest['made']) ? { ...rest, made: withoutCost(rest['made']) } : rest)
+      }
+      next['results'] = kept
+      if (typeof current === 'number') next['current'] = shown
+    }
+    if (isObject(outputs)) {
+      next['outputs'] = Object.fromEntries(
+        Object.entries(outputs).map(([id, o]) => [id, isObject(o) && isObject(o['made']) ? { ...o, made: withoutCost(o['made']) } : o]),
+      )
+    }
+    return mapRecipes(next, pictureRecipe)
+  })
+  const document = pictures['document'] as Json
+  const edges = Object.entries(isObject(document['edges']) ? document['edges'] : {}).filter(([, edge]) => {
+    const port = isObject(edge) && isObject(edge['to']) ? edge['to']['port'] : undefined
+    if (port !== 'first' && port !== 'last') return true
+    lose('条首帧或尾帧连线')
+    return false
+  })
+  return { file: { ...pictures, version: 2, document: { ...document, edges: Object.fromEntries(edges) } }, lost: lost() }
+}
+
+/** Format 2 → 1: recipes as before MOSS-Image's engine, 'auto' for the model's own VAE, and no shift or layout settings. */
+function to1(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  const recipeTo1 = (recipe: Json): Json => {
+    const { shift, control, ...rest } = recipe
+    // Format 1 reads every recipe with these, so any other value would come back changed.
+    if (shift !== undefined && shift !== SHIFT_BEFORE_2) lose('个配方的 shift')
+    if (control !== undefined && !equal(control, CONTROL_BEFORE_2)) lose('个配方的构图设置')
+    return { ...rest, vae: rest['vae'] === '' ? 'auto' : rest['vae'] }
+  }
+  return { file: { ...mapParams(file, (params) => mapRecipes(params, recipeTo1)), version: 1 }, lost: lost() }
+}
+
+/** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {
@@ -69,4 +172,21 @@ export function migrate(file: RawProject): RawProject {
     current = step(current)
   }
   return current as RawProject
+}
+
+/**
+ * Takes a project file down to format `to`, for an older app, with what that drops in words for the user. A file at
+ * `to` or below comes back as it is.
+ */
+export function downgrade(file: RawProject, to: number): { file: RawProject; lost: string[] } {
+  let current: Json = file
+  const lost: string[] = []
+  for (let version = file.version; version > to; version--) {
+    const step = down[version - 1]
+    if (!step) throw new Error(`no way from project format ${version} to ${version - 1}`)
+    const next = step(current)
+    current = next.file
+    lost.push(...next.lost)
+  }
+  return { file: current as RawProject, lost }
 }
