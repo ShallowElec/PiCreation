@@ -23,7 +23,8 @@
 
 内核（`packages/kernel`）就是应用本身。`createKernel(options)`（`src/kernel.ts`）打开项目，返回一个对象，带有 `Api`（`src/shared/api.ts`）的调用和事件；测试在进程内直接调用它。`serve`（`src/http.ts`）把它放到 HTTP 上，这是其他一切访问它的唯一途径：
 
-- 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入；返回结果的 JSON，或带 4xx、5xx 状态码的 `{ error }`。
+- 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入，最大 32 MiB；返回结果的 JSON，或 `{ error, code }`。`code` 说明失败的原因，并决定状态码：`invalid` 400（请求体超限时是 413）、`not-found` 404、`conflict` 409、`refused` 422、`unavailable` 503（比如没有打开的项目），内核没料到的错误是 `internal` 500，同时写进日志。页面在 `x-picreation-client` 请求头里带上自己标签页的 id，处理函数从 `ctx.client` 拿到它。
+- 每个调用只在 `src/shared/calls/<领域>.ts` 里定义一次，带参数的 schema 和结果的类型；`src/shared/api.ts` 把它们合成 `CALLS`，页面的客户端、路由表和处理函数的类型都由它推出。内核在处理函数运行前按 schema 检查每个调用的参数，进程内调用和 HTTP 调用一样（`src/routes/index.ts`）。
 - 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`）。
 - 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。

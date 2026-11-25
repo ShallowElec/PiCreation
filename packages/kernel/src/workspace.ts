@@ -6,33 +6,9 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Settings } from './shared/api'
+import { netSchema, preferencesSchema, settingsSchema } from './shared/prefs'
 import { writeAtomic } from './project'
 
-export const settingsSchema = z.object({
-  model: z.string(),
-  tier: z.string(),
-  width: z.int().min(64).max(4096),
-  height: z.int().min(64).max(4096),
-  count: z.int().min(1).max(4),
-})
-export const preferencesSchema = z.object({
-  wheel: z.enum(['zoom', 'pan']),
-  sky: z.boolean(),
-  minimap: z.boolean(),
-  motion: z.enum(['system', 'off', 'slow', 'normal', 'fast']),
-  depthView: z.boolean(),
-  still: z.array(z.enum(['glide', 'coast', 'flight', 'develop', 'unfold', 'sparkle'])),
-  updateChannel: z.enum(['stable', 'nightly']),
-  autoUpdate: z.boolean(),
-  budget: z.object({ amount: z.number().positive(), currency: z.string().min(1) }).nullable(),
-})
-
-/** Node sends requests through an http or https proxy only. */
-export const netSchema = z.object({
-  proxy: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
-  bandwidth: z.int().min(0),
-  parallel: z.int().min(1).max(8),
-})
 export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2 }
 
 /** Defaults; a nightly build keeps following nightly builds until the user says otherwise. */

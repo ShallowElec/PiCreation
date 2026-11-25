@@ -1,5 +1,6 @@
 /** The model library and the download queue as pages see them. */
 import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
+import { z } from 'zod'
 
 /** Another tool's models folder found on this machine and not used yet. */
 export interface FoundFolder {
@@ -42,3 +43,15 @@ export interface DownloadsState {
   downloads: DownloadInfo[]
   net: NetSettings
 }
+
+/** What a model's card says, as a page edits it and a plugin tells it. */
+export const cardSchema = z
+  .object({
+    name: z.string(),
+    cover: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
+    triggerWords: z.array(z.string()),
+    settings: z.record(z.string(), z.union([z.string(), z.number()])),
+    licence: z.string(),
+    notes: z.string(),
+  })
+  .partial()

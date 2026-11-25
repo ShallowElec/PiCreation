@@ -469,7 +469,7 @@ async function withinBudget(store: Store, jobs: Job[], steps?: string): Promise<
  * What the user can do in the active backend's library; its state comes with the backend (`state.backend.library`).
  * Failures are said in a toast.
  */
-const libraryCall = (method: LibraryMethod, args: unknown[] = []) => api.libraryCall(method, args).catch(failed)
+const libraryCall = (method: LibraryMethod, args: string[] = []) => api.libraryCall(method, args).catch(failed)
 export const library = {
   download: (id: string) => libraryCall('download', [id]),
   cancel: (id: string) => libraryCall('cancel', [id]),

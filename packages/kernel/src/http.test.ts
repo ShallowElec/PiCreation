@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NodeRecord } from '@picreation/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { serve, type Server } from './http'
+import { RPC_BODY_LIMIT, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { bindCalls } from './routes'
 import { PROTOCOL, type BackendInfo, type LogBatch, type LogState, type Session, type Update } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -32,7 +34,8 @@ beforeAll(async () => {
   kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
-    pluginDirs: [join(dir, 'plugins')],
+    // Built in, so there is a plugin that cannot be removed.
+    builtInPlugins: join(dir, 'plugins'),
     version: '1.2.3',
     backend: 'fake',
   })
@@ -109,12 +112,56 @@ describe('the HTTP layer', () => {
     expect(await res.text()).toContain('需要令牌')
   })
 
-  it('answers calls with the token, and a failed call with its message', async () => {
+  it('answers calls with the token', async () => {
     const session = await call('session')
     expect(session.status).toBe(200)
     expect((session.body as Session).app.version).toBe('1.2.3')
-    expect(await call('removePlugin', 'nobody.nothing')).toEqual({ status: 500, body: { error: '内置插件无法卸载，可将其停用' } })
-    expect((await call('noSuchCall')).status).toBe(404)
+  })
+
+  it.each([
+    ['removing a built-in plugin', 'removePlugin', ['picreation.fake-backend'], 422, 'refused', '内置插件无法卸载，可将其停用'],
+    ['removing a plugin that is not there', 'removePlugin', ['nobody.nothing'], 404, 'not-found', 'no plugin nobody.nothing'],
+    ['a call that is not there', 'noSuchCall', [], 404, 'not-found', 'no call noSuchCall'],
+  ])('answers %s with its message and the status and code of why it failed', async (_, name, args, status, code, error) => {
+    // The plugins are found after the kernel starts.
+    await backendReady
+    expect(await call(name, ...args)).toEqual({ status, body: { error, code } })
+  })
+
+  it.each([
+    ['a project folder given as a relative path', 'openProject', ['relative/dir'], '[0]'],
+    ['nodes to run that are not a list', 'run', ['n1'], '[0]'],
+    ['a model card with a field it does not have', 'setModelCard', ['m1', { colour: 'red' }], '[1]'],
+    ['a malformed recipe', 'check', ['n1', { width: 'big' }], '[1]'],
+  ])('refuses %s as invalid, naming the argument', async (_, name, args, at) => {
+    const { status, body } = await call(name, ...args)
+    expect(status).toBe(400)
+    expect(body).toMatchObject({ code: 'invalid', error: expect.stringContaining(`at ${at}`) as string })
+  })
+
+  it('checks the arguments of an in-process call as it does over HTTP', async () => {
+    await expect(kernel.openProject('relative/dir')).rejects.toMatchObject({ name: 'KernelError', code: 'invalid' })
+  })
+
+  it('refuses a call whose body is over the limit', async () => {
+    const res = await fetch(`${base}/rpc/session`, { method: 'POST', headers: auth, body: Buffer.alloc(RPC_BODY_LIMIT + 1) })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({ code: 'invalid' })
+  })
+
+  it('tells a handler which tab called, by its x-picreation-client header, and no tab for an in-process call', async () => {
+    const echo = bindCalls({ whoCalled: defineCall().returns<string | undefined>() }, { whoCalled: (ctx) => ctx.client })
+    const own = await serve({ ...kernel, dispatch: echo.dispatch }, { host: '127.0.0.1', port: 0, token: TOKEN })
+    try {
+      const res = await fetch(`http://127.0.0.1:${own.port}/rpc/whoCalled`, {
+        method: 'POST',
+        headers: { ...auth, [CLIENT_HEADER]: 'tab-1' },
+      })
+      expect(await res.json()).toBe('tab-1')
+      expect(await echo.calls.whoCalled()).toBeUndefined()
+    } finally {
+      await own.close()
+    }
   })
 
   it('pushes the change a call made to the event stream', async () => {
