@@ -7,8 +7,10 @@
  */
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
+import { APP_MANIFEST } from './appManifest'
 import { Backends } from './backend'
 import { Components } from './components'
+import { Contributions } from './contributions'
 import { Downloads } from './downloads'
 import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
@@ -97,6 +99,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
+  const contributions = new Contributions(APP_MANIFEST, (state) => emit('contributions', state))
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
@@ -139,6 +142,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     backends,
     library,
     queue,
+    contributions,
     net,
     changed: (info) => emit('plugins', info),
   })
@@ -178,6 +182,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     queue,
     shares,
     plugins,
+    contributions,
     net,
     settings,
     preferences,

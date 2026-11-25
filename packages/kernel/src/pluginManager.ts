@@ -4,9 +4,10 @@
  */
 import { mkdir, rm } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
-import type { DownloadInfo, Manifest, ModelEntry } from '@picreation/plugin-api'
+import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
 import type { Backends, PluginCredentials } from './backend'
 import type { Components } from './components'
+import type { Contributions } from './contributions'
 import { requestSchema, type Downloads } from './downloads'
 import type { Logs } from './logs'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
@@ -37,6 +38,8 @@ export interface PluginManagerOptions {
   backends: Backends
   library: ModelLibrary
   queue: Downloads
+  /** Rebuilt at every (re)load; what the plugins declare is read from it. */
+  contributions: Contributions
   net(): NetSettings
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
@@ -47,10 +50,10 @@ export class PluginManager {
   /** Where plugins the user installs go. */
   readonly #installed: string
   #host: PluginHost | null = null
-  /** The plugins turned on, for the settings they declare. */
-  #manifests: Manifest[] = []
-  /** Everything the last look for plugins found, usable or not. */
-  #found: { plugins: FoundPlugin[]; problems: PluginProblem[] } = { plugins: [], problems: [] }
+  /** The plugins the last look found. */
+  #found: FoundPlugin[] = []
+  /** Plugin folders that could not be used, and declarations the index left out, from the last look. */
+  #problems: PluginProblem[] = []
   #secrets: Secrets = {}
 
   constructor(options: PluginManagerOptions) {
@@ -76,23 +79,27 @@ export class PluginManager {
 
   /** The settings a plugin declares, with what the user set. */
   settingsOf(plugin: string): PluginSetting[] {
-    const manifest = this.#manifests.find((m) => m.id === plugin)
     const set = this.#o.prefs.value.plugins?.[plugin]
-    return Object.entries(manifest?.contributes?.settings ?? {}).map(([key, s]) => ({
-      plugin,
-      key,
-      ...s,
-      value: set?.[key] ?? (s.type === 'folders' ? [] : s.type === 'choice' ? s.options[0]?.value : ''),
-    }))
+    return this.#o.contributions
+      .list('settings')
+      .filter((e) => e.plugin === plugin)
+      .map(({ id: key, data: s }) => ({
+        plugin,
+        key,
+        ...s,
+        value: set?.[key] ?? (s.type === 'folders' ? [] : s.type === 'choice' ? s.options[0]?.value : ''),
+      }))
   }
 
   /** The credentials a plugin declares, with whether each is saved; a secret's value never leaves the kernel. */
   credentialsInfo(plugin: string): CredentialInfo[] {
-    const manifest = this.#manifests.find((m) => m.id === plugin) ?? this.#found.plugins.find((p) => p.manifest.id === plugin)?.manifest
-    return Object.entries(manifest?.contributes?.credentials ?? {}).map(([key, c]) => {
-      const value = this.#secrets[plugin]?.[key]
-      return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
-    })
+    return this.#o.contributions
+      .list('credentials')
+      .filter((e) => e.plugin === plugin)
+      .map(({ id: key, data: c }) => {
+        const value = this.#secrets[plugin]?.[key]
+        return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
+      })
   }
 
   /** What a backend's plugin gets with every call, and the first credential it needs that is missing. */
@@ -106,7 +113,7 @@ export class PluginManager {
   info(): Plugins {
     const off = new Set(this.#o.prefs.value.disabledPlugins)
     return {
-      plugins: this.#found.plugins.map(({ manifest, dir, entry }): PluginInfo => {
+      plugins: this.#found.map(({ manifest, dir, entry }): PluginInfo => {
         const status = off.has(manifest.id) ? undefined : this.#host?.status(manifest.id)
         return {
           id: manifest.id,
@@ -121,19 +128,27 @@ export class PluginManager {
           credentials: this.credentialsInfo(manifest.id),
         }
       }),
-      problems: this.#found.problems,
+      problems: this.#problems,
     }
   }
 
   /** Built-in plugins, the ones the user installed, then the extra folders. */
   async load(): Promise<void> {
-    const { dataDir, builtIn, pluginDirs, prefs, logs, components, backends, library, queue } = this.#o
-    this.#found = await discoverPlugins([...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])])
-    const { plugins, problems } = this.#found
+    const { dataDir, builtIn, pluginDirs, prefs, logs, components, backends, library, queue, contributions } = this.#o
+    const { plugins, problems } = await discoverPlugins([...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])])
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
     const off = new Set(prefs.value.disabledPlugins)
+    const left = contributions.rebuild(
+      plugins.map(({ manifest, dir }) => ({ manifest, builtIn: this.#isBuiltIn(dir), enabled: !off.has(manifest.id) })),
+    )
+    for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
+    this.#found = plugins
+    this.#problems = [
+      ...problems,
+      ...left.flatMap(({ plugin, reason }) => plugins.filter((p) => p.manifest.id === plugin).map(({ dir }) => ({ dir, reason }))),
+    ]
+    const declared = contributions.list('backends', { enabled: true })
     const on = plugins.filter((p) => !off.has(p.manifest.id))
-    this.#manifests = on.map((p) => p.manifest)
     const hosted = await Promise.all(
       on.flatMap(({ manifest, entry }) => {
         if (!entry) return []
@@ -145,7 +160,7 @@ export class PluginManager {
             dataDir: pluginData,
             settings: prefs.value.plugins?.[manifest.id] ?? {},
             credentials: { ...this.#secrets[manifest.id] },
-            backends: manifest.contributes?.backends?.map((b) => b.id) ?? [],
+            backends: declared.filter((b) => b.plugin === manifest.id).map((b) => b.id),
           })),
         ]
       }),
@@ -179,7 +194,7 @@ export class PluginManager {
       },
     })
     backends.attach(
-      this.#manifests.flatMap((m) => (m.contributes?.backends ?? []).map((b) => ({ ...b, plugin: m.id }))),
+      declared.map(({ id, data, plugin }) => ({ id, name: data.name, plugin })),
       this.#host,
     )
     this.#o.changed(this.info())
@@ -218,37 +233,36 @@ export class PluginManager {
   }
 
   async saveSetting(plugin: string, key: string, value: unknown): Promise<void> {
-    const setting = this.settingsOf(plugin).find((s) => s.key === key)
+    const setting = this.#o.contributions.get('settings', plugin, key)?.data
     if (!setting) throw new KernelError('not-found', `no setting ${key} in ${plugin}`)
     const ok =
       setting.type === 'file'
         ? typeof value === 'string'
         : setting.type === 'choice'
-          ? setting.options?.some((o) => o.value === value)
+          ? setting.options.some((o) => o.value === value)
           : Array.isArray(value) && value.every((v) => typeof v === 'string')
-    if (!ok) throw new KernelError('invalid', `setting ${setting.key} does not take ${JSON.stringify(value)}`)
+    if (!ok) throw new KernelError('invalid', `setting ${key} does not take ${JSON.stringify(value)}`)
     const { prefs } = this.#o
-    const values = { ...prefs.value.plugins?.[setting.plugin], [setting.key]: value }
-    await prefs.update({ plugins: { ...prefs.value.plugins, [setting.plugin]: values } })
-    this.#host?.settings(setting.plugin, values)
+    const values = { ...prefs.value.plugins?.[plugin], [key]: value }
+    await prefs.update({ plugins: { ...prefs.value.plugins, [plugin]: values } })
+    this.#host?.settings(plugin, values)
     this.#o.backends.refresh()
   }
 
   async saveCredential(plugin: string, key: string, value: string): Promise<void> {
-    const credential = this.credentialsInfo(plugin).find((c) => c.key === key)
-    if (!credential) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
-    const { [credential.key]: _replaced, ...others } = this.#secrets[credential.plugin] ?? {}
-    const values = value.trim() ? { ...others, [credential.key]: value.trim() } : others
-    const next = { ...this.#secrets, [credential.plugin]: values }
+    if (!this.#o.contributions.get('credentials', plugin, key)) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
+    const { [key]: _replaced, ...others } = this.#secrets[plugin] ?? {}
+    const values = value.trim() ? { ...others, [key]: value.trim() } : others
+    const next = { ...this.#secrets, [plugin]: values }
     await this.#o.vault.save(next)
     this.#secrets = next
-    this.#host?.credentials(credential.plugin, values)
+    this.#host?.credentials(plugin, values)
     this.#o.changed(this.info())
     this.#o.backends.refresh()
   }
 
   async enable(id: string, on: boolean): Promise<void> {
-    if (!this.#found.plugins.some((p) => p.manifest.id === id)) throw new KernelError('not-found', `no plugin ${id}`)
+    if (!this.#found.some((p) => p.manifest.id === id)) throw new KernelError('not-found', `no plugin ${id}`)
     const off = new Set(this.#o.prefs.value.disabledPlugins)
     if (on) off.delete(id)
     else off.add(id)
@@ -258,14 +272,14 @@ export class PluginManager {
 
   /** Installs the plugin folder or archive at `source`; returns its name. */
   async install(source: string): Promise<string> {
-    const taken = new Set(this.#found.plugins.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id))
+    const taken = new Set(this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id))
     const manifest = await installPlugin(source, this.#installed, taken)
     await this.reload()
     return manifest.name
   }
 
   async remove(id: string): Promise<void> {
-    const plugin = this.#found.plugins.find((p) => p.manifest.id === id)
+    const plugin = this.#found.find((p) => p.manifest.id === id)
     if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
     if (this.#isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')
     await rm(plugin.dir, { recursive: true, force: true })
