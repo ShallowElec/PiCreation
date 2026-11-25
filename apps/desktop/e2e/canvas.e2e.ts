@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { launch, makePicture, newHome, node, test } from './app'
+import { launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
@@ -40,7 +40,7 @@ test('a line dropped level with the middle socket of a picture feeds it in to re
     await makePicture(window, [0.7, 0.4], '成图')
     const source = node(window, '参考')
     const target = node(window, '成图')
-    await expect(target).toBeVisible()
+    await expect(target).toBeVisible(TWO_RUNS)
     await source.hover()
     await source.locator('.port').hover()
     await window.mouse.down()
@@ -102,7 +102,7 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await makePicture(window, [0.7, 0.4], '成图')
     const source = node(window, '参考')
     const target = node(window, '成图')
-    await expect(target).toBeVisible()
+    await expect(target).toBeVisible(TWO_RUNS)
     const box = await target.boundingBox()
     if (!box) throw new Error('the picture has no box')
     await source.hover()
@@ -306,7 +306,7 @@ test('several selected pictures can be grouped, and moving the group moves the p
     await makePicture(window, [0.3, 0.3], '甲')
     await makePicture(window, [0.6, 0.3], '乙')
     // Select-all belongs to the canvas only once the new picture is made and its description box has let go of the keys.
-    await expect(node(window, '乙')).toBeVisible()
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
     await window.mouse.click(40, 600)
     await window.keyboard.press('Control+a')
     await expect(window.locator('.selection-bar')).toContainText('已选 2 张')
@@ -330,7 +330,7 @@ test('selected pictures compare side by side, a like given there stays on the ca
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.3], '甲')
     await makePicture(window, [0.65, 0.5], '乙')
-    await expect(node(window, '乙')).toBeVisible()
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
     await window.mouse.click(40, 600)
     await window.keyboard.press('Control+a')
     await window.getByRole('button', { name: '并排对比 C' }).click()
@@ -362,7 +362,7 @@ test('a recipe made with a second model too lands as two pictures, which compare
     await bar.getByRole('button', { name: '生成', exact: true }).click()
 
     const compare = window.getByRole('dialog', { name: '对比' })
-    await expect(compare.locator('.compare-slot')).toHaveCount(2)
+    await expect(compare.locator('.compare-slot')).toHaveCount(2, TWO_RUNS)
     await expect(compare.locator('.compare-label')).toHaveText([/MOSS-Image SFT · 高 · 演示后端/, /MOSS-Image Base · 高 · 演示后端/])
     await window.keyboard.press('Escape')
     await expect(compare).toHaveCount(0)
@@ -382,7 +382,7 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+Enter')
-    await expect(window.getByRole('dialog', { name: '对比' }).locator('.compare-slot')).toHaveCount(2)
+    await expect(window.getByRole('dialog', { name: '对比' }).locator('.compare-slot')).toHaveCount(2, TWO_RUNS)
   } finally {
     await app.close()
   }

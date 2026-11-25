@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, node } from './app'
+import { launch, makePicture, node, TWO_RUNS } from './app'
 
 // Delete, undo, copy and paste, compare and select-all are pinned in canvas.e2e.ts.
 
@@ -84,7 +84,7 @@ test('Ctrl+G puts the selected pictures in a frame, and Ctrl+Shift+G takes the f
     await makePicture(window, [0.3, 0.3], '甲')
     await makePicture(window, [0.6, 0.3], '乙')
     // Select-all belongs to the canvas only once the new picture is made and its description box has let go of the keys.
-    await expect(node(window, '乙')).toBeVisible()
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
     await window.mouse.click(40, 600)
     await window.keyboard.press('Control+a')
     await window.keyboard.press('Control+g')
@@ -105,7 +105,7 @@ test('Shift+1 brings every picture into view, and Shift+2 only the selected one'
     const window = await app.firstWindow()
     await makePicture(window, [0.25, 0.3], '甲')
     await makePicture(window, [0.6, 0.4], '乙')
-    await expect(node(window, '乙')).toBeVisible()
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
     const both = [node(window, '甲'), node(window, '乙')]
     await window.mouse.click(40, 600)
     await pan(window, { x: 300, y: 200 })

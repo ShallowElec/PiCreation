@@ -142,3 +142,9 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
 }
 
 export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
+
+/**
+ * The options for a wait on a picture whose run was queued behind another's. Runs go one at a time, so it lands after
+ * both; on a loaded machine one fake run takes 2–2.6 s, and two outlast the 5 s an expect waits by default.
+ */
+export const TWO_RUNS = { timeout: 10_000 }
