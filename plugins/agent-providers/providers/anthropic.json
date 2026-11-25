@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "anthropic",
+  "name": "Anthropic",
+  "piProvider": "anthropic",
+  "auth": ["api_key"],
+  "billing": "metered",
+  "defaultModel": { "pattern": "^claude-opus-(\\d+)(?:-(\\d{1,2}))?$", "fallback": "claude-opus-5-5" }
+}

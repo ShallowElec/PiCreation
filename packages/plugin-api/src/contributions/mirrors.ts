@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { defineKind, insidePlugin } from './kind'
+import { jsonFiles } from './kind'
 
 /**
  * A URL template: `{name}` matches one path segment, `{name*}` the rest of the URL (slashes and query included). It
@@ -168,15 +168,5 @@ export type MirrorsFile = z.infer<typeof mirrorsFileSchema>
 export type Upstream = MirrorsFile['upstreams'][number]
 export type Mirror = MirrorsFile['mirrors'][number]
 
-/** Mirror rules, one JSON file each (read with `mirrorsFileSchema`), so a rule update is data rather than code. */
-export const mirrors = defineKind({
-  schema: z
-    .array(
-      z
-        .string()
-        .regex(/\.json$/, 'a mirrors file is a .json file')
-        .refine(insidePlugin, 'a mirrors file must be inside the plugin folder'),
-    )
-    .refine((files) => new Set(files).size === files.length, 'each mirrors file is listed once'),
-  entries: (files) => files.map((file) => ({ id: file, data: { file } })),
-})
+/** Mirror rules, one JSON file each (read with `mirrorsFileSchema`). */
+export const mirrors = jsonFiles('mirrors')

@@ -43,6 +43,7 @@ describe('KINDS', () => {
       [{ id: 'invoke', name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] }],
       [{ id: 'invoke', data: { name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] } }],
     ],
+    ['agentProviders', ['providers/anthropic.json'], [{ id: 'providers/anthropic.json', data: { file: 'providers/anthropic.json' } }]],
   ])('%s entries are keyed by what each declares', (kind, value, expected) => {
     const def = KINDS[kind]
     // Each kind's entries take its own schema's value; the table mixes kinds, so parse and flatten per kind.
