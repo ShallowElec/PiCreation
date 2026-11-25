@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { _electron as electron, test as playwrightTest, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
+const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 
 /** Apps the running test has launched and not closed yet. */
 const open = new Set<ElectronApplication>()
@@ -87,19 +88,48 @@ function display(): Promise<string> {
 /** Electron follows these to a Wayland compositor, which the worker's X server does not provide. */
 const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM_HINT']
 
-/** Launches the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise. */
-export async function launch(home = newHome(), env: Record<string, string> = {}) {
+/**
+ * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
+ * It records no trace, so scripts outside a test can use it too; tests use `launch`.
+ */
+export async function start(home = newHome(), env: Record<string, string> = {}) {
   const base = { ...process.env }
   if (process.platform === 'linux') {
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()
   }
-  const app = await electron.launch({
+  return electron.launch({
     args: [appDir],
     env: { ...base, PICREATION_HOME: home, PICREATION_MOCK_STEP_MS: '0', PICREATION_BACKEND: 'fake', ...env },
   })
+}
+
+/** `start`, recording a trace that the test keeps if it fails. */
+export async function launch(home = newHome(), env: Record<string, string> = {}) {
+  const app = await start(home, env)
   await record(app)
   return app
+}
+
+/** Starts the built kernel from the command line, serving the built page, and resolves with the address it prints. */
+export function startKernel(home: string, args: string[] = []): Promise<{ kernel: ChildProcess; url: string }> {
+  const kernel = spawn(
+    process.execPath,
+    [
+      join(workspace, 'packages/kernel/dist/cli.js'),
+      ...['--data', join(home, 'user-data'), '--projects', join(home, 'projects')],
+      ...['--web', join(workspace, 'apps/desktop/out/renderer'), '--builtin-plugins', join(workspace, 'plugins'), '--backend', 'fake'],
+      ...args,
+    ],
+    { env: { ...process.env, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  return new Promise((resolve, reject) => {
+    kernel.stdout?.on('data', (chunk: Buffer) => {
+      const url = chunk.toString().match(/on (http:\/\/\S+\?token=\S+)/)?.[1]
+      if (url) resolve({ kernel, url })
+    })
+    kernel.once('exit', (code) => reject(new Error(`the kernel exited with ${code}`)))
+  })
 }
 
 /** Double-clicks empty canvas at a share of the window and writes a description in the new picture's bar. */
