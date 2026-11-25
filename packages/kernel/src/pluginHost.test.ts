@@ -142,6 +142,10 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       LC_ALL: 'zh_CN.UTF-8',
       XDG_CACHE_HOME: '/tmp/cache',
       HTTPS_PROXY: 'http://127.0.0.1:7890',
+      CUDA_VISIBLE_DEVICES: '1',
+      LD_LIBRARY_PATH: '/opt/lib',
+      SSL_CERT_FILE: '/etc/ssl/corp.pem',
+      USERNAME: 'someone',
     }
     let saved: Record<string, string | undefined>
     beforeEach(() => {
@@ -165,6 +169,10 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       ['LC_ALL', true],
       ['XDG_CACHE_HOME', true],
       ['HTTPS_PROXY', true],
+      ['CUDA_VISIBLE_DEVICES', true],
+      ['LD_LIBRARY_PATH', true],
+      ['SSL_CERT_FILE', true],
+      ['USERNAME', true],
     ] as const)('%s reaches it: %s', async (name, passed) => {
       let seen: Record<string, string> | undefined
       const source = 'export function activate(context) { context.log(JSON.stringify(process.env)) }'

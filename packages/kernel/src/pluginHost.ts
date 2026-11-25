@@ -30,27 +30,40 @@ const MAX_BACKOFF_MS = 60_000
 /** A stopping plugin's `deactivate` gets 5 s in its process; this leaves as long again for the process to exit. */
 const STOP_GRACE_MS = 10_000
 /**
- * What a plugin's process gets of the kernel's environment, by name: what Node, Python and their tools need to find
- * programs, folders, the locale and the proxy, and nothing else, so the kernel's token never reaches a plugin. Windows
- * names are case-insensitive, hence the upper case.
+ * What a plugin's process gets of the kernel's environment, by name, and passes on to the engines it runs: what Node,
+ * Python and their tools need to find programs, folders, the locale, the proxy, the GPUs to use, shared libraries and
+ * extra TLS roots, and nothing else, so the kernel's token never reaches a plugin. Windows names are case-insensitive,
+ * hence the upper case.
  */
 const PASSED = new Set([
   'PATH',
   'HOME',
   'USERPROFILE',
+  'USERNAME',
   'APPDATA',
   'LOCALAPPDATA',
+  'PROGRAMDATA',
   'TEMP',
   'TMP',
   'TMPDIR',
   'LANG',
   'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'LD_LIBRARY_PATH',
   'HTTP_PROXY',
   'HTTPS_PROXY',
   'ALL_PROXY',
   'NO_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'REQUESTS_CA_BUNDLE',
 ])
-const PASSED_PREFIXES = ['LC_', 'XDG_']
+/** Besides the locale and XDG folders: GPU selection for CUDA and ROCm, e.g. the GFX version consumer AMD GPUs need. */
+const PASSED_PREFIXES = ['LC_', 'XDG_', 'CUDA_', 'HIP_', 'ROCR_', 'HSA_']
 /** The variables single plugins read besides those; a manifest has no field to declare them. */
 const PASSED_TO: Record<string, string[]> = {
   'picreation.backend-moss': ['MOSS_SERVER'],
