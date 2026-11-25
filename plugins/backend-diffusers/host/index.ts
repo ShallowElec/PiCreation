@@ -67,7 +67,8 @@ class DiffusersBackend implements Backend {
       if (item?.state === 'failed') return `运行环境不可用：${item.problem ?? ''}`
       return '未安装运行环境：请在「设置 › 引擎」中安装 Diffusers 运行环境'
     }
-    if (!this.#found.models.length) return '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5 或 SDXL 的模型文件或 diffusers 文件夹'
+    if (!this.#found.models.length)
+      return '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5 或 SDXL 的模型文件，或 SD 1.5、SDXL、SD 3、Flux 的 diffusers 文件夹'
     return undefined
   }
 
@@ -80,7 +81,7 @@ class DiffusersBackend implements Backend {
       models: this.#found.models,
       capabilities: CAPABILITIES,
       vaes: [],
-      loras: [],
+      loras: this.#found.loras,
       samplers: SAMPLERS,
       schedulers: SCHEDULERS,
       controls: [],
@@ -141,12 +142,11 @@ class DiffusersBackend implements Backend {
 
   async generate(r: GenerateRequest, { signal, progress }: JobContext): Promise<Made> {
     if (r.kind !== 'image') throw new Error('Diffusers 本地引擎只能生成图片')
-    const source = this.#found.sources.get(r.model)
-    if (!source) throw new Error('未找到该模型的文件')
+    const file = join(r.dir, PICTURE)
+    const params = serverParams(r, this.#found.sources, file)
     const server = await this.#ready()
     if (signal.aborted) throw signal.reason
-    const file = join(r.dir, PICTURE)
-    const started = server.request<{ seed: number; width: number; height: number }>('generate', serverParams(r, source, file), (event) =>
+    const started = server.request<{ seed: number; width: number; height: number }>('generate', params, (event) =>
       progress(progressOf(event)),
     )
     const cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)

@@ -20,13 +20,23 @@ describe('the models the server can load', () => {
   it.each<[string, Partial<ModelEntry>, boolean]>([
     ['an SD 1.5 checkpoint file', { architecture: 'sd1' }, true],
     ['an SDXL diffusers folder', { architecture: 'sdxl', format: 'folder' }, true],
-    ['an SDXL LoRA', { architecture: 'sdxl', kind: 'lora' }, false],
+    ['a Flux diffusers folder', { architecture: 'flux', format: 'folder' }, true],
+    ['a Flux transformer file', { architecture: 'flux' }, false],
+    ['an SD 3 transformer file', { architecture: 'sd3' }, false],
     ['a pickled SD 1.5 checkpoint', { architecture: 'sd1', format: 'ckpt' }, false],
     ['a GGUF SDXL model', { architecture: 'sdxl', format: 'gguf' }, false],
     ['a MOSS-Image model', { architecture: 'moss-image' }, false],
     ['a model of no known family', {}, false],
   ])('offers %s: %s', (_, rest, offered) => {
     expect(choicesFrom([entry(rest)]).models.length).toBe(offered ? 1 : 0)
+  })
+
+  it.each<[string, Partial<ModelEntry>, boolean]>([
+    ['an SDXL LoRA file', { architecture: 'sdxl', kind: 'lora' }, true],
+    ['a LoRA of no known family', { kind: 'lora' }, false],
+    ['a MOSS-Image LoRA', { architecture: 'moss-image', kind: 'lora' }, false],
+  ])('offers %s as a LoRA: %s', (_, rest, offered) => {
+    expect(choicesFrom([entry(rest)]).loras.length).toBe(offered ? 1 : 0)
   })
 
   it('names a model by its card and says its family and size', () => {
