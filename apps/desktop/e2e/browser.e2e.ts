@@ -1,31 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { chromium, expect, test, type Page } from '@playwright/test'
-import { makePicture, newHome, node } from './app'
-
-const workspace = fileURLToPath(new URL('../../..', import.meta.url))
-
-/** Starts the built kernel from the command line, serving the built page, and resolves with the address it prints. */
-function startKernel(home: string, args: string[]): Promise<{ kernel: ChildProcess; url: string }> {
-  const kernel = spawn(
-    process.execPath,
-    [
-      join(workspace, 'packages/kernel/dist/cli.js'),
-      ...['--data', join(home, 'user-data'), '--projects', join(home, 'projects')],
-      ...['--web', join(workspace, 'apps/desktop/out/renderer'), '--builtin-plugins', join(workspace, 'plugins'), '--backend', 'fake'],
-      ...args,
-    ],
-    { env: { ...process.env, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] },
-  )
-  return new Promise((resolve, reject) => {
-    kernel.stdout?.on('data', (chunk: Buffer) => {
-      const url = chunk.toString().match(/on (http:\/\/\S+\?token=\S+)/)?.[1]
-      if (url) resolve({ kernel, url })
-    })
-    kernel.once('exit', (code) => reject(new Error(`the kernel exited with ${code}`)))
-  })
-}
+import { makePicture, newHome, node, startKernel } from './app'
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
 const NETWORK_NAME = 'picreation.test'

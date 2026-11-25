@@ -1,0 +1,93 @@
+name: 里程碑检查点
+description: 阶段分支合回 main 之前，逐项检查 CI 覆盖不到的部分（维护者使用）
+title: '检查点：'
+body:
+  - type: markdown
+    attributes:
+      value: |
+        每一项都在真实环境里做过才勾选。没通过的项写进最后的「问题」，每个问题另开 issue 并附上链接。
+  - type: checkboxes
+    id: e2e
+    attributes:
+      label: E2E 重复运行
+      description: 在阶段分支上运行 `pnpm build && pnpm test:e2e --repeat-each=5 --workers=8`。
+      options:
+        - label: 已运行，失败数填在下面
+  - type: input
+    id: e2e-failures
+    attributes:
+      label: E2E 失败数
+      description: 失败的测试次数和总次数，例如 0 / 500。
+    validations:
+      required: true
+  - type: checkboxes
+    id: packaged
+    attributes:
+      label: 安装包
+      description: 用最近一次 nightly.yml 或 release.yml 运行产出的安装包。用 `PICREATION_BACKEND=fake` 启动即使用演示后端。
+      options:
+        - label: Windows：安装后能打开，用演示后端生成一张图，能正常退出
+        - label: macOS：安装后能打开，用演示后端生成一张图，能正常退出
+        - label: Linux：安装后能打开，用演示后端生成一张图，能正常退出
+  - type: checkboxes
+    id: gpu
+    attributes:
+      label: 真实显卡（NVIDIA）
+      options:
+        - label: diffusers 生成一张 SDXL 图片
+        - label: 应用安装并管理 ComfyUI，用它生成一张图
+        - label: MOSS 生成一张图
+        - label: 深度控制：生成的图按输入的深度构图
+        - label: 引擎日志：引擎发出的一条警告和一条错误，在「引擎日志」里显示为对应的级别
+  - type: checkboxes
+    id: dialogs
+    attributes:
+      label: 系统对话框（每个系统都要试）
+      options:
+        - label: Windows：打开项目文件夹、导出到文件夹、导入模型、安装插件
+        - label: macOS：打开项目文件夹、导出到文件夹、导入模型、安装插件
+        - label: Linux：打开项目文件夹、导出到文件夹、导入模型、安装插件
+  - type: checkboxes
+    id: remote
+    attributes:
+      label: 远程访问
+      options:
+        - label: 手机通过局域网连接：配对，查看者和编辑者两种角色，双指缩放
+        - label: 通过 TLS 连接，使用 Tailscale 签发的证书
+  - type: checkboxes
+    id: updates
+    attributes:
+      label: 更新（需要两个已发布的版本）
+      options:
+        - label: 稳定版 → 预览版 → 稳定版
+        - label: 回退到上一个版本
+  - type: checkboxes
+    id: screens
+    attributes:
+      label: 截图
+      description: 在 `pnpm build` 之后运行 `node apps/desktop/scripts/screens.mjs <文件夹>`，得到 2000×1080 的桌面截图和 390×844 的手机截图。
+      options:
+        - label: 每张截图都按构图检查过：视觉重量、居中、空洞、裁切
+  - type: textarea
+    id: screens-files
+    attributes:
+      label: 截图文件
+      description: 把截图拖到这里。
+  - type: checkboxes
+    id: architecture
+    attributes:
+      label: 架构文档
+      options:
+        - label: 对照代码读过 ARCHITECTURE.md
+        - label: 对照代码读过 ARCHITECTURE.zh-CN.md
+  - type: checkboxes
+    id: pending
+    attributes:
+      label: 待确认
+      options:
+        - label: 本阶段各 PR 的「待确认」都已汇总到 #13
+  - type: textarea
+    id: problems
+    attributes:
+      label: 问题
+      description: 没通过的项和发现的问题，每条附上 issue 链接。
