@@ -1,0 +1,150 @@
+import type { ProjectDocument } from '@picreation/core'
+import { roles, type Role } from '@picreation/kernel/shared/image'
+import type { Draft } from '../../actions'
+import { roleHue } from '../../labels'
+import type { Store } from '../../store'
+import type { Point, Rect } from '../camera'
+import { EdgeChip } from '../EdgeChip'
+import { edgeEnd, edgePath } from '../geometry'
+
+/** Below this zoom the tags on lines show only for selected pictures and lines, so a far view stays quiet. */
+const CHIPS_FROM = 0.35
+
+/** A line as drawn: a real one between two pictures, or one that will feed the picture being drafted. */
+export interface Line {
+  id: string
+  from: string
+  to: string
+  a: Rect
+  b: Rect
+  role: Role
+  real: boolean
+}
+
+/** A line being drawn from picture `from`; with `rewire`, an existing line whose end was picked up. */
+interface Drawing {
+  from: string
+  at: Point
+  target: string | null
+  zone: Role
+  rewire?: string
+}
+
+/**
+ * The lines to draw: the document's, and the ones into the draft. A line to a picture in a folded frame ends at the
+ * frame; a line within one is not drawn.
+ */
+export function lines(
+  doc: ProjectDocument,
+  hidden: ReadonlyMap<string, string>,
+  rectOf: (id: string) => Rect | null,
+  draft: Draft | null,
+  ghost: Rect | null,
+): Line[] {
+  const end = (id: string) => rectOf(hidden.get(id) ?? id)
+  return [
+    ...Object.values(doc.edges).flatMap((edge) => {
+      if (hidden.has(edge.from.node) && hidden.get(edge.from.node) === hidden.get(edge.to.node)) return []
+      const a = end(edge.from.node)
+      const b = end(edge.to.node)
+      const role = roles.find((r) => r === edge.to.port)
+      return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, role, real: true }] : []
+    }),
+    ...(draft && ghost
+      ? draft.inputs.flatMap((input) => {
+          const a = rectOf(input.from)
+          return a ? [{ id: `draft-${input.from}`, from: input.from, to: '', a, b: ghost, role: input.role, real: false }] : []
+        })
+      : []),
+  ]
+}
+
+/** The lines under the pictures, the line being drawn, and the tags in their middles. */
+export function EdgesLayer({
+  store,
+  edges,
+  link,
+  rectOf,
+  edgeSelected,
+  selected,
+  zoom,
+  depth,
+}: {
+  store: Store
+  edges: readonly Line[]
+  link: Drawing | null
+  rectOf(id: string): Rect | null
+  edgeSelected: string | null
+  selected: ReadonlySet<string>
+  zoom: number
+  /** A picture is open in depth. */
+  depth: boolean
+}) {
+  const linkFrom = link ? rectOf(link.from) : null
+  const linkTo = link?.target ? rectOf(link.target) : null
+  return (
+    <>
+      <svg className="edges" width="1" height="1" aria-hidden="true">
+        {edges.map(({ id, a, b, role, real }) => {
+          const d = edgePath(a, b, role)
+          return (
+            <g
+              key={id}
+              data-edge={real ? id : undefined}
+              style={{ '--hue': roleHue[role] } as React.CSSProperties}
+              className={`${edgeSelected === id ? 'selected' : ''}${real ? '' : ' pending'}${link?.rewire === id ? ' moving' : ''}`}
+            >
+              {real && <path className="hit" d={d} />}
+              <path className="line" d={d} />
+              <path className="flow" d={d} />
+            </g>
+          )
+        })}
+        {link && linkFrom && (
+          <path
+            className="line preview"
+            style={linkTo ? ({ '--hue': roleHue[link.zone] } as React.CSSProperties) : undefined}
+            d={edgePath(linkFrom, linkTo ?? link.at, linkTo ? link.zone : undefined)}
+          />
+        )}
+      </svg>
+      {!depth &&
+        edges
+          .filter(
+            (e) =>
+              e.real &&
+              link?.rewire !== e.id &&
+              (zoom >= CHIPS_FROM || edgeSelected === e.id || selected.has(e.from) || selected.has(e.to)),
+          )
+          .map(({ id, a, b, role, to }) => {
+            const tip = edgeEnd(b, role)
+            const at = { x: (a.x + a.w + tip.x) / 2, y: (a.y + a.h / 2 + tip.y) / 2 }
+            return <EdgeChip key={id} store={store} id={id} role={role} to={to} at={at} />
+          })}
+    </>
+  )
+}
+
+/**
+ * The ends of the lines, drawn above the pictures so the end of a line on a picture's edge can be picked up rather than
+ * the picture.
+ */
+export function EdgeEnds({ edges, link, depth }: { edges: readonly Line[]; link: Drawing | null; depth: boolean }) {
+  if (depth) return null
+  return (
+    <svg className="edges ends" width="1" height="1" aria-hidden="true">
+      {edges.map(({ id, b, role, real }) =>
+        real && link?.rewire !== id ? (
+          <circle
+            key={id}
+            className="end"
+            data-edge-end={id}
+            style={{ '--hue': roleHue[role] } as React.CSSProperties}
+            cx={edgeEnd(b, role).x}
+            cy={edgeEnd(b, role).y}
+          />
+        ) : null,
+      )}
+    </svg>
+  )
+}
