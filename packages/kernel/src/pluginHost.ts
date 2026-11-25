@@ -258,7 +258,7 @@ export class PluginHost {
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
     const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: environment(this.#plugin.id) })
     this.#child = child
-    child.on('message', (message: HostMessage) => this.#receive(message))
+    child.on('message', (message: HostMessage) => this.#receive(child, message))
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
     child.on('error', (error) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${error.message}`))
     child.on('exit', (code, signal) => this.#exited(code ?? signal ?? 'unknown'))
@@ -269,7 +269,10 @@ export class PluginHost {
     this.#send({ type: 'activate', plugin: this.#plugin })
   }
 
-  #receive(message: HostMessage): void {
+  #receive(from: ChildProcess, message: HostMessage): void {
+    // A process being stopped still runs its deactivate, and its backends are already gone; what it reports now would
+    // bring them back, or queue work, for a plugin that is off. Only its log lines still count.
+    if ((this.#quitting || from !== this.#child) && message.type !== 'log') return
     switch (message.type) {
       case 'activating':
         this.#setStatus({ state: 'starting' })

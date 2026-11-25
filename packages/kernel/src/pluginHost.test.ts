@@ -103,6 +103,35 @@ export async function deactivate() { await writeFile(${JSON.stringify(said)}, 'b
     expect(await readFile(said, 'utf8')).toBe('bye')
   })
 
+  it('keeps a stopped plugin’s backend gone when its deactivate reports a catalog change', async () => {
+    const catalogs: unknown[] = []
+    let said = false
+    const source = `let report, log, off = false
+export function activate(context) {
+  log = context.log
+  context.backends.register({
+    id: 'b',
+    catalog: () => ({ ready: !off, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: (listener) => { report = listener; return () => {} },
+    generate: async () => { throw new Error('not used') },
+  })
+}
+export function deactivate() { off = true; report(); log('deactivated') }`
+    const host = await start(
+      source,
+      events({
+        catalog: (_, catalog) => catalogs.push(catalog),
+        log: (from, _, line) => (said ||= from === 'test.c' && line === 'deactivated'),
+      }),
+      { backends: ['b'] },
+    )
+    await expect.poll(() => catalogs.length, { timeout: 10_000 }).toBeGreaterThan(0)
+    await host.stop()
+    // The log line follows the catalog message down the same channel, so by then that message has been handled.
+    await expect.poll(() => said, { timeout: 10_000 }).toBe(true)
+    expect(catalogs.at(-1)).toBeNull()
+  })
+
   describe('a plugin process does not inherit kernel secrets', () => {
     const SET = {
       PICREATION_TOKEN: 'kernel-token',
