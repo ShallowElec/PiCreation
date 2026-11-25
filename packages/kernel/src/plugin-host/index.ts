@@ -13,6 +13,7 @@ import type {
 } from '@picreation/plugin-api'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
+import { createProvider } from '@picreation/provider-kit'
 import { download, useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { activatePlugin } from './activate.ts'
@@ -166,6 +167,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         ),
     },
     archive: { extract: (archive, into) => extract(archive, into) },
+    providers: { define: (definition, hooks) => createProvider(definition, hooks) },
     settings: {
       get: (key) => settings.get(plugin.id)?.[key],
       onChange: (listener) => {

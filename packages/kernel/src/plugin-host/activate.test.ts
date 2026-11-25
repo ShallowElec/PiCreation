@@ -24,6 +24,11 @@ const context = (log: (line: string) => void): PluginContext => ({
   downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
   net: { download: async () => {} },
   archive: { extract: async () => {} },
+  providers: {
+    define: () => {
+      throw new Error('not used here')
+    },
+  },
 })
 
 async function entry(source: string): Promise<string> {
