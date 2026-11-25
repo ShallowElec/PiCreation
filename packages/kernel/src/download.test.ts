@@ -23,8 +23,8 @@ interface Seen {
 }
 
 /**
- * A server on its own port, so its own origin. `/file` serves the content, `/missing` answers 404, `/broken` 500,
- * `/unsized` serves it whole but answers HEAD with 405, `/busy` asks the first GET to wait 3 s, and `/go?to=<url>`
+ * A server on its own port, so its own origin. `/file` serves the content, `/missing` answers 404, `/refused` 401,
+ * `/gone` 410, `/broken` 500, `/unsized` serves it whole but answers HEAD with 405, `/busy` asks the first GET to wait 3 s, and `/go?to=<url>`
  * redirects.
  */
 async function serve() {
@@ -38,6 +38,8 @@ async function serve() {
     const to = url.searchParams.get('to')
     if (to) return response.writeHead(302, { location: to }).end()
     if (url.pathname === '/missing') return response.writeHead(404).end()
+    if (url.pathname === '/refused') return response.writeHead(401).end()
+    if (url.pathname === '/gone') return response.writeHead(410).end()
     if (url.pathname === '/broken') return response.writeHead(500).end()
     if (url.pathname === '/unsized') return request.method === 'HEAD' ? response.writeHead(405).end() : response.end(content)
     if (url.pathname === '/busy' && request.method === 'GET' && busy) {
@@ -150,15 +152,19 @@ describe('download', () => {
     expect(served).toBe(sources[1])
   })
 
-  it('stops asking a source that lacks the file for chunks', async () => {
+  it.each([
+    ['404', '/missing'],
+    ['401', '/refused'],
+    ['410', '/gone'],
+  ])('stops asking a source that answers %s for chunks', async (_, path) => {
     const [a, b] = [await serve(), await serve()]
     const target = join(dir, 'model.safetensors')
-    const sources = sourcesOf([`${a.origin}/missing`, `${b.origin}/file`])
+    const sources = sourcesOf([`${a.origin}${path}`, `${b.origin}/file`])
     const route = spy((_, failed) => sources.find((s) => !failed.has(s)) ?? null)
     await fetchTo(target, sources, { size: content.length, route })
     expect(await readFile(target)).toEqual(content)
-    // Each worker may have asked once before the first 404 came back, but no chunk after that.
-    expect(a.gets('/missing').length).toBeLessThan(CHUNKS)
+    // Each worker may have asked once before the first answer came back, but no chunk after that.
+    expect(a.gets(path).length).toBeLessThan(CHUNKS)
   })
 
   it('hands chunks over from a host that is down to the next source', async () => {
