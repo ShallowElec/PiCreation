@@ -77,6 +77,7 @@ describe('urlTemplate', () => {
     ['https://h.co/{path*}', 'https://h.co/{owner}/{name}/resolve/{rev}/{path*}', true],
     ['https://h.co/{owner}/x/{path*}', 'https://h.co/{owner}/{path*}', false],
     ['https://h.co/{name}', 'https://h.co/{path*}', false],
+    ['https://h.co/{a}/{r*}', 'https://h.co/{r*}', false],
     ['https://h.co/{name}.bin', 'https://h.co/{name}', false],
     ['https://h.co/{path*}', 'https://h.co.evil.com/{path*}', false],
   ])('%s covers %s: %s', (outer, inner, covers) => {

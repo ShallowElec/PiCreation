@@ -96,6 +96,18 @@ describe('expand', () => {
     ])
   })
 
+  it('never rewrites a URL outside the upstream by a rule wider than it', () => {
+    const file = mirrorsFileSchema.parse({
+      schemaVersion: 1,
+      upstreams: [{ id: 'pkg', name: 'pkg', match: ['https://pkg.example/{scope}/{path*}'] }],
+      mirrors: [{ ...prefixRule('wide', 'https://pkg.example/', 'https://m.example/'), upstream: 'pkg' }],
+    })
+    const outside = 'https://pkg.example/x.bin'
+    const combined = compile([{ plugin: 'acme.mirrors', file }])
+    expect(expand([outside], combined, auto, { sha256 }).map((c) => c.url)).toEqual([outside])
+    expect(combined.problems).toEqual(['acme.mirrors: mirror wide rewrites https://pkg.example/{path*}, which upstream pkg does not match'])
+  })
+
   it('gives a URL under two upstreams the mirrors of both, the more specific first', () => {
     const url = `${pbs}20251120/cpython.tar.gz`
     expect(upstreamsOf(url, rules).map((u) => u.id)).toEqual(['python-build-standalone', 'github'])

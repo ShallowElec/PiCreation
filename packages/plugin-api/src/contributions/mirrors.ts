@@ -64,8 +64,10 @@ export function urlTemplate(text: string): UrlTemplate {
     },
     fill: (values) => text.replace(VARIABLE, (_, name: string) => values[name] ?? ''),
     // The inner template's own text stands in for all its URLs: a `{name}` stays one segment that only a variable
-    // can match (no literal holds a brace), and a rest gains a slash, `?` and `#`, which only a rest can match.
-    covers: (inner) => regex.test(inner.text.replace(VARIABLE, (all, _, rest: string) => (rest ? `${all}/?#` : all))),
+    // can match (no literal holds a brace). A rest stands in twice, as nothing and with a slash, `?` and `#` added,
+    // since it may be empty and only a rest can match those three.
+    covers: (inner) =>
+      ['', '/?#'].every((tail) => regex.test(inner.text.replace(VARIABLE, (all, _, rest: string) => (rest ? tail && all + tail : all)))),
   }
 }
 
