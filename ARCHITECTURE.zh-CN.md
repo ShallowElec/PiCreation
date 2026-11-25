@@ -25,12 +25,14 @@
 
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入，最大 32 MiB；返回结果的 JSON，或 `{ error, code }`。`code` 说明失败的原因，并决定状态码：`invalid` 400（请求体超限时是 413）、`not-found` 404、`conflict` 409、`refused` 422、`unavailable` 503（比如没有打开的项目），内核没料到的错误是 `internal` 500，同时写进日志。页面在 `x-picreation-client` 请求头里带上自己标签页的 id，处理函数从 `ctx.client` 拿到它。
 - 每个调用只在 `src/shared/calls/<领域>.ts` 里定义一次，带参数的 schema 和结果的类型；`src/shared/api.ts` 把它们合成 `CALLS`，页面的客户端、路由表和处理函数的类型都由它推出。内核在处理函数运行前按 schema 检查每个调用的参数，进程内调用和 HTTP 调用一样（`src/routes/index.ts`）。`createKernel` 只构建一次内核的各个部件（`src/parts.ts`），再由按领域划分的路由模块（`src/routes/<领域>.ts`）在这些部件之上处理调用。
-- 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`contributions`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`）。
+- 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`contributions`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`、`asks`）。
 - 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
 - 网页界面来自 `--web`。`GET /hello` 返回 `{ app, version, protocol }`，是除分享链接外唯一不需要令牌的路由；页面遇到 `protocol` 和自己的 `PROTOCOL` 不同的内核会拒绝连接。
 
 其余请求都需要令牌：`Authorization: Bearer <令牌>`，或者页面第一次打开 `/?token=<令牌>` 时拿到的 HttpOnly、SameSite=Strict 的 cookie，这样 `<img>` 和 EventSource 也会带上它。cookie 以端口命名，因为浏览器不按端口区分 cookie。分享链接是例外：它带着自己的密钥，只能打开这一个分享（见[导出与分享](#导出与分享)）。
+
+内核自己的服务通过 `Ask`（`src/ask.ts`；问题的结构和对回答取值的检查在 `src/shared/ask.ts`）询问页面前的人：标题、说明和详情，用插件字段 schema 构成的字段（文字、密钥、数字、是否、选项），以及两个按钮上的文字，可以指定某个页面，也可以问任意页面。页面在调用的请求头和 `GET /events?client=<id>` 里带上同一个标签页 id，这条流开着，内核就认为它在。等待中的问题通过 `asks` 频道和会话发给页面；页面用 `answerAsk` 回答，第一个回答结束问题；问题不是问这个页面的，或者取值不符合字段，回答会被拒绝，问题继续等待。询问按失败即拒绝处理：没有页面在时立即得到 `unavailable`；没人回答的问题以 `timeout` 结束（默认 5 分钟，提问方可另定）；页面最后一条流关闭时，问它的问题以 `cancel` 结束，内核关闭时所有问题都这样结束；提问方只在 `accept` 时继续。
 
 `picreation-kernel`（`src/cli.ts`，由 `pnpm build` 构建为 `dist/cli.js`）接受 `--data`、`--projects`、`--host`（127.0.0.1）、`--port`（0，即任一空闲端口）、`--token`（或 `PICREATION_TOKEN`；都没有就随机生成）、`--web`、`--builtin-plugins`、`--plugins`（可重复）、`--backend` 和 `--app-version`，并打印要打开的地址（含令牌）。它需要 `engines` 里写的 Node（26）：插件的 host 代码靠类型剥离运行，至少要 23.6，这里取当前的 LTS。要对网络提供服务，给 `--host` 一个地址或 `0.0.0.0`，再加固定的 `--port`；那边的浏览器拿到完整界面。没有 TLS：令牌守住内核，网络通过 SSH 隧道或 Tailscale 这类私有网络到达。
 

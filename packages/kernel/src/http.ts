@@ -7,6 +7,9 @@
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`.
  *
+ * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
+ * `GET /events?client=<id>`; it counts as there while that stream is open.
+ *
  * Everything but `GET /hello` and share links needs the token: as `Authorization: Bearer <token>` from programs, or as
  * the cookie a page gets by opening `/?token=<token>` once, so `<img>` and EventSource, which send no headers, carry it
  * too. The cookie is HttpOnly and SameSite=Strict: no script can read it and no other site can send it. There is no
@@ -193,7 +196,8 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     }
   }
 
-  function events(req: IncomingMessage, res: ServerResponse) {
+  /** The event stream; a page names its tab in `?client=`, and is there for the kernel while the stream is open. */
+  function events(req: IncomingMessage, res: ServerResponse, client: string | null) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
@@ -201,9 +205,11 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
       kernel.on(channel, (payload) => res.write(`event: ${channel}\ndata: ${JSON.stringify(payload)}\n\n`)),
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
+    const disconnect = client ? kernel.connect(client) : null
     req.on('close', () => {
       clearInterval(beat)
       for (const stop of stops) stop()
+      disconnect?.()
     })
   }
 
@@ -313,7 +319,7 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     if (req.method === 'POST' && pathname === '/assets')
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
     if (!get) return fail(res, 405, 'not allowed')
-    if (pathname === '/events') return events(req, res)
+    if (pathname === '/events') return events(req, res, url.searchParams.get('client'))
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')

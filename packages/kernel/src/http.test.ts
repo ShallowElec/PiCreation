@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RPC_BODY_LIMIT, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
+import type { AskRequest, PendingAsk } from './shared/ask'
 import { PROTOCOL, type BackendInfo, type ContributionsState, type LogBatch, type LogState, type Session, type Update } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
@@ -68,27 +69,39 @@ const call = async (name: string, ...args: unknown[]) => {
   return { status: res.status, body: (await res.json()) as unknown }
 }
 
-/** Reads the event stream until `match` takes an event, then stops reading. */
-async function nextEvent<T>(channel: string, match: (payload: T) => boolean, cause: () => Promise<unknown>): Promise<T> {
-  const res = await fetch(`${base}/events`, { headers: auth })
+/** Opens the event stream, as the page `client` when given; resolves once the kernel listens. */
+async function openStream(client?: string) {
+  const res = await fetch(`${base}/events${client ? `?client=${client}` : ''}`, { headers: auth })
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ''
-  // The stream says it is connected before anything else, so the cause cannot run before the kernel listens.
+  // The stream says it is connected before anything else, so nothing the test does next can run before the kernel listens.
   while (!text.includes('\n\n')) text += (await reader.read()).value ?? ''
+  return {
+    /** Reads until `match` takes an event on `channel`. */
+    async next<T>(channel: string, match: (payload: T) => boolean): Promise<T> {
+      for (;;) {
+        for (const block of text.split('\n\n').slice(0, -1)) {
+          const [, name, data] = block.match(/^event: (.+)\ndata: (.+)$/) ?? []
+          if (name === channel && data && match(JSON.parse(data) as T)) return JSON.parse(data) as T
+        }
+        text = text.slice(text.lastIndexOf('\n\n') + 2)
+        const { value, done } = await reader.read()
+        if (done) throw new Error('the event stream ended')
+        text += value
+      }
+    },
+    close: () => reader.cancel(),
+  }
+}
+
+/** Reads the event stream until `match` takes an event, then stops reading. */
+async function nextEvent<T>(channel: string, match: (payload: T) => boolean, cause: () => Promise<unknown>): Promise<T> {
+  const stream = await openStream()
   await cause()
   try {
-    for (;;) {
-      for (const block of text.split('\n\n').slice(0, -1)) {
-        const [, name, data] = block.match(/^event: (.+)\ndata: (.+)$/) ?? []
-        if (name === channel && data && match(JSON.parse(data) as T)) return JSON.parse(data) as T
-      }
-      text = text.slice(text.lastIndexOf('\n\n') + 2)
-      const { value, done } = await reader.read()
-      if (done) throw new Error('the event stream ended')
-      text += value
-    }
+    return await stream.next(channel, match)
   } finally {
-    await reader.cancel()
+    await stream.close()
   }
 }
 
@@ -176,6 +189,33 @@ describe('the HTTP layer', () => {
     } finally {
       await own.close()
     }
+  })
+
+  it('puts a question to a page only while its event stream is open, and takes the answer its calls give', async () => {
+    const question: AskRequest = { title: '继续吗？', accept: '继续', origin: { kind: 'plugin', label: '测试' }, client: 'tab-a' }
+    expect(await kernel.ask(question)).toEqual({ action: 'unavailable' })
+    const page = await openStream('tab-a')
+    try {
+      const answer = kernel.ask(question)
+      const [shown] = await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
+      const res = await fetch(`${base}/rpc/answerAsk`, {
+        method: 'POST',
+        headers: { ...auth, [CLIENT_HEADER]: 'tab-a' },
+        body: JSON.stringify([shown?.id, { action: 'accept', values: {} }]),
+      })
+      expect(res.status).toBe(200)
+      expect(await answer).toEqual({ action: 'accept', values: {} })
+      expect(await page.next<PendingAsk[]>('asks', (list) => list.length === 0)).toEqual([])
+    } finally {
+      await page.close()
+    }
+  })
+
+  it('cancels the questions put to a page when its event stream closes', async () => {
+    const page = await openStream('tab-b')
+    const answer = kernel.ask({ title: '继续吗？', accept: '继续', origin: { kind: 'plugin', label: '测试' }, client: 'tab-b' })
+    await page.close()
+    expect(await answer).toEqual({ action: 'cancel' })
   })
 
   it('pushes the change a call made to the event stream', async () => {
