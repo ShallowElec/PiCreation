@@ -12,6 +12,8 @@ import type {
   LogLevel,
   ModelChoice,
 } from '@picreation/plugin-api'
+import type { PendingAsk } from './ask'
+import { askCalls } from './calls/ask'
 import { assetsCalls } from './calls/assets'
 import { backendsCalls } from './calls/backends'
 import { componentsCalls } from './calls/components'
@@ -250,6 +252,8 @@ export interface Session {
   components: ComponentInfo[]
   models: ModelsState
   downloads: DownloadsState
+  /** The questions waiting for an answer, as on `asks`. */
+  asks: PendingAsk[]
   /** How many warnings and errors in the log the user has not seen. */
   unseenLogs: number
   /** Something to tell the user once, when the page loads. */
@@ -316,6 +320,7 @@ export const CALLS = {
   ...filesCalls,
   ...deliveryCalls,
   ...logsCalls,
+  ...askCalls,
 } satisfies CallTable
 
 export type Calls = ClientCalls<typeof CALLS> & {
@@ -348,6 +353,8 @@ export const EVENTS = {
   models: event<ModelsState>(),
   /** The queue, a few times a second at most while something downloads. */
   downloads: event<DownloadsState>(),
+  /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
+  asks: event<PendingAsk[]>(),
 }
 
 export type Events = { [C in keyof typeof EVENTS]: (typeof EVENTS)[C]['payload'] }

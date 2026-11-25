@@ -1,4 +1,5 @@
 /** What the kernel's route modules share: its parts, built once by `createKernel`. */
+import type { Ask } from './ask'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
@@ -31,6 +32,8 @@ export interface KernelParts {
   shares: Shares
   plugins: PluginManager
   contributions: Contributions
+  /** Questions to the person at a page. */
+  asks: Ask
   net(): NetSettings
   settings(): Settings
   preferences(): Preferences
