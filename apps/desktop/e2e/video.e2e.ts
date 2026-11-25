@@ -69,3 +69,47 @@ test('makes a short video from a picture connected as its first frame, plays and
     await app.close()
   }
 })
+
+test('asks before a new video that would take the project past its budget with another under way, and queues it once told to', async () => {
+  // Slow enough that the first video is still being made when the second is asked for.
+  const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    await window.getByRole('button', { name: '引擎', exact: true }).click()
+    const budget = window.locator('.pref', { hasText: '项目预算' })
+    await budget.getByRole('radio', { name: 'CNY' }).click()
+    await budget.getByLabel('预算金额').fill('1.5')
+    await budget.getByLabel('预算金额').press('Enter')
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.settings')).toHaveCount(0)
+
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    const bar = window.locator('.bar')
+    const video = async (x: number, prompt: string) => {
+      await window.mouse.dblclick((size[0] ?? 0) * x, (size[1] ?? 0) * 0.45)
+      await bar.getByTitle('生成图片还是视频').click()
+      await window.getByRole('menuitemradio', { name: '视频' }).click()
+      await bar.locator('.prompt').click()
+      await window.keyboard.type(prompt)
+      await window.keyboard.press('Enter')
+    }
+
+    // ¥1.00 of the ¥1.50 starts without asking; a dialog nobody handles is dismissed, and the video would not start.
+    await video(0.3, '海浪')
+    await expect(bar.locator('.bar-status')).toHaveText(/排队中|云端生成中/)
+    await window.keyboard.press('Escape')
+
+    const asked = window.waitForEvent('dialog')
+    await video(0.7, '晚霞')
+    const dialog = await asked
+    expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
+    await dialog.accept()
+    // Queued behind the first, which takes 30 steps' time.
+    await expect(bar.locator('.bar-status')).toHaveText(/^排队中/)
+  } finally {
+    await app.close()
+  }
+})
