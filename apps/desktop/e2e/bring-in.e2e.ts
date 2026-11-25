@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
-import { launch, makePicture, node } from './app'
+import { expect, type Page } from '@playwright/test'
+import { launch, makePicture, node, test } from './app'
 
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height

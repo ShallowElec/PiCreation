@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
-import { launch, makePicture, newHome, node } from './app'
+import { expect } from '@playwright/test'
+import { launch, makePicture, newHome, node, test } from './app'
 
 test('exports the selected pictures into the folder the user picks', async () => {
   const home = newHome()
