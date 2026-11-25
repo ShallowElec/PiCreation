@@ -18,6 +18,12 @@ describe('mirrorsFileSchema', () => {
     expect(mirrorsFileSchema.parse(file({})).mirrors[0]).toMatchObject({ exact: true, partial: false, index: true })
   })
 
+  it('accepts an endpoint on the host the mirror rewrites to', () => {
+    expect(mirrorsFileSchema.parse(file({ env: { HF_ENDPOINT: 'https://hf-mirror.com' } })).mirrors[0]?.env).toEqual({
+      HF_ENDPOINT: 'https://hf-mirror.com',
+    })
+  })
+
   it.each([
     [
       'an example that rewrites elsewhere',
@@ -53,6 +59,13 @@ describe('mirrorsFileSchema', () => {
     ['a stray brace', file({}, { match: ['https://huggingface.co/{path'] }), 'has a brace'],
     ['adjacent variables', file({}, { match: ['https://huggingface.co/{a}{b}'] }), 'has two variables in one path segment'],
     ['two variables in one segment', file({}, { match: ['https://huggingface.co/{a}-{b}/{path*}'] }), 'has two variables in one path segment'],
+    ['a variable that is not an endpoint', file({ env: { LD_PRELOAD: 'https://hf-mirror.com/x.so' } }), 'LD_PRELOAD'],
+    ['an http endpoint', file({ env: { HF_ENDPOINT: 'http://hf-mirror.com' } }), 'HF_ENDPOINT http://hf-mirror.com is not an https URL'],
+    [
+      'an endpoint on a host the mirror does not rewrite to',
+      file({ env: { HF_ENDPOINT: 'https://hf-mirror.com.evil.com' } }),
+      'on a host this mirror rewrites to',
+    ],
     ['a probe the upstream does not own', file({}, { probe: 'https://example.com/big.bin' }), 'probe must be a URL this upstream matches'],
   ])('refuses %s, naming the rule', (_, value, message) => {
     const parsed = mirrorsFileSchema.safeParse(value)

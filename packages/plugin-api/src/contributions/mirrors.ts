@@ -121,21 +121,37 @@ const rule = z
     }
   })
 
-const mirror = z.strictObject({
-  id,
-  name: z.string().min(1),
-  /** The id of the upstream this mirror serves. */
-  upstream: id,
-  rewrite: z.array(rule).min(1),
-  /** false: an independent copy that may hold other bytes (ModelScope `master`), used only for files with a SHA-256. */
-  exact: z.boolean().default(true),
-  /** Lags the origin, so each URL is confirmed before a child process is handed it. */
-  partial: z.boolean().default(false),
-  /** Usable as a package index (`--index-url`); false for a plain file mirror. */
-  index: z.boolean().default(true),
-  /** Set for child processes when this mirror is chosen for its upstream. */
-  env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.string()).optional(),
-})
+/**
+ * The variables a mirror may set for child processes. Each only points a tool at another host; a free name could set
+ * `LD_PRELOAD`, `NODE_OPTIONS` or `PYTHONPATH` from a data file.
+ */
+const ENDPOINT = z.enum(['HF_ENDPOINT', 'PIP_INDEX_URL', 'UV_DEFAULT_INDEX', 'UV_INDEX_URL', 'UV_PYTHON_INSTALL_MIRROR'])
+const originOf = (url: string) => /^https:\/\/[^/]*/.exec(url)?.[0]
+
+const mirror = z
+  .strictObject({
+    id,
+    name: z.string().min(1),
+    /** The id of the upstream this mirror serves. */
+    upstream: id,
+    rewrite: z.array(rule).min(1),
+    /** false: an independent copy that may hold other bytes (ModelScope `master`), used only for files with a SHA-256. */
+    exact: z.boolean().default(true),
+    /** Lags the origin, so each URL is confirmed before a child process is handed it. */
+    partial: z.boolean().default(false),
+    /** Usable as a package index (`--index-url`); false for a plain file mirror. */
+    index: z.boolean().default(true),
+    /** Set for child processes when this mirror is chosen for its upstream; each value is on a host `rewrite` names. */
+    env: z.partialRecord(ENDPOINT, z.string()).optional(),
+  })
+  .superRefine(({ rewrite, env = {} }, ctx) => {
+    const origins = new Set(rewrite.map((r) => originOf(r.to)))
+    for (const [name, value] of Object.entries(env)) {
+      const origin = originOf(value)
+      if (origin && origins.has(origin) && !/\s/.test(value)) continue
+      ctx.addIssue({ code: 'custom', path: ['env', name], message: `${name} ${value} is not an https URL on a host this mirror rewrites to` })
+    }
+  })
 
 /** One file a manifest lists under `contributes.mirrors`. */
 export const mirrorsFileSchema = z.strictObject({
