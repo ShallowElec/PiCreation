@@ -372,7 +372,11 @@ export class Backends {
     const declared = this.#declared.find((d) => d.id === this.#active)
     const library = this.#libraries.get(this.#active)
     const catalog = this.#catalogOf(this.#active)
-    const others = this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready)
+    // The active backend's models come first and give a new picture its model; until it has reported, another backend
+    // that was quicker to start must not stand in for it.
+    const others = this.#catalogs.has(this.#active)
+      ? this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready)
+      : []
     const models = [{ id: this.#active, catalog }, ...others.map((d) => ({ id: d.id, catalog: this.#catalogOf(d.id) }))].flatMap(
       ({ id, catalog: c }) => c.models.map((m) => ({ ...m, capabilities: m.capabilities ?? c.capabilities, backend: id })),
     )

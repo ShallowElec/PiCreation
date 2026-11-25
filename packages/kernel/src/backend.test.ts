@@ -168,6 +168,36 @@ describe('Backends', () => {
     expect(check).toHaveBeenCalledWith('cloud', expect.objectContaining({ model: 'c' }), { apiKey: 'k' })
   })
 
+  it('lists no other backend’s models before the active one has reported, so a new picture never starts on a quicker one', () => {
+    const backends = new Backends(
+      'local',
+      () => [],
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+    )
+    backends.attach(
+      [
+        { id: 'local', name: '本地', plugin: 'p' },
+        { id: 'cloud', name: '云端', plugin: 'q' },
+      ],
+      {} as BackendCalls,
+    )
+    const offering = (id: string) => ({
+      ready: true,
+      models: [{ id, name: id, tiers: ['standard'] }],
+      capabilities: ['text-to-image' as const],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    backends.catalog('cloud', offering('c'))
+    expect(backends.info().models).toEqual([])
+    backends.catalog('local', offering('m'))
+    expect(backends.info().models.map((m) => m.id)).toEqual(['m', 'c'])
+  })
+
   it('refuses to run until the plugin’s credentials are filled in', async () => {
     const backends = new Backends(
       'cloud',
