@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NodeRecord } from '@picreation/core'
+import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
@@ -245,8 +246,34 @@ describe('the HTTP layer', () => {
     expect(Buffer.from(await res.arrayBuffer())).toEqual(PNG)
     expect(res.headers.get('content-type')).toBe('image/png')
     expect(res.headers.get('cache-control')).toContain('immutable')
-    const thumb = await fetch(`${base}/thumbs/${id}`, { headers: auth })
-    expect(thumb.headers.get('content-type')).toBe('image/jpeg')
+  })
+
+  it('serves a thumbnail in the width asked for, made once and then read from the data folder', async () => {
+    const wide = await sharp({ create: { width: 600, height: 300, channels: 3, background: '#3060a0' } })
+      .png()
+      .toBuffer()
+    const { id } = (await (await fetch(`${base}/assets`, { method: 'POST', headers: auth, body: wide })).json()) as { id: string }
+    const thumb = () => fetch(`${base}/thumbs/256/${id}`, { headers: auth })
+    const made = await thumb()
+    expect([made.headers.get('content-type'), made.headers.get('cache-control')]).toEqual([
+      'image/webp',
+      expect.stringContaining('immutable'),
+    ])
+    const bytes = Buffer.from(await made.arrayBuffer())
+    expect((await sharp(bytes).metadata()).width).toBe(256)
+    const kept = join(dir, 'data', 'thumbs', '256', `${id}.webp`)
+    expect(await readFile(kept)).toEqual(bytes)
+    // Whatever is kept is what is served, so the picture is not made again.
+    const marked = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#000' } })
+      .webp()
+      .toBuffer()
+    await writeFile(kept, marked)
+    expect(Buffer.from(await (await thumb()).arrayBuffer())).toEqual(marked)
+  })
+
+  it.each(['300/', '2048/', ''])('answers 404 for a thumbnail at /thumbs/%s<id>, a width it is not made in', async (width) => {
+    const { id } = (await (await fetch(`${base}/assets`, { method: 'POST', headers: auth, body: PNG })).json()) as { id: string }
+    expect((await fetch(`${base}/thumbs/${width}${id}`, { headers: auth })).status).toBe(404)
   })
 
   it('serves a library thumbnail only for a listed key', async () => {
@@ -267,9 +294,9 @@ describe('the HTTP layer', () => {
     const { body } = await call('listProjects')
     const listed = (body as ProjectSummary[]).find((p) => p.dir === other)
     expect(listed?.layout[0]?.thumb).toBe(id)
-    const thumb = (key: string, asset: string) => fetch(`${base}/library/${key}/thumbs/${asset}`, { headers: auth })
+    const thumb = (key: string, asset: string) => fetch(`${base}/library/${key}/thumbs/256/${asset}`, { headers: auth })
     const served = await thumb(listed!.key, id)
-    expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/jpeg'])
+    expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/webp'])
     expect((await thumb('0123456789abcdef', id)).status).toBe(404)
     expect((await thumb(listed!.key, 'project.json')).status).toBe(404)
   })

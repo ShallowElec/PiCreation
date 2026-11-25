@@ -2,11 +2,11 @@
  * The kernel on HTTP, the one way shells and pages reach it: calls as `POST /rpc/<name>` with a JSON array of
  * arguments, pushed events as one Server-Sent Events stream at `GET /events` (event name = channel), pictures, videos
  * and sound at `GET /assets/<id>` (with byte ranges, so a video can be sought without loading it all) and small
- * pictures at `GET /thumbs/<id>`, a running picture's newest preview at `GET /previews/<node>`, imports as
- * `POST /assets`, and the web UI itself from `webRoot`.
+ * pictures at `GET /thumbs/<width>/<id>` in the widths of `THUMB_WIDTHS`, a running picture's newest preview at
+ * `GET /previews/<node>`, imports as `POST /assets`, and the web UI itself from `webRoot`.
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
- * library `GET /library/<key>/thumbs/<id>`, by the key `listProjects` gave it.
+ * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open.
@@ -30,6 +30,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import type { Kernel } from './kernel'
 import { CHANNELS, PROTOCOL, type Hello } from './shared/api'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
+import { isThumbWidth } from './shared/thumbs'
 
 export interface ServeOptions {
   /** 127.0.0.1 to serve this machine only; another address or 0.0.0.0 to serve a network. */
@@ -214,11 +215,17 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     })
   }
 
+  /** A thumbnail, or 404 when there is none; its address names its picture by hash, so it is kept for good. */
+  function thumb(res: ServerResponse, bytes: Uint8Array | null) {
+    if (!bytes) return fail(res, 404, 'no such picture')
+    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': IMMUTABLE }).end(bytes)
+  }
+
   async function picture(req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
     if (kind === 'thumbs') {
-      const bytes = await kernel.thumbnail(id)
-      if (!bytes) return fail(res, 404, 'no such picture')
-      return res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': IMMUTABLE }).end(bytes)
+      const [, w, asset] = id.match(/^(\d+)\/([^/]+)$/) ?? []
+      const width = Number(w)
+      return thumb(res, asset && isThumbWidth(width) ? await kernel.thumbnail(asset, width) : null)
     }
     const path = kernel.assetPath(id)
     if (!path || !(await sendFile(req, res, path, TYPES[extname(id)] ?? 'application/octet-stream'))) fail(res, 404, 'no such picture')
@@ -240,15 +247,14 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     if ((part === 'p' || part === 't') && get && index) {
       const picture = access.picture(Number(index))
       if (!picture) return fail(res, 404, 'no such picture')
-      const bytes =
-        part === 't'
-          ? await kernel.thumbnailAt(picture.asset, picture.path)
-          : await readFile(picture.path).catch((error: unknown) => {
-              if (missing(error)) return null
-              throw error
-            })
+      // The share page's rows are about 300 px tall, so 512 px covers a picture in them and the full file waits for a click.
+      if (part === 't') return thumb(res, await kernel.thumbnailAt(picture.asset, picture.path, 512))
+      const bytes = await readFile(picture.path).catch((error: unknown) => {
+        if (missing(error)) return null
+        throw error
+      })
       if (!bytes) return fail(res, 404, 'no such picture')
-      const type = part === 't' ? 'image/jpeg' : (TYPES[extname(picture.asset)] ?? 'application/octet-stream')
+      const type = TYPES[extname(picture.asset)] ?? 'application/octet-stream'
       return res.writeHead(200, { 'content-type': type, 'cache-control': IMMUTABLE }).end(bytes)
     }
     if (part === 'like' && req.method === 'POST') {
@@ -334,10 +340,9 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
       return res.end()
     }
     if (first === 'library' && rest) {
-      const [, key, asset] = rest.match(/^([0-9a-f]{16})\/thumbs\/([^/]+)$/) ?? []
-      const bytes = key && asset ? await kernel.libraryThumbnail(key, asset) : null
-      if (!bytes) return fail(res, 404, 'no such picture')
-      return res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': IMMUTABLE }).end(bytes)
+      const [, key, w, asset] = rest.match(/^([0-9a-f]{16})\/thumbs\/(\d+)\/([^/]+)$/) ?? []
+      const width = Number(w)
+      return thumb(res, key && asset && isThumbWidth(width) ? await kernel.libraryThumbnail(key, asset, width) : null)
     }
     if (first === 'previews' && rest) {
       const png = kernel.preview(decodeURIComponent(rest))

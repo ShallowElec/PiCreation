@@ -230,6 +230,35 @@ test('dragging with the right button moves the canvas, and the mouse wheel zooms
   }
 })
 
+test('a picture loads the file that fits its size on screen: its smallest thumbnail far away, its full file close up', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '远山')
+    const picture = node(window, '远山')
+    await expect(picture).toBeVisible()
+    await window.keyboard.press('Escape')
+    const box = await picture.boundingBox()
+    if (!box) throw new Error('the picture has no box')
+    // Zoomed about the pointer, so the picture stays in view.
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    const zoom = async (notches: number, dy: number) => {
+      await window.keyboard.down('Control')
+      for (let i = 0; i < notches; i++) await window.mouse.wheel(0, dy)
+      await window.keyboard.up('Control')
+    }
+    const img = picture.locator('.card img')
+    await zoom(8, 100)
+    await expect(img).toHaveAttribute('src', /^\/thumbs\/64\//)
+    // The kernel serves the width the canvas asked for.
+    await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
+    await zoom(12, -100)
+    await expect(img).toHaveAttribute('src', /^\/assets\//)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the settings card unfolds from the star, keeps a change after a restart, and folds away with Escape', async () => {
   const home = newHome()
   const first = await launch(home)

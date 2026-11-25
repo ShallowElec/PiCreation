@@ -21,6 +21,7 @@ import {
   type Result,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '../labels'
 import { duration } from '../motion'
@@ -56,14 +57,14 @@ interface Props {
   focused: boolean
   drop: DropZones | null
   actions: NodeActions
-  /** The camera's zoom, roughly: a picture small on screen shows its thumbnail instead of its full file. */
+  /** The camera's zoom, roughly: a picture loads the narrowest thumbnail as wide as it is on screen, or its full file. */
   zoom: number
   /** Edited on its own: the state of the picture its timeline shows, instead of its current result. */
   show?: { asset: string; width: number; height: number } | undefined
 }
 
-/** Below this width on screen, in pixels, a picture shows its thumbnail. */
-const THUMB_BELOW = 360
+/** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
+const CLIP_STILL_BELOW = 360
 
 /** A length in seconds as a clock shows it, e.g. 0:04. */
 const clock = (seconds: number): string => {
@@ -73,7 +74,8 @@ const clock = (seconds: number): string => {
 
 /**
  * A video result: its poster while small on screen and still, else the video itself, playing muted while `playing`. The scrubber
- * takes the pointer before the canvas does, so dragging along it seeks instead of moving the picture.
+ * takes the pointer before the canvas does, so dragging along it seeks instead of moving the picture. `src` is the address of
+ * a still at the size the picture is shown.
  */
 function Clip({
   result,
@@ -81,12 +83,14 @@ function Clip({
   small,
   playing,
   hidden,
+  src,
 }: {
   result: Result
   name: string
   small: boolean
   playing: boolean
   hidden: boolean
+  src: (asset: string) => string
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const [time, setTime] = useState(0)
@@ -112,13 +116,13 @@ function Clip({
     setTime(at)
   }
   const style = hidden ? { visibility: 'hidden' as const } : undefined
-  if (small && poster && !playing) return <img src={thumbUrl(poster)} alt={name} draggable={false} style={style} />
+  if (small && poster && !playing) return <img src={src(poster)} alt={name} draggable={false} style={style} />
   return (
     <>
       <video
         ref={video}
         src={assetUrl(result.asset)}
-        poster={poster && assetUrl(poster)}
+        poster={poster && src(poster)}
         aria-label={name}
         muted
         loop
@@ -153,8 +157,9 @@ function Clip({
 /** Older results that peek out from under the current one. */
 const PEEK = 2
 function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, show }: Props) {
-  const small = rect.w * zoom < THUMB_BELOW && !open && !show
-  const src = small ? thumbUrl : assetUrl
+  // Opened or edited on its own, a picture is looked at closely and shows its full file.
+  const thumb = open || show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
+  const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   const result = show ?? shownResult(p)
   // A video takes no edit steps, so what it shows is its current result.
   const current = currentResult(p)
@@ -223,7 +228,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         {older.map((r, i) => {
           const still = stillOf(r)
           return still ? (
-            <img key={r.asset + i} className="older" src={thumbUrl(still)} alt="" draggable={false} style={peek(i)} />
+            <img key={r.asset + i} className="older" src={thumbUrl(still, 128)} alt="" draggable={false} style={peek(i)} />
           ) : (
             <span key={r.asset + i} className="older" style={peek(i)} />
           )
@@ -231,7 +236,14 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         <div className="card">
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
           {clip ? (
-            <Clip result={clip} name={p.name} small={small} playing={(hovered || selected) && !busy} hidden={busy} />
+            <Clip
+              result={clip}
+              name={p.name}
+              small={rect.w * zoom < CLIP_STILL_BELOW && !open}
+              playing={(hovered || selected) && !busy}
+              hidden={busy}
+              src={src}
+            />
           ) : (
             result && (
               <img
