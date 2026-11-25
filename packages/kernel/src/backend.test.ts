@@ -1,6 +1,9 @@
-import type { LibraryState } from '@picreation/plugin-api'
+import { join } from 'node:path'
+import type { Capability, GenerateRequest, LibraryState } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
+import { newEdit, type Step } from './shared/steps'
+import type { Codec, Redraw } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials } from './backend'
 
 const recipe: Recipe = {
@@ -184,5 +187,76 @@ describe('Backends', () => {
       controls: [],
     })
     await expect(backends.check(job([]), files)).rejects.toThrow('请先在「设置 › 插件」中填写「云端」的API 密钥')
+  })
+
+  describe('edit steps', () => {
+    /** Backends whose only one is ready, offers model `m` for redrawing as `can` says, and is reached through `calls`. */
+    function editing(calls: Partial<BackendCalls>, can: Capability[] = ['image-to-image', 'inpaint']) {
+      const backends = new Backends(
+        'cloud',
+        () => [],
+        () => ({ fields: [], values: { apiKey: 'k' } }),
+        () => undefined,
+      )
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p' }], calls as BackendCalls)
+      backends.catalog('cloud', {
+        ready: true,
+        models: [{ id: 'm', name: 'm', tiers: ['high'] }],
+        capabilities: can,
+        vaes: [],
+        loras: [],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      })
+      return backends
+    }
+
+    // The picture's description is 灯塔; a step's own prompt replaces it.
+    it.each([
+      ['inpaint', { strength: 0.6 }, { prompt: '灯塔', init: { strength: 0.6 } }, true],
+      ['outpaint', { prompt: '海浪' }, { prompt: '海浪', init: { strength: 1 } }, true],
+      ['upscale', {}, { prompt: '灯塔', init: { strength: 0.3 } }, false],
+    ] as const)('checks the engine call of a %s step as the step would make it', async (kind, settings, asked, masked) => {
+      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
+      const step = { ...newEdit(kind), ...settings } as Redraw
+      await editing({ check }).checkEdit({ ...recipe, model: 'm' }, step, { width: 512, height: 384 })
+      const request = check.mock.calls[0]?.[1]
+      expect(request).toMatchObject({ kind: 'image', model: 'm', width: 512, height: 384, ...asked })
+      expect(request?.mask !== undefined).toBe(masked)
+    })
+
+    it('says a redraw the model cannot do will not run, without asking the backend', async () => {
+      const check = vi.fn(async () => ({ ok: true }))
+      const step = newEdit('inpaint') as Redraw
+      const result = await editing({ check }, ['image-to-image']).checkEdit({ ...recipe, model: 'm' }, step, { width: 512, height: 384 })
+      expect(result).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
+      expect(check).not.toHaveBeenCalled()
+    })
+
+    it('keeps what the engine call of a step cost', async () => {
+      const cost = { amount: 0.2, currency: 'USD' }
+      const generate = vi.fn(async (_backend: string, r: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(r.dir, 'picture.png'), mime: 'image/png', width: r.width, height: r.height }],
+        seed: 3,
+        cost,
+      }))
+      // The input is 16 on a side; upscaled twice, the engine draws and the backend's picture reads 32.
+      const bitmap = (side: number) => ({ width: side, height: side, data: new Uint8Array(side * side * 4) })
+      const codec: Codec = {
+        read: async (path) => bitmap(path.endsWith('picture.png') ? 32 : 16),
+        encode: async () => Uint8Array.of(1),
+        resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
+      }
+      const step = { id: 's', on: true, ...newEdit('upscale') } as Step
+      const made = await editing({ generate })
+        .runner(files, codec)
+        .edit(
+          { recipe: { ...recipe, model: 'm' }, step, input: { asset: 'a.png', width: 16, height: 16 } },
+          new AbortController().signal,
+          () => {},
+        )
+      expect(made).toMatchObject({ width: 32, height: 32, seed: 3, cost })
+    })
   })
 })

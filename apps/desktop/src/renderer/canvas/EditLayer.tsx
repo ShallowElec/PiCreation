@@ -124,7 +124,7 @@ export function EditBar({
           run={run}
           busy={busy}
           onChange={(patch) => change(chosen.step.id, patch)}
-          onRun={() => void act.runSteps(id)}
+          onRun={() => void act.runSteps(store, id)}
         />
       )}
       <div className="timeline" role="list" aria-label="编辑步骤">
@@ -175,7 +175,7 @@ export function EditBar({
           (busy ? (
             <CancelButton onClick={() => void api.cancel(id)} />
           ) : (
-            <RunButton label={`运行 ${stale.length} 个步骤`} onClick={() => void act.runSteps(id)} />
+            <RunButton label={`运行 ${stale.length} 个步骤`} onClick={() => void act.runSteps(store, id)} />
           ))}
       </div>
     </div>

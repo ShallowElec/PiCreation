@@ -231,6 +231,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       {
         runner: (assetPath) => backends.runner(assetPath, codec),
         check: (job, assetPath) => backends.check(job, assetPath),
+        checkEdit: (recipe, step, size) => backends.checkEdit(recipe, step, size),
         newRecipe: () => defaultRecipe(settings(), backends.info()),
       },
       {
@@ -492,6 +493,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await s.project.save(s.bus.document)
     },
     check: (node, recipe) => current().check(strings([node])[0] ?? '', recipe ? recipeSchema.parse(recipe) : undefined),
+    stepsCost: (node) => current().stepsCost(strings([node])[0] ?? ''),
     async useBackend(id) {
       if (typeof id !== 'string') throw new Error('expected a backend id')
       backends.use(id)

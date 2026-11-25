@@ -20,6 +20,7 @@ const seed = z
   .nullable()
 const unit = z.number().min(0).max(1)
 const signed = z.number().min(-1).max(1)
+export const costSchema = z.object({ amount: z.number().min(0), currency: z.string().min(1) })
 
 /** What each kind of step does, apart from its id and whether it is on. */
 const editSchema = z.discriminatedUnion('kind', [
@@ -66,12 +67,12 @@ export type Edit = z.infer<typeof editSchema>
 export const stepSchema = z.intersection(z.object({ id: z.string().min(1), on: z.boolean() }), editSchema)
 export type Step = z.infer<typeof stepSchema>
 
-/** A step's output, with what it was made from, so a change to either shows it out of date. */
+/** A step's output, with what it was made from, so a change to either shows it out of date, and what that cost. */
 export const outputSchema = z.object({
   asset,
   width: z.int().positive(),
   height: z.int().positive(),
-  made: z.object({ input: asset, edit: editSchema, seed: z.int().optional() }),
+  made: z.object({ input: asset, edit: editSchema, seed: z.int().optional(), cost: costSchema.optional() }),
 })
 export type Output = z.infer<typeof outputSchema>
 
@@ -134,6 +135,34 @@ export const upscaled = (factor: number, input: Size): Size => ({
   width: Math.max(1, Math.round(input.width * factor)),
   height: Math.max(1, Math.round(input.height * factor)),
 })
+
+type Crop = NonNullable<Extract<Edit, { kind: 'adjust' }>['crop']>
+
+/** The pixels a crop keeps of a picture of `input`'s size: at least one, and never past its edges. */
+export function cropBox(c: Crop, input: Size): Size & { x: number; y: number } {
+  const x = Math.min(input.width - 1, Math.round(c.x * input.width))
+  const y = Math.min(input.height - 1, Math.round(c.y * input.height))
+  const width = Math.max(1, Math.min(input.width - x, Math.round(c.w * input.width)))
+  const height = Math.max(1, Math.min(input.height - y, Math.round(c.h * input.height)))
+  return { x, y, width, height }
+}
+
+/** The size of a step's output from its input's size, as running it makes. */
+export function outputSize(step: Edit, input: Size): Size {
+  switch (step.kind) {
+    case 'inpaint':
+      return input
+    // Extending keeps the padding to the engine's grid; see engineSize.
+    case 'outpaint':
+      return engineSize(step, input) ?? input
+    case 'upscale':
+      return upscaled(step.factor, input)
+    case 'adjust': {
+      const { width, height } = step.crop ? cropBox(step.crop, input) : input
+      return step.rotate === 90 || step.rotate === 270 ? { width: height, height: width } : { width, height }
+    }
+  }
+}
 
 /**
  * Why a step cannot run as it is, in words for the user, or null when it can. With the size of the picture it reads,
