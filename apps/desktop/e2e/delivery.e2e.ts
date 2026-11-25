@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { launch, makePicture, newHome, node, test } from './app'
+import { launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('exports the selected pictures into the folder the user picks', async () => {
   const home = newHome()
@@ -15,7 +15,7 @@ test('exports the selected pictures into the folder the user picks', async () =>
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.4], '雾中灯塔')
     await makePicture(window, [0.7, 0.4], '海边的小屋')
-    await expect(node(window, '海边的小屋')).toBeVisible()
+    await expect(node(window, '海边的小屋')).toBeVisible(TWO_RUNS)
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+a')
     await window.keyboard.press('Control+e')
