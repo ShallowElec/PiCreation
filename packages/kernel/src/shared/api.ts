@@ -297,8 +297,11 @@ export interface Calls {
   /** Opens the project in `dir`, making one there when it has none; pages hear `project` and load it. */
   openProject(dir: string): Promise<void>
   renameProject(name: string): Promise<void>
-  /** Whether the node's picture would run as it is now, and about how long it would take. */
-  check(node: string): Promise<CheckResult>
+  /**
+   * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
+   * take and what it would cost.
+   */
+  check(node: string, recipe?: Recipe): Promise<CheckResult>
   useBackend(id: string): Promise<void>
   savePluginSetting(plugin: string, key: string, value: unknown): Promise<void>
   /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */

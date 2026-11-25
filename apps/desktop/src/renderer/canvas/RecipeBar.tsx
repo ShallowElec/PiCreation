@@ -19,6 +19,7 @@ import {
   roleName,
   shownResult,
   stillOf,
+  sumCosts,
   type Freshness,
   type Recipe,
   type Role,
@@ -26,7 +27,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
-import { MOD, money, needsText, priceText, tierName } from '../labels'
+import { MOD, modelName, money, needsText, priceText } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -71,6 +72,9 @@ interface BarProps {
   details?: ReactNode
   backend: BackendInfo
   set(patch: Partial<Recipe>): void
+  /** The other models the recipe is made with too, as `othersOf` keeps them. */
+  others: act.ModelPick[]
+  setOthers(others: act.ModelPick[]): void
   /** Enter in the description: `prompt` is what is written, already sent with `set`. */
   submit(prompt: string): void
   autoFocus?: boolean
@@ -85,23 +89,33 @@ interface BarProps {
   onKeys(plugin: string): void
 }
 
-/** A model and its tier as the chip says it; a model with one tier needs no tier. */
-const modelLabel = (name: string, tiers: string[], tier: string) => (tiers.length > 1 ? `${name} · ${tierName(tier)}` : name)
+/** The other models picked to make the recipe with too: those that can make what it makes, other than its own. */
+export const othersOf = (also: act.ModelPick[] | undefined, recipe: Recipe, backend: BackendInfo): act.ModelPick[] =>
+  (also ?? []).filter(
+    (a) =>
+      !(a.model === recipe.model && a.tier === recipe.tier) &&
+      backend.models.some((m) => m.id === a.model && m.tiers.includes(a.tier) && canMake(backend, m.id, recipe.output)),
+  )
 
 /**
  * The models a recipe can use, grouped by the backend that runs them when there are several: a cloud backend says so,
  * each model its price per run when it has one, and a backend still missing a credential links to where it is filled
- * in. Its models can still be picked; a run then says what is missing.
+ * in. Its models can still be picked; a run then says what is missing. Beside each model but the recipe's own, a toggle
+ * adds it to the run: the recipe is then made with each model added too, each into a picture of its own.
  */
 function ModelMenu({
   backend,
   recipe,
+  also,
   pick,
+  toggle,
   onKeys,
 }: {
   backend: BackendInfo
   recipe: Recipe
+  also: act.ModelPick[]
   pick(model: string, tier: string): void
+  toggle(pick: act.ModelPick): void
   onKeys(plugin: string): void
 }) {
   const models = backend.models.filter((m) => canMake(backend, m.id, recipe.output))
@@ -125,11 +139,30 @@ function ModelMenu({
       {models.flatMap((m) =>
         m.tiers.map((tier) => {
           const price = m.prices?.find((p) => p.tier === tier)
+          const name = modelName(backend, m.id, tier)
+          const own = m.id === recipe.model && tier === recipe.tier
+          const added = also.some((a) => a.model === m.id && a.tier === tier)
           return (
-            <MenuItem key={`${m.id}/${tier}`} picked={m.id === recipe.model && tier === recipe.tier} onPick={() => pick(m.id, tier)}>
-              {modelLabel(m.name, m.tiers, tier)}
-              {price && <span className="quiet-inline">{priceText(price)}</span>}
-            </MenuItem>
+            <div key={`${m.id}/${tier}`} className="menu-row">
+              <MenuItem picked={own} onPick={() => pick(m.id, tier)}>
+                {name}
+                {price && <span className="quiet-inline">{priceText(price)}</span>}
+              </MenuItem>
+              {own ? (
+                <span className="menu-also" />
+              ) : (
+                <button
+                  className="menu-also"
+                  role="menuitemcheckbox"
+                  aria-checked={added}
+                  aria-label={`同时用 ${name} 生成`}
+                  title="同时用这个模型生成一张，生成后并排对比"
+                  onClick={() => toggle({ model: m.id, tier })}
+                >
+                  {added ? '✓' : '+'}
+                </button>
+              )}
+            </div>
           )
         }),
       )}
@@ -142,6 +175,8 @@ function Bar({
   details,
   backend,
   set,
+  others,
+  setOthers,
   submit,
   autoFocus,
   onEscape,
@@ -220,15 +255,23 @@ function Bar({
             }
           </Chip>
         )}
-        <Chip label={modelLabel(model?.name ?? recipe.model, model?.tiers ?? [], recipe.tier)} title="模型和档位">
+        <Chip label={`${modelName(backend, recipe.model, recipe.tier)}${others.length ? ` +${others.length}` : ''}`} title="模型和档位">
           {(close) => (
             <ModelMenu
               backend={backend}
               recipe={recipe}
+              also={others}
               pick={(m, tier) => {
                 fit({ model: m, tier })
                 close()
               }}
+              toggle={(pick) =>
+                setOthers(
+                  others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                    ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                    : [...others, pick],
+                )
+              }
               onKeys={(plugin) => {
                 close()
                 onKeys(plugin)
@@ -402,44 +445,71 @@ export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof fre
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
 
-/** What the backend says about running the picture as it is now: why it would not run, or about how long it would take. */
-function useCheck(store: Store, id: string): CheckResult | null {
+/**
+ * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
+ * would not run, or about how long it would take and what it would cost.
+ */
+function useCheck(store: Store, id: string, others: act.ModelPick[]): { model: string; result: CheckResult }[] | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const recipe = readImage(doc.nodes[id])?.recipe
-  const key = recipe ? JSON.stringify([recipe, inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]), backend.id, backend.ready]) : ''
-  const [result, setResult] = useState<CheckResult | null>(null)
+  const key = recipe
+    ? JSON.stringify([recipe, others, inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]), backend.id, backend.ready])
+    : ''
+  const [result, setResult] = useState<{ model: string; result: CheckResult }[] | null>(null)
   useEffect(() => {
-    if (!key) return
+    if (!key || !recipe) return
     let live = true
     const timer = setTimeout(() => {
-      // A check that cannot be made says nothing; the run itself reports what goes wrong.
-      void api.check(id).then(
-        (r) => live && setResult(r),
-        () => live && setResult(null),
+      const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
+      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitRecipe({ ...recipe, ...pick }, backend) : undefined))).then(
+        (settled) => {
+          // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
+          // alone says nothing, and the run itself reports what goes wrong.
+          const checks = settled.flatMap((s, i) => {
+            const model = modelName(backend, picks[i]?.model ?? '', picks[i]?.tier ?? '')
+            if (s.status === 'fulfilled') return [{ model, result: s.value }]
+            const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
+            return picks.length > 1 ? [{ model, result: { ok: false, reason } }] : []
+          })
+          if (live) setResult(checks.length ? checks : null)
+        },
       )
     }, CHECK_AFTER_MS)
     return () => {
       live = false
       clearTimeout(timer)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, id])
   return result
 }
 
 /**
- * The status with the backend's check added: a refusal always shows, how long and what a run would cost only while
- * nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
+ * The status with the backends' checks added, one per model the run makes the recipe with: refusals always show,
+ * naming their models when there are several; how long and what a run would cost, summed over the models that would
+ * run, only while nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
  */
-function withCheck(status: { text: string; bad: boolean } | null, check: CheckResult | null, busy: boolean, count: number) {
-  if (!check || busy) return status
-  if (!check.ok) return { text: check.reason ?? '后端说这样跑不了', bad: true }
+function withCheck(
+  status: { text: string; bad: boolean } | null,
+  checks: { model: string; result: CheckResult }[] | null,
+  busy: boolean,
+  count: number,
+) {
+  if (!checks || busy) return status
+  const refusals = checks
+    .filter((c) => !c.result.ok)
+    .map((c) => `${checks.length > 1 ? `${c.model}：` : ''}${c.result.reason ?? '后端说这样跑不了'}`)
+  const fine = checks.filter((c) => c.result.ok)
+  const timed = fine.flatMap((c) => c.result.seconds ?? [])
+  const costs = sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
   const estimate = [
-    check.seconds === undefined ? '' : `约 ${Math.max(1, Math.round(check.seconds))} 秒`,
-    check.cost ? `预计花费 ${money({ ...check.cost, amount: check.cost.amount * count })}` : '',
+    timed.length ? `约 ${Math.max(1, Math.round(timed.reduce((a, b) => a + b, 0)))} 秒` : '',
+    costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
   ]
     .filter(Boolean)
     .join(' · ')
+  if (refusals.length) return { text: [...refusals, estimate].filter(Boolean).join(' · '), bad: true }
   if (!estimate) return status
   return status ? { ...status, text: `${status.text} · ${estimate}` } : { text: estimate, bad: false }
 }
@@ -461,6 +531,9 @@ export function NodeBar({
   onVariant,
   onOpen,
   onDraw,
+  also,
+  setAlso,
+  onModels,
 }: {
   store: Store
   id: string
@@ -470,19 +543,25 @@ export function NodeBar({
   onVariant(): void
   onOpen(): void
   onDraw(): void
+  /** The other models picked to make the recipe with too. */
+  also: act.ModelPick[]
+  setAlso(also: act.ModelPick[]): void
+  /** Runs the picture and makes its recipe with each of `others` too. */
+  onModels(others: act.ModelPick[]): void
 }) {
   const depthView = useStore(store, (s) => s.preferences.depthView)
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
-  const check = useCheck(store, id)
-  const [renaming, setRenaming] = useState(false)
   const p = readImage(doc.nodes[id])
+  const others = p?.recipe ? othersOf(also, p.recipe, backend) : []
+  const check = useCheck(store, id, others)
+  const [renaming, setRenaming] = useState(false)
   if (!p) return null
   const result = currentResult(p)
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const go = () => void act.run(store, [id])
+  const go = () => (others.length ? onModels(others) : void act.run(store, [id]))
   // The desktop app drags a picture out with Alt; a browser saves it instead.
   const shown = shownResult(p)
   const save =
@@ -581,6 +660,8 @@ export function NodeBar({
       backend={backend}
       onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => void act.setRecipe(store, id, patch)}
+      others={others}
+      setOthers={setAlso}
       submit={(prompt) => void act.setRecipe(store, id, { prompt }).then(go)}
       head={head}
       inputs={inputs}
@@ -622,11 +703,13 @@ export function DraftBar({
   store: Store
   draft: act.Draft
   change(update: (draft: act.Draft) => act.Draft): void
-  create(start: boolean): void
+  /** With `start`, makes it with its own model and each of `others`. */
+  create(start: boolean, others: act.ModelPick[]): void
   cancel(): void
 }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
+  const others = othersOf(draft.also, draft.recipe, backend)
   const inputs = draft.inputs.map((input) => {
     const source = readImage(doc.nodes[input.from])
     const r = source && currentResult(source)
@@ -644,7 +727,9 @@ export function DraftBar({
       backend={backend}
       onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
-      submit={() => create(true)}
+      others={others}
+      setOthers={(also) => change((d) => ({ ...d, also }))}
+      submit={() => create(true, others)}
       autoFocus
       onEscape={cancel}
       head={<span className="name quiet-name">新图</span>}
@@ -653,7 +738,7 @@ export function DraftBar({
       actions={
         <>
           <CancelButton label="不要这张图 Esc" onClick={cancel} />
-          <RunButton label="生成" onClick={() => create(true)} />
+          <RunButton label="生成" onClick={() => create(true, others)} />
         </>
       }
     />

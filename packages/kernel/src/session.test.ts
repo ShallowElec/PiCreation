@@ -183,6 +183,24 @@ describe('Session', () => {
     ])
   })
 
+  it('pastes pictures fed by a picture already there, and one undo takes the pictures and their lines back', async () => {
+    const { session, create } = await open()
+    const source = create(params())
+    const outcome = session.execute({
+      command: 'canvas.paste',
+      args: {
+        nodes: ['a', 'b'].map((key) => ({ key, type: IMAGE, position: { x: 0, y: 0 }, params: params() })),
+        edges: ['a', 'b'].map((to) => ({ from: source, to, port: 'init', fromPort: 'image' })),
+      },
+    })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const edges = () => Object.values(session.bus.document.edges)
+    expect(edges().map((e) => e.from.node)).toEqual([source, source])
+    session.bus.undo({ actor: 'user' })
+    expect(Object.keys(session.bus.document.nodes)).toEqual([source])
+    expect(edges()).toEqual([])
+  })
+
   it('moves a line to another picture as one step that undo puts back where it was', async () => {
     const { session, create } = await open()
     const [a, b, c] = [create(params()), create(params()), create(params())]

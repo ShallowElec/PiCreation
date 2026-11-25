@@ -49,7 +49,7 @@ import {
   type PicturePick,
   type SheetOptions,
 } from './shared/delivery'
-import { ASSET_ID, defaultRecipe, isPictureAsset, readImage } from './shared/image'
+import { ASSET_ID, defaultRecipe, isPictureAsset, readImage, recipeSchema } from './shared/image'
 import type { NetSettings } from './shared/models'
 import {
   DEFAULT_NET,
@@ -491,7 +491,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       s.project.name = name.trim()
       await s.project.save(s.bus.document)
     },
-    check: (node) => current().check(strings([node])[0] ?? ''),
+    check: (node, recipe) => current().check(strings([node])[0] ?? '', recipe ? recipeSchema.parse(recipe) : undefined),
     async useBackend(id) {
       if (typeof id !== 'string') throw new Error('expected a backend id')
       backends.use(id)
