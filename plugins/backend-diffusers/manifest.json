@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "picreation.backend-diffusers",
+  "version": "0.1.0",
+  "name": "Diffusers 本地引擎",
+  "engines": {
+    "@picreation/plugin-api": "^0.3.0"
+  },
+  "host": "host/index.ts",
+  "backends": [
+    {
+      "id": "diffusers",
+      "name": "Diffusers 本地引擎"
+    }
+  ]
+}
