@@ -6,6 +6,12 @@ import type { Session } from '../api'
 import { recipeSchema } from '../image'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
+/**
+ * What an undo by the person at a page comes to. `declined`: the undo would delete what they edited since, they were
+ * asked, and they did not agree (or did not answer), so nothing changed.
+ */
+export type UndoOutcome = Outcome | { ok: false; code: 'declined'; message: string; rev: number }
+
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
 
@@ -13,8 +19,11 @@ export const documentCalls = {
   session: call().returns<Session>(),
   /** Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. */
   execute: call(z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })).returns<Outcome>(),
-  undo: call(baseRev).returns<Outcome>(),
+  /** Takes back the newest step; when that is a turn whose undo deletes what the person edited since, it asks them first. */
+  undo: call(baseRev).returns<UndoOutcome>(),
   redo: call(baseRev).returns<Outcome>(),
+  /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
+  undoTurn: call(z.string().min(1)).returns<UndoOutcome>(),
   run: call(nodeIds).returns(),
   cancel: call(nodeId).returns(),
   /** Runs a picture's edit steps that are out of date, in order, as one run of that picture; `cancel` stops it. */

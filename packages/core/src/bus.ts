@@ -30,6 +30,8 @@ export interface Invocation {
 export interface Travel {
   actor: Actor
   baseRev?: number
+  /** A single-use approval, as for a command; an undo or a redo is checked as the destructive command `undo` or `redo`. */
+  grant?: string
 }
 
 /** The result of a successful undo or redo: the step's name and how many records keep someone else's later value. */
@@ -42,6 +44,8 @@ export interface Undone {
 export interface UndoPreview {
   label: string
   conflicts: Conflict[]
+  /** The turn the step belongs to, if it is one. */
+  turn?: string
 }
 
 /** The step a selective undo takes back: a turn's newest, or the newest an actor made, wherever it is in history. */
@@ -76,11 +80,21 @@ export interface BusOptions {
    */
   onListenerError: (error: unknown) => void
   /**
-   * Decides whether an invocation may run, before it runs: null lets it, a reason refuses it as `denied`. The host's
-   * policy lives here, so a caller that skips the host's own checks is still stopped at the one place every write passes.
+   * Decides whether an invocation, an undo or a redo may run, before it runs: null lets it, a reason refuses it as
+   * `denied`. The host's policy lives here, so a caller that skips the host's own checks is still stopped at the one
+   * place every write passes.
    */
-  authorize?: (invocation: Invocation, command: CommandDef) => string | null
+  authorize?: (invocation: Pick<Invocation, 'actor' | 'grant'>, command: Pick<CommandDef, 'id' | 'title' | 'effect'>) => string | null
 }
+
+/**
+ * Undo and redo as `authorize` sees them. Taking back a step can delete what someone made (undoing an add, or redoing
+ * a delete), so both count as destructive whatever the step was.
+ */
+const TRAVELS = {
+  undo: { id: 'undo', title: '撤销', effect: 'destructive' },
+  redo: { id: 'redo', title: '重做', effect: 'destructive' },
+} as const
 
 /** Runs every change to the project document: validates it, applies it, records it for undo and broadcasts it. */
 export class CommandBus {
@@ -134,11 +148,12 @@ export class CommandBus {
     if (!command) return this.#fail('unknown_command', `no command ${invocation.command}`)
     const parsed = command.args.safeParse(invocation.args)
     if (!parsed.success) return this.#fail('invalid_args', parsed.error.message)
+    const { baseRev } = invocation
+    // A revision the document never reached comes from another document, e.g. the project open before this one. It is
+    // refused before authorize, which may use up a grant on a write that cannot happen.
+    if (command.effect !== 'read' && baseRev !== undefined && baseRev > this.#rev) return this.#staleOutcome(baseRev)
     const reason = this.#options.authorize?.(invocation, command) ?? null
     if (reason !== null) return this.#fail('denied', reason)
-    const { baseRev } = invocation
-    // A revision the document never reached comes from another document, e.g. the project open before this one.
-    if (command.effect !== 'read' && baseRev !== undefined && baseRev > this.#rev) return this.#staleOutcome(baseRev)
     const tx = new Transaction(this.#doc, this.#options.newId)
     let result: unknown
     try {
@@ -189,7 +204,7 @@ export class CommandBus {
     for (const entry of this.#undo.toReversed()) {
       if (!matches(entry, target)) continue
       const { applied, conflicts } = revert(this.#doc, entry.changes)
-      if (applied.length > 0) return { label: entry.label, conflicts }
+      if (applied.length > 0) return { label: entry.label, conflicts, ...turnOf(entry) }
     }
     return null
   }
@@ -199,14 +214,11 @@ export class CommandBus {
     for (const entry of this.#open) if (entry.turn === turn) this.#open.delete(entry)
   }
 
-  #travel(
-    { actor, baseRev }: Travel,
-    from: HistoryEntry[],
-    to: HistoryEntry[],
-    command: 'undo' | 'redo',
-    target: UndoTarget | undefined,
-  ): Outcome {
+  #travel(travel: Travel, from: HistoryEntry[], to: HistoryEntry[], command: 'undo' | 'redo', target: UndoTarget | undefined): Outcome {
+    const { actor, baseRev } = travel
     if (this.#stale(baseRev)) return this.#staleOutcome(baseRev)
+    const reason = this.#options.authorize?.(travel, TRAVELS[command]) ?? null
+    if (reason !== null) return this.#fail('denied', reason)
     for (let i = from.length - 1; i >= 0; i--) {
       const entry = from[i]!
       if (!matches(entry, target)) continue
@@ -284,7 +296,7 @@ export class CommandBus {
   }
 }
 
-const turnOf = ({ turn }: Invocation) => (turn ? { turn } : {})
+const turnOf = ({ turn }: { turn?: string }) => (turn ? { turn } : {})
 
 const written = (changes: Change[], rev: number): Write[] => deepFreeze(changes.map((change) => ({ ...change, rev })))
 

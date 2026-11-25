@@ -51,8 +51,13 @@ export class Grants {
   }
 }
 
-/** The bus's `authorize`: refuses a command the actor may not run on its own unless the invocation carries a grant for it. */
-export function authorizer(grants: Grants): (invocation: Invocation, command: CommandDef) => string | null {
+/**
+ * The bus's `authorize`: refuses a command, an undo or a redo the actor may not do on its own unless it carries a grant
+ * for it.
+ */
+export function authorizer(
+  grants: Grants,
+): (invocation: Pick<Invocation, 'actor' | 'grant'>, command: Pick<CommandDef, 'id' | 'title' | 'effect'>) => string | null {
   return ({ actor, grant }, { id, title, effect }) => {
     if (effectTier(actor, effect) === 'allowed') return null
     if (grant !== undefined && grants.consume(grant, actor, id)) return null

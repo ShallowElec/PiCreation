@@ -1,5 +1,5 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Outcome } from '@picreation/core'
+import type { Outcome, Undone } from '@picreation/core'
 import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { api } from '../bridge'
@@ -110,9 +110,17 @@ export const rename = (id: string, name: string) => send('node.setParams', { id,
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
 
+/**
+ * Undoes the newest step and tells what it left alone: the person's later edits it kept, or why it did not happen.
+ * Saying no to the kernel's question first is the person's own choice, so that needs no word.
+ */
 export async function undo(): Promise<void> {
   const outcome = await api.undo().catch(failed)
-  if (outcome && !outcome.ok && outcome.code !== 'nothing_to_undo') toast(explain(outcome))
+  if (!outcome) return
+  if (outcome.ok) {
+    const { label, kept } = outcome.result as Undone
+    if (kept > 0) toast(`已撤销「${label}」，你之后改过的 ${kept} 处保留了`)
+  } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
 }
 
 export async function redo(): Promise<void> {
