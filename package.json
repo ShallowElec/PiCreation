@@ -11,7 +11,7 @@
     "dev": "pnpm --filter @picreation/desktop dev",
     "build": "pnpm --filter @picreation/desktop build",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test:unit && pnpm knip",
-    "lint": "eslint --no-error-on-unmatched-pattern apps packages plugins tools eslint.config.mjs",
+    "lint": "node --max-old-space-size=4096 node_modules/eslint/bin/eslint.js --no-error-on-unmatched-pattern apps packages plugins tools eslint.config.mjs",
     "format": "prettier --write --no-error-on-unmatched-pattern apps packages plugins tools .github \"*.{json,mjs,yaml}\"",
     "format:check": "prettier --check --no-error-on-unmatched-pattern apps packages plugins tools .github \"*.{json,mjs,yaml}\"",
     "typecheck": "pnpm -r --if-present typecheck",
