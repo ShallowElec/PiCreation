@@ -20,6 +20,7 @@ extraResources:
       - '**/*'
       - '!**/node_modules/**'
       - '!**/*.test.ts'
+      - '!**/test/**'
       - '!**/tsconfig.json'
       - '!**/package.json'
   # The kernel with sharp, and the Node it runs on; scripts/runtime.mjs puts both in dist/ before packaging.

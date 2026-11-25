@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-provider-openai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenAI's GPT Image models as a backend: making pictures, and editing them with references and a mask.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@picreation/provider-kit": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

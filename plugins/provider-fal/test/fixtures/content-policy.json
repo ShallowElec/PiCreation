@@ -1,0 +1,15 @@
+{
+  "detail": [
+    {
+      "loc": ["body", "prompt"],
+      "msg": "The content could not be processed because it contained material flagged by a content checker.",
+      "type": "content_policy_violation",
+      "url": "https://docs.fal.ai/errors#content_policy_violation",
+      "ctx": {
+        "extra_info": "content_policy_violation"
+      },
+      "input": "a lighthouse at dusk",
+      "categories": ["violence"]
+    }
+  ]
+}

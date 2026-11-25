@@ -1,0 +1,16 @@
+{
+  "images": [
+    {
+      "url": "https://v3.fal.media/files/penguin/Qn9xp1mZ.png",
+      "width": 1024,
+      "height": 768,
+      "content_type": "image/png"
+    }
+  ],
+  "timings": {
+    "inference": 1.38
+  },
+  "seed": 1234567,
+  "has_nsfw_concepts": [false],
+  "prompt": "a lighthouse at dusk"
+}
