@@ -1,4 +1,5 @@
-import { mirrorsFileSchema } from '@picreation/plugin-api'
+import { readFileSync } from 'node:fs'
+import { mirrorsFileSchema, readManifest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { compile, expand, upstreamsOf, type MirrorSettings } from './mirrors'
 
@@ -151,5 +152,57 @@ describe('compile', () => {
     ])
     expect(combined.mirrors.map((m) => m.id)).not.toContain('m')
     expect(combined.problems).toEqual([`acme.mirrors: ${problem}`])
+  })
+})
+
+describe('built-in mirror rules', () => {
+  const plugin = new URL('../../../../plugins/mirrors/', import.meta.url)
+  const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, plugin), 'utf8'))
+  const manifest = readManifest(read('manifest.json'))
+  if (!manifest.ok) throw new Error(manifest.reason)
+  const files = (manifest.manifest.contributes?.mirrors ?? []).map((file) => ({
+    plugin: manifest.manifest.id,
+    file: mirrorsFileSchema.parse(read(file)),
+  }))
+  const builtIn = compile(files)
+
+  it('loads every file with no rule left out', () => {
+    expect(builtIn.problems).toEqual([])
+  })
+
+  const resolve = 'https://huggingface.co/Qwen/Qwen2.5-0.5B/resolve/060db6499f32faf8b98477b0a26969ef7d8b9987/model.safetensors'
+  const wheel = 'https://files.pythonhosted.org/packages/2e/24/d1558f3b68b1d26e706813b1d10aa1d785e4698c425af8db8edc3dced472/x.whl'
+  const python = `${pbs}20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz`
+  it.each<[string, string, MirrorSettings, string[]]>([
+    [
+      'a Hugging Face file goes to hf-mirror, and to ModelScope last',
+      resolve,
+      auto,
+      [
+        resolve,
+        resolve.replace('huggingface.co', 'hf-mirror.com'),
+        'https://www.modelscope.cn/models/Qwen/Qwen2.5-0.5B/resolve/master/model.safetensors',
+      ],
+    ],
+    [
+      'a locked PyPI file keeps its path on the picked mirror',
+      wheel,
+      { mirrors: 'auto', picks: { pypi: 'aliyun' } },
+      [wheel.replace('https://files.pythonhosted.org/', 'https://mirrors.aliyun.com/pypi/'), wheel],
+    ],
+    [
+      'a Python build goes to its own mirrors before GitHub’s',
+      python,
+      auto,
+      [
+        python,
+        python.replace(pbs, 'https://registry.npmmirror.com/-/binary/python-build-standalone/'),
+        python.replace(pbs, 'https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/'),
+        `https://ghfast.top/${python}`,
+        `https://gh-proxy.com/${python}`,
+      ],
+    ],
+  ])('%s', (_, url, settings, expected) => {
+    expect(expand([url], builtIn, settings, { sha256 }).map((c) => c.url)).toEqual(expected)
   })
 })

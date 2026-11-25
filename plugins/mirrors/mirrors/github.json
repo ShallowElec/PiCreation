@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "upstreams": [
+    {
+      "id": "github",
+      "name": "GitHub",
+      "match": ["https://github.com/{path*}", "https://raw.githubusercontent.com/{path*}"],
+      "probe": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz"
+    }
+  ],
+  "mirrors": [
+    {
+      "id": "ghfast",
+      "name": "ghfast.top",
+      "upstream": "github",
+      "rewrite": [
+        {
+          "from": "https://github.com/{path*}",
+          "to": "https://ghfast.top/https://github.com/{path*}",
+          "example": {
+            "from": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz",
+            "to": "https://ghfast.top/https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz"
+          }
+        },
+        {
+          "from": "https://raw.githubusercontent.com/{path*}",
+          "to": "https://ghfast.top/https://raw.githubusercontent.com/{path*}",
+          "example": {
+            "from": "https://raw.githubusercontent.com/astral-sh/uv/0.13.10/README.md",
+            "to": "https://ghfast.top/https://raw.githubusercontent.com/astral-sh/uv/0.13.10/README.md"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gh-proxy",
+      "name": "gh-proxy.com",
+      "upstream": "github",
+      "rewrite": [
+        {
+          "from": "https://github.com/{path*}",
+          "to": "https://gh-proxy.com/https://github.com/{path*}",
+          "example": {
+            "from": "https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz",
+            "to": "https://gh-proxy.com/https://github.com/astral-sh/uv/releases/download/0.13.10/uv-x86_64-unknown-linux-gnu.tar.gz"
+          }
+        },
+        {
+          "from": "https://raw.githubusercontent.com/{path*}",
+          "to": "https://gh-proxy.com/https://raw.githubusercontent.com/{path*}",
+          "example": {
+            "from": "https://raw.githubusercontent.com/astral-sh/uv/0.13.10/README.md",
+            "to": "https://gh-proxy.com/https://raw.githubusercontent.com/astral-sh/uv/0.13.10/README.md"
+          }
+        }
+      ]
+    }
+  ]
+}

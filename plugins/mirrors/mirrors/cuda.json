@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "upstreams": [
+    {
+      "id": "cuda",
+      "name": "CUDA 组件",
+      "match": ["https://pypi.org/pypi/nvidia-{package}/json"]
+    }
+  ],
+  "mirrors": [
+    {
+      "id": "aliyun-cuda",
+      "name": "阿里云",
+      "upstream": "cuda",
+      "rewrite": [
+        {
+          "from": "https://pypi.org/pypi/nvidia-{package}/json",
+          "to": "https://mirrors.aliyun.com/pypi/web/pypi/nvidia-{package}/json",
+          "example": {
+            "from": "https://pypi.org/pypi/nvidia-cudnn-cu12/json",
+            "to": "https://mirrors.aliyun.com/pypi/web/pypi/nvidia-cudnn-cu12/json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ustc-cuda",
+      "name": "中科大",
+      "upstream": "cuda",
+      "rewrite": [
+        {
+          "from": "https://pypi.org/pypi/nvidia-{package}/json",
+          "to": "https://mirrors.ustc.edu.cn/pypi/json/nvidia-{package}",
+          "example": {
+            "from": "https://pypi.org/pypi/nvidia-cudnn-cu12/json",
+            "to": "https://mirrors.ustc.edu.cn/pypi/json/nvidia-cudnn-cu12"
+          }
+        }
+      ]
+    }
+  ]
+}

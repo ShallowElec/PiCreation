@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "upstreams": [
+    {
+      "id": "nodejs",
+      "name": "Node.js",
+      "match": ["https://nodejs.org/dist/{path*}"],
+      "probe": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz"
+    }
+  ],
+  "mirrors": [
+    {
+      "id": "npmmirror-node",
+      "name": "npmmirror",
+      "upstream": "nodejs",
+      "rewrite": [
+        {
+          "from": "https://nodejs.org/dist/{path*}",
+          "to": "https://npmmirror.com/mirrors/node/{path*}",
+          "example": {
+            "from": "https://nodejs.org/dist/v26.13.1/SHASUMS256.txt",
+            "to": "https://npmmirror.com/mirrors/node/v26.13.1/SHASUMS256.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "aliyun-node",
+      "name": "阿里云",
+      "upstream": "nodejs",
+      "rewrite": [
+        {
+          "from": "https://nodejs.org/dist/{path*}",
+          "to": "https://mirrors.aliyun.com/nodejs-release/{path*}",
+          "example": {
+            "from": "https://nodejs.org/dist/v26.13.1/SHASUMS256.txt",
+            "to": "https://mirrors.aliyun.com/nodejs-release/v26.13.1/SHASUMS256.txt"
+          }
+        }
+      ]
+    }
+  ]
+}
