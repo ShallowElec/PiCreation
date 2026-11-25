@@ -1,0 +1,195 @@
+{
+  "schemaVersion": 1,
+  "id": "fal",
+  "note": "fal.ai 云端：FLUX 图片模型与 Kling、Wan 视频模型，按用量计费。",
+  "baseUrl": "https://queue.fal.run",
+  "auth": { "header": "Authorization", "value": "Key {{credentials.apiKey}}" },
+  "currency": "USD",
+  "models": [
+    {
+      "id": "fal-ai/flux/schnell",
+      "name": "FLUX.1 [schnell]",
+      "note": "最快、最便宜的 FLUX 模型",
+      "seconds": 5,
+      "price": [{ "amount": 0.003, "per": "megapixel" }],
+      "params": { "sized": true },
+      "uses": { "text-to-image": { "operation": "image", "params": { "endpoint": "fal-ai/flux/schnell" } } }
+    },
+    {
+      "id": "fal-ai/flux/dev",
+      "name": "FLUX.1 [dev]",
+      "seconds": 15,
+      "price": [
+        { "amount": 0.03, "per": "megapixel", "when": { "capability": "image-to-image" } },
+        { "amount": 0.025, "per": "megapixel" }
+      ],
+      "uses": {
+        "text-to-image": { "operation": "image", "params": { "endpoint": "fal-ai/flux/dev", "sized": true } },
+        "image-to-image": { "operation": "image", "params": { "endpoint": "fal-ai/flux/dev/image-to-image" } }
+      }
+    },
+    {
+      "id": "fal-ai/flux-pro/kontext",
+      "name": "FLUX.1 Kontext [pro]",
+      "note": "按描述修改一张输入图片",
+      "seconds": 15,
+      "price": [{ "amount": 0.04 }],
+      "params": { "endpoint": "fal-ai/flux-pro/kontext", "ratio": true },
+      "uses": { "image-to-image": { "operation": "image" }, "references": { "operation": "image" } }
+    },
+    {
+      "id": "fal-ai/kling-video/v3/pro",
+      "name": "Kling 3.0 Pro",
+      "seconds": 240,
+      "limits": {
+        "sizes": [
+          { "width": 1920, "height": 1080 },
+          { "width": 1080, "height": 1920 },
+          { "width": 1080, "height": 1080 }
+        ],
+        "durations": [5, 10],
+        "fps": [24]
+      },
+      "price": [{ "amount": 0.112, "per": "second" }],
+      "uses": {
+        "text-to-video": { "operation": "kling", "params": { "endpoint": "fal-ai/kling-video/v3/pro/text-to-video", "ratio": true } },
+        "image-to-video": { "operation": "kling", "params": { "endpoint": "fal-ai/kling-video/v3/pro/image-to-video" } },
+        "last-frame": { "operation": "kling", "params": { "endpoint": "fal-ai/kling-video/v3/pro/image-to-video" } }
+      }
+    },
+    {
+      "id": "fal-ai/wan/v2.2-a14b",
+      "name": "Wan 2.2 A14B",
+      "seconds": 120,
+      "limits": {
+        "sizes": [
+          { "width": 1280, "height": 720 },
+          { "width": 720, "height": 1280 },
+          { "width": 854, "height": 480 },
+          { "width": 480, "height": 854 }
+        ],
+        "durations": [5, 10],
+        "fps": [16]
+      },
+      "price": [
+        { "amount": 0.04, "per": "second", "when": { "sizes": ["854x480", "480x854"] } },
+        { "amount": 0.08, "per": "second" }
+      ],
+      "uses": {
+        "text-to-video": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/text-to-video" } },
+        "image-to-video": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/image-to-video" } },
+        "last-frame": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/image-to-video" } }
+      }
+    }
+  ],
+  "operations": {
+    "image": {
+      "submit": {
+        "url": "/{{params.endpoint}}",
+        "json": {
+          "prompt": "{{prompt}}",
+          "image_size": { "$if": "params.sized", "then": { "width": "{{width}}", "height": "{{height}}" } },
+          "aspect_ratio": { "$if": "params.ratio", "then": "{{aspect}}" },
+          "image_url": "{{input.url}}",
+          "strength": "{{strength}}",
+          "seed": "{{seed}}",
+          "num_images": 1,
+          "output_format": "png"
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 1,
+        "max": 5,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": {
+        "list": "images[]",
+        "url": "url",
+        "mime": "content_type",
+        "width": "width",
+        "height": "height",
+        "refusal": [{ "path": "has_nsfw_concepts[]", "values": [true] }]
+      },
+      "seed": "response.seed"
+    },
+    "kling": {
+      "submit": {
+        "url": "/{{params.endpoint}}",
+        "json": {
+          "prompt": "{{prompt}}",
+          "negative_prompt": "{{negative}}",
+          "duration": "{{duration|string}}",
+          "aspect_ratio": { "$if": "params.ratio", "then": "{{aspect}}" },
+          "start_image_url": "{{firstFrame.url}}",
+          "end_image_url": "{{lastFrame.url}}",
+          "generate_audio": false
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 5,
+        "max": 15,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "video", "url": "url", "mime": "content_type" }
+    },
+    "wan": {
+      "submit": {
+        "url": "/{{params.endpoint}}",
+        "json": {
+          "prompt": "{{prompt}}",
+          "negative_prompt": "{{negative}}",
+          "seed": "{{seed}}",
+          "resolution": "{{resolution}}",
+          "aspect_ratio": "{{aspect}}",
+          "num_frames": "{{frames}}",
+          "frames_per_second": "{{fps}}",
+          "image_url": "{{firstFrame.url}}",
+          "end_image_url": "{{lastFrame.url}}"
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 5,
+        "max": 15,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "video", "url": "url", "mime": "content_type" },
+      "seed": "response.seed"
+    }
+  },
+  "errors": {
+    "message": ["detail[].msg", "detail", "error", "message"],
+    "code": ["detail[].type", "type", "error_type"],
+    "refused": ["content_policy_violation"],
+    "auth": ["rejected_key", "permission_denied"]
+  },
+  "upload": {
+    "call": {
+      "url": "https://rest.fal.ai/storage/upload/initiate",
+      "query": { "storage_type": "fal-cdn-v3" },
+      "json": { "content_type": "{{file.mime}}", "file_name": "{{file.name}}" }
+    },
+    "url": "file_url",
+    "put": "upload_url"
+  }
+}

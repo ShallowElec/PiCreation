@@ -1,0 +1,25 @@
+{
+  "created": 1764000000,
+  "background": "opaque",
+  "output_format": "png",
+  "quality": "medium",
+  "size": "1024x1024",
+  "data": [
+    {
+      "b64_json": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR4nGNomLDgPyWYYdSAUQNGDRguBgAAB02vH0O5zekAAAAASUVORK5CYII="
+    }
+  ],
+  "usage": {
+    "input_tokens": 1240,
+    "input_tokens_details": {
+      "image_tokens": 1200,
+      "text_tokens": 40
+    },
+    "output_tokens": 1056,
+    "output_tokens_details": {
+      "image_tokens": 1056,
+      "text_tokens": 0
+    },
+    "total_tokens": 2296
+  }
+}

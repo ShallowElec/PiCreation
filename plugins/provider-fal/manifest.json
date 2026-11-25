@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "picreation.fal",
+  "version": "0.1.0",
+  "name": "fal.ai",
+  "engines": { "@picreation/plugin-api": "^0.3.0" },
+  "host": "host/index.ts",
+  "backends": [{ "id": "fal", "name": "fal.ai" }],
+  "credentials": {
+    "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 fal.ai 控制台的 Keys 页面创建。" }
+  }
+}

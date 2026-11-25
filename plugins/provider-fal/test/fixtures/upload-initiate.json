@@ -1,0 +1,4 @@
+{
+  "upload_url": "https://storage.fal.media/upload/abc123?X-Amz-Signature=signed",
+  "file_url": "https://v3.fal.media/files/koala/abc123.png"
+}

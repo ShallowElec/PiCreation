@@ -1,0 +1,8 @@
+{
+  "error": {
+    "message": "Rate limit reached for gpt-image-2.6-flare in organization org-x on images per min (IPM): Limit 5, Used 5, Requested 1.",
+    "type": "rate_limit_error",
+    "param": null,
+    "code": null
+  }
+}
