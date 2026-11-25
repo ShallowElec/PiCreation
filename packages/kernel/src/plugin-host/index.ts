@@ -3,6 +3,7 @@
 import type {
   Backend,
   ComponentId,
+  Credentials,
   DownloadInfo,
   DownloadQueue,
   JobState,
@@ -27,6 +28,8 @@ const LIBRARY_EVERY_MS = 250
 const send = (message: HostMessage) => process.send?.(message)
 const settings = new Map<string, Record<string, unknown>>()
 const settingsListeners = new Map<string, Set<() => void>>()
+const credentials = new Map<string, Credentials>()
+const credentialListeners = new Map<string, Set<() => void>>()
 const backends = new Map<string, Backend>()
 const calls = new Map<number, AbortController>()
 const needs = new Map<number, { resolve(path: string): void; reject(error: Error): void }>()
@@ -144,6 +147,9 @@ function contextFor(plugin: HostedPlugin): PluginContext {
   settings.set(plugin.id, plugin.settings)
   const listeners = new Set<() => void>()
   settingsListeners.set(plugin.id, listeners)
+  credentials.set(plugin.id, plugin.credentials)
+  const credentialsChanged = new Set<() => void>()
+  credentialListeners.set(plugin.id, credentialsChanged)
   return {
     id: plugin.id,
     // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
@@ -173,6 +179,13 @@ function contextFor(plugin: HostedPlugin): PluginContext {
       onChange: (listener) => {
         listeners.add(listener)
         return () => listeners.delete(listener)
+      },
+    },
+    credentials: {
+      get: (key) => credentials.get(plugin.id)?.[key],
+      onChange: (listener) => {
+        credentialsChanged.add(listener)
+        return () => credentialsChanged.delete(listener)
       },
     },
     backends: {
@@ -270,6 +283,10 @@ process.on('message', (data: KernelMessage) => {
     case 'settings':
       settings.set(data.id, data.settings)
       for (const listener of settingsListeners.get(data.id) ?? []) listener()
+      break
+    case 'credentials':
+      credentials.set(data.id, data.credentials)
+      for (const listener of credentialListeners.get(data.id) ?? []) listener()
       break
     case 'call':
       void call(data)

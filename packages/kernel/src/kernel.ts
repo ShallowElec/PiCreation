@@ -309,6 +309,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             entry,
             dataDir: pluginData,
             settings: prefs.plugins?.[manifest.id] ?? {},
+            credentials: { ...secrets[manifest.id] },
             backends: manifest.backends?.map((b) => b.id) ?? [],
           })),
         ]
@@ -521,6 +522,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const next = { ...secrets, [credential.plugin]: values }
       await vault.save(next)
       secrets = next
+      host?.credentials(credential.plugin, values)
       emit('plugins', pluginsInfo())
       backends.refresh()
     },

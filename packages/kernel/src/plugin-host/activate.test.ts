@@ -18,6 +18,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   log,
   dataDir: dir,
   settings: { get: () => undefined, onChange: () => () => {} },
+  credentials: { get: () => undefined, onChange: () => () => {} },
   backends: { register: () => {} },
   components: { need: async () => '', env: async () => ({}) },
   models: { dir, list: () => [], find: () => [], onChange: () => () => {}, register: async () => {}, classify: () => {} },
