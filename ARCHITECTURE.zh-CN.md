@@ -24,7 +24,7 @@
 内核（`packages/kernel`）就是应用本身。`createKernel(options)`（`src/kernel.ts`）打开项目，返回一个对象，带有 `Api`（`src/shared/api.ts`）的调用和事件；测试在进程内直接调用它。`serve`（`src/http.ts`）把它放到 HTTP 上，这是其他一切访问它的唯一途径：
 
 - 调用是 `POST /rpc/<名字>`，参数以 JSON 数组传入，最大 32 MiB；返回结果的 JSON，或 `{ error, code }`。`code` 说明失败的原因，并决定状态码：`invalid` 400（请求体超限时是 413）、`not-found` 404、`conflict` 409、`refused` 422、`unavailable` 503（比如没有打开的项目），内核没料到的错误是 `internal` 500，同时写进日志。页面在 `x-picreation-client` 请求头里带上自己标签页的 id，处理函数从 `ctx.client` 拿到它。
-- 每个调用只在 `src/shared/calls/<领域>.ts` 里定义一次，带参数的 schema 和结果的类型；`src/shared/api.ts` 把它们合成 `CALLS`，页面的客户端、路由表和处理函数的类型都由它推出。内核在处理函数运行前按 schema 检查每个调用的参数，进程内调用和 HTTP 调用一样（`src/routes/index.ts`）。
+- 每个调用只在 `src/shared/calls/<领域>.ts` 里定义一次，带参数的 schema 和结果的类型；`src/shared/api.ts` 把它们合成 `CALLS`，页面的客户端、路由表和处理函数的类型都由它推出。内核在处理函数运行前按 schema 检查每个调用的参数，进程内调用和 HTTP 调用一样（`src/routes/index.ts`）。`createKernel` 只构建一次内核的各个部件（`src/parts.ts`），再由按领域划分的路由模块（`src/routes/<领域>.ts`）在这些部件之上处理调用。
 - 事件走一条 Server-Sent Events 流 `GET /events`，事件名就是频道（`update`、`runs`、`error`、`backend`、`plugins`、`components`、`project`、`export`、`shares`、`log`、`models`、`downloads`）。
 - 图片、视频和声音是 `GET /assets/<id>`，可以按 `Range` 只取一段字节，这样视频能跳转而不必整个加载；`GET /thumbs/<id>` 是图片 384 px 宽的 JPEG，第一次用时由 sharp 生成并存在数据文件夹里。id 是字节的哈希，所以两者都可以永久缓存。`POST /assets` 把请求体作为图片存下，返回 `{ id }`。`GET /previews/<node>` 是正在生成的图最新的预览，不缓存。
 - `prepareDownload` 备好的下载（打包成一个 zip 的导出，或一张拼图）是 `GET /export/<id>/<文件名>`，10 分钟内有效，边生成边发送。
@@ -76,7 +76,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 ## 插件
 
-内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
+内核的插件管理器（`packages/kernel/src/pluginManager.ts`）负责查找插件、用已启用的插件启动插件宿主，并保管它们的设置和凭据。内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式），以及可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`）。插件文件夹可以是链接；但 host 入口若经链接指到插件文件夹之外，则不认。读不出来、不合法、要求别的 plugin-api 版本、id 重复，或 host 入口不存在的插件会被跳过，原因写进日志。
 
 后端（`packages/plugin-api/src/backend.ts`）在目录里说明它能提供什么：它的模型，每个模型具备的能力（文生图或文生视频、重绘、局部重绘、参考图、构图控制、由首帧和尾帧生成视频、声音……）、接受的取值（尺寸、步数、时长、帧率）以及一次生成通常耗时多久。请求说明要生成什么，并写进指定的文件夹；`generate` 返回生成的文件（图片、视频或声音，附尺寸、时长、帧率、类型，以及视频的封面图）、所用种子和花费。服务商接下任务后，后端交出用来重新找到它的状态（`JobContext.submitted`），重启后由 `resume` 据此完成。`check` 在运行前说明能否运行、大约多久和大约花费多少；`balance` 给出账户余额。演示后端（`plugins/fake-backend`）按描述里的词和参数画一张场景，每一步耗时 `PICREATION_MOCK_STEP_MS`；它还有一个视频模型，像服务商的任务一样运行：提交、轮询 30 步的时间、计费，最后写成由未压缩（I_PCM）帧组成的 H.264 MP4，不需要编码器。
 
