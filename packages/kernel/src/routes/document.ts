@@ -5,7 +5,7 @@ import type { Handlers } from '../shared/rpc'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
-  const { current, backends, plugins, components, library, queue, logs, workspace, version } = parts
+  const { current, backends, plugins, contributions, components, library, queue, logs, workspace, version } = parts
   return {
     async session(): Promise<Session> {
       const s = current()
@@ -19,6 +19,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         settings: parts.settings(),
         preferences: parts.preferences(),
         plugins: plugins.info(),
+        contributions: contributions.state(),
         components: components.list(),
         models: library.state(),
         downloads: { downloads: queue.list(), net: parts.net() },

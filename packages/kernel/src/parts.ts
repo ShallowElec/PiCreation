@@ -1,6 +1,7 @@
 /** What the kernel's route modules share: its parts, built once by `createKernel`. */
 import type { Backends } from './backend'
 import type { Components } from './components'
+import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
@@ -29,6 +30,7 @@ export interface KernelParts {
   queue: Downloads
   shares: Shares
   plugins: PluginManager
+  contributions: Contributions
   net(): NetSettings
   settings(): Settings
   preferences(): Preferences
