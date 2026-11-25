@@ -1,9 +1,9 @@
 /** How the backend's words are shown. */
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, Price } from '@picreation/plugin-api'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import type { Role } from '@picreation/kernel/shared/image'
 
-const tiers: Record<string, string> = { reference: '精确', high: '高', turbo: '极速' }
+const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
 export const loraName = (backend: BackendInfo, id: string): string => backend.loras.find((l) => l.id === id)?.name ?? id
@@ -13,6 +13,14 @@ export const money = ({ amount, currency }: Cost): string =>
   /^[A-Z]{3}$/.test(currency)
     ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
     : `${Number(amount.toFixed(3))} ${currency}`
+
+const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel: '百万像素' }
+
+/** A model's price as the user reads it: US$0.04/次, ¥0.99/秒. */
+export const priceText = (price: Price): string => `${money(price)}/${PER[price.per]}`
+
+/** What a backend still needs before it runs, from the title of the missing credential: 需要 API 密钥. */
+export const needsText = (missing: string): string => `需要${/^[A-Za-z]/.test(missing) ? ' ' : ''}${missing}`
 
 /** The core's command titles, as the undo menu shows them. */
 const steps: Record<string, string> = {

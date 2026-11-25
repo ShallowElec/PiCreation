@@ -2,7 +2,7 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { isEnter } from '../keys'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -187,12 +187,24 @@ export function Chip({ label, title, children }: { label: ReactNode; title?: str
       window.removeEventListener('keydown', key, true)
     }
   }, [open])
+  // A long menu scrolls within the room below its chip rather than running off the window; on the canvas the camera
+  // scales it, so the room is measured on screen and divided by that scale.
+  const fit = useCallback((menu: HTMLDivElement | null) => {
+    if (!menu) return
+    const box = menu.getBoundingClientRect()
+    const scale = box.height / menu.offsetHeight || 1
+    menu.style.maxHeight = `${Math.max(160, (innerHeight - box.top - 16) / scale)}px`
+  }, [])
   return (
     <span className="chip-wrap" ref={root}>
       <button className="chip" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
         {label}
       </button>
-      {open && <div className="menu">{children(() => setOpen(false))}</div>}
+      {open && (
+        <div className="menu" ref={fit}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
     </span>
   )
 }
