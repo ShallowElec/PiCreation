@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node"],
+    "types": ["node", "electron-vite/node"],
     "resolveJsonModule": true
   },
   "include": ["src/main", "src/preload", "src/shared", "electron.vite.config.ts", "playwright.config.ts"]

@@ -5,6 +5,8 @@ appId: com.shallowelec.picreation
 productName: PiCreation
 directories:
   output: dist
+  # build/icon.png, from which electron-builder makes the .icns, .ico and Linux icon sizes (scripts/icon.mjs renders it).
+  buildResources: build
 # The shell and the page are bundled into out/ by electron-vite, so no node_modules are packed into the app.
 files:
   - out/**
