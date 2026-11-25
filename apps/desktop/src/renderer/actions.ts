@@ -6,6 +6,7 @@ import type { Outcome } from '@picreation/core'
 import {
   connectBlocker,
   defaultRecipe,
+  fitRecipe,
   IMAGE,
   nameFromPrompt,
   OUT,
@@ -94,6 +95,8 @@ export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
   inputs: { from: string; role: Role }[]
+  /** Other models to make it with too, each into a picture of its own. */
+  also?: ModelPick[]
 }
 
 /** Adds the drafted picture with its inputs and, when `start`, starts making it. */
@@ -125,6 +128,26 @@ function allRects(store: Store) {
   })
 }
 
+/**
+ * Adds a picture made from `recipe` beside picture `id`, clear of `taken`, with the same name and inputs, and starts it.
+ * Returns its id and where it went.
+ */
+async function addBeside(store: Store, id: string, recipe: Recipe, taken: Rect[]): Promise<{ id: string; rect: Rect } | null> {
+  const node = store.state.doc.nodes[id]
+  const p = readImage(node)
+  if (!node || !p) return null
+  const size = { w: p.size, h: (p.size * recipe.height) / recipe.width }
+  const at = besides(nodeRect(node, p), size, taken)
+  const params: ImageParams = { name: p.name, recipe, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+  const created = createdId(await send('node.create', { type: IMAGE, position: at, params }))
+  if (!created) return null
+  for (const edge of Object.values(store.state.doc.edges)) {
+    if (edge.to.node === id) await send('edge.connect', { from: edge.from, to: { node: created, port: edge.to.port } })
+  }
+  await api.run([created]).catch(failed)
+  return { id: created, rect: { ...at, ...size } }
+}
+
 /** Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
   const node = store.state.doc.nodes[id]
@@ -152,6 +175,32 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     await runAsked(store, [{ id: created, recipe }])
   }
   return created
+}
+
+/** A model at one of its tiers, as the model chip offers it. */
+export interface ModelPick {
+  model: string
+  tier: string
+}
+
+/**
+ * Starts picture `id` and, around it, one picture for each of `others`: the same recipe and inputs, fitted to that
+ * model. Returns their ids, `id` first.
+ */
+export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p?.recipe) return []
+  await api.run([id]).catch(failed)
+  const ids = [id]
+  // The document may not show a picture just added yet, so each new one also keeps the next out of its place.
+  const taken = allRects(store)
+  for (const pick of others) {
+    const added = await addBeside(store, id, fitRecipe({ ...p.recipe, ...pick }, store.state.backend), taken)
+    if (!added) continue
+    ids.push(added.id)
+    taken.push(added.rect)
+  }
+  return ids
 }
 
 /** The picture formats a project stores. */

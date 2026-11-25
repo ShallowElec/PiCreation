@@ -229,9 +229,24 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     },
     [setDraft],
   )
+  /**
+   * The pictures a recipe is being made into with several models, how many results each had before, and which were
+   * seen running, until they are all made, failed or cancelled; null when there are none.
+   */
+  const [awaiting, setAwaiting] = useState<{ ids: string[]; before: number[]; seen: Set<string> } | null>(null)
+  /** Makes picture `id` with its own model and with each of `others`, each into a picture of its own, and selects them. */
+  const runModels = useCallback(
+    async (id: string, others: act.ModelPick[]) => {
+      const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
+      const ids = await act.runWithModels(store, id, others)
+      setSelection(new Set(ids))
+      if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })
+    },
+    [store],
+  )
   /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
   const finishDraft = useCallback(
-    async (start: boolean) => {
+    async (start: boolean, others: act.ModelPick[] = []) => {
       // Sends what is still being typed into the draft.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
@@ -242,10 +257,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         return
       }
       setDraft(null)
-      const id = await act.createPicture(store, d, start)
-      if (id) setSelection(new Set([id]))
+      const several = start && others.length > 0
+      const id = await act.createPicture(store, d, start && !several)
+      if (id && several) await runModels(id, others)
+      else if (id) setSelection(new Set([id]))
     },
-    [store, setDraft],
+    [store, setDraft, runModels],
   )
   const startDraft = useCallback(
     (at: Point, inputs: act.Draft['inputs'] = []) => {
@@ -670,7 +687,26 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   }, [view])
 
   /** Pasting or dropping does nothing while a picture is open, edited or compared, or a new one is being written. */
-  const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current)
+  const busyElsewhere = useCallback(() => !!(view.open || editingRef.current || comparingRef.current || draftRef.current), [view])
+
+  // Pictures made with several models compare side by side once all are done, unless the user has moved on: selected
+  // something else, or opened, edited, compared or started a picture meanwhile.
+  useEffect(() => {
+    if (!awaiting) return
+    const { ids, before, seen } = awaiting
+    if (selection.size !== ids.length || ids.some((id) => !selection.has(id))) {
+      setAwaiting(null)
+      return
+    }
+    const live = (id: string) => ['queued', 'running'].includes(runs.get(id)?.state ?? '')
+    for (const id of ids) if (live(id)) seen.add(id)
+    const made = ids.filter((id, i) => (byId.get(id)?.p.results.length ?? 0) > (before[i] ?? 0))
+    // The page may hear of a run only after it is over, so one counts as over once it has made something too.
+    const over = (id: string) => !live(id) && (seen.has(id) || made.includes(id) || runs.get(id)?.state === 'failed')
+    if (!ids.every(over)) return
+    setAwaiting(null)
+    if (made.length > 1 && !busyElsewhere()) setComparing(made)
+  }, [awaiting, selection, runs, byId, busyElsewhere])
 
   /**
    * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
@@ -1313,7 +1349,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 store={store}
                 draft={draft}
                 change={changeDraft}
-                create={(start) => void finishDraft(start)}
+                create={(start, others) => void finishDraft(start, others)}
                 cancel={() => setDraft(null)}
               />
             </div>
@@ -1338,6 +1374,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
               onVariant={() => variant(solo)}
               onOpen={() => openDepth(solo)}
               onDraw={() => drawFrom(solo)}
+              onModels={(others) => void runModels(solo, others)}
             />
           </div>
         )}

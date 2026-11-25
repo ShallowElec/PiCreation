@@ -111,3 +111,14 @@ describe('long jobs', () => {
     expect(readImage(session.document.nodes[id])?.results).toEqual([])
   })
 })
+
+describe('checks', () => {
+  it('prices a picture with the recipe it is given instead of its own', async () => {
+    const { kernel, backend } = await start()
+    const id = await video(kernel, backend)
+    const recipe = readImage((await kernel.session()).document.nodes[id])?.recipe
+    if (!recipe) throw new Error('the picture has no recipe')
+    expect(await kernel.check(id)).toMatchObject({ ok: true, cost: { amount: 0.5, currency: 'CNY' } })
+    expect(await kernel.check(id, { ...recipe, duration: 4 })).toMatchObject({ ok: true, cost: { amount: 1, currency: 'CNY' } })
+  })
+})

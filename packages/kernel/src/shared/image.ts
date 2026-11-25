@@ -365,17 +365,16 @@ export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
   }
 }
 
-/** What the project's runs cost, summed per currency, in the order the currencies first appear. */
-export function projectCost(doc: ProjectDocument): Cost[] {
+/** Costs summed per currency, in the order the currencies first appear. */
+export function sumCosts(costs: Cost[]): Cost[] {
   const sums = new Map<string, number>()
-  for (const node of Object.values(doc.nodes)) {
-    for (const r of readImage(node)?.results ?? []) {
-      const cost = r.made?.cost
-      if (cost) sums.set(cost.currency, (sums.get(cost.currency) ?? 0) + cost.amount)
-    }
-  }
+  for (const { amount, currency } of costs) sums.set(currency, (sums.get(currency) ?? 0) + amount)
   return [...sums].map(([currency, amount]) => ({ amount, currency }))
 }
+
+/** What the project's runs cost, summed per currency, in the order the currencies first appear. */
+export const projectCost = (doc: ProjectDocument): Cost[] =>
+  sumCosts(Object.values(doc.nodes).flatMap((node) => (readImage(node)?.results ?? []).flatMap((r) => r.made?.cost ?? [])))
 
 /**
  * What the project's spend would come to with costs `more` added, when that goes past `budget`; null when it stays

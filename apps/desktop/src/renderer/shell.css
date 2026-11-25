@@ -766,6 +766,39 @@ button:disabled {
   color: var(--sr-star);
 }
 
+/* A model and, at its right, the toggle that adds it to the run; the recipe's own model keeps the toggle's room. */
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 28px;
+}
+
+.menu-row .menu-item {
+  flex: 1;
+}
+
+.menu-also {
+  width: 26px;
+  height: 26px;
+  margin-right: -28px;
+  border-radius: 8px;
+  color: var(--sr-t4);
+  font-size: 13px;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.menu-also:hover {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
+.menu-also[aria-checked='true'] {
+  color: var(--sr-star);
+}
+
 /* The model menu, by backend; long once cloud backends join, so it scrolls within the room below its chip. */
 .menu-group {
   display: flex;

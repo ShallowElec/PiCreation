@@ -111,11 +111,11 @@ export class Session {
     this.runs.start([node], 'steps')
   }
 
-  /** Whether `node` would run as it is now, by the backend's own check. */
-  check(node: string): Promise<CheckResult> {
+  /** Whether `node` would run as it is now, or with `recipe` instead of its own, by the backend's own check. */
+  check(node: string, recipe?: Recipe): Promise<CheckResult> {
     const job = this.#job(node)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
-    return this.#backends.check(job, (asset) => this.project.assetPath(asset))
+    return this.#backends.check(recipe ? { ...job, recipe } : job, (asset) => this.project.assetPath(asset))
   }
 
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
