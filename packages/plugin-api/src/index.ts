@@ -26,6 +26,7 @@ export type {
   StepRunContext,
   TaskRequest,
 } from './editSteps'
+export type { ModelFamily } from './contributions/modelFamilies'
 export type {
   Backend,
   BackendCatalog,

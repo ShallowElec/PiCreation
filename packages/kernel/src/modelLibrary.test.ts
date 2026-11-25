@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { APP_MANIFEST } from './appManifest'
 import { ModelLibrary } from './modelLibrary'
 
 let dir: string
@@ -95,6 +96,21 @@ describe('ModelLibrary', () => {
     expect(library.list()).toMatchObject([
       { path: join(dir, 'data/models/MOSS-Image'), format: 'folder', kind: 'model', architecture: 'moss-image' },
     ])
+  })
+
+  it('names a folder again that it worked out with other families, such as before an update', async () => {
+    const folder = join(dir, 'data/models/LTX-2')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'LTX2Pipeline' }))
+    const { size, mtimeMs } = await stat(join(folder, 'model_index.json'))
+    const known = { [folder]: { size, modified: mtimeMs, format: 'folder', kind: 'video', architecture: 'ltx' } }
+    await mkdir(join(dir, 'data'), { recursive: true })
+    await writeFile(join(dir, 'data/library.json'), JSON.stringify({ imports: [], known, told: {}, cards: {}, sources: {} }))
+    const library = await open()
+    library.families(APP_MANIFEST.contributes?.modelFamilies ?? [])
+    await library.rescan()
+    await library.idle()
+    expect(library.list()).toMatchObject([{ path: folder, kind: 'video', architecture: 'ltx2' }])
   })
 
   it('lists a finished download with where it came from and the card its asker gave it', async () => {

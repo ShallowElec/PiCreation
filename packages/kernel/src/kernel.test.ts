@@ -1,7 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import { createKernel } from './kernel'
 import { Session } from './session'
 
@@ -39,6 +40,41 @@ it('closes a different session for each of two project switches that overlap', a
     await Promise.all([kernel.openProject(join(dir, 'a')), kernel.openProject(join(dir, 'b'))])
     // Both closing the session they started from would leave the one opened first running unseen.
     expect(new Set(close.mock.contexts).size).toBe(2)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('classifies models by the families an enabled plugin declares', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.mochi',
+    version: '0.1.0',
+    name: 'Mochi',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    contributes: { modelFamilies: [{ id: 'mochi', name: 'Mochi', kind: 'video', diffusersClass: 'Mochi' }] },
+  }
+  await mkdir(join(dir, 'plugins/mochi'), { recursive: true })
+  await writeFile(join(dir, 'plugins/mochi/manifest.json'), JSON.stringify(manifest))
+  await mkdir(join(dir, 'data/models/mochi-1'), { recursive: true })
+  await writeFile(join(dir, 'data/models/mochi-1/model_index.json'), JSON.stringify({ _class_name: 'MochiPipeline' }))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    backend: 'fake',
+  })
+  try {
+    const named = await new Promise<ModelEntry>((resolve) =>
+      kernel.on('models', ({ models }) => {
+        const entry = models.find((m) => m.architecture === 'mochi')
+        if (entry) resolve(entry)
+      }),
+    )
+    expect(named).toMatchObject({ path: join(dir, 'data/models/mochi-1'), kind: 'video', format: 'folder' })
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

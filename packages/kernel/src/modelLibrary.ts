@@ -9,9 +9,9 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
-import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
+import type { ClassifierRule, ModelCard, ModelEntry, ModelFamily, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { classifyFile, classifyFolder, FORMATS } from './classify'
+import { classifyFile, classifyFolder, familyOrder, FORMATS } from './classify'
 import { writeAtomic } from './project'
 import { cardSchema, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
 import { findToolFolders, usualPlaces } from './toolFolders'
@@ -58,6 +58,8 @@ interface Saved {
   cards: Record<string, Partial<ModelCard>>
   /** Where downloaded files came from, by path. */
   sources: Record<string, ModelSource>
+  /** The families `known` was worked out with, as a hash; with other families, folders and safetensors are read again. */
+  families?: string
 }
 
 /** A file or folder model a scan came across. */
@@ -93,6 +95,7 @@ export class ModelLibrary {
   #missing = new Set<string>()
   #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
+  #families = familyOrder([])
   /** Files to open again: a plugin's rule may name what the app's table could not. */
   readonly #reread = new Set<string>()
   /** SHA-256 of files the queue checked as it downloaded them, so they need not be read again. */
@@ -254,6 +257,14 @@ export class ModelLibrary {
     void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
   }
 
+  /** The families the contributions index lists for the app and the enabled plugins; the next scan reads folders and safetensors files again when they changed. */
+  families(plugins: ModelFamily[]): void {
+    const order = familyOrder(plugins)
+    if (JSON.stringify(order) === JSON.stringify(this.#families)) return
+    this.#families = order
+    void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+  }
+
   /** A download into the app's folder is done: what its asker said of it, and the hash the queue checked. */
   async downloaded(
     file: string,
@@ -303,6 +314,13 @@ export class ModelLibrary {
         else if (FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
+      // A family added or gone, with a new version of the app or a plugin turned on or off, may name them otherwise.
+      const families = createHash('sha256').update(JSON.stringify(this.#families)).digest('hex')
+      if (this.#saved.families !== families) {
+        for (const [path, kept] of Object.entries(this.#saved.known))
+          if (kept.format === 'folder' || kept.format === 'safetensors') this.#reread.add(path)
+        this.#saved.families = families
+      }
       const known: Record<string, Known> = {}
       for (const s of seen) {
         const kept = this.#saved.known[s.path]
@@ -311,7 +329,7 @@ export class ModelLibrary {
           known[s.path] = kept
           continue
         }
-        const what = s.folder ? await this.#folderKind(s.path) : await classifyFile(s.path, this.#rules)
+        const what = s.folder ? await this.#folderKind(s.path) : await classifyFile(s.path, this.#rules, this.#families)
         if (!what) continue
         const sha256 = (same ? kept.sha256 : undefined) ?? this.#hashes.get(s.path)
         known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}) }
@@ -332,7 +350,7 @@ export class ModelLibrary {
 
   async #folderKind(dir: string) {
     const names = await readdir(dir)
-    return classifyFolder(dir, names, this.#rules)
+    return classifyFolder(dir, names, this.#rules, this.#families)
   }
 
   /** Adds the model files under `dir`, or `dir` itself when it is one model of several files. */
@@ -348,6 +366,7 @@ export class ModelLibrary {
         dir,
         entries.map((e) => e.name),
         this.#rules,
+        this.#families,
       )
     ) {
       const files = await readdir(dir, { recursive: true, withFileTypes: true })

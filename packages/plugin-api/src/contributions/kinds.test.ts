@@ -33,6 +33,16 @@ describe('KINDS', () => {
       [{ id: 'flip', name: '翻转', hue: 22, version: 1, media: ['image'], settings: {}, defaults: {} }],
       [{ id: 'flip', data: { name: '翻转', hue: 22, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} } }],
     ],
+    [
+      'modelFamilies',
+      [{ id: 'ltx2', name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] }],
+      [{ id: 'ltx2', data: { name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] } }],
+    ],
+    [
+      'toolFolders',
+      [{ id: 'invoke', name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] }],
+      [{ id: 'invoke', data: { name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] } }],
+    ],
   ])('%s entries are keyed by what each declares', (kind, value, expected) => {
     const def = KINDS[kind]
     // Each kind's entries take its own schema's value; the table mixes kinds, so parse and flatten per kind.
