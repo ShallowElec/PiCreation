@@ -1,12 +1,14 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "picreation.openai",
   "version": "0.1.0",
   "name": "OpenAI",
-  "engines": { "@picreation/plugin-api": "^0.3.0" },
+  "engines": { "@picreation/plugin-api": "^0.4.0" },
   "host": "host/index.ts",
-  "backends": [{ "id": "openai", "name": "OpenAI" }],
-  "credentials": {
-    "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 OpenAI 平台的 API keys 页面创建，以 sk- 开头。" }
+  "contributes": {
+    "backends": [{ "id": "openai", "name": "OpenAI" }],
+    "credentials": {
+      "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 OpenAI 平台的 API keys 页面创建，以 sk- 开头。" }
+    }
   }
 }

@@ -23,7 +23,7 @@ async function plugin(parent: string, name: string, manifest: unknown, host = tr
 }
 
 const manifest = (id: string) => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   id,
   version: '1.0.0',
   name: id,
