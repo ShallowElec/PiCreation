@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LogLevel } from '@picreation/plugin-api'
@@ -7,7 +7,8 @@ import { Server, ServerError, stderrLevel, type ServerEvent } from './server.ts'
 
 /**
  * A diffusers server that answers `generate` with two steps of progress and a seed, `oom` with an out-of-memory error,
- * `crash` by exiting, and `hangUp` by closing its stdin while it lives on; it writes a line to stderr as Python's
+ * `crash` by exiting, and `hangUp` by closing its stdin while it lives on, then taking a moment to die when killed,
+ * noting in FAKE_ENDED that it did; it writes a line to stderr as Python's
  * warnings do, and one to stdout as a library that prints would.
  */
 const FAKE = `#!/usr/bin/env node
@@ -27,6 +28,12 @@ lines.on('line', (line) => {
     process.stdin.destroy()
     require('node:fs').closeSync(0)
     setInterval(() => {}, 1000)
+    process.on('SIGTERM', () =>
+      setTimeout(() => {
+        require('node:fs').writeFileSync(process.env.FAKE_ENDED, '')
+        process.exit(0)
+      }, 200),
+    )
     process.stderr.write('hung up\\n')
   }
   if (method === 'shutdown') { send({ id, result: {} }); process.exit(0) }
@@ -79,6 +86,18 @@ describe('the diffusers server', () => {
     await closed
     await expect(server.request('generate')).rejects.toThrow('引擎已退出')
     expect(server.alive).toBe(false)
+  })
+
+  it('stops only once a server it could no longer write to has ended', async () => {
+    process.env['FAKE_ENDED'] = join(dir, 'ended')
+    let hungUp = () => {}
+    const closed = new Promise<void>((resolve) => (hungUp = resolve))
+    const server = start((line) => line.includes('hung up') && hungUp())
+    void server.request('hangUp').catch(() => undefined)
+    await closed
+    await server.request('generate').catch(() => undefined)
+    await server.stop()
+    await expect(access(join(dir, 'ended'))).resolves.toBeUndefined()
   })
 
   it('writes its stderr, and anything on stdout that is not the protocol, to the log', async () => {

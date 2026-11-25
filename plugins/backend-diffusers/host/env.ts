@@ -4,7 +4,7 @@
  * uv.lock pins with its hash, into env/ in the plugin's data folder, with the PyTorch build for this machine's NVIDIA
  * driver. env/picreation.json records the lock it was made from; with a newer lock the environment is not used until
  * it is updated. uv downloads into a cache of the plugin's own, on the same disk so its files are linked rather than
- * copied, and deleted after the install; a Python uv has to download lives beside them.
+ * copied, and deleted after the install; the Python uv downloads for it lives beside them.
  */
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -222,9 +222,16 @@ export class PythonEnv implements Library {
     await rm(this.#markerFile, { force: true })
     this.#marker = null
     if (job.cancelled) throw new Error('cancelled')
-    // Python 3.12: every locked package has wheels for it. uv takes one found on the machine, else downloads its own.
+    // Python 3.12, which every locked package has wheels for, and only one uv keeps in the data folder: a Python found on
+    // the machine could be uninstalled by its owner and leave the environment broken with no reason shown.
     const args = ['sync', '--frozen', '--no-dev', '--extra', found.flavour, '--project', this.#project, '--python', '3.12']
-    const env = { ...process.env, UV_PROJECT_ENVIRONMENT: this.#dir, UV_CACHE_DIR: this.#cache, UV_PYTHON_INSTALL_DIR: this.#pythons }
+    const env = {
+      ...process.env,
+      UV_PROJECT_ENVIRONMENT: this.#dir,
+      UV_CACHE_DIR: this.#cache,
+      UV_PYTHON_INSTALL_DIR: this.#pythons,
+      UV_PYTHON_PREFERENCE: 'only-managed',
+    }
     const child = spawn(uv, args, { env, windowsHide: true })
     job.child = child
     const lines = (input: NodeJS.ReadableStream) =>
@@ -242,10 +249,14 @@ export class PythonEnv implements Library {
     })
     if (job.cancelled) throw new Error('cancelled')
     if (code !== 0) throw new Error(`uv 安装失败${job.errors.length ? `：${job.errors.join(' ')}` : `（代码 ${code}）`}`)
+    // The cache only saves disk; an environment that installed is not failed because its cache stays (a virus scanner
+    // holding a file on Windows, say).
+    await rm(this.#cache, { recursive: true, force: true }).catch((error: unknown) =>
+      this.#hooks.log(`could not delete the uv cache ${this.#cache}: ${String(error)}`, 'warn'),
+    )
     const marker: Marker = { lock: this.#lock, flavour: found.flavour }
     await writeFile(this.#markerFile, JSON.stringify(marker))
     this.#marker = marker
-    await rm(this.#cache, { recursive: true, force: true })
   }
 
   cancel(id: string): void {
