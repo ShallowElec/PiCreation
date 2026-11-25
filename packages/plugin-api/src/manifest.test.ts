@@ -30,6 +30,10 @@ const valid = {
     modelRoots: { type: 'folders', title: '模型文件夹' },
     source: { type: 'choice', title: '下载源', options: [{ value: 'auto', title: '自动' }] },
   },
+  credentials: {
+    apiKey: { type: 'secret', title: 'API 密钥' },
+    region: { type: 'text', title: '区域', optional: true },
+  },
 }
 
 describe('readManifest', () => {
@@ -46,6 +50,7 @@ describe('readManifest', () => {
     ['a host entry on a drive', { ...valid, host: 'C:index.ts' }, 'inside the plugin folder'],
     ['a field the format does not know', { ...valid, extra: true }, 'extra'],
     ['a setting of a kind the app cannot show', { ...valid, settings: { x: { type: 'colour', title: 'x' } } }, 'settings'],
+    ['a credential of a kind the app cannot keep', { ...valid, credentials: { key: { type: 'file', title: 'x' } } }, 'credentials'],
     ['a choice without options', { ...valid, settings: { x: { type: 'choice', title: 'x', options: [] } } }, 'options'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
   ])('rejects %s and says why', (_, manifest, reason) => {

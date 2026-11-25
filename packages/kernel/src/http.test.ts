@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -215,5 +215,19 @@ describe('the HTTP layer', () => {
     expect(part.status).toBe(206)
     expect(part.headers.get('content-range')).toBe(`bytes 100-199/${whole.length}`)
     expect(Buffer.from(await part.arrayBuffer())).toEqual(whole.subarray(100, 200))
+  })
+
+  it('keeps a plugin’s API key encrypted and away from pages, and hands it to the backend', { timeout: 20_000 }, async () => {
+    await backendReady
+    const key = 'sk-test-0123456789'
+    expect((await call('saveCredential', 'picreation.fake-backend', 'apiKey', key)).status).toBe(200)
+    const session = (await call('session')).body as Session
+    const fake = session.plugins.plugins.find((p) => p.id === 'picreation.fake-backend')
+    expect(fake?.credentials).toMatchObject([{ key: 'apiKey', type: 'secret', saved: true }])
+    expect(JSON.stringify(session)).not.toContain(key)
+    const data = join(dir, 'data')
+    for (const file of await readdir(data, { recursive: true }).then((f) => f.filter((name) => /\.(json|bin)$/.test(name))))
+      expect((await readFile(join(data, file))).includes(key)).toBe(false)
+    expect((await call('balance')).body).toEqual({ amount: 100, currency: 'CNY' })
   })
 })

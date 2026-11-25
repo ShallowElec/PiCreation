@@ -5,8 +5,8 @@
  *
  * A request may run for minutes on someone else's machine. Once a provider has accepted it, the backend hands the app
  * what it needs to find the job again (`JobContext.submitted`); the app keeps that until the job ends, and after a
- * restart asks the backend to `resume` it rather than pay for it twice. The app owns the project, the queue and the
- * files; a backend only reads the input files it is given and writes into the folder it is told to.
+ * restart asks the backend to `resume` it rather than pay for it twice. The app owns the project, the queue, the files
+ * and the secrets; a backend only reads the input files it is given and writes into the folder it is told to.
  */
 import type { Library } from './library'
 
@@ -194,6 +194,9 @@ export interface CancelSignal {
   removeEventListener(type: 'abort', listener: () => void): void
 }
 
+/** The values the plugin's manifest asks for under `credentials`, as the user saved them; one not saved is absent. */
+export type Credentials = Readonly<Record<string, string>>
+
 /** JSON, which is all the app keeps of a job. */
 export type JobState = string | number | boolean | null | JobState[] | { [key: string]: JobState }
 
@@ -201,6 +204,7 @@ export type JobState = string | number | boolean | null | JobState[] | { [key: s
 export interface JobContext {
   /** Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. */
   readonly signal: CancelSignal
+  readonly credentials: Credentials
   /** Report now and then, with or without a `fraction`. */
   progress(progress: Progress): void
   /**
@@ -218,7 +222,7 @@ export interface Backend {
   catalog(): BackendCatalog
   /** Calls `listener` whenever the catalog changes; returns how to stop. */
   onCatalog(listener: () => void): () => void
-  check?(request: GenerateRequest): Promise<CheckResult>
+  check?(request: GenerateRequest, credentials: Credentials): Promise<CheckResult>
   /** Runs one request into `request.dir`. Rejects when `job.signal` aborts. */
   generate(request: GenerateRequest, job: JobContext): Promise<Made>
   /**
@@ -226,4 +230,6 @@ export interface Backend {
    * such a request run again from the start.
    */
   resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
+  /** What is left on the account, when the provider tells. */
+  balance?(credentials: Credentials): Promise<Cost>
 }
