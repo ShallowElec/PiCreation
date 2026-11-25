@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { choicesFrom } from './models.ts'
+
+const entry = (rest: Partial<ModelEntry>): ModelEntry => ({
+  id: 'path:/m',
+  path: '/m',
+  copies: [],
+  kind: 'model',
+  format: 'safetensors',
+  size: 2 ** 31,
+  modified: 1,
+  downloaded: false,
+  source: {},
+  card: { name: 'm' },
+  ...rest,
+})
+
+describe('the models the server can load', () => {
+  it.each<[string, Partial<ModelEntry>, boolean]>([
+    ['an SD 1.5 checkpoint file', { architecture: 'sd1' }, true],
+    ['an SDXL diffusers folder', { architecture: 'sdxl', format: 'folder' }, true],
+    ['an SDXL LoRA', { architecture: 'sdxl', kind: 'lora' }, false],
+    ['a pickled SD 1.5 checkpoint', { architecture: 'sd1', format: 'ckpt' }, false],
+    ['a GGUF SDXL model', { architecture: 'sdxl', format: 'gguf' }, false],
+    ['a MOSS-Image model', { architecture: 'moss-image' }, false],
+    ['a model of no known family', {}, false],
+  ])('offers %s: %s', (_, rest, offered) => {
+    expect(choicesFrom([entry(rest)]).models.length).toBe(offered ? 1 : 0)
+  })
+
+  it('names a model by its card and says its family and size', () => {
+    const [model] = choicesFrom([entry({ architecture: 'sdxl', card: { name: 'SDXL Turbo' } })]).models
+    expect(model).toMatchObject({ id: '/m', name: 'SDXL Turbo', note: 'SDXL · 2.0 GB' })
+  })
+})

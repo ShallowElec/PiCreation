@@ -1,0 +1,38 @@
+# The Python environment the diffusers server runs in. uv.lock pins every package with its hashes; the plugin installs
+# it with `uv sync --frozen --extra <cuda>` into its data folder, the extra picking PyTorch's build for the NVIDIA
+# driver (cu130 needs driver 580 or newer and Turing or newer; cu126 runs on older drivers and GPUs).
+[project]
+name = "picreation-diffusers"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "accelerate>=1.16",
+  "diffusers>=0.43",
+  "pillow>=11",
+  "safetensors>=0.8",
+  "transformers>=5.24",
+]
+
+[project.optional-dependencies]
+cu126 = ["torch==2.14.1"]
+cu130 = ["torch==2.14.1"]
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cu126" }, { extra = "cu130" }]]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cu130", extra = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
