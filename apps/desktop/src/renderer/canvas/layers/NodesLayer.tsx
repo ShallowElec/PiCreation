@@ -4,7 +4,6 @@ import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@
 import type { Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
-import { intersects } from '../geometry'
 import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
 
@@ -59,8 +58,8 @@ export function NodesLayer({
   layer: number | null
   /** The pictures being dragged. */
   moving: readonly string[]
-  /** The part of the world near enough to the view to draw. */
-  near: Rect
+  /** The pictures near enough to the view to draw. */
+  near: ReadonlySet<string>
   zoom: number
   actions: NodeActions
   /** The picture being edited on its own. */
@@ -94,11 +93,12 @@ export function NodesLayer({
     <>
       {items.map(({ node, p, frame }) => {
         const id = node.id
-        const rect = rectOf(id)
-        if (!rect || hidden.has(id)) return null
+        if (hidden.has(id)) return null
         // Far out of view and not being worked on: not drawn at all.
         const busyHere = selected.has(id) || openNode === id || moving.includes(id)
-        if (!busyHere && !intersects(rect, near)) return null
+        if (!busyHere && !near.has(id)) return null
+        const rect = rectOf(id)
+        if (!rect) return null
         const isOpen = openNode === id
         return (
           <ImageNode

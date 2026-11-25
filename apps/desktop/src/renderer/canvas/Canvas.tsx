@@ -28,6 +28,7 @@ import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
 import { NodesLayer, type Dropping } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
+import { createIndex } from './spatial'
 import { Mount } from './Mount'
 import { othersOf } from './RecipeBar'
 import { useCanvasKeys } from './useCanvasKeys'
@@ -133,6 +134,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     [doc, editing],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
+  const index = useMemo(() => createIndex(items.map((i) => ({ id: i.node.id, rect: i.rect }))), [items])
   const itemsRef = useRef(byId)
   itemsRef.current = byId
   // The open picture was deleted, by undo for instance: there is nothing left to look into.
@@ -949,7 +951,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       track({ ...g, size: { w: Math.max(160, g.from.w + (at.x - g.start.x) / z), h: Math.max(120, g.from.h + (at.y - g.start.y) / z) } })
     } else if (g.kind === 'marquee') {
       const box = spanned(toWorld(view.camera, g.start), toWorld(view.camera, at))
-      const hit = items.filter((i) => !hidden.has(i.node.id) && intersects(box, i.rect)).map((i) => i.node.id)
+      const hit = index.query(box).filter((id) => !hidden.has(id))
       // A frame is taken only when the box holds all of it.
       const inside = (r: Rect) => r.x >= box.x && r.y >= box.y && r.x + r.w <= box.x + box.w && r.y + r.h <= box.y + box.h
       const framesHit = frames.filter((f) => inside(f.box)).map((f) => f.node.id)
@@ -1115,6 +1117,14 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const edges = lines(doc, hidden, rectOf, draft, ghost)
   const link = gesture?.kind === 'link' ? gesture : null
   const openItem = openNode ? byId.get(openNode) : undefined
+  // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
+  // dropped, gliding back after an undo) is in reach by where it is drawn.
+  const inReach = new Set(
+    [...index.query(near), ...shown.current.keys(), ...pending.current.keys()].filter((id) => {
+      const rect = rectOf(id)
+      return rect !== null && intersects(rect, near)
+    }),
+  )
 
   return (
     <div
@@ -1165,7 +1175,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
             open={openItem}
             layer={layer}
             moving={gesture?.kind === 'move' ? gesture.ids : []}
-            near={near}
+            near={inReach}
             zoom={zoom}
             actions={actions}
             editing={editing?.node ?? null}
