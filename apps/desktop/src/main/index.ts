@@ -14,6 +14,7 @@ import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' 
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type UpdatePreferences } from '../shared/shell'
+import { trackSessions } from './proxy'
 import { Updates } from './updates'
 import icon from '../../build/icon.png?asset'
 
@@ -29,6 +30,7 @@ const token = randomBytes(32).toString('base64url')
 const updates = new Updates((state) => {
   if (window && !window.isDestroyed()) window.webContents.send(shellChannels.updateState, state)
 })
+const applyProxy = trackSessions(app, () => session.defaultSession)
 
 // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
 const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
@@ -102,7 +104,11 @@ async function startKernel(token: string): Promise<number> {
   })
   kernel = child
   return new Promise((resolve, reject) => {
-    child.on('message', (report: KernelReport) => (report.type === 'ready' ? resolve(report.port) : reject(new Error(report.message))))
+    child.on('message', (report: KernelReport) => {
+      if (report.type === 'ready') resolve(report.port)
+      else if (report.type === 'failed') reject(new Error(report.message))
+      else applyProxy(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
+    })
     child.once('exit', (code, signal) => {
       kernel = null
       const problem = `内核退出了（${code ?? signal}）`

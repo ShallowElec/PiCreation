@@ -59,6 +59,8 @@ export interface KernelOptions {
   backend?: string
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless the shell has a keychain to offer. */
   secrets?: SecretStore
+  /** Hears the proxy the user set (empty for none) at start and whenever it changes, so the shell can use it too. */
+  proxyChanged?(proxy: string): void
 }
 
 export interface Kernel extends Api {
@@ -198,6 +200,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     asks,
     net,
+    proxyChanged: (proxy) => options.proxyChanged?.(proxy),
     settings,
     preferences,
   }
