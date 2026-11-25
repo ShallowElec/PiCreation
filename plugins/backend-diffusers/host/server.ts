@@ -36,6 +36,8 @@ export class Server {
   readonly #waiting = new Map<number, Waiting>()
   #next = 1
   #exited: ServerError | null = null
+  /** Resolves once the process has ended, or never started. */
+  readonly #ended: Promise<void>
   readonly #log: (line: string, level: LogLevel) => void
   /** Called once when the process is gone, whatever the reason. */
   onExit: (error: Error) => void = () => {}
@@ -43,6 +45,10 @@ export class Server {
   constructor(command: string, args: string[], env: NodeJS.ProcessEnv, log: (line: string, level: LogLevel) => void) {
     this.#log = log
     this.#child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true })
+    this.#ended = new Promise((resolve) => {
+      this.#child.once('exit', () => resolve())
+      this.#child.once('error', () => resolve())
+    })
     createInterface({ input: this.#child.stdout! }).on('line', (line) => this.#line(line))
     createInterface({ input: this.#child.stderr! }).on('line', (line) => line.trim() && log(`diffusers: ${line}`, stderrLevel(line)))
     const gone = (error: ServerError) => {
@@ -79,14 +85,18 @@ export class Server {
     return Object.assign(answer, { id })
   }
 
-  /** Asks the server to leave; kills it if it has not within a few seconds. */
+  /**
+   * Asks the server to leave and kills it if it has not within a few seconds; resolves once the process has ended, also
+   * when it was already going (one that could no longer be written to is killed, and may take a moment to die).
+   */
   async stop(): Promise<void> {
-    if (!this.alive) return
-    const exited = new Promise((resolve) => this.#child.once('exit', resolve))
-    const killer = setTimeout(() => this.#child.kill(), 5000)
-    await this.request('shutdown').catch(() => undefined)
-    await exited
-    clearTimeout(killer)
+    if (this.alive) {
+      const killer = setTimeout(() => this.#child.kill(), 5000)
+      await this.request('shutdown').catch(() => undefined)
+      await this.#ended
+      clearTimeout(killer)
+    }
+    await this.#ended
   }
 
   #line(line: string): void {
