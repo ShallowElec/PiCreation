@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,11 +17,32 @@ export function newHome(): string {
   return home
 }
 
+let xServer: Promise<string> | undefined
+
+/**
+ * An X server of this worker's own, on Linux. Workers that share one display share its pointer and clipboard: a window
+ * another worker maps over ours takes the pointer away (a late `pointerout` that sends the next paste to the middle
+ * of the window instead of where the pointer was), and any test's copy replaces the clipboard another is about to read.
+ */
+function display(): Promise<string> {
+  xServer ??= new Promise((resolve, reject) => {
+    const server = spawn('Xvfb', ['-displayfd', '1', '-nolisten', 'tcp', '-screen', '0', '640x480x24'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    process.on('exit', () => server.kill())
+    server.once('error', reject)
+    server.once('exit', (code) => reject(new Error(`Xvfb exited with ${code} before it was ready`)))
+    server.stdout.once('data', (chunk: Buffer) => resolve(`:${chunk.toString().trim()}`))
+  })
+  return xServer
+}
+
 /** Launches the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise. */
-export function launch(home = newHome(), env: Record<string, string> = {}) {
+export async function launch(home = newHome(), env: Record<string, string> = {}) {
+  const x: Record<string, string> = process.platform === 'linux' ? { DISPLAY: await display(), XAUTHORITY: '' } : {}
   return electron.launch({
     args: [appDir],
-    env: { ...process.env, PICREATION_HOME: home, PICREATION_MOCK_STEP_MS: '0', PICREATION_BACKEND: 'fake', ...env },
+    env: { ...process.env, ...x, PICREATION_HOME: home, PICREATION_MOCK_STEP_MS: '0', PICREATION_BACKEND: 'fake', ...env },
   })
 }
 
