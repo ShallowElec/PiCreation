@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "InputTextSensitiveContentDetected",
+    "message": "The request failed because the input text may contain sensitive information.",
+    "param": "",
+    "type": "BadRequest"
+  }
+}

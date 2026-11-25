@@ -1,0 +1,21 @@
+{
+  "id": "cgt-20261124100000-abcde",
+  "model": "doubao-seedance-2-0-260128",
+  "status": "succeeded",
+  "content": {
+    "video_url": "https://ark-content-generation-cn-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-0/video.mp4?X-Tos-Signature=x"
+  },
+  "error": null,
+  "created_at": 1764000000,
+  "updated_at": 1764000090,
+  "seed": 11,
+  "resolution": "720p",
+  "ratio": "16:9",
+  "duration": 5,
+  "framespersecond": 24,
+  "generate_audio": true,
+  "usage": {
+    "completion_tokens": 108000,
+    "total_tokens": 108000
+  }
+}

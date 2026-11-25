@@ -1,0 +1,12 @@
+{
+  "id": "cgt-20261124100000-abcde",
+  "model": "doubao-seedance-2-0-260128",
+  "status": "failed",
+  "content": null,
+  "error": {
+    "code": "OutputVideoSensitiveContentDetected",
+    "message": "The request failed because the output video may contain sensitive information."
+  },
+  "created_at": 1764000000,
+  "updated_at": 1764000060
+}
