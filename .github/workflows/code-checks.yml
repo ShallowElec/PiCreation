@@ -2,6 +2,7 @@ name: Code checks
 
 # On every pull request, two jobs in parallel: lint, formatting, types, unit tests and unused code; and the built
 # app's E2E tests.
+# A failing E2E run does not block a PR into phase/* (it leaves a warning) and does block a PR into main.
 # Duplicated code (jscpd) is reported for the reviewer; jscpd exits 0 when it finds clones.
 on:
   pull_request:
@@ -49,4 +50,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # Each worker starts its own Xvfb on Linux (apps/desktop/e2e/app.ts).
-      - run: pnpm test:e2e
+      # Step-level, not job-level: continue-on-error on the job still reports a red check.
+      - id: e2e
+        run: pnpm test:e2e
+        continue-on-error: ${{ startsWith(github.base_ref, 'phase/') }}
+      - name: Report non-blocking E2E failure
+        if: steps.e2e.outcome == 'failure'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          echo "::warning::E2E failed; it does not block a PR into $BASE_REF"
+          echo "E2E failed; it does not block a PR into \`$BASE_REF\`." >> "$GITHUB_STEP_SUMMARY"
