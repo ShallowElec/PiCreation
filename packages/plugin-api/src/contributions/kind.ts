@@ -17,3 +17,6 @@ export function defineKind<V, D>(def: KindDef<V, D>): KindDef<V, D> {
 export function byKey<D>(value: Record<string, D>): { id: string; data: D }[] {
   return Object.entries(value).map(([id, data]) => ({ id, data }))
 }
+
+/** Whether a path a manifest names stays inside the plugin's folder: relative, and never climbing out with `..`. */
+export const insidePlugin = (path: string) => !/^([\\/]|[A-Za-z]:)/.test(path) && !path.split(/[\\/]/).includes('..')
