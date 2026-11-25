@@ -5,41 +5,26 @@
  * navigation glides to the chosen item.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type {
-  DownloadInfo,
-  DownloadState,
-  LibraryItem,
-  LibraryState,
-  ModelCard,
-  ModelEntry,
-  ModelFormat,
-  ModelKind,
-} from '@picreation/plugin-api'
-import {
-  thumbUrl,
-  type ComponentInfo,
-  type CredentialInfo,
-  type PluginInfo,
-  type PluginSetting,
-  type Preferences,
-} from '@picreation/kernel/shared/api'
+import type { DownloadInfo, DownloadState, ModelCard, ModelEntry, ModelFormat, ModelKind } from '@picreation/plugin-api'
+import { thumbUrl, type ComponentInfo, type PluginInfo, type Preferences } from '@picreation/kernel/shared/api'
 import { shareUrl, type ShareInfo } from '@picreation/kernel/shared/delivery'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { CancelButton, Heart } from '../../icons'
-import { projectCost } from '@picreation/kernel/shared/image'
 import { isEnter } from '../../keys'
-import { MOD, money } from '../../labels'
+import { MOD } from '../../labels'
 import { duration } from '../../motion'
 import { sparkle, sparkleOutline } from '../../sparkle'
 import type { Shell } from '../../../shared/shell'
-import { pickPath, shell } from '../../shell'
+import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { copyLink, loopback, LOOPBACK_NOTE } from '../ExportCard'
 import { browsing } from '../FileBrowser'
+import { LibraryRow } from './Engine'
+import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, ON_OFF, Row, usePreferences } from './primitives'
 import { GROUPS, SECTIONS, sectionOf } from './sections'
 
@@ -243,157 +228,6 @@ function Page({ store, id }: { store: Store; id: string }) {
         <p>{intro}</p>
       </header>
       <Component store={store} />
-    </>
-  )
-}
-
-const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
-  available: '未安装',
-  downloading: '下载中',
-  installed: '已安装',
-  update: '可更新',
-  failed: '下载失败',
-}
-
-/**
- * One engine build or model file the backend can fetch: what it is, where it stands, and the one thing to do next. A
- * downloaded model is deleted from the model library's list, which holds it.
- */
-function LibraryRow({ item }: { item: LibraryItem }) {
-  const lib = act.library
-  const progress = item.progress
-  return (
-    <li className={`library-item ${item.state}`}>
-      <div className="library-text">
-        <span className="library-name">
-          {item.name}
-          {item.active && <span className="badge on">使用中</span>}
-          {item.recommended && !item.active && <span className="badge">推荐</span>}
-        </span>
-        <small>
-          {item.state === 'downloading' && progress
-            ? [
-                `下载中 ${Math.round(progress.fraction * 100)}%`,
-                progress.bytesPerSecond ? `${bytes(progress.bytesPerSecond)}/s` : '',
-                progress.etaSeconds !== undefined ? `剩余约 ${Math.ceil(progress.etaSeconds)} 秒` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            : item.state === 'failed'
-              ? [LIBRARY_STATE.failed, item.problem].filter(Boolean).join('：')
-              : [LIBRARY_STATE[item.state], item.note, bytes(item.size)].filter(Boolean).join(' · ')}
-        </small>
-        {item.state === 'downloading' && (
-          <span className="library-bar">
-            <span style={{ width: `${(progress?.fraction ?? 0) * 100}%` }} />
-          </span>
-        )}
-      </div>
-      <span className="links">
-        {item.state === 'available' && (
-          <button className="link" onClick={() => void lib.download(item.id)}>
-            下载
-          </button>
-        )}
-        {item.state === 'failed' && (
-          <button className="link" onClick={() => void lib.download(item.id)}>
-            重试
-          </button>
-        )}
-        {item.state === 'update' && (
-          <button className="link" onClick={() => void lib.download(item.id)}>
-            更新
-          </button>
-        )}
-        {item.state === 'downloading' && (
-          <button className="link" onClick={() => void lib.cancel(item.id)}>
-            取消
-          </button>
-        )}
-        {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && !item.active && (
-          <button className="link" onClick={() => void lib.use(item.id)}>
-            使用
-          </button>
-        )}
-        {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && (
-          <button className="link quiet-link" onClick={() => void lib.remove(item.id)}>
-            删除
-          </button>
-        )}
-      </span>
-    </li>
-  )
-}
-
-/** When the list of downloads was refreshed, or why it could not be, with a way to check again. */
-function Refreshed({ library }: { library: LibraryState }) {
-  return (
-    <Foot
-      text={library.problem ?? (library.refreshed ? `列表更新于 ${new Date(library.refreshed).toLocaleString()}` : undefined)}
-      bad={!!library.problem}
-    >
-      <button className="link" onClick={() => void act.library.refresh()}>
-        检查更新
-      </button>
-    </Foot>
-  )
-}
-
-export function Engine({ store }: { store: Store }) {
-  const backend = useStore(store, (s) => s.backend)
-  const [allEngines, setAllEngines] = useState(false)
-  const engines = backend.library?.items.filter((i) => i.kind === 'engine') ?? []
-  // The builds that matter here: the one suggested for this GPU and any the user has; the rest on request.
-  const mine = engines.filter((i) => i.recommended || i.active || i.state !== 'available')
-  const shown = allEngines ? engines : mine
-  return (
-    <>
-      <Group title="后端">
-        {backend.backends.length > 1 && (
-          <Row label="当前后端" note="生成图片时使用的后端。">
-            <Choice
-              value={backend.id}
-              options={backend.backends.map((b) => ({ value: b.id, label: b.name }))}
-              onChange={(id) => void api.useBackend(id).catch(act.failed)}
-            />
-          </Row>
-        )}
-        <Row label="状态" note={backend.note}>
-          <span className={backend.ready ? 'ok' : 'bad'}>{backend.ready ? '可用' : (backend.problem ?? '不可用')}</span>
-          {backend.busy && <span className="quiet">{backend.busy}</span>}
-        </Row>
-      </Group>
-      {backend.credentials.length > 0 && (
-        <Group title="账户" note="凭据加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
-          {backend.credentials.map((c) => (
-            <CredentialRow key={c.key} c={c} />
-          ))}
-          <Balance />
-        </Group>
-      )}
-      <Spend store={store} />
-      {engines.length > 0 && (
-        <Group title="引擎版本" note="已根据本机显卡推荐合适的版本。安装后将自动检查新版本。">
-          <ul className="library">
-            {shown.map((item) => (
-              <LibraryRow key={item.id} item={item} />
-            ))}
-          </ul>
-          {engines.length > mine.length && (
-            <button className="library-more link" onClick={() => setAllEngines(!allEngines)}>
-              {allEngines ? '仅显示推荐与已安装的版本' : `显示全部版本（另有 ${engines.length - mine.length} 个）`}
-            </button>
-          )}
-        </Group>
-      )}
-      {backend.settings.length > 0 && (
-        <Group title="引擎设置">
-          {backend.settings.map((setting) => (
-            <PluginSettingRow key={`${setting.plugin}/${setting.key}`} setting={setting} />
-          ))}
-        </Group>
-      )}
-      {backend.library && <Refreshed library={backend.library} />}
     </>
   )
 }
@@ -983,170 +817,6 @@ export function ComponentList({ store }: { store: Store }) {
         </button>
       </Foot>
     </>
-  )
-}
-
-/**
- * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
- * and pressing Enter replaces it.
- */
-function CredentialRow({ c }: { c: CredentialInfo }) {
-  const [draft, setDraft] = useState(c.value ?? '')
-  const save = (value: string) =>
-    void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
-  const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
-  return (
-    <Row label={c.title} note={c.description}>
-      <span className="credential">
-        <input
-          type={c.type === 'secret' ? 'password' : 'text'}
-          value={draft}
-          aria-label={c.title}
-          placeholder={c.type === 'secret' && c.saved ? '•••••••• 已保存' : c.optional ? '选填' : '必填'}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => setDraft(e.currentTarget.value)}
-          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && changed && save(draft)}
-        />
-        {changed ? (
-          <button className="link" onClick={() => save(draft)}>
-            保存
-          </button>
-        ) : (
-          c.saved && (
-            <button
-              className="link quiet-link"
-              onClick={() => {
-                setDraft('')
-                save('')
-              }}
-            >
-              清除
-            </button>
-          )
-        )}
-      </span>
-    </Row>
-  )
-}
-
-/** What is left on the account of the backend in use, asked for on request since it costs the provider a call. */
-function Balance() {
-  const [said, setSaid] = useState<string | null>(null)
-  return (
-    <Row label="账户余额">
-      <span className="links">
-        {said && <span>{said}</span>}
-        <button className="link" onClick={() => void api.balance().then((b) => setSaid(b ? money(b) : '该后端不提供余额查询'), act.failed)}>
-          查询
-        </button>
-      </span>
-    </Row>
-  )
-}
-
-/**
- * What the current project has spent, and the budget a run that would go past asks first against. Amounts are kept
- * per currency: there are no exchange rates to add them up by.
- */
-function Spend({ store }: { store: Store }) {
-  const [preferences, save] = usePreferences(store)
-  const spent = projectCost(useStore(store, (s) => s.doc))
-  const prices = useStore(store, (s) => s.backend.models).flatMap((m) => m.prices ?? [])
-  const { budget } = preferences
-  const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')
-  const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
-  return (
-    <Group title="费用" note="每次生成时记录花费；不同币种分别累计，不做换算。">
-      <Row label="本项目已花费">
-        <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
-      </Row>
-      <Row label="项目预算" note="生成或运行编辑步骤前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费。留空则不提醒。">
-        <input
-          className="pref-input budget"
-          key={String(budget?.amount)}
-          defaultValue={budget?.amount ?? ''}
-          inputMode="decimal"
-          placeholder="不限"
-          aria-label="预算金额"
-          onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
-          onBlur={(e) => {
-            // A Chinese input method types full-width digits and full stops.
-            const text = e.currentTarget.value
-              .trim()
-              .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
-              .replace(/[。．]/g, '.')
-            const amount = Number(text)
-            if (!text) save({ budget: null })
-            else if (Number.isFinite(amount) && amount > 0) save({ budget: { amount, currency } })
-            else e.currentTarget.value = String(budget?.amount ?? '')
-          }}
-        />
-        <Choice
-          value={currency}
-          options={currencies.map((c) => ({ value: c, label: c }))}
-          onChange={(c) => {
-            setCurrency(c)
-            if (budget) save({ budget: { ...budget, currency: c } })
-          }}
-        />
-      </Row>
-    </Group>
-  )
-}
-
-function PluginSettingRow({ setting }: { setting: PluginSetting }) {
-  const save = (value: unknown) => void api.savePluginSetting(setting.plugin, setting.key, value).catch(act.failed)
-  const pick = (kind: 'file' | 'folder') => pickPath(kind, setting.title).catch((e: unknown) => (act.failed(e), null))
-  if (setting.type === 'file') {
-    const path = typeof setting.value === 'string' ? setting.value : ''
-    return (
-      <Row label={setting.title} note={setting.description} detail={<span className="path">{path || '自动查找'}</span>}>
-        <span className="links">
-          <button className="link" onClick={() => void pick('file').then((p) => p && save(p))}>
-            选择…
-          </button>
-          {path && (
-            <button className="link quiet-link" onClick={() => save('')}>
-              清除
-            </button>
-          )}
-        </span>
-      </Row>
-    )
-  }
-  if (setting.type === 'choice') {
-    return (
-      <Row label={setting.title} note={setting.description}>
-        <Choice
-          value={typeof setting.value === 'string' ? setting.value : ''}
-          options={(setting.options ?? []).map((o) => ({ value: o.value, label: o.title }))}
-          onChange={save}
-        />
-      </Row>
-    )
-  }
-  const folders = Array.isArray(setting.value) ? (setting.value as string[]) : []
-  return (
-    <Row
-      label={setting.title}
-      note={setting.description}
-      detail={
-        folders.length > 0 &&
-        folders.map((folder) => (
-          <span key={folder} className="path-row">
-            <span className="path">{folder}</span>
-            <button className="link quiet-link" onClick={() => save(folders.filter((f) => f !== folder))}>
-              移除
-            </button>
-          </span>
-        ))
-      }
-    >
-      <button className="link" onClick={() => void pick('folder').then((p) => p && !folders.includes(p) && save([...folders, p]))}>
-        添加文件夹…
-      </button>
-    </Row>
   )
 }
 
