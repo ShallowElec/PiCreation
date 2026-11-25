@@ -9,6 +9,28 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('tells the shell the proxy at start and each time it changes, but not when other network settings do', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const proxyChanged = vi.fn()
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    backend: 'fake',
+    proxyChanged,
+  })
+  try {
+    await kernel.saveNetSettings({ proxy: 'http://127.0.0.1:7890', bandwidth: 0, parallel: 2 })
+    // The shell drops its open connections on every change, so a bandwidth change must not count as one.
+    await kernel.saveNetSettings({ proxy: 'http://127.0.0.1:7890', bandwidth: 1000, parallel: 2 })
+    await kernel.saveNetSettings({ proxy: '', bandwidth: 1000, parallel: 2 })
+    expect(proxyChanged.mock.calls).toEqual([[''], ['http://127.0.0.1:7890'], ['']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
