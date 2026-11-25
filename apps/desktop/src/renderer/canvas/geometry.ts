@@ -1,14 +1,9 @@
 /** Where pictures sit on the canvas and how edges run between them. */
-import type { NodeRecord } from '@picreation/core'
-import { rolesFor, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { rolesFor, type Role } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 
-/** A picture's box in world units: its width is the node's size, its height follows the picture's shape. */
-export function nodeRect(node: NodeRecord, p: ImageParams): Rect {
-  const result = shownResult(p)
-  const aspect = result ? result.height / result.width : p.recipe ? p.recipe.height / p.recipe.width : 0.75
-  return { x: node.position.x, y: node.position.y, w: p.size, h: p.size * aspect }
-}
+// The kernel lays out a project's miniature in the library by the same boxes.
+export { nodeRect } from '@picreation/kernel/shared/image'
 
 export function bounds(rects: Rect[]): Rect | null {
   if (rects.length === 0) return null

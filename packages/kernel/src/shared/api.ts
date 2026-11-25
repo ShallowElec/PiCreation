@@ -207,6 +207,48 @@ export interface AppInfo {
   projects: string
 }
 
+/** A picture of a project's miniature, in the project's world units; `thumb` is the asset it shows small, if any. */
+export interface IslandItem {
+  x: number
+  y: number
+  w: number
+  h: number
+  thumb: string | null
+}
+
+/** A project in the library: one in the projects folder, or one opened from elsewhere. */
+export interface ProjectSummary {
+  /** Stands for the folder in addresses, so a thumbnail is never fetched by path: `/library/<key>/thumbs/<asset>`. */
+  key: string
+  dir: string
+  name: string
+  /** When its project.json was last written, in ms since the epoch. */
+  modified: number
+  /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
+  opened?: number
+  pictures: number
+  /** What its assets/ folder holds, in bytes. */
+  bytes: number
+  /** The format of its project.json, and the app version that wrote it. */
+  format: number
+  app?: string
+  open: boolean
+  /** A project opened before whose folder is gone; it has nothing else to show. */
+  missing?: boolean
+  /**
+   * Why its project cannot be read by this app, such as a newer format or a folder it may not open; it then shows no
+   * pictures.
+   */
+  problem?: string
+  /** The box around all its pictures. */
+  bounds: { x: number; y: number; w: number; h: number }
+  /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
+  layout: IslandItem[]
+}
+
+/** How many pictures a project's miniature shows at most. */
+export const LAYOUT_LIMIT = 48
+
 /** One line of the app's log. */
 export interface LogEntry {
   /** Counts up for the kernel's life, so a page can tell the lines it has from new ones. */
