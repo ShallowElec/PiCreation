@@ -3,8 +3,9 @@ import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel } from '@picreation/plugin-api'
 import { nothing } from './backend'
-import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent } from './plugin-host/protocol'
+import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError } from './pluginApi'
+import { pluginEnvironment } from './processes'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
 const STRIKE_CRASHES = 3
@@ -15,59 +16,10 @@ const MAX_BACKOFF_MS = 60_000
 /** A stopping plugin's `deactivate` gets 5 s in its process; this leaves as long again for the process to exit. */
 const STOP_GRACE_MS = 10_000
 /**
- * What a plugin's process gets of the kernel's environment, by name, and passes on to the engines it runs: what Node,
- * Python and their tools need to find programs, folders, the locale, the proxy, the GPUs to use, shared libraries and
- * extra TLS roots; a plugin gets others only by declaring them under `capabilities.env`. Windows names are case-insensitive,
- * hence the upper case.
- */
-const PASSED = new Set([
-  'PATH',
-  'HOME',
-  'USERPROFILE',
-  'USERNAME',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'PROGRAMDATA',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  'LANG',
-  'SYSTEMROOT',
-  'SYSTEMDRIVE',
-  'WINDIR',
-  'COMSPEC',
-  'PATHEXT',
-  'LD_LIBRARY_PATH',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'ALL_PROXY',
-  'NO_PROXY',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'REQUESTS_CA_BUNDLE',
-])
-/** Besides the locale and XDG folders: GPU selection for CUDA and ROCm, e.g. the GFX version consumer AMD GPUs need. */
-const PASSED_PREFIXES = ['LC_', 'XDG_', 'CUDA_', 'HIP_', 'ROCR_', 'HSA_']
-/** Never passed, whatever a manifest declares: the token is the kernel's, and lets whoever holds it act as the user. */
-const WITHHELD = new Set(['PICREATION_TOKEN'])
-/**
  * The process's entry beside this module: the built `plugin-host/index.js` in the bundle, the TypeScript source when
  * the kernel runs from source in tests, which Node runs by stripping its types.
  */
 const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
-
-/** The kernel's environment as a plugin's process gets it: the usual variables and those its manifest declares. */
-function environment(declared: readonly string[]): NodeJS.ProcessEnv {
-  const own = new Set(declared.map((name) => name.toUpperCase()))
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => {
-      const upper = name.toUpperCase()
-      if (WITHHELD.has(upper)) return false
-      return PASSED.has(upper) || own.has(upper) || PASSED_PREFIXES.some((prefix) => upper.startsWith(prefix))
-    }),
-  )
-}
 
 export interface HostEvents {
   /**
@@ -87,6 +39,8 @@ export interface HostEvents {
   api(plugin: string, method: string, args: unknown[]): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
+  /** The plugin's process exited, stopped or crashed; the programs run for it end with it. */
+  exited(plugin: string): void
 }
 
 /** An `invoke` of a target the plugin did not register, such as a command it declares but has no handler for. */
@@ -163,8 +117,11 @@ export class PluginHost {
     return gone.finally(() => clearTimeout(kill))
   }
 
-  /** Tells the plugin the shared state changed; a restarted process starts with it as it is then. */
-  event<T extends keyof SharedState>(topic: T, payload: SharedState[T]): void {
+  /**
+   * Tells the plugin the shared state changed, which a restarted process starts with as it is then, or what one of its
+   * programs did, which only the process that started it hears.
+   */
+  event<T extends Exclude<keyof Topics, 'settings' | 'credentials'>>(topic: T, payload: Topics[T]): void {
     this.#send({ type: 'event', topic, payload } as TopicEvent)
   }
 
@@ -216,12 +173,15 @@ export class PluginHost {
   #start(): void {
     this.#restart = undefined
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
-    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: environment(this.#plugin.env) })
+    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment(this.#plugin.env) })
     this.#child = child
     child.on('message', (message: HostMessage) => this.#receive(child, message))
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
     child.on('error', (error) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${error.message}`))
-    child.on('exit', (code, signal) => this.#exited(code ?? signal ?? 'unknown'))
+    child.on('exit', (code, signal) => {
+      this.#events.exited(this.#plugin.id)
+      this.#exited(code ?? signal ?? 'unknown')
+    })
     this.#send({ type: 'init', plugin: this.#plugin, shared: this.#events.shared() })
   }
 

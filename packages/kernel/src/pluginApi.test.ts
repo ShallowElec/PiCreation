@@ -9,6 +9,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { definePluginApi, pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
+import type { ProcessSupervisor } from './processes'
 
 /** A caller from plugin `id`, in /plugins/<id>, that declares `capabilities`. */
 const from = (id: string, capabilities: Capabilities = {}): PluginCaller => ({
@@ -38,6 +39,8 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     library: untouched as ModelLibrary,
     queue: untouched as Downloads,
     steps: untouched as StepRuns,
+    processes: untouched as ProcessSupervisor,
+    tell: () => {},
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
     execute: () => {
       throw new Error('a refused call ran')
@@ -103,9 +106,14 @@ describe('pluginApi', () => {
   })
 
   const R = '理由'
+  const PROGRAM = { name: 'engine', command: 'engine', args: [] }
   it.each<[string, string, unknown[], Capabilities, string]>([
     ['components.need', 'without process', ['uv'], {}, 'process'],
     ['components.need', 'with process', ['uv'], { process: { reason: R } }, 'ran'],
+    ['process.supervise', 'without process', ['h', PROGRAM], {}, 'process'],
+    ['process.supervise', 'with process', ['h', PROGRAM], { process: { reason: R } }, 'ran'],
+    ['process.run', 'without process', ['h', PROGRAM], {}, 'process'],
+    ['process.run', 'with process', ['h', PROGRAM], { process: { reason: R } }, 'ran'],
     ['document.execute', 'without project', ['node.create', {}], {}, 'project.access: write'],
     ['document.execute', 'with project read', ['node.create', {}], { project: { access: 'read', reason: R } }, 'project.access: write'],
     ['document.execute', 'with project write', ['node.create', {}], { project: { access: 'write', reason: R } }, 'ran'],
@@ -134,6 +142,11 @@ describe('pluginApi', () => {
         components: { need: ran } as unknown as Components,
         library: { register: ran } as unknown as ModelLibrary,
         execute: ran as unknown as PluginApiServices['execute'],
+        processes: {
+          get: () => undefined,
+          supervise: () => (ran(), { onLine: () => {}, onState: () => {} }),
+          run: ran,
+        } as unknown as ProcessSupervisor,
       }),
     )
     const settled = await api.call(from('test.a', capabilities), method, args).then(

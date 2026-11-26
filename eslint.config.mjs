@@ -40,11 +40,14 @@ const boundaries = [
     message: 'Plugins use only the public API: @picreation/plugin-api, and @picreation/starry for UI.',
   },
   {
-    // An installed plugin has no node_modules, so its host code gets the provider kit from the app, through
-    // context.providers; only its tests run the kit directly, against a fake provider.
+    // An installed plugin has no node_modules, so its host code gets the provider kit and the process service from the
+    // app, through its context; only its tests run them directly: the kit against a fake provider, and the kernel's
+    // process service in the test's own process.
     files: ['plugins/**/*.test.ts'],
-    patterns: ['@picreation/*', '!@picreation/plugin-api', '!@picreation/starry', '!@picreation/provider-kit'],
-    message: 'Plugin tests may also use @picreation/provider-kit, to run a definition against a fake provider.',
+    patterns: ['@picreation/*', '!@picreation/plugin-api', '!@picreation/starry', '!@picreation/provider-kit', '!@picreation/kernel'],
+    regex: '^@picreation/kernel(?!/testing$)',
+    message:
+      'Plugin tests may also use @picreation/provider-kit, to run a definition against a fake provider, and @picreation/kernel/testing.',
   },
   {
     // Site rules are interpreted by the kernel's site kit, so a site plugin's tests run its rules through the kit.

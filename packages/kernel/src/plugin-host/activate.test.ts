@@ -33,6 +33,12 @@ const context = (log: (line: string) => void): PluginContext => ({
   downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
   net: { download: async () => {} },
   archive: { extract: async () => {} },
+  process: {
+    supervise: () => {
+      throw new Error('not used here')
+    },
+    run: async () => ({ code: 0, tail: [] }),
+  },
   providers: {
     define: () => {
       throw new Error('not used here')
