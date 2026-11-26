@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModelEntry, ModelKind, ModelFormat } from '@picreation/plugin-api'
 import { ComfyBackend } from './index.ts'
-import { Managed, modelPaths, RELEASE, torchIndex } from './managed.ts'
+import { libraryFile, Managed, modelPaths, RELEASE, torchIndex } from './managed.ts'
 
 const sh = promisify(execFile)
 const entry = (path: string, kind: ModelKind, format: ModelFormat = 'safetensors', copies: string[] = []): ModelEntry => ({
@@ -46,6 +46,24 @@ describe('modelPaths', () => {
         '',
       ].join('\n'),
     )
+  })
+})
+
+describe('libraryFile', () => {
+  const models = [
+    entry('/models/sdxl/base.safetensors', 'model'),
+    entry('/models/sdxl/refiner/refiner.safetensors', 'model', 'safetensors', ['/backup/refiner.safetensors']),
+    entry('/models/loras/detail.safetensors', 'lora'),
+  ]
+
+  it.each([
+    ['a file in a folder ComfyUI was given', 'checkpoints', 'base.safetensors', '/models/sdxl/base.safetensors'],
+    ['a file in a subfolder', 'checkpoints', 'refiner/refiner.safetensors', '/models/sdxl/refiner/refiner.safetensors'],
+    ['a copy of a file', 'checkpoints', 'refiner.safetensors', '/backup/refiner.safetensors'],
+    ['a name the library does not have', 'checkpoints', 'other.safetensors', undefined],
+    ['a file of another kind', 'checkpoints', 'detail.safetensors', undefined],
+  ])('finds %s', (_, folder, name, file) => {
+    expect(libraryFile(models, folder, name)).toBe(file)
   })
 })
 

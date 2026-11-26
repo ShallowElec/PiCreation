@@ -55,6 +55,13 @@ export interface Choice {
   name: string
   /** A short remark, such as a file's precision or size. */
   note?: string
+  /**
+   * The absolute path of the file or folder it is, when it is one on this machine, so the app can match it to its model
+   * library and tell its hash and family without the plugin reading the file.
+   */
+  file?: string
+  /** The base-model family it is or is made for (sd1, sdxl, flux, moss-image…), when the plugin knows without a file. */
+  family?: string
 }
 
 /** The values a model takes, so the app offers only those. A field left out has no limit beyond the app's own. */
@@ -117,6 +124,8 @@ export interface BackendCatalog {
   schedulers: string[]
   /** The control adapters `control` can use. */
   controls: ControlChoice[]
+  /** The program that runs the models, such as ComfyUI v0.45.0, when the backend knows its version. */
+  engine?: { name: string; version: string }
 }
 
 /** One run to make. Paths are absolute; input files are only read. */

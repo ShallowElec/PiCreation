@@ -188,6 +188,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     join(dataDir, 'models'),
     (state) => {
       emit('models', state)
+      backends.libraryModels(state.models)
       plugins.models(library.dir, state.models)
     },
     (message) => logs.add('kernel', 'warn', message),

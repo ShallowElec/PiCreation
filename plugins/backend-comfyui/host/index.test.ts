@@ -47,6 +47,7 @@ const ownComfy = () => {
       asked.push(run)
       return fake.url
     },
+    file: (folder, name) => (folder === 'checkpoints' && name.startsWith('SD15/') ? `/library/${name}` : undefined),
     onChange: () => () => {},
     download: () => {},
     cancel: () => {},
@@ -143,6 +144,14 @@ describe('the ComfyUI backend', () => {
     await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...context, credentials: {} })
     expect(asked).toEqual([true, true, false])
     expect(submitted).toMatchObject([{ server: fake.url, managed: true }])
+  })
+
+  it.each([
+    ['its own ComfyUI', () => undefined, ['/library/SD15/dreamshaper_8.safetensors']],
+    ['a ComfyUI at a saved address, whose folders it cannot tell', () => fake.url, []],
+  ])('names the library files of the checkpoints of %s', async (_, url, files) => {
+    const backend = await backendOn(url(), [], ownComfy().managed)
+    expect(backend.catalog().models.flatMap((m) => m.file ?? [])).toEqual(files)
   })
 
   it.each([
