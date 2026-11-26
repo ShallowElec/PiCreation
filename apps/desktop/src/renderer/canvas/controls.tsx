@@ -278,10 +278,22 @@ export function MenuAction({ icon, label, hint, onPick }: { icon: ReactNode; lab
   )
 }
 
-/** One choice in a chip's menu. */
-export function MenuItem({ picked, onPick, children }: { picked: boolean; onPick: () => void; children: ReactNode }) {
+/** One choice in a chip's menu; `disabled` with `title` saying why. */
+export function MenuItem({
+  picked,
+  onPick,
+  disabled,
+  title,
+  children,
+}: {
+  picked: boolean
+  onPick: () => void
+  disabled?: boolean
+  title?: string
+  children: ReactNode
+}) {
   return (
-    <button className="menu-item" role="menuitemradio" aria-checked={picked} onClick={onPick}>
+    <button className="menu-item" role="menuitemradio" aria-checked={picked} disabled={disabled} title={title} onClick={onPick}>
       {children}
     </button>
   )

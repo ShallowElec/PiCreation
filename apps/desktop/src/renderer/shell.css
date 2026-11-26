@@ -819,7 +819,7 @@ button:disabled {
   white-space: nowrap;
 }
 
-.menu-item:hover {
+.menu-item:hover:not(:disabled) {
   background: var(--sr-s3);
   color: var(--sr-t1);
 }
@@ -851,7 +851,7 @@ button:disabled {
     color var(--sr-quick);
 }
 
-button.menu-also:hover {
+button.menu-also:hover:not(:disabled) {
   background: var(--sr-s3);
   color: var(--sr-t1);
 }

@@ -5,9 +5,9 @@
  * starts or ends on.
  */
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, Capability, Cost, MediaKind } from '@picreation/plugin-api'
+import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendInfo, Offers } from './api'
+import type { Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 
 export const IMAGE = 'image'
@@ -46,6 +46,13 @@ const makers: Record<MediaKind, Capability[]> = {
 }
 
 type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'>
+
+/**
+ * What a recipe is fitted to and checked against: one backend's catalog, or the page's view of them all (`BackendInfo`),
+ * which also says which backend runs each model and what each backend offers.
+ */
+type Offering = Pick<BackendCatalog, 'capabilities'> &
+  Offers & { id?: string; models: (ModelChoice & { backend?: string })[]; backends?: { id: string; offers: Offers }[] }
 
 /** What a model can do: its own capabilities, or the backend's. */
 export const capabilitiesOf = (catalog: Catalog, model: string): Capability[] =>
@@ -255,9 +262,16 @@ function reaches(doc: ProjectDocument, start: string, goal: string): boolean {
 const notAccepted: Record<Role, string> = {
   reference: '当前模型用不了参考图（需要一个编辑用的 LoRA）',
   init: '当前模型不能重绘',
-  control: '当前后端没有构图用的控制适配器',
+  control: '当前模型没有构图用的控制适配器',
   first: '当前模型不能从图片生成视频',
   last: '当前模型不能指定尾帧',
+}
+
+/** Why `model` cannot take inputs in all of `roles`, or null when it can; control needs an adapter of its own backend. */
+export function modelBlocker(catalog: Offering, model: string, roles: readonly Role[]): string | null {
+  const able = capabilitiesOf(catalog, model)
+  const role = roles.find((r) => !able.includes(roleNeeds[r]) || (r === 'control' && !offersFor(catalog, model).controls.length))
+  return role ? notAccepted[role] : null
 }
 
 /**
@@ -270,7 +284,7 @@ export function connectBlocker(
   from: string | null,
   to: string,
   role: Role,
-  catalog?: Catalog & Pick<BackendCatalog, 'controls'>,
+  catalog?: Offering,
   replacing?: string,
 ): string | null {
   if (from === to) return '不能连到自己'
@@ -280,9 +294,8 @@ export function connectBlocker(
   if (!target.recipe) return '导入的图不能有输入'
   const { output, model } = target.recipe
   if (!rolesFor(output).includes(role)) return `${roleName[role]}不适用于${outputName[output]}`
-  if (catalog && (!capabilitiesOf(catalog, model).includes(roleNeeds[role]) || (role === 'control' && !catalog.controls.length))) {
-    return notAccepted[role]
-  }
+  const refused = catalog && modelBlocker(catalog, model, [role])
+  if (refused) return refused
   const feeds = source && shownResult(source)
   if (feeds && kindOf(feeds) !== 'image') return `只有图片能作为${roleName[role]}`
   const existing = inputEdges(doc, to).filter(({ edge }) => edge.id !== replacing)
@@ -335,12 +348,18 @@ export function defaultRecipe(
 const nearest = (options: number[] | undefined, value: number): number =>
   options?.length ? options.reduce((best, o) => (Math.abs(o - value) < Math.abs(best - value) ? o : best)) : value
 
+/** `value` when `options` has it or is empty, since a backend that lists none takes what it is given; else the first. */
+const listed = (options: string[], value: string): string => (!options.length || options.includes(value) ? value : (options[0] ?? value))
+
 /**
  * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a
  * model that cannot make the output gives way to the first that can, and size, steps, duration and frame rate move to
- * the nearest the model takes. A size the model does not make gives way to its size of the nearest shape.
+ * the nearest the model takes. A size the model does not make gives way to its size of the nearest shape. LoRAs, the
+ * VAE, sampler, scheduler and control adapter are the model's backend's: one it does not offer, or a LoRA or VAE it
+ * offers for another base-model family, is dropped (an SDXL LoRA on a Flux model), and nothing brings it back when the
+ * model changes back.
  */
-export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
+export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
   const able = catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
   const model = able.find((m) => m.id === recipe.model) ?? able[0]
   if (!model) return recipe
@@ -351,6 +370,14 @@ export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
     !sizes?.length || sizes.some((s) => s.width === recipe.width && s.height === recipe.height)
       ? recipe
       : ([...sizes].sort((a, b) => shape(a) - shape(b))[0] ?? recipe)
+  const offers = offersFor(catalog, model.id)
+  // A family is compared only when both sides know theirs, so a backend that tells none keeps the recipe's choices.
+  const offered = (choices: Choice[], id: string) =>
+    choices.some((c) => c.id === id && (!c.family || !model.family || c.family === model.family))
+  // An adapter is not matched by family: '' stands for the backend's first adapter, whatever its family, so dropping
+  // one of another family would put the same kind of adapter back on the run.
+  const adapter = offers.controls.some((c) => c.id === recipe.control.adapter) ? recipe.control.adapter : ''
+  const kinds = (offers.controls.find((c) => c.id === adapter) ?? offers.controls[0])?.kinds ?? []
   return {
     ...recipe,
     model: model.id,
@@ -360,6 +387,11 @@ export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
     steps: steps ? Math.min(steps.max, Math.max(steps.min, recipe.steps)) : recipe.steps,
     duration: nearest(durations, recipe.duration),
     fps: nearest(fps, recipe.fps),
+    loras: recipe.loras.filter((l) => offered(offers.loras, l.id)),
+    vae: offered(offers.vaes, recipe.vae) ? recipe.vae : '',
+    sampler: listed(offers.samplers, recipe.sampler),
+    scheduler: listed(offers.schedulers, recipe.scheduler),
+    control: { ...recipe.control, adapter, kind: listed(kinds, recipe.control.kind) },
   }
 }
 
@@ -367,10 +399,10 @@ export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
  * The VAEs, LoRAs, samplers, schedulers and control adapters a recipe of `model` picks from: those of the backend that
  * runs it, as the kernel picks that backend, else the active one's.
  */
-export function offersFor(info: BackendInfo, model: string): Offers {
+export function offersFor(info: Offering, model: string): Offers {
   // The active backend's models come first, so a model two backends offer is the active one's, as a run would be.
   const owner = info.models.find((m) => m.id === model)?.backend ?? info.id
-  const { vaes, loras, samplers, schedulers, controls } = info.backends.find((b) => b.id === owner)?.offers ?? info
+  const { vaes, loras, samplers, schedulers, controls } = info.backends?.find((b) => b.id === owner)?.offers ?? info
   return { vaes, loras, samplers, schedulers, controls }
 }
 
