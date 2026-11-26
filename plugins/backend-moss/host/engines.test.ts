@@ -1,5 +1,6 @@
+import type { GpuDevice } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { newer, recommend, variantOf, type Machine } from './engines.ts'
+import { machineOf, newer, recommend, variantOf, type Machine } from './engines.ts'
 
 describe('variantOf', () => {
   it.each([
@@ -29,6 +30,27 @@ describe('recommend', () => {
     ['no NVIDIA GPU', { os: 'linux' }, null],
   ])('suggests the right build for %s', (_, machine, variant) => {
     expect(recommend(machine)).toBe(variant)
+  })
+})
+
+describe('machineOf', () => {
+  const device = (fields: Partial<GpuDevice>): GpuDevice => ({
+    index: 0,
+    name: 'GPU',
+    vendor: 'nvidia',
+    totalBytes: 8 * 2 ** 30,
+    ...fields,
+  })
+  it.each<[string, GpuDevice[], Machine]>([
+    [
+      'the first NVIDIA GPU',
+      [device({ vendor: 'apple' }), device({ name: 'RTX 4090', driver: '580.95.05', computeCapability: '8.9' })],
+      { os: 'linux', gpu: { name: 'RTX 4090', major: 8, minor: 9, driver: '580.95.05' } },
+    ],
+    ['no GPU for a driver too old to name its compute capability', [device({ driver: '470.82.01' })], { os: 'linux' }],
+    ['no GPU without one', [], { os: 'linux' }],
+  ])('reads %s', (_, devices, machine) => {
+    expect(machineOf('linux', devices)).toEqual(machine)
   })
 })
 
