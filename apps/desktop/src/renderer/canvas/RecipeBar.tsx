@@ -5,6 +5,7 @@
  * a run would cost when the backend says. A picture not made yet (a draft) gets the same bar under an empty frame.
  * Details that are rarely touched live in the picture's depth layers instead.
  */
+import type { ProjectDocument } from '@picreation/core'
 import type { CheckResult } from '@picreation/plugin-api'
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
@@ -28,7 +29,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
-import { costText, MOD, modelName, money, needsText, priceText } from '../labels'
+import { costText, MOD, modelName, modelTags, money, needsText, priceText } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -69,6 +70,8 @@ interface InputChip {
 
 interface BarProps {
   recipe: Recipe
+  /** The project, whose results tell how fast each model in the model menu has run. */
+  doc: ProjectDocument
   /** Below everything else: the picture's details, when they are shown in the bar rather than in 3D. */
   details?: ReactNode
   backend: BackendInfo
@@ -108,13 +111,15 @@ export const othersOf = (
   )
 
 /**
- * The models a recipe can use, grouped by the backend that runs them when there are several: a cloud backend says so,
- * each model its price per run when it has one, and a backend still missing a credential links to where it is filled
+ * The models a recipe can use, grouped by the backend that runs them when there are several: each model its tags
+ * (本机 or 云端, about how long a run takes, what it can do, and LoRA 不适用 when picking it would drop the recipe's
+ * LoRAs) and its price per run when it has one, and a backend still missing a credential links to where it is filled
  * in. Its models can still be picked; a run then says what is missing. A model that cannot take the inputs in `roles`
- * cannot be picked or added, and says why. Beside each model but the recipe's own, a toggle adds it to the run: the
- * recipe is then made with each model added too, each into a picture of its own.
+ * cannot be picked or added, and says why; tags never hide or disable one. Beside each model but the recipe's own, a
+ * toggle adds it to the run: the recipe is then made with each model added too, each into a picture of its own.
  */
 function ModelMenu({
+  doc,
   backend,
   recipe,
   roles,
@@ -123,6 +128,7 @@ function ModelMenu({
   toggle,
   onKeys,
 }: {
+  doc: ProjectDocument
   backend: BackendInfo
   recipe: Recipe
   roles: Role[]
@@ -136,12 +142,12 @@ function ModelMenu({
     b: backend.backends.find((b) => b.id === id),
     models: models.filter((m) => m.backend === id),
   }))
+  const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   return groups.map(({ b, models }) => (
     <div key={b?.id ?? ''} className="menu-group">
       {groups.length > 1 && b && (
         <div className="menu-head">
           <span>{b.name}</span>
-          {b.cloud && <span className="badge">云端</span>}
           {b.missing && (
             <button className="link" onClick={() => onKeys(b.plugin)}>
               {needsText(b.missing)}
@@ -151,6 +157,9 @@ function ModelMenu({
       )}
       {models.flatMap((m) => {
         const blocker = modelBlocker(backend, m.id, roles)
+        // The same fitting a pick does, so the tag says exactly when picking this model drops a LoRA.
+        const drops = fitRecipe({ ...recipe, model: m.id }, backend).loras.length < recipe.loras.length
+        const tags = modelTags(m, backend.backends, results)
         return m.tiers.map((tier) => {
           const price = m.prices?.find((p) => p.tier === tier)
           const name = modelName(backend, m.id, tier)
@@ -159,7 +168,15 @@ function ModelMenu({
           return (
             <div key={`${m.id}/${tier}`} className="menu-row">
               <MenuItem picked={own} disabled={!!blocker} title={blocker ?? undefined} onPick={() => pick(m.id, tier)}>
-                {name}
+                <span className="model-name">
+                  {name}
+                  {tags.map((t) => (
+                    <span key={t} className="tag">
+                      {t}
+                    </span>
+                  ))}
+                  {drops && <span className="tag warn">LoRA 不适用</span>}
+                </span>
                 {blocker ? (
                   <span className="quiet-inline">{blocker}</span>
                 ) : (
@@ -191,6 +208,7 @@ function ModelMenu({
 
 function Bar({
   recipe,
+  doc,
   details,
   backend,
   set,
@@ -277,6 +295,7 @@ function Bar({
         <Chip label={`${modelName(backend, recipe.model, recipe.tier)}${others.length ? ` +${others.length}` : ''}`} title="模型和档位">
           {(close) => (
             <ModelMenu
+              doc={doc}
               backend={backend}
               recipe={recipe}
               roles={inputs.map((i) => i.role)}
@@ -684,6 +703,7 @@ export function NodeBar({
   return (
     <Bar
       recipe={p.recipe}
+      doc={doc}
       backend={backend}
       onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => void act.setRecipe(store, id, patch)}
@@ -756,6 +776,7 @@ export function DraftBar({
   return (
     <Bar
       recipe={draft.recipe}
+      doc={doc}
       backend={backend}
       onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}

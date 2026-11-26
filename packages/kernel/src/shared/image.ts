@@ -371,6 +371,12 @@ export function defaultRecipe(
   }
 }
 
+/**
+ * Whether a LoRA, VAE or adapter made for base-model family `made` goes with a model of `family`. A family is compared
+ * only when both sides know theirs, so a backend that tells none keeps every choice.
+ */
+export const sameFamily = (made: string | undefined, family: string | undefined): boolean => !made || !family || made === family
+
 /** The value of `options` nearest `value`; `value` itself when there are no options. */
 const nearest = (options: number[] | undefined, value: number): number =>
   options?.length ? options.reduce((best, o) => (Math.abs(o - value) < Math.abs(best - value) ? o : best)) : value
@@ -398,9 +404,7 @@ export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
       ? recipe
       : ([...sizes].sort((a, b) => shape(a) - shape(b))[0] ?? recipe)
   const offers = offersFor(catalog, model.id)
-  // A family is compared only when both sides know theirs, so a backend that tells none keeps the recipe's choices.
-  const offered = (choices: Choice[], id: string) =>
-    choices.some((c) => c.id === id && (!c.family || !model.family || c.family === model.family))
+  const offered = (choices: Choice[], id: string) => choices.some((c) => c.id === id && sameFamily(c.family, model.family))
   // An adapter is not matched by family: '' stands for the backend's first adapter, whatever its family, so dropping
   // one of another family would put the same kind of adapter back on the run.
   const adapter = offers.controls.some((c) => c.id === recipe.control.adapter) ? recipe.control.adapter : ''
