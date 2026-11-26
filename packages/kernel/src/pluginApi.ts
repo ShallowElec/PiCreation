@@ -11,6 +11,7 @@ import type { BackendCatalog, ComponentId, LibraryState } from '@picreation/plug
 import type { Backends } from './backend'
 import type { Components } from './components'
 import { requestSchema, within, type Downloads } from './downloads'
+import type { Gpu } from './gpu/probe'
 import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import { absolutePath } from './shared/rpc'
@@ -67,6 +68,7 @@ export interface PluginApiServices {
   dataDir: string
   backends: Backends
   components: Components
+  gpu: Pick<Gpu, 'devices'>
   library: ModelLibrary
   queue: Downloads
   /** The edit-step runs under way; a plugin's redraws and engine calls go to the run they name. */
@@ -178,6 +180,7 @@ export function pluginApi(s: PluginApiServices): PluginApi {
         return s.steps.redraw(id, run, request)
       },
     },
+    'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
     'models.register': {
       args: z.tuple([registeredSchema]),

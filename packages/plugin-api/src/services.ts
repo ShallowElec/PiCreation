@@ -1,7 +1,8 @@
 /**
  * What the app does for every plugin, so plugins do not each carry their own copy: the model library and the download
  * queue, downloading small files, unpacking archives, and providing runtimes such as Python or the CUDA libraries,
- * which the app looks for on the machine first and downloads only when they are missing, once for all plugins.
+ * which the app looks for on the machine first and downloads only when they are missing, once for all plugins; and what
+ * the machine's GPUs are.
  */
 import type { CancelSignal } from './backend'
 import type { DownloadQueue, ModelLibrary } from './models'
@@ -12,6 +13,23 @@ import type { DownloadQueue, ModelLibrary } from './models'
  * cuDNN 9 built for that CUDA major.
  */
 export type ComponentId = 'uv' | 'python' | 'cuda-12' | 'cuda-13' | 'cudnn-12' | 'cudnn-13'
+
+/** A GPU of the machine, as the kernel's one probe of the driver sees it. */
+export interface GpuDevice {
+  index: number
+  uuid?: string
+  name: string
+  vendor: 'nvidia' | 'apple' | 'other'
+  /** NVIDIA only, e.g. `580.95.05`. */
+  driver?: string
+  /** NVIDIA only, e.g. `8.9`; undefined on a driver too old to say. */
+  computeCapability?: string
+  totalBytes: number
+  /** In use at the time of the call; undefined when the driver does not say. */
+  usedBytes?: number
+  /** The GPU shares the system's memory (Apple, and NVIDIA GPUs without memory of their own). */
+  unified?: boolean
+}
 
 export interface DownloadOptions {
   /** The file's SHA-256 in hex; a file that does not match is deleted and the download fails. */
@@ -33,6 +51,10 @@ export interface PluginServices {
      * Windows), on top of the host's own environment.
      */
     env(ids: ComponentId[]): Promise<Record<string, string | undefined>>
+  }
+  readonly gpu: {
+    /** The machine's GPUs, [] without one; rejects in words for the user when the driver does not answer. */
+    devices(): Promise<GpuDevice[]>
   }
   readonly models: ModelLibrary
   /** Big downloads, which the user sees in the queue and can pause; `net.download` is for small ones the plugin waits on. */

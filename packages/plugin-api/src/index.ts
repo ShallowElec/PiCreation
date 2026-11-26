@@ -69,5 +69,5 @@ export type {
 } from './models'
 export type { LogLevel, PluginContext, PluginModule } from './plugin'
 export type { Json, ProviderHooks } from './provider'
-export type { ComponentId, DownloadOptions, PluginServices } from './services'
+export type { ComponentId, DownloadOptions, GpuDevice, PluginServices } from './services'
 export { when, type When, type WhenContext } from './when'
