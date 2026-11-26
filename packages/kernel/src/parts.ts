@@ -12,6 +12,7 @@ import type { Net } from './net/service'
 import type { NodeTypes } from './nodeTypes'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
+import type { Remote } from './remote'
 import type { Projects } from './projects'
 import type { Session } from './session'
 import type { Shares } from './shares'
@@ -43,6 +44,8 @@ export interface KernelParts {
   nodeTypes: NodeTypes
   /** Who holds a token, and what it may do. */
   principals: Principals
+  /** Whether the kernel also serves a network, and the listener that does. */
+  remote: Remote
   /** Questions to the person at a page. */
   asks: Ask
   /** Single-use approvals for commands that actors other than the person may not run on their own. */

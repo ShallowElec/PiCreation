@@ -5,8 +5,12 @@
  *
  * A token is `pc_<id>_<secret>`: the id finds its entry without comparing against every hash, and the secret, 32
  * random bytes, is what is checked.
+ *
+ * A device gets its token by pairing: the owner makes a six-digit code at this machine, and whoever types it at `/pair`
+ * within five minutes is given a token with the scopes and lifetime the code was made with. A code works once, and
+ * five wrong codes void it.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Effect } from '@picreation/core'
 import { writeAtomic } from './project'
@@ -16,6 +20,18 @@ import { KernelError } from './shared/rpc'
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
 const TOUCH_MS = 60_000
+
+/** How long a pairing code waits to be typed. */
+const PAIRING_MS = 5 * 60_000
+/** How many wrong codes a pairing code outlives: a guesser who gets this many tries has 5 in a million. */
+const PAIRING_TRIES = 5
+
+interface Pairing {
+  scopes: Scope[]
+  ttlMs: number | null
+  expiresAt: number
+  wrong: number
+}
 
 const TOKEN = /^pc_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 
@@ -56,6 +72,8 @@ export class Principals {
   readonly #owner: Principal
   readonly #stored = new Map<string, Stored>()
   readonly #revoked = new Set<(id: string) => void>()
+  /** The codes waiting to be typed, in memory only: a restart voids them. */
+  readonly #pairings = new Map<string, Pairing>()
   #saving = Promise.resolve()
 
   /** `file` keeps the tokens made; `warn` hears a failed write of when one was last used, which costs nothing else. */
@@ -113,6 +131,35 @@ export class Principals {
     this.#stored.set(id, { ...principal, hash: sha256(secret).toString('hex') })
     await this.#save()
     return { principal, token: `pc_${id}_${secret}` }
+  }
+
+  /** Makes a code a device redeems for a token with `scopes` that works `ttlMs` from then (null: for good). */
+  startPairing({ scopes, ttlMs }: { scopes: Scope[]; ttlMs: number | null }): { code: string; expiresAt: number } {
+    this.#forgetStale()
+    let code: string
+    do code = String(randomInt(1_000_000)).padStart(6, '0')
+    while (this.#pairings.has(code))
+    const expiresAt = Date.now() + PAIRING_MS
+    this.#pairings.set(code, { scopes: [...new Set(scopes)], ttlMs, expiresAt, wrong: 0 })
+    return { code, expiresAt }
+  }
+
+  /** Redeems `code` once for a token of kind `device` named `name`; null for a code that is wrong, used, void or expired. */
+  async redeem(code: string, name: string): Promise<{ principal: Principal; token: string } | null> {
+    this.#forgetStale()
+    const pairing = this.#pairings.get(code)
+    if (!pairing) {
+      // A wrong code tells nothing of which code was aimed at, so it counts against every code waiting.
+      for (const [waiting, other] of this.#pairings) if (++other.wrong >= PAIRING_TRIES) this.#pairings.delete(waiting)
+      return null
+    }
+    this.#pairings.delete(code)
+    return this.create({ name, kind: 'device', scopes: pairing.scopes, ttlMs: pairing.ttlMs })
+  }
+
+  #forgetStale(): void {
+    const now = Date.now()
+    for (const [code, { expiresAt }] of this.#pairings) if (now >= expiresAt) this.#pairings.delete(code)
   }
 
   /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */

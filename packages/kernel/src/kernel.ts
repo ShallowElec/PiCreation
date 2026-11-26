@@ -28,6 +28,7 @@ import { Grants } from './permissions'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
+import { Remote, type Listener } from './remote'
 import { bindCalls } from './routes'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
@@ -79,6 +80,11 @@ export interface KernelOptions {
   token?: string
   /** Hears the proxy the user set (empty for none) at start and whenever it changes, so the shell can use it too. */
   proxyChanged?(proxy: string): void
+  /**
+   * Opens a listener that serves `kernel` to a network on `host` and `port`, when remote access is turned on; `serve`
+   * does it. Without it remote access cannot be turned on.
+   */
+  listen?(kernel: Kernel, host: string, port: number): Promise<Listener>
 }
 
 export interface Kernel extends Api {
@@ -108,6 +114,8 @@ export interface Kernel extends Api {
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** Who holds `token`, the launch token or one made since; null for an unknown, revoked or expired one. */
   authenticate(token: string): Principal | null
+  /** Redeems a pairing code for a device's token; null for a code that is wrong, used, void or expired. */
+  redeem(code: string, name: string): Promise<{ principal: Principal; token: string } | null>
   /** Hears the id of each token revoked, at once. */
   onRevoke(listener: (id: string) => void): () => void
   /**
@@ -219,6 +227,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
+  const { listen } = options
+  // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
+  const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port) => listen(kernel, host, port)))
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   const projects = new Projects({
@@ -269,6 +280,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     nodeTypes,
     asks,
     principals,
+    remote,
     grants,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
@@ -330,9 +342,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
     authenticate: (token) => principals.verify(token),
+    redeem: (code, name) => principals.redeem(code, name),
     onRevoke: (listener) => principals.onRevoke(listener),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close() {
+      await remote.close()
       clearInterval(checking)
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
@@ -376,6 +390,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await found.catch(() => undefined)
   await library.load()
   await queue.load()
+  // The kernel serves this machine all the same, and the error says why the network is not.
+  await remote
+    .start()
+    .catch((error: unknown) =>
+      logs.add('kernel', 'error', `could not serve the network: ${error instanceof Error ? error.message : String(error)}`),
+    )
 
   void components.detect().then(() => components.check())
   const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)
