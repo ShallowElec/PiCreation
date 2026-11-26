@@ -1,4 +1,5 @@
 /** Calls on the app's log. */
+import { z } from 'zod'
 import type { LogState } from '../api'
 import { call, type CallTable } from '../rpc'
 
@@ -7,4 +8,6 @@ export const logsCalls = {
   logs: call('manage').returns<LogState>(),
   /** Says the user has seen the log's warnings and errors; pages hear the count drop on `log`. */
   markLogsSeen: call('manage').returns(),
+  /** Puts an error of the page's own in the log, such as a part of the canvas that failed to draw, under `page`. */
+  logPageError: call('manage', z.string().min(1).max(200), z.string().max(4000)).returns(),
 } satisfies CallTable

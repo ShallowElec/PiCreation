@@ -1,10 +1,12 @@
 /**
- * The settings sections, in navigation order. A section is one component file plus one entry here; the card builds its
- * navigation and pages from this list alone.
+ * The settings sections, in navigation order: the app's, a component file plus one entry here each, then the ones
+ * plugins declare (`settingsSections`). The card builds its navigation and pages from these alone.
  */
-import type { ReactNode } from 'react'
+import { createElement, useMemo, type ReactNode } from 'react'
+import type { Contribution } from '@picreation/kernel/shared/api'
+import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { shell } from '../../shell'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { About } from './About'
 import { ComponentList } from './Components'
 import { DownloadList } from './Downloads'
@@ -14,18 +16,22 @@ import { Keys } from './Keys'
 import { Models } from './Models'
 import { Motion } from './Motion'
 import { NewPictures } from './NewPictures'
+import { PluginSection } from './pluginFields'
 import { PluginList } from './Plugins'
 import { Remote } from './Remote'
 import { ShareList } from './Shares'
 import { Storage } from './Storage'
 
-/** The navigation groups, by what their sections are about: how the app behaves, what makes pictures, what extends it, and the app itself. */
-export const GROUPS = ['偏好设置', '生成', '扩展', '应用'] as const
+/**
+ * The app's navigation groups, by what their sections are about: how the app behaves, what makes pictures, what
+ * extends it, and the app itself. A group only a plugin's section names follows them.
+ */
+export const GROUPS = ['偏好设置', '生成', '扩展', '应用']
 
 export interface SectionDef {
-  /** What `settingsAt` names to open the section. */
+  /** What `settingsAt` names to open the section: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
   id: string
-  group: (typeof GROUPS)[number]
+  group: string
   name: string
   /** One sentence under the section's title. */
   intro: string
@@ -98,7 +104,29 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
   },
 ]
 
+type Sections = [SectionDef, ...SectionDef[]]
+
+/** The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names. */
+export function sectionsOf(entries: readonly Contribution[]): Sections {
+  const declared = entries.flatMap((e): SectionDef[] => {
+    if (e.kind !== 'settingsSections' || !e.enabled) return []
+    const { name, group, intro, fields = [] } = e.data
+    const Component = ({ store }: { store: Store }) => createElement(PluginSection, { store, plugin: e.plugin, fields })
+    return [{ id: contributionId(e), group, name, intro, Component }]
+  })
+  return [...SECTIONS, ...declared]
+}
+
+/** The sections as the index has them now. */
+export function useSections(store: Store): Sections {
+  const { entries } = useStore(store, (s) => s.contributions)
+  return useMemo(() => sectionsOf(entries), [entries])
+}
+
+/** The navigation's groups: the app's, then any other a section names, in the order they come. */
+export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
+
 /** The section with this id; an unknown id opens the first section rather than an empty card. */
-export function sectionOf(id: string): SectionDef {
-  return SECTIONS.find((s) => s.id === id) ?? SECTIONS[0]
+export function sectionOf(sections: Sections, id: string): SectionDef {
+  return sections.find((s) => s.id === id) ?? sections[0]
 }

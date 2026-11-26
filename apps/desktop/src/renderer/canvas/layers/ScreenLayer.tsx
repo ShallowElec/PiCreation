@@ -85,13 +85,13 @@ export function ScreenLayer({
   const box = marquee ? spanned(marquee.start, marquee.now) : null
   return (
     <>
-      <Mount id="canvas.screen.corner">
+      <Mount id="canvas.screen.corner" store={store}>
         {showMinimap && !empty && !depth && <Minimap view={view} pictures={mapPictures} frames={mapFrames} selected={mapSelected} />}
       </Mount>
-      <Mount id="canvas.screen.bottom">
+      <Mount id="canvas.screen.bottom" store={store}>
         {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onExit={exitEdit} />}
       </Mount>
-      <Mount id="canvas.screen.stage">
+      <Mount id="canvas.screen.stage" store={store}>
         {comparing && (
           <CompareView
             store={store}

@@ -107,6 +107,9 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
     contributions,
     steps: new EditSteps({ contributions, invoke: () => Promise.reject(new Error('not used')), backends, codec, assetPath: () => null }),
     net: () => DEFAULT_NET,
+    execute: () => {
+      throw new Error('no plugin here edits a document')
+    },
     changed: () => {},
   })
   await plugins.load()

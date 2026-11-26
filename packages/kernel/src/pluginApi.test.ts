@@ -28,6 +28,9 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     queue: untouched as Downloads,
     steps: untouched as StepRuns,
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
+    execute: () => {
+      throw new Error('a refused call ran')
+    },
     ...overrides,
   }
 }
@@ -43,6 +46,7 @@ describe('pluginApi', () => {
     ['downloads.enqueue', ['d1', { urls: ['file:///etc/passwd'], file: 'x', into: 'models', name: 'x' }]],
     ['models.classify', [{ kind: 'nonsense' }]],
     ['models.register', [{ path: 'relative/model.safetensors' }]],
+    ['document.execute', ['']],
   ])('refuses %s with arguments %j that do not fit its schema, before it runs', async (method, args) => {
     await expect(pluginApi(services()).call(caller, method, args)).rejects.toMatchObject({ code: 'invalid' })
   })

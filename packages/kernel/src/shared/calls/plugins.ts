@@ -11,4 +11,10 @@ export const pluginsCalls = {
   /** Installs the plugin folder or archive at `source`; returns its name. */
   installPlugin: call('manage', absolutePath('插件位置')).returns<string>(),
   removePlugin: call('manage', z.string()).returns(),
+  /**
+   * Runs a plugin's command by its global id, `<plugin id>.<id>`, and answers what its handler did. It needs `edit`
+   * whatever the command's declared effect, since nothing holds the plugin's code to it; a `run` command needs `run`
+   * too.
+   */
+  runPluginCommand: call('edit', z.string().min(1), z.json().optional()).returns<unknown>(),
 } satisfies CallTable

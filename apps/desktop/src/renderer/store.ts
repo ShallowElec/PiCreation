@@ -54,7 +54,23 @@ export interface State {
   library: boolean
   /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
   settingsAt: { section: string; plugin?: string } | null
+  /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
+  openLogs: boolean
+  /** What the canvas is in, as the canvas last drew; a `when` is tested against it (registry.ts `whenContext`). */
+  focus: Focus
 }
+
+export interface Focus {
+  /** A picture's depth view is open. */
+  depth: boolean
+  /** The library shows instead of the project, from the moment it is asked for until the flight back lands. */
+  library: boolean
+  selection: boolean
+  /** A picture is being edited on its own. */
+  edit: boolean
+}
+
+const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false }
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
@@ -106,7 +122,16 @@ export class Store {
   #held: Update[] | null = null
 
   constructor(session: Session, updates: UpdateState) {
-    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false, library: false, settingsAt: null }
+    this.#state = {
+      ...fromSession(session),
+      updates,
+      online: true,
+      onlyLiked: false,
+      library: false,
+      settingsAt: null,
+      openLogs: false,
+      focus: NO_FOCUS,
+    }
   }
 
   get state(): State {

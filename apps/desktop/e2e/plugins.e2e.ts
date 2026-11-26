@@ -79,3 +79,26 @@ test('the plugins section shows which plugins run and why one failed, and turnin
     await app.close()
   }
 })
+
+test("a plugin's command runs from its item in the star's row and from its key, which the shortcuts list, beside its settings section", async () => {
+  const { app, lines } = await launch(fixtures('commands'))
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await expect.poll(() => lines).toContain('[kernel] activated plugin test.notes')
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '添加便签', exact: true }).click()
+    await expect(window.locator('[data-node]')).toHaveCount(1)
+    await window.keyboard.press('Shift+N')
+    await expect(window.locator('[data-node]')).toHaveCount(2)
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    await window.getByRole('button', { name: '快捷键', exact: true }).click()
+    const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
+    await expect(shortcut.locator('kbd')).toHaveText('⇧N')
+    await window.getByRole('button', { name: '便签', exact: true }).click()
+    await expect(window.locator('.settings-page:not(.leaving) .settings-head h2')).toHaveText('便签')
+    await expect(window.getByText('便签文件')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})

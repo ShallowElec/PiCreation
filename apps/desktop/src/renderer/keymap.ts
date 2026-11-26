@@ -1,57 +1,61 @@
 /**
- * The canvas's keyboard shortcuts as one table, read by the canvas's key handler and by the shortcuts page, so the two
- * cannot drift apart.
+ * The keyboard shortcuts as one table, merged from the contributions index: the app's own keybindings (APP_MANIFEST)
+ * and every enabled plugin's. The canvas's key handler and the shortcuts page both read it, so the two cannot drift
+ * apart.
  */
+import { when, type WhenContext } from '@picreation/plugin-api'
+import type { Contribution } from '@picreation/kernel/shared/api'
+import { contributionId } from '@picreation/kernel/shared/appContributions'
 
-/** A mode the canvas can be in; a binding works only in the modes it names. */
-export type KeyContext = 'canvas' | 'depth' | 'edit' | 'library' | 'selection'
-
-/** When a chord is bound in several active modes, the narrower mode wins. */
-export const CONTEXT_PRIORITY: Record<KeyContext, number> = { edit: 4, depth: 3, library: 3, selection: 2, canvas: 1 }
+/**
+ * When a chord is bound in several active modes, the narrower mode wins. Any other context key a `when` names ranks
+ * below them all.
+ */
+export const CONTEXT_PRIORITY: Readonly<Record<string, number>> = { edit: 4, depth: 3, library: 3, selection: 2, canvas: 1 }
 
 export interface KeyBinding {
-  id: string
+  /** The command's global id: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
+  command: string
+  plugin: string
   /**
    * Chords, any of which triggers the binding: modifiers then a key, joined by `+`, such as `Mod+Z`, `Shift+1` or
    * `Mod++`. Mod is ⌘ on a Mac and Ctrl elsewhere. The key is a letter, a digit, a `KeyboardEvent.key` name such as
    * `Enter`, or a punctuation character.
    */
   keys: readonly string[]
-  when: readonly KeyContext[]
+  /** The binding's and its command's `when`, both of which must hold. */
+  when?: string
+  /** Between bindings of one chord in modes of equal rank, the higher wins. */
+  priority?: number
   label: string
-  group: string
+  /** Its group on the shortcuts page; a plugin's command without one goes under the plugin's name. */
+  group?: string
 }
 
-export const KEYMAP = [
-  { id: 'fitAll', keys: ['Shift+1'], when: ['canvas'], label: '显示全部', group: '画布' },
-  { id: 'fitSelection', keys: ['Shift+2'], when: ['canvas'], label: '显示所选', group: '画布' },
-  { id: 'zoomReset', keys: ['Mod+0'], when: ['canvas'], label: '缩放至 100%', group: '画布' },
-  { id: 'zoomIn', keys: ['Mod+=', 'Mod++'], when: ['canvas'], label: '放大', group: '画布' },
-  { id: 'zoomOut', keys: ['Mod+-'], when: ['canvas'], label: '缩小', group: '画布' },
-  { id: 'run', keys: ['Mod+Enter'], when: ['canvas'], label: '生成所选图片', group: '图片' },
-  { id: 'variant', keys: ['Mod+D'], when: ['canvas'], label: '生成变体', group: '图片' },
-  { id: 'like', keys: ['L'], when: ['selection'], label: '喜欢所选图片', group: '图片' },
-  { id: 'onlyLiked', keys: ['Shift+L'], when: ['canvas'], label: '只看喜欢的图片', group: '图片' },
-  { id: 'compare', keys: ['C'], when: ['selection'], label: '并排对比所选图片', group: '图片' },
-  { id: 'export', keys: ['Mod+E'], when: ['selection'], label: '导出所选图片', group: '图片' },
-  { id: 'selectAll', keys: ['Mod+A'], when: ['canvas'], label: '选中全部图片', group: '图片' },
-  { id: 'group', keys: ['Mod+G'], when: ['canvas'], label: '编组所选图片', group: '图片' },
-  { id: 'ungroup', keys: ['Shift+Mod+G'], when: ['canvas'], label: '取消编组', group: '图片' },
-  { id: 'remove', keys: ['Delete', 'Backspace'], when: ['canvas'], label: '删除所选图片或连线', group: '图片' },
-  { id: 'undo', keys: ['Mod+Z'], when: ['canvas', 'depth'], label: '撤销', group: '图片' },
-  { id: 'redo', keys: ['Shift+Mod+Z', 'Mod+Y'], when: ['canvas', 'depth'], label: '重做', group: '图片' },
-  { id: 'escape', keys: ['Escape'], when: ['canvas', 'depth', 'edit', 'library', 'selection'], label: '退出或取消选择', group: '图片' },
-  { id: 'openDepth', keys: ['Enter'], when: ['selection'], label: '打开细节层', group: '细节层' },
-  // One digit per card in the depth view's stack (LAYERS in canvas/Layers.tsx).
-  { id: 'layer', keys: ['1', '2', '3', '4', '5'], when: ['depth'], label: '跳到第 1–5 层', group: '细节层' },
-  { id: 'layerDown', keys: ['ArrowDown'], when: ['depth'], label: '下一层', group: '细节层' },
-  { id: 'layerUp', keys: ['ArrowUp'], when: ['depth'], label: '上一层', group: '细节层' },
-  { id: 'runOpen', keys: ['Mod+Enter'], when: ['depth'], label: '生成这张图片', group: '细节层' },
-  { id: 'library', keys: ['Shift+P'], when: ['canvas', 'library'], label: '查看所有项目，或回到当前项目', group: '项目' },
-  { id: 'openIsland', keys: ['Enter'], when: ['library'], label: '打开所选项目', group: '项目' },
-] as const satisfies readonly KeyBinding[]
+/** Both conditions, either of which may be absent. */
+const both = (a: string | undefined, b: string | undefined) => (a && b ? `(${a}) && (${b})` : (a ?? b))
 
-export type KeyId = (typeof KEYMAP)[number]['id']
+/** Every enabled keybinding with its command, in index order, so the app's come first. */
+export function keymapOf(entries: readonly Contribution[]): KeyBinding[] {
+  const commands = new Map(entries.flatMap((e) => (e.kind === 'commands' && e.enabled ? [[`${e.plugin} ${e.id}`, e] as const] : [])))
+  return entries.flatMap((e) => {
+    if (e.kind !== 'keybindings' || !e.enabled) return []
+    const c = commands.get(`${e.plugin} ${e.data.command}`)
+    if (!c) return []
+    const condition = both(c.data.when, e.data.when)
+    return [
+      {
+        command: contributionId(c),
+        plugin: e.plugin,
+        keys: e.data.keys,
+        label: c.data.title,
+        ...(condition === undefined ? {} : { when: condition }),
+        ...(e.data.priority === undefined ? {} : { priority: e.data.priority }),
+        ...(c.data.category === undefined ? {} : { group: c.data.category }),
+      },
+    ]
+  })
+}
 
 const MAC = navigator.platform.startsWith('Mac')
 
@@ -88,19 +92,24 @@ function pressed(chord: string, e: KeyEvent): boolean {
 }
 
 /**
- * The binding `event` triggers when the canvas is in `contexts`: among the bindings of active contexts whose chord was
- * pressed, the one of the highest-priority context. Nothing while an input method is composing, whose keys pick
- * characters.
+ * The binding `event` triggers in `context`: among the bindings whose `when` holds and whose chord was pressed, the one
+ * whose active modes rank highest, then the one of higher priority, then the first listed. Nothing while an input
+ * method is composing, whose keys pick characters.
  */
-export function matchKey<B extends KeyBinding>(event: KeyEvent, contexts: ReadonlySet<KeyContext>, keymap: readonly B[]): B | undefined {
+export function matchKey<B extends KeyBinding>(event: KeyEvent, context: WhenContext, keymap: readonly B[]): B | undefined {
   if (event.isComposing) return undefined
   let found: B | undefined
-  let rank = 0
+  let rank = -1
+  let priority = 0
   for (const binding of keymap) {
-    const priority = Math.max(0, ...binding.when.filter((c) => contexts.has(c)).map((c) => CONTEXT_PRIORITY[c]))
-    if (priority > rank && binding.keys.some((chord) => pressed(chord, event))) {
+    const condition = when(binding.when)
+    if (!condition.test(context) || !binding.keys.some((chord) => pressed(chord, event))) continue
+    const mode = Math.max(0, ...condition.keys.filter((k) => when(k).test(context)).map((k) => CONTEXT_PRIORITY[k] ?? 0))
+    const p = binding.priority ?? 0
+    if (mode > rank || (mode === rank && p > priority)) {
       found = binding
-      rank = priority
+      rank = mode
+      priority = p
     }
   }
   return found

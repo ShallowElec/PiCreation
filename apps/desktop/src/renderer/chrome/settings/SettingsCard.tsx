@@ -10,7 +10,7 @@ import { duration } from '../../motion'
 import { sparkle, sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
 import { browsing } from '../FileBrowser'
-import { GROUPS, SECTIONS, sectionOf } from './sections'
+import { groupsOf, sectionOf, useSections, type SectionDef } from './sections'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 /** How long, in ms, one page takes to give way to the next, and the highlight to glide to it. */
@@ -29,12 +29,13 @@ export function SettingsCard({
   onClose,
 }: {
   store: Store
-  /** An id from SECTIONS; an unknown one opens the first section. */
+  /** A section's id; an unknown one opens the first section. */
   section: string
   onSection(id: string): void
   onClose(): void
 }) {
-  const current = sectionOf(section).id
+  const sections = useSections(store)
+  const current = sectionOf(sections, section).id
   const card = useRef<HTMLDivElement>(null)
   const scrim = useRef<HTMLDivElement>(null)
   const [closing, setClosing] = useState(false)
@@ -166,14 +167,16 @@ export function SettingsCard({
         <nav ref={nav} className="settings-nav">
           <h2>设置</h2>
           <span ref={mark} className="settings-nav-mark" aria-hidden="true" />
-          {GROUPS.map((g) => (
+          {groupsOf(sections).map((g) => (
             <div key={g} className="settings-nav-group" role="group" aria-label={g}>
               <h3>{g}</h3>
-              {SECTIONS.filter((s) => s.group === g).map((s) => (
-                <button key={s.id} aria-current={s.id === current} onClick={() => onSection(s.id)}>
-                  {s.name}
-                </button>
-              ))}
+              {sections
+                .filter((s) => s.group === g)
+                .map((s) => (
+                  <button key={s.id} aria-current={s.id === current} onClick={() => onSection(s.id)}>
+                    {s.name}
+                  </button>
+                ))}
             </div>
           ))}
         </nav>
@@ -190,7 +193,7 @@ export function SettingsCard({
                   className={`settings-page${id === pages.current ? '' : ' leaving'}`}
                   inert={id !== pages.current}
                 >
-                  <Page store={store} id={id} />
+                  <Page store={store} section={sectionOf(sections, id)} />
                 </div>
               ),
           )}
@@ -203,8 +206,8 @@ export function SettingsCard({
   )
 }
 
-function Page({ store, id }: { store: Store; id: string }) {
-  const { name, intro, Component } = sectionOf(id)
+function Page({ store, section }: { store: Store; section: SectionDef }) {
+  const { name, intro, Component } = section
   return (
     <>
       <header className="settings-head">

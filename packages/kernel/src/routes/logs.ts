@@ -6,5 +6,6 @@ export function logsRoutes({ logs }: KernelParts): Handlers<typeof logsCalls> {
   return {
     logs: () => logs.state(),
     markLogsSeen: () => logs.markSeen(),
+    logPageError: (where, message) => logs.add('page', 'error', `${where}: ${message}`),
   }
 }
