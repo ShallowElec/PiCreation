@@ -522,6 +522,7 @@ describe('tokens and their scopes', () => {
     ['editor', 'siteOffer', ['https://acme.invalid/m/1'], 403, 'forbidden'],
     ['editor', 'downloadModel', [{ offer: 'o', files: ['f'] }], 403, 'forbidden'],
     ['editor', 'captureDownload', [{ site: 'acme', page: 'p', url: 'u', filename: 'f' }], 403, 'forbidden'],
+    ['editor', 'clearSiteLogin', ['acme'], 403, 'forbidden'],
   ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
     const { token } = await makeToken([...ROLES[role]])
     const { status: got, body } = await callAs(token, name, ...args)

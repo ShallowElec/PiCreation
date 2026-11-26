@@ -70,4 +70,9 @@ export const sitesCalls = {
   identifyModel: call('manage', z.string()).returns<SiteOffer | null>(),
   /** Asks the sites the library's models came from for newer versions; what they have shows in `ModelsState.updates`. */
   checkModelUpdates: call('manage').returns(),
+  /**
+   * Signs the kernel out of the site `site`: removes the API token saved for it, and only that credential of its plugin.
+   * A shell clears the site window's own session itself (`clearSiteSession`).
+   */
+  clearSiteLogin: call('manage', z.string()).returns(),
 } satisfies CallTable

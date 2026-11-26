@@ -26,7 +26,7 @@ export interface SiteReader {
 /** A site's failed answer to a request the kernel made, naming the host, and the token when it may be the cause. */
 function failed({ auth }: Site, url: string, status: number, signedIn: boolean): KernelError {
   const denied = auth && (status === 401 || status === 403)
-  const hint = !denied ? '' : signedIn ? '，请检查插件设置里的 API 令牌' : '；这个模型可能需要登录，可以在插件设置里填写 API 令牌'
+  const hint = !denied ? '' : signedIn ? '，请检查设置「网站」中的 API 令牌' : '；这个模型可能需要登录，可以在设置「网站」中填写 API 令牌'
   return new KernelError('unavailable', `${new URL(url).host} 回答 HTTP ${status}${hint}`)
 }
 
