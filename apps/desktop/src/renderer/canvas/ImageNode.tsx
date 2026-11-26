@@ -237,7 +237,6 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         <div className="pile">
           <div className="card">{still && <img src={src(still)} alt={p.name} draggable={false} />}</div>
         </div>
-        {currentLiked && <span className="liked" aria-label="喜欢" />}
       </div>
     )
   }

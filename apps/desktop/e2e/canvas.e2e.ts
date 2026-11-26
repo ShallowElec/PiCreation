@@ -267,6 +267,8 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
     await makePicture(window, [0.3, 0.3], '甲')
     await makePicture(window, [0.6, 0.3], '乙')
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    await node(window, '乙').click()
+    await window.keyboard.press('l')
     await window.mouse.click(40, 600)
     await window.keyboard.press('Control+a')
     await window.getByRole('button', { name: /^编组/ }).click()
@@ -289,6 +291,9 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
     await zoomOut(1)
     await expect(window.locator('.node.block')).toHaveCount(2)
     expect(Math.abs((await height()) - far)).toBeLessThan(1)
+    // A heart is wider than a block this far out, so a liked block is outlined instead.
+    await expect(window.locator('.node.block.is-liked')).toHaveCount(1)
+    await expect(window.locator('.node.block .liked')).toHaveCount(0)
   } finally {
     await app.close()
   }

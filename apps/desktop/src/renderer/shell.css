@@ -384,6 +384,11 @@ button:disabled {
   background: oklch(0.78 0.14 18);
 }
 
+/* A liked block is tinted around, like a dot: the heart would cover most of it and spill onto its neighbours. */
+.node.block.is-liked .card {
+  outline: calc(1.5px * var(--inv)) solid oklch(0.78 0.14 18);
+}
+
 /* A failed picture says so at any distance. */
 .node.dot.failed {
   background: var(--sr-err);
