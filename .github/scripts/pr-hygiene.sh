@@ -15,7 +15,8 @@ SKIP_PATHS='^docs/|\.md$|(^|/)(pnpm-lock\.yaml|uv\.lock)$|^\.github/scripts/pr-h
 TEST_FN='\b(it|test|describe|suite|bench)'
 TESTS='(^|/)(test|tests|e2e|__snapshots__|fixtures)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$|_test\.(go|py)$'
 FAKE_DONE='(//|#|/\*|^[[:space:]]*\*).*\b(in a real (implementation|app|application|world|scenario|system)|in production,? (you|we) would|for now|placeholder|simplified (version|implementation|logic)|for simplicity)\b'
-MARKDOWN_ALLOWED='^(README|CONTRIBUTING|AGENTS|ARCHITECTURE|CLAUDE)(\.zh-CN)?\.md$|(^|/)README(\.zh-CN)?\.md$|^\.github/'
+# Agent skills (SKILL.md and its references/) are part of the product, read by agents at run time, not docs.
+MARKDOWN_ALLOWED='^(README|CONTRIBUTING|AGENTS|ARCHITECTURE|CLAUDE)(\.zh-CN)?\.md$|(^|/)README(\.zh-CN)?\.md$|^\.github/|(^|/)skills/[a-z0-9-]+/(SKILL|references/[a-z0-9-]+)\.md$'
 CODE_MARKERS="$TEST_FN\.only\(|$TEST_FN\.skip\([[:space:]]*['\"\`]|\b(TODO|FIXME)\b|^[[:space:]]*debugger;?[[:space:]]*$"
 
 failed=0

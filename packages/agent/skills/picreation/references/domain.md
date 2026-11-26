@@ -1,0 +1,68 @@
+# PiCreation
+
+PiCreation is a local-first AI image workbench. A project is one infinite canvas of pictures that feed each other: each picture carries the recipe that makes it, and lines between pictures carry one picture into another's run. People drive it with the mouse and with one-sentence requests to an agent; both change the same document, and every change, yours included, goes through the same commands and the same undo.
+
+## The canvas
+
+- **Pictures** (图). A picture is a stack: every run it had is kept as a result, the current one on top. A video is a picture that moves. A picture dragged or pasted in from elsewhere is imported: it has no recipe of its own unless its file carried one, and it is never run until it gets one.
+- **Liked** (喜欢). Picking is one mark, liked or not, on a result. Comparing, filtering and exporting keep to the liked ones.
+- **Variants**. A picture made as a variant of another remembers which one.
+- **Frames** (分组). A frame is a named area. A picture belongs to the frame its middle is in, so moving it out takes it out of the group. A collapsed frame shows as a small card and hides its pictures. People use frames as landmarks and say "这组" for the pictures of one.
+- **The view**. Each page has its own viewport and selection. "This", "these" and "这几张" mean the selection; without one they mean the pictures in view. Pictures out of view are summed up in clusters.
+- **Handles**. Pictures, frames, runs and tasks are named by short handles such as `p12`, `f3`, `r7` and `t2`, stable for the session. Use them in every call; they are not shown to people, who know pictures by name and place.
+- **Comparing**. Two to four pictures side by side, on the page of the person who asked.
+
+## The recipe
+
+Every made picture has a recipe. The recipe bar (配方条) under a selected picture holds what most runs need:
+
+- description (描述): the prompt;
+- model (模型);
+- size (尺寸): width and height, 64 to 4096 pixels each;
+- count (张数): how many results one run makes, 1 to 4;
+- negative (负面): what must not appear;
+- seed (种子): a fixed number repeats a result, none draws a new one each run;
+- what it makes: a picture, or a video with its length and frame rate, when the model can.
+
+Opening a picture shows the settings rarely touched, as cards: sampling (sampler, scheduler, steps, CFG, shift), LoRAs, the model's tier and VAE, and the inputs. Double-clicking empty canvas starts a new picture with the same bar.
+
+A picture is out of date when its current result was made from a different recipe or from different input pictures than it has now. Running it again makes a new result on top of the stack; the older ones stay.
+
+## Lines between pictures
+
+A line feeds the picture it leaves into the run of the picture it reaches, in one role (the socket it plugs into):
+
+- reference (参考): the run takes the picture as a reference for subject or style. A picture can have many.
+- init (重绘): the run redraws this picture. One per picture. The recipe's strength, 0 to 1, is how far the redraw may move from it.
+- control (构图): the run follows this picture's layout. One per picture. Control has its own strength (0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
+- first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
+
+A picture offers only the sockets its model can use. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
+
+## Edit steps
+
+After a picture is made it can go through edit steps, in order, left to right on its timeline:
+
+- inpaint (局部重绘): redraws a painted area, with its own prompt and strength;
+- outpaint (扩图): adds pixels on each side and draws them to fit;
+- upscale (放大): enlarges by a factor of 1 to 4, adding detail by its strength (0 only resizes);
+- adjust (裁剪和调色): crop, turn, flip, brightness, contrast and saturation;
+- and the steps plugins add.
+
+Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. A video has no edit steps.
+
+## Backends, models and costs
+
+Models come from backends that plugins add: local engines on this machine's GPU, and cloud platforms. A local run costs nothing but time; a cloud model has a price per result, known before the run when its backend says. A run costs its price times its count, and every result records what it cost. Edit steps that call an engine cost what those calls cost.
+
+The project's spend is what the results still in the project cost, so deleting a picture takes its cost out. The person sets one budget, an amount in one currency, that every project is held to; a run that would take the spend past it is asked about first. Costs in other currencies do not count against it, since there are no exchange rates.
+
+An agent's own model use counts as well, in USD, and each agent turn has a cap: the person's turn cap, or the cap of the plan they approved. When the turn reaches it, the turn stops; runs already started keep going, since their money is committed. Every action of a turn and its cost are listed in the turn's receipt.
+
+## What needs the person
+
+Reading and editing happen at once. Running, which may spend money, happens at once while it fits the approved plan or allowance and the budget; otherwise the person is asked. Deleting is asked about unless the approved plan named what to delete. Questions appear on the person's page next to what caused them; one nobody answers in time, or that nobody is there to answer, counts as no. Installing plugins, credentials and permission settings are not open to agents at all.
+
+## Undo
+
+Everything an agent changes in one turn (for an external agent, one task) is one undo step, named after the request, also when the person edits in between: undoing the turn takes back exactly its changes, and the person's later edits survive. When undoing it would delete something someone edited since, the person is asked first. A finished run's results are not an undo step: undo takes back the edits around a run, never the run, so results already made stay until deleted.

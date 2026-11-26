@@ -1,0 +1,56 @@
+# PiCreation tools
+
+Which tool fits which need. Each tool's schema is in the tool list; this page says when to reach for it. Items are named by handles (`p12` pictures, `f3` frames, `r7` runs, `t2` tasks). Results are short; a long list ends with how to ask for the next page.
+
+## Looking
+
+| Tool           | Use it to                                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `canvas_view`  | See what the person sees: viewport, selection, the pictures in view in compact form, clusters out of view, frames, the budget and what this turn spent. |
+| `find_items`   | Find pictures by text in their prompt or name, model, seed, date, liked or frame, also out of view.                                                     |
+| `inspect_item` | Read one picture in full: recipe, inputs and their roles, results (with small images when asked), edit steps.                                           |
+| `find_models`  | Pick a model: what each backend offers, its price, what it can do, its base model, and whether it is ready or missing a key.                            |
+
+Start from `canvas_view` when the request points at the canvas ("these", "这组", "the left ones"). Use `find_items` when it names pictures by what they show or how they were made. Ask for images only when the answer depends on what a picture looks like: text is cheaper.
+
+## Changing
+
+| Tool              | Use it to                                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `create_pictures` | Add pictures with recipes, near the view or beside given items, optionally fed by lines from existing ones. |
+| `edit_recipes`    | Change the recipes of several pictures at once: replace or append to the prompt, model, size, count, seed.  |
+| `connect`         | Draw, remove or re-role a line between two pictures (reference, init, control), and set its strength.       |
+| `arrange`         | Move, align and distribute pictures, group them into a named frame, rename them.                            |
+| `set_liked`       | Like or unlike results.                                                                                     |
+| `edit_steps`      | Add, change or remove edit steps (inpaint, outpaint, upscale, adjust, and those plugins add) on pictures.   |
+| `delete_items`    | Delete pictures. Asks the person unless an approved plan named them.                                        |
+| `show`            | Move the person's camera to pictures, or open a comparison of 2–4 of them. Changes nothing in the document. |
+
+Creating a picture does not run it. Changing a recipe does not run it either: the picture becomes out of date until it is generated. One call over many items is better than many calls over one each.
+
+Examples:
+
+- "把这组都换成夜景": `edit_recipes {"items": ["p1","p2","p3","p4"], "prompt": {"append": ", at night"}}`; then generate them if the person wants results.
+- "用这张当参考再画一张猫": `create_pictures {"count": 1, "prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}`.
+- "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
+- "放大一倍": `edit_steps {"items": ["p3"], "add": {"kind": "upscale", "factor": 2}}`.
+
+## Running
+
+| Tool           | Use it to                                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| `propose_plan` | Before paid or multi-step work: show the person the steps, the pictures they touch and the estimate, and wait. |
+| `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                 |
+| `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.    |
+
+A plan the person accepts sets the cap the turn may spend and the deletions it may make without asking again. A declined plan means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
+
+## External agents only
+
+| Tool         | Use it to                                                                                                 |
+| ------------ | --------------------------------------------------------------------------------------------------------- |
+| `start_task` | Name the request first; pass its handle as the turn of every later call, so all of it undoes as one step. |
+
+## When a call fails
+
+Errors say what to do next. `denied` and a declined question mean the person or their settings said no: tell them, do not try another way round. `stale` means the pictures changed since you looked: read them again, then decide. An unknown handle means the item is gone or never was: find it again.
