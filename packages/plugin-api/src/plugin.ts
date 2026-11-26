@@ -1,4 +1,5 @@
 import type { Backend } from './backend'
+import type { AgentToolHandler } from './contributions/agentTools'
 import type { Exporter } from './contributions/exporters'
 import type { Importer } from './contributions/importers'
 import type { EditStepRunner } from './editSteps'
@@ -96,5 +97,9 @@ export interface PluginContext extends PluginServices {
   readonly importers: {
     /** Reads recipes for the importer the manifest declares under `contributes.importers` with this id; throws for any other id. */
     register(id: string, importer: Importer): void
+  }
+  readonly agentTools: {
+    /** Runs the agent tool the manifest declares under `contributes.agentTools` with this name; throws for any other name. */
+    register(name: string, handler: AgentToolHandler): void
   }
 }

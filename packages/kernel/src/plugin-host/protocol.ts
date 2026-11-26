@@ -22,6 +22,8 @@ export interface HostedPlugin {
   importers: string[]
   /** The command ids its manifest declares; it may register a handler for these only. */
   commands: string[]
+  /** The agent tool names its manifest declares; it may register a handler for these only. */
+  agentTools: string[]
   /** The environment variables its manifest declares (`capabilities.env`), which its process gets besides the usual. */
   env: string[]
 }

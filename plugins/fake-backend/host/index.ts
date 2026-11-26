@@ -166,6 +166,13 @@ export function activate(context: PluginContext): void {
     },
   }
   context.backends.register(backend)
+
+  // A tool for agents, so the app's tests reach a plugin's agent tool through its process.
+  context.agentTools.register('name_pictures', async (args, { document }) => {
+    const { items, name } = args as { items: string[]; name: string }
+    for (const id of items) await document.execute('node.setParams', { id, params: { name } })
+    return { text: `Named ${items.length} pictures "${name}".` }
+  })
 }
 
 /**

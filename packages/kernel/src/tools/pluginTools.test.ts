@@ -1,0 +1,316 @@
+import type { Actor, Effect } from '@picreation/core'
+import type { Capabilities } from '@picreation/plugin-api'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { KeptRuns } from '../keptRuns'
+import { Ledger } from '../ledger'
+import { NodeTypes } from '../nodeTypes'
+import { Grants } from '../permissions'
+import { pluginApi, type PluginApiServices } from '../pluginApi'
+import { PluginHost, type HostEvents } from '../pluginHost'
+import { Project } from '../project'
+import { Session, type SessionBackends } from '../session'
+import type { Contribution } from '../shared/api'
+import type { AskAnswer } from '../shared/ask'
+import { Dispatcher, type Tier } from './dispatcher'
+import { PluginTools, type PluginToolsOptions } from './pluginTools'
+import { ToolRegistry } from './registry'
+
+const unused = () => {
+  throw new Error('not used by these tests')
+}
+const backends: SessionBackends = {
+  runner: () => ({ generate: unused, edit: unused, passes: unused }),
+  check: unused,
+  priced: () => false,
+  checkEdit: unused,
+  newRecipe: unused,
+  provenance: () => undefined,
+  embed: unused,
+  pipeline: unused,
+}
+
+let dir: string
+let session: Session
+let host: PluginHost | undefined
+/** The plugin source of the last `setup`, and the plugins it counts as running. */
+let tools: PluginTools
+const running = new Set<string>()
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-plugin-tools-'))
+})
+afterEach(async () => {
+  await host?.stop()
+  host = undefined
+  await session.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const ITEMS = { type: 'object', properties: { items: { type: 'array', items: { type: 'string', 'x-picreation-handle': 'p' } } } }
+
+const declared = (id: string, effect: Effect, plugin = 'test.paint'): Contribution<'agentTools'> => ({
+  plugin,
+  version: '1.0.0',
+  enabled: true,
+  builtIn: false,
+  kind: 'agentTools',
+  id,
+  data: { title: id, description: `Does ${id}.`, effect, input: ITEMS },
+})
+
+type PluginToolsInvoke = PluginToolsOptions['invoke']
+
+/** What a fake plugin process does for a call: the arguments it got and the call id it writes under. */
+type Handler = (args: { items: string[] }, call: string) => Promise<unknown>
+
+/** A project with two pictures, a registry, dispatcher and plugin source over `invoke`, and a model that knows p1, p2. */
+async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToolsInvoke; answer?: AskAnswer['action'] }) {
+  const grants = new Grants()
+  let ids = 0
+  session = new Session(
+    await Project.open(dir, 'p', '0.1.0'),
+    backends,
+    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    () => `id${++ids}`,
+    await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
+    grants,
+    new NodeTypes([]),
+    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+  )
+  const add = () => {
+    const outcome = session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+  const pictures = [add(), add()]
+  const registry = new ToolRegistry()
+  registry.register({
+    name: 'look',
+    title: '查看',
+    description: 'Lists the pictures with their handles.',
+    effect: 'read',
+    input: z.object({}),
+    source: 'builtin',
+    run: async (_, ctx) => ({ text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }),
+  })
+  running.clear()
+  for (const t of o.tools) running.add(t.plugin)
+  const warnings: string[] = []
+  tools = new PluginTools({
+    registry,
+    declared: () => o.tools,
+    running: (plugin) => running.has(plugin),
+    invoke: o.invoke,
+    warn: (message) => warnings.push(message),
+  })
+  tools.sync()
+  const asked: string[] = []
+  const dispatcher = new Dispatcher({
+    registry,
+    session: () => session,
+    grants,
+    spend: { run: unused },
+    ask: async (request) => {
+      asked.push(request.title)
+      const action = o.answer ?? 'accept'
+      return action === 'accept' ? { action, values: {} } : { action }
+    },
+    error: () => undefined,
+  })
+  const caller = { actor: 'agent:a' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
+  const call = (name: string, args: unknown, tier: Tier = 'run') => dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+  await call('look', {})
+  return { pictures, registry, warnings, asked, call }
+}
+
+/** A plugin process that runs `handler` for every call. */
+const answering =
+  (handler: Handler): PluginToolsInvoke =>
+  (_plugin, _target, _method, [args, call]) =>
+    handler(args as { items: string[] }, call as string)
+
+const nameOf = (id: string) => session.bus.document.nodes[id]?.params['name']
+
+describe('PluginTools', () => {
+  it('offers a plugin’s tools under its name while its process runs, and takes them back when it stops', async () => {
+    const { registry } = await setup({
+      tools: [declared('cut_out', 'edit')],
+      invoke: answering(async () => ({ text: 'ok' })),
+    })
+    expect(registry.list('mcp').map((d) => d.name)).toEqual(['look', 'paint_cut_out'])
+    running.clear()
+    tools.sync()
+    expect(registry.list('mcp').map((d) => d.name)).toEqual(['look'])
+  })
+
+  it('shows the model the plugin’s schema with every object closed and the handle marks taken out', async () => {
+    const { registry } = await setup({ tools: [declared('cut_out', 'edit')], invoke: answering(async () => ({ text: 'ok' })) })
+    const schema = registry.schema(registry.get('paint_cut_out')!)
+    expect(schema).toMatchObject({ type: 'object', additionalProperties: false })
+    expect(JSON.stringify(schema)).not.toContain('x-picreation-handle')
+  })
+
+  it.each([
+    ['a field it does not take', { items: ['p1'], colour: 'red' }],
+    ['a raw id where a handle goes', { items: ['id1'] }],
+  ])('refuses %s before the plugin hears of the call', async (_, args) => {
+    const calls: unknown[] = []
+    const { call } = await setup({
+      tools: [declared('cut_out', 'edit')],
+      invoke: answering(async (given) => {
+        calls.push(given)
+        return { text: 'ok' }
+      }),
+    })
+    expect(await call('paint_cut_out', args)).toMatchObject({ isError: true })
+    expect(calls).toEqual([])
+  })
+
+  it.each<[string, Effect, Tier, AskAnswer['action'], 'runs' | 'asks' | 'refused']>([
+    ['an edit with a read-only connection', 'edit', 'read', 'accept', 'refused'],
+    ['a run with a connection that may not spend', 'run', 'edit', 'accept', 'refused'],
+    ['a delete the person declines', 'destructive', 'edit', 'decline', 'refused'],
+    ['a delete the person approves', 'destructive', 'edit', 'accept', 'asks'],
+    ['an edit with a connection that may edit', 'edit', 'edit', 'accept', 'runs'],
+  ])('holds a plugin tool to its effect as an app tool: %s', async (_, effect, tier, answer, expected) => {
+    let ran = false
+    const { call, asked } = await setup({
+      tools: [declared('act', effect)],
+      answer,
+      invoke: answering(async () => {
+        ran = true
+        return { text: 'done' }
+      }),
+    })
+    const result = await call('paint_act', { items: ['p1'] }, tier)
+    expect({ ran, asked: asked.length > 0, isError: result.isError === true }).toEqual({
+      ran: expected !== 'refused',
+      asked: expected !== 'runs' && effect === 'destructive',
+      isError: expected === 'refused',
+    })
+  })
+
+  it('puts what the plugin writes in the calling turn, so one undo takes back the turn with it', async () => {
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        for (const id of items) tools.execute('test.paint', call, 'node.setParams', { id, params: { name: '夜景' } })
+        return { text: 'renamed' }
+      }),
+    })
+    const [a, b] = set.pictures as [string, string]
+    // The agent's own write in the same turn, before the plugin's.
+    session.bus.execute({ command: 'node.move', args: { moves: [{ id: b, position: { x: 9, y: 9 } }] }, actor: 'agent:a', turn: 't1' })
+    expect(await set.call('paint_rename', { items: ['p1'] })).toEqual({ text: 'renamed' })
+    expect(nameOf(a)).toBe('夜景')
+    expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
+  })
+
+  it.each<[string, Effect, boolean]>([
+    ['an approved destructive tool', 'destructive', true],
+    ['an edit tool', 'edit', false],
+  ])('lets the plugin delete in %s only', async (_, effect, deleted) => {
+    const set = await setup({
+      tools: [declared('drop', effect)],
+      invoke: answering(async ({ items }, call) => {
+        const outcome = tools.execute('test.paint', call, 'node.delete', { ids: items })
+        return { text: outcome?.ok ? 'deleted' : `refused: ${outcome?.ok === false ? outcome.code : 'no call'}` }
+      }),
+    })
+    await set.call('paint_drop', { items: ['p1'] }, 'edit')
+    expect(session.bus.document.nodes[set.pictures[0]!] === undefined).toBe(deleted)
+  })
+
+  it('runs no command for a call that is over, or for another plugin', async () => {
+    let seen = ''
+    const { call } = await setup({
+      tools: [declared('look_around', 'edit')],
+      invoke: answering(async (_, id) => {
+        seen = id
+        return { text: 'ok' }
+      }),
+    })
+    await call('paint_look_around', { items: ['p1'] })
+    expect(tools.execute('test.paint', seen, 'node.move', { moves: [] })).toBeUndefined()
+    expect(tools.execute('test.other', seen, 'node.move', { moves: [] })).toBeUndefined()
+  })
+
+  it('tells the model the plugin stopped when its process goes away during a call', async () => {
+    const set = await setup({
+      tools: [declared('cut_out', 'edit')],
+      invoke: async () => {
+        running.clear()
+        throw new Error('插件进程意外退出，正在重启')
+      },
+    })
+    expect(await set.call('paint_cut_out', { items: ['p1'] })).toEqual({
+      isError: true,
+      text: expect.stringContaining('The plugin that provides paint_cut_out stopped during the call'),
+    })
+  })
+
+  it('leaves out a tool whose name another tool has, and says so', async () => {
+    const { registry, warnings } = await setup({
+      tools: [declared('cut_out', 'edit', 'a.paint'), declared('cut_out', 'edit', 'b.paint')],
+      invoke: answering(async () => ({ text: 'ok' })),
+    })
+    expect(registry.get('paint_cut_out')?.source).toBe('plugin:a.paint')
+    expect(warnings).toEqual([expect.stringContaining('left out agent tool cut_out of plugin b.paint')])
+  })
+})
+
+describe('a plugin tool through the plugin host', () => {
+  it('runs the fake backend’s tool in its process, which names the pictures in the agent’s turn', { timeout: 20_000 }, async () => {
+    const plugin = fileURLToPath(new URL('../../../../plugins/fake-backend/', import.meta.url))
+    const manifest = JSON.parse(await readFile(join(plugin, 'manifest.json'), 'utf8')) as {
+      id: string
+      capabilities: Capabilities
+      contributes: { agentTools: { name: string; title: string; description: string; effect: Effect; input: Record<string, never> }[] }
+    }
+    const [tool] = manifest.contributes.agentTools.map(({ name, ...data }) => ({ ...declared(name, data.effect, manifest.id), data }))
+    // The facade as the kernel runs it, for the one method a tool's writes take.
+    const api = pluginApi({ agentTools: { execute: (...args) => tools.execute(...args) } } as PluginApiServices)
+    const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const, dir: plugin, capabilities: manifest.capabilities }
+    const events: HostEvents = {
+      catalog: () => {},
+      library: () => {},
+      status: () => {},
+      log: () => {},
+      shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
+      api: async (_, method, args) => (method === 'agentTools.execute' ? api.call(caller, method, args) : undefined),
+      emit: () => {},
+      exited: () => {},
+    }
+    host = new PluginHost(
+      {
+        id: manifest.id,
+        entry: join(plugin, 'host', 'index.ts'),
+        dataDir: dir,
+        settings: {},
+        credentials: {},
+        backends: ['fake'],
+        editSteps: [],
+        exporters: [],
+        importers: [],
+        commands: [],
+        agentTools: [tool!.id],
+        env: [],
+      },
+      events,
+    )
+    const started = host
+    await expect.poll(() => started.status(), { timeout: 10_000 }).toEqual({ state: 'active' })
+    const set = await setup({ tools: [tool!], invoke: (_, target, method, args, options) => started.invoke(target, method, args, options) })
+    expect(await set.call('fake_backend_name_pictures', { items: ['p1', 'p2'], name: '海边' })).toEqual({
+      text: 'Named 2 pictures "海边".',
+    })
+    expect(set.pictures.map(nameOf)).toEqual(['海边', '海边'])
+    expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(set.pictures.map(nameOf)).toEqual(['灯塔', '灯塔'])
+  })
+})

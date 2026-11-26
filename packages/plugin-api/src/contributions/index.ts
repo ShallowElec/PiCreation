@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { agentProviders } from './agentProviders'
+import { agentTools } from './agentTools'
 import { backends } from './backends'
 import { commands } from './commands'
 import { credentials } from './credentials'
@@ -22,6 +23,7 @@ import { toolFolders } from './toolFolders'
 /** Every kind a manifest may declare under `contributes`. A new kind is a file of its own and a line here. */
 export const KINDS = {
   agentProviders,
+  agentTools,
   backends,
   commands,
   credentials,
