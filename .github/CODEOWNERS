@@ -21,3 +21,6 @@
 # Waiving a rule of the plugin scan is the maintainer's call, whoever owns the plugin. The last match wins,
 # so this line stays below the plugin folders.
 /plugins/*/scan-waivers.json @xycld
+
+# Blocking a plugin version is the maintainer's call too.
+/plugins/blocked.json @xycld

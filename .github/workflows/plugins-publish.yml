@@ -1,0 +1,65 @@
+name: Publish plugins
+
+# Publishes the plugin catalog the app installs from (.github/scripts/plugins/pack.mjs) to the release `plugins`: an
+# archive per plugin version, catalog.json and its signature catalog.json.sig. Archives are uploaded before the catalog
+# that names them, and never replaced: a version already published with other bytes fails pack.mjs, and an archive
+# name the release already has fails the upload. Only the catalog and its signature are replaced. Run by hand for the
+# first publish, or to sign the catalog again.
+on:
+  push:
+    branches: [main]
+    paths: ['plugins/**']
+  workflow_dispatch:
+
+# Two runs at once could each miss the other's archives in the catalog they read, so they queue.
+concurrency:
+  group: plugins-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+# Bash with pipefail rather than the default sh, so a command failing in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # pack.mjs reads manifests with @picreation/plugin-api's own source, which needs its dependencies.
+      - run: pnpm install --frozen-lockfile
+      # Not the latest release, which is the app's: the app's updater reads that one.
+      - name: Make the release on its first run
+        run: gh release view plugins > /dev/null 2>&1 || gh release create plugins --target "$GITHUB_SHA" --latest=false --title 'Plugins' --notes 'The plugin catalog the app installs from.'
+      - name: Read the published catalog
+        run: |
+          assets=$(gh release view plugins --json assets --jq '.assets[].name')
+          if grep -qxF catalog.json <<< "$assets"; then
+            gh release download plugins --pattern catalog.json --dir published
+          fi
+      - name: Pack
+        env:
+          PLUGIN_CATALOG_KEY: ${{ secrets.PLUGIN_CATALOG_KEY }}
+        run: |
+          if [ -f published/catalog.json ]; then set -- published/catalog.json; fi
+          node .github/scripts/plugins/pack.mjs dist "$@" > fresh.txt
+          echo "New archives: $(tr '\n' ' ' < fresh.txt)" >> "$GITHUB_STEP_SUMMARY"
+      # The archive paths are dist/<id>-<version>.zip, whose ids and versions the manifest schema keeps free of spaces.
+      - name: Upload
+        run: |
+          fresh=$(cat fresh.txt)
+          if [ -n "$fresh" ]; then gh release upload plugins $fresh; fi
+          gh release upload plugins dist/catalog.json dist/catalog.json.sig --clobber

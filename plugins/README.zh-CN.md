@@ -12,7 +12,7 @@
 - 光看 manifest 看不出插件做什么时，写一份 `README.md`。
 - 在 [.github/CODEOWNERS](../.github/CODEOWNERS) 里加一行，写明插件的负责人，由他审查插件的改动。
 
-已经发布过的插件，每次改动都要提高 `version`。
+合并进 `main` 后，每个插件的压缩包和应用安装时读取的签名目录会发布出去（`.github/workflows/plugins-publish.yml`）。已发布的版本不再改变，所以压缩包里的内容（测试、`node_modules`、`package.json` 和 `tsconfig.json` 以外的文件）每次改动都要提高 `version`，否则发布会失败。[blocked.json](blocked.json) 列出应用要停用的插件版本，每项是 `{ "id", "versions", "reason" }`：`versions` 是 `*`、一个版本号或一个 caret 范围，`reason` 用中文写给用户看。
 
 ## 能力
 
