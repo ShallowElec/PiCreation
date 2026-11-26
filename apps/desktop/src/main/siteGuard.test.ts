@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
+import { capturedDownload, cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
 const RULE = { hosts: ['huggingface.co'], signIn: ['accounts.google.com'], downloads: ['/:owner/:name/resolve/*'] }
 
@@ -42,6 +42,23 @@ it.each([
     ],
   }
   expect(listedFile(offer, filename)).toBe(id)
+})
+
+it.each([
+  ['a model file from a download path', ['https://huggingface.co/a/b/resolve/main/x', 'https://cdn-lfs.hf.co/x'], 'x.safetensors', true],
+  ['a model file whose extension is in capitals', ['https://huggingface.co/a/b/resolve/main/x'], 'X.SAFETENSORS', true],
+  ['a picture from a download path', ['https://huggingface.co/a/b/resolve/main/x'], 'cover.png', false],
+  [
+    'a model file whose chain starts off the download paths',
+    ['https://huggingface.co/a/b', 'https://huggingface.co/a/b/resolve/main/x'],
+    'x.safetensors',
+    false,
+  ],
+  ['a model file linked straight to where it is stored', ['https://cdn-lfs.hf.co/a/b/resolve/main/x'], 'x.safetensors', false],
+  ['a model file from a download path over http', ['http://huggingface.co/a/b/resolve/main/x'], 'x.safetensors', false],
+  ['a download with no chain', [], 'x.safetensors', false],
+])('captures only downloads that start on a declared path: %s', (_, chain, filename, taken) => {
+  expect(capturedDownload(RULE, chain, filename)).toBe(taken ? chain[0] : undefined)
 })
 
 it('builds the cookie header from the site’s own cookies only', () => {

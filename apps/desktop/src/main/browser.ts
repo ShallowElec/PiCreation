@@ -7,6 +7,8 @@
  * Cloudflare clearance go with them, until the kernel answers with an offer. Then the site preload shows its button;
  * pressing it lists the offer's groups (a model folder or a set of parts, downloaded whole) and files, and the one picked
  * goes to the kernel's queue by id (`downloadModel`), with the site's own cookies. A file the site itself starts downloading goes there the same way when the offer lists it.
+ * A site with no API has capture pages instead, which show no button: there a model file the site itself starts
+ * downloading from one of its download paths goes to the queue by its address (`captureDownload`).
  */
 import { join } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, Menu, session, shell, type Session, type WebContents } from 'electron'
@@ -20,10 +22,10 @@ import {
   type SiteShellRule,
 } from '@picreation/kernel/shared/sites'
 import { siteChannels } from '../shared/site'
-import { cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
+import { capturedDownload, cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
 /** The kernel calls the browser makes. */
-export type SiteKernel = Pick<Calls, 'siteRules' | 'siteStep' | 'downloadModel'>
+export type SiteKernel = Pick<Calls, 'siteRules' | 'siteStep' | 'downloadModel' | 'captureDownload'>
 
 /** The rounds of requests a page may take, as many as a site rule may ask for, so a rule cannot keep a window busy. */
 const ROUNDS = 4
@@ -73,6 +75,8 @@ export function siteBrowser(kernel: SiteKernel) {
   const prepared = new Set<string>()
   /** The offer on each site window's page, by its web contents. */
   const shown = new Map<number, SiteOffer>()
+  /** The capture page each site window shows, by its web contents, whose own downloads go to the queue. */
+  const capturing = new Map<number, string>()
   /** The lookup that counts for each window, by its web contents: one for a page left since is ignored. */
   const looking = new Map<number, object>()
 
@@ -88,6 +92,13 @@ export function siteBrowser(kernel: SiteKernel) {
     return queued.length ? '已加入下载队列' : '模型库中已有'
   }
 
+  /** Hands a download the site started on the capture page `page` to the kernel's queue, with the site's cookies. */
+  async function handCaptured(rule: SiteShellRule, ses: Session, page: string, url: string, filename: string): Promise<string> {
+    const cookie = cookieHeader(rule, await ses.cookies.get({}))
+    await kernel.captureDownload({ site: rule.id, page, url, filename, ...(cookie ? { cookie } : {}) })
+    return '已加入下载队列'
+  }
+
   /**
    * Runs the kernel's steps for the page now shown and shows the button when it offers files to install. The button
    * goes first, so none is left from a page before, whatever happens next. A lookup that fails, such as on a site's
@@ -99,6 +110,7 @@ export function siteBrowser(kernel: SiteKernel) {
     const ticket = {}
     looking.set(contents.id, ticket)
     shown.delete(contents.id)
+    capturing.delete(contents.id)
     contents.send(siteChannels.model, false)
     const current = () => !contents.isDestroyed() && looking.get(contents.id) === ticket
     let answers: Record<string, SiteAnswer> = {}
@@ -110,6 +122,10 @@ export function siteBrowser(kernel: SiteKernel) {
           if (!next.offer.files.length && !next.offer.groups.length) return
           shown.set(contents.id, next.offer)
           contents.send(siteChannels.model, true)
+          return
+        }
+        if ('capture' in next) {
+          capturing.set(contents.id, next.capture.page)
           return
         }
         if (!('fetch' in next) || round === ROUNDS) return
@@ -124,16 +140,27 @@ export function siteBrowser(kernel: SiteKernel) {
     }
   }
 
-  /** Prepares a site's session once: nothing it asks for is allowed, and the offered files it downloads go to the queue. */
+  /**
+   * Prepares a site's session once: nothing it asks for is allowed, and the offered files it downloads, or the model
+   * files it downloads on a capture page, go to the queue.
+   */
   function prepare(id: string, ses: Session): void {
     ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     ses.setPermissionCheckHandler(() => false)
     ses.on('will-download', (event, item, contents) => {
+      const open = windows.get(id)
+      if (!open) return
+      const page = capturing.get(contents.id)
+      const url = page === undefined ? undefined : capturedDownload(open.rule, item.getURLChain(), item.getFilename())
+      if (page !== undefined && url !== undefined) {
+        event.preventDefault()
+        report(contents, handCaptured(open.rule, ses, page, url, item.getFilename()))
+        return
+      }
       const offer = shown.get(contents.id)
       const file = listedFile(offer, item.getFilename())
-      const open = windows.get(id)
       // Only a file of the offer shown. Anything else, such as a picture, is saved where the user says, as in any browser.
-      if (!offer || !file || !open) return
+      if (!offer || !file) return
       event.preventDefault()
       report(contents, hand(open.rule, ses, offer, { file }))
     })
@@ -163,6 +190,7 @@ export function siteBrowser(kernel: SiteKernel) {
     const contentsId = contents.id
     window.on('closed', () => {
       shown.delete(contentsId)
+      capturing.delete(contentsId)
       looking.delete(contentsId)
       if (windows.get(rule.id) === entry) windows.delete(rule.id)
     })

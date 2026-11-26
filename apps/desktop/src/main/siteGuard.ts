@@ -1,8 +1,9 @@
 /**
  * What a model site's window may do, decided from the rule the kernel gives the shell alone: where it may go, which
- * redirect may leave the site, which download it hands over, which cookies go with one, and which answer of the site
- * fails a lookup. No Electron here, so each decision is tested on its own.
+ * redirect may leave the site, which download it hands over, from an offer or a capture page, which cookies go with
+ * one, and which answer of the site fails a lookup. No Electron here, so each decision is tested on its own.
  */
+import { MODEL_FORMATS } from '@picreation/kernel/shared/models'
 import { isDownloadStart, onHosts, siteAnswer, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 
 type Rule = Pick<SiteShellRule, 'hosts' | 'signIn' | 'downloads'>
@@ -23,6 +24,17 @@ export const mayRedirect = (rule: Rule, url: string, started: string): boolean =
 export function listedFile(offer: Pick<SiteOffer, 'files'> | undefined, filename: string): string | undefined {
   const [listed, ...others] = offer?.files.filter((f) => f.name.split('/').pop() === filename) ?? []
   return listed && !others.length ? listed.id : undefined
+}
+
+/**
+ * The address a download the site started on a capture page is handed over from: the first of its URL chain, when that
+ * is one of the site's download paths and the site names a model file. Undefined for any other download, such as a
+ * picture, or a file whose link leads straight to where it is stored, which is saved where the user says.
+ */
+export function capturedDownload(rule: Rule, chain: readonly string[], filename: string): string | undefined {
+  const [first] = chain
+  const extension = /\.[^./\\]+$/.exec(filename)?.[0].toLowerCase() ?? ''
+  return first !== undefined && isDownloadStart(rule, first) && Object.hasOwn(MODEL_FORMATS, extension) ? first : undefined
 }
 
 /**

@@ -48,6 +48,7 @@ const sites = siteBrowser({
   siteRules: () => rpc('siteRules'),
   siteStep: (...args) => rpc('siteStep', ...args),
   downloadModel: (request) => rpc('downloadModel', request),
+  captureDownload: (request) => rpc('captureDownload', request),
 })
 
 /** Calls the admin channel; the launch token does not open it, but the secret the kernel wrote at this start does. */

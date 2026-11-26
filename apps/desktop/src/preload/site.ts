@@ -50,6 +50,12 @@ ipcRenderer.on(siteChannels.model, (_event, shown: boolean) => show(shown))
 ipcRenderer.on(siteChannels.problem, (_event, problem: string) => show(true, problem))
 
 ipcRenderer.on(siteChannels.note, (_event, note: string) => {
+  // A capture page has no button: the note of a download handed over shows in its place for a while.
+  if (!host.isConnected) {
+    show(true, note)
+    reset = setTimeout(() => show(false), 3000)
+    return
+  }
   button.textContent = note
   clearTimeout(reset)
   reset = setTimeout(() => (button.textContent = LABEL), 3000)

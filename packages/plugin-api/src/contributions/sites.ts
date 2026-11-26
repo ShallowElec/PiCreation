@@ -117,7 +117,13 @@ const page = z.strictObject({
   except: z.record(z.string(), z.array(z.string())).optional(),
   requests: z.record(name, request).optional(),
   let: z.record(name, binding).optional(),
-  offer,
+  /** What the page offers; a page without one has `capture` instead. */
+  offer: offer.optional(),
+  /**
+   * For a site with no API that describes a model: the page has no requests and no offer, and a download the site
+   * itself starts there, from one of the site's `downloads` paths, goes to the app's queue instead of the browser's.
+   */
+  capture: z.literal(true).optional(),
 })
 
 /**
@@ -222,7 +228,13 @@ const siteSchema = z
       if (rounds(requests) > MAX_ROUNDS)
         problem(`its requests take more than ${MAX_ROUNDS} rounds, or wait for each other`, ...at, 'requests')
     }
-    site.pages.forEach((page, i) => steps(page, 'pages', i))
+    site.pages.forEach((page, i) => {
+      steps(page, 'pages', i)
+      const capture = page.capture === true
+      if (capture === (page.offer !== undefined) || (capture && (page.requests || page.let)))
+        problem('a page has an offer, or capture with no requests and no bindings', 'pages', i)
+      if (capture && !site.downloads?.length) problem('a site with a capture page names its downloads', 'downloads')
+    })
     if (site.identify) steps(site.identify, 'identify')
     if (site.updates) steps(site.updates, 'updates')
     for (const text of strings([site.pages, site.auth, site.identify, site.updates])) {
