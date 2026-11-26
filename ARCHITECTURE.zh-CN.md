@@ -98,10 +98,12 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 图片有四种方式离开应用，取的都是图显示的样子（经过编辑步骤之后），或者喜欢但没在显示的候选图生成时的样子（`packages/kernel/src/delivery.ts`、`shares.ts`、`zip.ts`，以及 `src/shared/delivery.ts` 和 `recipe.ts`）。页面通过同一张卡片发起，卡片从按下的按钮展开（`apps/desktop/src/renderer/chrome/ExportCard.tsx`）。
 
 - 视频和声音按后端生成的原文件复制，不受所选格式、尺寸和元数据影响；拼图用视频的封面图，分享链接不接受视频和声音。
-- 导出：sharp 把每张图编码为 PNG、JPEG 或 WebP，尺寸可以是原始、指定长边（不放大）或倍数，文件名按 `{name}`、`{n}`、`{seed}`、`{date}` 组成的规则生成，不覆盖已有文件。保留配方时，PNG 带两个 iTXt 块：`parameters` 是其他图像工具读取的文本格式，`picreation` 是 JSON；JPEG 和 WebP 以 XMP 带同样内容。不保留时文件不带任何元数据。内核写入它所在机器上的文件夹，并通过 `export` 报告进度；或者用 `ZipWriter`（不压缩条目、UTF-8 文件名、不支持 zip64）流式输出一个 zip。
+- 导出：sharp 把每张图编码为 PNG、JPEG 或 WebP，尺寸可以是原始、指定长边（不放大）或倍数，文件名按 `{name}`、`{n}`、`{seed}`、`{date}` 组成的规则生成，不覆盖已有文件。保留配方时，由该文件类型的导出器把配方写进去（见下文）；不保留时文件不带任何元数据。内核写入它所在机器上的文件夹，并通过 `export` 报告进度；或者用 `ZipWriter`（不压缩条目、UTF-8 文件名、不支持 zip64）流式输出一个 zip。
 - 拼图：把多张图排成网格的一张图，顶部是标题和日期，每张图下方是名称以及模型、步数和种子；文字由 sharp 以 SVG 绘制，使用系统的 sans-serif 字体。
 - 配方文件：`.picreation-recipe.json`，带版本号并用 zod 校验，保存图的配方、编辑步骤的设置（不含蒙版）以及图之间的连线。页面负责写出和读取；导入时把这些图作为一步可撤销的粘贴加到画布上，尚未生成。
 - 分享链接：若干张图的快照，带自己的密钥，按项目保存在数据文件夹的 `shares/` 中，无论打开的是哪个项目都可访问。`/s/<id>?k=<密钥>` 返回 `share.html`，这是和应用页面一起构建的一个小页面；凭密钥可以访问 `GET /s/<id>/data`、`GET /s/<id>/p/<n>` 和 `/t/<n>`（原图和 512 px 的缩略图）、`POST /s/<id>/like`，以及 `share.html` 引用的文件，其他一概不能访问。访客的喜欢（可附名字）和访问次数记在分享上，不写进项目。链接使用页面访问内核时的地址，所以页面在 127.0.0.1 上时会说明链接只在本机可用。
+
+配方经由 `exporters` 贡献写进图片文件（`contributions/exporters.ts`），每个导出器列出它能写的文件类型。内核的 `imageFormats.ts` 取已启用插件中第一个列出该文件类型的导出器，把文件路径和一个要写入的新路径交给它，新文件完整写好后才替换原文件；没有导出器时文件保持原样。生成的图在存入项目之前先写入配方，所以资源就是带配方的文件，从应用里拖出去的副本也带着配方；导出器失败时，图照样保存，只是不带配方，日志里写明原因。内置的导出器是插件 `plugins/formats-basic`（基础格式），它不重新解码图片：PNG 加两个 iTXt 块，`parameters` 是 A1111 的文本格式，带模型、LoRA 和 VAE 的 AutoV2 哈希以及 `Version: PiCreation <版本>`，`picreation` 是 JSON，含配方、种子、编辑设置和来源信息；JPEG 把同样的文本和 JSON 放进 JFIF 和 EXIF 段之后的 XMP 段，WebP 放进扩展格式的 XMP 块。每次写入都替换之前写过的内容。
 
 ## 插件
 
@@ -111,6 +113,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 - `backends`：host 代码注册的后端，各带用户挑选时看到的名称。
 - `credentials`：连接提供方需要的东西，每项是一个密钥或文本字段，由应用在设置里向用户要。
 - `editSteps`：编辑步骤，见下文。
+- `exporters`：把配方写进图片文件的写入器，见「导出与分享」。
 - `mirrors`：下载镜像规则的 JSON 文件，见下文。
 - `modelFamilies`：模型库能分辨的模型系列。
 - `nodeTypes`：它给画布添加的节点种类（见「文档和命令」）。
@@ -154,7 +157,7 @@ Agent 对 PiCreation 的了解来自 `picreation` skill（`packages/agent/skills
 
 每个插件的 host 入口在它自己的进程里运行，由内核 fork 出来（`packages/kernel/src/pluginHost.ts`，运行 `src/plugin-host/`）；没有 host 入口的插件没有进程。进程 import 入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告为启动失败。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。插件进程只拿到程序运行所需的环境变量（路径、主目录和临时文件夹、语言区域、XDG 文件夹、代理、GPU 选择、共享库路径、额外的 TLS 根证书和 Windows 系统文件夹），以及个别插件按名字读取的几个，绝不会拿到内核的令牌。启用或停用、安装或卸载一个插件，只启动或停止这个插件的进程，其他插件照常运行，进行中的调用也不受影响。停止插件时，内核请它的进程退出：进程调用模块可选的 `deactivate()`，最多等 5 秒，然后退出；请求发出 10 秒后还没退出的，内核直接结束它。进程意外退出时，它进行中的调用失败，内核在 1 秒后重启它，10 分钟内每多一次崩溃，等待时间翻倍；10 分钟内第三次崩溃后，插件停用（`struck`），直到用户重新启用。崩溃或同步的死循环只影响它自己的插件，窗口始终正常工作。分开进程是为了隔离崩溃，而不是安全边界：每个插件进程都有用户的全部权限。
 
-内核和插件进程之间只有几种通用消息（`src/plugin-host/protocol.ts`），任何一边新增调用，都只是新增一个方法，不用新增消息。内核用 `invoke(target, method, args)` 调用插件注册的目标上的方法，调用过程中会报告 `progress` 或 `submitted`，按调用编号取消；`context.backends.register` 注册 `backend:<id>`（`check`、`balance`、`generate`、`resume`），带模型库的后端还注册 `library:<id>`；`context.commands.register` 为 manifest 声明的命令注册 `command:<id>`（`run`），`context.editSteps.register` 为 manifest 里声明的步骤注册 `editStep:<id>`（`plan`、`migrate`、`run`）。运行时的 `image` 服务在插件进程里解码和编码，像素不跨进程；`edit.redraw` 和 `edit.engine` 调用带着这次运行的 id，只在插件自己的这次运行进行中才接受，运行结束或取消时一并停止；这次运行的费用按这些调用的实际花费计，插件报得更多时按插件报的计。计划里的 `image-to-image` 和 `inpaint` 调用按重绘实际的做法检查：用调用指定的模型或配方的模型，每个瓦片都计费。调用插件没有注册的目标时，`invoke` 以 `missing` 失败。插件通过 `api` 消息调用内核：带请求编号的会得到答复，答复只发给提出请求的那个进程。这些调用交给内核的门面（`packages/kernel/src/pluginApi.ts`）处理，门面是一张表，为每个方法给出参数的 schema、可选的能力检查和要执行的操作。调用方是内核为之启动这个进程的插件，而不是进程自称的身份；后端状态只接受插件 manifest 里声明过的后端。参数不符合 schema 的调用，或者门面里没有的方法，会带错误码被拒绝；每个失败的调用都记在这个插件名下的日志里。模型库、下载队列、代理，以及插件自己的设置和凭据，以 `event` 主题发给插件进程；进程启动时，`init` 消息把它们一次带上。
+内核和插件进程之间只有几种通用消息（`src/plugin-host/protocol.ts`），任何一边新增调用，都只是新增一个方法，不用新增消息。内核用 `invoke(target, method, args)` 调用插件注册的目标上的方法，调用过程中会报告 `progress` 或 `submitted`，按调用编号取消；`context.backends.register` 注册 `backend:<id>`（`check`、`balance`、`generate`、`resume`），带模型库的后端还注册 `library:<id>`；`context.commands.register` 为 manifest 声明的命令注册 `command:<id>`（`run`），`context.editSteps.register` 为 manifest 里声明的步骤注册 `editStep:<id>`（`plan`、`migrate`、`run`），`context.exporters.register` 为 manifest 里声明的导出器注册 `exporter:<id>`（`embed`）。运行时的 `image` 服务在插件进程里解码和编码，像素不跨进程；`edit.redraw` 和 `edit.engine` 调用带着这次运行的 id，只在插件自己的这次运行进行中才接受，运行结束或取消时一并停止；这次运行的费用按这些调用的实际花费计，插件报得更多时按插件报的计。计划里的 `image-to-image` 和 `inpaint` 调用按重绘实际的做法检查：用调用指定的模型或配方的模型，每个瓦片都计费。调用插件没有注册的目标时，`invoke` 以 `missing` 失败。插件通过 `api` 消息调用内核：带请求编号的会得到答复，答复只发给提出请求的那个进程。这些调用交给内核的门面（`packages/kernel/src/pluginApi.ts`）处理，门面是一张表，为每个方法给出参数的 schema、可选的能力检查和要执行的操作。调用方是内核为之启动这个进程的插件，而不是进程自称的身份；后端状态只接受插件 manifest 里声明过的后端。参数不符合 schema 的调用，或者门面里没有的方法，会带错误码被拒绝；每个失败的调用都记在这个插件名下的日志里。模型库、下载队列、代理，以及插件自己的设置和凭据，以 `event` 主题发给插件进程；进程启动时，`init` 消息把它们一次带上。
 
 插件用 `context.log(message, level)` 写应用日志，级别为 `info`、`warn` 或 `error`（`packages/kernel/src/logs.ts`）。页面以 `page` 为来源记下画不出来的部分，内核以 `kernel` 为来源记下自己的重要事件：插件激活、失败或被停用，宿主重启，跳过的插件文件夹，运行和保存失败。它在内存里保留最新的 1000 行供 `logs()` 读取，新行在 `log` 上最多每 250 ms 推送一次，并统计警告和错误，直到页面调用 `markLogsSeen()`；每一行都打印到内核的控制台，并追加到数据文件夹的 `logs/kernel.log`，超过 2 MB 后重新开始，上一份保留为 `kernel.1.log`。moss 插件记下 moss-server 的 stderr 和 `log` 事件、生成结束时 `done` 报告的警告（前面是描述的开头），以及引擎无法启动或退出。页面在角落图标行打开的面板里显示日志（`apps/desktop/src/renderer/chrome/LogPanel.tsx`），图标上标出未读的数量。
 

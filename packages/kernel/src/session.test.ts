@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -62,6 +62,7 @@ const backends: SessionBackends = {
   },
   newRecipe: () => params().recipe!,
   provenance: () => undefined,
+  embed: async () => undefined,
 }
 
 let dir: string
@@ -418,6 +419,31 @@ describe('Session', () => {
       [6000, 400, provenance],
     ])
     expect(made).toHaveBeenCalledWith(expect.objectContaining({ node: id, recipe: params().recipe }))
+  })
+
+  it('stores a picture a run made as its file with the recipe written in, named by those bytes', async () => {
+    const asked: string[] = []
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      embed: async (file, mime, meta) => {
+        asked.push(`${mime} ${meta.name} ${meta.seed}`)
+        await appendFile(file, `+${meta.seed}`)
+      },
+    })
+    const id = create(params())
+    session.runs.start([id])
+    await idle()
+    const stored = await Promise.all(
+      (readImage(session.bus.document.nodes[id])?.results ?? []).map(async ({ asset }) => {
+        const bytes = await readFile(session.project.assetPath(asset) ?? '')
+        return [bytes.toString('latin1').slice(-2), asset === `${createHash('sha256').update(bytes).digest('hex')}.png`]
+      }),
+    )
+    expect(stored).toEqual([
+      ['+7', true],
+      ['+8', true],
+    ])
+    expect(asked).toEqual(['image/png 灯塔 7', 'image/png 灯塔 8'])
   })
 
   it('reports a run the backend refuses as failed with its reason', async () => {

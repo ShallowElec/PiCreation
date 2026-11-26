@@ -1,6 +1,6 @@
 /**
  * Recipes that pictures carry from the tool that made them, read when a picture is imported so it can be made again:
- * - PiCreation's own (`delivery.ts`): the `picreation` JSON in a PNG's text or in XMP as `picreation:recipe`.
+ * - PiCreation's own (`plugins/formats-basic`): the `picreation` JSON in a PNG's text or in XMP as `picreation:recipe`.
  * - A1111 and Forge: the `parameters` text (the description, `Negative prompt: …`, then `Steps: …, Sampler: …` on the
  *   last line), in a PNG's text, in a JPEG's or WebP's EXIF UserComment, or as XMP `dc:description`.
  * - ComfyUI: the API graph as `prompt` JSON in a PNG's text, or else the editor's `workflow` JSON. The first sampler

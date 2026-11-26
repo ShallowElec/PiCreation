@@ -21,6 +21,7 @@ import { Downloads } from './downloads'
 import { EditSteps } from './editSteps'
 import { FORMAT } from './formats'
 import { Gpu } from './gpu/probe'
+import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
@@ -241,6 +242,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     codec,
     assetPath: (asset) => session?.project.assetPath(asset) ?? null,
   })
+  const formats = new ImageFormats({
+    contributions,
+    invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
+  })
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
@@ -320,6 +325,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     sites,
     updates,
     contributions,
+    formats,
     nodeTypes,
     asks,
     principals,
