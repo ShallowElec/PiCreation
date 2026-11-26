@@ -7,7 +7,8 @@
  * `importProject` is posted to `POST /projects/import`, which answers `{ upload }`.
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
- * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it.
+ * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
+ * files beside it are `GET /plugins/<id>/ui/<path>`, the files `Kernel.pluginFile` allows.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open.
@@ -99,6 +100,7 @@ const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
   '.svg': 'image/svg+xml',
@@ -271,6 +273,16 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, path: string,
 }
 
 const NOT_SHARED = '此分享链接无效或已被撤销。'
+
+/** A path with its percent escapes decoded; null when they are malformed, as no file's name is. */
+function decoded(path: string): string | null {
+  try {
+    return decodeURIComponent(path)
+  } catch (error) {
+    if (error instanceof URIError) return null
+    throw error
+  }
+}
 
 const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
@@ -506,6 +518,29 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     return !!html && [...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => m[1] && new URL(m[1], 'http://kernel/').pathname === path)
   }
 
+  /** A file of a plugin's page module folder, `<id>/ui/<path>`; 404 for any the kernel does not allow. */
+  async function pluginFile(res: ServerResponse, rest: string) {
+    const [, id, path] = rest.match(/^([^/]+)\/ui\/(.+)$/) ?? []
+    const name = path === undefined ? null : decoded(path)
+    const file = id && name !== null ? await kernel.pluginFile(id, name) : null
+    const bytes =
+      file &&
+      (await readFile(file).catch((error: unknown) => {
+        if (missing(error)) return null
+        throw error
+      }))
+    if (!file || !bytes) return fail(res, 404, 'not found')
+    // A plugin being developed changes its files without changing its version, so the browser asks again; nosniff keeps
+    // it from running as a script what was not sent as one.
+    res
+      .writeHead(200, {
+        'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+        'cache-control': 'no-cache',
+        'x-content-type-options': 'nosniff',
+      })
+      .end(bytes)
+  }
+
   const root = webRoot && resolve(webRoot)
   async function page(path: string, res: ServerResponse) {
     if (!root) return fail(res, 404, 'this kernel serves no web UI')
@@ -565,7 +600,7 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     if (!get) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
     const scope =
-      first === 'library' ? 'manage' : ['events', 'assets', 'thumbs', 'export', 'previews'].includes(first ?? '') ? 'view' : null
+      first === 'library' ? 'manage' : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins'].includes(first ?? '') ? 'view' : null
     if (scope && !allowed(res, principal, scope)) return
     if (pathname === '/events') return events(req, res, url.searchParams.get('client'), principal)
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
@@ -585,6 +620,7 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
       const width = Number(w)
       return thumb(res, key && asset && isThumbWidth(width) ? await kernel.libraryThumbnail(key, asset, width) : null)
     }
+    if (first === 'plugins' && rest) return pluginFile(res, rest)
     if (first === 'previews' && rest) {
       const png = kernel.preview(decodeURIComponent(rest))
       if (!png) return fail(res, 404, 'no preview')

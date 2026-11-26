@@ -60,6 +60,7 @@ describe('readManifest', () => {
     ['a host entry rooted with a backslash', { ...valid, host: '\\evil\\index.ts' }, 'inside the plugin folder'],
     ['a host entry on a network share', { ...valid, host: '\\\\server\\share\\index.ts' }, 'inside the plugin folder'],
     ['a host entry on a drive', { ...valid, host: 'C:index.ts' }, 'inside the plugin folder'],
+    ['a page module outside the plugin', { ...valid, ui: '../other/ui/index.js' }, 'inside the plugin folder'],
     ['a field the format does not know', { ...valid, extra: true }, 'extra'],
     ['a setting of a kind the app cannot show', contributing({ settings: { x: { type: 'colour', title: 'x' } } }), 'settings'],
     ['a credential of a kind the app cannot keep', contributing({ credentials: { key: { type: 'file', title: 'x' } } }), 'credentials'],

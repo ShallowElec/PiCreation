@@ -75,4 +75,9 @@ describe('discoverPlugins', () => {
       [join('one', 'missing'), 'host host.ts does not exist inside the plugin folder'],
     ])
   })
+
+  it('refuses a page module that is missing from the plugin folder', async () => {
+    await plugin('one', 'no-ui', { ...manifest('test.no-ui'), ui: 'ui/index.js' })
+    expect(await problemsOf('one')).toEqual([[join('one', 'no-ui'), 'ui ui/index.js does not exist inside the plugin folder']])
+  })
 })
