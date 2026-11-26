@@ -60,6 +60,55 @@
       "Hunyuan Video": "hunyuan-video",
       "LTXV": "ltx",
       "LTXV2": "ltx2"
+    },
+    "resourceKinds": {
+      "checkpoint": "model",
+      "model": "model",
+      "lora": "lora",
+      "locon": "lora",
+      "lycoris": "lora",
+      "dora": "lora",
+      "vae": "vae"
+    },
+    "samplers": {
+      "Euler": "euler",
+      "Euler a": "euler_ancestral",
+      "Heun": "heun",
+      "DPM2": "dpm_2",
+      "DPM2 a": "dpm_2_ancestral",
+      "DPM++ 2S a": "dpmpp_2s_ancestral",
+      "DPM++ 2M": "dpmpp_2m",
+      "DPM++ SDE": "dpmpp_sde",
+      "DPM++ 2M SDE": "dpmpp_2m_sde",
+      "DPM++ 3M SDE": "dpmpp_3m_sde",
+      "DPM fast": "dpm_fast",
+      "DPM adaptive": "dpm_adaptive",
+      "LMS": "lms",
+      "DDIM": "ddim",
+      "UniPC": "uni_pc",
+      "LCM": "lcm",
+      "DPM2 Karras": "dpm_2",
+      "DPM2 a Karras": "dpm_2_ancestral",
+      "DPM++ 2S a Karras": "dpmpp_2s_ancestral",
+      "DPM++ 2M Karras": "dpmpp_2m",
+      "DPM++ SDE Karras": "dpmpp_sde",
+      "DPM++ 2M SDE Karras": "dpmpp_2m_sde",
+      "DPM++ 3M SDE Karras": "dpmpp_3m_sde",
+      "LMS Karras": "lms",
+      "DPM++ 2M SDE Exponential": "dpmpp_2m_sde",
+      "DPM++ 3M SDE Exponential": "dpmpp_3m_sde"
+    },
+    "schedulers": {
+      "DPM2 Karras": "karras",
+      "DPM2 a Karras": "karras",
+      "DPM++ 2S a Karras": "karras",
+      "DPM++ 2M Karras": "karras",
+      "DPM++ SDE Karras": "karras",
+      "DPM++ 2M SDE Karras": "karras",
+      "DPM++ 3M SDE Karras": "karras",
+      "LMS Karras": "karras",
+      "DPM++ 2M SDE Exponential": "exponential",
+      "DPM++ 3M SDE Exponential": "exponential"
     }
   },
   "pages": [
@@ -67,7 +116,11 @@
       "id": "model",
       "match": { "hostname": "civitai.com", "pathname": "/models/:id(\\d+){/*}?" },
       "requests": {
-        "model": { "url": "https://civitai.com/api/v1/models/{{params.id}}" }
+        "model": { "url": "https://civitai.com/api/v1/models/{{params.id}}" },
+        "images": {
+          "url": "https://civitai.com/api/v1/images?modelVersionId={{version.id}}&withMeta=true&nsfw=None&limit=20",
+          "after": ["model"]
+        }
       },
       "let": {
         "version": {
@@ -100,6 +153,40 @@
             { "when": { "type": ["Model", "Pruned Model"] }, "value": "{{model.type|table:kinds}}" }
           ]
         }
+      },
+      "examples": {
+        "each": "images.items[]",
+        "as": "e",
+        "where": { "type": "image", "browsingLevel": 1 },
+        "picture": "{{e.url}}",
+        "fields": {
+          "prompt": "{{e.meta.prompt}}",
+          "negative": "{{e.meta.negativePrompt}}",
+          "seed": "{{e.meta.seed}}",
+          "steps": "{{e.meta.steps}}",
+          "cfg": "{{e.meta.cfgScale}}",
+          "sampler": "{{e.meta.sampler|table:samplers}}",
+          "scheduler": "{{e.meta.sampler|table:schedulers}}",
+          "size": "{{e.meta.Size}}"
+        },
+        "resources": [
+          {
+            "each": "e.meta.civitaiResources[]",
+            "as": "r",
+            "name": "{{r.modelVersionName|default:r.modelVersionId}}",
+            "kind": "{{r.type|lower|table:resourceKinds}}",
+            "weight": "{{r.weight}}",
+            "ref": { "versionId": "{{r.modelVersionId}}" }
+          },
+          {
+            "each": "e.meta.resources[]",
+            "as": "r",
+            "name": "{{r.name}}",
+            "kind": "{{r.type|lower|table:resourceKinds}}",
+            "weight": "{{r.weight}}",
+            "autov2": "{{r.hash}}"
+          }
+        ]
       }
     }
   ],
@@ -118,5 +205,11 @@
     },
     "page": "https://civitai.com/models/{{model.id}}?modelVersionId={{newest.id}}",
     "version": "{{newest.id}}"
+  },
+  "resolve": {
+    "requests": {
+      "v": { "url": "https://civitai.com/api/v1/model-versions/{{ref.versionId|uri}}" }
+    },
+    "page": "https://civitai.com/models/{{v.modelId}}?modelVersionId={{v.id}}"
   }
 }

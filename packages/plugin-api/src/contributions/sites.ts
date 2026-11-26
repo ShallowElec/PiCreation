@@ -5,8 +5,8 @@
  *
  * Templates are provider-kit's: `{{name}}` with filters such as `{{name|uri}}` (listed at `render` in its
  * template.ts). They see `url` (the page), `params` (the groups the page's `match` captured, decoded), `query` (the
- * page's query parameters), each request's answer by the request's name once it is in, and each `let` binding after
- * it is made. Paths are dotted keys with `[]` for every item of an array. A condition maps paths, read from the item
+ * page's query parameters), each request's answer by the request's name once it is in, and each `let` binding, made
+ * from the answers in before each round of requests, so a later round's request can use one. Paths are dotted keys with `[]` for every item of an array. A condition maps paths, read from the item
  * under test, to what each must be: a value, one of a list, or `{ lte, gte, exists }`. A value may be a template; one
  * that has no value never holds.
  */
@@ -109,6 +109,48 @@ const offer = z.strictObject({
   groups: z.array(z.enum(['diffusers', 'shards'])).optional(),
 })
 
+/**
+ * A model an example picture was made with: `kind` is `model`, `lora` or `vae` (else the item is left out), `weight`
+ * a LoRA's, and what tells which model it is: a file's hash, or what the site's `resolve` lookup finds its page by.
+ */
+const resource = z.strictObject({
+  each: path,
+  as: name,
+  where: condition.optional(),
+  name: template,
+  kind: template,
+  weight: template.optional(),
+  sha256: template.optional(),
+  autov2: template.optional(),
+  ref: z.record(z.string().min(1), template).optional(),
+})
+
+/**
+ * Pictures made with the model, each with what made it, to make one again: one per item at `each` that `where` holds
+ * for, which the templates see as `as`. Only pictures the site rates safe belong here, and `where` says which those
+ * are. A picture without a prompt is left out. `size` is `<width>x<height>`, which `width` and `height` override.
+ */
+const examples = z.strictObject({
+  each: path,
+  as: name,
+  where: condition.optional(),
+  picture: template,
+  fields: z.strictObject({
+    prompt: template,
+    negative: template.optional(),
+    seed: template.optional(),
+    steps: template.optional(),
+    cfg: template.optional(),
+    sampler: template.optional(),
+    scheduler: template.optional(),
+    size: template.optional(),
+    width: template.optional(),
+    height: template.optional(),
+  }),
+  /** Where the models it was made with are listed, tried in order: the first that lists any counts, as a site may list them in more than one way. */
+  resources: z.array(resource).optional(),
+})
+
 const page = z.strictObject({
   id,
   /** A URLPattern init; the protocol is always https and the host must be one of the site's `hosts`. */
@@ -124,13 +166,16 @@ const page = z.strictObject({
    * itself starts there, from one of the site's `downloads` paths, goes to the app's queue instead of the browser's.
    */
   capture: z.literal(true).optional(),
+  /** Pictures made with the model the page offers, which the app can make again. */
+  examples: examples.optional(),
 })
 
 /**
  * A lookup of a model on the site away from its pages: requests and bindings as a page has, then the model's page,
  * which the kernel reads as any page of the site, and the version the model is at there. `identify` templates see
  * `sha256` and `autov2`, a file's hash (`sha256` is missing when only the short one is known); `updates` templates see
- * `ref`, what the model's offer had as `ref` when it was downloaded.
+ * `ref`, what the model's offer had as `ref` when it was downloaded; `resolve` templates see `ref`, what an example
+ * picture's resource names its model by.
  */
 const lookup = z.strictObject({
   requests: z.record(name, request),
@@ -214,6 +259,8 @@ const siteSchema = z
     identify: lookup.optional(),
     /** Finds the newest version of a model downloaded from the site, by its `ref`. */
     updates: lookup.extend({ version: template }).optional(),
+    /** Finds the page of a model an example picture was made with, by the resource's `ref`. */
+    resolve: lookup.optional(),
   })
   .superRefine((site, ctx) => {
     const problem = (message: string, ...at: (string | number)[]) => ctx.addIssue({ code: 'custom', message, path: at })
@@ -237,7 +284,8 @@ const siteSchema = z
     })
     if (site.identify) steps(site.identify, 'identify')
     if (site.updates) steps(site.updates, 'updates')
-    for (const text of strings([site.pages, site.auth, site.identify, site.updates])) {
+    if (site.resolve) steps(site.resolve, 'resolve')
+    for (const text of strings([site.pages, site.auth, site.identify, site.updates, site.resolve])) {
       const wrong = templateProblem(text, site.tables ?? {})
       if (wrong) problem(wrong)
     }

@@ -8,11 +8,14 @@
  * the site's download paths, as a model file, into a folder the kernel picks.
  */
 import { stat } from 'node:fs/promises'
+import { requireScope } from '../auth'
 import { within, type Wanted } from '../downloads'
 import type { KernelParts } from '../parts'
+import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
-import { KernelError, type Handlers } from '../shared/rpc'
+import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { onHosts, type ModelDownloadResult, type SiteOffer, type SiteStep } from '../shared/sites'
+import { inLibrary, reproduceExample, type ExampleParts } from '../sites/examples'
 import { captured, matchPage, mayDownload, shellRule, step, type KitOffer } from '../sites/kit'
 import type { SiteEntry } from '../sites/registry'
 import { siteReader } from '../sites/reader'
@@ -36,7 +39,12 @@ export function sitesRoutes({
   queue,
   plugins,
   updates,
-}: Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates'>): Handlers<typeof sitesCalls> {
+  backends,
+  settings,
+  current,
+}: Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current'>): Handlers<
+  typeof sitesCalls
+> {
   const { signIn, drive } = siteReader(network, plugins)
 
   /** The step as callers get it: an offer is kept to download from, its files without the URLs and paths it keeps. */
@@ -44,13 +52,20 @@ export function sitesRoutes({
     if (!('offer' in next)) return next
     sites.keep(next.offer)
     const models = library.list()
-    const { ref: _ref, groups, ...offer } = next.offer
+    const { ref: _ref, groups, examples, ...offer } = next.offer
     const files = offer.files.map(({ url: _url, path: _path, ref: _ref, ...file }) => {
       const have = file.sha256 && models.find((m) => m.sha256 === file.sha256)
       return have ? { ...file, have: have.id } : file
     })
     const shownGroups = groups.map(({ folder: _folder, files: members, ...group }) => ({ ...group, files: members.map((f) => f.name) }))
-    return { offer: { ...offer, files, groups: shownGroups } }
+    const shownExamples = examples?.map((example) => ({
+      ...example,
+      resources: example.resources.map((r) => {
+        const have = inLibrary(r, models)
+        return { name: r.name, kind: r.kind, ...(have ? { have: have.id } : {}) }
+      }),
+    }))
+    return { offer: { ...offer, files, groups: shownGroups, ...(shownExamples ? { examples: shownExamples } : {}) } }
   }
 
   /** What the page `url` offers, the kernel reading the site itself. */
@@ -87,7 +102,7 @@ export function sitesRoutes({
     return 'offer' in next ? next.offer : null
   }
 
-  return {
+  const handlers: Handlers<typeof sitesCalls> = {
     siteRules: async () =>
       (await sites.sites()).map(({ plugin, rule }) => {
         if (!rule.auth) return shellRule(rule)
@@ -105,6 +120,11 @@ export function sitesRoutes({
     },
 
     siteOffer: offerAt,
+
+    reproduceExample(offer, index, cookie, ctx) {
+      requireScope(ctx.principal, 'edit')
+      return reproduceExample(examples(ctx), offer, index, cookie)
+    },
 
     lookupModel: async (hashes) => foundOffer(await updates.lookup(hashes)),
 
@@ -211,4 +231,29 @@ export function sitesRoutes({
       return { queued: [queue.add(`site:${rule.id}`, wanted)], already: [] }
     },
   }
+
+  /** What making an example again takes: the kernel's own lookups, downloads into the library, and the open project. */
+  function examples(ctx: CallContext): ExampleParts {
+    return {
+      offer: (id) => sites.offer(id),
+      pageOf: async (site, { ref, sha256, autov2 }) =>
+        Object.keys(ref).length ? updates.resolve(site, ref) : sha256 || autov2 ? updates.lookup({ sha256, autov2 }) : null,
+      async offerAt(page) {
+        const next = await offerAt(page)
+        return 'offer' in next ? sites.offer(next.offer.id) : undefined
+      },
+      download: async (offer, file, cookie) => handlers.downloadModel({ offer, files: [file], cookie }, ctx),
+      models: () => library.list(),
+      backend: () => backends.info(),
+      base: () => defaultRecipe(settings(), backends.info()),
+      nodes: () => current().bus.document.nodes,
+      create(position, params) {
+        const outcome = current().execute({ command: 'node.create', args: { type: IMAGE, position, params } })
+        if (!outcome.ok) throw new KernelError('internal', outcome.message)
+        return (outcome.result as { id: string }).id
+      },
+    }
+  }
+
+  return handlers
 }
