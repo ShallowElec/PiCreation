@@ -2,7 +2,8 @@
  * Both ends of the admin channel. The kernel answers `POST /admin/<name>` (`ADMIN_CALLS`) only from this machine and
  * only with `Authorization: Admin <secret>`, the secret being made new at each start and kept in `<data>/admin.secret`,
  * readable by this user alone, beside `<data>/kernel.json` with the port. Holding the launch token is not enough: a
- * page and a plugin's page code have it, and neither may make tokens. The CLI's `tokens` subcommands are the other end.
+ * page and a plugin's page code have it, and neither may make tokens. The CLI's `tokens` and `pair` subcommands are the
+ * other end.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
@@ -10,7 +11,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeAtomic } from './project'
 import type { ADMIN_CALLS } from './shared/admin'
-import { ROLES, type Principal } from './shared/auth'
+import { ROLES, SCOPES, type Principal, type Scope } from './shared/auth'
 import type { ClientCalls } from './shared/rpc'
 
 const SECRET_FILE = 'admin.secret'
@@ -116,4 +117,35 @@ export async function tokensCommand(argv: string[], print: (line: string) => voi
   }
   if (command !== 'revoke' || id === undefined) throw new Error(TOKENS_USAGE)
   await adminCall(data, 'tokens.revoke', { id })
+}
+
+const PAIR_USAGE = `picreation-kernel pair --data <dir> --role editor|viewer --expires <n>d|<n>h|never
+picreation-kernel pair --data <dir> --scopes <scope>[,<scope>...] --expires <n>d|<n>h|never`
+
+/**
+ * `picreation-kernel pair …` against the kernel running on `--data`: prints a pairing code, then each address a device
+ * opens to type it at.
+ */
+export async function pairCommand(argv: string[], print: (line: string) => void): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { data: { type: 'string' }, role: { type: 'string' }, scopes: { type: 'string' }, expires: { type: 'string' } },
+  })
+  const { data, role, scopes, expires } = values
+  if (!data || !expires || positionals.length || (role === undefined) === (scopes === undefined)) throw new Error(PAIR_USAGE)
+  const ttlMs = expiry(expires)
+  let request: { role: 'editor' | 'viewer'; ttlMs: number | null } | { scopes: Scope[]; ttlMs: number | null }
+  if (role !== undefined) {
+    if (role !== 'editor' && role !== 'viewer') throw new Error(PAIR_USAGE)
+    request = { role, ttlMs }
+  } else {
+    const named = (scopes ?? '').split(',')
+    const unknown = named.filter((scope) => !(SCOPES as readonly string[]).includes(scope))
+    if (unknown.length) throw new Error(`--scopes takes ${SCOPES.join(', ')}; not ${unknown.join(', ')}`)
+    request = { scopes: named as Scope[], ttlMs }
+  }
+  const { code, urls } = await adminCall(data, 'pair.start', request)
+  print(code)
+  for (const url of urls) print(url)
 }

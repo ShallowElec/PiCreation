@@ -63,3 +63,39 @@ it('refuses a revoked token and tells who listens', async () => {
   expect([store.verify(token), heard]).toEqual([null, [principal.id]])
   expect((await principals()).verify(token)).toBeNull()
 })
+
+/** A six-digit code other than `code`. */
+const wrong = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, '0')
+
+it('redeems a pairing code once, for a device with the code’s scopes and lifetime', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const store = await principals()
+  const { code } = store.startPairing({ scopes: ['view', 'edit', 'run'], ttlMs: HOUR })
+  const redeemed = await store.redeem(code, 'iPhone')
+  expect(redeemed?.principal).toMatchObject({
+    name: 'iPhone',
+    kind: 'device',
+    scopes: ['view', 'edit', 'run'],
+    expiresAt: Date.now() + HOUR,
+  })
+  expect(store.verify(redeemed?.token ?? '')).toMatchObject({ kind: 'device' })
+  expect(await store.redeem(code, 'iPhone')).toBeNull()
+})
+
+it('voids a pairing code after five wrong attempts', async () => {
+  const store = await principals()
+  const { code } = store.startPairing({ scopes: ['view'], ttlMs: null })
+  for (let i = 0; i < 5; i++) expect(await store.redeem(wrong(code), '平板')).toBeNull()
+  expect(await store.redeem(code, '平板')).toBeNull()
+})
+
+it('expires an unused pairing code after five minutes', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const store = await principals()
+  const late = store.startPairing({ scopes: ['view'], ttlMs: null })
+  const inTime = store.startPairing({ scopes: ['view'], ttlMs: null })
+  vi.setSystemTime(Date.now() + 5 * 60 * 1000 - 1)
+  expect(await store.redeem(inTime.code, '平板')).not.toBeNull()
+  vi.setSystemTime(Date.now() + 1)
+  expect(await store.redeem(late.code, '平板')).toBeNull()
+})

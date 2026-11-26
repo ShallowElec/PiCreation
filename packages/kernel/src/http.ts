@@ -18,6 +18,10 @@
  * and channel names the one it needs, pictures and events need `view`, uploads `edit`. A stream ends when its token is
  * revoked or expires. There is no TLS; remote use goes through an SSH tunnel or a private network such as Tailscale.
  *
+ * A browser that opens `/` without a working token is shown 输入配对码: the six digits of a code made at the kernel's
+ * machine (`Principals.startPairing`) and a device name, posted as a form to `POST /pair`, which redeems the code, sets
+ * the cookie for the device's token and sends the browser on to `/`. Each address may try 10 codes a minute.
+ *
  * The admin channel, `POST /admin/<name>`, takes no token but the admin secret, and only from this machine (see
  * `admin.ts`).
  *
@@ -66,8 +70,16 @@ const KEEPALIVE_MS = 25_000
 /** How often open streams are looked at for a token that expired since; a call checks its token as it comes. */
 const EXPIRY_SWEEP_MS = 60_000
 
+/** How many codes one address may try at `/pair` in a minute, on top of the five wrong ones that void a code. */
+const PAIR_TRIES = 10
+const PAIR_WINDOW_MS = 60_000
+/** The longest a browser keeps a cookie, 400 days: what a device's token that never expires is kept for. */
+const COOKIE_MAX_S = 400 * 24 * 60 * 60
+
 const NO_TOKEN = '需要令牌。请使用内核启动时给出的完整地址。'
 const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新获取。'
+const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 的电脑上重新生成。'
+const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -106,6 +118,67 @@ function refuse(req: IncomingMessage, res: ServerResponse, reason: string, statu
 <main style="max-width:420px;padding:24px"><h1 style="font-size:20px;font-weight:600;margin:0 0 8px">无法访问 PiCreation</h1>
 <p style="margin:0;color:#a59f94">${reason}</p></main></body></html>`
   res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page)
+}
+
+/** A device's name as a person will read it in the list of devices, by the platform its browser names. */
+const PLATFORMS: [RegExp, string][] = [
+  [/iPhone/, 'iPhone'],
+  [/iPad/, 'iPad'],
+  [/Android/, 'Android'],
+  [/Windows/, 'Windows'],
+  [/Macintosh/, 'Mac'],
+  [/CrOS/, 'ChromeOS'],
+  [/Linux/, 'Linux'],
+]
+const platform = (userAgent = '') => PLATFORMS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? '新设备'
+
+/**
+ * The page a browser without a token is shown: six boxes for the code and the device's name. Its small script only
+ * moves between the boxes and spreads a pasted code over them; the form works without it. Nothing a request sent is
+ * written into it, so it needs no escaping.
+ */
+function pairingPage(req: IncomingMessage, res: ServerResponse, status = 200, problem?: string): void {
+  const boxes = Array.from(
+    { length: 6 },
+    (_, i) =>
+      `<input name="code" inputmode="numeric" pattern="[0-9]" required aria-label="第 ${i + 1} 位"${i ? '' : ' autocomplete="one-time-code" autofocus'}>`,
+  ).join('')
+  const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>连接 PiCreation</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0e0c0a;color:#e8e2d6;font:15px/1.7 system-ui,sans-serif}
+main{width:100%;max-width:360px;padding:24px;box-sizing:border-box}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0 0 20px;color:#a59f94}
+input,button{box-sizing:border-box;border:0;border-radius:8px;font:inherit;color:inherit}input{background:#1d1a16}
+.code{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:20px}.code input{height:56px;min-width:0;text-align:center;font-size:24px}
+label{display:block;font-size:13px;color:#a59f94}#name{width:100%;height:44px;padding:0 12px;margin:4px 0 20px}
+button{width:100%;height:44px;background:#e8e2d6;color:#0e0c0a;font-weight:600;cursor:pointer}.problem{margin:16px 0 0;color:#e89a84}</style>
+<main><h1>输入配对码</h1><p>在运行 PiCreation 的电脑上生成配对码，五分钟内在这里输入。</p>
+<form method="post" action="/pair"><div class="code">${boxes}</div>
+<label for="name">设备名称</label><input id="name" name="name" maxlength="40" value="${platform(req.headers['user-agent'])}">
+<button>连接</button></form>${problem ? `<p class="problem" role="alert">${problem}</p>` : ''}</main>
+<script>const boxes=[...document.querySelectorAll('.code input')];boxes.forEach((box,i)=>{
+box.addEventListener('input',()=>{const digits=box.value.replace(/\\D/g,'').slice(0,6-i);box.value='';
+[...digits].forEach((d,j)=>{boxes[i+j].value=d});if(digits)boxes[Math.min(i+digits.length,5)].focus()});
+box.addEventListener('keydown',(e)=>{if(e.key==='Backspace'&&!box.value&&i)boxes[i-1].focus()})})</script></html>`
+  res
+    .writeHead(status, {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      // Another site may not frame the page and have a person type a code into it unawares.
+      'content-security-policy':
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    })
+    .end(page)
+}
+
+/** Whether `address` may try one more pairing code: each may try `limit` in every window of `windowMs`. */
+function attemptLimit(limit: number, windowMs: number): (address: string) => boolean {
+  const tried = new Map<string, { since: number; count: number }>()
+  return (address) => {
+    const now = Date.now()
+    for (const [known, { since }] of tried) if (now - since >= windowMs) tried.delete(known)
+    const entry = tried.get(address) ?? { since: now, count: 0 }
+    tried.set(address, entry)
+    return ++entry.count <= limit
+  }
 }
 
 class TooLarge extends Error {}
@@ -188,6 +261,26 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }
       .find((c) => c.startsWith(`${cookie}=`))
       ?.slice(cookie.length + 1)
     return sent === undefined ? undefined : decodeURIComponent(sent)
+  }
+
+  /** Sets the cookie that carries `token`; one with a lifetime outlives the browser's session for as long. */
+  const setCookie = (token: string, maxAgeS?: number) =>
+    `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
+
+  const mayTry = attemptLimit(PAIR_TRIES, PAIR_WINDOW_MS)
+  /** Redeems the code a pairing page posted and lets the browser in as the device it names. */
+  async function pair(req: IncomingMessage, res: ServerResponse) {
+    if (!mayTry(req.socket.remoteAddress ?? '')) return pairingPage(req, res, 429, TOO_MANY)
+    const form = new URLSearchParams((await body(req, 4096)).toString('utf8'))
+    const code = form.getAll('code').join('')
+    // Control characters would break the lines the device list is printed in.
+    const name = (form.get('name') ?? '').replace(/\p{C}/gu, ' ').trim().slice(0, 40) || platform(req.headers['user-agent'])
+    // A code that is not six digits cannot be one, and is no guess at one either.
+    const redeemed = /^\d{6}$/.test(code) ? await kernel.redeem(code, name) : null
+    if (!redeemed) return pairingPage(req, res, 400, WRONG_CODE)
+    const { expiresAt } = redeemed.principal
+    const maxAgeS = expiresAt === null ? COOKIE_MAX_S : Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+    res.writeHead(303, { location: '/', 'set-cookie': setCookie(redeemed.token, maxAgeS) }).end()
   }
 
   /** The open event streams by principal id, so a revoked or expired token's end; each removes itself as it closes. */
@@ -369,15 +462,18 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }
     const given = url.searchParams.get('token')
     if (get && pathname === '/' && given !== null) {
       if (!kernel.authenticate(given)) return refuse(req, res, BAD_TOKEN)
-      res.writeHead(302, { location: '/', 'set-cookie': `${cookie}=${encodeURIComponent(given)}; HttpOnly; SameSite=Strict; Path=/` }).end()
+      res.writeHead(302, { location: '/', 'set-cookie': setCookie(given) }).end()
       return
     }
     const share = pathname.match(/^\/s\/([A-Za-z0-9_-]+)(?:\/(data|like|p|t)(?:\/(\d+))?)?$/)
     if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
+    if (req.method === 'POST' && pathname === '/pair') return pair(req, res)
     const token = credential(req)
     const principal = token === undefined ? null : kernel.authenticate(token)
     if (!principal) {
       if (get && pathname.startsWith('/static/') && (await sharePageFile(pathname))) return page(pathname, res)
+      if (get && pathname === '/' && req.headers.accept?.includes('text/html'))
+        return pairingPage(req, res, 200, token === undefined ? undefined : BAD_TOKEN)
       return refuse(req, res, token === undefined ? NO_TOKEN : BAD_TOKEN)
     }
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
