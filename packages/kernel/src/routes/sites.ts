@@ -121,9 +121,9 @@ export function sitesRoutes({
 
     siteOffer: offerAt,
 
-    reproduceExample(offer, index, ctx) {
+    reproduceExample(offer, index, cookie, ctx) {
       requireScope(ctx.principal, 'edit')
-      return reproduceExample(examples(ctx), offer, index)
+      return reproduceExample(examples(ctx), offer, index, cookie)
     },
 
     lookupModel: async (hashes) => foundOffer(await updates.lookup(hashes)),
@@ -242,7 +242,7 @@ export function sitesRoutes({
         const next = await offerAt(page)
         return 'offer' in next ? sites.offer(next.offer.id) : undefined
       },
-      download: async (offer, file) => handlers.downloadModel({ offer, files: [file] }, ctx),
+      download: async (offer, file, cookie) => handlers.downloadModel({ offer, files: [file], cookie }, ctx),
       models: () => library.list(),
       backend: () => backends.info(),
       base: () => defaultRecipe(settings(), backends.info()),

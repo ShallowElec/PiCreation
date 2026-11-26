@@ -10,8 +10,8 @@ import { createKernel, type Kernel } from '../kernel'
 import { defaultRecipe, readImage, type Offering } from '../shared/image'
 import { autoV2, type ModelsState } from '../shared/models'
 import type { SiteOffer } from '../shared/sites'
-import { exampleRecipe } from './examples'
-import type { KitExample } from './kit'
+import { exampleRecipe, reproduceExample, type ExampleParts } from './examples'
+import type { KitExample, KitOffer } from './kit'
 
 const SITE = 'https://hub.example'
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -232,6 +232,43 @@ describe('reproducing an example picture', () => {
     const example: KitExample = { index: 0, picture: 'https://img.hub.example/1.png', fields: { prompt: 'a cat' }, resources: [] }
     const recipe = exampleRecipe(example, [{ name: 'Ink', kind: 'lora', weight: 0.6, ref: {}, ...hash }], base, info, [entry])
     expect(recipe).toMatchObject({ loras: [{ id: 'lora:ink', strength: 0.6 }], refs: [] })
+  })
+
+  it.each([
+    ['its own site', 'hub', 'session=1'],
+    ['another site, by its hash', 'other', undefined],
+  ])("sends the example site's cookie only with a model found there: %s", async (_, site, sent) => {
+    const file = { id: 'f', name: 'base.safetensors', kind: 'model' as const, url: '', path: '', ref: {} }
+    const offer = (id: string, at: string, more: Partial<KitOffer> = {}): KitOffer => ({
+      id,
+      site: at,
+      page: `https://${at}.example/m/${id}`,
+      card: { name: id },
+      files: [file],
+      groups: [],
+      ref: {},
+      ...more,
+    })
+    const example: KitExample = { index: 0, picture: 'https://hub.example/1.png', fields: { prompt: 'a cat' }, resources: [] }
+    const shown = offer('pixel', 'hub', {
+      examples: [{ ...example, resources: [{ name: 'Base', kind: 'model', autov2: 'ab12cd34ef', ref: {} }] }],
+    })
+    const found = offer('base', site)
+    const download = vi.fn<ExampleParts['download']>(async () => ({ queued: ['d'], already: [] }))
+    const info: Offering = { capabilities: ['text-to-image'], models: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const parts: ExampleParts = {
+      offer: (id) => (id === shown.id ? shown : undefined),
+      pageOf: async () => found.page,
+      offerAt: async () => found,
+      download,
+      models: () => [],
+      backend: () => info,
+      base: () => defaultRecipe({ model: '', tier: '', width: 512, height: 512, count: 1 }, info),
+      nodes: () => ({}),
+      create: () => 'node',
+    }
+    await reproduceExample(parts, shown.id, 0, 'session=1')
+    expect(download).toHaveBeenCalledWith('base', 'f', sent)
   })
 
   it('creates the picture as one undo step', async () => {

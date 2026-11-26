@@ -34,6 +34,8 @@ const token = randomBytes(32).toString('base64url')
 
 /** Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error. */
 async function callKernel<T>(path: string, authorization: string, args: unknown[]): Promise<T> {
+  // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
+  while (args.length && args.at(-1) === undefined) args.pop()
   const res = await fetch(`http://127.0.0.1:${port}/${path}`, { method: 'POST', headers: { authorization }, body: JSON.stringify(args) })
   const body = (await res.json()) as unknown
   if (!res.ok) throw new Error((body as { error?: string }).error ?? `内核返回了 ${res.status}`)

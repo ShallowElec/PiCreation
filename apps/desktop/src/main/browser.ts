@@ -100,9 +100,12 @@ export function siteBrowser(kernel: SiteKernel) {
     return queued.length ? '已加入下载队列' : '模型库中已有'
   }
 
-  /** Makes example `index` of `offer` again on the canvas, which queues the models it needs that the library lacks. */
-  async function reproduce(offer: SiteOffer, index: number): Promise<string> {
-    const { queued } = await kernel.reproduceExample(offer.id, index)
+  /**
+   * Makes example `index` of `offer` again on the canvas, which queues the models it needs that the library lacks, with
+   * the site's cookies as `hand` sends them.
+   */
+  async function reproduce(rule: SiteShellRule, ses: Session, offer: SiteOffer, index: number): Promise<string> {
+    const { queued } = await kernel.reproduceExample(offer.id, index, cookieHeader(rule, await ses.cookies.get({})))
     return queued.length ? '已在画布上新建，缺的模型正在下载' : '已在画布上新建'
   }
 
@@ -298,7 +301,7 @@ export function siteBrowser(kernel: SiteKernel) {
       ...(examples.length ? [{ type: 'separator' as const }, { label: '示例图', enabled: false }] : []),
       ...examples.map((example) => ({
         label: exampleLabel(example),
-        click: () => report(event.sender, reproduce(offer, example.index), '没能复现这张示例图'),
+        click: () => report(event.sender, reproduce(open.rule, event.sender.session, offer, example.index), '没能复现这张示例图'),
       })),
     ]).popup({ window: open.window })
   })

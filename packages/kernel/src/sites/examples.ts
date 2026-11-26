@@ -27,7 +27,8 @@ export interface ExampleParts {
   pageOf(site: string, resource: KitResource): Promise<string | null>
   /** The offer a model page makes, kept to download from; undefined when the page offers none. */
   offerAt(page: string): Promise<KitOffer | undefined>
-  download(offer: string, file: string): Promise<ModelDownloadResult>
+  /** Queues file `file` of offer `offer`, with the site's session cookies `cookie` when given. */
+  download(offer: string, file: string, cookie: string | undefined): Promise<ModelDownloadResult>
   models(): ModelEntry[]
   /** What the backends offer here. */
   backend(): Offering
@@ -80,8 +81,15 @@ function placeFor(nodes: Record<string, NodeRecord>): { x: number; y: number } {
 /**
  * Adds a picture with example `index` of offer `offerId` as its recipe, queueing the models it was made with that the
  * library lacks. Every model is looked up before any is queued, so a site that fails a lookup leaves nothing queued.
+ * `cookie`, the session cookies of the example's site, goes only with the models found on that site: a lookup by hash
+ * may find one on another.
  */
-export async function reproduceExample(parts: ExampleParts, offerId: string, index: number): Promise<{ node: string; queued: string[] }> {
+export async function reproduceExample(
+  parts: ExampleParts,
+  offerId: string,
+  index: number,
+  cookie?: string,
+): Promise<{ node: string; queued: string[] }> {
   const offer = parts.offer(offerId)
   const example = offer?.examples?.find((e) => e.index === index)
   if (!offer || !example) throw new KernelError('not-found', '这张示例图的信息已过期，请重新打开页面')
@@ -91,13 +99,17 @@ export async function reproduceExample(parts: ExampleParts, offerId: string, ind
       const page = await parts.pageOf(offer.site, resource)
       const at = page === null ? undefined : await parts.offerAt(page)
       const file = at && fileFor(at, resource)
-      return at && file ? { resource, download: { offer: at.id, file: file.id, sha256: file.sha256 } } : { resource }
+      if (!at || !file) return { resource }
+      return {
+        resource,
+        download: { offer: at.id, file: file.id, sha256: file.sha256, cookie: at.site === offer.site ? cookie : undefined },
+      }
     }),
   )
   const queued: string[] = []
   const resources: KitResource[] = []
   for (const { resource, download } of found) {
-    if (download) queued.push(...(await parts.download(download.offer, download.file)).queued)
+    if (download) queued.push(...(await parts.download(download.offer, download.file, download.cookie)).queued)
     // The file's hash tells the recipe which model it is once the library has it, whatever the example called it.
     resources.push(download?.sha256 ? { ...resource, sha256: download.sha256 } : resource)
   }
