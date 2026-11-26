@@ -73,7 +73,7 @@ function FrameNodeView({ node, f, box, selected, count, thumbs, pulse }: Props) 
 
 export const FrameNode = memo(FrameNodeView)
 
-/** The bar under a selected frame: make, fold or unfold, or undo the group. */
+/** The bar under a selected frame: fold or unfold it, tidy what is in it, undo the group, or run its pictures. */
 export function FrameBar({ store, id, f, members }: { store: Store; id: string; f: FrameParams; members: string[] }) {
   return (
     <div className="bar selection-bar">
@@ -84,6 +84,11 @@ export function FrameBar({ store, id, f, members }: { store: Store; id: string; 
         <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => void act.setFrame(id, { collapsed: !f.collapsed })}>
           <icon.Layers />
         </icon.IconButton>
+        {members.length > 1 && (
+          <icon.IconButton label="整理分组 ⇧T" onClick={() => act.tidy(store.state.doc, { frame: id })}>
+            <icon.Tidy />
+          </icon.IconButton>
+        )}
         <icon.IconButton label={`取消编组 ${MOD}⇧G`} onClick={() => void act.remove([id])}>
           <icon.Frame />
         </icon.IconButton>

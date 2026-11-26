@@ -24,11 +24,13 @@ export function SelectionBar({
   items,
   onGroup,
   onCompare,
+  onTidy,
 }: {
   store: Store
   items: { id: string; rect: Rect }[]
   onGroup(): void
   onCompare(): void
+  onTidy(): void
 }) {
   const ids = items.map((i) => i.id)
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
@@ -79,6 +81,9 @@ export function SelectionBar({
             </>
           )}
         </IconMenu>
+        <icon.IconButton label="整理 ⇧T" onClick={onTidy}>
+          <icon.Tidy />
+        </icon.IconButton>
         <icon.IconButton label={`编组 ${MOD}G`} onClick={onGroup}>
           <icon.Frame />
         </icon.IconButton>

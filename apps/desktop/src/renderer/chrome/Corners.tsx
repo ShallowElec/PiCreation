@@ -8,7 +8,7 @@
  * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx).
  */
 import { motion } from '@picreation/starry'
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readFrame } from '@picreation/kernel/shared/frame'
@@ -21,6 +21,7 @@ import { AskCard } from '../ask/AskCard'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
 import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
+import { tidyMoves } from '../canvas/tidy'
 import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
@@ -394,7 +395,7 @@ function useKeyOf(store: Store): (command: AppCommand) => string {
   }
 }
 
-/** Where the camera is and where it can go: zoom, fitting, the groups in turn, and back and forward. */
+/** Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward; and tidying the canvas. */
 function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
   const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const selection = useStore(store, (s) => s.focus.selection)
@@ -404,6 +405,8 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
   const keyOf = useKeyOf(store)
   const middle = () => ({ x: view.viewport.w / 2, y: view.viewport.h / 2 })
   const noGroups = groups ? undefined : '画布上还没有编组'
+  const doc = useStore(store, (s) => s.doc)
+  const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
   return (
     <Flyout close={close}>
       <h3>缩放 {zoom}%</h3>
@@ -446,6 +449,10 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
         tip={canForward ? undefined : '没有可前进的'}
       >
         前进
+      </Item>
+      <hr />
+      <Item hint={keyOf('tidy')} onClick={() => act.tidy(doc, 'canvas')} disabled={tidied} tip={tidied ? '已经整理好了' : undefined}>
+        整理画布
       </Item>
       <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
     </Flyout>
