@@ -55,6 +55,16 @@ win:
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+# Signing needs a certificate, which only CI has (.github/workflows/build.yml): with none, the app is left unsigned.
+# On macOS the certificate comes in CSC_LINK, and notarization's Apple account in APPLE_ID,
+# APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID. Windows signing is added on the command line by build.yml, because
+# with azureSignOptions here electron-builder would try to sign every build, a local one included.
 mac:
   target: [dmg, zip]
   category: public.app-category.graphics-design
+  # Notarization requires the hardened runtime. electron-builder signs every Mach-O file in the bundle with it,
+  # the Node and the native modules in extraResources included, so none needs listing under `binaries`.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  notarize: true
