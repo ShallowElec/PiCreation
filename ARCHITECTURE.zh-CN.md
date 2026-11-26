@@ -107,7 +107,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 配方经由 `exporters` 贡献写进图片文件（`contributions/exporters.ts`），每个导出器列出它能写的文件类型。内核的 `imageFormats.ts` 取已启用插件中第一个列出该文件类型的导出器，把文件路径和一个要写入的新路径交给它，新文件完整写好后才替换原文件；没有导出器时文件保持原样。生成的图在存入项目之前先写入配方，所以资源就是带配方的文件，从应用里拖出去的副本也带着配方；导出器失败时，图照样保存，只是不带配方，日志里写明原因。内置的导出器是插件 `plugins/formats-basic`（基础格式），它不重新解码图片：PNG 加两个 iTXt 块，`parameters` 是 A1111 的文本格式，带模型、LoRA 和 VAE 的 AutoV2 哈希以及 `Version: PiCreation <版本>`，`picreation` 是 JSON，含配方、种子、编辑设置和来源信息；JPEG 把同样的文本和 JSON 放进 JFIF 和 EXIF 段之后的 XMP 段，WebP 放进扩展格式的 XMP 块。每次写入都替换之前写过的内容。
 
-配方经由 `importers` 贡献从图片文件里读回（`contributions/importers.ts`）。`ImageFormats.read` 把文件路径交给已启用插件中列出该文件类型的导入器，按 `order` 从小到大逐个询问，采用第一个内核能做成配方的答复；导入器出错时跳过它并记进日志，没有导入器时图片照样导入，只是不带配方。内置的导入器在同一个插件里，按以下顺序：PiCreation 自己的 JSON；A1111 和 Forge 的 `parameters`（PNG 文本、EXIF UserComment 或 XMP），连同 `Model hash`、`VAE hash`、`Lora hashes` 和 `<lora:名字:权重>` 标签，标签会从描述里去掉；InvokeAI 的 `invokeai_metadata`，它的 BLAKE3 哈希模型库不计算，所以这些模型按名字和基础模型对应；ComfyUI 的 `prompt` 或 `workflow` 图，从第一个采样器往回找描述、模型、LoRA 加载节点和尺寸。
+配方经由 `importers` 贡献从图片文件里读回（`contributions/importers.ts`）。`ImageFormats.read` 把文件路径交给已启用插件中列出该文件类型的导入器，按 `order` 从小到大逐个询问，采用第一个内核能做成配方的答复；导入器出错时跳过它并记进日志，没有导入器时图片照样导入，只是不带配方。`pictureInfo` 用答复的导入器在贡献里的 `name` 说明配方是谁读出的，所以插件为别的工具写的导入器会报出那个工具，页面在图片导入时显示它。内置的导入器在同一个插件里，按以下顺序：PiCreation 自己的 JSON；A1111 和 Forge 的 `parameters`（PNG 文本、EXIF UserComment 或 XMP），连同 `Model hash`、`VAE hash`、`Lora hashes` 和 `<lora:名字:权重>` 标签，标签会从描述里去掉；InvokeAI 的 `invokeai_metadata`，它的 BLAKE3 哈希模型库不计算，所以这些模型按名字和基础模型对应；ComfyUI 的 `prompt` 或 `workflow` 图，从第一个采样器往回找描述、模型、LoRA 加载节点和尺寸。
 
 ## 插件
 

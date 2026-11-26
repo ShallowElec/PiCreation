@@ -196,7 +196,6 @@ function picreation(texts: Map<string, string>): ImportedRecipe | null {
   const own = parseJson(texts.get('picreation'))
   if (!isObject(own) || own['app'] !== 'PiCreation' || !('recipe' in own)) return null
   return {
-    source: 'PiCreation',
     recipe: own['recipe'],
     ...(isNumber(own['seed']) ? { seed: own['seed'] } : {}),
     ...(isText(own['name']) ? { name: own['name'] } : {}),
@@ -283,7 +282,7 @@ function a1111(texts: Map<string, string>): ImportedRecipe | null {
     const strength = weight === undefined ? 1 : Number(weight)
     refs.push({ kind: 'lora', name, strength: Number.isFinite(strength) ? strength : 1, ...hashed(loraHashes.get(name)) })
   }
-  return { source: pairs.get('Version')?.startsWith('PiCreation') ? 'PiCreation' : 'A1111', settings, refs }
+  return { settings, refs }
 }
 
 type Graph = Record<string, { class_type?: unknown; inputs?: Record<string, unknown> }>
@@ -362,7 +361,7 @@ function comfyGraph(graph: Graph): ImportedRecipe | null {
     ...(isText(sampler['scheduler']) ? { scheduler: sampler['scheduler'] } : {}),
   }
   const refs: ModelRef[] = [...(model ? [{ kind: 'model' as const, name: stem(model) }] : []), ...loraLoaders(graph, sampler['model'])]
-  return { source: 'ComfyUI', settings, refs }
+  return { settings, refs }
 }
 
 /** The widgets of the nodes a recipe comes from, in the order the editor's workflow lists their values. */
@@ -455,7 +454,7 @@ function invoke(texts: Map<string, string>): ImportedRecipe | null {
       return ref && isObject(l) && isNumber(l['weight']) ? { ...ref, strength: l['weight'] } : ref
     }),
   ].filter((r): r is ModelRef => r !== null)
-  return { source: 'Invoke', settings, refs }
+  return { settings, refs }
 }
 
 /** The reader of each importer the manifest declares. */

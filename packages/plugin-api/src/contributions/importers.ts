@@ -12,7 +12,7 @@ export const importers = defineKind({
     .array(
       z.strictObject({
         id: z.string().regex(/^[a-z][a-z0-9-]*$/, 'an importer id is lower case letters, digits and dashes, starting with a letter'),
-        /** Chinese, shown with the plugin. */
+        /** Chinese, shown with the plugin, and as where the recipe came from when a picture it read comes in. */
         name: z.string().min(1),
         /** The file types it reads, such as `image/png`. */
         mime: z.array(z.string().regex(/^[a-z]+\/[a-z0-9.+-]+$/, 'a file type such as image/png')).min(1),
@@ -23,9 +23,6 @@ export const importers = defineKind({
     .refine(uniqueIds, 'each importer needs an id of its own'),
   entries: byId,
 })
-
-/** The tools whose recipes the app reads. */
-export type RecipeSource = 'PiCreation' | 'A1111' | 'ComfyUI' | 'Invoke'
 
 /**
  * A model, LoRA or VAE a picture's recipe names, with whatever the file says to tell which file it is. Hashes are lower
@@ -63,11 +60,9 @@ export interface ImportedSettings {
 
 /**
  * What an importer found: PiCreation's own recipe as the app wrote it, whole, with the seed it was made with; or
- * another tool's settings and the models it names.
+ * another tool's settings and the models it names. The app tells where it came from by the importer's `name`.
  */
-export type ImportedRecipe = { source: RecipeSource; name?: string } & (
-  { recipe: unknown; seed?: number } | { settings: ImportedSettings; refs: ModelRef[] }
-)
+export type ImportedRecipe = { name?: string } & ({ recipe: unknown; seed?: number } | { settings: ImportedSettings; refs: ModelRef[] })
 
 /** What a plugin's host code implements for each importer its manifest declares. Files are exchanged by path. */
 export interface Importer {

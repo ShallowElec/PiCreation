@@ -119,7 +119,6 @@ describe('reading the recipe other tools write into a picture', () => {
       'image/png',
       'a1111',
       {
-        source: 'A1111',
         settings: {
           prompt: 'a lighthouse at dusk, (warm light:1.2)',
           negative: 'blurry, lowres',
@@ -139,14 +138,19 @@ describe('reading the recipe other tools write into a picture', () => {
         ],
       },
     ],
-    ['A1111 parameters in a JPEG', () => jpegWithComment(A1111), 'image/jpeg', 'a1111', { source: 'A1111' }],
+    [
+      'A1111 parameters in a JPEG',
+      () => jpegWithComment(A1111),
+      'image/jpeg',
+      'a1111',
+      { settings: { prompt: 'a lighthouse at dusk, (warm light:1.2)', seed: 1234567 } },
+    ],
     [
       'a ComfyUI graph with LoRA loaders',
       () => pngWith({ prompt: JSON.stringify(COMFY), workflow: '{}' }),
       'image/png',
       'comfyui',
       {
-        source: 'ComfyUI',
         settings: {
           prompt: '雪山上的小屋',
           negative: 'watermark',
@@ -171,7 +175,6 @@ describe('reading the recipe other tools write into a picture', () => {
       'image/png',
       'invoke',
       {
-        source: 'Invoke',
         settings: {
           prompt: 'a red fox in snow',
           negative: 'text',
@@ -252,12 +255,9 @@ describe('reading the recipe other tools write into a picture', () => {
     expect([...textsOf(file, 'image/png').keys()]).toEqual(['parameters'])
   })
 
-  it('takes a parameters line PiCreation wrote as PiCreation', async () => {
-    const line = 'a cat\nSteps: 9, Seed: 5, Model id: moss-image, Version: PiCreation 1.4.0'
-    expect(readAll(await pngWith({ parameters: line }))['a1111']).toMatchObject({
-      source: 'PiCreation',
-      refs: [{ kind: 'model', name: 'moss-image' }],
-    })
+  it("names the model of a parameters line PiCreation wrote by its Model id, not the model's display name", async () => {
+    const line = 'a cat\nSteps: 9, Seed: 5, Model: Moss Image, Model id: moss-image, Version: PiCreation 1.4.0'
+    expect(readAll(await pngWith({ parameters: line }))['a1111']).toMatchObject({ refs: [{ kind: 'model', name: 'moss-image' }] })
   })
 
   it('finds nothing in a picture without generation data, or with text that only looks like it', async () => {

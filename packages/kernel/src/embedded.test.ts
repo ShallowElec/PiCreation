@@ -106,7 +106,7 @@ describe('importing a picture that carries its recipe', () => {
       await kernel.exportPictures(options, out, 'job')
       const exported = await readFile(join(out, `灯塔-${format}.${format === 'jpeg' ? 'jpg' : format}`))
       const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(exported)))
-      expect(info).toEqual({ width: 96, height: 64, source: 'PiCreation', name: '灯塔', recipe: { ...recipe, seed: 99 } })
+      expect(info).toEqual({ width: 96, height: 64, importer: 'PiCreation 配方', name: '灯塔', recipe: { ...recipe, seed: 99 } })
     }
   })
 
@@ -120,7 +120,7 @@ describe('importing a picture that carries its recipe', () => {
     const png = await pngWith({ parameters: 'a boat <lora:ink:0.7>\nSteps: 9, Model hash: 31e35c80fc, Model: nowhere_xl' })
     const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(png)))
     expect(info).toMatchObject({
-      source: 'A1111',
+      importer: 'A1111 / Forge 参数',
       recipe: {
         prompt: 'a boat',
         model: 'nowhere_xl',

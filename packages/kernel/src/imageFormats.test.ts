@@ -13,7 +13,7 @@ const importer = (plugin: string, id: string, mime: string[], order?: number): C
   builtIn: true,
   kind: 'importers',
   id,
-  data: { name: id, mime, ...(order === undefined ? {} : { order }) },
+  data: { name: `读取 ${id}`, mime, ...(order === undefined ? {} : { order }) },
 })
 
 const exporter = (plugin: string, id: string, mime: string[], enabled = true): Contribution<'exporters'> => ({
@@ -140,13 +140,13 @@ describe('reading the recipe in a picture', () => {
     ],
   ])('the first importer that recognises the image wins: %s', async (_, entries, answers, found, asked) => {
     const r = readers(entries, answers)
-    expect(await r.f.read('/pictures/a.png', 'image/png', use)).toBe(found)
+    expect(await r.f.read('/pictures/a.png', 'image/png', use)).toEqual({ value: found, by: `读取 ${asked.at(-1)}` })
     expect(r.asked).toEqual(asked)
   })
 
   it('passes over an importer that fails, and says so in the log', async () => {
     const r = readers([importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)], { a: new Error('crashed'), b: 'b' })
-    expect(await r.f.read('/pictures/a.png', 'image/png', use)).toBe('b')
+    expect(await r.f.read('/pictures/a.png', 'image/png', use)).toEqual({ value: 'b', by: '读取 b' })
     expect(r.warnings).toEqual(['importer a of p failed: crashed'])
   })
 })

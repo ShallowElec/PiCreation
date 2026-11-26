@@ -5,20 +5,20 @@
  * start from: a sampler or scheduler the backend does not offer keeps the backend's, and the models the picture names
  * go into `refs`, for `applyRefs` to put the ones this machine has in place.
  */
-import type { ImportedSettings, ModelRef, RecipeSource } from '@picreation/plugin-api'
+import type { ImportedSettings, ModelRef } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { ImageFormats } from './imageFormats'
 import { modelRefSchema, recipeSchema, type Recipe } from './shared/image'
 
 export interface FoundRecipe {
-  source: RecipeSource
+  /** The importer that read it, by the name its plugin gives it. */
+  importer: string
   recipe: Recipe
   /** The picture's name, when the file says it. */
   name?: string
 }
 
 // An importer runs in a plugin's process, so what it answers is checked before the kernel builds on it.
-const source = z.enum(['PiCreation', 'A1111', 'ComfyUI', 'Invoke']) satisfies z.ZodType<RecipeSource>
 const name = z.string().optional()
 const settingsSchema = z.object({
   prompt: z.string(),
@@ -33,8 +33,8 @@ const settingsSchema = z.object({
   scheduler: z.string().optional(),
 }) satisfies z.ZodType<ImportedSettings>
 const importedSchema = z.union([
-  z.object({ source, name, settings: settingsSchema, refs: z.array(modelRefSchema) }),
-  z.object({ source, name, recipe: z.unknown(), seed: z.number().optional() }),
+  z.object({ name, settings: settingsSchema, refs: z.array(modelRefSchema) }),
+  z.object({ name, recipe: z.unknown(), seed: z.number().optional() }),
 ])
 
 const within = (v: number | undefined, min: number, max: number, whole = false) =>
@@ -75,20 +75,21 @@ export function recipeFromFields(
  * `offers`; null when no importer finds one. PiCreation's own recipe that this version cannot read is passed over, so
  * the next importer can read the same picture's `parameters` instead.
  */
-export function embeddedRecipe(
+export async function embeddedRecipe(
   formats: Pick<ImageFormats, 'read'>,
   file: string,
   mime: string,
   base: Recipe,
   offers: { samplers: string[]; schedulers: string[] },
 ): Promise<FoundRecipe | null> {
-  return formats.read(file, mime, (answer) => {
+  const read = await formats.read(file, mime, (answer) => {
     const found = importedSchema.parse(answer)
     const named = found.name === undefined ? {} : { name: found.name }
-    if ('settings' in found) return { source: found.source, recipe: recipeFromFields(found.settings, found.refs, base, offers), ...named }
+    if ('settings' in found) return { recipe: recipeFromFields(found.settings, found.refs, base, offers), ...named }
     const own = recipeSchema.safeParse(found.recipe)
     if (!own.success) return null
     // The seed the picture was made with, so making it again gives the same picture even if the recipe drew a new one.
-    return { source: found.source, recipe: { ...own.data, seed: found.seed ?? own.data.seed }, ...named }
+    return { recipe: { ...own.data, seed: found.seed ?? own.data.seed }, ...named }
   })
+  return read && { importer: read.by, ...read.value }
 }
