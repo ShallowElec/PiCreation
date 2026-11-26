@@ -85,6 +85,8 @@ export interface HostEvents {
   shared(): SharedState
   /** The plugin calls the kernel's facade (pluginApi.ts). */
   api(plugin: string, method: string, args: unknown[]): Promise<unknown>
+  /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
+  emit(plugin: string, topic: unknown, payload: unknown): void
 }
 
 /** An `invoke` of a target the plugin did not register, such as a command it declares but has no handler for. */
@@ -249,6 +251,9 @@ export class PluginHost {
         break
       case 'api':
         this.#api(from, message)
+        break
+      case 'emit':
+        this.#events.emit(id, message.topic, message.payload)
         break
       case 'result': {
         const pending = this.#pending.get(message.call)

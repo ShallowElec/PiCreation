@@ -24,6 +24,8 @@ const context = (log: (line: string) => void): PluginContext => ({
   exporters: { register: () => {} },
   commands: { register: () => {} },
   document: { execute: async () => null },
+  handle: () => () => {},
+  events: { emit: () => {} },
   components: { need: async () => '', env: async () => ({}) },
   gpu: { devices: async () => [] },
   models: { dir, list: () => [], find: () => [], onChange: () => () => {}, register: async () => {}, classify: () => {} },

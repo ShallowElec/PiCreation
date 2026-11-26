@@ -263,6 +263,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     net,
     execute: (invocation) => current().bus.execute(invocation),
     changed: (info) => emit('plugins', info),
+    event: (event) => emit('plugin', event),
   })
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
