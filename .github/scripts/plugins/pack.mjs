@@ -18,11 +18,9 @@ import { readManifest } from './api.mjs'
 import { isTest } from './scan.mjs'
 import { ZipWriter } from '../../../packages/kernel/src/zip.ts'
 
-/** The public half of PLUGIN_CATALOG_KEY. A catalog is checked against it before upload, so a wrong secret fails here. */
-const PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAN4tyIZDLLmOuJt0VUA0Iu/LglnGIUxs6LCjwQ3U7pmk=
------END PUBLIC KEY-----
-`
+/** The public half of PLUGIN_CATALOG_KEY, in one file beside the kernel's code so that the kernel checks catalogs with
+ * the same key. A catalog is checked against it before upload, so a wrong secret fails here. */
+const PUBLIC_KEY = new URL('../../../packages/kernel/src/catalog-public-key.pem', import.meta.url)
 /** Local time, as zip keeps it, so the stamp is the same in every time zone. Zip has no earlier date. */
 const STAMP = new Date(1980, 0, 1)
 /** What only building and checking a plugin in this repository needs, which the app's own copy of the built-in plugins
@@ -135,7 +133,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     out,
     published: publishedFile ? JSON.parse(await readFile(publishedFile, 'utf8')) : null,
     key: createPrivateKey(PLUGIN_CATALOG_KEY),
-    publicKey: PUBLIC_KEY,
+    publicKey: await readFile(PUBLIC_KEY, 'utf8'),
     baseUrl: `https://github.com/${GITHUB_REPOSITORY}/releases/download/plugins`,
     generated: new Date().toISOString(),
   })

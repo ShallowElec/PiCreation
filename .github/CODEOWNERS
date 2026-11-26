@@ -24,3 +24,6 @@
 
 # Blocking a plugin version is the maintainer's call too.
 /plugins/blocked.json @xycld
+
+# The key the app checks the plugin catalog with, and so the one catalog signatures must match.
+/packages/kernel/src/catalog-public-key.pem @xycld
