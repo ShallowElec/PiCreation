@@ -3,9 +3,9 @@
  * "here", and shows what the kernel points this tab at. The kernel's half is `packages/kernel/src/views.ts`.
  */
 import { useEffect, useRef } from 'react'
-import type { ClientView } from '@picreation/kernel/shared/view'
+import type { ClientView, ViewCommand } from '@picreation/kernel/shared/view'
 import { api, client } from '../bridge'
-import { useStore, type Store } from '../store'
+import { useStore, type State, type Store } from '../store'
 import type { Camera, Rect, Viewport } from './camera'
 import { bounds } from './geometry'
 import { SETTLE_MS, type Navigation } from './navigation'
@@ -15,7 +15,7 @@ import type { View } from './view'
 export const REPORT_GAP_MS = 500
 
 /** What the page reports: the part of the world in the window, in world units, and what is selected and open. */
-export function clientView(
+function clientView(
   camera: Camera,
   viewport: Viewport,
   selection: Iterable<string>,
@@ -29,6 +29,51 @@ export function clientView(
     ...(open !== undefined && { open }),
     focused,
   }
+}
+
+/**
+ * What the page reports now, or null when it has nothing to report: offline, the kernel keeps no view of a page without
+ * a stream; in the library, the camera is the library's, so its rect matches nothing in the project.
+ */
+export function reportOf(
+  state: Pick<State, 'online' | 'focus'>,
+  view: Pick<View, 'camera' | 'viewport' | 'open'>,
+  selection: Iterable<string>,
+  focused: boolean,
+): ClientView | null {
+  if (!state.online || state.focus.library) return null
+  return clientView(view.camera, view.viewport, selection, view.open?.node, focused)
+}
+
+/** What a view command acts on. */
+export interface CommandTargets {
+  /** Where a picture, card or frame is drawn now; null for an id the canvas does not show. */
+  rectOf(id: string): Rect | null
+  goTo(rect: Rect, o: { pulse?: string }): void
+  /** Compares those of `ids` that can be compared. */
+  compare(ids: string[]): void
+  /** What covers the plain canvas now: the library, another scene (depth, an edit, a draft), or nothing. */
+  covered(): 'library' | 'scene' | null
+}
+
+/**
+ * Acts on a view command if it is for the page `self`: another tab's command moves nothing here. Focus glides to fit
+ * the nodes shown, and makes a single one flash; compare opens only on the plain canvas, where the C key works, so it
+ * never lands on top of another scene.
+ */
+export function onViewCommand({ client: to, kind, nodes }: ViewCommand, self: string, t: CommandTargets): void {
+  if (to !== self) return
+  const covered = t.covered()
+  // The library's camera is not the project's: the project's rects mean nothing there.
+  if (covered === 'library') return
+  const ids = [...new Set(nodes)]
+  if (kind === 'compare') {
+    if (covered === null) t.compare(ids)
+    return
+  }
+  const box = bounds(ids.flatMap((id) => t.rectOf(id) ?? []))
+  const [only] = ids
+  if (box) t.goTo(box, ids.length === 1 ? { pulse: only } : {})
 }
 
 export interface Reporter {
@@ -77,36 +122,33 @@ export function reporter(send: () => void, settleMs = SETTLE_MS, gapMs = REPORT_
   }
 }
 
-interface Options {
+interface Options extends Omit<CommandTargets, 'goTo'> {
   store: Store
   view: View
   navigation: Navigation
   selected: ReadonlySet<string>
-  /** Where a picture, card or frame is drawn now; null for an id the canvas does not show. */
-  rectOf(id: string): Rect | null
-  /** Compares those of `ids` that can be compared. */
-  compare(ids: string[]): void
 }
 
 /**
- * Reports this tab's view when the camera settles, the selection changes, the window gains or loses the focus and the
- * connection comes back, and acts on the kernel's view commands for this tab. A page that may not edit does neither:
- * both need `edit`.
+ * Reports this tab's view when the camera settles, the selection changes, the window gains or loses the focus, the
+ * connection comes back and the canvas is back from the library, and acts on the kernel's view commands for this tab. A
+ * page that may not edit does neither: both need `edit`.
  */
-export function useViewChannel({ store, view, navigation, selected, rectOf, compare }: Options): void {
+export function useViewChannel({ store, view, navigation, selected, rectOf, compare, covered }: Options): void {
   const may = useStore(store, (s) => s.principal.scopes.includes('edit'))
   const online = useStore(store, (s) => s.online)
-  const latest = useRef({ selected, rectOf, compare })
-  latest.current = { selected, rectOf, compare }
+  const library = useStore(store, (s) => s.focus.library)
+  const latest = useRef({ selected, rectOf, compare, covered })
+  latest.current = { selected, rectOf, compare, covered }
   const reporting = useRef<Reporter | null>(null)
 
   useEffect(() => {
     if (!may) return
     let focused = document.hasFocus()
     const report = reporter(() => {
-      // The stream coming back reports again, and the kernel keeps no view of a page without one.
-      if (!store.state.online) return
-      const shown = clientView(view.camera, view.viewport, latest.current.selected, view.open?.node, focused)
+      // The stream coming back and the flight back from the library report again.
+      const shown = reportOf(store.state, view, latest.current.selected, focused)
+      if (!shown) return
       api.reportView(shown).catch((error: unknown) => console.error('[view] could not report:', error))
     })
     const focus = (has: boolean) => () => {
@@ -128,17 +170,12 @@ export function useViewChannel({ store, view, navigation, selected, rectOf, comp
   }, [may, store, view])
 
   useEffect(() => {
-    if (online) reporting.current?.changed()
-  }, [selected, online])
+    if (online && !library) reporting.current?.changed()
+  }, [selected, online, library])
 
   useEffect(() => {
     if (!may) return
-    return api.on('view', ({ client: to, kind, nodes }) => {
-      if (to !== client) return
-      if (kind === 'compare') return latest.current.compare(nodes)
-      const box = bounds(nodes.flatMap((id) => latest.current.rectOf(id) ?? []))
-      const [only] = nodes
-      if (box) navigation.goTo(box, nodes.length === 1 ? { pulse: only } : {})
-    })
+    const goTo: CommandTargets['goTo'] = (rect, o) => navigation.goTo(rect, o)
+    return api.on('view', (command) => onViewCommand(command, client, { ...latest.current, goTo }))
   }, [may, navigation])
 }

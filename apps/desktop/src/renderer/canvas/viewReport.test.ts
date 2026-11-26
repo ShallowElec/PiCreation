@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ViewCommand } from '@picreation/kernel/shared/view'
 import { SETTLE_MS } from './navigation'
-import { clientView, REPORT_GAP_MS, reporter, type Reporter } from './viewReport'
+import { onViewCommand, REPORT_GAP_MS, reportOf, reporter, type CommandTargets, type Reporter } from './viewReport'
 
 // The store, which the channel's hook reads, reads the page's window and location at import.
 vi.hoisted(() => {
@@ -63,11 +64,59 @@ describe('reporter', () => {
   })
 })
 
-it('reports the part of the world in the window, in world units', () => {
-  expect(clientView({ x: -200, y: -100, z: 2 }, { w: 1000, h: 800 }, new Set(['a']), 'a', true)).toEqual({
-    viewport: { x: 100, y: 50, width: 500, height: 400, zoom: 2 },
-    selection: ['a'],
-    open: 'a',
-    focused: true,
+describe('reportOf', () => {
+  const view = { camera: { x: -200, y: -100, z: 2 }, viewport: { w: 1000, h: 800 }, open: { node: 'a', depth: 1, focus: 0, layer: 0 } }
+  const focus = { depth: false, library: false, selection: true, edit: false }
+
+  it('reports the part of the world in the window, in world units', () => {
+    expect(reportOf({ online: true, focus }, view, new Set(['a']), true)).toEqual({
+      viewport: { x: 100, y: 50, width: 500, height: 400, zoom: 2 },
+      selection: ['a'],
+      open: 'a',
+      focused: true,
+    })
+  })
+
+  it.each([
+    ['offline', { online: false, focus }],
+    ['in the library, whose camera is not the project’s', { online: true, focus: { ...focus, library: true } }],
+  ])('reports nothing while %s', (_, state) => {
+    expect(reportOf(state, view, new Set(['a']), true)).toBeNull()
+  })
+})
+
+describe('onViewCommand', () => {
+  const RECTS: Record<string, { x: number; y: number; w: number; h: number }> = {
+    a: { x: 0, y: 0, w: 100, h: 100 },
+    b: { x: 200, y: 50, w: 100, h: 100 },
+  }
+
+  function run(command: Omit<ViewCommand, 'client'> & { client?: string }, covered: ReturnType<CommandTargets['covered']> = null) {
+    const goTo = vi.fn<CommandTargets['goTo']>()
+    const compare = vi.fn<CommandTargets['compare']>()
+    onViewCommand({ client: 'me', ...command }, 'me', { rectOf: (id) => RECTS[id] ?? null, goTo, compare, covered: () => covered })
+    return { goTo: goTo.mock.calls, compare: compare.mock.calls }
+  }
+
+  it.each<[string, Parameters<typeof run>, ReturnType<typeof run>]>([
+    ['another tab’s focus moves nothing', [{ client: 'other', kind: 'focus', nodes: ['a'] }], { goTo: [], compare: [] }],
+    ['another tab’s compare opens nothing', [{ client: 'other', kind: 'compare', nodes: ['a', 'b'] }], { goTo: [], compare: [] }],
+    [
+      'focus on one node glides to it and makes it flash',
+      [{ kind: 'focus', nodes: ['a', 'a'] }],
+      { goTo: [[RECTS.a!, { pulse: 'a' }]], compare: [] },
+    ],
+    [
+      'focus on several glides to their bounds without a flash',
+      [{ kind: 'focus', nodes: ['a', 'b', 'gone'] }],
+      { goTo: [[{ x: 0, y: 0, w: 300, h: 150 }, {}]], compare: [] },
+    ],
+    ['focus on ids not shown does nothing', [{ kind: 'focus', nodes: ['gone'] }], { goTo: [], compare: [] }],
+    ['focus in the library does nothing', [{ kind: 'focus', nodes: ['a'] }, 'library'], { goTo: [], compare: [] }],
+    ['compare passes each id once', [{ kind: 'compare', nodes: ['b', 'a', 'b'] }], { goTo: [], compare: [[['b', 'a']]] }],
+    ['compare over another scene opens nothing', [{ kind: 'compare', nodes: ['a', 'b'] }, 'scene'], { goTo: [], compare: [] }],
+    ['compare in the library opens nothing', [{ kind: 'compare', nodes: ['a', 'b'] }, 'library'], { goTo: [], compare: [] }],
+  ])('%s', (_, args, expected) => {
+    expect(run(...args)).toEqual(expected)
   })
 })

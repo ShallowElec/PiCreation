@@ -190,9 +190,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rectOf,
     compare: (ids) => {
       const shown = comparableOf(ids, itemsRef.current)
-      // The library's sky has none of the project's pictures to line up.
-      if (shown.length >= 2 && !projectsRef.current.shown) setComparing(shown)
+      if (shown.length >= 2) setComparing(shown)
     },
+    covered: () => (projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current ? 'scene' : null),
   })
   const pulsed = useView(view, (v) => v.pulsed)
 
