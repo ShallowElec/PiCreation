@@ -243,19 +243,27 @@ export class ModelLibrary {
 
   /**
    * What a plugin knows of a file or folder: listed in place when it is in none of the library's folders, and its kind,
-   * family and card as the plugin says. Saying again what is already known changes nothing.
+   * family and card as the plugin says; and, from the kernel's model sites, where else it is found. Saying again what is
+   * already known changes nothing.
    */
-  async register(entry: { path: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> }): Promise<void> {
-    const before = JSON.stringify([this.#saved.told[entry.path], this.#saved.cards])
+  async register(entry: {
+    path: string
+    kind?: ModelKind
+    architecture?: string
+    card?: Partial<ModelCard>
+    source?: ModelSource
+  }): Promise<void> {
+    const before = JSON.stringify([this.#saved.told[entry.path], this.#saved.cards, this.#saved.sources[entry.path]])
     const told = { ...this.#saved.told[entry.path] }
     if (entry.kind) told.kind = entry.kind
     if (entry.architecture) told.architecture = entry.architecture
     if (told.kind || told.architecture) this.#saved.told[entry.path] = told
     const sha256 = this.#saved.known[entry.path]?.sha256
     if (entry.card) this.#saved.cards[sha256 ?? entry.path] = { ...this.#saved.cards[sha256 ?? entry.path], ...entry.card }
+    if (entry.source) this.#saved.sources[entry.path] = { ...this.#saved.sources[entry.path], ...entry.source }
     const listed = this.#seen.some((s) => s.path === entry.path)
     if (!listed) await this.import([entry.path])
-    else if (JSON.stringify([this.#saved.told[entry.path], this.#saved.cards]) !== before) {
+    else if (JSON.stringify([this.#saved.told[entry.path], this.#saved.cards, this.#saved.sources[entry.path]]) !== before) {
       await this.#save()
       this.#build()
     }
@@ -303,27 +311,18 @@ export class ModelLibrary {
   /** A download into the app's folder is done: what its asker said of it, and the hash the queue checked. */
   async downloaded(
     file: string,
-    meta: {
-      /** Canonical. */
-      url?: string
-      /** The address that delivered it, when not `url`, and the mirror's name when a mirror did. */
-      servedFrom?: string
-      mirror?: string
-      sha256?: string
-      kind?: ModelKind
-      architecture?: string
-      card?: Partial<ModelCard>
-      site?: string
-      page?: string
-    },
+    meta: { sha256?: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> } & Omit<ModelSource, 'tool'>,
   ): Promise<void> {
-    const { url, servedFrom, mirror, sha256, kind, architecture, card, site, page } = meta
+    const { url, servedFrom, mirror, sha256, kind, architecture, card, site, page, siteId, ref, version } = meta
     this.#saved.sources[file] = {
       ...(url ? { url } : {}),
       ...(servedFrom ? { servedFrom } : {}),
       ...(mirror ? { mirror } : {}),
       ...(site ? { site } : {}),
       ...(page ? { page } : {}),
+      ...(siteId ? { siteId } : {}),
+      ...(ref ? { ref } : {}),
+      ...(version ? { version } : {}),
     }
     if (kind || architecture) this.#saved.told[file] = { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) }
     if (card) this.#saved.cards[sha256 ?? file] = { ...this.#saved.cards[sha256 ?? file], ...card }

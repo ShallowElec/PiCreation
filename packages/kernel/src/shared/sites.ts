@@ -43,6 +43,8 @@ export interface SiteFileOffer {
   size?: number
   sha256?: string
   kind?: ModelKind
+  /** The library entry's id when the library already has these bytes. */
+  have?: string
 }
 
 /** The model a page shows, as files to pick from. */
@@ -58,3 +60,11 @@ export interface SiteOffer {
 
 /** The next step on a page: requests to fetch and answer, the offer, or nothing to offer. */
 export type SiteStep<Offer extends SiteOffer = SiteOffer> = { fetch: SiteRequest[] } | { offer: Offer } | { none: true }
+
+/** What `downloadModel` did with the files asked for. */
+export interface ModelDownloadResult {
+  /** The downloads queued. */
+  queued: string[]
+  /** The library entries that already had the bytes of a file, which took the offer's card and source instead. */
+  already: string[]
+}

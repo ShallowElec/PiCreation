@@ -46,9 +46,11 @@ import { logsRoutes } from './routes/logs'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
+import { sitesRoutes } from './routes/sites'
 import { machineVault, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
+import { SiteRegistry } from './sites/registry'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type Settings } from './shared/api'
 import { isPictureAsset } from './shared/image'
@@ -151,12 +153,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)
+  const sites = new SiteRegistry((problem) => logs.add('kernel', 'warn', `left out a model site: ${problem}`))
   const contributions = new Contributions(APP_MANIFEST, (state) => {
     nodeTypes.declare(contributions.list('nodeTypes'))
     emit('contributions', state)
     library.declarationsChanged()
     mirrorRules.read(contributions)
     network.rulesChanged()
+    sites.read(contributions)
   })
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
@@ -276,6 +280,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     queue,
     shares,
     plugins,
+    sites,
     contributions,
     nodeTypes,
     asks,
@@ -308,6 +313,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...logsRoutes(parts),
     ...askRoutes(parts),
     ...accessRoutes(parts),
+    ...sitesRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
   const admin = bindCalls(

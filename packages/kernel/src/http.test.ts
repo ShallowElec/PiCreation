@@ -479,6 +479,10 @@ describe('tokens and their scopes', () => {
     ['editor', 'enablePlugin', ['acme.keys-only', true], 403, 'forbidden'],
     ['editor', 'listFolder', ['/'], 403, 'forbidden'],
     ['editor', 'probeMirrors', [], 403, 'forbidden'],
+    ['viewer', 'siteRules', [], 200, undefined],
+    ['editor', 'siteStep', ['acme', 'https://acme.invalid/m/1', {}], 403, 'forbidden'],
+    ['editor', 'siteOffer', ['https://acme.invalid/m/1'], 403, 'forbidden'],
+    ['editor', 'downloadModel', [{ offer: 'o', files: ['f'] }], 403, 'forbidden'],
   ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
     const { token } = await makeToken([...ROLES[role]])
     const { status: got, body } = await callAs(token, name, ...args)
