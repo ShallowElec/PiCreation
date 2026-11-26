@@ -120,8 +120,23 @@ const page = z.strictObject({
   offer,
 })
 
-/** The variables every template sees, which a request or binding cannot take the name of. */
-const RESERVED = ['url', 'params', 'query']
+/**
+ * A lookup of a model on the site away from its pages: requests and bindings as a page has, then the model's page,
+ * which the kernel reads as any page of the site, and the version the model is at there. `identify` templates see
+ * `sha256` and `autov2`, a file's hash (`sha256` is missing when only the short one is known); `updates` templates see
+ * `ref`, what the model's offer had as `ref` when it was downloaded.
+ */
+const lookup = z.strictObject({
+  requests: z.record(name, request),
+  let: z.record(name, binding).optional(),
+  /** For `updates`, the newest version's page as its offer names it, by which the library knows it once downloaded. */
+  page: template,
+  /** What the newest version differs in: the value the offer's `version` gave, or the file's SHA-256. */
+  version: template.optional(),
+})
+
+/** The variables templates of pages or lookups see, which a request or binding cannot take the name of. */
+const RESERVED = ['url', 'params', 'query', 'sha256', 'autov2', 'ref']
 /** The most rounds of requests a page may take, so a page never keeps a window fetching. */
 const MAX_ROUNDS = 4
 
@@ -189,22 +204,28 @@ const siteSchema = z
     /** Value maps the `table:<name>` filter looks values up in, such as a site's base models to architectures. */
     tables: z.record(name, z.record(z.string(), z.string())).optional(),
     pages: z.array(page).min(1),
+    /** Finds a model's page by a file's hash; the kernel asks only when the user asks which model a file is. */
+    identify: lookup.optional(),
+    /** Finds the newest version of a model downloaded from the site, by its `ref`. */
+    updates: lookup.extend({ version: template }).optional(),
   })
   .superRefine((site, ctx) => {
     const problem = (message: string, ...at: (string | number)[]) => ctx.addIssue({ code: 'custom', message, path: at })
     if (new Set(site.pages.map((p) => p.id)).size !== site.pages.length) problem('each page has an id of its own', 'pages')
-    site.pages.forEach((page, i) => {
-      const requests = page.requests ?? {}
-      const names = [...Object.keys(requests), ...Object.keys(page.let ?? {})]
-      for (const taken of names.filter((n, at) => RESERVED.includes(n) || names.indexOf(n) !== at))
-        problem(`${taken} is a reserved name or names a request and a binding both`, 'pages', i)
+    const steps = ({ requests = {}, let: bindings = {} }: Pick<SitePage, 'requests' | 'let'>, ...at: (string | number)[]) => {
+      const names = [...Object.keys(requests), ...Object.keys(bindings)]
+      for (const taken of names.filter((n, i) => RESERVED.includes(n) || names.indexOf(n) !== i))
+        problem(`${taken} is a reserved name or names a request and a binding both`, ...at)
       for (const [request, { after = [] }] of Object.entries(requests))
         for (const wanted of after.filter((n) => !Object.hasOwn(requests, n)))
-          problem(`request ${request} comes after ${wanted}, which is not a request of this page`, 'pages', i, 'requests', request)
+          problem(`request ${request} comes after ${wanted}, which is not a request of this page or lookup`, ...at, 'requests', request)
       if (rounds(requests) > MAX_ROUNDS)
-        problem(`its requests take more than ${MAX_ROUNDS} rounds, or wait for each other`, 'pages', i, 'requests')
-    })
-    for (const text of strings([site.pages, site.auth])) {
+        problem(`its requests take more than ${MAX_ROUNDS} rounds, or wait for each other`, ...at, 'requests')
+    }
+    site.pages.forEach((page, i) => steps(page, 'pages', i))
+    if (site.identify) steps(site.identify, 'identify')
+    if (site.updates) steps(site.updates, 'updates')
+    for (const text of strings([site.pages, site.auth, site.identify, site.updates])) {
       const wrong = templateProblem(text, site.tables ?? {})
       if (wrong) problem(wrong)
     }
@@ -213,6 +234,7 @@ const siteSchema = z
 export type Site = z.infer<typeof siteSchema>
 export type SitePage = Site['pages'][number]
 export type SiteCondition = z.infer<typeof condition>
+export type SiteLookup = z.infer<typeof lookup>
 
 /** A site file read and checked, or why it cannot be used. */
 export function readSite(json: unknown): { ok: true; site: Site } | { ok: false; reason: string } {

@@ -6,6 +6,8 @@ A model page `https://civitai.com/models/<id>[/<slug>][?modelVersionId=<version>
 
 The window may also go to the sign-in providers Civitai uses (Google, GitHub, Discord, Reddit), whose cookies stay in the window. Downloads start at `/api/download/…`, which redirects to the file's storage.
 
+Asked which model a file is, the kernel looks its SHA-256 (or, from a picture's infotext, its AutoV2) up with `GET https://civitai.com/api/v1/model-versions/by-hash/<hash>`, whose `modelId` and `id` give the version's page; a hash Civitai does not know answers 404. The newest version of a model downloaded from Civitai is the first version `GET https://civitai.com/api/v1/models/<model id>` lists.
+
 The optional token is sent as `Authorization: Bearer <token>`, for models whose creator requires a login to download.
 
 Read on 2026-11-25:

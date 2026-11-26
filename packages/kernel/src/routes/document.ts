@@ -29,7 +29,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [] },
         contributions: contributions.state(),
         components: components.list(),
-        models: library.state(),
+        models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads')
           ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() }
           : { downloads: [], net: DEFAULT_NET, upstreams: [] },
