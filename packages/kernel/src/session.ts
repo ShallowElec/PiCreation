@@ -26,12 +26,12 @@ import { authorizer, type Grants } from './permissions'
 import type { Redraw } from './edits'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
-import { estimate } from './estimate'
+import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
-import { RunQueue, type Run } from './runs'
+import { RunQueue, type Run, type RunKind } from './runs'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
@@ -81,6 +81,10 @@ export class Session {
   readonly #kept: KeptRuns
   /** Where a failed save of the kept runs is reported. */
   readonly #keepError: (error: unknown) => void
+  readonly #pricing: Pricing = {
+    priced: (model) => this.#backends.priced(model),
+    check: (job) => this.#backends.check(job, (asset) => this.project.assetPath(asset)),
+  }
 
   /**
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
@@ -161,6 +165,25 @@ export class Session {
     const job = this.#job(node)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
     return this.#backends.check(recipe ? { ...job, recipe } : job, (asset) => this.project.assetPath(asset))
+  }
+
+  /**
+   * About what a run of `node` would cost now, for the budget to weigh: making it, by the backend's check times the
+   * pictures it makes (with `recipe` in place of its own, for a picture about to be added with `node`'s inputs); its
+   * edit steps, as `stepsCost` says. Only a priced model is checked, since a check can take seconds (an engine still
+   * loading) and a free run cannot take the spend anywhere. A check that fails adds nothing: the run itself reports
+   * what goes wrong.
+   */
+  async estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]> {
+    if (kind === 'generate') {
+      const job = this.#job(node)
+      const cost = typeof job === 'string' ? null : await estimate(recipe ? { ...job, recipe } : job, this.#pricing)
+      return cost ? [cost] : []
+    }
+    const p = readImage(this.bus.document.nodes[node])
+    // An imported picture's steps draw with the recipe a new picture would get.
+    if (!p || !this.#backends.priced((p.recipe ?? this.#backends.newRecipe()).model)) return []
+    return this.stepsCost(node).catch(() => [])
   }
 
   /**
@@ -263,10 +286,7 @@ export class Session {
       this.runs.spent(run, spent)
       return
     }
-    void estimate(kept.job, {
-      priced: (model) => this.#backends.priced(model),
-      check: (j) => this.#backends.check(j, (asset) => this.project.assetPath(asset)),
-    }).then((cost) => {
+    void estimate(kept.job, this.#pricing).then((cost) => {
       if (cost) this.runs.estimated(run, cost)
     })
   }

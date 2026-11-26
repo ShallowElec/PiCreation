@@ -1,4 +1,7 @@
-/** Adding pictures to make: from a draft, as a variant, or with several models at once. */
+/**
+ * Adding pictures to make, from a draft, as a variant or with several models at once, and starting them. The kernel
+ * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
+ */
 import {
   defaultRecipe,
   fitRecipe,
@@ -12,7 +15,6 @@ import {
 import { api } from '../bridge'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { Store } from '../store'
-import { runAsked, withinBudget, type Job } from './budget'
 import { connect, createdId, failed, send } from './commands'
 
 /** A new picture's width on the canvas, in world units. */
@@ -46,8 +48,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
   for (const input of draft.inputs) await connect(store, input.from, id, input.role)
-  // The store may not have the node yet, so its recipe comes from the draft.
-  if (start) await runAsked(store, [{ id, recipe }])
+  if (start) await started([id])
   return id
 }
 
@@ -84,7 +85,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     for (const edge of Object.values(store.state.doc.edges)) {
       if (edge.to.node === id) await send('edge.connect', { from: edge.from, to: { node: created, port: edge.to.port } })
     }
-    await runAsked(store, [{ id: created, recipe }])
+    await started([created])
   }
   return created
 }
@@ -95,21 +96,32 @@ export interface ModelPick {
   tier: string
 }
 
-/** Starts the given pictures; false, said in a toast, when the kernel did not take them. */
-const started = (ids: string[]): Promise<boolean> =>
-  api.run(ids).then(
-    () => true,
-    (error: unknown) => {
-      failed(error)
-      return false
-    },
-  )
+/**
+ * Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when the kernel
+ * did not take them.
+ */
+const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> =>
+  api.run(ids, options).catch((error: unknown) => {
+    failed(error)
+    return null
+  })
+
+/** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
+export async function run(store: Store, ids: string[]): Promise<void> {
+  const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
+  if (runnable.length) await started(runnable)
+}
+
+/** Runs picture `id`'s edit steps that are out of date, in order; it shows in the runs like making a picture. */
+export async function runSteps(id: string): Promise<void> {
+  await api.runSteps(id).catch(failed)
+}
 
 /**
  * Starts picture `id` and, around it, one picture for each of `others` with the same name, inputs and recipe, fitted
  * to that model; the new pictures and their lines are one undo step, so undo never leaves one waiting without its
- * inputs. The budget weighs them all at once, before any is added or run. Returns all their ids, `id` first, or none
- * when the user declined past the budget or a run could not be started.
+ * inputs. The budget weighs them all at once, before any is added: declined, none is. Returns all their ids, `id`
+ * first, or none when the user declined past the budget or a run could not be started.
  */
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
@@ -119,24 +131,24 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   if (!node || !p?.recipe) return []
   const recipe = p.recipe
   const source = nodeRect(node, p)
-  const jobs: Job[] = [{ id, recipe }]
   // All are placed before any is added, so each keeps the next out of its place.
   const taken = allRects(store)
+  const planned: { on: string; recipe: Recipe }[] = []
   const nodes = others.map((pick, i) => {
-    const key = `beside-${i}`
     const fitted = fitRecipe({ ...recipe, ...pick }, store.state.backend)
-    jobs.push({ id: key, recipe: fitted, on: id })
+    planned.push({ on: id, recipe: fitted })
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })
     const params: ImageParams = { name: p.name, recipe: fitted, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
-    return { key, type: IMAGE, position, params }
+    return { key: `beside-${i}`, type: IMAGE, position, params }
   })
-  if (!(await withinBudget(store, jobs)) || !(await started([id]))) return []
+  const first = await started([id], { planned })
+  if (!first) return []
   const inputs = Object.values(store.state.doc.edges).filter((e) => e.to.node === id)
   const edges = nodes.flatMap(({ key }) => inputs.map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })))
   const outcome = await send('canvas.paste', { nodes, edges })
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
-  return (await started(ids)) ? [id, ...ids] : []
+  return (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
 }

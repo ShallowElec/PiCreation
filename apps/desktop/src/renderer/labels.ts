@@ -1,7 +1,7 @@
 /** How the backend's words are shown. */
 import type { Capability, Choice, Cost, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { sameFamily, type Result, type Role } from '@picreation/kernel/shared/image'
+import { money, sameFamily, type Result, type Role } from '@picreation/kernel/shared/image'
 
 const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
@@ -67,12 +67,6 @@ export function byFamily<T extends Choice>(
     others: rest.length,
   }
 }
-
-/** An amount as the user reads it: ¥0.50, US$0.04, or `120 credits` for a provider's own unit. */
-export const money = ({ amount, currency }: Cost): string =>
-  /^[A-Z]{3}$/.test(currency)
-    ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
-    : `${Number(amount.toFixed(3))} ${currency}`
 
 /** What a run under way costs, to follow its state: ` · 约 ¥0.30`; a run with no price says nothing. */
 export const costText = ({ cost }: { cost?: Cost }): string => (cost ? ` · 约 ${money(cost)}` : '')

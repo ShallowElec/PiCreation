@@ -15,6 +15,9 @@ export type UndoOutcome = Outcome | { ok: false; code: 'declined'; message: stri
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
 
+/** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
+const planned = z.strictObject({ on: nodeId, recipe: recipeSchema })
+
 export const documentCalls = {
   session: call('view').returns<Session>(),
   /**
@@ -27,9 +30,19 @@ export const documentCalls = {
   redo: call('edit', baseRev).returns<Outcome>(),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
   undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>(),
-  run: call('run', nodeIds).returns(),
+  /**
+   * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
+   * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
+   * so a set declined is never added; the grant returned starts those, once added, without asking again.
+   */
+  run: call('run', nodeIds, z.strictObject({ planned: z.array(planned).optional(), grant: z.string().optional() }).optional()).returns<{
+    grant?: string
+  }>(),
   cancel: call('run', nodeId).returns(),
-  /** Runs a picture's edit steps that are out of date, in order, as one run of that picture; `cancel` stops it. */
+  /**
+   * Runs a picture's edit steps that are out of date, in order, as one run of that picture; `cancel` stops it. It asks
+   * past the budget as `run` does.
+   */
   runSteps: call('run', nodeId).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would

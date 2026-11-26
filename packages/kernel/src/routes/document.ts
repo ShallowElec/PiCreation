@@ -8,7 +8,7 @@ import { DEFAULT_NET } from '../workspace'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
-  const { current, backends, plugins, contributions, components, library, queue, asks, logs, workspace, version, principals } = parts
+  const { current, backends, plugins, contributions, components, library, queue, asks, logs, workspace, version, principals, spend } = parts
   const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
   return {
     async session(ctx): Promise<Session> {
@@ -48,9 +48,12 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     undo: (baseRev, ctx) => undoAsking(undoing, ctx.client, undefined, baseRev),
     redo: (baseRev) => current().bus.redo({ actor: 'user', baseRev }),
     undoTurn: (turn, ctx) => undoAsking(undoing, ctx.client, turn),
-    run: (nodes) => current().runs.start(nodes),
+    // A run past the budget asks the page that started it.
+    run: (nodes, options, ctx) => spend.run({ ...options, actor: 'user', kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
-    runSteps: (node) => current().runSteps(node),
+    runSteps: async (node, ctx) => {
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [node], client: ctx.client })
+    },
     check: (node, recipe) => current().check(node, recipe),
     stepsCost: (node) => current().stepsCost(node),
   }

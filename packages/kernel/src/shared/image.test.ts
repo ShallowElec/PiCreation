@@ -8,6 +8,7 @@ import {
   freshness,
   IMAGE,
   modelBlocker,
+  money,
   nameFromPrompt,
   offersFor,
   OUT,
@@ -336,6 +337,17 @@ describe('pastBudget', () => {
     ['a run after spending in another currency', 1, [{ amount: 9, currency: 'USD' }], [cny(0.5)], null],
   ])('weighs %s', (_, budget, spent, more, total) => {
     expect(pastBudget(cny(budget), spent, more)).toEqual(total === null ? null : cny(total))
+  })
+})
+
+describe('money', () => {
+  it.each([
+    [{ amount: 0.5, currency: 'CNY' }, '¥0.50'],
+    [{ amount: 0.035, currency: 'USD' }, 'US$0.035'],
+    [{ amount: 12.5, currency: 'CNY' }, '¥12.50'],
+    [{ amount: 120, currency: 'credits' }, '120 credits'],
+  ])('shows %j as %s', (cost, text) => {
+    expect(money(cost)).toBe(text)
   })
 })
 

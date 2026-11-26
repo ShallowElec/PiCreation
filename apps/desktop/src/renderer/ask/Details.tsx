@@ -3,8 +3,8 @@ import type { ComponentType } from 'react'
 import type { Cost } from '@picreation/plugin-api'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { AskDetail } from '@picreation/kernel/shared/ask'
+import { money } from '@picreation/kernel/shared/image'
 import * as icon from '../icons'
-import { money } from '../labels'
 import { safeLink } from './asks'
 
 const EFFECT: Record<'read' | 'edit' | 'run' | 'destructive', { label: string; icon: ComponentType }> = {

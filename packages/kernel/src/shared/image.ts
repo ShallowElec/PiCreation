@@ -470,6 +470,12 @@ export function pastBudget(budget: Cost, spent: Cost[], more: Cost[]): Cost | nu
   return added > 0 && total > budget.amount + 1e-9 ? { amount: total, currency: budget.currency } : null
 }
 
+/** An amount as the person reads it: ¥0.50, US$0.04, or `120 credits` for a provider's own unit. */
+export const money = ({ amount, currency }: Cost): string =>
+  /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
+    : `${Number(amount.toFixed(3))} ${currency}`
+
 /** The name a picture gets from its description: the first few characters, at a natural break if there is one. */
 export function nameFromPrompt(prompt: string): string {
   const text = prompt.trim().replace(/\s+/g, ' ')

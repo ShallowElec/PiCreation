@@ -19,9 +19,8 @@ export {
   setSteps,
   undo,
 } from './commands'
-export { run, runSteps } from './budget'
 export { components, downloads, library, models } from './library'
-export { createPicture, createVariant, newRecipe, NODE_SIZE, runWithModels, type Draft, type ModelPick } from './image'
+export { createPicture, createVariant, newRecipe, NODE_SIZE, run, runSteps, runWithModels, type Draft, type ModelPick } from './image'
 export { importPictures, placeIncoming } from './incoming'
 export { copyImage, download, exportRecipeFile, importRecipeFile, installPlugin, moveProjects, openProject, pasteRecipes } from './files'
 export { group, setFrame } from './frame'

@@ -17,6 +17,7 @@ import {
   inputEdges,
   isStale,
   modelBlocker,
+  money,
   readImage,
   roleName,
   shownResult,
@@ -29,7 +30,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
-import { costText, MOD, modelName, modelTags, money, needsText, priceText } from '../labels'
+import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'

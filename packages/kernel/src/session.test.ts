@@ -15,6 +15,9 @@ import { NodeTypes, type NodeTypeDef } from './nodeTypes'
 import { Grants } from './permissions'
 import { Project } from './project'
 import { Session } from './session'
+import { Ask } from './ask'
+import type { AskRequest } from './shared/ask'
+import { SpendGate, type SpendOptions } from './spend'
 
 /** Each edit the backend ran, as `step<input asset`. */
 let edits: string[] = []
@@ -320,6 +323,45 @@ describe('Session', () => {
     expect(Object.values((await open([...APP_NODE_TYPES, box])).session.bus.document.nodes)).toMatchObject([{ params: { count: 3 } }])
   })
 
+  it.each([
+    ['nothing for a model with no price', {}, undefined, []],
+    ['the check of a priced model times the pictures it makes', { model: 'cloud' }, undefined, [yuan(0.5)]],
+    ['a picture about to be added with its own recipe', {}, { model: 'cloud', count: 3 }, [yuan(0.75)]],
+    ['nothing for a picture that cannot run', { model: 'cloud', prompt: ' ' }, undefined, []],
+  ])('estimates for the budget %s', async (_, own, planned, expected) => {
+    const { session, create } = await open()
+    const id = create(params(own))
+    expect(await session.estimate(id, 'generate', planned && { ...params().recipe!, ...planned })).toEqual(expected)
+  })
+
+  describe('through the spend gate', () => {
+    /** A session with a ¥0.4 budget, whose gate asks with `ask`, and a priced picture of two that costs ¥0.5. */
+    async function gated(ask: SpendOptions['ask']) {
+      const opened = await open()
+      const spend = new SpendGate({ session: () => opened.session, budget: () => yuan(0.4), ask })
+      return { ...opened, spend, id: opened.create(params({ model: 'cloud' })) }
+    }
+
+    it.each([
+      ['declined', async () => ({ action: 'decline' }) as const],
+      ['not answered in time', async () => ({ action: 'timeout' }) as const],
+      ['asked with no page connected', (request: AskRequest) => new Ask({ present: () => false, emit: () => undefined }).ask(request)],
+    ])('enqueues nothing for a run past the budget %s', async (_, ask) => {
+      const { session, spend, id } = await gated(ask)
+      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [id] })).rejects.toMatchObject({ code: 'refused' })
+      expect(session.runs.states()).toEqual([])
+    })
+
+    it('enqueues a run past the budget once the person agrees, asking once', async () => {
+      const ask = vi.fn(async () => ({ action: 'accept', values: {} }) as const)
+      const { session, spend, id, idle } = await gated(ask)
+      await spend.run({ actor: 'user', kind: 'generate', nodes: [id] })
+      expect(session.runs.states()).toMatchObject([{ node: id }])
+      expect(ask).toHaveBeenCalledTimes(1)
+      await idle()
+    })
+  })
+
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
     const { session, create, idle, reported } = await open()
     session.runs.start([create(params({ model: 'cloud' }))])
@@ -552,6 +594,16 @@ describe('Session', () => {
       const blocked = { id: 'i', on: true, ...newEdit('inpaint') } as Step
       const { session, id } = await edited([blocked, { id: 'u', on: true, ...newEdit('upscale') } as Step])
       expect(await session.stepsCost(id)).toEqual([])
+    })
+
+    it.each([
+      ['as their engine calls for a priced model', 'cloud', [yuan(0.5)]],
+      ['nothing for a model with no price, without asking its backend', 'moss-image-sft', []],
+    ])('estimates the steps for the budget %s', async (_, model, expected) => {
+      const { session, id } = await edited([{ id: 'u', on: true, ...newEdit('upscale') } as Step], { model })
+      checked = []
+      expect(await session.estimate(id, 'steps')).toEqual(expected)
+      expect(checked).toHaveLength(expected.length)
     })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
