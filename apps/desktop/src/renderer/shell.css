@@ -60,6 +60,16 @@ button:disabled {
   cursor: grab !important;
 }
 
+/* While a picture is made on this machine's GPU nothing loops: each frame of a loop is GPU time the run loses. */
+:root.gpu-busy .edges .flow,
+:root.gpu-busy .ghost,
+:root.gpu-busy .star.busy,
+:root.gpu-busy .constellation .star.current .halo,
+:root.gpu-busy .node.block.busy .card,
+:root.gpu-busy .node.dot.busy {
+  animation: none;
+}
+
 .sky {
   position: absolute;
   inset: 0;

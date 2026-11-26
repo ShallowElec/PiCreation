@@ -87,6 +87,7 @@ export class StarField {
   private frames: Array<OffscreenCanvas | HTMLCanvasElement> = []
   private specks: Live[] = []
   private raf = 0
+  private paused = false
   private last = 0
   private seen = true
   private clean = false
@@ -197,6 +198,24 @@ export class StarField {
 
   emit(speck: Speck): void {
     this.add([speck])
+  }
+
+  /**
+   * Stops drawing and keeps the last frame, for while something else needs the GPU, such as a picture being made on
+   * this machine: the field redraws a window-sized canvas many times a second, and the GPU composites each one.
+   */
+  pause(): void {
+    this.paused = true
+    cancelAnimationFrame(this.raf)
+    this.raf = 0
+  }
+
+  /** Draws again, catching up with where the view went meanwhile. */
+  resume(): void {
+    if (!this.paused || !this.ctx) return
+    this.paused = false
+    this.moved = true
+    this.raf = requestAnimationFrame(this.frame)
   }
 
   destroy(): void {

@@ -44,6 +44,7 @@ export function NodesLayer({
   dropping,
   pulled,
   ghost,
+  quiet,
 }: {
   store: Store
   doc: ProjectDocument
@@ -71,6 +72,8 @@ export function NodesLayer({
   pulled: readonly Flight[]
   /** Where the picture being drafted will be. */
   ghost: Rect | null
+  /** A picture is being made on this machine's GPU: the veils stand still. */
+  quiet: boolean
 }) {
   const openNode = open?.node.id
   const zones: DropZones | null =
@@ -119,6 +122,7 @@ export function NodesLayer({
             zoom={zoom}
             lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
             show={editing === id ? frame : undefined}
+            quiet={quiet}
           />
         )
       })}

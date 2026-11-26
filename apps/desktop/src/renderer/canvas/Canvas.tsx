@@ -9,9 +9,10 @@ import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { connectBlocker, freshness, kindOf, readImage, roles, rolesFor, shownResult, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { isLocalGpuBusy } from '../gpuBusy'
 import { duration } from '../motion'
 import { shell } from '../shell'
-import { sparkleOutline, sparkleTrail } from '../sparkle'
+import { quietSparkles, sparkleOutline, sparkleTrail } from '../sparkle'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { clampZoom, fit, PERSPECTIVE, toScreen, toWorld, worldTransform, zoomAt, type Camera, type Point, type Rect } from './camera'
@@ -413,6 +414,16 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       sky.current = null
     }
   }, [showSky, view])
+
+  // While a picture is made on this machine's GPU, the decoration stands still: the sky, the specks and the looping CSS
+  // animations (on the page's root, so the corners stop too). A sky turned on meanwhile starts still.
+  const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
+  useEffect(() => {
+    quietSparkles(quiet)
+    document.documentElement.classList.toggle('gpu-busy', quiet)
+    if (quiet) sky.current?.pause()
+    else sky.current?.resume()
+  }, [quiet, showSky])
 
   useEffect(() => {
     const root = rootRef.current
@@ -1190,6 +1201,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
             dropping={dropping}
             pulled={pulled}
             ghost={ghost}
+            quiet={quiet}
           />
         </Mount>
         <Mount id="canvas.world.adornments">
