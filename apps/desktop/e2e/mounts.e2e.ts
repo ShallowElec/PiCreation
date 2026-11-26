@@ -61,6 +61,18 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
     await window.mouse.wheel(0, -100)
     await expect.poll(camera).not.toBe(still)
     expect(await mark.boundingBox()).toEqual(before)
+    // Its tip, which says why the layer failed, opens inside the window, though the tray is in its corner.
+    await mark.hover()
+    const tip = () =>
+      mark.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        const after = getComputedStyle(element, '::after')
+        const shift = new DOMMatrixReadOnly(after.transform === 'none' ? undefined : after.transform)
+        const x = box.x + parseFloat(after.left) + shift.m41
+        const y = box.y + parseFloat(after.top) + shift.m42
+        return x >= 0 && y >= 0 && x + parseFloat(after.width) <= innerWidth && y + parseFloat(after.height) <= innerHeight
+      })
+    await expect.poll(tip).toBe(true)
   } finally {
     await app.close()
   }

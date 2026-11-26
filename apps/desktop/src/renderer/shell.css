@@ -2550,6 +2550,18 @@ input.frame-name {
   gap: 6px;
 }
 
+/* The tray sits in the top left corner: a tip above its mark, centred on it, would leave the window. */
+.mount-marks [data-tip]::after {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: 0;
+  transform: translate(0, -4px);
+}
+
+.mount-marks [data-tip]:hover::after {
+  transform: none;
+}
+
 /* A part of the canvas that failed to draw, in its place: small, but never gone without a trace. */
 .mount-failed {
   position: relative;
