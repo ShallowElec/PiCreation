@@ -3,19 +3,20 @@
  * `<dataDir>/engine/<tag>-<variant>/`, and running its sd-server under the kernel. Upstream publishes a release for
  * every commit, so one tag is pinned here with each archive's SHA-256 and moved on deliberately. What the builds of
  * master-1141-e637c7b are (from its assets):
- * - Windows x64: CUDA 12, Vulkan and CPU. The CUDA build leaves out the CUDA runtime, which upstream ships as an archive
- *   of its own (cudart64_12, cublas64_12, cublasLt64_12) to unpack beside sd-server.exe; the app's `cuda-12` component
- *   has cuBLAS but not cudart, so that archive is installed with it.
+ * - Windows x64: CUDA 12, Vulkan and CPU. The CUDA build leaves out the CUDA runtime and cuBLAS (cudart64_12,
+ *   cublas64_12, cublasLt64_12), which upstream ships as an archive of its own; they are the app's `cudart-12` and
+ *   `cuda-12` components, shared with other plugins, so the build loads those instead.
  * - Linux x86_64: Vulkan and CPU, no CUDA build; built on Ubuntu 26.04 and loading their libraries from beside the
  *   program ($ORIGIN).
  * - macOS arm64: one build, with Metal.
- * Each archive holds its files at the top, sd-server among them.
+ * Each build is one archive holding its files at the top, sd-server among them.
  */
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { access, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
+  ComponentId,
   GpuDevice,
   Library,
   LibraryItem,
@@ -34,70 +35,56 @@ export interface Asset {
 }
 export interface Release {
   tag: string
-  /** By `<platform>-<arch>` as Node names them, the archives each build unpacks from, in order. */
-  builds: Record<string, Partial<Record<Variant, Asset[]>>>
+  /** By `<platform>-<arch>` as Node names them, the archive of each build. */
+  builds: Record<string, Partial<Record<Variant, Asset>>>
 }
 
 export const RELEASE: Release = {
   tag: 'master-1141-e637c7b',
   builds: {
     'win32-x64': {
-      cuda12: [
-        {
-          name: 'sd-master-e637c7b-bin-win-cuda12-x64.zip',
-          size: 412901652,
-          sha256: '47e70997b28054176c81cf5a6cfec883133674677828c1b0c0f48af701fb0a3b',
-        },
-        {
-          name: 'cudart-sd-bin-win-cu12-x64.zip',
-          size: 563452046,
-          sha256: 'fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d',
-        },
-      ],
-      vulkan: [
-        {
-          name: 'sd-master-e637c7b-bin-win-vulkan-x64.zip',
-          size: 31077171,
-          sha256: '85759479401535711cf8c43e60de9e64ff67a30fbbb76828eb20dcca432155fa',
-        },
-      ],
-      cpu: [
-        {
-          name: 'sd-master-e637c7b-bin-win-cpu-x64.zip',
-          size: 19123577,
-          sha256: 'dae8a190227736d987486ab7d7697616ad1dea872f758e5ca550ad7e6692311c',
-        },
-      ],
+      cuda12: {
+        name: 'sd-master-e637c7b-bin-win-cuda12-x64.zip',
+        size: 412901652,
+        sha256: '47e70997b28054176c81cf5a6cfec883133674677828c1b0c0f48af701fb0a3b',
+      },
+      vulkan: {
+        name: 'sd-master-e637c7b-bin-win-vulkan-x64.zip',
+        size: 31077171,
+        sha256: '85759479401535711cf8c43e60de9e64ff67a30fbbb76828eb20dcca432155fa',
+      },
+      cpu: {
+        name: 'sd-master-e637c7b-bin-win-cpu-x64.zip',
+        size: 19123577,
+        sha256: 'dae8a190227736d987486ab7d7697616ad1dea872f758e5ca550ad7e6692311c',
+      },
     },
     'linux-x64': {
-      vulkan: [
-        {
-          name: 'sd-master-e637c7b-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip',
-          size: 44035900,
-          sha256: '70c577cfe447f3550a93e3973cc67f635e2f2676b4ada9c92b2e2b52a90f6bbc',
-        },
-      ],
-      cpu: [
-        {
-          name: 'sd-master-e637c7b-bin-Linux-Ubuntu-26.04-x86_64.zip',
-          size: 30952119,
-          sha256: 'abe1561e7b706394a1a242c4d9480cc0391845dbc28dcd258843e98eb7948010',
-        },
-      ],
+      vulkan: {
+        name: 'sd-master-e637c7b-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip',
+        size: 44035900,
+        sha256: '70c577cfe447f3550a93e3973cc67f635e2f2676b4ada9c92b2e2b52a90f6bbc',
+      },
+      cpu: {
+        name: 'sd-master-e637c7b-bin-Linux-Ubuntu-26.04-x86_64.zip',
+        size: 30952119,
+        sha256: 'abe1561e7b706394a1a242c4d9480cc0391845dbc28dcd258843e98eb7948010',
+      },
     },
     'darwin-arm64': {
-      metal: [
-        {
-          name: 'sd-master-e637c7b-bin-Darwin-macOS-26.7.2-arm64.zip',
-          size: 39906958,
-          sha256: '50f4fe2d0b28e9c3a1155cdab859042c3355e543792b07da760c6aba56d18380',
-        },
-      ],
+      metal: {
+        name: 'sd-master-e637c7b-bin-Darwin-macOS-26.7.2-arm64.zip',
+        size: 39906958,
+        sha256: '50f4fe2d0b28e9c3a1155cdab859042c3355e543792b07da760c6aba56d18380',
+      },
     },
   },
 }
 
 const urlOf = (tag: string, asset: Asset) => `https://github.com/leejet/stable-diffusion.cpp/releases/download/${tag}/${asset.name}`
+
+/** The app's shared libraries a build loads, each needed by the kernel before it starts sd-server. */
+const COMPONENTS: Partial<Record<Variant, ComponentId[]>> = { cuda12: ['cuda-12', 'cudart-12'] }
 
 const VARIANT_NAMES: Record<Variant, string> = {
   cuda12: 'CUDA 12，NVIDIA 显卡',
@@ -145,7 +132,8 @@ export interface EngineHooks extends Pick<PluginServices, 'downloads' | 'archive
   log(message: string, level: LogLevel): void
 }
 
-interface Installed {
+/** An installed build: its folder, the release it is from, and which build it is. */
+export interface Engine {
   dir: string
   tag: string
   variant: Variant
@@ -160,9 +148,9 @@ export class Engines implements Library {
   readonly #root: string
   readonly #hooks: EngineHooks
   readonly #release: Release
-  readonly #offered: Partial<Record<Variant, Asset[]>>
+  readonly #offered: Partial<Record<Variant, Asset>>
   readonly #listeners = new Set<() => void>()
-  #installed: Installed[] = []
+  #installed: Engine[] = []
   #active: string | undefined
   #recommended: Variant | null = null
   /** Builds being unpacked after their download. */
@@ -178,11 +166,7 @@ export class Engines implements Library {
   }
 
   async start(): Promise<void> {
-    const saved = await readFile(join(this.#root, 'engine.json'), 'utf8').then(
-      (text) => JSON.parse(text) as { active?: string },
-      () => ({}) as { active?: string },
-    )
-    this.#active = saved.active
+    this.#active = await this.#saved()
     await rm(join(this.#root, '.staging'), { recursive: true, force: true })
     await this.#read()
     this.#hooks.downloads.onProgress(() => this.#changed())
@@ -196,8 +180,32 @@ export class Engines implements Library {
     )
   }
 
-  /** The folder of the engine in use, when it is installed. */
-  engine(): { dir: string; tag: string; variant: Variant } | null {
+  /**
+   * The build in use as `engine.json` names it. A missing file names none; so does one that cannot be read or is not
+   * what `#use` writes, such as one cut short, which is logged, and the user picks a build again.
+   */
+  async #saved(): Promise<string | undefined> {
+    const file = join(this.#root, 'engine.json')
+    const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') this.#hooks.log(`${file} could not be read, so no engine is in use: ${error.message}`, 'warn')
+      return undefined
+    })
+    if (text === undefined) return undefined
+    let saved: unknown
+    try {
+      saved = JSON.parse(text)
+    } catch (error) {
+      this.#hooks.log(`${file} is not JSON, so no engine is in use: ${(error as Error).message}`, 'warn')
+      return undefined
+    }
+    const active = (saved as { active?: unknown } | null)?.active
+    if (active === undefined || typeof active === 'string') return active
+    this.#hooks.log(`${file} names no engine folder, so no engine is in use`, 'warn')
+    return undefined
+  }
+
+  /** The engine in use, when it is installed. */
+  engine(): Engine | null {
     const found = this.#installed.find((e) => e.dir === this.#active)
     return found ? { ...found, dir: join(this.#root, found.dir) } : null
   }
@@ -210,17 +218,15 @@ export class Engines implements Library {
   #item(variant: Variant): LibraryItem {
     const id = `engine:${variant}`
     const installed = this.#installed.find((e) => e.variant === variant)
-    const assets = this.#offered[variant] ?? []
-    const update = !!installed && assets.length > 0 && installed.tag !== this.#release.tag
-    const files = assets.map((a) => this.#archiveOf(a))
-    const mine = this.#hooks.downloads.list().filter((d) => files.includes(d.file))
-    const running = mine.filter((d) => d.state === 'queued' || d.state === 'running' || d.state === 'paused')
+    const asset = this.#offered[variant]
+    const update = !!installed && !!asset && installed.tag !== this.#release.tag
+    const mine = asset ? this.#hooks.downloads.list().filter((d) => d.file === this.#archiveOf(asset)) : []
+    const running = mine.find((d) => d.state === 'queued' || d.state === 'running' || d.state === 'paused')
     const problem = this.#failed.get(id) ?? mine.find((d) => d.state === 'failed')?.problem
-    const size = assets.reduce((sum, a) => sum + a.size, 0)
     const status: Pick<LibraryItem, 'state' | 'progress' | 'problem'> = this.#unpacking.has(variant)
       ? { state: 'downloading', progress: { fraction: 1 } }
-      : running.length
-        ? { state: 'downloading', progress: { fraction: size ? running.reduce((sum, d) => sum + d.bytes, 0) / size : 0 } }
+      : running && asset
+        ? { state: 'downloading', progress: { fraction: Math.min(1, running.bytes / asset.size) } }
         : installed
           ? { state: update ? 'update' : 'installed' }
           : problem
@@ -231,7 +237,7 @@ export class Engines implements Library {
       kind: 'engine',
       name: `stable-diffusion.cpp ${installed?.tag ?? this.#release.tag}`,
       note: VARIANT_NAMES[variant] + (update ? `；可更新至 ${this.#release.tag}` : ''),
-      ...(assets.length && (!installed || update) ? { size } : {}),
+      ...(asset && (!installed || update) ? { size: asset.size } : {}),
       ...status,
       ...(installed && installed.dir === this.#active ? { active: true } : {}),
       ...(variant === this.#recommended ? { recommended: true } : {}),
@@ -264,7 +270,12 @@ export class Engines implements Library {
   async #use(dir: string | undefined): Promise<void> {
     this.#active = dir
     await mkdir(this.#root, { recursive: true })
-    await writeFile(join(this.#root, 'engine.json'), JSON.stringify(dir ? { active: dir } : {}))
+    // Written beside it and renamed over it, so a crash mid-write leaves the old file whole; under a name of its own,
+    // so two choices made at once do not write into one file.
+    const file = join(this.#root, 'engine.json')
+    const next = `${file}.${randomBytes(4).toString('hex')}`
+    await writeFile(next, JSON.stringify(dir ? { active: dir } : {}))
+    await rename(next, file)
     await this.#hooks.engineChanged()
   }
 
@@ -281,23 +292,19 @@ export class Engines implements Library {
   }
 
   async #install(variant: Variant): Promise<void> {
-    const assets = this.#offered[variant]
-    if (!assets) throw new Error('这台电脑上没有这个版本')
+    const asset = this.#offered[variant]
+    if (!asset) throw new Error('这台电脑上没有这个版本')
     const tag = this.#release.tag
-    // The queue checks each archive against its SHA-256 and deletes one that does not match.
-    const ids = await Promise.all(
-      assets.map((asset) =>
-        this.#hooks.downloads.enqueue({
-          urls: [urlOf(tag, asset)],
-          file: `engine/.downloads/${asset.name}`,
-          into: 'data',
-          name: `stable-diffusion.cpp ${tag}（${VARIANT_NAMES[variant]}）`,
-          size: asset.size,
-          sha256: asset.sha256,
-        }),
-      ),
-    )
-    const done = await Promise.all(ids.map((d) => this.#hooks.downloads.finished(d))).then(
+    // The queue checks the archive against its SHA-256 and deletes it when it does not match.
+    const download = await this.#hooks.downloads.enqueue({
+      urls: [urlOf(tag, asset)],
+      file: `engine/.downloads/${asset.name}`,
+      into: 'data',
+      name: `stable-diffusion.cpp ${tag}（${VARIANT_NAMES[variant]}）`,
+      size: asset.size,
+      sha256: asset.sha256,
+    })
+    const done = await this.#hooks.downloads.finished(download).then(
       () => true,
       () => false,
     )
@@ -310,12 +317,12 @@ export class Engines implements Library {
     try {
       await rm(staging, { recursive: true, force: true })
       await mkdir(staging, { recursive: true })
-      for (const asset of assets) await this.#hooks.archive.extract(this.#archiveOf(asset), staging)
+      await this.#hooks.archive.extract(this.#archiveOf(asset), staging)
       if (!(await exists(serverIn(staging)))) throw new Error('引擎包中缺少 sd-server')
       if (process.platform !== 'win32') await chmod(serverIn(staging), 0o755)
       await rm(join(this.#root, dir), { recursive: true, force: true })
       await rename(staging, join(this.#root, dir))
-      for (const asset of assets) await rm(this.#archiveOf(asset), { force: true })
+      await rm(this.#archiveOf(asset), { force: true })
     } finally {
       await rm(staging, { recursive: true, force: true })
       this.#unpacking.delete(variant)
@@ -328,8 +335,9 @@ export class Engines implements Library {
   }
 
   cancel(id: string): void {
-    const files = (this.#offered[id.slice('engine:'.length) as Variant] ?? []).map((a) => this.#archiveOf(a))
-    for (const d of this.#hooks.downloads.list()) if (files.includes(d.file)) this.#hooks.downloads.cancel(d.id)
+    const asset = this.#offered[id.slice('engine:'.length) as Variant]
+    if (!asset) return
+    for (const d of this.#hooks.downloads.list()) if (d.file === this.#archiveOf(asset)) this.#hooks.downloads.cancel(d.id)
   }
 
   async remove(id: string): Promise<void> {
@@ -362,13 +370,17 @@ export interface Server {
 }
 
 /**
- * sd-server of the engine in `dir`, supervised by the kernel on a free loopback port, with `work` as its working
- * folder. It gets a new API key every time, so other programs on this machine cannot use it; the key goes in a file
+ * sd-server of `engine`, supervised by the kernel on a free loopback port, with `work` as its working folder and the
+ * shared libraries its build loads. It gets a new API key every time, so other programs on this machine cannot use it; the key goes in a file
  * only this user reads, which keeps it off the command line. The file is written at once, not awaited, so of two
  * calls in a row the later one's key is the one on disk when its server starts. sd-server has no health route, and
  * `/` is the one route it answers without the key, so that is how the kernel knows it is up.
  */
-export function supervise(processes: ProcessService, dir: string, work: string): { program: Supervised; ready(): Promise<Server> } {
+export function supervise(
+  processes: ProcessService,
+  engine: Pick<Engine, 'dir' | 'variant'>,
+  work: string,
+): { program: Supervised; ready(): Promise<Server> } {
   const key = randomBytes(32).toString('hex')
   const keyFile = join(work, 'api-key')
   mkdirSync(work, { recursive: true })
@@ -377,9 +389,10 @@ export function supervise(processes: ProcessService, dir: string, work: string):
   writeFileSync(keyFile, `${key}\n`, { mode: 0o600 })
   const program = processes.supervise({
     name: 'sd-server',
-    command: serverIn(dir),
+    command: serverIn(engine.dir),
     args: ['--listen-ip', '127.0.0.1', '--listen-port', '{port}', '--api-key-file', keyFile, '--no-media-view'],
     cwd: work,
+    ...(COMPONENTS[engine.variant] ? { components: COMPONENTS[engine.variant] } : {}),
     port: true,
     ready: { http: '/' },
     restart: {},

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -94,7 +94,7 @@ async function setUp(sha256?: string) {
     tag: 'master-2-abc1234',
     builds: {
       'test-x64': {
-        cpu: [{ name: 'sd-cpu.tar.gz', size: bytes.length, sha256: sha256 ?? createHash('sha256').update(bytes).digest('hex') }],
+        cpu: { name: 'sd-cpu.tar.gz', size: bytes.length, sha256: sha256 ?? createHash('sha256').update(bytes).digest('hex') },
       },
     },
   }
@@ -142,12 +142,32 @@ it('installs nothing from an archive that does not match its SHA-256, and says w
   expect(changed()).toBe(0)
 })
 
+it('takes an engine.json cut short for no engine in use, and says so in the log', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sdcpp-'))
+  dirs.push(root)
+  const engine = join(root, 'engine')
+  await mkdir(join(engine, 'master-2-abc1234-cpu'), { recursive: true })
+  await copyFile(FAKE_SERVER, join(engine, 'master-2-abc1234-cpu', 'sd-server'))
+  await writeFile(join(engine, 'engine.json'), '{"active":"master-2-ab')
+  const logged: string[] = []
+  const engines = new Engines(root, {
+    downloads: fakeQueue(root, {}),
+    archive: { extract: () => Promise.reject(new Error('not used')) },
+    devices: async () => [],
+    engineChanged: async () => {},
+    log: (message, level) => logged.push(`${level} ${message}`),
+  })
+  await engines.start()
+  expect(engines.engine()).toBeNull()
+  expect(logged).toEqual([expect.stringMatching(/^warn .*engine\.json is not JSON/)])
+})
+
 it('starts sd-server on a loopback port, up once it answers, and serving its API only with its key', async () => {
   const { root, engines } = await setUp()
   const processes = localProcesses(() => {})
   close = () => processes.close()
   const work = join(root, 'work')
-  const server = await supervise(processes, engines.engine()!.dir, work).ready()
+  const server = await supervise(processes, engines.engine()!, work).ready()
   expect(JSON.parse(await readFile(join(work, 'listening.json'), 'utf8'))).toMatchObject({ address: '127.0.0.1' })
   expect((await fetch(`${server.url}/sdcpp/v1/capabilities`, { headers: server.headers })).status).toBe(200)
   expect((await fetch(`${server.url}/sdcpp/v1/capabilities`)).status).toBe(401)
