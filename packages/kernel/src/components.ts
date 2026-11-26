@@ -3,36 +3,12 @@
  * missing, once for every plugin, under userData/components. A plugin asks with `need`, which waits for a download
  * when there must be one; the settings show where each one stands and let the user install, update or remove it.
  */
-import { execFile } from 'node:child_process'
-import { access, readFile, rm } from 'node:fs/promises'
-import { promisify } from 'node:util'
+import { rm } from 'node:fs/promises'
 import type { ComponentId } from '@picreation/plugin-api'
 import type { ComponentInfo } from './shared/api'
 import type { Progress } from './net/service'
-import { newer, runtimes, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
-
-const exec = promisify(execFile)
-
-const thisMachine: Machine = {
-  platform: process.platform,
-  arch: process.arch,
-  env: process.env,
-  run: (command, args, options = {}) =>
-    exec(command, args, { timeout: options.timeout ?? 15_000, env: { ...process.env, ...options.env }, windowsHide: true }).then(
-      (r) => r.stdout,
-      () => null,
-    ),
-  exists: (path) =>
-    access(path).then(
-      () => true,
-      () => false,
-    ),
-  contains: (path, text) =>
-    readFile(path).then(
-      (bytes) => bytes.includes(text),
-      () => false,
-    ),
-}
+import { Gpu } from './gpu/probe'
+import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
 
 interface Status {
   system: Found | null
@@ -51,8 +27,14 @@ export class Components {
   /** The last look on the machine; `need` waits for it so it never downloads what is there. */
   #detected: Promise<void> | null = null
 
-  constructor(root: string, net: RuntimeNet, changed: (list: ComponentInfo[]) => void, machine: Machine = thisMachine) {
-    this.#runtimes = runtimes(machine, root, net)
+  constructor(
+    root: string,
+    net: RuntimeNet,
+    changed: (list: ComponentInfo[]) => void,
+    machine: Machine = thisMachine,
+    gpu: Pick<Gpu, 'devices'> = new Gpu(machine),
+  ) {
+    this.#runtimes = runtimes(machine, root, net, gpu)
     this.#changed = changed
     for (const r of this.#runtimes) this.#status.set(r.id, { system: null, ours: null })
   }

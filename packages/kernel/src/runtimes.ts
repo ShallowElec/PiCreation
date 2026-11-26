@@ -2,25 +2,63 @@
  * The runtimes the app provides to plugins, each looked for on the machine first: uv (the Python package manager),
  * Python itself (installed through uv), and NVIDIA's CUDA libraries from their PyPI wheels: cuBLAS (what the engines'
  * `-system-cuda` builds load) and cuDNN, per CUDA major. The CUDA ones apply only with an NVIDIA driver new enough for
- * that major. Each says where it is found, where its own download goes, and
+ * that major, which the kernel's GPU probe tells. Each says where it is found, where its own download goes, and
  * how to fetch it. Everything that touches the machine goes through `Machine`, and everything that touches the network
  * through `Net`, so detection and installs can be tested.
  */
-import { readdir, rename, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { access, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import type { ComponentId } from '@picreation/plugin-api'
 import { extract } from './extract'
+import type { Gpu } from './gpu/probe'
+import { driverProblem } from './gpu/torch'
 import type { Net, Progress } from './net/service'
 
 export interface Machine {
   platform: NodeJS.Platform
   arch: string
   env: Record<string, string | undefined>
-  /** A program's standard output, or null when it is not there, fails or takes longer than `timeout` ms (default 15 s). */
-  run(command: string, args: string[], options?: { env?: Record<string, string>; timeout?: number }): Promise<string | null>
+  /**
+   * A program's standard output, or null when it is not there, fails or takes longer than `timeout` ms (default 15 s).
+   * With `timedOut`, a program that takes longer rejects with that message instead, for a caller that must not take a
+   * hung program for a missing one.
+   */
+  run(
+    command: string,
+    args: string[],
+    options?: { env?: Record<string, string>; timeout?: number; timedOut?: string },
+  ): Promise<string | null>
   exists(path: string): Promise<boolean>
   /** Whether the file holds these bytes (as text), e.g. a library naming another it loads; false when unreadable. */
   contains(path: string, text: string): Promise<boolean>
+}
+
+const exec = promisify(execFile)
+
+export const thisMachine: Machine = {
+  platform: process.platform,
+  arch: process.arch,
+  env: process.env,
+  run: (command, args, options = {}) =>
+    exec(command, args, { timeout: options.timeout ?? 15_000, env: { ...process.env, ...options.env }, windowsHide: true }).then(
+      (r) => r.stdout,
+      (error: { killed?: boolean }) => {
+        if (error.killed && options.timedOut) throw new Error(options.timedOut)
+        return null
+      },
+    ),
+  exists: (path) =>
+    access(path).then(
+      () => true,
+      () => false,
+    ),
+  contains: (path, text) =>
+    readFile(path).then(
+      (bytes) => bytes.includes(text),
+      () => false,
+    ),
 }
 
 export interface Found {
@@ -254,19 +292,7 @@ const CUDA_LIBRARIES: {
   },
 ]
 
-/** The oldest NVIDIA driver each CUDA major runs on (CUDA release notes, minor version compatibility). */
-const MIN_DRIVER = { 12: { linux: '525.60.13', win32: '528.33' }, 13: { linux: '580.65.06', win32: '580.88' } } as const
 const DRIVER_PAGE = 'https://www.nvidia.com/drivers'
-
-/**
- * Why CUDA `major` cannot run with the driver reported by nvidia-smi (`driver`, null when there is none), or null when
- * it can.
- */
-function driverProblem(driver: string | null, major: 12 | 13, platform: string): string | null {
-  if (!driver) return '没有找到 NVIDIA 显卡驱动；CUDA 只能用在 NVIDIA 显卡上'
-  const needs = MIN_DRIVER[major][platform === 'win32' ? 'win32' : 'linux']
-  return newer(needs, driver) ? `显卡驱动 ${driver} 太旧，CUDA ${major} 需要 ${needs} 或更新` : null
-}
 
 interface PypiFile {
   filename: string
@@ -317,13 +343,7 @@ function cudaPlaces(m: Machine, major: number): string[] {
   ]
 }
 
-function cuda(
-  m: Machine,
-  root: string,
-  net: RuntimeNet,
-  row: (typeof CUDA_LIBRARIES)[number],
-  driver: () => Promise<string | null>,
-): Runtime {
+function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRARIES)[number], gpu: Pick<Gpu, 'devices'>): Runtime {
   const dir = join(root, row.id)
   const key = m.platform === 'win32' ? 'win32' : 'linux'
   const lib = row.file[key]
@@ -341,7 +361,11 @@ function cuda(
     purpose: row.purpose,
     dir,
     async unusable() {
-      const reason = driverProblem(await driver(), row.major, m.platform)
+      // A driver that does not answer in time cannot be used either; its message says to try again.
+      const reason = await gpu.devices().then(
+        (devices) => driverProblem(devices.find((d) => d.vendor === 'nvidia')?.driver ?? null, `${row.major}`, m.platform),
+        (error: Error) => error.message,
+      )
       return reason ? { reason, link: DRIVER_PAGE } : null
     },
     async system() {
@@ -377,13 +401,11 @@ function cuda(
   }
 }
 
-export function runtimes(m: Machine, root: string, net: RuntimeNet): Runtime[] {
+export function runtimes(m: Machine, root: string, net: RuntimeNet, gpu: Pick<Gpu, 'devices'>): Runtime[] {
   const tool = uv(m, root, net)
-  const driver = () =>
-    m.run('nvidia-smi', ['--query-gpu=driver_version', '--format=csv,noheader']).then((out) => out?.trim().split('\n')[0]?.trim() || null)
   return [
     tool,
     python(m, root, net, async () => (await tool.ours()) ?? (await tool.system())),
-    ...CUDA_LIBRARIES.map((row) => cuda(m, root, net, row, driver)),
+    ...CUDA_LIBRARIES.map((row) => cuda(m, root, net, row, gpu)),
   ]
 }

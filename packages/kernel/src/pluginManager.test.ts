@@ -95,6 +95,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
     prefs,
     logs,
     components: new Components(join(data, 'components'), net, () => {}),
+    gpu: { devices: async () => [] },
     backends,
     library: new ModelLibrary(
       join(data, 'library.json'),

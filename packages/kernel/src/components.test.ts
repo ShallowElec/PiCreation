@@ -70,8 +70,10 @@ const fakeNet = (
   }
 }
 
-/** nvidia-smi's answer on a machine with an NVIDIA driver of this version. */
-const driver = (version: string) => ({ 'nvidia-smi --query-gpu=driver_version --format=csv,noheader': `${version}\n` })
+/** nvidia-smi's answer on a machine with one NVIDIA GPU and a driver of this version. */
+const driver = (version: string) => ({
+  'nvidia-smi --query-gpu=index,uuid,name,compute_cap,driver_version,memory.total,memory.used --format=csv,noheader,nounits': `0, GPU-1, NVIDIA GeForce RTX 4090 Laptop GPU, 8.9, ${version}, 16376, 1024\n`,
+})
 
 async function states(m: Machine): Promise<Record<string, Pick<ComponentInfo, 'state' | 'path'>>> {
   const components = new Components(root, fakeNet(), () => {}, m)

@@ -24,6 +24,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   commands: { register: () => {} },
   document: { execute: async () => null },
   components: { need: async () => '', env: async () => ({}) },
+  gpu: { devices: async () => [] },
   models: { dir, list: () => [], find: () => [], onChange: () => () => {}, register: async () => {}, classify: () => {} },
   downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
   net: { download: async () => {} },

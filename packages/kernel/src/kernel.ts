@@ -20,6 +20,7 @@ import { Contributions } from './contributions'
 import { Downloads } from './downloads'
 import { EditSteps } from './editSteps'
 import { FORMAT } from './formats'
+import { Gpu } from './gpu/probe'
 import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
@@ -51,6 +52,7 @@ import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
 import { sitesRoutes } from './routes/sites'
+import { thisMachine } from './runtimes'
 import { machineVault, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
@@ -186,7 +188,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     changed: (upstreams) => emit('downloads', { downloads: queue.list(), net: net(), upstreams }),
     error: (message) => logs.add('kernel', 'error', message),
   })
-  const components = new Components(join(dataDir, 'components'), network, (list) => emit('components', list))
+  // One probe for the kernel's life, so what the driver says of the GPUs is asked once for the runtimes and the plugins.
+  const gpu = new Gpu(thisMachine)
+  const components = new Components(join(dataDir, 'components'), network, (list) => emit('components', list), thisMachine, gpu)
 
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
@@ -234,6 +238,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     prefs,
     logs,
     components,
+    gpu,
     backends,
     library,
     queue,

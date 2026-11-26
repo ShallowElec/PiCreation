@@ -246,6 +246,20 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     })
   })
 
+  it('gives a plugin the GPUs the kernel reports through context.gpu', async () => {
+    const said: string[] = []
+    const gpu = [{ index: 0, name: 'NVIDIA GeForce RTX 4090 Laptop GPU', vendor: 'nvidia', totalBytes: 2 ** 34 }]
+    const source = 'export async function activate(context) { context.log(JSON.stringify(await context.gpu.devices())) }'
+    await start(
+      source,
+      events({
+        api: async (_, method) => (method === 'gpu.devices' ? gpu : undefined),
+        log: (from, _, line) => from === 'test.c' && said.push(line),
+      }),
+    )
+    await expect.poll(() => said, { timeout: 10_000 }).toEqual([JSON.stringify(gpu)])
+  })
+
   it('answers a failed api request with its error and logs it under the plugin', async () => {
     const lines: string[][] = []
     const source = `export async function activate(context) {

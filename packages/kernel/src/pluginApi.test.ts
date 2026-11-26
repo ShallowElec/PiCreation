@@ -24,6 +24,7 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     dataDir: '/data',
     backends: untouched as Backends,
     components: untouched as Components,
+    gpu: untouched as PluginApiServices['gpu'],
     library: untouched as ModelLibrary,
     queue: untouched as Downloads,
     steps: untouched as StepRuns,
@@ -47,6 +48,7 @@ describe('pluginApi', () => {
     ['models.classify', [{ kind: 'nonsense' }]],
     ['models.register', [{ path: 'relative/model.safetensors' }]],
     ['document.execute', ['']],
+    ['gpu.devices', ['all']],
   ])('refuses %s with arguments %j that do not fit its schema, before it runs', async (method, args) => {
     await expect(pluginApi(services()).call(caller, method, args)).rejects.toMatchObject({ code: 'invalid' })
   })
@@ -88,6 +90,13 @@ describe('pluginApi', () => {
       )
     expect(settled).toBe(outcome)
     expect(redraw).toHaveBeenCalledTimes(outcome === 'drawn' ? 1 : 0)
+  })
+
+  it('answers gpu.devices with what the kernel’s GPU probe sees', async () => {
+    const devices = [
+      { index: 0, name: 'NVIDIA GeForce RTX 4090 Laptop GPU', vendor: 'nvidia' as const, driver: '580.95.05', totalBytes: 2 ** 34 },
+    ]
+    expect(await pluginApi(services({ gpu: { devices: async () => devices } })).call(caller, 'gpu.devices', [])).toEqual(devices)
   })
 })
 
