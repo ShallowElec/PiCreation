@@ -17,6 +17,7 @@ import type { Projects } from './projects'
 import type { Session } from './session'
 import type { Shares } from './shares'
 import type { SiteRegistry } from './sites/registry'
+import type { SiteUpdates } from './sites/updates'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
 import type { NetSettings } from './shared/models'
 import type { Workspace } from './workspace'
@@ -42,6 +43,8 @@ export interface KernelParts {
   plugins: PluginManager
   /** The model sites of the plugins turned on, and the offers made from them. */
   sites: SiteRegistry
+  /** Which model a file is, by its hash, and which downloaded models have a newer version on their site. */
+  updates: SiteUpdates
   contributions: Contributions
   /** What each node type holds; every session checks its writes against it. */
   nodeTypes: NodeTypes

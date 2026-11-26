@@ -56,7 +56,9 @@ import { thisMachine } from './runtimes'
 import { machineVault, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
+import { siteReader } from './sites/reader'
 import { SiteRegistry } from './sites/registry'
+import { SiteUpdates } from './sites/updates'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type Settings } from './shared/api'
 import { isPictureAsset } from './shared/image'
@@ -196,7 +198,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     join(dataDir, 'library.json'),
     join(dataDir, 'models'),
     (state) => {
-      emit('models', state)
+      updates.modelsChanged(state)
+      emit('models', { ...state, updates: updates.current() })
       backends.libraryModels(state.models)
       plugins.models(library.dir, state.models)
     },
@@ -204,6 +207,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     (folder) => queue.pending(folder),
   )
+  const updates = new SiteUpdates({
+    file: join(dataDir, 'site-updates.json'),
+    sites,
+    library,
+    read: siteReader(network, { credentialsOf: (plugin) => plugins.credentialsOf(plugin) }),
+    changed: (found) => emit('models', { ...library.state(), updates: found }),
+    log: (message) => logs.add('kernel', 'warn', message),
+  })
   const queue = new Downloads(
     join(dataDir, 'downloads.json'),
     {
@@ -307,6 +318,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     shares,
     plugins,
     sites,
+    updates,
     contributions,
     nodeTypes,
     asks,
@@ -392,6 +404,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const closing = session?.close(true)
       await stopped
       await queue.close()
+      await updates.close()
       await library.close()
       await closing
       await logs.close()
@@ -426,7 +439,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // The queue first, so the library's first scan knows which model folders are still downloading; a download that
   // finishes meanwhile waits for the library to have read what it keeps.
   await queue.load()
+  await updates.load()
   await library.load()
+  updates.start()
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
     .start()

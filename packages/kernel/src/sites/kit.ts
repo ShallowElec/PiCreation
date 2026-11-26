@@ -1,6 +1,7 @@
 /**
  * The site kit: interprets site rules (`readSite`, plugin-api's contributions/sites.ts) with no I/O. It recognises a
- * site's model pages, names the requests a page needs round by round, and maps their answers to an offer. A rule is
+ * site's model pages, names the requests a page needs round by round, and maps their answers to an offer; a site's
+ * lookups (a model by a file's hash, a model's newest version) go through rounds the same way. A rule is
  * data from a plugin and an answer comes from the network, so what they make is checked here in code whatever the rule
  * says: requests and files are https on the site's hosts, files stay inside the site's folder and are model files
  * (or, in a group of files that are one model, the configs and parts it needs), and hashes, sizes and kinds that are
@@ -8,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
-import type { Json, Site, SiteCondition, SitePage } from '@picreation/plugin-api'
+import type { Json, Site, SiteCondition, SiteLookup, SitePage } from '@picreation/plugin-api'
 import { first, render, select, TABLES } from '@picreation/provider-kit/template'
 import { kindSchema } from '../modelLibrary'
 import { MODEL_FORMATS } from '../shared/models'
@@ -20,6 +21,7 @@ import {
   type SiteFileGroup,
   type SiteFileOffer,
   type SiteOffer,
+  type SiteRequest,
   type SiteShellRule,
   type SiteStep,
 } from '../shared/sites'
@@ -329,7 +331,51 @@ export async function step(rule: Site, match: PageMatch, answers: Readonly<Recor
     query: Object.fromEntries(new URL(match.url).searchParams),
     [TABLES]: rule.tables ?? {},
   }
-  const requests = Object.entries(page.requests ?? {})
+  const next = await advance(rule, page, variables, answers)
+  if (next) return next
+  const offer = await makeOffer(rule, page, match, variables)
+  return offer ? { offer } : NONE
+}
+
+/** What a lookup found: the model's page on the site, and the version it is at there when the lookup says. */
+export interface Found {
+  page: string
+  version?: string
+}
+
+export type LookupStep = { fetch: SiteRequest[] } | { found: Found } | { none: true }
+
+/**
+ * The next step of one of a site's lookups (`identify` or `updates`), as `step` is of a page: requests, then what was
+ * found. `given` is what its templates see besides the answers: the hashes, or the model's `ref`. A found page off the
+ * site gives none.
+ */
+export async function lookupStep(
+  rule: Site,
+  lookup: SiteLookup,
+  given: Variables,
+  answers: Readonly<Record<string, SiteAnswer>>,
+): Promise<LookupStep> {
+  const variables: Variables = { ...given, [TABLES]: rule.tables ?? {} }
+  const next = await advance(rule, lookup, variables, answers)
+  if (next) return next
+  const page = siteUrl(rule, await render(lookup.page, variables))
+  if (!page) return NONE
+  const version = await text(lookup.version, variables)
+  return { found: version ? { page, version } : { page } }
+}
+
+/**
+ * Takes the answers so far into `variables` and names the requests to fetch next; once every request is answered, it
+ * makes the bindings and gives undefined. None for a failed answer or a request URL off the site.
+ */
+async function advance(
+  rule: Site,
+  { requests: declared = {}, let: bindings = {} }: Pick<SitePage, 'requests' | 'let'>,
+  variables: Variables,
+  answers: Readonly<Record<string, SiteAnswer>>,
+): Promise<{ fetch: SiteRequest[] } | typeof NONE | undefined> {
+  const requests = Object.entries(declared)
   const answered = new Set<string>()
   for (const [name] of requests) {
     const answer = Object.hasOwn(answers, name) ? answers[name] : undefined
@@ -349,13 +395,12 @@ export async function step(rule: Site, match: PageMatch, answers: Readonly<Recor
     }
     return { fetch }
   }
-  for (const [name, binding] of Object.entries(page.let ?? {})) {
+  for (const [name, binding] of Object.entries(bindings)) {
     const candidates = select(variables, binding.from)
     const where = binding.where && (await filled(binding.where, variables))
     const chosen = where ? candidates.find((c) => holds(where, c)) : candidates[0]
     const value = chosen ?? (binding.fallback === 'first' ? candidates[0] : undefined)
     if (value !== undefined) variables[name] = value
   }
-  const offer = await makeOffer(rule, page, match, variables)
-  return offer ? { offer } : NONE
+  return undefined
 }

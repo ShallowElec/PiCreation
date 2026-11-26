@@ -102,5 +102,21 @@
         }
       }
     }
-  ]
+  ],
+  "identify": {
+    "requests": {
+      "v": { "url": "https://civitai.com/api/v1/model-versions/by-hash/{{sha256|default:autov2|uri}}" }
+    },
+    "page": "https://civitai.com/models/{{v.modelId}}?modelVersionId={{v.id}}"
+  },
+  "updates": {
+    "requests": {
+      "model": { "url": "https://civitai.com/api/v1/models/{{ref.modelId|uri}}" }
+    },
+    "let": {
+      "newest": { "from": "model.modelVersions[]" }
+    },
+    "page": "https://civitai.com/models/{{model.id}}?modelVersionId={{newest.id}}",
+    "version": "{{newest.id}}"
+  }
 }
