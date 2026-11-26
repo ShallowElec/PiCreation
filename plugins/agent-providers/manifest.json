@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.agent-providers",
+  "version": "0.1.0",
+  "name": "Agent 登录方式",
+  "engines": { "@picreation/plugin-api": "^0.4.2" },
+  "contributes": {
+    "agentProviders": ["providers/anthropic.json", "providers/chatgpt.json", "providers/openrouter.json"]
+  }
+}

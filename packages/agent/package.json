@@ -1,0 +1,21 @@
+{
+  "name": "@picreation/agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The built-in agent inside the kernel: pi's models with login providers from plugin data and credentials in the kernel's vault.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.6.0"
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
