@@ -30,7 +30,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         contributions: contributions.state(),
         components: components.list(),
         models: library.state(),
-        downloads: hears('downloads') ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() } : { downloads: [], net: DEFAULT_NET },
+        downloads: hears('downloads')
+          ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() }
+          : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? asks.pending() : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('manage') ? workspace.projects : '' },

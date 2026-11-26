@@ -13,5 +13,5 @@ export const downloadsCalls = {
   clearDownloads: call('manage').returns(),
   saveNetSettings: call('manage', netSchema).returns(),
   /** Measures every upstream's sources again; the new speeds come on the `downloads` channel. */
-  probeMirrors: call().returns(),
+  probeMirrors: call('manage').returns(),
 } satisfies CallTable
