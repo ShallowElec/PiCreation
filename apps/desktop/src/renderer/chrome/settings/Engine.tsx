@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { LibraryState } from '@picreation/plugin-api'
-import { money, projectCost } from '@picreation/kernel/shared/image'
+import { money, projectCost, sumCosts } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
@@ -99,21 +99,29 @@ function Balance() {
 }
 
 /**
- * What the current project has spent, and the budget a run that would go past asks first against. Amounts are kept
- * per currency: there are no exchange rates to add them up by.
+ * What the current project has spent, the part of it the agents' calls to language models cost, and the budget a run
+ * that would go past asks first against. Amounts are kept per currency: there are no exchange rates to add them up by.
  */
 function Spend({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
-  const spent = projectCost(useStore(store, (s) => s.doc))
+  const llmSpent = useStore(store, (s) => s.llmSpent)
+  // A subscription's calls cost nothing each, so they are recorded at nothing.
+  const llm = llmSpent.filter((c) => c.amount > 0)
+  const spent = sumCosts([...projectCost(useStore(store, (s) => s.doc)), ...llm])
   const prices = useStore(store, (s) => s.backend.models).flatMap((m) => m.prices ?? [])
   const { budget } = preferences
   const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')
   const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
   return (
-    <Group title="费用" note="每次生成时记录花费；不同币种分别累计，不做换算。">
+    <Group title="费用" note="每次生成和模型对话都记录花费；不同币种分别累计，不做换算。">
       <Row label="本项目已花费">
         <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
       </Row>
+      {llm.length > 0 && (
+        <Row label="其中模型对话">
+          <span>{llm.map(money).join(' + ')}</span>
+        </Row>
+      )}
       <Row label="项目预算" note="生成或运行编辑步骤前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费。留空则不提醒。">
         <input
           className="pref-input budget"

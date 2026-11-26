@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
 import type { Job } from './backend'
 import { writeAtomic } from './project'
+import { originSchema, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
 
 export interface KeptRun {
@@ -17,6 +18,7 @@ export interface KeptRun {
   /** The request it is on, counting from 0. */
   index: number
   state?: JobState
+  origin?: RunOrigin
 }
 
 const keptSchema = z.array(
@@ -25,6 +27,7 @@ const keptSchema = z.array(
     results: z.array(resultSchema),
     index: z.int().min(0),
     state: z.json().optional(),
+    origin: originSchema.optional(),
   }),
 )
 

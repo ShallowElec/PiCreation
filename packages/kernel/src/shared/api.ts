@@ -382,6 +382,8 @@ export interface Session {
   history: History
   backend: BackendInfo
   runs: RunState[]
+  /** What the project's calls to language models have cost, as on `llmSpent`: no picture records it. */
+  llmSpent: Cost[]
   settings: Settings
   preferences: Preferences
   app: AppInfo
@@ -480,6 +482,8 @@ const event = <T>(scope: Scope) => ({ scope }) as { scope: Scope; payload: T }
 export const EVENTS = {
   update: event<Update>('view'),
   runs: event<RunState[]>('view'),
+  /** What the open project's calls to language models have cost, per currency, after another was recorded. */
+  llmSpent: event<Cost[]>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
   error: event<string>('view'),
   backend: event<BackendInfo>('view'),
