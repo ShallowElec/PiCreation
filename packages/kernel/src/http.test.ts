@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { get } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -353,6 +354,24 @@ describe('the HTTP layer', () => {
     expect(cookie).toMatch(/HttpOnly; SameSite=Strict/)
     const page = await fetch(`${base}/`, { headers: { cookie: cookie.split(';')[0]! } })
     expect(await page.text()).toContain('<title>PiCreation</title>')
+    expect(cookie).not.toMatch(/Secure/)
+  })
+
+  it('marks the cookie Secure under TLS', async () => {
+    const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/tls/${name}`, import.meta.url))
+    const secure = await serve(kernel, { host: '127.0.0.1', port: 0, tls: { cert: fixture('cert.pem'), key: fixture('key.pem') } })
+    try {
+      expect(secure.url).toBe(`https://127.0.0.1:${secure.port}/`)
+      const cookie = await new Promise<string | undefined>((resolve, reject) => {
+        get(`${secure.url}?token=${TOKEN}`, { rejectUnauthorized: false }, (res) => {
+          res.resume()
+          resolve(res.headers['set-cookie']?.[0])
+        }).on('error', reject)
+      })
+      expect(cookie).toMatch(/HttpOnly; SameSite=Strict; Path=\/; Secure$/)
+    } finally {
+      await secure.close()
+    }
   })
 
   it('makes a picture with the fake backend in the plugin host', { timeout: 20_000 }, async () => {

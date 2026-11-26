@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { acceptsAdmin, adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
@@ -34,7 +35,7 @@ describe('the tokens and pair CLI', () => {
     kernel = await createKernel({ dataDir: data, projectsDir: join(dir, 'projects'), version: '1.0.0' })
     const secret = adminSecret()
     server = await serve(kernel, { host: '127.0.0.1', port: 0, adminSecret: secret })
-    unpublish = await publishAdmin(data, server.port, secret)
+    unpublish = await publishAdmin(data, server.port, false, secret)
   })
 
   afterAll(async () => {
@@ -70,5 +71,27 @@ describe('the tokens and pair CLI', () => {
     const res = await fetch(`http://127.0.0.1:${server.port}/pair`, { method: 'POST', body: form, redirect: 'manual' })
     expect(res.status).toBe(303)
     expect(await kernel.devices()).toContainEqual(expect.objectContaining({ name: '浏览器扩展', kind: 'device', scopes: ['sites'] }))
+  })
+
+  it('reaches the admin channel of a kernel that serves HTTPS', async () => {
+    const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/tls/${name}`, import.meta.url))
+    const secret = adminSecret()
+    const secure = await serve(kernel, {
+      host: '127.0.0.1',
+      port: 0,
+      adminSecret: secret,
+      tls: { cert: fixture('cert.pem'), key: fixture('key.pem') },
+    })
+    const data = join(dir, 'secure')
+    await mkdir(data)
+    const unpublishSecure = await publishAdmin(data, secure.port, true, secret)
+    try {
+      const printed: string[] = []
+      await tokensCommand(['create', '--data', data, '--name', '远程', '--role', 'viewer', '--expires', '1d'], (line) => printed.push(line))
+      expect(kernel.authenticate(printed[0]!)).toMatchObject({ name: '远程', scopes: ['view'] })
+    } finally {
+      await unpublishSecure()
+      await secure.close()
+    }
   })
 })

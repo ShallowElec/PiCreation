@@ -16,7 +16,10 @@
  * `/?token=<token>` once, so `<img>` and EventSource, which send no headers, carry it too. The cookie is HttpOnly and
  * SameSite=Strict: no script can read it and no other site can send it. What a token may do is its scopes: each call
  * and channel names the one it needs, pictures and events need `view`, uploads `edit`. A stream ends when its token is
- * revoked or expires. There is no TLS; remote use goes through an SSH tunnel or a private network such as Tailscale.
+ * revoked or expires.
+ *
+ * With `tls`, the server speaks HTTPS with the owner's certificate and the cookie is also Secure. Renewing the files in
+ * place is picked up without a restart: a pair that does not load is logged, and the one before keeps being served.
  *
  * A browser that opens `/` without a working token is shown 输入配对码: the six digits of a code made at the kernel's
  * machine (`Principals.startPairing`) and a device name, posted as a form to `POST /pair`, which redeems the code, sets
@@ -29,15 +32,17 @@
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
  * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
  */
-import { createReadStream } from 'node:fs'
+import { createReadStream, watch } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { extname, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
 import { refusal } from './auth'
 import type { Kernel } from './kernel'
+import type { TlsFiles } from './shared/admin'
 import { CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
@@ -52,6 +57,8 @@ export interface ServeOptions {
   adminSecret?: string
   /** The built web UI; without it only the API is served. */
   webRoot?: string
+  /** The certificate and key to serve HTTPS with; without them the server speaks plain HTTP. */
+  tls?: TlsFiles
 }
 
 export interface Server {
@@ -73,6 +80,11 @@ const EXPIRY_SWEEP_MS = 60_000
 /** How many codes one address may try at `/pair` in a minute, on top of the five wrong ones that void a code. */
 const PAIR_TRIES = 10
 const PAIR_WINDOW_MS = 60_000
+/**
+ * How long the certificate files must stay unchanged before they are loaded: a renewal writes the certificate and the
+ * key one after the other, and loading between the two would pair the new certificate with the old key.
+ */
+const TLS_SETTLE_MS = 1000
 /** The longest a browser keeps a cookie, 400 days: what a device's token that never expires is kept for. */
 const COOKIE_MAX_S = 400 * 24 * 60 * 60
 
@@ -249,7 +261,56 @@ const NOT_SHARED = '此分享链接无效或已被撤销。'
 
 const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
-export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }: ServeOptions): Promise<Server> {
+const readTls = async ({ cert, key }: TlsFiles) => {
+  const [certPem, keyPem] = await Promise.all([readFile(cert), readFile(key)])
+  return { cert: certPem, key: keyPem }
+}
+
+/**
+ * Serves the certificate and key again once their files change, until the returned function is called. Their folders
+ * are watched rather than the files: a renewal (certbot, `tailscale cert`) replaces a file by renaming another over it,
+ * after which a watch on the old file hears nothing more.
+ */
+function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: string) => void): () => void {
+  const names = new Set([basename(tls.cert), basename(tls.key)])
+  let timer: NodeJS.Timeout | undefined
+  const reload = () =>
+    readTls(tls)
+      .then((pair) => server.setSecureContext(pair))
+      .catch((error: unknown) =>
+        failed(
+          `could not load the TLS certificate ${tls.cert} with ${tls.key}, still serving the one before: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+  const watchers = [...new Set([dirname(tls.cert), dirname(tls.key)])].flatMap((folder) => {
+    // The pair is loaded already, so a folder that cannot be watched (not listable, or out of inotify watches) costs
+    // only the renewal, and must not fail a listener that is already open.
+    try {
+      return [
+        watch(folder, (_, name) => {
+          // Some systems do not say which file changed.
+          if (name !== null && !names.has(name)) return
+          clearTimeout(timer)
+          timer = setTimeout(() => void reload(), TLS_SETTLE_MS)
+        }).on('error', (error) => failed(`stopped watching ${folder} for a renewed TLS certificate: ${error.message}`)),
+      ]
+    } catch (error) {
+      failed(
+        `cannot watch ${folder}, so a renewed TLS certificate there will not be loaded until restart: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      return []
+    }
+  })
+  return () => {
+    clearTimeout(timer)
+    for (const watcher of watchers) watcher.close()
+  }
+}
+
+export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, tls }: ServeOptions): Promise<Server> {
+  // First, so a certificate that does not load stops the server before anything else is set up, with OpenSSL's reason.
+  const secure = tls && createSecureServer(await readTls(tls))
+  const server = secure || createServer()
   // Cookies are not kept apart by port, so two kernels on one host need a cookie each.
   let cookie = ''
   /** The token a request carries, from its header or else its cookie; undefined when it carries none. */
@@ -265,7 +326,7 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }
 
   /** Sets the cookie that carries `token`; one with a lifetime outlives the browser's session for as long. */
   const setCookie = (token: string, maxAgeS?: number) =>
-    `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
+    `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/${tls ? '; Secure' : ''}${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
 
   const mayTry = attemptLimit(PAIR_TRIES, PAIR_WINDOW_MS)
   /** Redeems the code a pairing page posted and lets the browser in as the device it names. */
@@ -513,7 +574,7 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }
     return page(pathname, res)
   }
 
-  const server = createServer((req, res) => {
+  server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
       console.error('[http]', req.method, req.url, error)
       if (!res.headersSent) fail(res, 500, error instanceof Error ? error.message : String(error))
@@ -521,21 +582,29 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }
     })
   })
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
+    // A listener that does not open leaves nothing running, as the caller has no handle to stop it with.
+    const failed = (error: Error) => {
+      clearInterval(sweep)
+      stopRevoke()
+      reject(error)
+    }
+    server.once('error', failed)
     server.listen(port, host, () => {
-      server.off('error', reject)
+      server.off('error', failed)
       resolve()
     })
   })
+  const stopRenewing = secure ? renewTls(secure, tls, (message) => kernel.log('error', message)) : () => undefined
   const bound = (server.address() as AddressInfo).port
   cookie = `picreation-${bound}`
   const shown = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
   return {
     port: bound,
-    url: `http://${shown}:${bound}/`,
+    url: `${tls ? 'https' : 'http'}://${shown}:${bound}/`,
     close: () =>
       new Promise<void>((resolve, reject) => {
         clearInterval(sweep)
+        stopRenewing()
         stopRevoke()
         server.close((error) => (error ? reject(error) : resolve()))
         // The event streams never end on their own.

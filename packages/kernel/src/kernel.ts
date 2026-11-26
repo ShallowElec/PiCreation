@@ -5,6 +5,7 @@
  * This file only assembles: it builds the parts once and serves the calls from one route module per domain
  * (`routes/<domain>.ts`), so a new domain adds a line here rather than code.
  */
+import type { LogLevel } from '@picreation/plugin-api'
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -38,7 +39,7 @@ import { documentRoutes } from './routes/document'
 import { askRoutes } from './routes/ask'
 import { accessRoutes } from './routes/access'
 import { adminRoutes } from './routes/admin'
-import { ADMIN_CALLS } from './shared/admin'
+import { ADMIN_CALLS, type TlsFiles } from './shared/admin'
 import type { Principal } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
@@ -83,10 +84,10 @@ export interface KernelOptions {
   /** Hears the proxy the user set (empty for none) at start and whenever it changes, so the shell can use it too. */
   proxyChanged?(proxy: string): void
   /**
-   * Opens a listener that serves `kernel` to a network on `host` and `port`, when remote access is turned on; `serve`
-   * does it. Without it remote access cannot be turned on.
+   * Opens a listener that serves `kernel` to a network on `host` and `port`, over HTTPS with `tls`, when remote access
+   * is turned on; `serve` does it. Without it remote access cannot be turned on.
    */
-  listen?(kernel: Kernel, host: string, port: number): Promise<Listener>
+  listen?(kernel: Kernel, host: string, port: number, tls: TlsFiles | null): Promise<Listener>
 }
 
 export interface Kernel extends Api {
@@ -120,6 +121,8 @@ export interface Kernel extends Api {
   redeem(code: string, name: string): Promise<{ principal: Principal; token: string } | null>
   /** Hears the id of each token revoked, at once. */
   onRevoke(listener: (id: string) => void): () => void
+  /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
+  log(level: LogLevel, message: string): void
   /**
    * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
    * `serve` takes it only from this machine with the admin secret.
@@ -233,7 +236,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   )
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
-  const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port) => listen(kernel, host, port)))
+  const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port, tls) => listen(kernel, host, port, tls)))
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   const projects = new Projects({
@@ -350,6 +353,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     authenticate: (token) => principals.verify(token),
     redeem: (code, name) => principals.redeem(code, name),
     onRevoke: (listener) => principals.onRevoke(listener),
+    log: (level, message) => logs.add('kernel', level, message),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close() {
       await remote.close()
