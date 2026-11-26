@@ -10,3 +10,6 @@ catalog:
 # installers here (NSIS) do not use, so it stays off.
 allowBuilds:
   electron-winstaller: false
+  # Come with pi-ai, whose Google provider is not used; install scripts of new dependencies stay off unless needed.
+  '@google/genai': false
+  protobufjs: false
