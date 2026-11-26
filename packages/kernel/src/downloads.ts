@@ -90,8 +90,8 @@ export class Downloads {
   #timer: NodeJS.Timeout | undefined
   #saving = Promise.resolve()
   #closed = false
-  /** The downloads running, until each has settled what it became. */
-  readonly #runs = new Set<Promise<void>>()
+  /** The downloads running or being cancelled, until each has settled what it became; close() waits for them. */
+  readonly #ending = new Set<Promise<void>>()
 
   /** `chunk` is the downloader's Range size, smaller in tests. */
   constructor(file: string, events: QueueEvents, net: Pick<Net, 'download'>, options: { chunk?: number } = {}) {
@@ -190,8 +190,8 @@ export class Downloads {
       return
     }
     if (item.state === 'done' || item.state === 'cancelled') return
-    await this.#discard(item)
-    this.#end(item, 'cancelled')
+    // Held for close(), or a cancel that ends while closing would be saved after the queue's last save.
+    await this.#hold(this.#discard(item).then(() => this.#end(item, 'cancelled')))
   }
 
   /** Drops finished, failed and cancelled downloads from the list. */
@@ -205,8 +205,16 @@ export class Downloads {
     this.#closed = true
     clearTimeout(this.#timer)
     for (const running of this.#running.values()) running.abort.abort('close' satisfies Stop)
-    await Promise.all(this.#runs)
+    // A cancel that could not delete its part file fails for its caller; the queue is still saved.
+    await Promise.allSettled(this.#ending)
     await this.#save()
+  }
+
+  #hold(ending: Promise<void>): Promise<void> {
+    const settled = () => this.#ending.delete(ending)
+    this.#ending.add(ending)
+    void ending.then(settled, settled)
+    return ending
   }
 
   #find(id: string): Item {
@@ -242,10 +250,9 @@ export class Downloads {
     while (this.#running.size < this.#parallel) {
       const next = this.#items.filter((i) => i.state === 'queued').sort((a, b) => b.priority - a.priority || a.order - b.order)[0]
       if (!next) return
-      const run = this.#run(next)
-        .catch((error: unknown) => this.#events.error(`could not clean up after a download: ${String(error)}`))
-        .finally(() => this.#runs.delete(run))
-      this.#runs.add(run)
+      void this.#hold(
+        this.#run(next).catch((error: unknown) => this.#events.error(`could not clean up after a download: ${String(error)}`)),
+      )
     }
   }
 
