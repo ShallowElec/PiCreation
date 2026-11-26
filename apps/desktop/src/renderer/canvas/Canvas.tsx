@@ -997,7 +997,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         else ids.add(id)
       } else if (!selected.has(id)) ids = new Set([id])
       setSelection(ids)
-      // A frame carries the pictures in it.
+      // A frame carries the pictures and cards in it.
       const moving = new Set([...ids].flatMap((i) => (frameById.has(i) ? [i, ...membersOfFrame(i)] : [i])))
       if (ids.has(id)) {
         track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })

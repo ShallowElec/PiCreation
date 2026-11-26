@@ -1,11 +1,10 @@
 /**
- * Frames: a named area of the canvas that groups the pictures inside it. A picture belongs to a frame when its middle
- * is inside the frame, so moving a picture out takes it out of the group, and nothing has to be kept in step. A
- * collapsed frame shows as a small card and hides its pictures.
+ * Frames: a named area of the canvas that groups the nodes inside it. A node belongs to a frame when its middle is
+ * inside the frame, so moving a node out takes it out of the group, and nothing has to be kept in step. A collapsed
+ * frame shows as a small card and hides its nodes.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { readImage } from './image'
 
 export const FRAME = 'frame'
 
@@ -38,14 +37,17 @@ export function frameBox(node: NodeRecord, f: FrameParams): Box {
   return { x: node.position.x, y: node.position.y, ...(f.collapsed ? COLLAPSED : { w: f.w, h: f.h }) }
 }
 
-/** The pictures in a frame: those whose middle is inside its full area. */
+/**
+ * The nodes in a frame: those other than frames whose middle is inside its full area. Pictures and the cards of nodes
+ * no plugin draws both count; `rectOf` says where a node is drawn, or null when it is not.
+ */
 export function membersOf(doc: ProjectDocument, frame: string, rectOf: (node: NodeRecord) => Box | null): string[] {
   const node = doc.nodes[frame]
   const f = readFrame(node)
   if (!node || !f) return []
   const { x, y } = node.position
   return Object.values(doc.nodes).flatMap((n) => {
-    if (!readImage(n)) return []
+    if (n.type === FRAME) return []
     const r = rectOf(n)
     if (!r) return []
     const cx = r.x + r.w / 2
