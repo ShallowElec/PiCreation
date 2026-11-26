@@ -33,6 +33,7 @@ const untouched = new Proxy(
 function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices {
   return {
     dataDir: '/data',
+    agentTools: untouched as PluginApiServices['agentTools'],
     backends: untouched as Backends,
     components: untouched as Components,
     gpu: untouched as PluginApiServices['gpu'],

@@ -165,6 +165,7 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
     execute: () => {
       throw new Error('no plugin here edits a document')
     },
+    agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
   })

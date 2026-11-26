@@ -6,6 +6,11 @@ import kindsIndex from './index.ts?raw'
 const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
   ['agentProviders', ['providers/anthropic.json'], [{ id: 'providers/anthropic.json', data: { file: 'providers/anthropic.json' } }]],
   [
+    'agentTools',
+    [{ name: 'name_all', title: '命名', description: 'Names pictures.', effect: 'edit', input: { type: 'object' } }],
+    [{ id: 'name_all', data: { title: '命名', description: 'Names pictures.', effect: 'edit', input: { type: 'object' } } }],
+  ],
+  [
     'backends',
     [
       { id: 'fal', name: 'fal.ai' },

@@ -63,6 +63,7 @@ async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugi
       exporters: [],
       importers: [],
       commands: [],
+      agentTools: [],
       env: [],
       ...plugin,
     },

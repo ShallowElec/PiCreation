@@ -72,6 +72,7 @@ import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { Dispatcher, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
+import { PluginTools } from './tools/pluginTools'
 import { registerReadTools } from './tools/read'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
@@ -281,7 +282,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     network,
     net,
     execute: (invocation) => current().bus.execute(invocation),
-    changed: (info) => emit('plugins', info),
+    agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
+    changed: (info) => {
+      // A plugin's tools are offered while its process runs, which is what changed here.
+      pluginTools.sync()
+      emit('plugins', info)
+    },
     event: (event) => emit('plugin', event),
   })
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
@@ -296,6 +302,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const grants = new Grants()
   const spend = new SpendGate({ session: current, budget: () => preferences().budget, ask: (request) => asks.ask(request) })
   const tools = new ToolRegistry()
+  const pluginTools = new PluginTools({
+    registry: tools,
+    declared: () => contributions.list('agentTools', { enabled: true }),
+    running: (plugin) => plugins.running(plugin),
+    invoke: (plugin, target, method, args, options) => plugins.invoke(plugin, target, method, args, options),
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
   const dispatcher = new Dispatcher({
     registry: tools,
     session: current,
