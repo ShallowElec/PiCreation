@@ -19,7 +19,8 @@ import { buttons, initialDrafts, keyAnswer, safeChoice, secondsLeft, valuesOf, v
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
-export function AskCard({ store }: { store: Store }) {
+/** `onShown` hears whether the card is on screen, which it is not while a question waits if drawing it failed. */
+export function AskCard({ store, onShown }: { store: Store; onShown(shown: boolean): void }) {
   const asks = useStore(store, (s) => s.asks)
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   const shown = visibleAsks(asks, client, answered)
@@ -29,6 +30,12 @@ export function AskCard({ store }: { store: Store }) {
   if (ask && ask.id !== held?.id) setHeld(ask)
   const gone = useCallback(() => setHeld(null), [])
   const current = ask ?? held
+  const showing = current !== null
+  useEffect(() => {
+    if (!showing) return
+    onShown(true)
+    return () => onShown(false)
+  }, [showing, onShown])
   if (!current) return null
   return (
     <Card

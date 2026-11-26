@@ -18,6 +18,7 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
 import { bounds, nodeRect } from '../canvas/geometry'
+import { Mount } from '../canvas/Mount'
 import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
@@ -44,6 +45,8 @@ interface RowItem {
 
 export function Corners({ store, view }: { store: Store; view: View }) {
   const [unfolded, setUnfolded] = useState(false)
+  const [corner, setCorner] = useState<HTMLDivElement | null>(null)
+  const [carded, setCarded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
@@ -194,7 +197,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
 
   return (
     <>
-      <div className="corner">
+      <div ref={setCorner} className="corner">
         <button
           className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active ? ' busy' : ''}${updates.state === 'ready' || asking ? ' marked' : ''}`}
           aria-expanded={unfolded}
@@ -230,10 +233,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
             </button>
           ))}
         </div>
-        {/* A question takes the place above the row where the panels open. */}
-        {!asking && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-        {!asking && panel === 'zoomMenu' && <ZoomMenu store={store} view={view} close={close} />}
-        {!asking && panel === 'logs' && (
+        {/* A question's card takes the place above the row where the panels open. */}
+        {!carded && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
+        {!carded && panel === 'zoomMenu' && <ZoomMenu store={store} view={view} close={close} />}
+        {!carded && panel === 'logs' && (
           <Flyout close={close} size="log">
             <LogPanel store={store} />
           </Flyout>
@@ -251,7 +254,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
         />
       )}
       <DeliveryHost store={store} />
-      <AskCard store={store} />
+      {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
+      <Mount id="canvas.screen.corner" store={store} tray={corner}>
+        <AskCard store={store} onShown={setCarded} />
+      </Mount>
       <Toasts />
     </>
   )

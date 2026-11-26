@@ -41,7 +41,8 @@ function Detail({ detail }: { detail: AskDetail }) {
       return (
         <ol className="ask-steps">
           {detail.steps.map((step, i) => {
-            const effect = EFFECT[step.effect]
+            // One this page does not know yet, from a newer asker, shows as the strongest rather than as nothing.
+            const effect = (EFFECT as Partial<typeof EFFECT>)[step.effect] ?? EFFECT.destructive
             return (
               <li key={i}>
                 <span className="ask-effect" aria-label={effect.label} data-tip={effect.label}>
