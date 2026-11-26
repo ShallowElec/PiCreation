@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.site-modelscope",
+  "version": "0.1.0",
+  "name": "ModelScope",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "contributes": {
+    "sites": ["sites/modelscope.json"],
+    "credentials": {
+      "token": {
+        "type": "secret",
+        "title": "API 令牌",
+        "description": "下载受限或私有的模型时才需要。在 https://modelscope.cn/my/access/token 创建。",
+        "optional": true
+      }
+    }
+  }
+}
