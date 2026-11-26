@@ -2,7 +2,6 @@ import { StarField } from '@picreation/starry'
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { framing, toWorld, worldTransform, type Camera, type Point, type Rect } from '../camera'
 import { bounds } from '../geometry'
-import { LAYERS } from '../Layers'
 import { TITLES_GROW_BELOW } from '../lod'
 import type { View } from '../view'
 
@@ -20,6 +19,8 @@ interface Binding {
   byId: ReadonlyMap<string, { rect: Rect }>
   /** The camera of the project, which the star field follows even while the library shows. */
   projectsRef: RefObject<{ projectCamera(): Camera }>
+  /** How many cards the open picture's details have. */
+  layers: number
 }
 
 export interface CameraBinding {
@@ -34,7 +35,7 @@ export interface CameraBinding {
  * the canvas first shows.
  */
 export function useCameraBinding(b: Binding): CameraBinding {
-  const { view, rootRef, worldRef, skyRef, showSky, quiet, itemsRef, byId, projectsRef } = b
+  const { view, rootRef, worldRef, skyRef, showSky, quiet, itemsRef, byId, projectsRef, layers } = b
   const sky = useRef<StarField | null>(null)
 
   // The world layer follows the camera every frame without React re-rendering the pictures. The pictures are read
@@ -48,7 +49,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       world.style.transform = worldTransform(
         view.camera,
         view.viewport,
-        open && rect ? { rect, depth: open.depth, focus: open.focus, count: LAYERS.length } : undefined,
+        open && rect ? { rect, depth: open.depth, focus: open.focus, count: layers } : undefined,
       )
       world.style.setProperty('--inv', String(1 / view.camera.z))
       world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
@@ -59,7 +60,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
     }
     apply()
     return view.subscribe(apply)
-  }, [view, byId, worldRef, itemsRef, rootRef, projectsRef])
+  }, [view, byId, worldRef, itemsRef, rootRef, projectsRef, layers])
 
   // The star field, when the user wants it; it starts where the camera is and follows it from then on.
   useEffect(() => {

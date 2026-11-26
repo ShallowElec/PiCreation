@@ -4,7 +4,7 @@
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
 import { builtinCommands, CommandBus, type Effect, type Outcome } from '@picreation/core'
-import type { History, Request, RunState, Update } from './shared/api'
+import type { History, PipelineInfo, Request, RunState, Update } from './shared/api'
 import {
   currentInputs,
   currentResult,
@@ -47,8 +47,8 @@ function spentOn(results: Result[]): Cost | undefined {
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
  * step before it runs, whether a model has a price, the recipe a new picture would get, which edits of an imported
- * picture draw with, what a job's results record as made by, if that is still known, and how a picture's recipe is
- * written into its file.
+ * picture draw with, what a job's results record as made by, if that is still known, what a job would be sent as, and
+ * how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
@@ -57,6 +57,10 @@ export interface SessionBackends {
   checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
+  pipeline(
+    job: Job,
+    assetPath: (asset: string) => string | null,
+  ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>>
   /** Rewrites the picture in `file`, of type `mime`, with `meta` inside (`ImageFormats.embedFile`). */
   embed(file: string, mime: string, meta: ExportMeta): Promise<void>
 }
@@ -184,6 +188,20 @@ export class Session {
     // An imported picture's steps draw with the recipe a new picture would get.
     if (!p || !this.#backends.priced((p.recipe ?? this.#backends.newRecipe()).model)) return []
     return this.stepsCost(node).catch(() => [])
+  }
+
+  /**
+   * What picture `node` would run as now, with the inputs that have a picture and its edit steps that are on, and why
+   * it would not run, when it would not: a draft is shown as far as it goes.
+   */
+  async pipeline(node: string): Promise<PipelineInfo> {
+    const doc = this.bus.document
+    const p = readImage(doc.nodes[node])
+    if (!p?.recipe) throw new Error(p ? '导入的图没有生成流程' : '这不是一张图')
+    const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
+    const blocker = runBlocker(doc, node)
+    const sent = await this.#backends.pipeline({ node, recipe: p.recipe, inputs }, (asset) => this.project.assetPath(asset))
+    return { ...sent, ...(blocker ? { blocker } : {}), inputs, steps: p.steps.filter((s) => s.on) }
   }
 
   /**

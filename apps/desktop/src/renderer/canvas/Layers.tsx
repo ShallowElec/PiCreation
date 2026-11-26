@@ -1,13 +1,16 @@
 /**
  * An open picture's details: a stack of cards under the picture, each with its own colour, its title and its settings
- * in short, so the stack reads as an overview. The card the camera faces slides out of the stack beside it and turns
- * into the place its settings are edited; when the camera moves on, it slides back into its slot. It is the same card
- * all the way, so nothing appears from nowhere.
+ * in short, so the stack reads as an overview. Its own settings come first, then the detail sections the contributions
+ * index lists that the page draws, such as the read-only 流程. The card the camera faces slides out of the stack beside
+ * it and turns into the place its settings are edited; when the camera moves on, it slides back into its slot. It is the
+ * same card all the way, so nothing appears from nowhere.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import type { ProjectDocument } from '@picreation/core'
 import type { ControlChoice } from '@picreation/plugin-api'
-import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { contributionId } from '@picreation/kernel/shared/appContributions'
 import {
   canMake,
   currentResult,
@@ -25,14 +28,16 @@ import { api } from '../bridge'
 import { CancelButton, RunButton } from '../icons'
 import { byFamily, loraName, tierName } from '../labels'
 import { duration } from '../motion'
+import { useWhenContext, visible } from '../registry'
 import { sparkleOutline } from '../sparkle'
 import { useStore, type Store } from '../store'
 import { cardTransform, depthScale, LAYER_WIDTH, PERSPECTIVE, PULLED, type Point, type Rect } from './camera'
 import { Chip, Choice, Field, MenuItem, Slider } from './controls'
+import { flowLines, PipelineView } from './PipelineView'
 import { runLabel, statusOf } from './RecipeBar'
 
 /** The layers from the top of the stack down; the picture itself is the top one. Each card has a hue of its own. */
-export const LAYERS = [
+const LAYERS = [
   { name: '画面', hue: 0 },
   { name: '采样', hue: 62 },
   { name: 'LoRA', hue: 305 },
@@ -40,16 +45,53 @@ export const LAYERS = [
   { name: '输入', hue: 22 },
 ] as const
 
+/** One card of an open picture's details; `section` is the id of the detail section it shows, if it is one. */
+export interface DetailLayer {
+  name: string
+  hue: number
+  section?: string
+}
+
+/** The detail sections the page draws, by their contribution's id: each one's hue, its card's lines and its body. */
+const SECTION_VIEWS: Record<
+  string,
+  { hue: number; lines(doc: ProjectDocument, id: string): string[]; Body(props: { store: Store; id: string }): ReactNode }
+> = {
+  flow: { hue: 160, lines: flowLines, Body: PipelineView },
+}
+
+/**
+ * The open picture's detail cards: its own, then the detail sections the contributions index shows in the page's
+ * context, by `order`. A plugin's section has nothing to draw until plugins can bring page code, so only those the page
+ * draws are cards.
+ */
+export function useDetailLayers(store: Store): DetailLayer[] {
+  const { entries } = useStore(store, (s) => s.contributions)
+  const context = useWhenContext(store)
+  return useMemo(() => {
+    const sections = entries.filter((e): e is Contribution<'detailSections'> => e.kind === 'detailSections')
+    return [
+      ...LAYERS,
+      ...visible(sections, context).flatMap((e) => {
+        const section = contributionId(e)
+        const view = SECTION_VIEWS[section]
+        return view ? [{ name: e.data.title, hue: view.hue, section }] : []
+      }),
+    ]
+  }, [entries, context])
+}
+
 /** How close the pulled-out card may come to the window's edges. */
 const MARGIN = { side: 24, top: 64 }
 
 const fixed = (digits: number) => (v: number) => v.toFixed(digits)
-const hue = (i: number) => ({ '--hue': LAYERS[i]?.hue ?? 0 }) as CSSProperties
+const hue = (layer: DetailLayer | undefined) => ({ '--hue': layer?.hue ?? 0 }) as CSSProperties
 
 /** Each layer's settings in a line or two, for the face of its card. */
 export function useSummaries(store: Store, id: string): string[][] {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const layers = useDetailLayers(store)
   const r = readImage(doc.nodes[id])?.recipe
   if (!r) return []
   const inputs = inputEdges(doc, id).map(({ edge, role }) => `${roleName[role]} ${readImage(doc.nodes[edge.from.node])?.name ?? '未命名'}`)
@@ -63,13 +105,14 @@ export function useSummaries(store: Store, id: string): string[][] {
       `档位：${tierName(r.tier)} · VAE：${r.vae ? (offers.vaes.find((v) => v.id === r.vae)?.name ?? '不可用') : '默认'}`,
     ],
     inputs.length ? inputs : ['无'],
+    ...layers.slice(LAYERS.length).map((l) => (l.section ? (SECTION_VIEWS[l.section]?.lines(doc, id) ?? []) : [])),
   ]
 }
 
-function Face({ layer, lines }: { layer: number; lines: string[] }) {
+function Face({ layer, lines }: { layer: DetailLayer | undefined; lines: string[] }) {
   return (
     <div className="face">
-      <span className="layer-name">{LAYERS[layer]?.name}</span>
+      <span className="layer-name">{layer?.name}</span>
       {lines.slice(0, 3).map((line) => (
         <span key={line} className="layer-line">
           {line}
@@ -94,9 +137,10 @@ export function LayerCards({
   out: ReadonlySet<number>
 }) {
   const lines = useSummaries(store, id)
+  const layers = useDetailLayers(store)
   return (
     <>
-      {LAYERS.map(
+      {layers.map(
         (layer, i) =>
           i > 0 && (
             <div
@@ -104,14 +148,14 @@ export function LayerCards({
               className={`layer${i === focused ? ' focused' : ''}`}
               data-layer={i}
               style={{
-                ...hue(i),
+                ...hue(layer),
                 width: LAYER_WIDTH,
                 height: LAYER_WIDTH * (rect.h / rect.w),
                 transform: cardTransform(rect, i, 'var(--depth)'),
                 visibility: out.has(i) ? 'hidden' : undefined,
               }}
             >
-              <Face layer={i} lines={lines[i] ?? []} />
+              <Face layer={layer} lines={lines[i] ?? []} />
             </div>
           ),
       )}
@@ -171,6 +215,7 @@ interface FlightProps {
 export function CardFlight({ store, id, flight, rect, run, freshness, world, worldMatrix, centre, viewport, onBack }: FlightProps) {
   const content = useCardContent(store, id, flight.layer, run, freshness)
   const lines = useSummaries(store, id)[flight.layer] ?? []
+  const layer = useDetailLayers(store)[flight.layer]
   const panel = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -266,8 +311,8 @@ export function CardFlight({ store, id, flight, rect, run, freshness, world, wor
   return (
     <>
       {createPortal(
-        <div ref={card} className="layer focused flying" style={{ ...hue(flight.layer), visibility: open ? 'hidden' : undefined }}>
-          <Face layer={flight.layer} lines={lines} />
+        <div ref={card} className="layer focused flying" style={{ ...hue(layer), visibility: open ? 'hidden' : undefined }}>
+          <Face layer={layer} lines={lines} />
           <div className="plain" />
         </div>,
         world,
@@ -283,7 +328,7 @@ export function CardFlight({ store, id, flight, rect, run, freshness, world, wor
           visibility: open ? undefined : 'hidden',
         }}
       >
-        <h3>{LAYERS[flight.layer]?.name}</h3>
+        <h3>{layer?.name}</h3>
         <div className="pulled-body">{content?.body}</div>
         <div className="pulled-foot">{content?.foot}</div>
       </div>
@@ -301,6 +346,8 @@ export function useCardContent(
 ): { body: ReactNode; foot: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const section = useDetailLayers(store)[layer]?.section
+  const Section = section === undefined ? undefined : SECTION_VIEWS[section]?.Body
   // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
   const [all, setAll] = useState(false)
   const p = readImage(doc.nodes[id])
@@ -450,7 +497,7 @@ export function useCardContent(
   ]
 
   return {
-    body: bodies[layer],
+    body: Section ? <Section store={store} id={id} /> : bodies[layer],
     foot: (
       <>
         <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>

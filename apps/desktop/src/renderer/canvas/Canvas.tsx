@@ -14,6 +14,7 @@ import { useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
 import { intersects } from './geometry'
 import { statusLine } from './ImageNode'
+import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
@@ -119,6 +120,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     document.documentElement.classList.toggle('gpu-busy', quiet)
   }, [quiet])
 
+  const layers = useDetailLayers(store).length
   const { local, center } = useCameraBinding({
     view,
     rootRef,
@@ -129,6 +131,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     itemsRef,
     byId,
     projectsRef,
+    layers,
   })
 
   const { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom } = useEditMode({
@@ -146,7 +149,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
   })
 
-  const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer })
+  const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer, layers })
 
   useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
 

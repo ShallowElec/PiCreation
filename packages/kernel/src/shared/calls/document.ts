@@ -2,7 +2,7 @@
 import type { Outcome } from '@picreation/core'
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { Session } from '../api'
+import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
@@ -49,6 +49,8 @@ export const documentCalls = {
    * take and what it would cost.
    */
   check: call('view', nodeId, recipeSchema.optional()).returns<CheckResult>(),
+  /** What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. */
+  pipeline: call('view', nodeId).returns<PipelineInfo>(),
   /** About what running a picture's edit steps that are out of date would cost: one cost per priced engine call. */
   stepsCost: call('view', nodeId).returns<Cost[]>(),
 } satisfies CallTable

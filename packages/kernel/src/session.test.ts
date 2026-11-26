@@ -65,6 +65,7 @@ const backends: SessionBackends = {
   },
   newRecipe: () => params().recipe!,
   provenance: () => undefined,
+  pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
   embed: async () => undefined,
 }
 
