@@ -64,6 +64,8 @@ interface Props {
   lod: Lod
   /** Edited on its own: the state of the picture its timeline shows, instead of its current result. */
   show?: { asset: string; width: number; height: number } | undefined
+  /** A picture is being made on this machine's GPU: the veil's noise stands still. */
+  quiet: boolean
 }
 
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
@@ -159,7 +161,7 @@ function Clip({
 
 /** Older results that peek out from under the current one. */
 const PEEK = 2
-function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, lod, show }: Props) {
+function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, lod, show, quiet }: Props) {
   // Opened or edited on its own, a picture is looked at closely and shows its full file. A block takes the smallest
   // thumbnail whatever the screen's density: at that size it only has to say which picture it is.
   const thumb = open || show ? null : lod === 'block' ? THUMB_WIDTHS[0] : steppedWidth(rect.w * zoom, window.devicePixelRatio)
@@ -175,6 +177,8 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
   const veil = useRef<NoiseVeil | null>(null)
   const seen = useRef<{ asset?: string; busy: boolean }>({ asset: result?.asset, busy })
   const [veiled, setVeiled] = useState(busy || !result)
+  const quietRef = useRef(quiet)
+  quietRef.current = quiet
 
   // A veil lives only while it is needed. Reusing one after hiding it left it blank under GPU compositing, so each
   // covering gets a fresh canvas.
@@ -183,8 +187,14 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
     veil.current = null
     if (!canvas) return
     veil.current = new NoiseVeil(canvas)
+    if (quietRef.current) veil.current.freeze()
     veil.current.cover()
   }, [])
+
+  useEffect(() => {
+    if (quiet) veil.current?.freeze()
+    else veil.current?.thaw()
+  }, [quiet])
 
   // The picture is covered in star-noise while it is made and develops out of it when it arrives.
   useEffect(() => {

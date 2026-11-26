@@ -25,6 +25,12 @@ const specks: Speck[] = []
 let canvas: HTMLCanvasElement | null = null
 let frame = 0
 let last = 0
+/** While a picture is made on this machine's GPU: specks keep a window-sized canvas redrawing every frame they live. */
+let quiet = false
+
+export function quietSparkles(on: boolean): void {
+  quiet = on
+}
 
 function surface(): CanvasRenderingContext2D | null {
   if (!canvas) {
@@ -79,10 +85,10 @@ function draw(now: number): void {
 
 /**
  * Lets `count` specks go from around the screen point (x, y), within `spread` px, drifting at about (vx, vy) px/s
- * with some scatter. Nothing happens when motion is off or the user turned starlight off.
+ * with some scatter. Nothing happens when motion is off, the user turned starlight off, or the sparkles are quiet.
  */
 export function sparkle(x: number, y: number, o: { count?: number; spread?: number; vx?: number; vy?: number } = {}): void {
-  if (duration('sparkle', 1) === 0) return
+  if (quiet || duration('sparkle', 1) === 0) return
   const { count = 1, spread = 6, vx = 0, vy = 0 } = o
   for (let i = 0; i < count && specks.length < MOST; i++) {
     const angle = Math.random() * Math.PI * 2
