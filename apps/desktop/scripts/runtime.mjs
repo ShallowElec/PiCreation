@@ -4,9 +4,10 @@
 // kernel reads too, checked against the release's SHASUMS256.txt; it is kept in ~/.cache/picreation/node so a second
 // build downloads nothing.
 //
-// PICREATION_MIRROR picks a mirror of the rules' nodejs upstream by its id (such as npmmirror-node), or `off` keeps to
-// nodejs.org. Unset, the sources are tried in the order the kernel gives them before it knows any speed: SHASUMS256.txt
-// from nodejs.org only, since a mirror must not vouch for its own bytes, and the archive from nodejs.org, then each mirror.
+// SHASUMS256.txt always comes from nodejs.org, as the kernel keeps metadata on its canonical URL past any mirror picked:
+// a mirror must not vouch for its own bytes. PICREATION_MIRROR picks a mirror of the rules' nodejs upstream for the
+// archive by its id (such as npmmirror-node), or `off` keeps to nodejs.org. Unset, the archive is tried in the order the
+// kernel gives before it knows any speed: nodejs.org, then each mirror.
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -56,10 +57,10 @@ function template(text) {
 }
 
 /**
- * The copies of `url` to try in turn, as the kernel's mirror rules expand it: a picked mirror first, then nodejs.org;
- * unpicked, the mirrors join only when the file's SHA-256 is known (`hashed`), loose ones last.
+ * The copies of `url`, a file whose SHA-256 is known, to try in turn as the kernel's mirror rules expand it: a picked
+ * mirror first, then nodejs.org; unpicked, nodejs.org and then each mirror, loose ones last.
  */
-function sources(url, rules, pick, hashed) {
+function sources(url, rules, pick) {
   const upstream = rules.upstreams.find((u) => u.id === 'nodejs')
   if (!upstream?.match.some((t) => template(t).match(url))) throw new Error(`${rulesFile} declares no nodejs upstream for ${url}`)
   const mirrors = rules.mirrors.filter((m) => m.upstream === upstream.id)
@@ -78,7 +79,6 @@ function sources(url, rules, pick, hashed) {
     if (!mirror) throw new Error(`PICREATION_MIRROR=${pick} is none of off, ${exact.map((m) => m.id).join(', ')}`)
     return [through(mirror), url].filter(Boolean)
   }
-  if (!hashed) return [url]
   return [url, ...[...exact, ...mirrors.filter((m) => m.exact === false)].map(through)].filter(Boolean)
 }
 
@@ -114,8 +114,9 @@ if (!platform) throw new Error(`no Node build for ${process.platform}`)
 const archive = `node-v${NODE}-${platform}-${process.arch}${platform === 'win' ? '.zip' : platform === 'darwin' ? '.tar.gz' : '.tar.xz'}`
 const base = `https://nodejs.org/dist/v${NODE}`
 const rules = JSON.parse(await readFile(rulesFile, 'utf8'))
-const pick = process.env['PICREATION_MIRROR']
-const sums = (await fetchFirst(sources(`${base}/SHASUMS256.txt`, rules, pick, false), { timeout: SUMS_TIMEOUT })).toString('utf8')
+// Expanded before anything is fetched, so a PICREATION_MIRROR naming no mirror fails even when the archive is cached.
+const archiveSources = sources(`${base}/${archive}`, rules, process.env['PICREATION_MIRROR'])
+const sums = (await fetchFirst([`${base}/SHASUMS256.txt`], { timeout: SUMS_TIMEOUT })).toString('utf8')
 const expected = sums
   .split('\n')
   .find((line) => line.endsWith(`  ${archive}`))
@@ -128,7 +129,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 let bytes = await readFile(cached).catch(() => null)
 if (!bytes || sha256(bytes) !== expected) {
   console.log(`[runtime] downloading ${archive}`)
-  bytes = await fetchFirst(sources(`${base}/${archive}`, rules, pick, true), {
+  bytes = await fetchFirst(archiveSources, {
     check: (got) => (sha256(got) === expected ? undefined : 'does not match its SHA-256 in SHASUMS256.txt'),
   })
   await mkdir(cache, { recursive: true })
