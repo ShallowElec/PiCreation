@@ -1,19 +1,24 @@
 /**
  * A project is a folder: `project.json` holds the name and the document, `assets/` holds every picture, video and
  * sound under the hash of its bytes, so a file used twice is stored once and a file name can never point at the wrong
- * one.
+ * one. `trash/` holds the files cleaned out of `assets/` as unused, in batches, for 30 days.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { createReadStream, renameSync } from 'node:fs'
+import { copyFile, mkdir, open, readdir, readFile, rename, rmdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
+import { referencedAssets, type AssetFile } from './assetUsage'
+import { UNUSED_BATCH } from './shared/calls/assets'
 import { ASSET_ID } from './shared/image'
+import { KernelError } from './shared/rpc'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
+import { emptyTrash, newBatch } from './trash'
 
 const FILE = 'project.json'
 const ASSETS = 'assets'
+const TRASH = 'trash'
 
 const point = z.object({ x: z.number(), y: z.number() })
 const port = z.object({ node: z.string(), port: z.string() })
@@ -78,6 +83,24 @@ const exists = (path: string) =>
     () => false,
   )
 
+const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+
+/** The names in a folder; none when it is not there. */
+const namesIn = (dir: string) =>
+  readdir(dir).catch((error: unknown) => {
+    if (gone(error)) return []
+    throw error
+  })
+
+/** The batch of the trash of the project in `dir` that holds each asset there, by id; the newest when several do. */
+async function trashedIn(dir: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>()
+  for (const batch of (await namesIn(join(dir, TRASH))).sort()) {
+    for (const name of await namesIn(join(dir, TRASH, batch))) if (ASSET_ID.test(name)) found.set(name, batch)
+  }
+  return found
+}
+
 export class Project {
   readonly dir: string
   name: string
@@ -86,6 +109,8 @@ export class Project {
   /** The app version written into the file with every save. */
   readonly #app: string
   #saving: Promise<void> = Promise.resolve()
+  /** The batch of the trash that holds each asset there, by id. Only this object moves files in and out while it is open. */
+  #trashed = new Map<string, string>()
 
   private constructor(dir: string, name: string, document: ProjectDocument, app: string) {
     this.dir = dir
@@ -97,9 +122,15 @@ export class Project {
   /**
    * Opens the project in `dir`, creating it with `name` when the folder has no project yet. A file of an older format
    * is brought up to date and saved, with the original kept beside it as project.v<old>.json; `app` is this app's
-   * version, written into the file so a later reader can say who saved it.
+   * version, written into the file so a later reader can say who saved it. `warn` hears what could not be removed of
+   * the trash.
    */
-  static async open(dir: string, name: string, app: string): Promise<Project> {
+  static async open(
+    dir: string,
+    name: string,
+    app: string,
+    warn: (message: string) => void = (message) => console.warn(`[project] ${message}`),
+  ): Promise<Project> {
     await mkdir(join(dir, ASSETS), { recursive: true })
     let text: string
     try {
@@ -117,7 +148,31 @@ export class Project {
       await copyFile(join(dir, FILE), join(dir, `project.v${raw.version}.json`))
       await project.save(project.document)
     }
+    await project.#openTrash(warn)
     return project
+  }
+
+  /** The file of asset `id` of the project in `dir`, in its assets or else in its trash; null when it has none. */
+  static async findAsset(dir: string, id: string): Promise<string | null> {
+    if (!ASSET_ID.test(id)) return null
+    const path = join(dir, ASSETS, id)
+    if (await exists(path)) return path
+    const batch = (await trashedIn(dir)).get(id)
+    return batch === undefined ? null : join(dir, TRASH, batch, id)
+  }
+
+  /**
+   * Puts back every file of the trash the document uses, removes the batches older than 30 days, and notes where each
+   * file left is. A file the document uses can be in the trash when an undo brought its picture back and nothing read
+   * the file before the project closed, such as a video that plays only when hovered; it must not go with its batch.
+   */
+  async #openTrash(warn: (message: string) => void): Promise<void> {
+    const used = referencedAssets([this.document])
+    for (const [id, batch] of await trashedIn(this.dir)) {
+      if (used.has(id)) await rename(join(this.dir, TRASH, batch, id), join(this.dir, ASSETS, id))
+    }
+    await emptyTrash(join(this.dir, TRASH), (batch) => UNUSED_BATCH.exec(batch)?.[1], warn)
+    this.#trashed = await trashedIn(this.dir)
   }
 
   /** What taking the project in `dir` down to format `to` would drop, in words for the user; nothing is written. */
@@ -186,8 +241,69 @@ export class Project {
     return id
   }
 
-  /** The file of an asset id, or null for anything that is not one; ids come from the page, so they are checked. */
+  /**
+   * The file of an asset id, or null for anything that is not one; ids come from the page, so they are checked. A file
+   * cleaned into the trash is moved back first: undo, redo or a paste can bring back a picture whose file nothing used
+   * when it was cleaned, and every reader of a file asks here. The move is synchronous so that every caller, a run
+   * building its request synchronously among them, gets a file that is there; it is one rename inside the folder.
+   */
   assetPath(id: string): string | null {
-    return ASSET_ID.test(id) ? join(this.dir, ASSETS, id) : null
+    if (!ASSET_ID.test(id)) return null
+    const path = join(this.dir, ASSETS, id)
+    const batch = this.#trashed.get(id)
+    if (batch !== undefined) {
+      try {
+        renameSync(join(this.dir, TRASH, batch, id), path)
+      } catch (error) {
+        // Gone from the trash some other way, such as by a restore of its batch at the same moment: nothing to move.
+        if (!gone(error)) throw error
+      }
+      this.#trashed.delete(id)
+    }
+    return path
+  }
+
+  /** The files in assets/, with their size and when each was last written. */
+  async assetFiles(): Promise<AssetFile[]> {
+    const files: AssetFile[] = []
+    for (const entry of await readdir(join(this.dir, ASSETS), { withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      // A file being written sits under a temporary name that is renamed away, maybe before it is measured.
+      const info = await stat(join(this.dir, ASSETS, entry.name)).catch((error: unknown) => {
+        if (gone(error)) return null
+        throw error
+      })
+      if (info) files.push({ name: entry.name, bytes: info.size, modified: info.mtimeMs })
+    }
+    return files
+  }
+
+  /** Moves files of assets/, by name, into a new batch of the trash; returns the batch. */
+  async trashFiles(names: string[]): Promise<string> {
+    const trash = join(this.dir, TRASH)
+    const batch = await newBatch(trash, '')
+    await mkdir(join(trash, batch))
+    for (const name of names) {
+      await rename(join(this.dir, ASSETS, name), join(trash, batch, name))
+      if (ASSET_ID.test(name)) this.#trashed.set(name, batch)
+    }
+    return batch
+  }
+
+  /** Moves the files of a batch of the trash back into assets/. */
+  async restoreTrash(batch: string): Promise<void> {
+    const from = join(this.dir, TRASH, batch)
+    const names = await readdir(from).catch((error: unknown) => {
+      if (gone(error)) throw new KernelError('not-found', '回收站里没有这批文件')
+      throw error
+    })
+    for (const name of names) {
+      // `assetPath` may have moved it back since the batch was read.
+      await rename(join(from, name), join(this.dir, ASSETS, name)).catch((error: unknown) => {
+        if (!gone(error)) throw error
+      })
+      if (this.#trashed.get(name) === batch) this.#trashed.delete(name)
+    }
+    await rmdir(from)
   }
 }

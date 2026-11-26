@@ -3,7 +3,7 @@
  * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { migrate, type RawProject } from './formats'
 import type { PrefsStore } from './prefs'
@@ -13,6 +13,7 @@ import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { miniatureOf } from './shared/miniature'
 import { KernelError } from './shared/rpc'
+import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
 
 const FILE = 'project.json'
@@ -20,7 +21,6 @@ const ASSETS = 'assets'
 /** In the projects folder; the dot keeps it out of the listing. */
 const TRASH = '.trash'
 const RECENT_LIMIT = 50
-const TRASH_KEPT_MS = 30 * 24 * 60 * 60 * 1000
 
 /** What a project's files say, kept until its project.json changes. */
 type Contents = Pick<ProjectSummary, 'name' | 'format' | 'app' | 'problem' | 'pictures' | 'bytes' | 'bounds' | 'layout'>
@@ -30,11 +30,6 @@ const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** yyyymmddHHMMss in UTC, so a trash name means one moment wherever the clock's zone moves. */
-const stampOf = (date: Date) => date.toISOString().replace(/\D/g, '').slice(0, 14)
-const timeOf = (s: string) =>
-  Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(8, 10), +s.slice(10, 12), +s.slice(12, 14))
 
 /** Bytes in a project's assets/ folder. */
 async function assetBytes(dir: string): Promise<number> {
@@ -118,7 +113,11 @@ export class Projects {
 
   /** Every project, those opened last first in that order, then the others by when they were last saved. */
   async list(): Promise<ProjectSummary[]> {
-    await this.#emptyTrash()
+    await emptyTrash(
+      join(this.#projects, TRASH),
+      (batch) => TRASH_BATCH.exec(batch)?.[2],
+      (message) => this.#o.warn(message),
+    )
     const recent = this.#recent()
     const open = this.#open()
     const inFolder = await readdir(this.#projects, { withFileTypes: true }).catch((error: unknown) => {
@@ -229,11 +228,7 @@ export class Projects {
       throw error
     })
     const trash = join(this.#projects, TRASH)
-    await mkdir(trash, { recursive: true })
-    const taken = new Set(await readdir(trash))
-    const first = `${basename(at)}-${stampOf(new Date())}`
-    let batch = first
-    for (let n = 2; taken.has(batch); n++) batch = `${first}-${n}`
+    const batch = await newBatch(trash, `${basename(at)}-`)
     await rename(at, join(trash, batch))
     const recent = this.#recent()
     if (recent.includes(at)) {
@@ -265,24 +260,5 @@ export class Projects {
       const recent = this.#recent()
       await this.#saveRecent([...recent.slice(0, at), dir, ...recent.slice(at)])
     }
-  }
-
-  /** Removes what has been in the trash for over 30 days; what cannot be removed now is tried again next time. */
-  async #emptyTrash(): Promise<void> {
-    const trash = join(this.#projects, TRASH)
-    const batches = await readdir(trash).catch((error: unknown) => {
-      if (!gone(error)) this.#o.warn(`could not read the project trash: ${messageOf(error)}`)
-      return []
-    })
-    const before = Date.now() - TRASH_KEPT_MS
-    await Promise.all(
-      batches.map(async (batch) => {
-        const stamp = TRASH_BATCH.exec(batch)?.[2]
-        if (stamp === undefined || timeOf(stamp) >= before) return
-        await rm(join(trash, batch), { recursive: true, force: true }).catch((error: unknown) =>
-          this.#o.warn(`could not empty ${batch} from the project trash: ${messageOf(error)}`),
-        )
-      }),
-    )
   }
 }

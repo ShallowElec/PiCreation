@@ -23,6 +23,7 @@ import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
 import { authorizer, type Grants } from './permissions'
 import type { Redraw } from './edits'
+import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
 import { estimate } from './estimate'
 import { throttleRuns } from './runsThrottle'
@@ -193,6 +194,17 @@ export class Session {
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
   flush(): Promise<void> {
     return Promise.all([this.project.saved(), this.#kept.saved()]).then(() => undefined)
+  }
+
+  /**
+   * The files of the project's assets/ that nothing uses: not the document, not `shared` (what the project's shares
+   * hold), and not the runs kept on disk, whose results may be in no document yet when a run picks up after a restart.
+   */
+  async unusedFiles(shared: unknown): Promise<AssetFile[]> {
+    const files = await this.project.assetFiles()
+    // Read after the files, so a file stored while they were listed is seen with what uses it.
+    const used = referencedAssets([this.bus.document, shared, this.#kept.list()])
+    return unusedFiles(files, used, Date.now())
   }
 
   /** Queues the runs kept from before, to finish what they started. */
