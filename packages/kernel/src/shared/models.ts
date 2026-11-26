@@ -1,6 +1,16 @@
 /** The model library and the download queue as pages see them. */
-import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
+import type { DownloadInfo, ModelEntry, ModelFormat } from '@picreation/plugin-api'
 import { z } from 'zod'
+
+/** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
+export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
+  '.safetensors': 'safetensors',
+  '.sft': 'safetensors',
+  '.gguf': 'gguf',
+  '.ckpt': 'ckpt',
+  '.pt': 'ckpt',
+  '.pth': 'ckpt',
+}
 
 /** Another tool's models folder found on this machine and not used yet. */
 export interface FoundFolder {
