@@ -263,9 +263,12 @@ describe('ProcessSupervisor', () => {
     let settled = false
     const ready = program.ready().finally(() => (settled = true))
     await heard('loading')
-    // As a pattern, `line:(go)` matches `line:go`; the echo after it comes once that line was taken in.
-    const echoed = heard('line:ping')
+    // As a pattern, `line:(go)` matches `line:go`. Ping is sent only once that line came back, so its echo arrives in
+    // a later read, after whatever `line:go` set off has run.
+    const went = heard('line:go')
     program.write('go')
+    await went
+    const echoed = heard('line:ping')
     program.write('ping')
     await echoed
     expect(settled).toBe(false)
