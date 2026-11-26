@@ -43,7 +43,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 
 - Write only what the code cannot say. Conclusion first; every sentence carries information.
 - Each fact has one home; elsewhere, link to it.
-- Docs describe what is built. Plans go in issues; the reasons for a decision stay in its issue or PR. Do not add summary, report or notes files: CI only accepts new Markdown as `README` files, the root guides and their `.zh-CN.md` versions, and `.github/`.
+- Docs describe what is built. Plans go in issues; the reasons for a decision stay in its issue or PR. Do not add summary, report or notes files: CI only accepts new Markdown as `README` files, the root guides and their `.zh-CN.md` versions, `.github/`, and agent skills (`skills/<name>/SKILL.md` and its `references/`), which the app ships to agents.
 - `ARCHITECTURE.md`, added with the first code, describes the architecture as built; a PR that changes the architecture updates it.
 - `README`, `CONTRIBUTING` and `ARCHITECTURE` are bilingual: English in `X.md`, Chinese in `X.zh-CN.md`. Change both in the same PR (CI checks); English wins when they disagree. `AGENTS.md` is English only.
 - Code, comments and commits are English. UI text is Chinese.
