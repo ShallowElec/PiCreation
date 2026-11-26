@@ -11,6 +11,7 @@ import type {
   BackendCatalog,
   Capability,
   CheckResult,
+  ComponentId,
   GenerateRequest,
   JobContext,
   Made,
@@ -65,14 +66,18 @@ async function findEngine(installed: string | null, chosen: unknown): Promise<st
 }
 
 /**
- * The environment a moss-server runs in. A `-system-cuda` build loads cuBLASLt from the machine, which the app
+ * The shared libraries a moss-server loads. A `-system-cuda` build loads cuBLASLt from the machine, which the app
  * provides (found there, or downloaded once) and puts where the engine looks (MossInfer docs/integration.md, CUDA
  * libraries).
  */
-async function engineEnv(server: string, context: PluginContext): Promise<Record<string, string | undefined> | undefined> {
+function engineComponents(server: string): ComponentId[] {
   const major = /cu(12|13)[^\\/]*-system-cuda[\\/]bin[\\/]moss-server(\.exe)?$/.exec(server)?.[1]
-  return major ? context.components.env([major === '12' ? 'cuda-12' : 'cuda-13']) : undefined
+  return major ? [major === '12' ? 'cuda-12' : 'cuda-13'] : []
 }
+
+/** Starts the moss-server at `path` for the plugin, logging under its name. */
+const startEngine = (context: PluginContext, path: string) =>
+  Engine.start(context.process, path, (line, level) => context.log(line, level), engineComponents(path))
 
 /** Asks a started server what it is, and refuses one that speaks another protocol version. */
 async function hello(engine: Engine): Promise<Hello> {
@@ -129,8 +134,9 @@ class MossBackend implements Backend {
       downloads: context.downloads,
       models: context.models,
       archive: context.archive,
+      gpu: context.gpu,
       test: async (server) => {
-        const engine = new Engine(server, (line, level) => context.log(line, level), await engineEnv(server, context))
+        const engine = await startEngine(context, server)
         try {
           await hello(engine)
         } finally {
@@ -218,14 +224,20 @@ class MossBackend implements Backend {
   }
 
   async #start(path: string): Promise<Engine> {
-    const engine = new Engine(path, (line, level) => this.#context.log(line, level), await engineEnv(path, this.#context))
-    engine.onExit = (error) => {
+    const engine = await startEngine(this.#context, path)
+    // The kernel logs why it went down, with its last lines of stderr.
+    engine.onExit = () => {
       if (this.#engine !== engine) return
-      this.#context.log(error.message, 'error')
       this.#engine = null
       this.#loaded = null
     }
-    this.#hello = await hello(engine)
+    try {
+      this.#hello = await hello(engine)
+    } catch (error) {
+      // A server that does not answer as one would otherwise run, unused, until the plugin stops.
+      await engine.stop()
+      throw error
+    }
     this.#engine = engine
     return engine
   }
