@@ -1,11 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
-import { createKernel } from './kernel'
+import { createKernel, type Kernel } from './kernel'
 import { Session } from './session'
+import { IMAGE } from './shared/image'
 import type { FoundFolder } from './shared/models'
 
 afterEach(() => {
@@ -158,4 +160,70 @@ it('closes the open project it takes down, so a later change cannot save it in t
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+describe('unused files', () => {
+  let dir = ''
+  let kernel: Kernel
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  })
+  afterEach(async () => {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  /** Bytes the project takes for a PNG, told apart by `shade`. */
+  const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
+
+  async function pictureOf(asset: string): Promise<string> {
+    const params = { name: '灯塔', recipe: null, results: [{ asset, width: 1, height: 1 }], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+  const remove = (id: string) => kernel.execute({ command: 'node.delete', args: { ids: [id] } })
+
+  it('moves only the files nothing uses to the trash, and brings them back byte for byte', async () => {
+    const [shown, shared, loose] = await Promise.all([1, 2, 3].map((n) => kernel.importImage(png(n))))
+    await pictureOf(shown!)
+    const sharedOnly = await pictureOf(shared!)
+    await kernel.createShare([{ node: sharedOnly }], '分享')
+    await remove(sharedOnly)
+    const assets = dirname(kernel.assetPath(shown!)!)
+    // A write cut short leaves its temporary file; one being written now is younger than an hour.
+    await writeFile(join(assets, 'stale.tmp'), 'x')
+    await utimes(join(assets, 'stale.tmp'), new Date(Date.now() - 2 * 60 * 60 * 1000), new Date(Date.now() - 2 * 60 * 60 * 1000))
+    await writeFile(join(assets, 'fresh.tmp'), 'x')
+
+    expect(await kernel.unusedFiles()).toEqual({ count: 2, bytes: png(3).length + 1 })
+    const { batch } = await kernel.cleanUnused()
+    expect((await readdir(assets)).sort()).toEqual(['fresh.tmp', shared, shown].sort())
+    expect((await readdir(join(dirname(assets), 'trash', batch!))).sort()).toEqual([loose, 'stale.tmp'].sort())
+
+    await kernel.restoreUnused(batch!)
+    expect(await readFile(join(assets, loose!))).toEqual(Buffer.from(png(3)))
+    expect(await readdir(join(dirname(assets), 'trash'))).toEqual([])
+  })
+
+  it('brings a trashed file back when an undone deletion needs it', async () => {
+    const asset = await kernel.importImage(png(1))
+    const assets = dirname(kernel.assetPath(asset)!)
+    await remove(await pictureOf(asset))
+    expect(await kernel.cleanUnused()).toMatchObject({ count: 1 })
+    expect(await readdir(assets)).toEqual([])
+    await kernel.undo()
+    expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(png(1)))
+  })
+
+  it("copies a picture pasted from another project out of that project's trash", async () => {
+    const bytes = png(9)
+    const asset = `${createHash('sha256').update(bytes).digest('hex')}.png`
+    const other = join(dir, 'other')
+    await mkdir(join(other, 'trash', '20261101000000'), { recursive: true })
+    await writeFile(join(other, 'trash', '20261101000000', asset), bytes)
+    expect(await kernel.adoptAssets(other, [asset])).toEqual([])
+    expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
+  })
 })

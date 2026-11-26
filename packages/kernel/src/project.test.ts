@@ -92,4 +92,32 @@ describe('Project', () => {
     await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow('PiCreation 9.0.0 保存的（格式 99）')
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 99 })
   })
+
+  describe('its trash', () => {
+    const stamp = (msAgo: number) => new Date(Date.now() - msAgo).toISOString().replace(/\D/g, '').slice(0, 14)
+    const DAY = 24 * 60 * 60 * 1000
+    const id = (shade: number) => `${String(shade).padStart(64, '0')}.png`
+
+    async function trashed(batch: string, asset: string): Promise<void> {
+      await mkdir(join(dir, 'trash', batch), { recursive: true })
+      await writeFile(join(dir, 'trash', batch, asset), png(1))
+    }
+
+    it('removes trash older than 30 days on open', async () => {
+      await Project.open(dir, 'p', '0.1.0')
+      const [old, recent] = [stamp(31 * DAY), stamp(29 * DAY)]
+      await trashed(old, id(1))
+      await trashed(recent, id(2))
+      await Project.open(dir, 'p', '0.1.0')
+      expect(await readdir(join(dir, 'trash'))).toEqual([recent])
+    })
+
+    it('puts a trashed file the document uses back as the project opens, so an old batch does not take it', async () => {
+      const shows = { ...node, params: { name: '灯塔', results: [{ asset: id(1), width: 1, height: 1 }] } }
+      await (await Project.open(dir, 'p', '0.1.0')).save({ nodes: { n: shows }, edges: {} })
+      await trashed(stamp(31 * DAY), id(1))
+      await Project.open(dir, 'p', '0.1.0')
+      expect(await readFile(join(dir, 'assets', id(1)))).toEqual(Buffer.from(png(1)))
+    })
+  })
 })

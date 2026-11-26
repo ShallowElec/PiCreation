@@ -16,7 +16,7 @@ import { defaultRecipe, readImage } from './shared/image'
  */
 export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Session> {
   const { dataDir, version, logs } = parts
-  const project = await Project.open(dir, name, version)
+  const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
   await mkdir(join(dataDir, 'runs'), { recursive: true })
   const kept = await KeptRuns.open(keptFile, (error) =>

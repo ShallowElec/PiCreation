@@ -195,6 +195,11 @@ export class Session {
     return Promise.all([this.project.saved(), this.#kept.saved()]).then(() => undefined)
   }
 
+  /** The runs kept on disk now: their jobs and the results they have made so far, which the document may not have yet. */
+  keptRuns(): KeptRun[] {
+    return this.#kept.list()
+  }
+
   /** Queues the runs kept from before, to finish what they started. */
   resume(): void {
     for (const kept of this.#kept.list()) {
