@@ -9,7 +9,7 @@ import type { LogLevel } from '@picreation/plugin-api'
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Ask } from './ask'
 import { Principals } from './auth'
 import { Backends } from './backend'
@@ -65,12 +65,13 @@ import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type Settings } from './shared/api'
-import { isPictureAsset } from './shared/image'
+import { defaultRecipe, isPictureAsset } from './shared/image'
 import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
-import { Dispatcher } from './tools/dispatcher'
+import { Dispatcher, startTask } from './tools/dispatcher'
+import { editTools } from './tools/edit'
 import { registerReadTools } from './tools/read'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
@@ -302,7 +303,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     ask: (request, signal) => asks.ask(request, signal),
     error: (message) => logs.add('kernel', 'error', message),
+    newId: randomUUID,
   })
+  tools.register(startTask)
+  for (const tool of editTools({
+    views,
+    catalog: () => backends.info(),
+    newRecipe: (prompt) => defaultRecipe(settings(), backends.info(), prompt),
+    newId: randomUUID,
+  }))
+    tools.register(tool)
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )

@@ -3,8 +3,9 @@
  * inside the frame, so moving a node out takes it out of the group, and nothing has to be kept in step. A collapsed
  * frame shows as a small card and hides its nodes.
  */
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import type { NodeRecord, Position, ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
+import { bounds } from './layout'
 
 export const FRAME = 'frame'
 
@@ -35,6 +36,14 @@ export interface Box {
 /** A frame's area on the canvas: its full size, or the small card it folds into. */
 export function frameBox(node: NodeRecord, f: FrameParams): Box {
   return { x: node.position.x, y: node.position.y, ...(f.collapsed ? COLLAPSED : { w: f.w, h: f.h }) }
+}
+
+/** A new frame named `name` around `boxes`, with a margin, as grouping pictures makes one; null for no boxes. */
+export function frameAround(boxes: Box[], name: string): { position: Position; params: FrameParams } | null {
+  const box = bounds(boxes)
+  if (!box) return null
+  const pad = 40
+  return { position: { x: box.x - pad, y: box.y - pad }, params: { name, w: box.w + pad * 2, h: box.h + pad * 2, collapsed: false } }
 }
 
 /**

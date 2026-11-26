@@ -147,6 +147,7 @@ function tools(view?: ClientView, models = info) {
     spend: { run: unused },
     ask: unused,
     error: unused,
+    newId: unused,
   })
   const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
   return async (name: string, args: unknown = {}) => {

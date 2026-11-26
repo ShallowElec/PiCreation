@@ -1,0 +1,336 @@
+import type { Actor } from '@picreation/core'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { APP_NODE_TYPES } from '../appManifest'
+import { KeptRuns } from '../keptRuns'
+import { Ledger } from '../ledger'
+import { NodeTypes } from '../nodeTypes'
+import { Grants } from '../permissions'
+import { Project } from '../project'
+import { Session, type SessionBackends } from '../session'
+import type { AskAnswer, AskRequest } from '../shared/ask'
+import { defaultRecipe, IMAGE, readImage, type Offering } from '../shared/image'
+import type { ClientView, ViewCommand } from '../shared/view'
+import { Views } from '../views'
+import { Dispatcher, startTask, type ApprovedPlan } from './dispatcher'
+import { editTools } from './edit'
+import { ToolRegistry, type CallerContext } from './registry'
+
+const unused = () => {
+  throw new Error('not used by these tests')
+}
+const backends: SessionBackends = {
+  runner: () => ({ generate: unused, edit: unused, passes: unused }),
+  check: unused,
+  priced: () => false,
+  checkEdit: unused,
+  newRecipe: unused,
+  provenance: () => undefined,
+  embed: unused,
+  pipeline: unused,
+}
+const offers = {
+  vaes: [],
+  loras: [],
+  samplers: ['euler'],
+  schedulers: ['moss'],
+  controls: [{ id: 'depth', name: '深度', kinds: ['depth'] }],
+}
+const catalog: Offering = {
+  capabilities: ['text-to-image', 'image-to-image', 'references', 'control'],
+  ...offers,
+  models: [
+    { id: 'm1', name: 'M1', tiers: ['high'] },
+    { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
+  ],
+}
+const settings = { model: 'm1', tier: 'high', width: 1024, height: 1024, count: 1 }
+const view = (x: number, y: number): ClientView => ({ viewport: { x, y, width: 1600, height: 900, zoom: 1 }, selection: [], focused: true })
+
+let dir: string
+let session: Session
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-edit-tools-'))
+})
+afterEach(async () => {
+  await session.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+async function setup(answer: AskAnswer['action'] = 'accept') {
+  const grants = new Grants()
+  let ids = 0
+  session = new Session(
+    await Project.open(dir, 'p', '0.1.0'),
+    backends,
+    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    () => `id${++ids}`,
+    await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
+    grants,
+    new NodeTypes(APP_NODE_TYPES),
+    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+  )
+  const shown: ViewCommand[] = []
+  const views = new Views({ present: () => true, emit: (command) => shown.push(command) })
+  const asked: AskRequest[] = []
+  const registry = new ToolRegistry()
+  let made = 0
+  const newId = () => `id-${++made}`
+  const tools = editTools({ views, catalog: () => catalog, newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt), newId })
+  for (const tool of [...tools, startTask]) registry.register(tool)
+  // What a tool other than these does in a task, such as one that starts runs: it writes under the label it is given.
+  registry.register({
+    name: 'note',
+    title: '记一笔',
+    description: 'Adds a note.',
+    effect: 'edit',
+    input: z.object({}),
+    source: 'builtin',
+    async run(_args, ctx) {
+      const outcome = ctx.session.bus.execute({
+        command: 'node.create',
+        args: { type: 'note', position: { x: 0, y: 0 }, params: {} },
+        actor: ctx.actor,
+        ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+        ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
+      })
+      return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
+    },
+  })
+  // What the read tools do for the edits: show each record and note that the agent has read it.
+  registry.register({
+    name: 'look',
+    title: '查看',
+    description: 'Lists the pictures.',
+    effect: 'read',
+    input: z.object({}),
+    source: 'builtin',
+    async run(_args, ctx) {
+      const all = Object.keys(ctx.session.bus.document.nodes)
+      ctx.handles.saw(all, ctx.session.bus.rev)
+      return { text: all.map((id) => ctx.handles.of('p', id)).join(' ') }
+    },
+  })
+  const dispatcher = new Dispatcher({
+    registry,
+    session: () => session,
+    grants,
+    spend: { run: unused },
+    ask: async (request) => {
+      asked.push(request)
+      return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
+    },
+    error: (message) => expect.fail(message),
+    newId,
+  })
+  const agent: CallerContext = {
+    actor: 'agent:a' as Actor,
+    turn: 'turn1',
+    turnLabel: 'Agent：画一座灯塔',
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+  }
+  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan) =>
+    dispatcher.call(
+      name,
+      args,
+      { ...agent, ...caller },
+      { audience: caller.actor?.startsWith('external:') ? 'mcp' : 'builtin', tier: 'edit' },
+      plan,
+    )
+  const user = (command: string, args: unknown) => {
+    const outcome = session.execute({ command, args })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return outcome.result as { id: string }
+  }
+  return { call, user, views, shown, asked }
+}
+
+const doc = () => session.bus.document
+const picture = (id: string) => readImage(doc().nodes[id])
+const pictureIds = () => Object.values(doc().nodes).flatMap((n) => (n.type === IMAGE ? [n.id] : []))
+
+describe('edit tools', () => {
+  it('undoes a turn of adding, changing, connecting and arranging pictures as one step named after the turn', async () => {
+    const { call } = await setup()
+    const results = [
+      await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪', model: 'm1', width: 768 }] }),
+      await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' }, count: 2 }),
+      await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'init', strength: 0.4 }] }),
+      await call('arrange', { items: ['p1', 'p2'], align: 'top', frame: '海边' }),
+    ]
+    expect(results.filter((r) => r.isError)).toEqual([])
+    const [first, second] = pictureIds()
+    expect(picture(first!)?.recipe).toMatchObject({ prompt: '灯塔，夜景', count: 2 })
+    expect(picture(second!)?.recipe).toMatchObject({ width: 768, strength: 0.4 })
+    expect(Object.values(doc().edges)).toEqual([expect.objectContaining({ to: { node: second, port: 'init' } })])
+    expect(session.bus.undoLabel).toBe('Agent：画一座灯塔')
+    expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it('places new pictures in the view of the page the agent acts for, clear of the pictures there', async () => {
+    const { call, views } = await setup()
+    views.report('tab', view(5000, 3000))
+    views.report('other', view(0, 0))
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪' }] })
+    const [a, b] = pictureIds().map((id) => doc().nodes[id]!.position)
+    for (const p of [a!, b!]) expect(p.x >= 5000 && p.x + 260 <= 6600 && p.y >= 3000 && p.y + 260 <= 3900).toBe(true)
+    expect(Math.abs(a!.x - b!.x) >= 260 || Math.abs(a!.y - b!.y) >= 260).toBe(true)
+  })
+
+  it.each([
+    ['the picture someone changed since', 'p1', true],
+    ['another picture', 'p2', false],
+  ])('refuses a change to %s the agent last looked at, telling it to look again: %s', async (_, item, refused) => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const ids = pictureIds()
+    user('image.setRecipe', { id: ids[0], recipe: { prompt: '人改的灯塔' } })
+    const result = await call('edit_recipes', { items: [item], prompt: { set: '暴风雨' } })
+    expect({ isError: result.isError === true, lookAgain: result.text.includes('Look at it again') }).toEqual({
+      isError: refused,
+      lookAgain: refused,
+    })
+    expect(ids.map((id) => picture(id)?.recipe?.prompt)).toEqual(['人改的灯塔', refused ? '海浪' : '暴风雨'])
+  })
+
+  it('keeps the LoRAs of a recipe whose description alone changes, though the backend no longer offers them', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [first] = pictureIds()
+    user('image.setRecipe', { id: first, recipe: { loras: [{ id: 'ink', strength: 1 }] } })
+    await call('look', {})
+    await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
+    expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
+  })
+
+  it('changes a picture someone changed once the agent has looked at it again', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [first] = pictureIds()
+    user('image.setRecipe', { id: first, recipe: { prompt: '人改的灯塔' } })
+    await call('look', {})
+    expect(await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' } })).not.toHaveProperty('isError')
+    expect(picture(first!)?.recipe?.prompt).toBe('人改的灯塔，夜景')
+  })
+
+  it.each([
+    ['too wide a picture', 'create_pictures', { pictures: [{ prompt: '灯塔', width: 9000 }] }, '图的参数不对'],
+    ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图的参数不对'],
+    ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
+    ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
+    ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],
+    ['a step setting out of range', 'edit_steps', { item: 'p1', ops: [{ add: 'upscale', settings: { factor: 9 } }] }, 'Step 1 (upscale)'],
+  ])('answers %s with an error result and changes nothing', async (_, tool, args, message) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪', model: 'plain' }] })
+    const before = doc()
+    const result = await call(tool, args)
+    expect(result).toEqual({ isError: true, text: expect.stringContaining(message) })
+    expect(doc()).toBe(before)
+  })
+
+  it.each([
+    ['asks the person when no plan names the pictures', undefined, 1],
+    ['deletes without asking when the approved plan names them', ['0'], 0],
+  ])('%s', async (_, planned, asks) => {
+    const { call, asked } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const ids = pictureIds()
+    const plan = planned && { turn: 'turn1', cap: { amount: 1, currency: 'USD' }, destructive: ids }
+    expect(await call('delete_items', { items: ['p1'] }, {}, plan)).toEqual({ text: 'Deleted p1.' })
+    expect(asked).toHaveLength(asks)
+    expect(pictureIds()).toEqual([])
+  })
+
+  it('keeps the pictures the person refused to let go', async () => {
+    const { call } = await setup('decline')
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    expect(await call('delete_items', { items: ['p1'] })).toMatchObject({ isError: true })
+    expect(pictureIds()).toHaveLength(1)
+  })
+
+  it.each<[string, Partial<CallerContext>, boolean, ViewCommand['kind'], string]>([
+    ['the page the agent acts for', {}, false, 'focus', 'tab'],
+    ['the page used last, for a caller of no page', { client: undefined }, false, 'focus', 'other'],
+    ['a comparison on the page', {}, true, 'compare', 'tab'],
+  ])('shows pictures on %s', async (_, caller, compare, kind, client) => {
+    const { call, views, shown } = await setup()
+    views.report('tab', { ...view(0, 0), focused: false })
+    views.report('other', view(0, 0))
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    await call('show', { items: ['p1', 'p2'], compare }, caller)
+    expect(shown).toEqual([{ client, kind, nodes: pictureIds() }])
+  })
+
+  it('rewires a line to a new role and takes a line away', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [{ from: 'p1', role: 'reference' }] }], beside: ['p1'] })
+    const [edge] = Object.keys(doc().edges)
+    await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'init' }] })
+    expect(Object.values(doc().edges)).toEqual([expect.objectContaining({ id: edge, to: expect.objectContaining({ port: 'init' }) })])
+    await call('connect', { links: [{ from: 'p1', to: 'p2', disconnect: true }] })
+    expect(doc().edges).toEqual({})
+  })
+
+  it('adds, changes and removes edit steps by their position', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const ops = [{ add: 'upscale' }, { add: 'adjust', at: 1 }, { change: 2, settings: { factor: 3 }, on: false }, { remove: 1 }]
+    expect(await call('edit_steps', { item: 'p1', ops })).toEqual({ text: 'p1 steps: 1 upscale (off).' })
+    expect(picture(pictureIds()[0]!)?.steps).toEqual([expect.objectContaining({ kind: 'upscale', factor: 3, on: false })])
+  })
+
+  it('likes what each picture shows now', async () => {
+    const { call, user } = await setup()
+    const asset = `${'a'.repeat(64)}.png`
+    const { id } = user('node.create', {
+      type: IMAGE,
+      position: { x: 0, y: 0 },
+      params: { name: '灯塔', recipe: null, results: [{ asset, width: 8, height: 8 }], current: 0, size: 260 },
+    })
+    await call('look', {})
+    expect(await call('set_liked', { items: ['p1'], liked: true })).toEqual({ text: 'Liked p1.' })
+    expect(picture(id)?.results[0]?.liked).toBe(true)
+  })
+
+  it('gives an external agent a task whose changes, by any tool, undo as one step under its title', async () => {
+    const { call } = await setup()
+    const external: Partial<CallerContext> = { actor: 'external:token', turnLabel: undefined }
+    expect(await call('start_task', { title: '换成夜景' }, external)).toEqual({ text: 'Started task t1.' })
+    const task = { ...external, turn: 'id-1' }
+    expect(await call('note', {}, task)).toEqual({ text: 'noted' })
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] }, task)
+    expect(session.bus.undoLabel).toBe('外部 Agent：换成夜景')
+    session.bus.undo({ actor: 'user' })
+    expect(doc().nodes).toEqual({})
+  })
+
+  it('refuses to connect to a picture someone changed since, and to change it after', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const ids = pictureIds()
+    user('image.setRecipe', { id: ids[1], recipe: { prompt: '人改的海浪' } })
+    const results = [
+      await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'reference' }] }),
+      await call('edit_recipes', { items: ['p2'], prompt: { set: '暴风雨' } }),
+    ]
+    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true])
+    expect([doc().edges, picture(ids[1]!)?.recipe?.prompt]).toEqual([{}, '人改的海浪'])
+  })
+
+  it('says a line was added when its strength is then refused', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const result = await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'init', strength: 5 }] })
+    expect(result).toEqual({ isError: true, text: expect.stringContaining('p1 feeds p2 as init, but its strength was not set') })
+    expect(Object.values(doc().edges)).toHaveLength(1)
+  })
+})

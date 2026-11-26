@@ -15,6 +15,13 @@ describe('Handles', () => {
     expect(handles.id('f', 'f1', 'input')).toBe('id-c')
   })
 
+  it('tells the oldest revision at which any of the records was last read, and 0 for one never read', () => {
+    const handles = new Handles()
+    handles.saw(['a', 'b'], 3)
+    handles.saw(['b'], 7)
+    expect([handles.readAt(['b']), handles.readAt(['a', 'b']), handles.readAt(['b', 'c'])]).toEqual([7, 3, 0])
+  })
+
   it('resolves handles in nested, optional and nullable fields and leaves other strings as they are', () => {
     const handles = new Handles()
     const [picture, frame] = [handles.of('p', 'id-a'), handles.of('f', 'id-f')]
