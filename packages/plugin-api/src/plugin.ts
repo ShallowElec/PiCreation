@@ -5,7 +5,18 @@ import type { PluginServices } from './services'
 /** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
-/** What the plugin host gives a plugin's `activate(context)`. */
+/** What a plugin's host entry exports. */
+export interface PluginModule {
+  /** Runs when the plugin starts, in a process of its own. */
+  activate(context: PluginContext): void | Promise<void>
+  /**
+   * Runs before the plugin's process exits when the plugin is turned off, updated or removed, or the app quits; after
+   * 5 s the process exits anyway. A process that crashes does not get it.
+   */
+  deactivate?(): void | Promise<void>
+}
+
+/** What the plugin's process gives its `activate(context)`. */
 export interface PluginContext extends PluginServices {
   /** The plugin's manifest id. */
   readonly id: string

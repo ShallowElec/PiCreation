@@ -1,17 +1,17 @@
 /**
- * The plugins: where they are found, which are on, what the user set and saved for them, and the plugin host that runs
- * their host entries. The kernel's other parts reach the host only through this.
+ * The plugins: where they are found, which are on, what the user set and saved for them, and the process each one with
+ * host code runs in. The kernel's other parts reach those processes only through this.
  */
 import { mkdir, rm } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
-import type { Backends, PluginCredentials } from './backend'
+import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import { requestSchema, type Downloads } from './downloads'
 import type { Logs } from './logs'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
-import { PluginHost } from './pluginHost'
+import { PluginHost, type HostEvents } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
@@ -49,7 +49,16 @@ export class PluginManager {
   readonly #o: PluginManagerOptions
   /** Where plugins the user installs go. */
   readonly #installed: string
-  #host: PluginHost | null = null
+  /** The process of each plugin with host code that is on, by plugin id. */
+  readonly #hosts = new Map<string, PluginHost>()
+  readonly #events: HostEvents
+  /** Carries each backend's calls to its plugin's process. */
+  readonly #calls: BackendCalls
+  #declared: DeclaredBackend[] = []
+  /** The last load or removal; the next waits for it, so two cannot start a process for the same plugin. */
+  #busy: Promise<unknown> = Promise.resolve()
+  /** Set by `stop`; a load still under way then starts nothing. */
+  #stopped = false
   /** The plugins the last look found. */
   #found: FoundPlugin[] = []
   /** Plugin folders that could not be used, and declarations the index left out, from the last look. */
@@ -59,6 +68,47 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
+    const { dataDir, logs, components, backends, library, queue } = options
+    this.#events = {
+      catalog: (backend, catalog) => backends.catalog(backend, catalog),
+      library: (backend, state) => backends.library(backend, state),
+      status: () => options.changed(this.info()),
+      need: (id) => components.need(id),
+      log: (source, level, message) => logs.add(source, level, message),
+      shared: () => ({ dir: library.dir, models: library.list(), downloads: queue.list(), proxy: options.net().proxy }),
+      register: async (_, entry) => {
+        const { card, ...told } = registeredSchema.parse(entry)
+        await library.register({ ...told, ...(card ? { card } : {}) })
+      },
+      classify: (plugin, rule) => {
+        const parsed = ruleSchema.safeParse(rule)
+        if (parsed.success) library.classify(parsed.data)
+        else logs.add(plugin, 'error', `a model classifier rule was refused: ${parsed.error.message}`)
+      },
+      enqueue: async (plugin, id, wanted) => {
+        const { file, into, ...request } = requestSchema.parse(wanted)
+        const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
+        const target = resolve(root, file)
+        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
+        return queue.add(plugin, { ...request, file: target }, id)
+      },
+      cancelDownload: (plugin, id) => {
+        if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
+        queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'error', `could not cancel a download: ${String(error)}`))
+      },
+    }
+    const hostOf = (backend: string): PluginHost => {
+      const plugin = this.#declared.find((d) => d.id === backend)?.plugin
+      const host = plugin === undefined ? undefined : this.#hosts.get(plugin)
+      if (!host) throw new Error(`后端 ${backend} 的插件没有在运行`)
+      return host
+    }
+    this.#calls = {
+      check: async (backend, request, credentials) => hostOf(backend).check(backend, request, credentials),
+      generate: async (backend, request, call) => hostOf(backend).generate(backend, request, call),
+      balance: async (backend, credentials) => hostOf(backend).balance(backend, credentials),
+      libraryCall: async (backend, method, args) => hostOf(backend).libraryCall(backend, method, args),
+    }
   }
 
   /** Reads the saved credentials; when they cannot be read, returns what to tell the user. */
@@ -114,7 +164,7 @@ export class PluginManager {
     const off = new Set(this.#o.prefs.value.disabledPlugins)
     return {
       plugins: this.#found.map(({ manifest, dir, entry }): PluginInfo => {
-        const status = off.has(manifest.id) ? undefined : this.#host?.status(manifest.id)
+        const status = off.has(manifest.id) ? undefined : this.#hosts.get(manifest.id)?.status()
         return {
           id: manifest.id,
           name: manifest.name,
@@ -136,7 +186,34 @@ export class PluginManager {
    * Finds the plugins, built-in ones, the ones the user installed, then the extra folders, and indexes what they declare.
    * This only reads manifests, so the library can scan with the declarations of the plugins turned on.
    */
-  async discover(): Promise<void> {
+  discover(): Promise<void> {
+    return this.#serially(() => this.#discover())
+  }
+
+  /**
+   * Brings the processes in line with the plugins `discover` found: starts those of plugins turned on, stops those of
+   * plugins turned off or gone, and restarts `restart`'s. The other processes keep running, with their calls.
+   */
+  start(restart?: string): Promise<void> {
+    return this.#serially(() => this.#start(restart))
+  }
+
+  /** `discover` then `start` as one step, after a plugin was turned on or off, installed or removed. */
+  load(restart?: string): Promise<void> {
+    return this.#serially(async () => {
+      await this.#discover()
+      await this.#start(restart)
+    })
+  }
+
+  #serially<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#busy.then(work)
+    // The next one waits for this one to settle, however it went; this one's caller hears how.
+    this.#busy = Promise.allSettled([run])
+    return run
+  }
+
+  async #discover(): Promise<void> {
     const { builtIn, pluginDirs, prefs, logs, contributions } = this.#o
     const { plugins, problems } = await discoverPlugins([...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])])
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
@@ -152,94 +229,62 @@ export class PluginManager {
     ]
   }
 
-  /** Starts the plugin host with the plugins turned on, from those `discover` found. */
-  async start(): Promise<void> {
-    const { dataDir, prefs, logs, components, backends, library, queue, contributions } = this.#o
+  async #start(restart?: string): Promise<void> {
+    const { dataDir, prefs, backends, contributions } = this.#o
     const off = new Set(prefs.value.disabledPlugins)
-    const declared = contributions.list('backends', { enabled: true })
-    const on = this.#found.filter((p) => !off.has(p.manifest.id))
-    const hosted = await Promise.all(
-      on.flatMap(({ manifest, entry }) => {
-        if (!entry) return []
-        const pluginData = join(dataDir, 'plugins', manifest.id)
-        return [
-          mkdir(pluginData, { recursive: true }).then(() => ({
-            id: manifest.id,
-            entry,
-            dataDir: pluginData,
-            settings: prefs.value.plugins?.[manifest.id] ?? {},
-            credentials: { ...this.#secrets[manifest.id] },
-            backends: declared.filter((b) => b.plugin === manifest.id).map((b) => b.id),
-          })),
-        ]
+    this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin }) => ({ id, name: data.name, plugin }))
+    const wanted = new Map(
+      this.#found.flatMap(({ manifest, entry }) => (entry && !off.has(manifest.id) ? [[manifest.id, entry] as const] : [])),
+    )
+    await Promise.all(
+      [...this.#hosts].flatMap(([id, host]) => {
+        if (wanted.has(id) && id !== restart) return []
+        this.#hosts.delete(id)
+        return [host.stop()]
       }),
     )
-    this.#host = new PluginHost(hosted, {
-      catalog: (backend, catalog) => backends.catalog(backend, catalog),
-      library: (backend, state) => backends.library(backend, state),
-      status: () => this.#o.changed(this.info()),
-      need: (id) => components.need(id),
-      log: (source, level, message) => logs.add(source, level, message),
-      shared: () => ({ dir: library.dir, models: library.list(), downloads: queue.list(), proxy: this.#o.net().proxy }),
-      register: async (_, entry) => {
-        const { card, ...told } = registeredSchema.parse(entry)
-        await library.register({ ...told, ...(card ? { card } : {}) })
-      },
-      classify: (plugin, rule) => {
-        const parsed = ruleSchema.safeParse(rule)
-        if (parsed.success) library.classify(parsed.data)
-        else logs.add(plugin, 'error', `a model classifier rule was refused: ${parsed.error.message}`)
-      },
-      enqueue: async (plugin, id, wanted) => {
-        const { file, into, ...request } = requestSchema.parse(wanted)
-        const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
-        const target = resolve(root, file)
-        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
-        return queue.add(plugin, { ...request, file: target }, id)
-      },
-      cancelDownload: (plugin, id) => {
-        if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
-        queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'error', `could not cancel a download: ${String(error)}`))
-      },
-    })
-    backends.attach(
-      declared.map(({ id, data, plugin }) => ({ id, name: data.name, plugin })),
-      this.#host,
-    )
+    const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
+    await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
+    if (this.#stopped) return
+    for (const [id, entry] of starting) {
+      const plugin = {
+        id,
+        entry,
+        dataDir: join(dataDir, 'plugins', id),
+        settings: prefs.value.plugins?.[id] ?? {},
+        credentials: { ...this.#secrets[id] },
+        backends: this.#declared.filter((b) => b.plugin === id).map((b) => b.id),
+      }
+      this.#hosts.set(id, new PluginHost(plugin, this.#events))
+    }
+    backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())
   }
 
-  /** Stops the plugins and loads them again, after one was turned on or off, installed or removed. */
-  async reload(): Promise<void> {
-    await this.#host?.stop()
-    this.#host = null
-    await this.discover()
-    await this.start()
-  }
-
   /**
-   * Stops the host. It is told to stop before this returns, so a caller can close the session in the same tick, before
-   * any run hears its backend gone.
+   * Stops every plugin. Each is told to stop before this returns, so a caller can close the session in the same tick,
+   * before any run hears its backend gone.
    */
   stop(): Promise<void> {
-    const host = this.#host
-    this.#host = null
-    return host?.stop() ?? Promise.resolve()
+    this.#stopped = true
+    const hosts = [...this.#hosts.values()]
+    this.#hosts.clear()
+    return Promise.all(hosts.map((host) => host.stop())).then(() => undefined)
   }
 
   /** The proxy changed. */
   proxy(proxy: string): void {
-    this.#host?.proxy(proxy)
+    for (const host of this.#hosts.values()) host.proxy(proxy)
   }
 
   /** The model library changed. */
   models(dir: string, models: ModelEntry[]): void {
-    this.#host?.models(dir, models)
+    for (const host of this.#hosts.values()) host.models(dir, models)
   }
 
   /** The download queue changed. */
   downloads(downloads: DownloadInfo[]): void {
-    this.#host?.downloads(downloads)
+    for (const host of this.#hosts.values()) host.downloads(downloads)
   }
 
   async saveSetting(plugin: string, key: string, value: unknown): Promise<void> {
@@ -255,7 +300,7 @@ export class PluginManager {
     const { prefs } = this.#o
     const values = { ...prefs.value.plugins?.[plugin], [key]: value }
     await prefs.update({ plugins: { ...prefs.value.plugins, [plugin]: values } })
-    this.#host?.settings(plugin, values)
+    this.#hosts.get(plugin)?.settings(values)
     this.#o.backends.refresh()
   }
 
@@ -266,7 +311,7 @@ export class PluginManager {
     const next = { ...this.#secrets, [plugin]: values }
     await this.#o.vault.save(next)
     this.#secrets = next
-    this.#host?.credentials(plugin, values)
+    this.#hosts.get(plugin)?.credentials(values)
     this.#o.changed(this.info())
     this.#o.backends.refresh()
   }
@@ -277,14 +322,16 @@ export class PluginManager {
     if (on) off.delete(id)
     else off.add(id)
     await this.#o.prefs.update({ disabledPlugins: [...off] })
-    await this.reload()
+    // Turning on a plugin that is on starts it afresh, which is how a struck plugin gets another go.
+    await this.load(on ? id : undefined)
   }
 
   /** Installs the plugin folder or archive at `source`; returns its name. */
   async install(source: string): Promise<string> {
     const taken = new Set(this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id))
     const manifest = await installPlugin(source, this.#installed, taken)
-    await this.reload()
+    // A new version of an installed plugin replaced the files its process runs.
+    await this.load(manifest.id)
     return manifest.name
   }
 
@@ -292,7 +339,14 @@ export class PluginManager {
     const plugin = this.#found.find((p) => p.manifest.id === id)
     if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
     if (this.#isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')
-    await rm(plugin.dir, { recursive: true, force: true })
-    await this.reload()
+    await this.#serially(async () => {
+      // Its process stops first, so none of its files is in use while the folder is deleted (Windows refuses that).
+      const host = this.#hosts.get(id)
+      this.#hosts.delete(id)
+      await host?.stop()
+      await rm(plugin.dir, { recursive: true, force: true })
+      await this.#discover()
+      await this.#start()
+    })
   }
 }
