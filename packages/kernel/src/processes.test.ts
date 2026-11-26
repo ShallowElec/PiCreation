@@ -117,7 +117,7 @@ describe('ProcessSupervisor', () => {
   })
 
   it('ready waits for a matching stdout line', async () => {
-    const program = start().supervise(A, 'h', lines({ ready: { line: '^listening$' } }))
+    const program = start().supervise(A, 'h', lines({ ready: { line: 'listening' } }))
     const heard = (wanted: string) => new Promise<void>((resolve) => program.onLine((_, line) => line === wanted && resolve()))
     const loading = heard('loading')
     let settled = false
@@ -138,7 +138,7 @@ describe('ProcessSupervisor', () => {
     const program = start({ now: () => clock }).supervise(
       A,
       'h',
-      lines({ ready: { line: '^loading$' }, restart: { initialMs: 10_000, maxMs: 40_000, stableMs: 60_000 } }),
+      lines({ ready: { line: 'loading' }, restart: { initialMs: 10_000, maxMs: 40_000, stableMs: 60_000 } }),
     )
     await program.ready()
     await crash(program)
@@ -160,7 +160,7 @@ describe('ProcessSupervisor', () => {
     const program = start({ now: () => clock }).supervise(
       A,
       'h',
-      lines({ ready: { line: '^loading$' }, restart: { initialMs: 10_000, maxMs: 40_000, stableMs: 60_000 } }),
+      lines({ ready: { line: 'loading' }, restart: { initialMs: 10_000, maxMs: 40_000, stableMs: 60_000 } }),
     )
     await program.ready()
     await crash(program)
@@ -177,7 +177,7 @@ describe('ProcessSupervisor', () => {
     ['bye', ['line:bye']],
     ['please', ['line:please', 'term']],
   ])('stop sends the stop line %s before signalling', async (line, heard) => {
-    const program = start().supervise(A, 'h', lines({ ready: { line: '^loading$' }, stop: { line, graceMs: 200 } }))
+    const program = start().supervise(A, 'h', lines({ ready: { line: 'loading' }, stop: { line, graceMs: 200 } }))
     const said: string[] = []
     program.onLine((stream, text) => stream === 'stdout' && text !== 'loading' && said.push(text))
     await program.ready()
@@ -255,6 +255,43 @@ describe('ProcessSupervisor', () => {
     expect(seen).toMatchObject({ HTTPS_PROXY: 'http://proxy.test:8080', HF_ENDPOINT: 'https://hf-mirror.com', OWN: '1' })
     expect(seen['LD_LIBRARY_PATH']?.split(':')[0]).toBe('/opt/cuda-12/lib')
     expect([seen['PICREATION_TOKEN'], seen['SOME_SECRET']]).toEqual([undefined, undefined])
+  })
+
+  it('ready takes a line that looks like a pattern as plain text', async () => {
+    const program = start().supervise(A, 'h', lines({ ready: { line: ['never', 'line:(go)'] } }))
+    const heard = (wanted: string) => new Promise<void>((resolve) => program.onLine((_, line) => line === wanted && resolve()))
+    let settled = false
+    const ready = program.ready().finally(() => (settled = true))
+    await heard('loading')
+    // As a pattern, `line:(go)` matches `line:go`; the echo after it comes once that line was taken in.
+    const echoed = heard('line:ping')
+    program.write('go')
+    program.write('ping')
+    await echoed
+    expect(settled).toBe(false)
+    program.write('(go)')
+    await ready
+    expect(program.state()).toBe('ready')
+  })
+
+  it('a pattern that backtracks without end is only text to skip', async () => {
+    // As a RegExp, `(a+)+$` backtracks for over a second on this line, and four times as long for every two more `a`s.
+    const line = 'a'.repeat(24) + '!'
+    await writeFile(join(dir, 'aaa.mjs'), `console.error(${JSON.stringify(line)}); console.error('x (a+)+$')`)
+    let heard = 0
+    let checked = 0
+    const logged: string[] = []
+    const processes = start({
+      log: (_, __, message) => {
+        if (message.endsWith(line)) checked = performance.now()
+        logged.push(message)
+      },
+    })
+    const spec = { name: 'aaa', command: process.execPath, args: [join(dir, 'aaa.mjs')], log: { skip: '(a+)+$' } }
+    await processes.run(A, 'h', spec, (stream, text) => text === line && (heard = performance.now()))
+    // Between hearing the line and logging it, the kernel only checks it against `skip`.
+    expect(checked - heard).toBeLessThan(100)
+    expect(logged).toEqual([`aaa: ${line}`])
   })
 
   it.each([
