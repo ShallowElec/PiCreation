@@ -1,0 +1,30 @@
+# A project as a plugin's Python environment declares it: PyTorch's CUDA builds are extras from PyTorch's own index.
+[project]
+name = "fixture-env"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["numpy>=2", "pillow>=12"]
+
+[project.optional-dependencies]
+cu126 = ["torch==2.14.1"]
+cu130 = ["torch==2.14.1"]
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cu126" }, { extra = "cu130" }]]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cu130", extra = "cu130" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
