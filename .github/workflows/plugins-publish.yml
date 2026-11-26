@@ -55,6 +55,10 @@ jobs:
           if grep -q '^catalog\.json ' assets.txt; then
             gh release download plugins --pattern catalog.json --dir published
           fi
+      # What is signed is what main holds, which Plugin checks on pull requests do not guarantee: a merge can skip them,
+      # and they check only the folders a pull request changes. So the scan runs on every plugin before the signing.
+      - name: Scan every plugin
+        run: node .github/scripts/plugins/scan.mjs plugins/*/
       - name: Pack
         env:
           PLUGIN_CATALOG_KEY: ${{ secrets.PLUGIN_CATALOG_KEY }}
