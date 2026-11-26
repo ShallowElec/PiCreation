@@ -1,7 +1,8 @@
 /**
  * The site kit: interprets site rules (`readSite`, plugin-api's contributions/sites.ts) with no I/O. It recognises a
- * site's model pages, names the requests a page needs round by round, and maps their answers to an offer; a site's
- * lookups (a model by a file's hash, a model's newest version) go through rounds the same way. A rule is
+ * site's model pages, names the requests a page needs round by round, and maps their answers to an offer, with the
+ * example pictures made with the model and what made them; a site's lookups (a model by a file's hash, a model's newest
+ * version, the model an example names) go through rounds the same way. A rule is
  * data from a plugin and an answer comes from the network, so what they make is checked here in code whatever the rule
  * says: requests and files are https on the site's hosts, files stay inside the site's folder and are model files
  * (or, in a group of files that are one model, the configs and parts it needs), and hashes, sizes and kinds that are
@@ -9,7 +10,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
-import type { Json, Site, SiteCondition, SiteLookup, SitePage } from '@picreation/plugin-api'
+import type { ImportedSettings, Json, ModelRef, Site, SiteCondition, SiteLookup, SitePage } from '@picreation/plugin-api'
 import { first, render, select, TABLES } from '@picreation/provider-kit/template'
 import { kindSchema } from '../modelLibrary'
 import { MODEL_FORMATS } from '../shared/models'
@@ -19,6 +20,7 @@ import {
   onHosts,
   SITE_ANSWER_LIMIT,
   type SiteAnswer,
+  type SiteExample,
   type SiteFileGroup,
   type SiteFileOffer,
   type SiteOffer,
@@ -53,10 +55,27 @@ interface KitGroup extends Omit<SiteFileGroup, 'files'> {
   folder?: string
 }
 
-export interface KitOffer extends Omit<SiteOffer, 'files' | 'groups'> {
+/** A model an example picture was made with, and what tells which one it is. */
+export interface KitResource {
+  name: string
+  kind: ModelRef['kind']
+  /** A LoRA's weight. */
+  weight?: number
+  sha256?: string
+  autov2?: string
+  /** What the site's `resolve` lookup finds the model's page by. */
+  ref: Record<string, string>
+}
+
+export interface KitExample extends Omit<SiteExample, 'resources'> {
+  resources: KitResource[]
+}
+
+export interface KitOffer extends Omit<SiteOffer, 'files' | 'groups' | 'examples'> {
   /** The files that can be downloaded alone. */
   files: OfferedFile[]
   groups: KitGroup[]
+  examples?: KitExample[]
   /** The offer's own `ref`, without a file's: what a folder of its files keeps. */
   ref: Record<string, string>
 }
@@ -274,8 +293,92 @@ function shardGroups(files: OfferedFile[]): KitGroup[] {
   })
 }
 
+type ExampleRule = NonNullable<SitePage['examples']>
+
+/** A template's value as a finite number, from a number or from text that is one; else undefined. */
+async function numeric(template: string | undefined, variables: Variables): Promise<number | undefined> {
+  const value = template === undefined ? undefined : await render(template, variables)
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  return Number.isFinite(n) ? n : undefined
+}
+
+/** A template's value as lower-case hex of `digits` digits, else undefined. */
+async function hash(template: string | undefined, variables: Variables, digits: number): Promise<string | undefined> {
+  const value = (await text(template, variables))?.toLowerCase()
+  return value && new RegExp(`^[0-9a-f]{${digits}}$`).test(value) ? value : undefined
+}
+
+const RESOURCE_KINDS: readonly string[] = ['model', 'lora', 'vae'] satisfies ModelRef['kind'][]
+
+/** The models one example lists, from the first of the rule's lists that has any. */
+async function resources(specs: ExampleRule['resources'], variables: Variables): Promise<KitResource[]> {
+  for (const spec of specs ?? []) {
+    const found: KitResource[] = []
+    for (const item of select(variables, spec.each)) {
+      const scope = { ...variables, [spec.as]: item }
+      if (!(await holdsFor(spec.where, item, scope))) continue
+      const name = await text(spec.name, scope)
+      const kind = await text(spec.kind, scope)
+      if (!name || !kind || !RESOURCE_KINDS.includes(kind)) continue
+      const resource: KitResource = { name, kind: kind as ModelRef['kind'], ref: await texts(spec.ref, scope) }
+      const weight = await numeric(spec.weight, scope)
+      const sha256 = await hash(spec.sha256, scope, 64)
+      const autov2 = await hash(spec.autov2, scope, 10)
+      if (weight !== undefined) resource.weight = weight
+      if (sha256) resource.sha256 = sha256
+      if (autov2) resource.autov2 = autov2
+      found.push(resource)
+    }
+    if (found.length) return found
+  }
+  return []
+}
+
+/** The fields of one example as another tool's settings; undefined without a prompt. */
+async function settings(fields: ExampleRule['fields'], variables: Variables): Promise<ImportedSettings | undefined> {
+  const prompt = await text(fields.prompt, variables)
+  if (!prompt) return undefined
+  const made: ImportedSettings = { prompt }
+  const negative = await text(fields.negative, variables)
+  if (negative) made.negative = negative
+  const [, w, h] = /^(\d+)\s*[x×]\s*(\d+)$/.exec((await text(fields.size, variables)) ?? '') ?? []
+  const numbers = {
+    seed: await numeric(fields.seed, variables),
+    steps: await numeric(fields.steps, variables),
+    cfg: await numeric(fields.cfg, variables),
+    width: (await numeric(fields.width, variables)) ?? (w === undefined ? undefined : Number(w)),
+    height: (await numeric(fields.height, variables)) ?? (h === undefined ? undefined : Number(h)),
+  }
+  for (const [key, n] of Object.entries(numbers)) if (n !== undefined) made[key as keyof typeof numbers] = n
+  const sampler = await text(fields.sampler, variables)
+  const scheduler = await text(fields.scheduler, variables)
+  if (sampler) made.sampler = sampler
+  if (scheduler) made.scheduler = scheduler
+  return made
+}
+
+/** The example pictures the rule lists, each an https picture with a prompt. */
+async function makeExamples(spec: ExampleRule, variables: Variables): Promise<KitExample[]> {
+  const made: KitExample[] = []
+  for (const item of select(variables, spec.each)) {
+    const scope = { ...variables, [spec.as]: item }
+    if (!(await holdsFor(spec.where, item, scope))) continue
+    const picture = URL.parse((await text(spec.picture, scope)) ?? '')
+    const fields = await settings(spec.fields, scope)
+    if (picture?.protocol !== 'https:' || !fields) continue
+    made.push({ index: made.length, picture: picture.href, fields, resources: await resources(spec.resources, scope) })
+  }
+  return made
+}
+
 /** The offer the page's answers make; undefined when they do not name a model or its page is off the site. */
-async function makeOffer(rule: Site, offer: OfferRule, match: PageMatch, variables: Variables): Promise<KitOffer | undefined> {
+async function makeOffer(
+  rule: Site,
+  page: SitePage,
+  offer: OfferRule,
+  match: PageMatch,
+  variables: Variables,
+): Promise<KitOffer | undefined> {
   const name = await text(offer.card.name, variables)
   const at = offer.page === undefined ? match.url : siteUrl(rule, await render(offer.page, variables))
   if (!name || !at) return undefined
@@ -313,6 +416,8 @@ async function makeOffer(rule: Site, offer: OfferRule, match: PageMatch, variabl
   if (architecture) made.architecture = architecture
   const version = await text(offer.version, variables)
   if (version) made.version = version
+  const examples = page.examples && (await makeExamples(page.examples, variables))
+  if (examples?.length) made.examples = examples
   return made
 }
 
@@ -336,7 +441,7 @@ export async function step(rule: Site, match: PageMatch, answers: Readonly<Recor
   }
   const next = await advance(rule, page, variables, answers)
   if (next) return next
-  const offer = await makeOffer(rule, page.offer, match, variables)
+  const offer = await makeOffer(rule, page, page.offer, match, variables)
   return offer ? { offer } : NONE
 }
 
@@ -403,8 +508,9 @@ export async function lookupStep(
 }
 
 /**
- * Takes the answers so far into `variables` and names the requests to fetch next; once every request is answered, it
- * makes the bindings and gives undefined. None for a failed answer or a request URL off the site.
+ * Takes the answers so far into `variables`, makes the bindings from them, and names the requests to fetch next, whose
+ * URLs may use those bindings; once every request is answered, it gives undefined. None for a failed answer or a
+ * request URL off the site.
  */
 async function advance(
   rule: Site,
@@ -422,16 +528,6 @@ async function advance(
     variables[name] = answer.body
     answered.add(name)
   }
-  const ready = requests.filter(([name, r]) => !answered.has(name) && (r.after ?? []).every((n) => answered.has(n)))
-  if (ready.length) {
-    const fetch = []
-    for (const [name, r] of ready) {
-      const url = siteUrl(rule, await render(r.url, variables))
-      if (!url) return NONE
-      fetch.push({ name, url })
-    }
-    return { fetch }
-  }
   for (const [name, binding] of Object.entries(bindings)) {
     const candidates = select(variables, binding.from)
     const where = binding.where && (await filled(binding.where, variables))
@@ -439,5 +535,13 @@ async function advance(
     const value = chosen ?? (binding.fallback === 'first' ? candidates[0] : undefined)
     if (value !== undefined) variables[name] = value
   }
-  return undefined
+  const ready = requests.filter(([name, r]) => !answered.has(name) && (r.after ?? []).every((n) => answered.has(n)))
+  if (!ready.length) return undefined
+  const fetch = []
+  for (const [name, r] of ready) {
+    const url = siteUrl(rule, await render(r.url, variables))
+    if (!url) return NONE
+    fetch.push({ name, url })
+  }
+  return { fetch }
 }

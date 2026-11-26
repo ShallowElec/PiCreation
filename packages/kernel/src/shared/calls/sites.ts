@@ -66,6 +66,13 @@ export const sitesCalls = {
       })
       .refine((h) => h.sha256 !== undefined || h.autov2 !== undefined, 'name a SHA-256 or an AutoV2 hash'),
   ).returns<SiteOffer | null>(),
+  /**
+   * Adds a picture whose recipe is example `index` of offer `offer`, as one step that undo takes back, and queues the
+   * models it was made with that the library lacks, from their sites; answers the picture's id and the downloads queued.
+   * `cookie` is the site window's session cookies, sent as for `downloadModel` and only with a model from the example's
+   * own site. `manage`, as it fills the download queue, and `edit` too, as it changes the project.
+   */
+  reproduceExample: call('manage', z.string(), z.int().nonnegative(), cookieSchema).returns<{ node: string; queued: string[] }>(),
   /** `lookupModel` for the library's model `id`, by its hash. */
   identifyModel: call('manage', z.string()).returns<SiteOffer | null>(),
   /** Asks the sites the library's models came from for newer versions; what they have shows in `ModelsState.updates`. */
