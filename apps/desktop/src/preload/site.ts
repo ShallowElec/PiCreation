@@ -22,6 +22,7 @@ style.textContent = `
   }
   button:hover { background: oklch(0.92 0.03 85); }
   button:disabled { max-width: 420px; line-height: 1.4; text-align: left; cursor: default; background: oklch(0.88 0.06 40); }
+  button.note { background: oklch(0.975 0.014 85); }
 `
 root.append(style, button)
 
@@ -35,11 +36,18 @@ const place = () => {
   if (!host.isConnected) document.body.append(host)
 }
 let reset: ReturnType<typeof setTimeout> | undefined
+/** Whether the place is up only for a note, as on a capture page, which has no button: it goes again after the note. */
+let noteOnly = false
+/** What the place says between notes: the button's label, or why the page could not be looked up. */
+let resting = LABEL
 /** Shows the button, or its place with `text` saying why the page could not be looked up; hides it for no model. */
 const show = (shown: boolean, text = LABEL) => {
   clearTimeout(reset)
+  noteOnly = false
+  resting = text
   button.textContent = text
   button.disabled = text !== LABEL
+  button.classList.remove('note')
   // A page found not to be a model's before its body was there cancels the button still waiting for it.
   document.removeEventListener('DOMContentLoaded', place)
   if (!shown) host.remove()
@@ -50,13 +58,13 @@ ipcRenderer.on(siteChannels.model, (_event, shown: boolean) => show(shown))
 ipcRenderer.on(siteChannels.problem, (_event, problem: string) => show(true, problem))
 
 ipcRenderer.on(siteChannels.note, (_event, note: string) => {
-  // A capture page has no button: the note of a download handed over shows in its place for a while.
-  if (!host.isConnected) {
-    show(true, note)
-    reset = setTimeout(() => show(false), 3000)
-    return
-  }
-  button.textContent = note
   clearTimeout(reset)
-  reset = setTimeout(() => (button.textContent = LABEL), 3000)
+  // A capture page has no button: the note of a download handed over shows in its place for a while, in the button's
+  // colours since it is no problem, and a second note before the place goes keeps it a note rather than a button.
+  if (noteOnly || !host.isConnected) {
+    show(true, note)
+    noteOnly = true
+    button.classList.add('note')
+  } else button.textContent = note
+  reset = setTimeout(() => (noteOnly ? show(false) : (button.textContent = resting)), 3000)
 })
