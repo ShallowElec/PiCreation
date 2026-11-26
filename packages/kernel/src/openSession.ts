@@ -13,9 +13,10 @@ import { defaultRecipe, readImage } from './shared/image'
  * Opens the project in `dir` and the runs kept from its last time, and returns how to start it as a session wired to
  * the kernel's backends, log and events. The caller closes its current session between the two, reading which one that
  * is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has its session
- * closed rather than left running.
+ * closed rather than left running. The ledger is read only at the start, so when the project is the one that was open,
+ * it holds what that session's runs spent as they stopped.
  */
-export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Session> {
+export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
   const { dataDir, version, logs } = parts
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = join(dataDir, 'runs', `${createHash('sha256').update(dir).digest('hex').slice(0, 16)}.json`)
@@ -23,8 +24,7 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   const kept = await KeptRuns.open(keptFile, (error) =>
     logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
   )
-  const ledger = await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message))
-  return () => start(parts, project, kept, ledger)
+  return async () => start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
 }
 
 function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {

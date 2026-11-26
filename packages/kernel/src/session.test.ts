@@ -373,12 +373,17 @@ describe('Session', () => {
       expect(session.runs.states()).toEqual([])
     })
 
+    const made = {
+      at: expect.any(Number),
+      actor: 'agent:a',
+      turn: 't',
+      kind: 'run',
+      title: '生成「灯塔」',
+      cost: [yuan(0.2)],
+      estimated: false,
+    }
     it.each([
-      [
-        'to the agent and turn that started it',
-        'agent:a',
-        [{ at: expect.any(Number), actor: 'agent:a', turn: 't', kind: 'run', title: '生成「灯塔」', cost: [yuan(0.4)], estimated: false }],
-      ],
+      ['to the agent and turn that started it, a picture at a time', 'agent:a', [made, made]],
       ['to no one when the person started it, as the picture records it', 'user', []],
     ] as const)('puts what a run spent down in the ledger %s', async (_, actor, entries) => {
       const { session, spend, id, idle } = await gated(async () => ({ action: 'accept', values: {} }))
@@ -428,7 +433,7 @@ describe('Session', () => {
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
   })
 
-  it('charges an agent for a run kept from before a restart with what it spent before and after', async () => {
+  it('charges an agent for a run kept from before a restart only with what it spends after, as the rest was charged before', async () => {
     const recipe = { ...params({ model: 'cloud' }).recipe!, count: 2 }
     const result = { asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made: { recipe, inputs: [], seed: 7, cost: yuan(0.2) } }
     const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
@@ -436,10 +441,10 @@ describe('Session', () => {
     const { session, idle } = await open()
     session.resume()
     await idle()
-    expect(session.ledger.turn('t').total).toEqual([yuan(0.4)])
+    expect(session.ledger.turn('t').total).toEqual([yuan(0.2)])
   })
 
-  it('charges an agent once for a run the app quit in the middle of, when it ends after the restart', async () => {
+  it('charges an agent once for each picture of a run the app quit in the middle of', async () => {
     let quitting = true
     const runner = backends.runner(() => null)
     // A run that stops after its first picture until it is cancelled, as when the app quits, but not after the restart.
@@ -458,8 +463,10 @@ describe('Session', () => {
       }),
     }
     const first = await open(APP_NODE_TYPES, stalling)
-    first.session.runs.start([first.create(params({ model: 'cloud' }))], 'generate', { actor: 'agent:a', turn: 't' })
+    const id = first.create(params({ model: 'cloud' }))
+    first.session.runs.start([id], 'generate', { actor: 'agent:a', turn: 't' })
     await vi.waitUntil(() => first.runs().some((r) => r.state === 'running' && r.cost?.amount === 0.2))
+    expect(first.session.charged(id)).toEqual([yuan(0.2)])
     await first.session.close(true)
     quitting = false
     const { session, idle } = await open()
@@ -669,9 +676,32 @@ describe('Session', () => {
       const { session, id, idle } = await edited([adjust('a'), { id: 'u', on: true, ...newEdit('upscale') } as Step])
       session.runSteps(id, { actor: 'agent:a', turn: 't' })
       await idle()
-      expect(session.ledger.turn('t').entries).toMatchObject([
-        { kind: 'run', title: '运行编辑步骤「灯塔」', targets: [id], cost: [yuan(0.5)] },
-      ])
+      expect(session.ledger.turn('t').entries).toMatchObject([{ kind: 'run', title: '放大「灯塔」', targets: [id], cost: [yuan(0.5)] }])
+    })
+
+    it('has the ledger read after closing hold what an agent’s edit step spent while the project closed', async () => {
+      const runner = backends.runner(() => null)
+      // An engine call that comes back, paid for, only once it has been cancelled, and a turn of the event loop later.
+      const late: SessionBackends['runner'] = () => ({
+        ...runner,
+        edit: async (job, signal, progress) => {
+          await new Promise((resolve) => signal.addEventListener('abort', resolve))
+          await new Promise(setImmediate)
+          return runner.edit(job, signal, progress)
+        },
+      })
+      const slow: SessionBackends = { ...backends, runner: late }
+      const { session, create, idle, runs } = await open(APP_NODE_TYPES, slow)
+      const id = create(params({ count: 1 }))
+      session.runs.start([id])
+      await idle()
+      session.execute({ command: 'image.setSteps', args: { id, steps: [{ id: 'u', on: true, ...newEdit('upscale') }] } })
+      await session.flush()
+      session.runSteps(id, { actor: 'agent:a', turn: 't' })
+      await vi.waitUntil(() => runs().some((r) => r.state === 'running'))
+      await session.close()
+      const reopened = await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), () => undefined)
+      expect(reopened.turn('t').total).toEqual([yuan(0.5)])
     })
 
     it('estimates the steps out of date by each engine call they would make, at the size each would draw', async () => {

@@ -41,7 +41,7 @@ export interface SpendRequest {
  */
 export interface Allowance {
   cap: Cost
-  /** What the actor has spent of it in runs that are over and in everything else, as the ledger has it. */
+  /** What the actor has spent of it, as the ledger has it, including what its runs under way have spent so far. */
   used(): Cost[]
 }
 
@@ -57,6 +57,8 @@ export interface Spending {
   }
   readonly ledger: { llmTotal(): Cost[] }
   estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]>
+  /** What the run under way for `node` has put down in the ledger so far. */
+  charged(node: string): Cost[]
   runSteps(node: string, origin: RunOrigin): void
 }
 
@@ -87,6 +89,13 @@ function within(cap: Cost[], costs: Cost[]): boolean {
   const caps = sumCosts(cap)
   return sumCosts(costs).every((c) => c.amount <= (caps.find((k) => k.currency === c.currency)?.amount ?? 0) + 1e-9)
 }
+
+/** What is left of `costs` once `paid` is taken off, per currency, never below nothing. */
+const unpaid = (costs: Cost[], paid: Cost[]): Cost[] =>
+  sumCosts(costs).map((c) => ({
+    ...c,
+    amount: Math.max(0, c.amount - (sumCosts(paid).find((p) => p.currency === c.currency)?.amount ?? 0)),
+  }))
 
 /** What an actor may still spend of its allowance; what it spent in other currencies cannot be weighed against it. */
 const left = ({ cap, used }: Allowance): Cost[] => [
@@ -226,8 +235,12 @@ export class SpendGate {
     const under = [...going.flat(), ...held.flatMap((h) => h.cost)]
     const spent = this.spent()
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
-    // The actor's runs under way are as good as spent of its allowance, as they are of the budget.
-    const mine = [...going.flatMap((cost, i) => (ours[i] ? cost : [])), ...held.flatMap((h) => (h.actor === request.actor ? h.cost : []))]
+    // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
+    // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
+    const mine = [
+      ...goingNow.flatMap((node, i) => (ours[i] ? unpaid(going[i] ?? [], session.charged(node)) : [])),
+      ...held.flatMap((h) => (h.actor === request.actor ? h.cost : [])),
+    ]
     if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, more }
     const verb = VERB[request.kind]
     const node = request.nodes[0] ?? request.planned?.[0]?.on

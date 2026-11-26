@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
+import { Ledger } from './ledger'
 import { Session } from './session'
 import { IMAGE } from './shared/image'
 import type { FoundFolder } from './shared/models'
@@ -44,6 +45,30 @@ it('closes a different session for each of two project switches that overlap', a
     await Promise.all([kernel.openProject(join(dir, 'a')), kernel.openProject(join(dir, 'b'))])
     // Both closing the session they started from would leave the one opened first running unseen.
     expect(new Set(close.mock.contexts).size).toBe(2)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('reads the ledger of the project it opens only once the session before has closed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  try {
+    const order: string[] = []
+    const { close } = Session.prototype
+    const { open } = Ledger
+    vi.spyOn(Session.prototype, 'close').mockImplementation(async function (this: Session, ...args) {
+      await close.apply(this, args)
+      order.push('closed')
+    })
+    vi.spyOn(Ledger, 'open').mockImplementation((...args) => {
+      order.push('read')
+      return open(...args)
+    })
+    // Read earlier, it would miss what the runs of that session spent as they stopped, when the project is the same.
+    await kernel.openProject(join(dir, 'a'))
+    expect(order).toEqual(['closed', 'read'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

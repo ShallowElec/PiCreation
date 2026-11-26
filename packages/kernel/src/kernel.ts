@@ -316,8 +316,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   async function openProject(dir: string, name: string): Promise<void> {
     const start = await openSession(parts, dir, name)
-    await session?.close()
-    session = start()
+    const closing = session
+    await closing?.close()
+    // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
+    if (session === closing) session = null
+    const opened = await start()
+    // A switch that finished meanwhile has its session closed rather than left running.
+    const other = session
+    session = opened
+    await other?.close()
     await projects.opened(dir)
   }
 

@@ -48,6 +48,8 @@ interface Running {
   abort: AbortController
   /** The newest preview, and how many came, so a page can tell a new one from the one it shows. */
   preview?: { png: Uint8Array; count: number }
+  /** Settles once the run has ended, however it ended. */
+  ended?: Promise<void>
 }
 
 export class RunQueue {
@@ -137,6 +139,11 @@ export class RunQueue {
     return this.#running?.job.node === node || this.#waiting.some((j) => j.node === node)
   }
 
+  /** Waits for the run under way, if any, to end, however it ends; the runs still queued are not waited for. */
+  settled(): Promise<void> {
+    return this.#running?.ended ?? Promise.resolve()
+  }
+
   /** Stops a node's run, or takes it out of the queue, and forgets its failure. */
   cancel(node: string): void {
     const index = this.#waiting.findIndex((j) => j.node === node)
@@ -167,7 +174,7 @@ export class RunQueue {
       running.preview = { png, count: (running.preview?.count ?? 0) + 1 }
       this.#changed()
     }
-    void job
+    running.ended = job
       .run(running.abort.signal, progress, preview)
       .catch((error: unknown) => {
         if (!running.abort.signal.aborted) this.#failed.set(job.node, error instanceof Error ? error.message : String(error))

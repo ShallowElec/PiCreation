@@ -22,9 +22,9 @@ export interface LedgerEntry {
   /** The agent turn or task the action was part of. */
   turn?: string
   /**
-   * `llm`, a call to a language model; `run`, a run the actor started, with what it spent; `tool`, a tool call, with
-   * what it spent outside any run. A tool that starts runs leaves their cost to the runs' own entries, so nothing is
-   * counted twice.
+   * `llm`, a call to a language model; `run`, what a run the actor started spent on one request or edit step; `tool`, a
+   * tool call, with what it spent outside any run. A tool that starts runs leaves their cost to the runs' own entries,
+   * so nothing is counted twice.
    */
   kind: 'llm' | 'tool' | 'run'
   /** What was done, in words for the person. */

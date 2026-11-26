@@ -32,9 +32,10 @@ function picture(id: string, spent?: number) {
 
 /**
  * A project of pictures a, b and s, where making a or b costs ¥1, running a's edit steps ¥0.3, a planned picture ¥1
- * for each it makes, and s has spent `spent`; `going` are queued, and calls to language models cost `llm`.
+ * for each it makes, and s has spent `spent`; `going` are queued, calls to language models cost `llm`, and the runs under
+ * way have put `charged` down in the ledger, by node.
  */
-function project(going: string[] = [], spent = 0, llm: Cost[] = []) {
+function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Record<string, Cost[]> = {}) {
   const document: ProjectDocument = {
     nodes: { a: picture('a'), b: picture('b'), s: picture('s', spent) },
     edges: {},
@@ -57,6 +58,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = []) {
     },
     ledger: { llmTotal: () => llm },
     estimate: async (node: string, kind: RunKind, planned?: Recipe) => (planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? [])),
+    charged: (node) => charged[node] ?? [],
     runSteps: (node) => queued.push(`steps:${node}`),
   }
   return { session, queued }
@@ -199,6 +201,13 @@ describe('SpendGate', () => {
     await spend.run(by(['b']), allowance(5))
     const [second] = await Promise.allSettled([spend.run(agent(['a']), allowance(1.5))])
     expect(second.status).toBe(status)
+  })
+
+  it('adds to what an agent has spent only the part of its run under way that the ledger does not have yet', async () => {
+    const { session } = project([], 0, [], { b: [yuan(0.6)] })
+    const { spend } = gate(session, null, 'decline')
+    await spend.run(agent(['b']), allowance(5))
+    await expect(spend.run(agent(['a']), allowance(2, 0.6))).resolves.toEqual({})
   })
 
   it('counts what calls to language models cost as spent against the budget', async () => {
