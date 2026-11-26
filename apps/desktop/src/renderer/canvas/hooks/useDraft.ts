@@ -2,6 +2,7 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { inputEdges, readImage } from '@picreation/kernel/shared/image'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
+import { covered } from '../../modal'
 import type { Store } from '../../store'
 import { toast } from '../../toast'
 import { settle, type Awaiting } from '../awaiting'
@@ -140,7 +141,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       selection,
       runs,
       results: (id) => byId.get(id)?.p.results.length ?? 0,
-      elsewhere: elsewhere || !!draft || document.documentElement.dataset['modal'] !== undefined,
+      elsewhere: elsewhere || !!draft || covered(),
     })
     if (!now) setAwaiting(null)
     else if ('compare' in now) {

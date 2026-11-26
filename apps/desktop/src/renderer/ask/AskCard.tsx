@@ -10,10 +10,12 @@ import { KernelError } from '@picreation/kernel/shared/rpc'
 import { failed } from '../actions'
 import { api, client } from '../bridge'
 import { Choice } from '../canvas/controls'
+import { isTyping } from '../keys'
+import { holdModal } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
 import { Details } from './Details'
-import { buttons, initialDrafts, safeChoice, secondsLeft, valuesOf, visibleAsks, type Answer, type Drafts } from './asks'
+import { buttons, initialDrafts, keyAnswer, safeChoice, secondsLeft, valuesOf, visibleAsks, type Answer, type Drafts } from './asks'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
@@ -74,9 +76,11 @@ function Card({
       duration: duration('unfold', UNFOLD.duration),
       fill: 'both',
     })
-    // The safe answer has the focus, so a key pressed without reading gives it; a question to fill in starts at its first field.
-    const first = ask.danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]'
+    // The safe answer has the focus, so a key pressed without reading gives it; a question to fill in starts at its first
+    // field. Someone typing elsewhere keeps their field, or the rest of what they type, and its Enter, would answer.
     const before = document.activeElement
+    if (isTyping(before)) return
+    const first = ask.danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]'
     el.querySelector<HTMLElement>(first)?.focus({ preventScroll: true })
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
@@ -91,16 +95,8 @@ function Card({
     animation.reverse()
   }, [closing, onGone])
 
-  // The canvas's keys rest while a question waits (useCanvasKeys reads this mark), whatever else covers the canvas.
-  useEffect(() => {
-    const root = document.documentElement
-    const before = root.dataset['modal']
-    root.dataset['modal'] = 'ask'
-    return () => {
-      if (before === undefined) delete root.dataset['modal']
-      else root.dataset['modal'] = before
-    }
-  }, [])
+  // The canvas's keys rest while a question waits; its card is drawn over every other, so Escape is its own.
+  useEffect(() => holdModal('ask', true), [])
 
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -132,21 +128,17 @@ function Card({
     if (closing) return
     const key = (e: KeyboardEvent) => {
       const target = e.target instanceof HTMLElement ? e.target : null
-      // Typing somewhere else on the page keeps its keys; the card takes the focus as it opens, so that is rare.
-      if (target && !card.current?.contains(target) && (target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(target.tagName))) return
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        answer('decline')
-      } else if (e.key === 'Enter' && !e.isComposing) {
-        // A button moved to with Tab answers as itself, except that only a click says yes to what cannot be taken back.
-        const choice = target?.closest('[data-choice]')?.getAttribute('data-choice')
-        if (choice && !(ask.danger && choice === 'accept')) return
-        if (target?.getAttribute('role') === 'radio') return
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        answer(safe)
-      }
+      const choice = target?.closest('[data-choice]')?.getAttribute('data-choice')
+      const result = keyAnswer(ask, e, {
+        elsewhere: isTyping(target) && !card.current?.contains(target),
+        choice: choice === 'accept' || choice === 'decline' ? choice : null,
+        radio: target?.getAttribute('role') === 'radio',
+      })
+      if (result === 'native') return
+      // Kept from the button too, which would otherwise answer as itself.
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (result) answer(result)
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)

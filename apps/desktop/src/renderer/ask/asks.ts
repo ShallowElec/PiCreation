@@ -1,6 +1,6 @@
 /**
  * What the page makes of the kernel's questions (`asks`), apart from drawing them: which this tab shows and in what
- * order, which button a key press means, and the values typed into a question's fields as its answer.
+ * order, what a key press answers, and the values typed into a question's fields as its answer.
  */
 import type { AskField, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
 import { validateAnswer } from '@picreation/kernel/shared/ask'
@@ -19,6 +19,34 @@ export type Answer = 'accept' | 'decline'
 
 /** The answer that is safe to give without reading: no to anything that cannot be taken back, yes to the rest. */
 export const safeChoice = (ask: PendingAsk): Answer => (ask.danger ? 'decline' : 'accept')
+
+/** Where a key was pressed while the card is open. */
+export interface KeyAt {
+  /** In a field outside the card, which keeps its keys. */
+  elsewhere: boolean
+  /** On one of the card's buttons, by the answer it gives. */
+  choice: Answer | null
+  /** On a choice in one of the question's fields. */
+  radio: boolean
+}
+
+/**
+ * What a key pressed while the card is open does: give an answer, stay with whatever has the focus ('native'), or
+ * nothing at all (null). Enter gives the safe answer, and a button moved to with Tab answers as itself, except that only
+ * a click says yes to what cannot be taken back. A held key repeats into the next question as it opens, unread.
+ */
+export function keyAnswer(
+  ask: PendingAsk,
+  key: Pick<KeyboardEvent, 'key' | 'repeat' | 'isComposing'>,
+  at: KeyAt,
+): Answer | 'native' | null {
+  if (at.elsewhere || (key.key === 'Enter' && key.isComposing)) return 'native'
+  if (key.key !== 'Escape' && key.key !== 'Enter') return 'native'
+  if (key.repeat) return null
+  if (key.key === 'Escape') return 'decline'
+  if (at.radio || (at.choice && !(ask.danger && at.choice === 'accept'))) return 'native'
+  return safeChoice(ask)
+}
 
 /** The question's two buttons, the safe one first. */
 export function buttons(ask: PendingAsk): { choice: Answer; label: string }[] {

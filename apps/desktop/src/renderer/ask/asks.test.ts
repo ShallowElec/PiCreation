@@ -1,6 +1,6 @@
 import type { AskField, PendingAsk } from '@picreation/kernel/shared/ask'
 import { describe, expect, it } from 'vitest'
-import { buttons, initialDrafts, safeChoice, safeLink, secondsLeft, valuesOf, visibleAsks } from './asks'
+import { buttons, initialDrafts, keyAnswer, safeChoice, safeLink, secondsLeft, valuesOf, visibleAsks, type KeyAt } from './asks'
 
 const ask = (id: string, at: number, more: Partial<PendingAsk> = {}): PendingAsk => ({
   id,
@@ -31,6 +31,28 @@ it.each([
   const question = ask('q', 0, { danger, ...(danger ? { decline: '不要' } : {}) })
   expect(safeChoice(question)).toBe(safe)
   expect(buttons(question).map((b) => b.label)).toEqual(labels)
+})
+
+describe('keyAnswer', () => {
+  const plain = ask('plain', 0)
+  const danger = ask('danger', 0, { danger: true })
+  const nowhere: KeyAt = { elsewhere: false, choice: null, radio: false }
+  const press = (key: string, more: { repeat?: boolean; isComposing?: boolean } = {}) => ({ key, repeat: false, isComposing: false, ...more })
+  it.each([
+    ['Enter with yes focused on a danger question says no', danger, press('Enter'), { ...nowhere, choice: 'accept' }, 'decline'],
+    ['Enter with no focused presses that button', plain, press('Enter'), { ...nowhere, choice: 'decline' }, 'native'],
+    ['Enter in a field gives the safe answer', plain, press('Enter'), nowhere, 'accept'],
+    ['Enter in a field of a danger question gives the safe answer', danger, press('Enter'), nowhere, 'decline'],
+    ['Enter on a choice picks it', plain, press('Enter'), { ...nowhere, radio: true }, 'native'],
+    ['Enter picking a word in an input method stays there', plain, press('Enter', { isComposing: true }), nowhere, 'native'],
+    ['Enter in a field elsewhere on the page stays there', plain, press('Enter'), { ...nowhere, elsewhere: true }, 'native'],
+    ['a held Enter does not answer', plain, press('Enter', { repeat: true }), { ...nowhere, choice: 'accept' }, null],
+    ['Escape says no', plain, press('Escape'), { ...nowhere, choice: 'accept' }, 'decline'],
+    ['a held Escape does not answer', plain, press('Escape', { repeat: true }), nowhere, null],
+    ['any other key stays with the focus', plain, press('a'), nowhere, 'native'],
+  ] as const)('%s', (_, question, key, at, result) => {
+    expect(keyAnswer(question, key, at)).toBe(result)
+  })
 })
 
 describe('valuesOf', () => {

@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Folder, FolderEntry, Place } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
+import { holdModal, ownsKeys } from '../modal'
 
 interface Request {
   id: number
@@ -37,9 +38,6 @@ export function browse(options: Omit<Request, 'id' | 'done'>): Promise<string[]>
     for (const listener of listeners) listener()
   })
 }
-
-/** Whether the file browser is open, so a card under it leaves Escape to it. */
-export const browsing = (): boolean => request !== null
 
 export function FileBrowser() {
   const open = useSyncExternalStore(
@@ -105,18 +103,16 @@ function Browser({ request }: { request: Request }) {
 
   // While open, the browser owns the keyboard: Escape cancels, and nothing reaches the canvas or the card under it.
   useEffect(() => {
-    const root = document.documentElement
-    const before = root.dataset['modal']
-    root.dataset['modal'] = 'files'
+    const release = holdModal('files')
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      // A question over the browser takes Escape for itself.
+      if (e.key !== 'Escape' || !ownsKeys('files')) return
       e.stopPropagation()
       settle([])
     }
     window.addEventListener('keydown', key, true)
     return () => {
-      if (before === undefined) delete root.dataset['modal']
-      else root.dataset['modal'] = before
+      release()
       window.removeEventListener('keydown', key, true)
     }
   }, [])
