@@ -151,17 +151,17 @@ export class BuiltInAgent {
       stop.signal.addEventListener('abort', onAbort)
       this.#o.onEvent({ type: 'started', turn: ctx.turn })
       try {
-        await agent.prompt(this.#messages(text, ctx.viewNote))
+        await agent.prompt(this.#message(text, ctx.viewNote))
       } finally {
         stop.signal.removeEventListener('abort', onAbort)
         unsubscribe()
-        // A steer sent while the turn was failing or stopping belongs to that turn, not to the next one.
-        agent.clearAllQueues()
       }
       // pi ends every run with a response, a failed or stopped one included.
       if (!seen.last) throw new Error('pi ended a turn without a response')
       return this.#end(summary, seen.last)
     } finally {
+      // A steer belongs to the turn it was sent into, also one that stopped or failed before reaching pi.
+      this.#agent?.clearAllQueues()
       this.#stop = undefined
     }
   }
@@ -178,14 +178,23 @@ export class BuiltInAgent {
   }
 
   /**
-   * The canvas note goes in as a system message of the transcript, after the conversation so far: the earlier
-   * messages stay byte for byte the same, so the provider's prompt cache still holds, and pi sends a mid-conversation
-   * system message in place.
+   * The canvas note rides in the person's message as a fenced block. A system message would not do: providers without
+   * mid-conversation system messages fold every one into the system prompt, which then changes each turn (losing the
+   * prompt cache) and keeps every old note; and the note holds untrusted text, such as prompts read from imported
+   * pictures, that must not gain a system message's authority. The fence's own tags are escaped inside it.
    */
-  #messages(text: string, viewNote: string): AgentMessage[] {
-    const now = Date.now()
-    const note: AgentMessage[] = viewNote ? [{ role: 'system', content: viewNote, timestamp: now }] : []
-    return [...note, { role: 'user', content: text, timestamp: now }]
+  #message(text: string, viewNote: string): AgentMessage {
+    const timestamp = Date.now()
+    if (!viewNote) return { role: 'user', content: text, timestamp }
+    const note = `<canvas>\n${viewNote.replace(/<(\/?canvas)/gi, '&lt;$1')}\n</canvas>`
+    return {
+      role: 'user',
+      content: [
+        { type: 'text', text: note },
+        { type: 'text', text },
+      ],
+      timestamp,
+    }
   }
 
   #end(summary: TurnSummary, last: Pick<AssistantMessage, 'stopReason' | 'errorMessage'>): TurnSummary {
