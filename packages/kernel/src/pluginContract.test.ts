@@ -1,6 +1,6 @@
 // The contract between a plugin's manifest and its host code: activated, a plugin registers only the backends, edit
-// steps, exporters and commands its manifest declares, and asks the kernel's facade only for what its capabilities
-// allow. Each plugin is activated here in this process, against a context that records instead of serving.
+// steps, exporters, importers and commands its manifest declares, and asks the kernel's facade only for what its
+// capabilities allow. Each plugin is activated here in this process, against a context that records instead of serving.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -56,6 +56,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     backend: ids(manifest.contributes?.backends),
     'edit step': ids(manifest.contributes?.editSteps),
     exporter: ids(manifest.contributes?.exporters),
+    importer: ids(manifest.contributes?.importers),
     command: ids(manifest.contributes?.commands),
   }
   const register = (kind: keyof typeof declared, id: string) => {
@@ -104,6 +105,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     },
     editSteps: { register: (id) => register('edit step', id) },
     exporters: { register: (id) => register('exporter', id) },
+    importers: { register: (id) => register('importer', id) },
     commands: { register: (id) => register('command', id) },
     document: { execute: (command, args) => request('document.execute', command, args) },
     // Page methods are the plugin's own to name; the manifest declares none.
