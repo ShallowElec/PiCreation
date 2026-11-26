@@ -5,7 +5,9 @@ import type { KeyCommand } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
+import { isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
+import { covered } from '../modal'
 import type { Store } from '../store'
 import { toScreen, toWorld, zoomAt, type Point } from './camera'
 import { copy } from './clipboard'
@@ -42,12 +44,6 @@ export interface CanvasKeys {
   copy(e: ClipboardEvent, cut: boolean): void
   paste(e: ClipboardEvent): void
 }
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-
-/** Settings are open over the canvas. */
-const covered = () => document.documentElement.dataset['modal'] !== undefined
 
 /**
  * The canvas's keys, from the merged key table, and its clipboard. Typing in a field keeps its keys, except Escape. Returns whether

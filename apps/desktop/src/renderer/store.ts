@@ -19,6 +19,7 @@ import type {
   Settings,
   Update,
 } from '@picreation/kernel/shared/api'
+import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, onConnection, start } from './bridge'
@@ -44,6 +45,8 @@ export interface State {
   /** The app's model library: every model file and folder it downloaded or was pointed at. */
   models: ModelsState
   downloads: DownloadsState
+  /** The kernel's questions still waiting for an answer, to every page; each tab shows those for it (ask/asks.ts). */
+  asks: PendingAsk[]
   /** Warnings and errors in the log the user has not seen. */
   unseenLogs: number
   /** False while the connection to the kernel is lost and the page tries again. */
@@ -83,6 +86,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   components: (components) => ({ components }),
   models: (models) => ({ models }),
   downloads: (downloads) => ({ downloads }),
+  asks: (asks) => ({ asks }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
 }
 

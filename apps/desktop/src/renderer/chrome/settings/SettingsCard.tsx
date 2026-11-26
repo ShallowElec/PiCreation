@@ -6,10 +6,10 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CancelButton } from '../../icons'
+import { holdModal, ownsKeys } from '../../modal'
 import { duration } from '../../motion'
 import { sparkle, sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
-import { browsing } from '../FileBrowser'
 import { groupsOf, sectionOf, useSections, type SectionDef } from './sections'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
@@ -83,20 +83,17 @@ export function SettingsCard({
   }
 
   // While open, the card owns the keyboard: Escape folds it, and nothing reaches the canvas.
+  useEffect(() => holdModal('settings'), [])
   useEffect(() => {
-    document.documentElement.dataset['modal'] = 'settings'
     const key = (e: KeyboardEvent) => {
-      // The file browser, opened from here, takes Escape for itself.
-      if (e.key === 'Escape' && !browsing()) {
+      // The file browser opened from here, or a question over the card, takes Escape for itself.
+      if (e.key === 'Escape' && ownsKeys('settings')) {
         e.stopPropagation()
         close()
       }
     }
     window.addEventListener('keydown', key, true)
-    return () => {
-      delete document.documentElement.dataset['modal']
-      window.removeEventListener('keydown', key, true)
-    }
+    return () => window.removeEventListener('keydown', key, true)
   })
 
   // The page being left stays a moment while it fades; its scroll position stays with it.

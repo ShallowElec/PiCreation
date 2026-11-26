@@ -169,6 +169,22 @@ export const Trash = () => (
   </Icon>
 )
 
+/** An eye: a step that only looks. */
+export const Eye = () => (
+  <Icon>
+    <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </Icon>
+)
+
+/** A pencil: a step that changes the canvas. */
+export const Pencil = () => (
+  <Icon>
+    <path d="M15.5 4.5l4 4L8.5 19.5H4.5v-4z" />
+    <path d="M13 7l4 4" />
+  </Icon>
+)
+
 /** A frame around things: put them in a group. */
 export const Frame = () => (
   <Icon>

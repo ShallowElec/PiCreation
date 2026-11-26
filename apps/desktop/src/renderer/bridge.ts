@@ -16,7 +16,7 @@ async function answer(res: Response): Promise<unknown> {
 }
 
 /** This tab, as the kernel tells its pages apart. Not randomUUID: that needs a secure context, and a kernel reached by a network address is none. */
-const client = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+export const client = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 
 const call =
   (name: string) =>

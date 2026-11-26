@@ -24,12 +24,12 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice, NumberField, Slider } from '../canvas/controls'
 import { CancelButton, Copy, IconButton } from '../icons'
+import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
-import { browsing } from './FileBrowser'
 
 export type DeliveryKind = 'export' | 'sheet' | 'share'
 
@@ -140,19 +140,17 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
   }
 
   // While open, the card owns the keyboard: Escape folds it, and nothing reaches the canvas.
+  useEffect(() => holdModal('delivery'), [])
   useEffect(() => {
-    document.documentElement.dataset['modal'] = 'delivery'
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !browsing()) {
+      // The file browser opened from here, or a question over the card, takes Escape for itself.
+      if (e.key === 'Escape' && ownsKeys('delivery')) {
         e.stopPropagation()
         fold()
       }
     }
     window.addEventListener('keydown', key, true)
-    return () => {
-      delete document.documentElement.dataset['modal']
-      window.removeEventListener('keydown', key, true)
-    }
+    return () => window.removeEventListener('keydown', key, true)
   })
 
   const count = request.picks.length
