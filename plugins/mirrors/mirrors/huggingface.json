@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "upstreams": [
+    {
+      "id": "huggingface",
+      "name": "Hugging Face",
+      "match": ["https://huggingface.co/{path*}"],
+      "probe": "https://huggingface.co/openai-community/gpt2/resolve/607a30d783dfa663caf39e06633721c8d4cfcd7e/tokenizer.json"
+    }
+  ],
+  "mirrors": [
+    {
+      "id": "hf-mirror",
+      "name": "hf-mirror",
+      "upstream": "huggingface",
+      "rewrite": [
+        {
+          "from": "https://huggingface.co/{path*}",
+          "to": "https://hf-mirror.com/{path*}",
+          "example": {
+            "from": "https://huggingface.co/openai-community/gpt2/resolve/607a30d783dfa663caf39e06633721c8d4cfcd7e/model.safetensors",
+            "to": "https://hf-mirror.com/openai-community/gpt2/resolve/607a30d783dfa663caf39e06633721c8d4cfcd7e/model.safetensors"
+          }
+        }
+      ],
+      "env": { "HF_ENDPOINT": "https://hf-mirror.com" }
+    },
+    {
+      "id": "modelscope-loose",
+      "name": "ModelScope",
+      "upstream": "huggingface",
+      "exact": false,
+      "rewrite": [
+        {
+          "from": "https://huggingface.co/{owner}/{name}/resolve/{rev}/{path*}",
+          "to": "https://www.modelscope.cn/models/{owner}/{name}/resolve/master/{path*}",
+          "example": {
+            "from": "https://huggingface.co/Qwen/Qwen2.5-0.5B/resolve/060db6499f32faf8b98477b0a26969ef7d8b9987/config.json",
+            "to": "https://www.modelscope.cn/models/Qwen/Qwen2.5-0.5B/resolve/master/config.json"
+          }
+        }
+      ]
+    }
+  ]
+}
