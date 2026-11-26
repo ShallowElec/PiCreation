@@ -188,7 +188,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     changed: (upstreams) => emit('downloads', { downloads: queue.list(), net: net(), upstreams }),
     error: (message) => logs.add('kernel', 'error', message),
   })
-  // One probe for the kernel's life, so what the driver says of the GPUs is asked once for the runtimes and the plugins.
+  // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
   const components = new Components(join(dataDir, 'components'), network, (list) => emit('components', list), thisMachine, gpu)
 
