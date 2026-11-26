@@ -23,7 +23,7 @@ import {
   type Freshness,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { addTriggers, dropTriggers, loraTriggers, recipeTriggers } from '@picreation/kernel/shared/triggers'
+import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, RunButton } from '../icons'
@@ -366,18 +366,18 @@ export function useCardContent(
     all,
   )
   const vaes = byFamily(offers.vaes, family, all, recipe.vae)
-  // A LoRA's trigger words come and go with it in the same change, so one undo takes back both.
+  // A LoRA's trigger words come and go with it in the same change, so one undo takes back both. The description goes
+  // along only when the words change it, built on the latest text, so typing sent a moment before is not undone.
+  const setLoras = (loras: Recipe['loras'], rewrite: (prompt: string) => string) => {
+    const before = act.latestPrompt(store, id)
+    const prompt = rewrite(before)
+    set(prompt === before ? { loras } : { loras, prompt })
+  }
   const addLora = (lora: string) =>
-    set({
-      loras: [...recipe.loras, { id: lora, strength: 0.8 }],
-      prompt: addTriggers(recipe.prompt, loraTriggers(offers.loras, library, lora)),
-    })
+    setLoras([...recipe.loras, { id: lora, strength: 0.8 }], (prompt) => addTriggers(prompt, loraTriggers(offers.loras, library, lora)))
   const removeLora = (i: number) => {
     const loras = recipe.loras.filter((_, j) => j !== i)
-    // A word one of the LoRAs left needs too stays in the description.
-    const kept = recipeTriggers(offers.loras, library, loras).map((w) => w.toLowerCase())
-    const words = loraTriggers(offers.loras, library, recipe.loras[i]?.id ?? '').filter((w) => !kept.includes(w.toLowerCase()))
-    set({ loras, prompt: dropTriggers(recipe.prompt, words) })
+    setLoras(loras, (prompt) => dropTriggers(prompt, droppedTriggers(offers.loras, library, recipe.loras, loras)))
   }
   const busy = run?.state === 'running' || run?.state === 'queued'
   const status = statusOf(run, freshness)

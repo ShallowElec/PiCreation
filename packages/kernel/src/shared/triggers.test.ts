@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelEntry } from '@picreation/plugin-api'
-import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from './triggers'
+import { addTriggers, droppedTriggers, dropTriggers, hasTrigger, recipeTriggers } from './triggers'
 
 describe('addTriggers', () => {
   it.each([
@@ -38,27 +38,33 @@ describe('hasTrigger', () => {
   })
 })
 
-describe('recipeTriggers', () => {
-  const entry = (path: string, triggerWords?: string[]): ModelEntry => ({
-    id: `path:${path}`,
-    path,
-    copies: [],
-    kind: 'lora',
-    format: 'safetensors',
-    size: 1,
-    modified: 0,
-    downloaded: false,
-    source: {},
-    card: { name: path, ...(triggerWords && { triggerWords }) },
-  })
+const entry = (path: string, triggerWords?: string[]): ModelEntry => ({
+  id: `path:${path}`,
+  path,
+  copies: [],
+  kind: 'lora',
+  format: 'safetensors',
+  size: 1,
+  modified: 0,
+  downloaded: false,
+  source: {},
+  card: { name: path, ...(triggerWords && { triggerWords }) },
+})
+const loras = [
+  { id: 'ink', name: 'Ink', file: '/loras/ink.safetensors' },
+  { id: 'film', name: 'Film', file: '/loras/film.safetensors' },
+  { id: 'cloud', name: 'Cloud' },
+]
+const library = [entry('/loras/ink.safetensors', ['ink', 'sketch']), entry('/loras/film.safetensors', ['Sketch', 'film'])]
 
+describe('recipeTriggers', () => {
   it('reads each LoRA card through its file and lists a word two LoRAs share once', () => {
-    const loras = [
-      { id: 'ink', name: 'Ink', file: '/loras/ink.safetensors' },
-      { id: 'film', name: 'Film', file: '/loras/film.safetensors' },
-      { id: 'cloud', name: 'Cloud' },
-    ]
-    const library = [entry('/loras/ink.safetensors', ['ink', 'sketch']), entry('/loras/film.safetensors', ['Sketch', 'film'])]
     expect(recipeTriggers(loras, library, [{ id: 'ink' }, { id: 'cloud' }, { id: 'film' }])).toEqual(['ink', 'sketch', 'film'])
+  })
+})
+
+describe('droppedTriggers', () => {
+  it('drops the words of a LoRA taken out but keeps one a remaining LoRA needs in another case', () => {
+    expect(droppedTriggers(loras, library, [{ id: 'ink' }, { id: 'film' }], [{ id: 'film' }])).toEqual(['ink'])
   })
 })

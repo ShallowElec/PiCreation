@@ -76,3 +76,18 @@ export function loraTriggers(loras: readonly Choice[], library: ModelEntry[], id
 /** Every trigger word of the LoRAs a recipe `uses`, once each, in their order. */
 export const recipeTriggers = (loras: readonly Choice[], library: ModelEntry[], uses: readonly { id: string }[]): string[] =>
   distinct(uses.flatMap((u) => loraTriggers(loras, library, u.id)))
+
+/**
+ * The trigger words to take out of the description when a recipe's LoRAs go from `before` to `after`: those of the
+ * LoRAs that went, except any a LoRA still there needs too.
+ */
+export function droppedTriggers(
+  loras: readonly Choice[],
+  library: ModelEntry[],
+  before: readonly { id: string }[],
+  after: readonly { id: string }[],
+): string[] {
+  const kept = recipeTriggers(loras, library, after).map((w) => w.toLowerCase())
+  const gone = before.filter((b) => !after.some((a) => a.id === b.id))
+  return recipeTriggers(loras, library, gone).filter((w) => !kept.includes(w.toLowerCase()))
+}

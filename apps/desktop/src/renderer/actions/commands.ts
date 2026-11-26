@@ -82,15 +82,35 @@ export async function rewire(store: Store, edge: string, to: string, role: Role)
   await send('edge.rewire', { id: edge, to: { node: to, port: role } })
 }
 
+/**
+ * The description each picture was last sent with, until the page's copy of the document shows it: the kernel answers
+ * a command before it broadcasts the change, so for a moment the document still holds the older text.
+ */
+const sentPrompts = new Map<string, string>()
+
+/**
+ * Picture `id`'s description as last written. A change that rewrites it, such as adding a LoRA's trigger words, starts
+ * from this, so it builds on typing sent a moment before rather than undoing it.
+ */
+export const latestPrompt = (store: Store, id: string): string =>
+  sentPrompts.get(id) ?? readImage(store.state.doc.nodes[id])?.recipe?.prompt ?? ''
+
 export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
-  if (Object.entries(patch).every(([k, v]) => JSON.stringify(p.recipe?.[k as keyof Recipe]) === JSON.stringify(v))) return
+  const current: Recipe = { ...p.recipe, prompt: latestPrompt(store, id) }
+  if (Object.entries(patch).every(([k, v]) => JSON.stringify(current[k as keyof Recipe]) === JSON.stringify(v))) return
   // Only the fields that changed go to main, which merges them into its own copy of the recipe.
   const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
   // The name follows the description until the user names the picture.
   if (patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)) args.name = nameFromPrompt(patch.prompt)
+  const { prompt } = patch
+  if (prompt !== undefined) sentPrompts.set(id, prompt)
   await send('image.setRecipe', args)
+  if (prompt !== undefined)
+    void store.caughtUp().then(() => {
+      if (sentPrompts.get(id) === prompt) sentPrompts.delete(id)
+    })
 }
 
 /**

@@ -6,6 +6,7 @@ export {
   connect,
   disconnect,
   failed,
+  latestPrompt,
   like,
   move,
   paste,
