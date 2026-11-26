@@ -413,7 +413,12 @@ describe('Backends', () => {
 
     it.each([
       ['an upscale past the limits', upscale, 32, 9],
-      ['an inpaint of a small area in a picture past the limits', { id: 's', on: true, ...newEdit('inpaint'), mask: 'paint.png' } as Step, 512, 1],
+      [
+        'an inpaint of a small area in a picture past the limits',
+        { id: 's', on: true, ...newEdit('inpaint'), mask: 'paint.png' } as Step,
+        512,
+        1,
+      ],
     ])('plans exactly the engine calls running the step makes: %s', async (_, step, side, calls) => {
       const { passes, requests } = await edited(step, side)
       expect(requests).toHaveLength(calls)
