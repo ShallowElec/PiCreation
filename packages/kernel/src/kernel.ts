@@ -54,6 +54,7 @@ import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
 import { sitesRoutes } from './routes/sites'
+import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
 import { machineVault, type SecretStore } from './secrets'
 import type { Session } from './session'
@@ -69,6 +70,7 @@ import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
+import { Views } from './views'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
 export interface KernelOptions {
@@ -279,7 +281,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
   const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
-  const clients = new Clients((client) => asks.cancel((ask) => ask.client === client))
+  const views = new Views({ present: (client) => clients.present(client), emit: (command) => emit('view', command) })
+  const clients = new Clients((client) => {
+    asks.cancel((ask) => ask.client === client)
+    views.forget(client)
+  })
   const grants = new Grants()
   const spend = new SpendGate({ session: current, budget: () => preferences().budget, ask: (request) => asks.ask(request) })
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
@@ -340,6 +346,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     formats,
     nodeTypes,
     asks,
+    views,
     principals,
     remote,
     grants,
@@ -372,6 +379,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...askRoutes(parts),
     ...accessRoutes(parts),
     ...sitesRoutes(parts),
+    ...viewRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
   const admin = bindCalls(

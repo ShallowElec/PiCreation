@@ -33,12 +33,14 @@ import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { sitesCalls } from './calls/sites'
+import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
 import type { Input, Provenance, Recipe } from './image'
 import type { DownloadsState, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { Step } from './steps'
 import type { ThumbWidth } from './thumbs'
+import type { ViewCommand } from './view'
 
 /** A setting a plugin declares, with the value the user gave it. */
 export interface PluginSetting {
@@ -460,6 +462,7 @@ export const CALLS = {
   ...askCalls,
   ...accessCalls,
   ...sitesCalls,
+  ...viewCalls,
 } satisfies CallTable
 
 export type Calls = ClientCalls<typeof CALLS> & {
@@ -502,6 +505,8 @@ export const EVENTS = {
    * plugin emits is up to its code.
    */
   plugin: event<PluginEvent>('edit'),
+  /** What the kernel asks one page to show, such as an agent pointing at pictures; each page acts on those for it. */
+  view: event<ViewCommand>('edit'),
 }
 
 export type Events = { [C in keyof typeof EVENTS]: (typeof EVENTS)[C]['payload'] }
