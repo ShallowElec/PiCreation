@@ -108,6 +108,12 @@ interface Env {
   markers: Map<string, Marker>
   job?: Job
   problem?: string
+  /** Settles when the last install, repair, remove or rollback asked for has ended: they run one at a time, in order. */
+  queue: Promise<void>
+  /** How many of those have not ended. */
+  pending: number
+  /** The install asked for and not ended yet, which a second caller waits for instead of asking again. */
+  installing?: Promise<void>
 }
 
 const MARKER = 'picreation.json'
@@ -236,7 +242,16 @@ export class PythonEnvs {
       if (!/^[a-z0-9-]+$/.test(spec.id)) throw new Error(`运行环境的 id「${spec.id}」只能用小写字母、数字和连字符`)
       const key = `${plugin}/${spec.id}`
       // A running install keeps working on the same record when its plugin declares again.
-      const env: Env = this.#envs.get(key) ?? { plugin, spec, project: '', lock: '', pointer: {}, markers: new Map() }
+      const env: Env = this.#envs.get(key) ?? {
+        plugin,
+        spec,
+        project: '',
+        lock: '',
+        pointer: {},
+        markers: new Map(),
+        queue: Promise.resolve(),
+        pending: 0,
+      }
       env.spec = spec
       env.project = join(pluginDir, spec.project)
       this.#envs.set(key, env)
@@ -294,7 +309,10 @@ export class PythonEnvs {
   /** Builds the environment for the plugin's lock; resolves when done, and says why it failed in the state. */
   async install(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
-    await (env.job?.done ?? this.#start(env, false))
+    env.installing ??= this.#queue(env, async () => {
+      await this.#start(env, false)
+    }).finally(() => delete env.installing)
+    await env.installing
   }
 
   /** Stops a running install; what it had built is deleted. */
@@ -309,14 +327,15 @@ export class PythonEnvs {
   async remove(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
     this.cancel(plugin, id)
-    await env.job?.done
-    const folder = this.#folder(env)
-    for (const name of await entries(folder)) if (isEnvDir(id, name)) await rm(join(folder, name), { recursive: true, force: true })
-    await rm(this.#pointerFile(env), { force: true })
-    env.pointer = {}
-    env.markers.clear()
-    delete env.problem
-    this.#emit()
+    await this.#queue(env, async () => {
+      const folder = this.#folder(env)
+      for (const name of await entries(folder)) if (isEnvDir(id, name)) await rm(join(folder, name), { recursive: true, force: true })
+      await rm(this.#pointerFile(env), { force: true })
+      env.pointer = {}
+      env.markers.clear()
+      delete env.problem
+      this.#emit()
+    })
   }
 
   /**
@@ -327,28 +346,43 @@ export class PythonEnvs {
   async repair(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
     this.cancel(plugin, id)
-    await env.job?.done
-    const { active, previous } = env.pointer
-    if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
-    env.markers.delete(active ?? '')
-    env.pointer = previous && env.markers.has(previous) ? { previous } : {}
-    await mkdir(this.#folder(env), { recursive: true })
-    await writeJson(this.#pointerFile(env), env.pointer)
-    if ((await this.#start(env, false)) !== 'failed') return
-    console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
-    await this.#start(env, true)
+    await this.#queue(env, async () => {
+      const { active, previous } = env.pointer
+      if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
+      env.markers.delete(active ?? '')
+      env.pointer = previous && env.markers.has(previous) ? { previous } : {}
+      await mkdir(this.#folder(env), { recursive: true })
+      await writeJson(this.#pointerFile(env), env.pointer)
+      if ((await this.#start(env, false)) !== 'failed') return
+      console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
+      await this.#start(env, true)
+    })
   }
 
   /** Makes the previous environment the active one; the one it replaces becomes the previous, to go forward again. */
   async rollback(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
-    if (env.job) throw new Error('运行环境正在安装，结束后才能回退')
-    const { active, previous } = env.pointer
-    if (!previous || !env.markers.has(previous)) throw new Error('没有可以回退到的上一个运行环境')
-    env.pointer = { active: previous, ...(active && env.markers.has(active) ? { previous: active } : {}), chosen: true }
-    await writeJson(this.#pointerFile(env), env.pointer)
-    delete env.problem
-    this.#emit()
+    if (env.pending) throw new Error('运行环境正在安装、修复或删除，完成后才能回退')
+    await this.#queue(env, async () => {
+      const { active, previous } = env.pointer
+      if (!previous || !env.markers.has(previous)) throw new Error('没有可以回退到的上一个运行环境')
+      env.pointer = { active: previous, ...(active && env.markers.has(active) ? { previous: active } : {}), chosen: true }
+      await writeJson(this.#pointerFile(env), env.pointer)
+      delete env.problem
+      this.#emit()
+    })
+  }
+
+  /**
+   * Runs `work` once every install, repair, remove and rollback asked for before it on this environment has ended: two
+   * of them at once would build into, or delete, the same directory.
+   */
+  #queue(env: Env, work: () => Promise<void>): Promise<void> {
+    env.pending++
+    const turn = env.queue.then(work).finally(() => env.pending--)
+    // The next one waits for this one however it ends; how it ended reaches this one's caller through `turn`.
+    env.queue = turn.catch(() => undefined)
+    return turn
   }
 
   #start(env: Env, refresh: boolean): Promise<Outcome> {

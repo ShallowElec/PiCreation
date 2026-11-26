@@ -52,9 +52,15 @@ afterEach(async () => {
 
 /** Environments built by the fake uv: `fail` names indexes that fail, `stale` fails every install without --refresh. */
 function make(
-  options: { mirrors?: string[]; fail?: string[]; stale?: boolean; hang?: boolean; started?: (child: ChildProcess) => void } = {},
+  options: {
+    mirrors?: string[]
+    fail?: string[]
+    stale?: boolean
+    hang?: boolean
+    started?: (child: ChildProcess) => void
+    changed?: (list: EnvInfo[]) => void
+  } = {},
 ) {
-  const lists: EnvInfo[][] = []
   const envs = new PythonEnvs({
     root: join(home, 'envs'),
     cache: join(home, 'uv-cache'),
@@ -80,9 +86,9 @@ function make(
       if (args[0] === 'pip') options.started?.(child)
       return child
     },
-    changed: (list) => lists.push(list),
+    changed: (list) => options.changed?.(list),
   })
-  return { envs, lists, declare: () => envs.declare(PLUGIN, [SPEC], join(home, 'plugin')) }
+  return { envs, declare: () => envs.declare(PLUGIN, [SPEC], join(home, 'plugin')) }
 }
 
 async function calls(): Promise<Call[]> {
@@ -160,6 +166,23 @@ it('repairs by deleting the environment and building it again', async () => {
   expect(await readdir(dir)).not.toContain('damaged')
   expect((await calls()).filter((c) => c.args[0] === 'venv')).toHaveLength(2)
   expect(state(envs)).toBe('ready')
+})
+
+it('runs an install asked for between the attempts of a repair after it, not as a second build of the same directory', async () => {
+  const asked: Promise<void>[] = []
+  // Whoever follows the states asks for an install the moment the repair's first attempt is reported failed.
+  const made = make({
+    stale: true,
+    changed: (list) => {
+      if (list[0]!.state === 'failed' && !asked.length) asked.push(made.envs.install(PLUGIN, 'diffusers'))
+    },
+  })
+  await made.declare()
+  await made.envs.repair(PLUGIN, 'diffusers')
+  await Promise.all(asked)
+  expect(asked).toHaveLength(1)
+  expect((await calls()).filter((c) => c.args[0] === 'venv')).toHaveLength(2)
+  expect(state(made.envs)).toBe('ready')
 })
 
 it.each([
