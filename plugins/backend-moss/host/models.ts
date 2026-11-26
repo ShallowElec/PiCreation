@@ -114,7 +114,14 @@ function bundleFor(file: string, bundles: Bundle[]): Bundle | undefined {
 export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: number })[]): Found {
   const found: Found = { models: [], sources: new Map(), vaes: [], loras: [], controls: [], edits: [], skipped: [] }
   for (const { path } of bundles.filter((b) => b.complete)) {
-    found.models.push({ id: path, name: `${basename(dirname(path))} ${basename(path)}`, tiers: ['reference', 'high'], note: '模型包' })
+    found.models.push({
+      id: path,
+      name: `${basename(dirname(path))} ${basename(path)}`,
+      tiers: ['reference', 'high'],
+      note: '模型包',
+      file: path,
+      family: 'moss-image',
+    })
     found.sources.set(path, { bundle: path })
   }
   const usable = inspected.filter((file) => {
@@ -124,7 +131,7 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
   const encoders = usable.filter((f) => f.kind === 'text_encoder').map((f) => f.path)
   const encoder = encoders.find((p) => /int8/i.test(basename(p))) ?? encoders[0]
   for (const file of usable) {
-    const choice = { id: file.path, name: nameOf(file.path), note: gib(file.size) }
+    const choice = { id: file.path, name: nameOf(file.path), note: gib(file.size), file: file.path }
     if (file.kind === 'vae') found.vaes.push(choice)
     else if (file.kind === 'lora') {
       found.loras.push(choice)
@@ -140,7 +147,7 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
       continue
     }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')
-    found.models.push({ id: file.path, name: nameOf(file.path), tiers: file.tiers ?? [], note })
+    found.models.push({ id: file.path, name: nameOf(file.path), tiers: file.tiers ?? [], note, file: file.path, family: 'moss-image' })
     found.sources.set(file.path, {
       bundle: bundle!.path,
       dit: file.path,

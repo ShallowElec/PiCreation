@@ -34,10 +34,11 @@ export function choicesFrom(entries: ModelEntry[]): Found {
   for (const m of entries) {
     const family = m.architecture && FAMILIES[m.architecture]
     if (!family) continue
+    const identity = { file: m.path, family: m.architecture! }
     if (m.kind === 'model' && (m.format === 'folder' || (m.format === 'safetensors' && SINGLE_FILES.has(m.architecture!))))
-      found.models.push({ id: m.path, name: m.card.name, tiers: ['standard'], note: `${family} · ${gib(m.size)}` })
+      found.models.push({ id: m.path, name: m.card.name, tiers: ['standard'], note: `${family} · ${gib(m.size)}`, ...identity })
     else if (m.kind === 'lora' && m.format === 'safetensors')
-      found.loras.push({ id: m.path, name: m.card.name, note: `${family} · ${mib(m.size)}` })
+      found.loras.push({ id: m.path, name: m.card.name, note: `${family} · ${mib(m.size)}`, ...identity })
     else continue
     found.sources.set(m.path, { path: m.path, architecture: m.architecture! })
   }

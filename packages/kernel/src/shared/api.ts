@@ -65,11 +65,18 @@ export interface CredentialInfo {
 /** What the page may ask of the active backend's library. */
 export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 
-/** A model with the backend that runs it, and what it can do spelled out. */
+/**
+ * A model with the backend that runs it, and what it can do spelled out; `sha256` and `family` come from the model
+ * library when the backend names the file and the library knows it, else `family` is what the backend says.
+ */
 export interface BackendModel extends ModelChoice {
   backend: string
   capabilities: Capability[]
+  sha256?: string
 }
+
+/** What a backend offers to go with its models. */
+export type Offers = Pick<BackendCatalog, 'vaes' | 'loras' | 'samplers' | 'schedulers' | 'controls'>
 
 /**
  * The backend that makes pictures now and what it offers, with the models of every other backend that is ready after
@@ -79,8 +86,11 @@ export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
   id: string
   name: string
   models: BackendModel[]
-  /** `missing` is the title of the first credential the backend's plugin needs that is not filled in. */
-  backends: { id: string; name: string; plugin: string; ready: boolean; cloud?: boolean; missing?: string }[]
+  /**
+   * `missing` is the title of the first credential the backend's plugin needs that is not filled in; `offers` is what it
+   * offers to go with its own models, which a recipe of one of them picks from (`offersFor`).
+   */
+  backends: { id: string; name: string; plugin: string; ready: boolean; cloud?: boolean; missing?: string; offers: Offers }[]
   /** The settings of the plugin the backend comes from. */
   settings: PluginSetting[]
   /** The credentials that plugin asks for. */

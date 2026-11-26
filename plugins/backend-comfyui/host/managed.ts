@@ -50,11 +50,11 @@ const FOLDERS: Partial<Record<ModelKind, string[]>> = {
 }
 
 /**
- * ComfyUI's extra_model_paths.yaml for the library: per model folder, the folders the library's files of that kind
- * are in. ComfyUI looks through a folder's subfolders too, so one inside another listed is left out; a model that is a
- * folder (diffusers) is not something ComfyUI loads from these.
+ * Per ComfyUI model folder, the folders the library's files of that kind are in. ComfyUI looks through a folder's
+ * subfolders too, so one inside another listed is left out; a model that is a folder (diffusers) is not something
+ * ComfyUI loads from these.
  */
-export function modelPaths(models: ModelEntry[]): string {
+function libraryFolders(models: ModelEntry[]): Map<string, string[]> {
   const folders = new Map<string, Set<string>>()
   for (const model of models) {
     if (model.format === 'folder') continue
@@ -65,12 +65,29 @@ export function modelPaths(models: ModelEntry[]): string {
       folders.set(folder, set)
     }
   }
+  const outermost = (set: Set<string>) =>
+    [...set].sort().filter((dir, _, all) => !all.some((other) => other !== dir && dir.startsWith(other + sep)))
+  return new Map([...folders].sort(([a], [b]) => a.localeCompare(b)).map(([folder, set]) => [folder, outermost(set)]))
+}
+
+/** ComfyUI's extra_model_paths.yaml for the library. */
+export function modelPaths(models: ModelEntry[]): string {
   const lines = ['picreation:']
-  for (const [folder, set] of [...folders].sort(([a], [b]) => a.localeCompare(b))) {
-    const dirs = [...set].sort().filter((dir, _, all) => !all.some((other) => other !== dir && dir.startsWith(other + sep)))
-    lines.push(`  ${folder}: |`, ...dirs.map((dir) => `    ${dir}`))
-  }
+  for (const [folder, dirs] of libraryFolders(models)) lines.push(`  ${folder}: |`, ...dirs.map((dir) => `    ${dir}`))
   return `${lines.join('\n')}\n`
+}
+
+/**
+ * The library's file that ComfyUI means by `name` in its model folder `folder` (`checkpoints`, `loras`…), a path
+ * relative to one of the folders `modelPaths` gives it; undefined when it is none of the library's, e.g. one in the
+ * plugin's own models folder.
+ */
+export function libraryFile(models: ModelEntry[], folder: string, name: string): string | undefined {
+  for (const dir of libraryFolders(models).get(folder) ?? []) {
+    const file = join(dir, name)
+    if (models.some((m) => m.path === file || m.copies.includes(file))) return file
+  }
+  return undefined
 }
 
 /**
@@ -456,6 +473,11 @@ export class Managed implements Library {
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
     throw new Error('ComfyUI 启动时退出了')
+  }
+
+  /** The library's file for `name` in ComfyUI's model folder `folder` (see `libraryFile`). */
+  file(folder: string, name: string): string | undefined {
+    return libraryFile(this.#services.models.list(), folder, name)
   }
 
   /** Stops the running ComfyUI and waits for it to exit. */

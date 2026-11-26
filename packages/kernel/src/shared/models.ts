@@ -1,5 +1,5 @@
 /** The model library and the download queue as pages see them. */
-import type { DownloadInfo, ModelEntry, ModelFormat } from '@picreation/plugin-api'
+import type { Choice, DownloadInfo, ModelEntry, ModelFormat } from '@picreation/plugin-api'
 import { z } from 'zod'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
@@ -11,6 +11,20 @@ export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
   '.pt': 'ckpt',
   '.pth': 'ckpt',
 }
+
+/** The library's entry for a file or folder, which may be listed under another of its copies. */
+export const entryFor = (models: ModelEntry[], file: string): ModelEntry | undefined =>
+  models.find((m) => m.path === file || m.copies.includes(file))
+
+/** A SHA-256 as A1111 and Civitai write it in a picture's infotext (AutoV2): its first 10 hex digits, lowercase. */
+export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCase()
+
+/**
+ * The family a backend's choice is or is made for: what the library worked out for its file, which every backend that
+ * uses the file then agrees on, else what the backend says.
+ */
+export const familyOf = (choice: Choice, models: ModelEntry[]): string | undefined =>
+  (choice.file === undefined ? undefined : entryFor(models, choice.file)?.architecture) ?? choice.family
 
 /** Another tool's models folder found on this machine and not used yet. */
 export interface FoundFolder {

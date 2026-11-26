@@ -7,6 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Cost, MediaKind } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { BackendInfo, Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 
 export const IMAGE = 'image'
@@ -360,6 +361,17 @@ export function fitRecipe(recipe: Recipe, catalog: Catalog): Recipe {
     duration: nearest(durations, recipe.duration),
     fps: nearest(fps, recipe.fps),
   }
+}
+
+/**
+ * The VAEs, LoRAs, samplers, schedulers and control adapters a recipe of `model` picks from: those of the backend that
+ * runs it, as the kernel picks that backend, else the active one's.
+ */
+export function offersFor(info: BackendInfo, model: string): Offers {
+  // The active backend's models come first, so a model two backends offer is the active one's, as a run would be.
+  const owner = info.models.find((m) => m.id === model)?.backend ?? info.id
+  const { vaes, loras, samplers, schedulers, controls } = info.backends.find((b) => b.id === owner)?.offers ?? info
+  return { vaes, loras, samplers, schedulers, controls }
 }
 
 /** Costs summed per currency, in the order the currencies first appear. */
