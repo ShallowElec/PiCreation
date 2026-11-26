@@ -116,7 +116,10 @@ class MossBackend implements Backend {
   readonly library: MossLibrary
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
+  /** The engine started last; one that crashed stays, listed in settings with why, until the next one replaces it. */
   #engine: Engine | null = null
+  /** The engine being started in its place, which every caller that finds it dead waits for. */
+  #starting: Promise<Engine> | null = null
   #hello: Hello | null = null
   #problem: string | undefined = '正在启动引擎'
   #busy: string | undefined
@@ -225,11 +228,9 @@ class MossBackend implements Backend {
 
   async #start(path: string): Promise<Engine> {
     const engine = await startEngine(this.#context, path)
-    // The kernel logs why it went down, with its last lines of stderr.
+    // The kernel logs why it went down, with its last lines of stderr; the next one starts with nothing loaded.
     engine.onExit = () => {
-      if (this.#engine !== engine) return
-      this.#engine = null
-      this.#loaded = null
+      if (this.#engine === engine) this.#loaded = null
     }
     try {
       this.#hello = await hello(engine)
@@ -246,6 +247,14 @@ class MossBackend implements Backend {
   async #ready(): Promise<Engine> {
     if (this.#problem) throw new Error(this.#problem)
     if (this.#engine?.alive) return this.#engine
+    // Two inspects that find it dead at once would otherwise start two, one of which nothing stops.
+    return (this.#starting ??= this.#replace().finally(() => (this.#starting = null)))
+  }
+
+  async #replace(): Promise<Engine> {
+    // A program a new supervise() replaces is let go, or settings list every crashed one until the plugin stops.
+    await this.#engine?.stop()
+    this.#engine = null
     const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
     if (!path) throw new Error('未找到引擎 moss-server')
     return this.#start(path)
