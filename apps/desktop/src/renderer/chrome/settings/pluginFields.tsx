@@ -1,11 +1,15 @@
-/** The rows a plugin's settings and credentials appear as, alike wherever they are shown: in Engine and in Plugins. */
+/**
+ * The rows a plugin's settings and credentials appear as, alike wherever they are shown: in Engine, in Plugins and in a
+ * section the plugin declares.
+ */
 import { useState } from 'react'
 import type { CredentialInfo, PluginSetting } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { pickPath } from '../../shell'
-import { Row } from './primitives'
+import { useStore, type Store } from '../../store'
+import { Group, Row } from './primitives'
 
 /**
  * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
@@ -103,5 +107,21 @@ export function PluginSettingRow({ setting }: { setting: PluginSetting }) {
         添加文件夹…
       </button>
     </Row>
+  )
+}
+
+/** A settings section a plugin declares: the settings and credentials it names, in that order. */
+export function PluginSection({ store, plugin, fields }: { store: Store; plugin: string; fields: readonly string[] }) {
+  const info = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
+  if (!info || fields.length === 0) return null
+  return (
+    <Group>
+      {fields.map((key) => {
+        const setting = info.settings.find((s) => s.key === key)
+        if (setting) return <PluginSettingRow key={key} setting={setting} />
+        const c = info.credentials.find((c) => c.key === key)
+        return c && <CredentialRow key={key} c={c} />
+      })}
+    </Group>
   )
 }

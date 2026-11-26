@@ -1,12 +1,19 @@
 import { z } from 'zod'
 import { agentProviders } from './agentProviders'
 import { backends } from './backends'
+import { commands } from './commands'
 import { credentials } from './credentials'
+import { depthCards } from './depthCards'
+import { detailSections } from './detailSections'
 import { editSteps } from './editSteps'
+import { keybindings } from './keybindings'
+import { menus } from './menus'
 import { mirrors } from './mirrors'
 import { modelFamilies } from './modelFamilies'
 import { nodeTypes } from './nodeTypes'
+import { recipeFields } from './recipeFields'
 import { settings } from './settings'
+import { settingsSections } from './settingsSections'
 import { sites } from './sites'
 import { toolFolders } from './toolFolders'
 
@@ -14,12 +21,19 @@ import { toolFolders } from './toolFolders'
 export const KINDS = {
   agentProviders,
   backends,
+  commands,
   credentials,
+  depthCards,
+  detailSections,
   editSteps,
+  keybindings,
+  menus,
   mirrors,
   modelFamilies,
   nodeTypes,
+  recipeFields,
   settings,
+  settingsSections,
   sites,
   toolFolders,
 } as const
@@ -34,5 +48,27 @@ const shape = Object.fromEntries(Object.entries(KINDS).map(([kind, def]) => [kin
   [K in Kind]: z.ZodOptional<(typeof KINDS)[K]['schema']>
 }
 
-/** Strict, so a kind this app does not know is refused rather than ignored. */
-export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape)
+/**
+ * Strict, so a kind this app does not know is refused rather than ignored. Keys and menu entries name commands, and
+ * settings sections fields, of the same plugin, so one naming something the plugin does not declare is refused here.
+ */
+export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape).superRefine((c, ctx) => {
+  const declared = new Set(c.commands?.map((command) => command.id))
+  for (const kind of ['keybindings', 'menus'] as const) {
+    for (const [i, { command }] of (c[kind] ?? []).entries()) {
+      if (!declared.has(command))
+        ctx.addIssue({ code: 'custom', path: [kind, i, 'command'], message: `${command} is not one of its commands` })
+    }
+  }
+  const fields = new Set([...Object.keys(c.settings ?? {}), ...Object.keys(c.credentials ?? {})])
+  for (const [i, section] of (c.settingsSections ?? []).entries()) {
+    for (const [j, field] of (section.fields ?? []).entries()) {
+      if (!fields.has(field))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['settingsSections', i, 'fields', j],
+          message: `${field} is not one of its settings or credentials`,
+        })
+    }
+  }
+})

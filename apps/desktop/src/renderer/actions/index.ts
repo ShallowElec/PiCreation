@@ -13,6 +13,7 @@ export {
   remove,
   rename,
   rewire,
+  runPluginCommand,
   setCurrent,
   setRecipe,
   setSteps,

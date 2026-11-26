@@ -227,3 +227,64 @@ describe('unused files', () => {
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
   })
 })
+
+describe('a plugin command', () => {
+  /** A kernel with plugin test.notes, whose command addNote adds a node; resolves once the plugin runs. */
+  async function withNotes(dir: string) {
+    const manifest = {
+      schemaVersion: 2,
+      id: 'test.notes',
+      version: '0.1.0',
+      name: 'Notes',
+      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+      host: 'host.mjs',
+      contributes: { commands: [{ id: 'addNote', title: '添加便签', effect: 'edit' }] },
+    }
+    const host = `export function activate(context) {
+      context.commands.register('addNote', () =>
+        context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: {} }))
+    }`
+    await mkdir(join(dir, 'plugins/notes'), { recursive: true })
+    await writeFile(join(dir, 'plugins/notes/manifest.json'), JSON.stringify(manifest))
+    await writeFile(join(dir, 'plugins/notes/host.mjs'), host)
+    const kernel = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      pluginDirs: [join(dir, 'plugins')],
+      version: '1.2.3',
+      backend: 'fake',
+    })
+    await new Promise<void>((resolve) =>
+      kernel.on('plugins', ({ plugins }) => {
+        if (plugins.some((p) => p.id === 'test.notes' && p.state === 'active')) resolve()
+      }),
+    )
+    return kernel
+  }
+
+  it('records the edits its handler makes under the plugin', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      const actors: string[] = []
+      kernel.on('update', ({ broadcast }) => actors.push(broadcast.actor))
+      await expect(kernel.runPluginCommand('test.notes.addNote')).resolves.toMatchObject({ id: expect.any(String) })
+      expect(actors).toEqual(['plugin:test.notes'])
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('is refused while its plugin is off', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      await kernel.enablePlugin('test.notes', false)
+      await expect(kernel.runPluginCommand('test.notes.addNote')).rejects.toMatchObject({ code: 'refused' })
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

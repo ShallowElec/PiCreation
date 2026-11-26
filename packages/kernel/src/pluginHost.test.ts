@@ -43,7 +43,10 @@ const reports =
 async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugin> = {}): Promise<PluginHost> {
   const entry = join(dir, 'plugin.mjs')
   await writeFile(entry, source)
-  host = new PluginHost({ id: 'test.c', entry, dataDir: dir, settings: {}, credentials: {}, backends: [], editSteps: [], ...plugin }, on)
+  host = new PluginHost(
+    { id: 'test.c', entry, dataDir: dir, settings: {}, credentials: {}, backends: [], editSteps: [], commands: [], ...plugin },
+    on,
+  )
   return host
 }
 

@@ -49,6 +49,13 @@ export const FolderOpen = () => (
   </Icon>
 )
 
+/** A plugin's own command among the app's: a puzzle piece. */
+export const Plugin = () => (
+  <Icon>
+    <path d="M5 8.5h3a2 2 0 1 1 4 0h3v3a2 2 0 1 1 0 4v3.5H5z" />
+  </Icon>
+)
+
 export const Undo = () => (
   <Icon>
     <path d="M8.5 13.5 4 9l4.5-4.5" />

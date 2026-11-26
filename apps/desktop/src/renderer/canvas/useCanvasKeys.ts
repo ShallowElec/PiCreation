@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { KEYMAP, matchKey, type KeyContext, type KeyId } from '../keymap'
+import type { WhenContext } from '@picreation/plugin-api'
+import type { KeyCommand } from '@picreation/kernel/shared/appContributions'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { matchKey, type KeyBinding } from '../keymap'
 
 /** The canvas as a key finds it, and what its keys do. */
 export interface CanvasKeys {
@@ -12,8 +15,12 @@ export interface CanvasKeys {
   /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
   library: boolean
   selected: boolean
-  /** What each binding of KEYMAP does; Escape is this hook's own. */
-  handlers: Record<Exclude<KeyId, 'escape'>, (e: KeyboardEvent) => void>
+  /** The merged key table (keymap.ts). */
+  keymap: readonly KeyBinding[]
+  /** What each of the app's commands a key runs does; Escape is this hook's own. */
+  handlers: Record<Exclude<KeyCommand, 'escape'>, (e: KeyboardEvent) => void>
+  /** Runs a plugin's command by its global id. */
+  runCommand(id: string): void
   cancelDraft(): void
   exitEdit(): void
   closeDepth(): void
@@ -30,17 +37,14 @@ const isTyping = (target: EventTarget | null) =>
 /** Settings are open over the canvas. */
 const covered = () => document.documentElement.dataset['modal'] !== undefined
 
-const contextsOf = (k: CanvasKeys): Set<KeyContext> => {
-  if (k.depth) return new Set(['depth'])
-  if (k.library) return new Set(['library'])
-  const on = new Set<KeyContext>(['canvas'])
-  if (k.selected) on.add('selection')
-  if (k.editing) on.add('edit')
-  return on
+const contextOf = (k: CanvasKeys): WhenContext => {
+  if (k.depth) return { depth: true }
+  if (k.library) return { library: true }
+  return { canvas: true, selection: k.selected, edit: k.editing }
 }
 
 /**
- * The canvas's keys, from KEYMAP, and its clipboard. Typing in a field keeps its keys, except Escape. Returns whether
+ * The canvas's keys, from the merged key table, and its clipboard. Typing in a field keeps its keys, except Escape. Returns whether
  * Space is held, which turns a left drag into a pan; `root` shows the panning cursor meanwhile.
  */
 export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | null>): RefObject<boolean> {
@@ -55,8 +59,9 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const k = latest.current
       // Settings or the comparison over the canvas: the keys are theirs.
       if (covered() || k.comparing) return
-      const binding = matchKey(e, contextsOf(k), KEYMAP)
-      if (binding?.id === 'escape') {
+      const binding = matchKey(e, contextOf(k), k.keymap)
+      const app = binding?.plugin === APP
+      if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.drafting) k.cancelDraft()
         else if (k.editing) k.exitEdit()
@@ -75,7 +80,9 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       if (!binding) return
       // ⌘/Ctrl chords have browser meanings too (select the page's text, zoom the page), which must not also happen.
       if (e.metaKey || e.ctrlKey) e.preventDefault()
-      k.handlers[binding.id](e)
+      // The app's bindings are APP_KEYBINDINGS, each of which names a KeyCommand.
+      if (app) k.handlers[binding.command as Exclude<KeyCommand, 'escape'>](e)
+      else k.runCommand(binding.command)
     }
     const up = (e: KeyboardEvent) => {
       if (e.code === 'Space') {

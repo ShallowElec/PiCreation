@@ -1,7 +1,35 @@
 import { describe, expect, it } from 'vitest'
-import { CONTEXT_PRIORITY, KEYMAP, matchKey, type KeyBinding, type KeyContext } from './keymap'
+import { KINDS, when, type Contributes, type Kind } from '@picreation/plugin-api'
+import type { Contribution } from '@picreation/kernel/shared/api'
+import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { CONTEXT_PRIORITY, keymapOf, matchKey, type KeyBinding } from './keymap'
 
 type KeyEvent = Parameters<typeof matchKey>[0]
+
+/** The index entries a manifest's contributions make, as the kernel's index lists them. */
+const entriesOf = (plugin: string, contributes: Contributes): Contribution[] =>
+  (Object.keys(contributes) as Kind[]).flatMap((kind) =>
+    (KINDS[kind].entries as (v: unknown) => { id: string; data: unknown }[])(contributes[kind]).map(
+      ({ id, data }) => ({ plugin, version: '1.0.0', enabled: true, builtIn: plugin === APP, kind, id, data }) as Contribution,
+    ),
+  )
+
+const APP_KEYS = keymapOf(entriesOf(APP, { commands: [...APP_COMMANDS], keybindings: APP_KEYBINDINGS }))
+/** A plugin whose keys stay clear of the app's. */
+const NOTES = keymapOf([
+  ...entriesOf(APP, { commands: [...APP_COMMANDS], keybindings: APP_KEYBINDINGS }),
+  ...entriesOf('test.notes', {
+    commands: [
+      { id: 'addNote', title: '添加便签', effect: 'edit' },
+      { id: 'pin', title: '钉住便签', effect: 'edit', when: 'selection' },
+    ],
+    keybindings: [
+      { command: 'addNote', keys: ['Shift+N'], when: 'canvas' },
+      { command: 'pin', keys: ['P'] },
+    ],
+  }),
+])
 
 const MOD = navigator.platform.startsWith('Mac') ? { metaKey: true } : { ctrlKey: true }
 const codeOf = (key: string) => (/^\d$/.test(key) ? `Digit${key}` : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key)
@@ -20,7 +48,7 @@ const pressing = (chord: string): KeyEvent => {
   const [, mods = '', key = ''] = /^((?:(?:Mod|Shift|Alt)\+)*)(.+)$/.exec(chord) ?? []
   return press(key, { ...(mods.includes('Mod+') && MOD), shiftKey: mods.includes('Shift+'), altKey: mods.includes('Alt+') })
 }
-const on = (...contexts: KeyContext[]) => new Set(contexts)
+const on = (...contexts: string[]) => Object.fromEntries(contexts.map((c) => [c, true]))
 
 describe('matchKey', () => {
   it.each([
@@ -38,8 +66,9 @@ describe('matchKey', () => {
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
     ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
     ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
-  ])('matches each binding from its key event: %s', (_, event, contexts, id) => {
-    expect(matchKey(event, contexts, KEYMAP)?.id).toBe(id)
+    ["a plugin's key", press('N', { shiftKey: true }), on('canvas'), 'test.notes.addNote'],
+  ])('matches each binding from its key event: %s', (_, event, contexts, command) => {
+    expect(matchKey(event, contexts, NOTES)?.command).toBe(command)
   })
 
   it.each([
@@ -47,36 +76,50 @@ describe('matchKey', () => {
     ['L with nothing selected', press('l'), on('canvas')],
     ['Delete in the depth view', press('Delete'), on('depth')],
     ['Delete in the library', press('Delete'), on('library')],
+    ["a plugin's key whose command's when is false", press('p'), on('canvas')],
   ])('does not match a binding outside its context: %s', (_, event, contexts) => {
-    expect(matchKey(event, contexts, KEYMAP)).toBeUndefined()
+    expect(matchKey(event, contexts, NOTES)).toBeUndefined()
   })
 
-  const inCanvas: KeyBinding = { id: 'canvas.x', keys: ['X'], when: ['canvas'], label: '', group: '' }
-  const inEdit: KeyBinding = { id: 'edit.x', keys: ['X'], when: ['edit'], label: '', group: '' }
+  const binding = (command: string, when: string, priority?: number): KeyBinding => ({
+    command,
+    plugin: 'test.x',
+    keys: ['X'],
+    when,
+    label: '',
+    ...(priority === undefined ? {} : { priority }),
+  })
   it.each([
-    ['listed first', [inEdit, inCanvas]],
-    ['listed last', [inCanvas, inEdit]],
-  ])('prefers the binding of the higher-priority context, %s', (_, keymap) => {
-    expect(matchKey(press('x'), on('canvas', 'edit'), keymap)?.id).toBe('edit.x')
+    ['listed first', [binding('edit.x', 'edit'), binding('canvas.x', 'canvas')], 'edit.x'],
+    ['listed last', [binding('canvas.x', 'canvas'), binding('edit.x', 'edit')], 'edit.x'],
+    ['over a key of its own', [binding('own.x', 'notes.open'), binding('canvas.x', 'canvas')], 'canvas.x'],
+    ['at equal modes, by priority', [binding('low.x', 'canvas'), binding('high.x', 'canvas', 1)], 'high.x'],
+  ])('prefers the binding of the higher-priority context, %s', (_, keymap, command) => {
+    expect(matchKey(press('x'), on('canvas', 'edit', 'notes.open'), keymap)?.command).toBe(command)
   })
 
-  it.each([['the built-in keymap', KEYMAP]])('has no two bindings on one chord in contexts of equal priority: %s', (_, keymap) => {
-    // Each chord of a binding, pressed in each of its contexts alongside the contexts that rank the same, has to reach
-    // that binding; another binding on the same chord there would take it from one of the two.
-    const contexts = Object.keys(CONTEXT_PRIORITY) as KeyContext[]
+  it.each([
+    ['the built-in keymap', APP_KEYS],
+    ["a plugin's keys beside it", NOTES],
+  ])('has no two bindings on one chord in contexts of equal priority: %s', (_, keymap) => {
+    // Each chord of a binding, pressed in each mode its when names alongside the modes that rank the same, has to
+    // reach that binding; another binding on the same chord there would take it from one of the two.
+    const contexts = Object.keys(CONTEXT_PRIORITY)
     const shadowed = keymap.flatMap((b) =>
       b.keys.flatMap((chord) =>
-        b.when.flatMap((c) => {
-          const peers = new Set(contexts.filter((p) => CONTEXT_PRIORITY[p] === CONTEXT_PRIORITY[c]))
-          const got = matchKey(pressing(chord), peers, keymap)?.id
-          return got === b.id ? [] : [`${b.id} ${chord} in ${c} → ${got}`]
-        }),
+        contexts
+          .filter((c) => b.when === undefined || when(b.when).keys.includes(c))
+          .flatMap((c) => {
+            const peers = contexts.filter((p) => CONTEXT_PRIORITY[p] === CONTEXT_PRIORITY[c])
+            const got = matchKey(pressing(chord), on(...peers), keymap)?.command
+            return got === b.command ? [] : [`${b.command} ${chord} in ${c} → ${got}`]
+          }),
       ),
     )
     expect(shadowed).toEqual([])
   })
 
   it.each([['Enter'], ['Escape']])('ignores a key pressed while composing: %s', (key) => {
-    expect(matchKey(press(key, { isComposing: true }), on('canvas', 'selection'), KEYMAP)).toBeUndefined()
+    expect(matchKey(press(key, { isComposing: true }), on('canvas', 'selection'), APP_KEYS)).toBeUndefined()
   })
 })

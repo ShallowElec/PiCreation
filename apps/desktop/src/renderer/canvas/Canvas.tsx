@@ -10,6 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
+import { useKeymap } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { clampZoom, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
@@ -469,8 +470,11 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     local,
   })
 
+  const keymap = useKeymap(store)
   const space = useCanvasKeys(
     {
+      keymap,
+      runCommand: act.runPluginCommand,
       comparing: comparing !== null,
       drafting: draft !== null,
       editing: editing !== null,
@@ -636,15 +640,15 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
       <div ref={worldRef} className="world">
         {projects.shown ? (
-          <Mount id="canvas.world.library">
+          <Mount id="canvas.world.library" store={store}>
             <Library library={projects} zoom={zoom} />
           </Mount>
         ) : (
           <>
-            <Mount id="canvas.world.frames">
+            <Mount id="canvas.world.frames" store={store}>
               <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} />
             </Mount>
-            <Mount id="canvas.world.edges">
+            <Mount id="canvas.world.edges" store={store}>
               <EdgesLayer
                 store={store}
                 edges={edges}
@@ -656,7 +660,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 depth={!!openNode}
               />
             </Mount>
-            <Mount id="canvas.world.nodes">
+            <Mount id="canvas.world.nodes" store={store}>
               <NodesLayer
                 store={store}
                 doc={doc}
@@ -682,10 +686,10 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 quiet={quiet}
               />
             </Mount>
-            <Mount id="canvas.world.adornments">
+            <Mount id="canvas.world.adornments" store={store}>
               <EdgeEnds edges={edges} link={link} depth={!!openNode} />
             </Mount>
-            <Mount id="canvas.world.bars">
+            <Mount id="canvas.world.bars" store={store}>
               <BarsLayer
                 store={store}
                 view={view}

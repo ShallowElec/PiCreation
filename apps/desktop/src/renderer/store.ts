@@ -54,6 +54,8 @@ export interface State {
   library: boolean
   /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
   settingsAt: { section: string; plugin?: string } | null
+  /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
+  openLogs: boolean
 }
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
@@ -106,7 +108,7 @@ export class Store {
   #held: Update[] | null = null
 
   constructor(session: Session, updates: UpdateState) {
-    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false, library: false, settingsAt: null }
+    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false, library: false, settingsAt: null, openLogs: false }
   }
 
   get state(): State {
