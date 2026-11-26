@@ -10,6 +10,7 @@ type MountId =
   | 'canvas.world.nodes'
   | 'canvas.world.adornments'
   | 'canvas.world.bars'
+  | 'canvas.world.library'
   | 'canvas.screen.corner'
   | 'canvas.screen.bottom'
   | 'canvas.screen.stage'

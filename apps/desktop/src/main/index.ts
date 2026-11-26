@@ -189,13 +189,16 @@ async function openWindow(port: number, token: string): Promise<void> {
   })
   const opened = window
   opened.once('ready-to-show', () => opened.show())
-  // The window only ever shows our own page: no pop-ups, no navigating away.
+  // The window only ever shows our own page: no pop-ups, no navigating away. Loading that page again is allowed, since
+  // the page reloads itself when another project opens.
   // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
   opened.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
-  opened.webContents.on('will-navigate', (event) => event.preventDefault())
+  opened.webContents.on('will-navigate', (event) => {
+    if (event.url !== opened.webContents.getURL()) event.preventDefault()
+  })
   try {
     if (devServer) {
       // The dev server passes the kernel's routes on with the cookies, so the page gets the kernel's cookie up front.

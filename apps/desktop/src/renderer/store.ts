@@ -50,6 +50,8 @@ export interface State {
   online: boolean
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
+  /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
+  library: boolean
   /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
   settingsAt: { section: string; plugin?: string } | null
 }
@@ -104,7 +106,7 @@ export class Store {
   #held: Update[] | null = null
 
   constructor(session: Session, updates: UpdateState) {
-    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false, settingsAt: null }
+    this.#state = { ...fromSession(session), updates, online: true, onlyLiked: false, library: false, settingsAt: null }
   }
 
   get state(): State {

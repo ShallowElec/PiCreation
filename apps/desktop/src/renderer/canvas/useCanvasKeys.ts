@@ -9,12 +9,15 @@ export interface CanvasKeys {
   editing: boolean
   /** The open picture's depth view stands in for the canvas, so only its own keys and undo work there. */
   depth: boolean
+  /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
+  library: boolean
   selected: boolean
   /** What each binding of KEYMAP does; Escape is this hook's own. */
   handlers: Record<Exclude<KeyId, 'escape'>, (e: KeyboardEvent) => void>
   cancelDraft(): void
   exitEdit(): void
   closeDepth(): void
+  leaveLibrary(): void
   deselect(): void
   /** Copies or cuts the selection; not called while a field or the settings have the keys. */
   copy(e: ClipboardEvent, cut: boolean): void
@@ -29,6 +32,7 @@ const covered = () => document.documentElement.dataset['modal'] !== undefined
 
 const contextsOf = (k: CanvasKeys): Set<KeyContext> => {
   if (k.depth) return new Set(['depth'])
+  if (k.library) return new Set(['library'])
   const on = new Set<KeyContext>(['canvas'])
   if (k.selected) on.add('selection')
   if (k.editing) on.add('edit')
@@ -57,6 +61,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         if (k.drafting) k.cancelDraft()
         else if (k.editing) k.exitEdit()
         else if (k.depth) k.closeDepth()
+        else if (k.library) k.leaveLibrary()
         else k.deselect()
         return
       }

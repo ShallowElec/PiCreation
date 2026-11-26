@@ -1,7 +1,7 @@
 /**
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
- * of it, and only another click on the star folds them back: the project, undo and redo, zoom, the queue, models,
- * downloads while there are any, the log and settings; each opens a small panel above the row. What must never be missed stays visible folded: the way back out of depth,
+ * of it, and only another click on the star folds them back: every project (the library), undo and redo, zoom, the
+ * queue, models, downloads while there are any, the log and settings; most open a small panel above the row. What must never be missed stays visible folded: the way back out of depth,
  * and a mark on the star while pictures are being made or have failed.
  */
 import { motion } from '@picreation/starry'
@@ -14,7 +14,6 @@ import { bounds, nodeRect } from '../canvas/geometry'
 import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
-import { isEnter } from '../keys'
 import { costText, MOD, money } from '../labels'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
@@ -22,13 +21,17 @@ import { DeliveryHost, openDelivery } from './ExportCard'
 import { LogPanel } from './LogPanel'
 import { SettingsCard } from './settings/SettingsCard'
 
-type Panel = 'project' | 'queue' | 'zoom' | 'logs'
+type Panel = 'queue' | 'zoom' | 'logs'
+
+/** What only makes sense inside a project, and so leaves the row while the library shows. */
+const PROJECT_ONLY = new Set(['undo', 'redo', 'zoom', 'liked', 'import-recipes', 'export-liked'])
 
 export function Corners({ store, view }: { store: Store; view: View }) {
   const [unfolded, setUnfolded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
+  const library = useStore(store, (s) => s.library)
   const history = useStore(store, (s) => s.history)
   const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const open = useView(view, (v) => v.open !== null)
@@ -66,7 +69,26 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     disabled?: boolean
     mark?: string
   }[] = [
-    { key: 'project', label: '项目', icon: <icon.Folder />, onClick: () => toggle('project'), on: panel === 'project' },
+    {
+      key: 'project',
+      label: library ? '回到当前项目 ⇧P' : '所有项目 ⇧P',
+      icon: <icon.Folder />,
+      onClick: () => {
+        setPanel(null)
+        store.set({ library: !library })
+      },
+      on: library,
+    },
+    ...(library
+      ? [
+          {
+            key: 'open-elsewhere',
+            label: '打开其他位置的项目…',
+            icon: <icon.FolderOpen />,
+            onClick: () => void act.openProject().catch(act.failed),
+          },
+        ]
+      : []),
     {
       key: 'undo',
       label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '没有可撤销的',
@@ -151,8 +173,9 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     },
   ]
   // A downloaded update waits at the front of the row, and the star carries a mark until it is installed.
+  const row = library ? items.filter((item) => !PROJECT_ONLY.has(item.key)) : items
   if (updates.state === 'ready' && shell) {
-    items.unshift({
+    row.unshift({
       key: 'update',
       label: `重启并更新到 ${updates.version}`,
       icon: <icon.Again />,
@@ -182,7 +205,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
           </button>
         )}
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-          {items.map((item, i) => (
+          {row.map((item, i) => (
             <button
               key={item.key}
               className={`icon-button${item.on ? ' on' : ''}`}
@@ -199,7 +222,6 @@ export function Corners({ store, view }: { store: Store; view: View }) {
             </button>
           ))}
         </div>
-        {panel === 'project' && <ProjectMenu store={store} close={close} />}
         {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
         {panel === 'zoom' && <ZoomMenu store={store} view={view} close={close} />}
         {panel === 'logs' && (
@@ -264,38 +286,6 @@ function Item({ children, hint, onClick, disabled }: { children: ReactNode; hint
       <span>{children}</span>
       {hint && <kbd>{hint}</kbd>}
     </button>
-  )
-}
-
-function ProjectMenu({ store, close }: { store: Store; close: () => void }) {
-  const project = useStore(store, (s) => s.project)
-  const [renaming, setRenaming] = useState(false)
-  const failed = act.failed
-  return (
-    <Flyout close={close}>
-      <h3>{project.name}</h3>
-      {renaming ? (
-        <input
-          className="rename"
-          autoFocus
-          defaultValue={project.name}
-          onKeyDown={(e) => {
-            if (isEnter(e)) e.currentTarget.blur()
-          }}
-          onBlur={(e) => {
-            const name = e.currentTarget.value.trim()
-            setRenaming(false)
-            if (name && name !== project.name) void api.renameProject(name).then(() => store.set({ project: { ...project, name } }), failed)
-          }}
-        />
-      ) : (
-        <Item onClick={() => setRenaming(true)}>重命名</Item>
-      )}
-      <Item onClick={() => void api.newProject().catch(failed)}>新建项目</Item>
-      <Item onClick={() => void act.openProject().then(close, failed)}>打开项目…</Item>
-      {shell && <Item onClick={() => void shell?.reveal(project.dir).then(close, failed)}>在文件夹中显示</Item>}
-      <p className="quiet path">{project.dir}</p>
-    </Flyout>
   )
 }
 

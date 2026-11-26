@@ -448,5 +448,7 @@ export interface Hello {
 export const assetUrl = (asset: string): string => `/assets/${asset}`
 /** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
 export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `/thumbs/${width}/${asset}`
+/** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `/library/${key}/thumbs/${width}/${asset}`
 /** The newest preview of a running picture; the count makes each new one a new address, so no cache serves the last. */
 export const previewUrl = (node: string, count: number): string => `/previews/${encodeURIComponent(node)}?v=${count}`

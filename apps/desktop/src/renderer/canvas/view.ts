@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { duration } from '../motion'
-import { clampZoom, ease, zoomAt, type Camera, type Point, type Viewport } from './camera'
+import { ease, zoomAt, zoomBy, type Camera, type Point, type Viewport } from './camera'
 
 export interface Open {
   node: string
@@ -30,6 +30,8 @@ export class View {
    * stack) and whoever set it closes the depth with `closeDepth(ms, true)` when it has.
    */
   beforeClose: (() => boolean) | null = null
+  /** Told whether the camera got where `fly` sent it, or another move took over first. */
+  #landing: ((arrived: boolean) => void) | null = null
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
@@ -41,6 +43,7 @@ export class View {
   }
 
   setCamera(camera: Camera): void {
+    this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     this.camera = camera
@@ -52,7 +55,8 @@ export class View {
    * in on it, so a run of notches is one smooth zoom instead of steps.
    */
   zoomSmoothly(factor: number, at: Point): void {
-    const goal = { z: clampZoom((this.#zoomGoal?.z ?? this.camera.z) * factor), at }
+    const goal = { z: zoomBy(this.#zoomGoal?.z ?? this.camera.z, factor), at }
+    this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = goal
     if (duration('glide', 1) === 0) {
@@ -77,6 +81,7 @@ export class View {
 
   /** Lets the canvas carry on at `velocity` (px/ms) after a drag and slow down, as a thrown sheet would. */
   coast(velocity: Point): void {
+    this.#land(false)
     cancelAnimationFrame(this.#animation)
     if (duration('coast', 1) === 0) return
     let v = velocity
@@ -112,6 +117,23 @@ export class View {
         this.camera = { x: from.x + (target.x - from.x) * k, y: from.y + (target.y - from.y) * k, z: from.z + (target.z - from.z) * k }
       },
     )
+  }
+
+  /**
+   * `glide`, resolving true once the camera is at `target`, or false as soon as another move of the camera, such as the
+   * user's, takes over: whatever was to follow the flight should then not happen.
+   */
+  fly(target: Camera, ms: number): Promise<boolean> {
+    this.glide(target, ms)
+    return new Promise((resolve) => {
+      this.#landing = resolve
+    })
+  }
+
+  #land(arrived: boolean): void {
+    const landing = this.#landing
+    this.#landing = null
+    landing?.(arrived)
   }
 
   /** Swings the camera into a picture's depth, facing `layer`, or back out of it. */
@@ -163,6 +185,7 @@ export class View {
   }
 
   #tween<T>(ms: number, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
+    this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     const from = init()
@@ -174,6 +197,7 @@ export class View {
       if (t >= 1) done?.()
       else this.#animation = requestAnimationFrame(frame)
       this.#emit()
+      if (t >= 1) this.#land(true)
     }
     this.#animation = requestAnimationFrame(frame)
   }

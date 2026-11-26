@@ -1,0 +1,239 @@
+/**
+ * The library: one zoom level above the open project, where every project is an island in the same world and under the
+ * same camera as the pictures were. Asked for, the canvas trades the project's camera for the library's, which shows the
+ * same thing, and its pictures for their island's miniature, then flies out; flying into an island opens its project,
+ * whose page then loads framed as the flight ended.
+ */
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ProjectDocument } from '@picreation/core'
+import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
+import { miniatureOf } from '@picreation/kernel/shared/miniature'
+import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import * as icon from '../../icons'
+import { useStore, type Store } from '../../store'
+import { framing, type Camera, type Point, type Rect } from '../camera'
+import type { View } from '../view'
+import { islandsOf, newIsland, onIsland, overview, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
+
+const NOWHERE: Rect = { x: 0, y: 0, w: 0, h: 0 }
+/** How long the flights out of a project and into an island take, before the motion preferences. */
+const OUT_MS = 640
+const IN_MS = 560
+
+/** The library camera at the end of a flight into `island`: the camera the page of its project starts with. */
+const landing = (island: Placed, bounds: Rect, view: View): Camera =>
+  toLibraryCamera(framing(bounds.w > 0 && bounds.h > 0 ? bounds : null, view.viewport), island)
+
+export interface LibraryState {
+  /** The world shows the library, under its own camera, instead of the project. */
+  shown: boolean
+  islands: Island[]
+  /** The folder of the island selected. */
+  selected: string | null
+  select(dir: string | null): void
+  /** Flies into `island` and opens its project; the open project's island leads back to where the project was left. */
+  open(island: Island): void
+  /** Flies into a new island at `at`, in the library, and makes a new project. */
+  create(at: Point): void
+  /** The island of the project being made. */
+  ghost: Placed | null
+  /** Drops a project whose folder is gone from those opened last. */
+  forget(dir: string): void
+  /** The camera of the project behind the library: the star field follows it, so it never jumps when they trade. */
+  projectCamera(): Camera
+}
+
+/**
+ * The library's state for the canvas. It follows `store.state.library`: asked for, it calls `prepare`, which closes
+ * what the project has open and may refuse, then flies out; no longer asked for, it flies back to where the project
+ * was left. A flight the user takes over leaves the camera with them, in the library.
+ */
+export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepare: () => boolean): LibraryState {
+  // Read when the library is asked for, as the canvas is then.
+  const ready = useRef(prepare)
+  useLayoutEffect(() => {
+    ready.current = prepare
+  })
+  const wanted = useStore(store, (s) => s.library)
+  const project = useStore(store, (s) => s.project)
+  /** The project's camera when the library was entered; null while the project shows. */
+  const [back, setBack] = useState<Camera | null>(null)
+  const [summaries, setSummaries] = useState<ProjectSummary[]>([])
+  const [selected, select] = useState<string | null>(null)
+  const [ghost, setGhost] = useState<Placed | null>(null)
+
+  const islands = useMemo(() => {
+    if (!back) return []
+    const listed = summaries.find((s) => s.open)
+    // The open project as the page has it, so its island holds what the canvas held a frame before.
+    const current: ProjectSummary = {
+      ...(listed ?? { key: '', modified: 0, format: 0, bytes: 0 }),
+      dir: project.dir,
+      name: project.name,
+      open: true,
+      ...miniatureOf(Object.values(doc.nodes)),
+    }
+    return islandsOf(summaries, current)
+  }, [back, summaries, project, doc])
+  const here = useRef<Island | null>(null)
+  here.current = islands[0] ?? null
+
+  const list = useCallback(() => void api.listProjects().then(setSummaries, act.failed), [])
+
+  /** Set once a flight back lands: the camera the project then takes again, in the same frame its pictures return. */
+  const returning = useRef<Camera | null>(null)
+  const leaving = useRef(false)
+  useLayoutEffect(() => {
+    if (wanted && !back && !leaving.current) {
+      if (!ready.current()) {
+        store.set({ library: false })
+        return
+      }
+      select(null)
+      setBack(view.camera)
+      list()
+    } else if (!wanted && back && here.current && !leaving.current) {
+      leaving.current = true
+      const from = back
+      void view.fly(toLibraryCamera(from, here.current), OUT_MS).then((arrived) => {
+        leaving.current = false
+        if (!arrived) store.set({ library: true })
+        else {
+          returning.current = from
+          setBack(null)
+        }
+      })
+    }
+  }, [wanted, back, store, view, list])
+
+  // The camera is traded in the commit that trades the pictures for the islands, and back, before it is painted.
+  useLayoutEffect(() => {
+    if (back) {
+      const island = here.current
+      if (!island) return
+      view.setCamera(toLibraryCamera(back, island))
+      void view.fly(overview(view.viewport), OUT_MS)
+    } else if (returning.current) {
+      view.setCamera(returning.current)
+      returning.current = null
+    }
+  }, [back, view])
+
+  const open = useCallback(
+    (island: Island) => {
+      const p = island.project
+      select(p.dir)
+      if (p.open) {
+        store.set({ library: false })
+        return
+      }
+      if (p.missing) return
+      const before = view.camera
+      void view.fly(landing(island, p.bounds, view), IN_MS).then(
+        (arrived) =>
+          arrived &&
+          api.openProject(p.dir).catch((error: unknown) => {
+            act.failed(error)
+            view.glide(before, IN_MS)
+          }),
+      )
+    },
+    [store, view],
+  )
+
+  const create = useCallback(
+    (at: Point) => {
+      const place = newIsland(at)
+      const before = view.camera
+      select(null)
+      setGhost(place)
+      void view.fly(landing(place, NOWHERE, view), IN_MS).then((arrived) => {
+        if (!arrived) {
+          setGhost(null)
+          return
+        }
+        return api.newProject().catch((error: unknown) => {
+          setGhost(null)
+          act.failed(error)
+          view.glide(before, IN_MS)
+        })
+      })
+    },
+    [view],
+  )
+
+  const projectCamera = useCallback(() => {
+    const island = here.current
+    return back && island ? toProjectCamera(view.camera, island) : view.camera
+  }, [back, view])
+
+  const forget = useCallback((dir: string) => void api.forgetProject(dir).then(list, act.failed), [list])
+
+  return { shown: back !== null, islands, selected, select, open, create, ghost, forget, projectCamera }
+}
+
+const DAY = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
+const DATE = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
+const dateOf = (ms: number) => (new Date(ms).getFullYear() === new Date().getFullYear() ? DAY : DATE).format(ms)
+
+/**
+ * Every island in library units, inside the world, so the camera moves them like pictures: each a miniature of its
+ * project's largest pictures where they lie, with its name and date at a fixed size on screen under it.
+ */
+export function Library({ library, zoom }: { library: LibraryState; zoom: number }) {
+  return (
+    <div className="library">
+      {library.islands.map((island) => (
+        <IslandCard
+          key={island.project.dir}
+          island={island}
+          selected={library.selected === island.project.dir}
+          zoom={zoom}
+          forget={() => library.forget(island.project.dir)}
+        />
+      ))}
+      {library.ghost && <div className="island ghost" style={place(library.ghost.rect)} />}
+    </div>
+  )
+}
+
+const place = (r: Rect) => ({ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h })
+
+function IslandCard({ island, selected, zoom, forget }: { island: Island; selected: boolean; zoom: number; forget(): void }) {
+  const { project: p, rect, content } = island
+  const k = rect.w / content.w
+  // The open project's pictures are this page's own; another's are asked for by its key, never by its folder.
+  const src = (asset: string, width: number) => {
+    const w = steppedWidth(width, window.devicePixelRatio) ?? THUMB_WIDTHS.at(-1)!
+    return p.open ? thumbUrl(asset, w) : libraryThumbUrl(p.key, asset, w)
+  }
+  const note = p.open ? '当前项目' : p.missing ? '找不到这个文件夹' : (p.problem ?? dateOf(p.modified))
+  return (
+    <div
+      className={`island${p.open ? ' open' : ''}${selected ? ' selected' : ''}${p.missing ? ' missing' : ''}`}
+      data-island={p.dir}
+      style={place(rect)}
+    >
+      {p.layout.map((item, i) => {
+        const at = onIsland(item, island)
+        const box = { left: at.x - rect.x, top: at.y - rect.y, width: item.w * k, height: item.h * k }
+        return item.thumb ? (
+          <img key={i} className="island-picture" src={src(item.thumb, box.width * zoom)} style={box} alt="" draggable={false} />
+        ) : (
+          <span key={i} className="island-picture" style={box} />
+        )
+      })}
+      <div className="island-label">
+        <span className="island-name">{p.name}</span>
+        <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
+        {p.missing && (
+          <icon.IconButton label="从列表移除" small onClick={forget}>
+            <icon.Close size={14} />
+          </icon.IconButton>
+        )}
+      </div>
+    </div>
+  )
+}
