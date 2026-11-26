@@ -159,13 +159,20 @@ test.describe('on a touch screen', () => {
   test.use({ hasTouch: true })
 
   type Finger = { x: number; y: number; id: number }
-  /** Fingers on the page's screen, through the DevTools protocol: Playwright's own touchscreen only taps. */
+  /**
+   * Fingers on the page's screen, through the DevTools protocol: Playwright's own touchscreen only taps. The events
+   * carry their own clock, one frame apart, so a finger is never held long enough for a long press however long the
+   * test takes between them.
+   */
   async function touchscreen(page: Page) {
     const cdp = await page.context().newCDPSession(page)
+    let seconds = Date.now() / 1000
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Finger[]) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp: (seconds += 0.016) })
     return {
       /** The fingers now on the screen: one missing from the last call is lifted, one new is put down. */
-      on: (type: 'touchStart' | 'touchMove', touchPoints: Finger[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }),
-      lift: () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+      on: (type: 'touchStart' | 'touchMove', touchPoints: Finger[]) => send(type, touchPoints),
+      lift: () => send('touchEnd', []),
     }
   }
   /** The one finger on the screen, at `from`, moved on by `by` in steps and left on the screen. */
