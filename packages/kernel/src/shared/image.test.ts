@@ -14,6 +14,7 @@ import {
   OUT,
   pastBudget,
   projectCost,
+  recipeSchema,
   resultSchema,
   runBlocker,
   type ImageParams,
@@ -44,6 +45,7 @@ const recipe: Recipe = {
   fps: 24,
   strength: 0.6,
   control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+  refs: [],
 }
 
 /** A well-formed asset id that differs for each picture and result. */
@@ -298,6 +300,13 @@ describe('resultSchema', () => {
   it('reads a result stored before results recorded when, how fast and by what they were made', () => {
     const old = { asset: `${'0'.repeat(64)}.png`, width: 1024, height: 768, made: { recipe, inputs: [], seed: 7 } }
     expect(resultSchema.parse(old)).toEqual(old)
+  })
+})
+
+describe('recipeSchema', () => {
+  it('reads a recipe stored before recipes kept the models they name by hash, as naming none', () => {
+    const { refs: _, ...old } = recipe
+    expect(recipeSchema.parse(old).refs).toEqual([])
   })
 })
 

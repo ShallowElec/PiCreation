@@ -2,7 +2,7 @@
   "name": "@picreation/plugin-formats-basic",
   "version": "0.1.0",
   "private": true,
-  "description": "Writes a picture's recipe into its PNG, JPEG or WebP file, in the forms other image tools read.",
+  "description": "Writes a picture's recipe into its PNG, JPEG or WebP file, in the forms other image tools read, and reads the recipes those tools write.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p ."

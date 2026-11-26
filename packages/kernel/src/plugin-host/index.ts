@@ -1,6 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
-// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `command:<id>`, `ui:<method>`). The kernel forks
-// one per plugin with host code, with an IPC channel; see protocol.ts.
+// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `importer:<id>`, `command:<id>`, `ui:<method>`). The
+// kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   Backend,
   ComponentId,
@@ -13,6 +13,7 @@ import type {
   ExportMeta,
   GenerateRequest,
   GpuDevice,
+  Importer,
   JobState,
   Json,
   Library,
@@ -256,6 +257,15 @@ function exporterTarget(target: string, exporter: Exporter): TargetHandler {
   }
 }
 
+/** Target `importer:<id>`: `read(file, mime)`. */
+function importerTarget(target: string, importer: Importer): TargetHandler {
+  return async (method, args) => {
+    if (method !== 'read') throw unsupported(target, method)
+    const [file, mime] = args as [string, string]
+    return importer.read(file, mime)
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
@@ -357,6 +367,14 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         const target = `exporter:${id}`
         if (targets.has(target)) throw new Error(`exporter ${id} is already registered`)
         targets.set(target, exporterTarget(target, exporter))
+      },
+    },
+    importers: {
+      register: (id, importer) => {
+        if (!plugin.importers.includes(id)) throw new Error(`importer ${id} is not declared in the manifest`)
+        const target = `importer:${id}`
+        if (targets.has(target)) throw new Error(`importer ${id} is already registered`)
+        targets.set(target, importerTarget(target, importer))
       },
     },
   }

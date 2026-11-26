@@ -7,11 +7,15 @@ import type { KernelParts } from '../parts'
 import { Project } from '../project'
 import type { assetsCalls } from '../shared/calls/assets'
 import { ASSET_ID, defaultRecipe } from '../shared/image'
+import { applyRefs } from '../shared/refs'
 import { KernelError, type Handlers } from '../shared/rpc'
+
+/** The file type of a stored picture, by its extension. */
+const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
 
 const total = (files: AssetFile[]) => ({ count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) })
 
-export function assetsRoutes({ current, backends, settings, shares }: KernelParts): Handlers<typeof assetsCalls> {
+export function assetsRoutes({ current, backends, settings, shares, formats, library }: KernelParts): Handlers<typeof assetsCalls> {
   /** The open project and the files of it nothing uses. */
   async function unused() {
     const s = current()
@@ -29,8 +33,9 @@ export function assetsRoutes({ current, backends, settings, shares }: KernelPart
       const backend = backends.info()
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
       const base = { ...defaultRecipe(settings(), backend), width: fit(width), height: fit(height) }
-      const found = embeddedRecipe(meta, base, backend)
-      return found ? { width, height, ...found } : { width, height, recipe: null }
+      const found = await embeddedRecipe(formats, path, PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? '', base, backend)
+      if (!found) return { width, height, recipe: null }
+      return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
     async adoptAssets(from, assets) {
       const s = current()

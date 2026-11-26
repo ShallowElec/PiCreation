@@ -105,6 +105,7 @@ const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageP
     fps: 24,
     strength: 0.6,
     control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+    refs: [],
     ...overrides,
   },
   results: [],

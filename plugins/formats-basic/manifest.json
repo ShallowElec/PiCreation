@@ -10,6 +10,12 @@
       { "id": "jpeg-xmp", "name": "JPEG 配方（XMP）", "mime": ["image/jpeg"] },
       { "id": "png-text", "name": "PNG 配方（文本块）", "mime": ["image/png"] },
       { "id": "webp-xmp", "name": "WebP 配方（XMP）", "mime": ["image/webp"] }
+    ],
+    "importers": [
+      { "id": "a1111", "name": "A1111 / Forge 参数", "mime": ["image/png", "image/jpeg", "image/webp"], "order": 1 },
+      { "id": "comfyui", "name": "ComfyUI 工作流", "mime": ["image/png"], "order": 3 },
+      { "id": "invoke", "name": "InvokeAI 元数据", "mime": ["image/png"], "order": 2 },
+      { "id": "picreation", "name": "PiCreation 配方", "mime": ["image/png", "image/jpeg", "image/webp"], "order": 0 }
     ]
   }
 }

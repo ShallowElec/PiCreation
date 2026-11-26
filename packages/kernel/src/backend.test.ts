@@ -27,6 +27,7 @@ const recipe: Recipe = {
   fps: 24,
   strength: 0.6,
   control: { adapter: '', kind: 'depth', strength: 0.8, start: 0, end: 0.5 },
+  refs: [],
 }
 
 const catalog = { controls: [{ id: 'adapter.safetensors', name: 'a', kinds: ['depth'] }] }

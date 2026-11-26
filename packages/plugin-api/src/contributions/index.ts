@@ -7,6 +7,7 @@ import { depthCards } from './depthCards'
 import { detailSections } from './detailSections'
 import { editSteps } from './editSteps'
 import { exporters } from './exporters'
+import { importers } from './importers'
 import { keybindings } from './keybindings'
 import { menus } from './menus'
 import { mirrors } from './mirrors'
@@ -28,6 +29,7 @@ export const KINDS = {
   detailSections,
   editSteps,
   exporters,
+  importers,
   keybindings,
   menus,
   mirrors,
