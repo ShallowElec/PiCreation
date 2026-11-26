@@ -2164,8 +2164,41 @@ input.number {
   padding: 7px 12px;
 }
 
-.settings-card .pref-input.budget {
+.settings-card .pref-input.budget,
+.settings-card .pref-input.remote-port {
   width: 7em;
+}
+
+/* A paragraph in a group where a setting would be: what to do elsewhere, with the commands to type. */
+.settings-text {
+  margin: 0;
+  padding: 16px 22px;
+  color: var(--sr-t2);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.settings-text code {
+  color: var(--sr-t1);
+  font:
+    12.5px ui-monospace,
+    'JetBrains Mono',
+    'Cascadia Mono',
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+}
+
+/* A pairing code, read across a room and typed on a phone: large, in two groups of three, digits of equal width. */
+.pair-code {
+  margin: 6px 0 4px;
+  color: var(--sr-t1);
+  font-size: 44px;
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  white-space: pre;
 }
 
 .model-filter input:focus,

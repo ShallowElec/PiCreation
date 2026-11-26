@@ -15,6 +15,7 @@ import { Models } from './Models'
 import { Motion } from './Motion'
 import { NewPictures } from './NewPictures'
 import { PluginList } from './Plugins'
+import { Remote } from './Remote'
 import { ShareList } from './Shares'
 import { Storage } from './Storage'
 
@@ -80,6 +81,13 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '分享',
     intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
     Component: ShareList,
+  },
+  {
+    id: 'remote',
+    group: '应用',
+    name: '远程访问',
+    intro: '让同一网络中的手机、平板或另一台电脑打开这个画布：开启访问，再用一次性的配对码连接每台设备。',
+    Component: Remote,
   },
   {
     id: 'about',

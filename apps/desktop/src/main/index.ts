@@ -18,6 +18,7 @@ import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { trackSessions } from './proxy'
+import { security, type AdminCalls } from './remote'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
 
@@ -49,13 +50,16 @@ const sites = siteBrowser({
   downloadModel: (request) => rpc('downloadModel', request),
 })
 
+/** Calls the admin channel; the launch token does not open it, but the secret the kernel wrote at this start does. */
+function admin<N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>): ReturnType<AdminCalls[N]> {
+  return readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8').then((secret) =>
+    callKernel(`admin/${name}`, `Admin ${secret}`, args),
+  ) as ReturnType<AdminCalls[N]>
+}
+
 const rollbackKernel: RollbackKernel = {
   previous: () => callKernel<Install | null>('rpc/installs', `Bearer ${token}`, []),
-  // The launch token does not open the admin channel; its secret is the one the kernel wrote at this start.
-  downgrade: async (to, force) =>
-    callKernel('admin/projects.downgrade', `Admin ${await readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8')}`, [
-      { to, force },
-    ]),
+  downgrade: (to, force) => admin('projects.downgrade', { to, force }),
 }
 
 const updates = new Updates(
@@ -207,6 +211,18 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.resumeUpdates, () => updates.resume())
   ipcMain.handle(shellChannels.openSite, (_event, site: unknown) => sites.open(site))
   ipcMain.handle(shellChannels.clearSiteSession, (_event, site: unknown) => sites.clear(site))
+  const access = security(admin, () => window)
+  // Only the app's own window may ask: a model site's window has a preload of its own and no business here.
+  const fromWindow =
+    <A extends unknown[], R>(call: (...args: A) => R) =>
+    (event: Electron.IpcMainInvokeEvent, ...args: A) => {
+      if (!window || event.sender !== window.webContents) throw new Error('only the app window may change who reaches the kernel')
+      return call(...args)
+    }
+  ipcMain.handle(shellChannels.remote, fromWindow(access.remote))
+  ipcMain.handle(shellChannels.setRemote, fromWindow(access.setRemote))
+  ipcMain.handle(shellChannels.pair, fromWindow(access.pair))
+  ipcMain.handle(shellChannels.createToken, fromWindow(access.createToken))
 }
 
 async function openWindow(port: number, token: string): Promise<void> {
