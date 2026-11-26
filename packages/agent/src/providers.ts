@@ -1,3 +1,4 @@
+import type { StreamFn } from '@earendil-works/pi-agent-core'
 import { createModels, type Api, type AuthInteraction, type AuthType, type Model, type Provider } from '@earendil-works/pi-ai'
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai'
@@ -67,6 +68,10 @@ export interface AgentModels {
   logout(id: string): Promise<void>
   /** The model to use: `model` when given, else the newest one the provider's rule finds. */
   resolve(id: string, model?: string): Promise<Model<Api>>
+  /** Whether the provider's requests are metered or paid by the person's plan, as its data says. */
+  billing(id: string): LoginProvider['billing']
+  /** Sends a request for a model `resolve` gave, with the login kept in the vault; pi's agent loop calls it. */
+  stream: StreamFn
 }
 
 export function createAgentModels(o: { providers: readonly LoginProvider[]; secrets: AgentSecrets }): AgentModels {
@@ -123,5 +128,7 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
       if (!found) throw new Error(`${entry.name} has no model ${wanted}`)
       return found
     },
+    billing: (id) => find(id).billing,
+    stream: (model, context, options) => models.streamSimple(model, context, options),
   }
 }
