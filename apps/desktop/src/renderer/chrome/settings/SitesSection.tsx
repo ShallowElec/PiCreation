@@ -2,11 +2,10 @@
  * The model sites the plugins turned on, one group each: the API token the kernel signs in to the site with, and
  * signing out of it, in the kernel and in the desktop app's window for the site.
  */
-import { useEffect, useState } from 'react'
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import * as act from '../../actions'
-import { api } from '../../bridge'
+import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { CredentialRow } from './pluginFields'
@@ -40,16 +39,13 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
 
 export function SitesSection({ store }: { store: Store }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const { entries } = useStore(store, (s) => s.contributions)
-  const [sites, setSites] = useState<SiteShellRule[] | null>(null)
-  // The sites are those of the plugins turned on, so they are read again whenever the contributions change.
-  useEffect(() => {
-    let current = true
-    void api.siteRules().then((rules) => current && setSites(rules), act.failed)
-    return () => {
-      current = false
-    }
-  }, [entries])
+  const { rules: sites, problem } = useSiteRules(store)
+  if (problem)
+    return (
+      <Group>
+        <Row label="读不到网站列表" note={problem} />
+      </Group>
+    )
   if (!sites) return null
   const tokenOf = ({ token }: SiteShellRule) =>
     token && plugins.find((p) => p.id === token.plugin)?.credentials.find((c) => c.key === token.credential)

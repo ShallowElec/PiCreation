@@ -1796,6 +1796,49 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* The model sites panel (chrome/SitesFlyout.tsx): the sites, the address field, and the files a pasted page offers. */
+.flyout .sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 8px -4px;
+}
+
+.flyout .sites a {
+  text-decoration: none;
+}
+
+/* Below the icon and from its left edge: above it or centred, the panel's own edge would cut the tooltip off. */
+.flyout .sites [data-tip]::after {
+  left: 0;
+  top: calc(100% + 6px);
+  bottom: auto;
+  transform: translateY(-4px);
+}
+
+.flyout .sites [data-tip]:hover::after {
+  transform: none;
+}
+
+.site-glyph {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.flyout .site-address {
+  margin-bottom: 6px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sr-s2);
+  outline: none;
+}
+
+.flyout .offer-name {
+  margin-top: 4px;
+  color: var(--sr-t1);
+}
+
 /* A question from the kernel (ask/AskCard.tsx): out of the star like a panel, over settings and every other card,
    since it may hold up what the user asked for. */
 .flyout.ask {

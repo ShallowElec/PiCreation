@@ -16,11 +16,16 @@ function explain(outcome: Extract<Outcome, { ok: false }>): string {
   return '没做成，这一步没有生效'
 }
 
-/** Says why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
+/** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
+export function reason(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+}
+
+/** Says in a toast why a call to the kernel or the shell failed. */
 export function failed(error: unknown): void {
   console.error(error)
-  const text = error instanceof Error ? error.message : String(error)
-  toast(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+  toast(reason(error))
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */
