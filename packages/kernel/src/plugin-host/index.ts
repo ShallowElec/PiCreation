@@ -27,12 +27,13 @@ import type {
   StepRunContext,
 } from '@picreation/plugin-api'
 import { randomUUID } from 'node:crypto'
-import { basename, dirname } from 'node:path'
 import { createProvider } from '@picreation/provider-kit'
 import { codec, writePicture } from '../codec.ts'
 import { download, sourcesOf, useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
+import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
+import { processClient } from './process.ts'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, StepRunScope, Topics } from './protocol.ts'
 
 /** A plugin whose activation never settles is reported as failed rather than left starting. */
@@ -81,6 +82,8 @@ function request(method: string, ...args: unknown[]): Promise<unknown> {
 /** Tells the kernel's facade something that needs no answer; the kernel logs it if it fails. */
 const notify = (method: string, ...args: unknown[]) => send({ type: 'api', method, args })
 
+const processes = processClient({ request, notify })
+
 /** Settles whoever waits for a download that ended. */
 function settle(id: string): void {
   const d = downloads.find((d) => d.id === id)
@@ -123,6 +126,7 @@ const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
     credentials = next
     for (const listener of credentialListeners) listener()
   },
+  ...processes.topics,
 }
 
 function receive<T extends keyof Topics>(topic: T, payload: Topics[T]): void {
@@ -175,15 +179,7 @@ function downloadsFor(plugin: string): DownloadQueue {
 const need = async (id: ComponentId) => (await request('components.need', id)) as string
 
 /** See PluginServices.components.env. */
-async function libraryEnv(ids: ComponentId[]): Promise<Record<string, string | undefined>> {
-  const dirs = await Promise.all(ids.map(need))
-  if (process.platform !== 'win32') {
-    return { ...process.env, LD_LIBRARY_PATH: [...dirs, process.env['LD_LIBRARY_PATH']].filter(Boolean).join(':') }
-  }
-  // CUDA on Windows is found under CUDA_PATH\\bin (or bin\\x64), not by a DLL's bare name.
-  const cuda = dirs[0] && (basename(dirs[0]) === 'x64' ? dirname(dirname(dirs[0])) : dirname(dirs[0]))
-  return { ...process.env, PATH: [...dirs, process.env['PATH']].filter(Boolean).join(';'), ...(cuda ? { CUDA_PATH: cuda } : {}) }
-}
+const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all(ids.map(need)), process.env)
 
 /**
  * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `balance(credentials)`,
@@ -276,7 +272,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
     log: (message, level) => send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
     dataDir: plugin.dataDir,
-    components: { need, env: libraryEnv },
+    components: { need, env: componentsEnv },
     gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
     models: modelsFor(),
     downloads: downloadsFor(plugin.id),
@@ -295,6 +291,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
       },
     },
     archive: { extract: (archive, into) => extract(archive, into) },
+    process: processes.service,
     providers: { define: (definition, hooks) => createProvider(definition, hooks) },
     settings: {
       get: (key) => settings[key],

@@ -15,6 +15,7 @@ import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
+import { ProcessSupervisor } from './processes'
 import type { PluginEvent } from './shared/api'
 import { DEFAULT_NET, Workspace } from './workspace'
 
@@ -82,8 +83,27 @@ export function activate(context) {
 }`
 
 /**
+ * `start` runs a program that waits forever, through context.process, and answers where it stands once it is up;
+ * `replace` lets it go and starts another the same way; `crash` exits.
+ */
+const PROC = `let program
+export function activate(context) {
+  const start = async () => {
+    program = context.process.supervise({ name: 'idle', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1 << 30)'] })
+    await program.ready()
+    return program.state()
+  }
+  context.handle('start', start)
+  context.handle('replace', async () => {
+    await program.dispose()
+    return start()
+  })
+  context.handle('crash', () => process.exit(3))
+}`
+
+/**
  * A manager over a plugin `test.<name>` with each of `sources` as its host code, where `a` and `b` declare backends of
- * those names; resolves once all are active.
+ * those names and `proc` the process capability; resolves once all are active.
  */
 async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[] }> {
   for (const [name, source] of Object.entries(sources)) {
@@ -96,6 +116,7 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
       engines: { '@picreation/plugin-api': '^0.5.0' },
       host: 'host.mjs',
       contributes: name in BACKENDS ? { backends: [{ id: name, name }] } : {},
+      ...(name === 'proc' ? { capabilities: { process: { reason: '运行测试程序' } } } : {}),
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -113,13 +134,14 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
   const events: PluginEvent[] = []
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const net = new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} })
+  const components = new Components(join(data, 'components'), net, () => {})
   plugins = new PluginManager({
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
     vault: { load: async () => ({}), save: async () => {} },
     prefs,
     logs,
-    components: new Components(join(data, 'components'), net, () => {}),
+    components,
     gpu: { devices: async () => [] },
     backends,
     library: new ModelLibrary(
@@ -132,6 +154,12 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
     queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }, net),
     contributions,
     steps: new EditSteps({ contributions, invoke: () => Promise.reject(new Error('not used')), backends, codec, assetPath: () => null }),
+    processes: new ProcessSupervisor({
+      log: (source, level, message) => logs.add(source, level, message),
+      net,
+      components,
+      changed: () => {},
+    }),
     net: () => DEFAULT_NET,
     execute: () => {
       throw new Error('no plugin here edits a document')
@@ -189,6 +217,44 @@ describe('PluginManager', () => {
     vi.advanceTimersByTime(1_000)
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     expect(await pidOf(calls)).toBe(pid)
+  })
+
+  /** Starts plugin `test.proc`'s program, and answers its pid. */
+  async function program(): Promise<number> {
+    const { plugins } = await start({ proc: PROC })
+    expect(await plugins.pluginCall('test.proc', 'start', [])).toBe('ready')
+    const [started] = plugins.info().plugins.find((p) => p.id === 'test.proc')!.processes
+    expect(started).toMatchObject({ name: 'idle', state: 'ready' })
+    return started!.pid!
+  }
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      // ESRCH: no such process, which is the answer.
+      return false
+    }
+  }
+
+  it('turning a plugin off stops the programs it runs', async () => {
+    const pid = await program()
+    await plugins!.enable('test.proc', false)
+    expect(alive(pid)).toBe(false)
+  })
+
+  it('a program the plugin replaced is listed no more', async () => {
+    const pid = await program()
+    expect(await plugins!.pluginCall('test.proc', 'replace', [])).toBe('ready')
+    const listed = plugins!.info().plugins.find((p) => p.id === 'test.proc')!.processes
+    expect(listed).toEqual([expect.objectContaining({ name: 'idle', state: 'ready' })])
+    expect(listed[0]!.pid).not.toBe(pid)
+    expect(alive(pid)).toBe(false)
+  })
+
+  it('a plugin’s programs stop when its process crashes', async () => {
+    const pid = await program()
+    await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('插件进程意外退出')
+    await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
   })
 
   describe('the page’s calls and events', () => {

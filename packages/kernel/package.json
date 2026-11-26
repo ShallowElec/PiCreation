@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./shared/*": "./src/shared/*.ts",
     "./sites/kit": "./src/sites/kit.ts",
+    "./testing": "./src/testing.ts",
     "./package.json": "./package.json"
   },
   "bin": {

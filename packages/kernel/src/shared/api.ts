@@ -13,6 +13,7 @@ import type {
   LibraryState,
   LogLevel,
   ModelChoice,
+  ProcessState,
   RequestDescription,
 } from '@picreation/plugin-api'
 import type { PendingAsk } from './ask'
@@ -183,6 +184,18 @@ export interface PluginInfo {
   reason?: string
   settings: PluginSetting[]
   credentials: CredentialInfo[]
+  /** The programs the kernel keeps running for it (`context.process`). */
+  processes: PluginProcess[]
+}
+
+/** A program kept running for a plugin, as settings show it. */
+export interface PluginProcess {
+  name: string
+  state: ProcessState
+  pid?: number
+  port?: number
+  /** Why it last went down, while it is not running. */
+  lastError?: string
 }
 
 export interface Plugins {

@@ -28,6 +28,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { pluginApi, type PluginCaller } from './pluginApi'
 import { NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
+import type { ProcessSupervisor } from './processes'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
@@ -95,6 +96,8 @@ export interface PluginManagerOptions {
   contributions: Contributions
   /** The edit-step runs under way, whose redraws and engine calls the plugins running them ask for. */
   steps: StepRuns
+  /** The programs run for plugins, which stop with their plugin's process. */
+  processes: ProcessSupervisor
   net(): NetSettings
   /** Runs a command a plugin sends on the open project's document. */
   execute(invocation: Invocation): Outcome
@@ -128,7 +131,7 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, logs, components, gpu, backends, library, queue, steps, execute } = options
+    const { dataDir, logs, components, gpu, backends, library, queue, steps, execute, processes } = options
     const api = pluginApi({
       dataDir,
       backends,
@@ -138,6 +141,8 @@ export class PluginManager {
       queue,
       steps,
       execute,
+      processes,
+      tell: (plugin, topic, payload) => this.#hosts.get(plugin)?.event(topic, payload),
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
     this.#events = {
@@ -148,6 +153,8 @@ export class PluginManager {
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args) => api.call(this.#caller(plugin), method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
+      // A crash too: the programs of a process that is gone are nobody's, and a restarted one starts its own.
+      exited: (plugin) => void processes.stopOwner(plugin),
     }
     const hostOf = (backend: string): PluginHost => {
       const plugin = this.#declared.find((d) => d.id === backend)?.plugin
@@ -242,6 +249,7 @@ export class PluginManager {
           ...(status?.state === 'failed' ? { reason: status.reason } : {}),
           settings: this.settingsOf(manifest.id),
           credentials: this.credentialsInfo(manifest.id),
+          processes: this.#o.processes.list(manifest.id),
         }
       }),
       problems: this.#problems,
@@ -309,7 +317,7 @@ export class PluginManager {
         if (wanted.has(id) && id !== restart) return []
         this.#hosts.delete(id)
         this.#closeGate(id)
-        return [host.stop()]
+        return [this.#stopHost(id, host)]
       }),
     )
     const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
@@ -347,6 +355,12 @@ export class PluginManager {
     this.#o.changed(this.info())
   }
 
+  /** Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. */
+  async #stopHost(id: string, host: PluginHost | undefined): Promise<void> {
+    await host?.stop()
+    await this.#o.processes.stopOwner(id)
+  }
+
   /** Who a call from `plugin`'s process comes from, as the kernel knows the plugin, never as the process says. */
   #caller(plugin: string): PluginCaller {
     const found = this.#found.find((p) => p.manifest.id === plugin)
@@ -370,7 +384,7 @@ export class PluginManager {
     const hosts = [...this.#hosts.values()]
     this.#hosts.clear()
     for (const id of [...this.#gates.keys()]) this.#closeGate(id)
-    return Promise.all(hosts.map((host) => host.stop())).then(() => undefined)
+    return Promise.all(hosts.map((host) => host.stop())).then(() => this.#o.processes.close())
   }
 
   /** The proxy changed. */
@@ -541,11 +555,11 @@ export class PluginManager {
     if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
     if (this.#isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')
     await this.#serially(async () => {
-      // Its process stops first, so none of its files is in use while the folder is deleted (Windows refuses that).
+      // Its process and programs stop first, so none of its files is in use while the folder is deleted (Windows refuses that).
       const host = this.#hosts.get(id)
       this.#hosts.delete(id)
       this.#closeGate(id)
-      await host?.stop()
+      await this.#stopHost(id, host)
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()
       await this.#start()

@@ -14,6 +14,8 @@ import { requestSchema, within, type Downloads } from './downloads'
 import type { Gpu } from './gpu/probe'
 import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
+import type { Topics } from './plugin-host/protocol'
+import { processSpecSchema, runSpecSchema, type ProcessOwner, type ProcessSupervisor } from './processes'
 import { absolutePath } from './shared/rpc'
 
 export interface PluginCaller {
@@ -81,6 +83,10 @@ export interface PluginApiServices {
   declares(plugin: string, backend: string): boolean
   /** Runs a command on the open project's document. */
   execute(invocation: Invocation): Outcome
+  /** The programs run for plugins (`context.process`). */
+  processes: ProcessSupervisor
+  /** Tells `plugin`'s process what one of its programs did. */
+  tell<T extends 'process.line' | 'process.state'>(plugin: string, topic: T, payload: Topics[T]): void
 }
 
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
@@ -121,6 +127,13 @@ const OUTCOME_CODE: Partial<Record<Extract<Outcome, { ok: false }>['code'], Refu
   invalid_args: 'invalid',
 }
 
+/** The id a plugin's process gives a program it asks for, to name it in later calls and in the events about it. */
+const handleSchema = z.string().min(1).max(100)
+
+/** What the programs run for `caller` get to know of it. */
+const ownerOf = ({ id, capabilities }: PluginCaller): ProcessOwner => ({ id, env: capabilities.env?.names ?? [] })
+const needsProcess = ({ capabilities }: PluginCaller) => (capabilities.process ? undefined : 'process')
+
 /** Whether `path`, absolute, is inside `dir`. */
 function inside(dir: string, path: string): boolean {
   const rest = relative(dir, path)
@@ -135,6 +148,11 @@ export function pluginApi(s: PluginApiServices): PluginApi {
   // A plugin draws only for a run of its own steps that is under way, so it cannot spend on engines outside one.
   const running = (plugin: string, run: string) => {
     if (!s.steps.running(plugin, run)) throw new PluginApiError('refused', '这次编辑已经结束，或者不属于这个插件')
+  }
+  const supervised = (plugin: string, handle: string) => {
+    const program = s.processes.get(plugin, handle)
+    if (!program) throw new PluginApiError('not-found', `插件没有进程 ${handle}`)
+    return program
   }
   return definePluginApi({
     'backends.catalog': {
@@ -197,6 +215,30 @@ export function pluginApi(s: PluginApiServices): PluginApi {
       },
     },
     'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
+    'process.dispose': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => s.processes.dispose(id, handle) },
+    'process.ready': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => supervised(id, handle).ready() },
+    // The run's own lines go back to the process that asked, which hears them while it waits for the answer.
+    'process.run': {
+      capability: needsProcess,
+      args: z.tuple([handleSchema, runSpecSchema]),
+      run: (caller, [handle, spec]) =>
+        s.processes.run(ownerOf(caller), handle, spec, (stream, line) => s.tell(caller.id, 'process.line', { handle, stream, line })),
+    },
+    'process.stop': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => s.processes.stop(id, handle) },
+    'process.supervise': {
+      capability: needsProcess,
+      args: z.tuple([handleSchema, processSpecSchema]),
+      run: (caller, [handle, spec]) => {
+        if (s.processes.get(caller.id, handle)) throw new PluginApiError('invalid', `进程 ${handle} 已经存在`)
+        const program = s.processes.supervise(ownerOf(caller), handle, spec)
+        program.onLine((stream, line) => s.tell(caller.id, 'process.line', { handle, stream, line }))
+        program.onState((state, ended) => s.tell(caller.id, 'process.state', { handle, state, ...(ended ? { ended: ended.message } : {}) }))
+      },
+    },
+    'process.write': {
+      args: z.tuple([handleSchema, z.string()]),
+      run: ({ id }, [handle, line]) => supervised(id, handle).write(line),
+    },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
     // Listing a file makes the library, and every backend that reads it, read the file.
     'models.register': {
