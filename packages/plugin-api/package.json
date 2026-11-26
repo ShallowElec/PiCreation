@@ -5,7 +5,8 @@
   "description": "The contract between PiCreation and its plugins: the manifest format and what a plugin's host code receives.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./template": "./src/template.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."
