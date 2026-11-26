@@ -26,6 +26,38 @@
  */
 import { z } from 'zod'
 
+/**
+ * The variables above by the first part of their name, for checking a definition's templates before it runs (an agent's
+ * draft): `values` stand alone, `objects` take a name of their own after a dot (`credentials.apiKey`), `pictures` one
+ * of `PICTURE_PARTS` (`init.base64`), and `lists` are lists of pictures for `$each`.
+ */
+export const TEMPLATE_VARIABLES = {
+  values: [
+    'prompt',
+    'negative',
+    'seed',
+    'steps',
+    'cfg',
+    'width',
+    'height',
+    'size',
+    'aspect',
+    'resolution',
+    'megapixels',
+    'duration',
+    'fps',
+    'tier',
+    'model',
+    'strength',
+  ],
+  objects: ['params', 'credentials', 'job'],
+  pictures: ['init', 'mask', 'maskAlpha', 'firstFrame', 'lastFrame', 'input'],
+  lists: ['references'],
+} as const
+
+/** What a template can ask of an input picture. */
+export const PICTURE_PARTS: readonly string[] = ['mime', 'name', 'base64', 'dataUrl', 'url', 'file']
+
 /** The definition format this app reads. */
 const PROVIDER_SCHEMA_VERSION = 1
 
@@ -151,6 +183,8 @@ const model = z.strictObject({
   /** About how long a run takes, in seconds. */
   seconds: z.number().positive().optional(),
   price: z.array(price).optional(),
+  /** The provider publishes no price for it, said outright, so that a model left without `price` by mistake stands out. */
+  unpriced: z.literal(true).optional(),
   /** Overrides the operation's `cost` for this model. */
   cost: operation.shape.cost,
   params: params.optional(),

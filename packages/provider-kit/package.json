@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./definition": "./src/definition.ts",
     "./testing": "./test/fake.ts",
     "./template": "./src/template.ts",
     "./verbs": "./src/verbs.ts"

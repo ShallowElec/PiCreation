@@ -22,7 +22,14 @@ import type {
   Output,
   ProviderHooks,
 } from '@picreation/plugin-api'
-import { readProvider, type ProviderCall, type ProviderDefinition, type ProviderModel, type ProviderOperation } from './definition.ts'
+import {
+  PICTURE_PARTS,
+  readProvider,
+  type ProviderCall,
+  type ProviderDefinition,
+  type ProviderModel,
+  type ProviderOperation,
+} from './definition.ts'
 import { build, known, MESSAGES, said, send, type Transport } from './http.ts'
 import { extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
@@ -104,7 +111,7 @@ class Picture implements Lazy {
       case 'file':
         return new File([new Uint8Array(await this.bytes())], await this.name(), { type: await this.mime() })
       default:
-        throw new Error(`a picture has no ${part}; use mime, name, base64, dataUrl, url or file`)
+        throw new Error(`a picture has no ${part}; use ${PICTURE_PARTS.join(', ')}`)
     }
   }
 }
