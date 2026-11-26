@@ -111,7 +111,7 @@ preload 给页面提供 `window.picreationShell`（`apps/desktop/src/shared/shel
 
 ## 插件
 
-内核的插件管理器（`packages/kernel/src/pluginManager.ts`）负责查找插件、为每个已启用的插件启动一个进程，并保管它们的设置和凭据。内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含值为 2 的 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、`engines` 下要求的 plugin-api 版本范围（`^` 形式）、可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`），以及 `contributes` 下它给应用添加的东西，即下面的交互类贡献和这些：
+内核的插件管理器（`packages/kernel/src/pluginManager.ts`）负责查找插件、为每个已启用的插件启动一个进程，并保管它们的设置和凭据。内核打开项目后，读取内置插件文件夹（`--builtin-plugins`：桌面应用从源码运行时是工作区的 `plugins/`）、用户安装的插件所在的文件夹，以及每个 `--plugins` 文件夹（桌面应用传入 `PICREATION_PLUGIN_DIRS` 里的文件夹，分隔方式同 `PATH`）下的 `<文件夹>/<插件>/manifest.json`。manifest 包含值为 2 的 `schemaVersion`、形如 `publisher.name` 的 `id`、`version`、`name`、可选的 SPDX 许可证 `license`（`plugins/` 里的插件必须有）、`engines` 下要求的 plugin-api 版本范围（`^` 形式）、可选的、位于插件文件夹内的 `host` 入口（`packages/plugin-api/src/manifest.ts`），以及 `contributes` 下它给应用添加的东西，即下面的交互类贡献和这些：
 
 - `agentProviders`：内置 Agent 各种登录方式的 JSON 文件，见下文。
 - `backends`：host 代码注册的后端，各带用户挑选时看到的名称。
@@ -200,5 +200,7 @@ manifest 在 `capabilities` 里声明插件在运行自己的代码之外还需�
 ## 工具链
 
 Node 和 pnpm 的版本固定在 `.nvmrc` 和 `package.json` 里。TypeScript 停在 6.0，因为 typescript-eslint 还不支持 7。ESLint 查 bug 并守住上面的边界，Prettier 管格式，Vitest 跑紧挨源文件的测试，knip 报告没用到的代码和依赖，jscpd 报告重复代码。Vite 把内核构建到 `packages/kernel/dist`，electron-vite 构建外壳和页面；`pnpm build` 两者都跑。Playwright 在端到端测试里驱动构建好的应用，并在 `browser.e2e.ts` 里用 Chrome 驱动单独运行的内核；在 Linux 上每个测试 worker 给应用起一个自己的 Xvfb（`apps/desktop/e2e/app.ts`），所以不会在桌面上开窗口，worker 之间也不共用指针和剪贴板。
+
+插件检查（`.github/workflows/plugins.yml`，必需检查）对拉取请求改到的插件文件夹运行 `.github/scripts/plugins/check.mjs`；plugin-api 或检查本身改动时检查全部插件。内容是：manifest、许可证和 CODEOWNERS 里的负责人；静态扫描运行时构造的代码、绕过内核启动的程序和打开的套接字、没有锁定的安装、大块数据和未声明的主机（`scan.mjs`，豁免写在插件的 `scan-waivers.json` 里并经过审查）；然后是这些文件夹的类型检查、lint、单元测试和 `packages/kernel/src/pluginContract.test.ts`。契约测试在进程内激活每个插件，插件注册了 manifest 没声明的东西，或者调用被内核门面拒绝时就失败。插件文件夹需要什么见 `plugins/README.zh-CN.md`。
 
 `pnpm dist` 把安装包构建到 `apps/desktop/dist`。`.github/workflows/build.yml` 在 Linux、Windows 和 macOS 上各自原生地运行它，因为 sharp 的平台包只为构建它的机器安装；随后 `apps/desktop/scripts/smoke.mjs` 检查打包好的应用：内核在自带的 Node 上启动，用 sharp 生成缩略图并查找运行时，打包好的可执行文件打开画布。设置了签名用的 secret 时，build.yml 在强化运行时（hardened runtime，`apps/desktop/build/entitlements.mac.plist`）下为 macOS 应用签名并公证，用 Azure Trusted Signing 为 Windows 安装包签名；没有这些 secret 时安装包不签名，作业给出警告。只有 main 和发布标签的构建会签名，其他引用（包括拉取请求）的构建都不签名。Release 和 Nightly 工作流调用它，Package checks 也在改动打包的拉取请求上调用它；这项检查不是必需检查，因为被路径过滤跳过的必需检查会挡住合并。

@@ -1,0 +1,192 @@
+// The contract between a plugin's manifest and its host code: activated, a plugin registers only the backends, edit
+// steps, exporters and commands its manifest declares, and asks the kernel's facade only for what its capabilities
+// allow. Each plugin is activated here in this process, against a context that records instead of serving.
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { API_VERSION, type GpuDevice, type PluginContext } from '@picreation/plugin-api'
+import { createProvider } from '@picreation/provider-kit'
+import type { Backends } from './backend'
+import type { Components } from './components'
+import type { Downloads } from './downloads'
+import type { StepRuns } from './editSteps'
+import type { ModelLibrary } from './modelLibrary'
+import { activatePlugin } from './plugin-host/activate'
+import { pluginApi } from './pluginApi'
+import { discoverPlugins, type FoundPlugin } from './plugins'
+
+// Activating an engine plugin probes the GPU and looks for its engine; here it starts no program and reaches no host.
+vi.mock('node:child_process', async (original) => {
+  const refuse = () => {
+    throw new Error('the plugin contract test starts no programs')
+  }
+  return { ...(await original<object>()), spawn: refuse, execFile: refuse, exec: refuse, fork: refuse }
+})
+vi.stubGlobal(
+  'fetch',
+  vi.fn(async () => {
+    throw new TypeError('the plugin contract test reaches no host')
+  }),
+)
+
+interface Contract {
+  /** What it registered that its manifest does not declare, as `<kind> <id>`. */
+  undeclared: string[]
+  /** The facade calls the kernel refused, as `<method>: <why>`. */
+  refused: string[]
+}
+
+let root: string
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), 'picreation-contract-'))
+})
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+/** Activates `plugin`'s host entry with a context that records what it registers and what the facade refuses it. */
+async function contractOf(plugin: FoundPlugin): Promise<Contract> {
+  const { manifest } = plugin
+  const dataDir = await mkdtemp(join(root, 'data-'))
+  const contract: Contract = { undeclared: [], refused: [] }
+  const ids = (list?: { id: string }[]) => list?.map((c) => c.id) ?? []
+  const declared = {
+    backend: ids(manifest.contributes?.backends),
+    'edit step': ids(manifest.contributes?.editSteps),
+    exporter: ids(manifest.contributes?.exporters),
+    command: ids(manifest.contributes?.commands),
+  }
+  const register = (kind: keyof typeof declared, id: string) => {
+    if (!declared[kind].includes(id)) contract.undeclared.push(`${kind} ${id}`)
+  }
+  // The facade as the kernel runs it, over services that do nothing: only its schemas and capability checks matter.
+  const api = pluginApi({
+    dataDir,
+    backends: { catalog: () => {}, library: () => {} } as unknown as Backends,
+    components: { need: async () => join(dataDir, 'component') } as unknown as Components,
+    gpu: { devices: async () => [] },
+    library: { dir: join(dataDir, 'models'), register: async () => {}, classify: () => {} } as unknown as ModelLibrary,
+    queue: { add: () => 'download', list: () => [], cancel: async () => {} } as unknown as Downloads,
+    steps: { running: () => false } as unknown as StepRuns,
+    declares: (_, backend) => declared.backend.includes(backend),
+    execute: () => ({ ok: true, result: null, rev: 0 }),
+  })
+  const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const, dir: plugin.dir, capabilities: manifest.capabilities ?? {} }
+  /** A request to the facade, which rejects for the plugin as it would in its process. */
+  const request = async (method: string, ...args: unknown[]) => {
+    try {
+      return await api.call(caller, method, args)
+    } catch (error) {
+      contract.refused.push(`${method}: ${error instanceof Error ? error.message : String(error)}`)
+      throw error
+    }
+  }
+  const notices: Promise<unknown>[] = []
+  /** A notice to the facade, whose refusal the plugin never hears of, as in its process; `request` records it. */
+  const notify = (method: string, ...args: unknown[]) => {
+    notices.push(request(method, ...args).catch(() => undefined))
+  }
+  const none = () => () => {}
+  const context: PluginContext = {
+    id: manifest.id,
+    log: () => {},
+    dataDir,
+    settings: { get: () => undefined, onChange: none },
+    credentials: { get: () => undefined, onChange: none },
+    backends: {
+      register: (backend) => {
+        register('backend', backend.id)
+        notify('backends.catalog', backend.id, backend.catalog())
+        if (backend.library) notify('backends.library', backend.id, backend.library.state())
+      },
+    },
+    editSteps: { register: (id) => register('edit step', id) },
+    exporters: { register: (id) => register('exporter', id) },
+    commands: { register: (id) => register('command', id) },
+    document: { execute: (command, args) => request('document.execute', command, args) },
+    // Page methods are the plugin's own to name; the manifest declares none.
+    handle: none,
+    events: { emit: () => {} },
+    providers: { define: (definition, hooks) => createProvider(definition, hooks) },
+    components: {
+      need: async (id) => (await request('components.need', id)) as string,
+      env: async (ids) => {
+        for (const id of ids) await request('components.need', id)
+        return {}
+      },
+    },
+    gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
+    models: {
+      dir: join(dataDir, 'models'),
+      list: () => [],
+      find: () => [],
+      onChange: none,
+      register: async (entry) => {
+        await request('models.register', entry)
+      },
+      classify: (rule) => notify('models.classify', rule),
+    },
+    downloads: {
+      enqueue: async (wanted) => (await request('downloads.enqueue', 'download', wanted)) as string,
+      finished: () => new Promise(() => {}),
+      list: () => [],
+      onProgress: none,
+      cancel: (id) => notify('downloads.cancel', id),
+    },
+    net: {
+      download: async () => {
+        throw new TypeError('the plugin contract test reaches no host')
+      },
+    },
+    archive: {
+      extract: async () => {
+        throw new Error('the plugin contract test unpacks nothing')
+      },
+    },
+  }
+  const module = await activatePlugin(plugin.entry!, context, 10_000)
+  await module.deactivate?.()
+  await Promise.all(notices)
+  return contract
+}
+
+const builtIn = await discoverPlugins([fileURLToPath(new URL('../../../plugins/', import.meta.url))])
+const hosted = builtIn.plugins.filter((p) => p.entry).map((p) => [basename(p.dir), p] as const)
+
+// Named after the plugin's folder first, so CI checks one plugin with -t "^<folder> ".
+it.each(hosted)('%s registers only what it declares and asks the kernel only for what its capabilities allow', async (_, plugin) => {
+  expect(await contractOf(plugin)).toEqual({ undeclared: [], refused: [] })
+})
+
+it.each([
+  [
+    'registers a backend it does not declare',
+    "export function activate(c) { c.backends.register({ id: 'other', catalog: () => ({}), onCatalog: () => () => {} }) }",
+    { undeclared: ['backend other'] },
+  ],
+  [
+    'asks for a runtime without the process capability',
+    "export async function activate(c) { await c.components.need('uv').catch(() => {}) }",
+    { undeclared: [], refused: ['components.need: 插件未声明能力「process」'] },
+  ],
+])('the contract catches a plugin that %s', async (_, source, broken) => {
+  // A folder of its own each time, since a module once imported stays loaded.
+  const parent = await mkdtemp(join(root, 'plugins-'))
+  const dir = join(parent, 'broken')
+  await mkdir(join(dir, 'host'), { recursive: true })
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.broken',
+    version: '0.1.0',
+    name: 'Broken',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host/index.mjs',
+    contributes: { backends: [{ id: 'mine', name: '我的' }] },
+  }
+  await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'host', 'index.mjs'), source)
+  const { plugins } = await discoverPlugins([parent])
+  expect(await contractOf(plugins[0]!)).toMatchObject(broken)
+})

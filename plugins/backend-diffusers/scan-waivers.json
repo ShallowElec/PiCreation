@@ -1,0 +1,12 @@
+[
+  {
+    "rule": "process-or-socket",
+    "file": "host/env.ts",
+    "reason": "Runs uv sync --frozen on the plugin's hashed lock and nvidia-smi itself, because the kernel does not run programs for plugins yet."
+  },
+  {
+    "rule": "process-or-socket",
+    "file": "host/server.ts",
+    "reason": "Runs the plugin's Python server itself, because the kernel does not run programs for plugins yet."
+  }
+]

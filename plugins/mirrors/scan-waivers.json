@@ -1,0 +1,12 @@
+[
+  {
+    "rule": "unpinned-install",
+    "file": "mirrors/pypi.json",
+    "reason": "Mirror rules name a wheel as the file a mirror is timed with and as the example of a rewrite; the kernel downloads it only to time the mirror and installs nothing."
+  },
+  {
+    "rule": "unpinned-install",
+    "file": "mirrors/pytorch.json",
+    "reason": "Mirror rules name a wheel as the file a mirror is timed with and as the example of a rewrite; the kernel downloads it only to time the mirror and installs nothing."
+  }
+]
