@@ -3,6 +3,7 @@
  * the site's own session and hands back the answers; the kernel turns them into an offer of files to download.
  */
 import type { ModelCard, ModelKind } from '@picreation/plugin-api'
+import { KernelError } from './rpc'
 
 /** Whether `url` is an https address on one of `hosts` or a subdomain of one. */
 export function onHosts(url: string, hosts: readonly string[]): boolean {
@@ -10,8 +11,65 @@ export function onHosts(url: string, hosts: readonly string[]): boolean {
   return protocol === 'https:' && hosts.some((h) => hostname === h || hostname?.endsWith(`.${h}`))
 }
 
-/** The largest answer the kernel reads, so a site cannot make it hold an unbounded document. */
+/**
+ * Whether `url` is one of the site's download addresses, whose redirect elsewhere leads to the file. One function for
+ * the kernel and the shells, so a window lets through the same redirects the rule's own tests check.
+ */
+export function isDownloadStart(rule: { hosts: readonly string[]; downloads?: readonly string[] }, url: string): boolean {
+  return onHosts(url, rule.hosts) && (rule.downloads ?? []).some((pathname) => new URLPattern({ pathname, protocol: 'https' }).test(url))
+}
+
+/** The largest answer the kernel or a shell reads, so a site cannot make it hold an unbounded document. */
 export const SITE_ANSWER_LIMIT = 8 * 1024 * 1024
+
+const tooLarge = () => new KernelError('refused', '网站返回的模型信息超过 8 MiB，没有读取')
+
+/**
+ * A site's answer as JSON, read no further than SITE_ANSWER_LIMIT; null for a body that is not JSON, such as a
+ * sign-in page. Read with the stream's reader, not Node's Buffer, since shells and pages read answers too.
+ */
+export async function readAnswer(response: Response): Promise<unknown> {
+  if (Number(response.headers.get('content-length')) > SITE_ANSWER_LIMIT) {
+    await response.body?.cancel()
+    throw tooLarge()
+  }
+  if (!response.body) return null
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.byteLength
+    if (size > SITE_ANSWER_LIMIT) {
+      await reader.cancel()
+      throw tooLarge()
+    }
+    chunks.push(read.value)
+  }
+  const bytes = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, at)
+    at += chunk.byteLength
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes))
+  } catch (error) {
+    // Names no model, so the kit gives none for it, as for any answer that is not one.
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+}
+
+/**
+ * A site's answer to one request of a page. Only a 404 says the page names no model; any other failure is the site's,
+ * thrown as `failure(status)` for the user to see, so the kernel and the shells treat the same answer the same way.
+ */
+export async function siteAnswer(response: Response, failure: (status: number) => Error): Promise<SiteAnswer> {
+  if (response.ok) return { status: response.status, body: await readAnswer(response) }
+  await response.body?.cancel()
+  if (response.status !== 404) throw failure(response.status)
+  return { status: response.status, body: null }
+}
 
 /** What a shell needs to keep a site's window on the site and to hand its downloads over. */
 export interface SiteShellRule {
