@@ -23,6 +23,7 @@ import {
   type Update,
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import { DEFAULT_NET } from './workspace'
 import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
 
 const TOKEN = 'test-token'
@@ -501,6 +502,28 @@ describe('tokens and their scopes', () => {
     } finally {
       await viewer.close()
       await owner.close()
+    }
+  })
+
+  it('gives a viewer a session without what its channels withhold or the paths on the kernel’s machine', async () => {
+    const { token } = await makeToken([...ROLES.viewer])
+    const net = { proxy: '', bandwidth: 123_456, parallel: 3 }
+    expect((await call('saveNetSettings', net)).status).toBe(200)
+    try {
+      const owner = (await call('session')).body as Session
+      const viewer = (await callAs(token, 'session')).body as Session
+      expect(owner.plugins.plugins).not.toEqual([])
+      expect(owner.downloads.net).toEqual(net)
+      expect(viewer).toMatchObject({
+        plugins: { plugins: [], problems: [] },
+        downloads: { downloads: [], net: DEFAULT_NET },
+        asks: [],
+        unseenLogs: 0,
+        project: { name: owner.project.name, dir: '' },
+        app: { projects: '' },
+      })
+    } finally {
+      await call('saveNetSettings', DEFAULT_NET)
     }
   })
 

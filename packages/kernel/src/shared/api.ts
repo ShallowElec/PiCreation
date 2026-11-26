@@ -290,6 +290,10 @@ export interface History {
   redo?: string
 }
 
+/**
+ * Everything a page starts from. What a channel carries is empty for a principal that may not hear that channel, as are
+ * `project.dir` without `edit` and `app.projects` without `manage`: paths on the kernel's machine.
+ */
 export interface Session {
   project: { name: string; dir: string }
   document: ProjectDocument
