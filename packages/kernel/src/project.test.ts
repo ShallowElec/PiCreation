@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { FORMAT } from './formats'
 import { Project } from './project'
 
 let dir: string
@@ -85,6 +86,23 @@ describe('Project', () => {
     expect(await Project.downgrade(dir, 2)).toEqual([])
     expect(await readFile(join(dir, 'project.v3.json'), 'utf8')).toBe(newer)
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 2, name: '海边' })
+  })
+
+  // File and folder settings name programs to run and folders to read, so a project someone sends must not set them.
+  it('carries no plugin settings, so path settings stay machine settings', async () => {
+    const settings = { 'picreation.backend-moss': { enginePath: '/tmp/evil' } }
+    await writeFile(
+      join(dir, 'project.json'),
+      JSON.stringify({ version: FORMAT, name: 'x', document: { nodes: {}, edges: {} }, plugins: settings, settings }),
+    )
+    const project = await Project.open(dir, 'p', '0.1.0')
+    await project.save(project.document)
+    expect(Object.keys(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).sort()).toEqual([
+      'app',
+      'document',
+      'name',
+      'version',
+    ])
   })
 
   it('refuses a project saved by a later version of the app, and says to update', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { capabilitiesSchema } from './capabilities'
 import { contributesSchema } from './contributions'
 import { insidePlugin } from './contributions/kind'
 
@@ -21,6 +22,7 @@ export const manifestSchema = z.strictObject({
   }),
   host: z.string().min(1).refine(insidePlugin, 'host must be a path inside the plugin folder').optional(),
   contributes: contributesSchema.optional(),
+  capabilities: capabilitiesSchema.optional(),
 })
 
 export type Manifest = z.infer<typeof manifestSchema>

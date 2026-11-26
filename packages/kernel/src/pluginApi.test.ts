@@ -1,13 +1,23 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
+import type { Capabilities } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
 import { definePluginApi, pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
+import type { PluginManager } from './pluginManager'
+import type { PrefsStore } from './prefs'
 
-const caller: PluginCaller = { id: 'test.a', actor: 'plugin:test.a' }
+/** A caller from plugin `id`, in /plugins/<id>, that declares `capabilities`. */
+const from = (id: string, capabilities: Capabilities = {}): PluginCaller => ({
+  id,
+  actor: `plugin:${id}`,
+  dir: `/plugins/${id}`,
+  capabilities,
+})
+const caller = from('test.a')
 
 /** A service whose every member fails the test if a call reaches it. */
 const untouched = new Proxy(
@@ -66,7 +76,7 @@ describe('pluginApi', () => {
   ])('a catalog for backend a from %s is %s, since a plugin reports only the backends it declares', async (id, outcome, taken) => {
     const catalog = vi.fn()
     const api = pluginApi(services({ backends: { catalog } as unknown as Backends }))
-    const settled = await api.call({ id, actor: `plugin:${id}` }, 'backends.catalog', ['a', CATALOG]).then(
+    const settled = await api.call(from(id), 'backends.catalog', ['a', CATALOG]).then(
       () => 'taken',
       (error: PluginApiError) => error.code,
     )
@@ -83,13 +93,55 @@ describe('pluginApi', () => {
     const steps: StepRuns = { running: (plugin, r) => plugin === 'test.a' && r === 'r1', redraw, engine: vi.fn() }
     const request = { input: '/tmp/in.png', prompt: '', strength: 0.5, seed: null }
     const settled = await pluginApi(services({ steps }))
-      .call({ id, actor: `plugin:${id}` }, 'edit.redraw', [run, request])
+      .call(from(id), 'edit.redraw', [run, request])
       .then(
         () => 'drawn',
         (error: PluginApiError) => error.code,
       )
     expect(settled).toBe(outcome)
     expect(redraw).toHaveBeenCalledTimes(outcome === 'drawn' ? 1 : 0)
+  })
+
+  const R = '理由'
+  it.each<[string, string, unknown[], Capabilities, string]>([
+    ['components.need', 'without process', ['uv'], {}, 'process'],
+    ['components.need', 'with process', ['uv'], { process: { reason: R } }, 'ran'],
+    ['document.execute', 'without project', ['node.create', {}], {}, 'project.access: write'],
+    ['document.execute', 'with project read', ['node.create', {}], { project: { access: 'read', reason: R } }, 'project.access: write'],
+    ['document.execute', 'with project write', ['node.create', {}], { project: { access: 'write', reason: R } }, 'ran'],
+    ['models.register', 'of a library file without fs', [{ path: '/models/a.safetensors' }], {}, 'fs.read: models'],
+    ['models.register', 'of a file of its own folder', [{ path: '/plugins/test.a/a.safetensors' }], {}, 'ran'],
+    ['models.register', 'of a file of its data folder', [{ path: '/data/plugins/test.a/a.safetensors' }], {}, 'ran'],
+    [
+      'models.register',
+      'of a file of another plugin’s data folder',
+      [{ path: '/data/plugins/test.b/a.safetensors' }],
+      {},
+      'fs.read: models',
+    ],
+    ['models.register', 'of a path beside its folder', [{ path: '/plugins/test.a-x/a.safetensors' }], {}, 'fs.read: models'],
+    [
+      'models.register',
+      'of a library file with fs models',
+      [{ path: '/models/a.safetensors' }],
+      { fs: { read: ['models'], reason: R } },
+      'ran',
+    ],
+  ])('%s %s runs only when the caller declares what it needs', async (method, _, args, capabilities, outcome) => {
+    const ran = vi.fn(() => ({ ok: true, result: null }))
+    const api = pluginApi(
+      services({
+        components: { need: ran } as unknown as Components,
+        library: { register: ran } as unknown as ModelLibrary,
+        execute: ran as unknown as PluginApiServices['execute'],
+      }),
+    )
+    const settled = await api.call(from('test.a', capabilities), method, args).then(
+      () => 'ran',
+      (error: PluginApiError) => (error.code === 'capability' ? error.message : `${error.code}: ${error.message}`),
+    )
+    expect(settled).toBe(outcome === 'ran' ? 'ran' : `插件未声明能力「${outcome}」`)
+    expect(ran).toHaveBeenCalledTimes(outcome === 'ran' ? 1 : 0)
   })
 
   it('answers gpu.devices with what the kernel’s GPU probe sees', async () => {
@@ -103,10 +155,23 @@ describe('pluginApi', () => {
 describe('definePluginApi', () => {
   it.each([
     [undefined, 'ran'],
-    ['project', 'capability: 插件未声明能力 project'],
+    ['project', 'capability: 插件未声明能力「project」'],
   ])('runs a method only when the caller has its capability (missing: %s)', async (missing, outcome) => {
     const api = definePluginApi({ 'document.read': { args: z.tuple([]), capability: () => missing, run: () => 'ran' } })
     const settled = await api.call(caller, 'document.read', []).catch((error: PluginApiError) => `${error.code}: ${error.message}`)
     expect(settled).toBe(outcome)
+  })
+})
+
+describe('the facade’s contract', () => {
+  // A method reaches only the services the facade is built over. None of them saves the user's settings, whose file and
+  // folder settings name the programs a plugin runs and the folders it reads, so neither a plugin nor an agent working
+  // through one can set them.
+  // eslint-disable-next-line vitest/expect-expect -- the assertions are on types, which `pnpm typecheck` checks
+  it('no plugin api method writes plugin settings', () => {
+    type Service = PluginApiServices[keyof PluginApiServices]
+    expectTypeOf<Extract<Service, Pick<PrefsStore, 'update'>>>().toBeNever()
+    expectTypeOf<Extract<Service, Pick<PluginManager, 'saveSetting'>>>().toBeNever()
+    expectTypeOf<Extract<Service, PluginManager['saveSetting']>>().toBeNever()
   })
 })

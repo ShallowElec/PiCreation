@@ -17,7 +17,7 @@ const STOP_GRACE_MS = 10_000
 /**
  * What a plugin's process gets of the kernel's environment, by name, and passes on to the engines it runs: what Node,
  * Python and their tools need to find programs, folders, the locale, the proxy, the GPUs to use, shared libraries and
- * extra TLS roots, and nothing else, so the kernel's token never reaches a plugin. Windows names are case-insensitive,
+ * extra TLS roots; a plugin gets others only by declaring them under `capabilities.env`. Windows names are case-insensitive,
  * hence the upper case.
  */
 const PASSED = new Set([
@@ -49,22 +49,21 @@ const PASSED = new Set([
 ])
 /** Besides the locale and XDG folders: GPU selection for CUDA and ROCm, e.g. the GFX version consumer AMD GPUs need. */
 const PASSED_PREFIXES = ['LC_', 'XDG_', 'CUDA_', 'HIP_', 'ROCR_', 'HSA_']
-/** The variables single plugins read besides those; a manifest has no field to declare them. */
-const PASSED_TO: Record<string, string[]> = {
-  'picreation.backend-moss': ['MOSS_SERVER'],
-  'picreation.fake-backend': ['PICREATION_MOCK_STEP_MS'],
-}
+/** Never passed, whatever a manifest declares: the token is the kernel's, and lets whoever holds it act as the user. */
+const WITHHELD = new Set(['PICREATION_TOKEN'])
 /**
  * The process's entry beside this module: the built `plugin-host/index.js` in the bundle, the TypeScript source when
  * the kernel runs from source in tests, which Node runs by stripping its types.
  */
 const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 
-function environment(plugin: string): NodeJS.ProcessEnv {
-  const own = new Set(PASSED_TO[plugin])
+/** The kernel's environment as a plugin's process gets it: the usual variables and those its manifest declares. */
+function environment(declared: readonly string[]): NodeJS.ProcessEnv {
+  const own = new Set(declared.map((name) => name.toUpperCase()))
   return Object.fromEntries(
     Object.entries(process.env).filter(([name]) => {
       const upper = name.toUpperCase()
+      if (WITHHELD.has(upper)) return false
       return PASSED.has(upper) || own.has(upper) || PASSED_PREFIXES.some((prefix) => upper.startsWith(prefix))
     }),
   )
@@ -215,7 +214,7 @@ export class PluginHost {
   #start(): void {
     this.#restart = undefined
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
-    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: environment(this.#plugin.id) })
+    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: environment(this.#plugin.env) })
     this.#child = child
     child.on('message', (message: HostMessage) => this.#receive(child, message))
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.

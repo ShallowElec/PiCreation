@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "name": "Black Forest Labs",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "net": { "hosts": ["*.bfl.ai"], "reason": "调用 BFL 的接口，并下载生成的图片" } },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "bfl", "name": "Black Forest Labs" }],

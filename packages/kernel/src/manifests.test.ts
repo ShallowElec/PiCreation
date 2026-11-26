@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { readManifest, readSite } from '@picreation/plugin-api'
+import { allowsHost, readManifest, readSite, type Manifest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 
@@ -23,6 +23,16 @@ describe('built-in plugin manifests', () => {
 
   it.each(siteRules)('every built-in site rule is valid: %s', (file) => {
     expect(readSite(JSON.parse(readFileSync(new URL(file, pluginsDir), 'utf8')))).toMatchObject({ ok: true })
+  })
+
+  // The registry leaves a site out when its plugin's net capability does not allow the site's hosts.
+  it.each(folders)('every site a built-in plugin declares is on hosts its net capability allows: %s', (folder) => {
+    const manifest = JSON.parse(readFileSync(new URL(`${folder}/manifest.json`, pluginsDir), 'utf8')) as Manifest
+    const hosts = (manifest.contributes?.sites ?? []).flatMap((file) => {
+      const read = readSite(JSON.parse(readFileSync(new URL(`${folder}/${file}`, pluginsDir), 'utf8')))
+      return read.ok ? read.site.hosts : [`unreadable ${file}`]
+    })
+    expect(hosts.filter((h) => !allowsHost(manifest.capabilities?.net?.hosts ?? [], `*.${h}`))).toEqual([])
   })
 
   it('the app’s own manifest is valid for this plugin-api', () => {

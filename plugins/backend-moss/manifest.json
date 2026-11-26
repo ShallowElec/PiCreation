@@ -6,6 +6,15 @@
   "engines": {
     "@picreation/plugin-api": "^0.5.0"
   },
+  "capabilities": {
+    "net": {
+      "hosts": ["cdn.jsdelivr.net", "*.github.com", "*.githubusercontent.com", "*.huggingface.co", "*.hf-mirror.com", "*.modelscope.cn"],
+      "reason": "获取模型目录和引擎的最新版本，并测试各下载源的速度"
+    },
+    "process": { "reason": "运行 moss-server 引擎" },
+    "fs": { "read": ["models"], "reason": "在模型库中查找并登记 MOSS 模型" },
+    "env": { "names": ["MOSS_SERVER"], "reason": "未安装引擎时，按 MOSS_SERVER 查找 moss-server" }
+  },
   "host": "host/index.ts",
   "contributes": {
     "backends": [

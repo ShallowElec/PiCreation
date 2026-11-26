@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "name": "Civitai",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "net": { "hosts": ["*.civitai.com"], "reason": "读取 Civitai 上的模型信息并下载模型" } },
   "contributes": {
     "sites": ["sites/civitai.json"],
     "credentials": {

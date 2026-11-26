@@ -4,10 +4,10 @@
  * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
  * the plugin the kernel started the process for, never what the process says it is.
  */
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import type { Invocation, Outcome } from '@picreation/core'
-import type { BackendCatalog, ComponentId, LibraryState } from '@picreation/plugin-api'
+import type { BackendCatalog, Capabilities, ComponentId, LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import { requestSchema, within, type Downloads } from './downloads'
@@ -20,6 +20,10 @@ export interface PluginCaller {
   id: string
   /** Who the document's history names for what the plugin changes. */
   actor: `plugin:${string}`
+  /** The plugin's folder, which it may name files in without a capability, as it may its data folder. */
+  dir: string
+  /** What its manifest declares; a method that needs more is refused. */
+  capabilities: Capabilities
 }
 
 /** Why the facade refused a call, so the plugin can tell a mistake of its own from a failure of the work. */
@@ -57,7 +61,7 @@ export function definePluginApi<M extends Record<string, unknown[]>>(methods: { 
       const parsed = entry.args.safeParse(args)
       if (!parsed.success) throw new PluginApiError('invalid', `${method} 的参数不对：${z.prettifyError(parsed.error)}`)
       const missing = entry.capability?.(caller, parsed.data)
-      if (missing) throw new PluginApiError('capability', `插件未声明能力 ${missing}`)
+      if (missing) throw new PluginApiError('capability', `插件未声明能力「${missing}」`)
       return await entry.run(caller, parsed.data)
     },
   }
@@ -117,6 +121,12 @@ const OUTCOME_CODE: Partial<Record<Extract<Outcome, { ok: false }>['code'], Refu
   invalid_args: 'invalid',
 }
 
+/** Whether `path`, absolute, is inside `dir`. */
+function inside(dir: string, path: string): boolean {
+  const rest = relative(dir, path)
+  return rest !== '' && rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
+}
+
 /** The methods every plugin process can call, over the kernel's services. */
 export function pluginApi(s: PluginApiServices): PluginApi {
   const declared = (plugin: string, backend: string) => {
@@ -141,9 +151,15 @@ export function pluginApi(s: PluginApiServices): PluginApi {
         s.backends.library(backend, state)
       },
     },
-    // Any name: the kernel answers one it does not have with an error.
-    'components.need': { args: z.tuple([z.string()]), run: (_, [id]) => s.components.need(id as ComponentId) },
+    // Any name: the kernel answers one it does not have with an error. A component is a program, or the libraries one
+    // loads, that the plugin is about to run.
+    'components.need': {
+      capability: ({ capabilities }) => (capabilities.process ? undefined : 'process'),
+      args: z.tuple([z.string()]),
+      run: (_, [id]) => s.components.need(id as ComponentId),
+    },
     'document.execute': {
+      capability: ({ capabilities }) => (capabilities.project?.access === 'write' ? undefined : 'project.access: write'),
       args: z.tuple([z.string().min(1), z.unknown()]),
       run: ({ actor }, [command, args]) => {
         // The actor is the facade's, never the process's word, so the history names the plugin for what it changes.
@@ -182,7 +198,12 @@ export function pluginApi(s: PluginApiServices): PluginApi {
     },
     'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
+    // Listing a file makes the library, and every backend that reads it, read the file.
     'models.register': {
+      capability: ({ id, dir, capabilities }, [{ path }]) =>
+        inside(dir, path) || inside(join(s.dataDir, 'plugins', id), path) || capabilities.fs?.read.includes('models')
+          ? undefined
+          : 'fs.read: models',
       args: z.tuple([registeredSchema]),
       run: async (_, [{ card, ...told }]) => {
         await s.library.register({ ...told, ...(card ? { card } : {}) })

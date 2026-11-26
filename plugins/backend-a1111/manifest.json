@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "name": "AUTOMATIC1111 / Forge",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "net": { "hosts": ["*"], "reason": "连接设置中填写的 WebUI 地址，默认是本机" } },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "a1111", "name": "AUTOMATIC1111 / Forge" }],

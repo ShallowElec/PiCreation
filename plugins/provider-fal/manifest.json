@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "name": "fal.ai",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "net": { "hosts": ["*.fal.run", "*.fal.ai", "*.fal.media"], "reason": "调用 fal.ai 的接口，上传输入图片并下载结果" } },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "fal", "name": "fal.ai" }],

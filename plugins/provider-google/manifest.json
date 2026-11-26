@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "name": "Google Gemini",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "net": { "hosts": ["generativelanguage.googleapis.com"], "reason": "调用 Gemini 的接口" } },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "google", "name": "Google Gemini" }],
