@@ -9,10 +9,11 @@ import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from 
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
+import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi } from './pluginApi'
-import { PluginHost, type HostEvents } from './pluginHost'
+import { PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
@@ -38,6 +39,8 @@ export interface PluginManagerOptions {
   queue: Downloads
   /** Rebuilt at every (re)load; what the plugins declare is read from it. */
   contributions: Contributions
+  /** The edit-step runs under way, whose redraws and engine calls the plugins running them ask for. */
+  steps: StepRuns
   net(): NetSettings
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
@@ -66,13 +69,14 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, logs, components, backends, library, queue } = options
+    const { dataDir, logs, components, backends, library, queue, steps } = options
     const api = pluginApi({
       dataDir,
       backends,
       components,
       library,
       queue,
+      steps,
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
     this.#events = {
@@ -252,11 +256,22 @@ export class PluginManager {
         settings: prefs.value.plugins?.[id] ?? {},
         credentials: { ...this.#secrets[id] },
         backends: this.#declared.filter((b) => b.plugin === id).map((b) => b.id),
+        editSteps: contributions
+          .list('editSteps', { enabled: true })
+          .filter((s) => s.plugin === id)
+          .map((s) => s.id),
       }
       this.#hosts.set(id, new PluginHost(plugin, this.#events))
     }
     backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())
+  }
+
+  /** Calls `method` of a target that plugin `plugin` registered in its process, such as `plan` of `editStep:inpaint`. */
+  invoke(plugin: string, target: string, method: string, args: unknown[], options?: InvokeOptions): Promise<unknown> {
+    const host = this.#hosts.get(plugin)
+    if (!host) return Promise.reject(new Error(`插件 ${plugin} 没有在运行`))
+    return host.invoke(target, method, args, options)
   }
 
   /**

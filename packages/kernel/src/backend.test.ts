@@ -509,6 +509,20 @@ describe('Backends', () => {
       expect(request?.mask !== undefined).toBe(masked)
     })
 
+    it('costs a redraw past the model’s limit per tile, and names who runs it', async () => {
+      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true, cost: { amount: 0.1, currency: 'USD' } }))
+      const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
+      // 128×128 on a model that draws at most 64×64 goes in 3 by 3 tiles of 64, as the upscale above does.
+      const result = await editing({ check }, undefined, { name: '画师', limits }).checkRedraw(
+        { ...recipe, model: 'm' },
+        { width: 128, height: 128 },
+        null,
+      )
+      expect(result).toMatchObject({ ok: true, runs: '云端 · 画师' })
+      expect(result.cost?.amount).toBeCloseTo(0.9)
+      expect(check).toHaveBeenCalledTimes(1)
+    })
+
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {
       const check = vi.fn(async () => ({ ok: true }))
       const step = newEdit('inpaint') as Redraw

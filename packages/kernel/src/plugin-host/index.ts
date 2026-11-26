@@ -1,27 +1,33 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
-// (`backend:<id>`, `library:<id>`). The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
+// (`backend:<id>`, `library:<id>`, `editStep:<id>`). The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   Backend,
   ComponentId,
   Credentials,
   DownloadInfo,
   DownloadQueue,
+  Drawn,
+  EditStepRunner,
   GenerateRequest,
   JobState,
   Library,
   ModelEntry,
+  Made,
   ModelLibrary,
   PluginContext,
   PluginModule,
   Progress,
+  StepCall,
+  StepRunContext,
 } from '@picreation/plugin-api'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname } from 'node:path'
 import { createProvider } from '@picreation/provider-kit'
+import { codec, writePicture } from '../codec.ts'
 import { download, sourcesOf, useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { activatePlugin } from './activate.ts'
-import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, Topics } from './protocol.ts'
+import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, StepRunScope, Topics } from './protocol.ts'
 
 /** A plugin whose activation never settles is reported as failed rather than left starting. */
 const ACTIVATE_TIMEOUT_MS = 10_000
@@ -208,6 +214,33 @@ function libraryTarget(target: string, library: Library): TargetHandler {
   }
 }
 
+/**
+ * Target `editStep:<id>`: `plan(call)`, `migrate(settings, from)` and `run(call, scope)`. A run decodes and encodes
+ * pictures here, so no pixels cross to the kernel; its redraws and engine calls go to the kernel under the run's id,
+ * which ties them to the run: the kernel calls them off when the run is cancelled.
+ */
+function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {
+  return async (method, args, { signal, progress }) => {
+    if (method === 'plan') return runner.plan(args[0] as StepCall)
+    if (method === 'migrate') {
+      const [settings, from] = args as [Record<string, unknown>, number]
+      // A runner that never changed its settings' shape needs no migrate; the kernel checks what comes back either way.
+      return runner.migrate ? runner.migrate(settings, from) : settings
+    }
+    if (method !== 'run') throw unsupported(target, method)
+    const [call, { run, dir }] = args as [StepCall, StepRunScope]
+    const context: StepRunContext = {
+      signal,
+      progress: (value: Progress) => progress('progress', value),
+      dir,
+      image: { read: codec.read, write: writePicture, resize: codec.resize },
+      redraw: async (r) => (await request('edit.redraw', run, r)) as Drawn[],
+      engine: async (task, r) => (await request('edit.engine', run, task, r)) as Made,
+    }
+    return runner.run(call, context)
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
@@ -269,6 +302,14 @@ function contextFor(plugin: HostedPlugin): PluginContext {
           library.onChange(() => (timer ??= setTimeout(reportLibrary, LIBRARY_EVERY_MS)))
           reportLibrary()
         }
+      },
+    },
+    editSteps: {
+      register: (id, runner) => {
+        if (!plugin.editSteps.includes(id)) throw new Error(`edit step ${id} is not declared in the manifest`)
+        const target = `editStep:${id}`
+        if (targets.has(target)) throw new Error(`edit step ${id} is already registered`)
+        targets.set(target, editStepTarget(target, runner))
       },
     },
   }
