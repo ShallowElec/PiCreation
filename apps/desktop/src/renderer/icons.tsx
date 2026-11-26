@@ -35,6 +35,21 @@ export const Back = () => (
   </Icon>
 )
 
+/** Back and forward through where the camera has been: arrows, unlike the chevron that leaves a picture's depth. */
+export const ArrowBack = () => (
+  <Icon>
+    <path d="M19 12H5" />
+    <path d="m11 6-6 6 6 6" />
+  </Icon>
+)
+
+export const ArrowForward = () => (
+  <Icon>
+    <path d="M5 12h14" />
+    <path d="m13 6 6 6-6 6" />
+  </Icon>
+)
+
 export const Folder = () => (
   <Icon>
     <path d="M3.5 7.5a2 2 0 0 1 2-2h3.7l2 2h7.3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />

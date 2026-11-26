@@ -28,6 +28,7 @@ import { duration } from '../motion'
 import { LAYER_WIDTH, type Rect } from './camera'
 import { STATUS_GAP } from './geometry'
 import type { Lod } from './lod'
+import type { Pulse } from './view'
 import { runLabel, statusOf } from './RecipeBar'
 
 export interface NodeActions {
@@ -66,6 +67,8 @@ interface Props {
   show?: { asset: string; width: number; height: number } | undefined
   /** A picture is being made on this machine's GPU: the veil's noise stands still. */
   quiet: boolean
+  /** The flash that says "here" (navigation.ts), while this picture has one. */
+  pulse: Pulse | null
 }
 
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
@@ -161,7 +164,24 @@ function Clip({
 
 /** Older results that peek out from under the current one. */
 const PEEK = 2
-function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, lod, show, quiet }: Props) {
+function ImageNodeView({
+  node,
+  p,
+  rect,
+  freshness,
+  run,
+  selected,
+  solo,
+  open,
+  focused,
+  drop,
+  actions,
+  zoom,
+  lod,
+  show,
+  quiet,
+  pulse,
+}: Props) {
   // Opened or edited on its own, a picture is looked at closely and shows its full file. A block takes the smallest
   // thumbnail whatever the screen's density: at that size it only has to say which picture it is.
   const thumb = open || show ? null : lod === 'block' ? THUMB_WIDTHS[0] : steppedWidth(rect.w * zoom, window.devicePixelRatio)
@@ -237,8 +257,9 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
     onPointerEnter: () => setHovered(true),
     onPointerLeave: () => setHovered(false),
   }
+  const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
   // A dot is only where the picture is and what state it is in; it still takes the pointer, so it can be picked and moved.
-  if (lod === 'dot') return <div {...shell} />
+  if (lod === 'dot') return <div {...shell}>{ring}</div>
   // A block is the picture, small: no veil to develop through, no previews and nothing said underneath.
   if (lod === 'block') {
     const still = clip ? stillOf(clip) : result?.asset
@@ -247,6 +268,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         <div className="pile">
           <div className="card">{still && <img src={src(still)} alt={p.name} draggable={false} />}</div>
         </div>
+        {ring}
       </div>
     )
   }
@@ -297,6 +319,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         </div>
         {open && <span className="layer-label">01 画面</span>}
       </div>
+      {ring}
       {drop && (
         <div className="sockets">
           {sockets.map((role, i) => (
@@ -331,3 +354,11 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
 }
 
 export const ImageNode = memo(ImageNodeView)
+
+/**
+ * The glow round a picture or frame that flashes once to say "here". Its parent keys it by `pulse.n`, so a second flash
+ * on the same one plays from the start.
+ */
+export function PulseRing({ pulse }: { pulse: Pulse }) {
+  return <span className={`pulse${pulse.still ? ' still' : ''}`} style={{ animationDuration: `${pulse.ms}ms` }} aria-hidden="true" />
+}

@@ -1,8 +1,9 @@
 /**
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
- * of it, and only another click on the star folds them back: every project (the library), undo and redo, zoom, the
- * queue, models, downloads while there are any, the log and settings, and what plugins place in menu `star.row`; most
- * open a small panel above the row. The row is that menu's entries in the contributions index, the app's first
+ * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
+ * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the queue, models,
+ * downloads while there are any, the log and settings, and what plugins place in menu `star.row`; most open a small
+ * panel above the row. The row is that menu's entries in the contributions index, the app's first
  * (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the star while
  * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx).
  */
@@ -10,6 +11,7 @@ import { motion } from '@picreation/starry'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { readFrame } from '@picreation/kernel/shared/frame'
 import { projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { api, client } from '../bridge'
@@ -17,13 +19,15 @@ import * as act from '../actions'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
-import { bounds, nodeRect } from '../canvas/geometry'
+import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
+import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
+import { chordText } from '../keymap'
 import { costText, MOD, money } from '../labels'
-import { useMenu } from '../registry'
+import { useKeymap, useMenu } from '../registry'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
@@ -43,7 +47,7 @@ interface RowItem {
   mark?: string
 }
 
-export function Corners({ store, view }: { store: Store; view: View }) {
+export function Corners({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const [unfolded, setUnfolded] = useState(false)
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
   const [carded, setCarded] = useState(false)
@@ -55,6 +59,9 @@ export function Corners({ store, view }: { store: Store; view: View }) {
   const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
+  const canBack = useNavigation(navigation, (n) => n.canBack)
+  const canForward = useNavigation(navigation, (n) => n.canForward)
+  const keyOf = useKeyOf(store)
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
@@ -114,7 +121,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       onClick: () => void act.redo(),
       disabled: !history.redo,
     },
-    zoomMenu: { label: `缩放 ${zoom}%`, icon: <icon.Zoom />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
+    // Shown only while they can go somewhere, as a browser's arrows would be greyed out.
+    ...(canBack && { back: { label: `后退 ${keyOf('back')}`, icon: <icon.ArrowBack />, onClick: () => navigation.back() } }),
+    ...(canForward && { forward: { label: `前进 ${keyOf('forward')}`, icon: <icon.ArrowForward />, onClick: () => navigation.forward() } }),
+    zoomMenu: { label: `视图 ${zoom}%`, icon: <icon.Zoom />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
     onlyLiked: {
       label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
       icon: <icon.Heart filled={onlyLiked} />,
@@ -235,7 +245,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
         </div>
         {/* A question's card takes the place above the row where the panels open. */}
         {!carded && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-        {!carded && panel === 'zoomMenu' && <ZoomMenu store={store} view={view} close={close} />}
+        {!carded && panel === 'zoomMenu' && <ViewMenu store={store} view={view} navigation={navigation} close={close} />}
         {!carded && panel === 'logs' && (
           <Flyout close={close} size="log">
             <LogPanel store={store} />
@@ -256,7 +266,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>
-        <AskCard store={store} onShown={setCarded} />
+        <AskCard store={store} navigation={navigation} onShown={setCarded} />
       </Mount>
       <Toasts />
     </>
@@ -296,9 +306,22 @@ function Flyout({ close, children, size }: { close: () => void; children: ReactN
   )
 }
 
-function Item({ children, hint, onClick, disabled }: { children: ReactNode; hint?: string; onClick: () => void; disabled?: boolean }) {
+function Item({
+  children,
+  hint,
+  onClick,
+  disabled,
+  tip,
+}: {
+  children: ReactNode
+  hint?: string
+  onClick: () => void
+  disabled?: boolean
+  /** Why it cannot be used now, shown while the pointer rests on it. */
+  tip?: string | undefined
+}) {
   return (
-    <button className="item" onClick={onClick} disabled={disabled}>
+    <button className="item" onClick={onClick} disabled={disabled} data-tip={tip}>
       <span>{children}</span>
       {hint && <kbd>{hint}</kbd>}
     </button>
@@ -354,37 +377,69 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   )
 }
 
-function ZoomMenu({ store, view, close }: { store: Store; view: View; close: () => void }) {
-  const doc = useStore(store, (s) => s.doc)
+/** The shortcut of one of the app's commands as its hints write it, from the key table; empty if it has none. */
+function useKeyOf(store: Store): (command: AppCommand) => string {
+  const keymap = useKeymap(store)
+  return (command) => {
+    const chord = keymap.find((b) => b.plugin === APP && b.command === command)?.keys[0]
+    return chord ? chordText(chord) : ''
+  }
+}
+
+/** Where the camera is and where it can go: zoom, fitting, the groups in turn, and back and forward. */
+function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
+  const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
+  const selection = useStore(store, (s) => s.focus.selection)
+  const groups = useStore(store, (s) => Object.values(s.doc.nodes).some((n) => readFrame(n)))
+  const canBack = useNavigation(navigation, (n) => n.canBack)
+  const canForward = useNavigation(navigation, (n) => n.canForward)
+  const keyOf = useKeyOf(store)
   const middle = () => ({ x: view.viewport.w / 2, y: view.viewport.h / 2 })
-  const all = () =>
-    bounds(
-      Object.values(doc.nodes).flatMap((n) => {
-        const p = readImage(n)
-        return p ? [nodeRect(n, p)] : []
-      }),
-    )
+  const noGroups = groups ? undefined : '画布上还没有编组'
   return (
     <Flyout close={close}>
-      <Item hint={`${MOD}+`} onClick={() => view.glide(zoomAt(view.camera, middle(), 1.5), 200)}>
+      <h3>缩放 {zoom}%</h3>
+      <Item hint={keyOf('zoomIn')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1.5), 200)}>
         放大
       </Item>
-      <Item hint={`${MOD}-`} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200)}>
+      <Item hint={keyOf('zoomOut')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200)}>
         缩小
       </Item>
-      <Item hint={`${MOD}0`} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z))}>
+      <Item hint={keyOf('zoomReset')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z))}>
         100%
       </Item>
-      <Item
-        hint="⇧1"
-        onClick={() => {
-          const box = all()
-          if (box) view.glide(fit(box, view.viewport, 120))
-        }}
-      >
-        看全部
+      <hr />
+      <Item hint={keyOf('fitAll')} onClick={() => navigation.fitAll()}>
+        显示全部
       </Item>
-      <p className="quiet">鼠标滚轮或双指捏合缩放</p>
+      <Item
+        hint={keyOf('fitSelection')}
+        onClick={() => navigation.fitSelection()}
+        disabled={!selection}
+        tip={selection ? undefined : '没有选中的'}
+      >
+        显示所选
+      </Item>
+      <hr />
+      <Item hint={keyOf('previousGroup')} onClick={() => navigation.group(-1)} disabled={!groups} tip={noGroups}>
+        上一组
+      </Item>
+      <Item hint={keyOf('nextGroup')} onClick={() => navigation.group(1)} disabled={!groups} tip={noGroups}>
+        下一组
+      </Item>
+      <hr />
+      <Item hint={keyOf('back')} onClick={() => navigation.back()} disabled={!canBack} tip={canBack ? undefined : '没有可后退的'}>
+        后退
+      </Item>
+      <Item
+        hint={keyOf('forward')}
+        onClick={() => navigation.forward()}
+        disabled={!canForward}
+        tip={canForward ? undefined : '没有可前进的'}
+      >
+        前进
+      </Item>
+      <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
     </Flyout>
   )
 }

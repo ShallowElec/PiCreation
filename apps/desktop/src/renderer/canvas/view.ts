@@ -16,10 +16,26 @@ export interface Open {
   layer: number
 }
 
+/** A picture or frame flashing once to say "here": `n` tells one flash of the same thing from the next. */
+export interface Pulse {
+  id: string
+  n: number
+  /** How long it shows, in ms. */
+  ms: number
+  /** Motion is off for the camera: the flash is a highlight held as long instead. */
+  still: boolean
+}
+
+/** How long a pulse lasts, at normal speed. */
+const PULSE_MS = 1200
+
 export class View {
   camera: Camera = { x: 0, y: 0, z: 1 }
   viewport: Viewport = { w: 1, h: 1 }
   open: Open | null = null
+  pulsed: Pulse | null = null
+  #pulses = 0
+  #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()
   #animation = 0
   #slide = 0
@@ -100,6 +116,20 @@ export class View {
 
   setViewport(viewport: Viewport): void {
     this.viewport = viewport
+    this.#emit()
+  }
+
+  /** Makes the picture or frame `id` flash once, taking over from any flash still showing. */
+  pulse(id: string): void {
+    // At the camera's speed, so a pulse at the end of a glide keeps time with it.
+    const ms = duration('glide', PULSE_MS)
+    const pulse = { id, n: ++this.#pulses, ms: ms || PULSE_MS, still: ms === 0 }
+    this.pulsed = pulse
+    clearTimeout(this.#pulseEnd)
+    this.#pulseEnd = setTimeout(() => {
+      this.pulsed = null
+      this.#emit()
+    }, pulse.ms)
     this.#emit()
   }
 
