@@ -43,6 +43,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/build.yml
+    # For the signing secrets, of which build.yml gives each OS only its own.
+    secrets: inherit
     with:
       version: ${{ needs.version.outputs.version }}
 
