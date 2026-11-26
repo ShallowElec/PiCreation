@@ -20,6 +20,7 @@ import { PluginSection } from './pluginFields'
 import { PluginList } from './Plugins'
 import { Remote } from './Remote'
 import { ShareList } from './Shares'
+import { SitesSection } from './SitesSection'
 import { Storage } from './Storage'
 
 /**
@@ -65,6 +66,13 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: Models,
   },
   { id: 'downloads', group: '生成', name: '下载', intro: '模型与引擎的下载任务，以及下载使用的网络设置。', Component: DownloadList },
+  {
+    id: 'sites',
+    group: '生成',
+    name: '网站',
+    intro: '下载模型的网站：读取受限或私有模型所用的 API 令牌，以及清除登录。令牌只发送给对应的网站。',
+    Component: SitesSection,
+  },
   {
     id: 'components',
     group: '生成',

@@ -4,7 +4,7 @@
  * cancelled, and reports its speed, time left and the mirror serving it. The queue is kept in downloads.json with each
  * file's canonical URLs, so after a restart what was queued or under way carries on from its part file, through the
  * mirrors of then. Request headers (credentials, cookies) are kept there too until the download is done or cancelled,
- * readable by the user only, and never logged or shown.
+ * or its owner forgets them, readable by the user only, and never logged or shown.
  */
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
@@ -88,7 +88,7 @@ export interface QueueEvents {
 const EVERY_MS = 250
 
 /** Why a running download was stopped, which decides what it becomes. */
-type Stop = 'pause' | 'cancel' | 'close'
+type Stop = 'pause' | 'cancel' | 'close' | 'restart'
 
 const active = (item: Item) => item.state === 'queued' || item.state === 'running' || item.state === 'paused'
 
@@ -235,6 +235,19 @@ export class Downloads {
   }
 
   /**
+   * Drops the request headers of every download of `owner`, as when the user signs out of the site that gave them, and
+   * waits for the queue to be saved. One under way starts again from what it has, without them; any other goes on
+   * without them when it runs.
+   */
+  async forget(owner: string): Promise<void> {
+    for (const item of this.#items.filter((i) => i.owner === owner && i.headers)) {
+      delete item.headers
+      if (item.state === 'running') this.#running.get(item.id)?.abort.abort('restart' satisfies Stop)
+    }
+    await this.#save()
+  }
+
+  /**
    * Drops finished, failed and cancelled downloads from the list. A model folder's go only all at once, when none is
    * still to finish or failed: until then they say the folder is not whole, and its done ones are what a cancel deletes.
    */
@@ -336,7 +349,7 @@ export class Downloads {
     } catch (error) {
       const stop = abort.signal.aborted ? (abort.signal.reason as Stop) : null
       if (stop === 'pause') this.#set(item, 'paused')
-      else if (stop === 'close') item.state = 'queued'
+      else if (stop === 'close' || stop === 'restart') item.state = 'queued'
       else if (stop === 'cancel') {
         await this.#discard(item, running.fetched)
         this.#end(item, 'cancelled')

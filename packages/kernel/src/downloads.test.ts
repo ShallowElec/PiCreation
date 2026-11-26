@@ -220,6 +220,20 @@ describe('Downloads', () => {
     expect((await readFile(join(dir, 'downloads.json'), 'utf8')).includes('session=secret')).toBe(kept)
   })
 
+  it('forgets one owner’s headers, so its download under way starts again without them', async () => {
+    hold = true
+    const { queue, until } = await open()
+    const signed = { headers: { [base]: { authorization: 'Bearer secret' } } }
+    const mine = queue.add('site:a', request('mine', signed))
+    const theirs = queue.add('site:b', request('theirs', signed))
+    await until((list) => list.every((d) => d.bytes >= CHUNK))
+    await queue.forget('site:a')
+    release()
+    await Promise.all([queue.finished(mine), queue.finished(theirs)])
+    expect(seen.some((s) => s.url === '/mine' && !s.auth)).toBe(true)
+    expect(seen.filter((s) => s.url === '/theirs').every((s) => s.auth === 'Bearer secret')).toBe(true)
+  })
+
   it('cancels all of a model folder’s files when one is, deleting those it downloaded and leaving one it found', async () => {
     const { queue, until } = await open()
     const folder = join(dir, 'pipe')

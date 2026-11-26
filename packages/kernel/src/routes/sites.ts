@@ -74,6 +74,13 @@ export function sitesRoutes({
     return credential ? { headers: { [new URL(url).origin]: credential } } : {}
   }
 
+  /** The site `site` of the plugins turned on. */
+  async function siteOf(site: string): Promise<SiteEntry> {
+    const entry = (await sites.sites()).find((s) => s.rule.id === site)
+    if (!entry) throw new KernelError('not-found', `没有网站 ${site}`)
+    return entry
+  }
+
   /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
   async function foundOffer(page: string | null): Promise<SiteOffer | null> {
     const next = page === null ? NONE : await offerAt(page)
@@ -81,11 +88,15 @@ export function sitesRoutes({
   }
 
   return {
-    siteRules: async () => (await sites.sites()).map(({ rule }) => shellRule(rule)),
+    siteRules: async () =>
+      (await sites.sites()).map(({ plugin, rule }) => {
+        if (!rule.auth) return shellRule(rule)
+        const { credential, help } = rule.auth
+        return { ...shellRule(rule), token: { plugin, credential, ...(help ? { help } : {}) } }
+      }),
 
     async siteStep(site, url, answers) {
-      const entry = (await sites.sites()).find((s) => s.rule.id === site)
-      if (!entry) throw new KernelError('not-found', `没有网站 ${site}`)
+      const entry = await siteOf(site)
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
       const token = await signIn(entry)
@@ -100,6 +111,14 @@ export function sitesRoutes({
     identifyModel: async (id) => foundOffer(await updates.identify(id)),
 
     checkModelUpdates: () => updates.check(),
+
+    async clearSiteLogin(site) {
+      const { plugin, rule } = await siteOf(site)
+      // Saving none removes the credential; the plugin's other credentials stay.
+      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '')
+      // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them.
+      await queue.forget(`site:${rule.id}`)
+    },
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }) {
       const offer = sites.offer(id)
@@ -173,8 +192,7 @@ export function sitesRoutes({
     },
 
     async captureDownload({ site, page, url, filename, cookie }) {
-      const entry = (await sites.sites()).find((s) => s.rule.id === site)
-      if (!entry) throw new KernelError('not-found', `没有网站 ${site}`)
+      const entry = await siteOf(site)
       const { rule } = entry
       const match = matchPage([rule], page)
       const file = match && captured(rule, match, url, filename)
