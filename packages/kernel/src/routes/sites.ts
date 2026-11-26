@@ -5,16 +5,14 @@
  * id, so no caller can name an address or a place in the library.
  */
 import { stat } from 'node:fs/promises'
-import { extname } from 'node:path'
 import type { Site } from '@picreation/plugin-api'
 import { render } from '@picreation/provider-kit/template'
 import { within, type Wanted } from '../downloads'
 import type { KernelParts } from '../parts'
 import type { sitesCalls } from '../shared/calls/sites'
-import { MODEL_FORMATS } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 import { onHosts, siteAnswer, type ModelDownloadResult, type SiteAnswer, type SiteStep } from '../shared/sites'
-import { matchPage, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
+import { matchPage, mayDownload, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
 import type { SiteEntry } from '../sites/registry'
 
 const NONE = { none: true } as const
@@ -71,11 +69,13 @@ export function sitesRoutes({
     if (!('offer' in next)) return next
     sites.keep(next.offer)
     const models = library.list()
-    const files = next.offer.files.map(({ url: _url, path: _path, ref: _ref, ...file }) => {
+    const { ref: _ref, groups, ...offer } = next.offer
+    const files = offer.files.map(({ url: _url, path: _path, ref: _ref, ...file }) => {
       const have = file.sha256 && models.find((m) => m.sha256 === file.sha256)
       return have ? { ...file, have: have.id } : file
     })
-    return { offer: { ...next.offer, files } }
+    const shownGroups = groups.map(({ folder: _folder, files: members, ...group }) => ({ ...group, files: members.map((f) => f.name) }))
+    return { offer: { ...offer, files, groups: shownGroups } }
   }
 
   return {
@@ -101,31 +101,40 @@ export function sitesRoutes({
       return shown(await drive(entry.rule, match, (await signIn(entry)) ?? {}))
     },
 
-    async downloadModel({ offer: id, files: ids, cookie }) {
+    async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }) {
       const offer = sites.offer(id)
       const entry = offer && (await sites.sites()).find((s) => s.rule.id === offer.site)
       if (!offer || !entry) throw new KernelError('not-found', '这个模型信息已过期，请重新打开页面')
       const { rule } = entry
-      const chosen = ids.map((fileId) => {
-        const file = offer.files.find((f) => f.id === fileId)
-        if (!file) throw new KernelError('refused', '这个模型没有这个文件，请重新打开页面')
-        return file
-      })
+      const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
+      if (groupId !== undefined && !group) throw new KernelError('refused', '这个模型没有这组文件，请重新打开页面')
+      const chosen =
+        group?.files ??
+        ids.map((fileId) => {
+          const file = offer.files.find((f) => f.id === fileId)
+          if (!file) throw new KernelError('refused', '这个模型没有这个文件，请重新打开页面')
+          return file
+        })
+      // A model folder's files make one model, so the library keeps the offer's card and source for the folder.
+      const folder = group?.folder === undefined ? undefined : within(library.dir, group.folder)
       // The token wins: it signs in without handing the site's session cookies to the queue.
       const credential = (await signIn(entry)) ?? (cookie ? { Cookie: cookie } : undefined)
       const models = library.list()
       // Every file is checked before any is queued, so a refused one leaves nothing half done.
       const plan = await Promise.all(
         chosen.map(async (file) => {
-          const have = file.sha256 ? models.find((m) => m.sha256 === file.sha256) : undefined
+          // A group's file is needed in its place, whatever else in the library has its bytes.
+          const have = file.sha256 && !group ? models.find((m) => m.sha256 === file.sha256) : undefined
           if (have) return { file, have }
           // The kit checked these when it made the offer; the site's rule may have changed since.
-          const modelFile = Object.hasOwn(MODEL_FORMATS, extname(file.path).toLowerCase())
-          if (!onHosts(file.url, rule.hosts) || !file.path.startsWith(`${rule.id}/`) || !modelFile)
+          const allowed = mayDownload(file.path, group !== undefined)
+          if (!onHosts(file.url, rule.hosts) || !file.path.startsWith(`${rule.id}/`) || !allowed)
             throw new KernelError('refused', '只能从模型网站下载模型文件')
           const target = within(library.dir, file.path)
-          // A file already there is the user's or another model's; one whose bytes are these was found by hash above.
-          if (await exists(target)) throw new KernelError('conflict', '模型库中已有同名文件，没有覆盖')
+          // A file already there is the user's or another model's; one whose bytes are these was found by hash above,
+          // or, for a group, is listed at its place, which the queue then finds whole and does not download again.
+          const same = file.sha256 && models.some((m) => m.sha256 === file.sha256 && [m.path, ...m.copies].includes(target))
+          if (!same && (await exists(target))) throw new KernelError('conflict', '模型库中已有同名文件，没有覆盖')
           return { file, target }
         }),
       )
@@ -136,7 +145,7 @@ export function sitesRoutes({
           site: rule.name,
           page: offer.page,
           siteId: rule.id,
-          ref: file.ref,
+          ref: folder ? offer.ref : file.ref,
           ...(offer.version ? { version: offer.version } : {}),
         }
         if (planned.have) {
@@ -147,12 +156,14 @@ export function sitesRoutes({
         const wanted: Wanted = {
           urls: [file.url],
           file: planned.target,
-          name: offer.card.name,
+          name: group ? `${offer.card.name} · ${file.name}` : offer.card.name,
           ...(file.size !== undefined ? { size: file.size } : {}),
           ...(file.sha256 ? { sha256: file.sha256 } : {}),
           ...(credential ? { headers: { [new URL(file.url).origin]: credential } } : {}),
+          ...(folder ? { folder } : {}),
           model: {
-            ...(file.kind ? { kind: file.kind } : {}),
+            // A file's kind says what it is within the folder; the library works out what the folder is.
+            ...(file.kind && !folder ? { kind: file.kind } : {}),
             ...(offer.architecture ? { architecture: offer.architecture } : {}),
             card: offer.card,
             ...source,

@@ -3,6 +3,7 @@ import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
 import { matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
 import json from '../sites/huggingface.json' with { type: 'json' }
+import flux from './fixtures/huggingface-diffusers-repo.json' with { type: 'json' }
 import fluxKoda from './fixtures/huggingface-flux-koda.json' with { type: 'json' }
 import pixelArt from './fixtures/huggingface-pixel-art-xl.json' with { type: 'json' }
 
@@ -97,6 +98,61 @@ describe('Hugging Face', () => {
     const offer = await offerOn('https://huggingface.co/alvdansen/flux-koda', { ...fluxKoda, cardData: { ...fluxKoda.cardData, widget } })
     expect(offer.card.cover).toBe(cover)
     expect(offer.files.map((f) => f.name)).toEqual(['araminta_k_flux_koda.safetensors'])
+  })
+
+  it('offers a diffusers repo as one folder, each set of parts with its index, and its single weights alone', async () => {
+    const offer = await offerOn('https://huggingface.co/black-forest-labs/FLUX.1-schnell', flux)
+    expect(offer.files.map((f) => f.name)).toEqual([
+      'ae.safetensors',
+      'flux1-schnell.safetensors',
+      'text_encoder/model.safetensors',
+      'vae/diffusion_pytorch_model.safetensors',
+    ])
+    const [transformer, encoder] = ['transformer/diffusion_pytorch_model', 'text_encoder_2/model']
+    expect(offer.groups.map(({ name, files, size, folder }) => ({ name, files: files.map((f) => f.name), size, folder }))).toEqual([
+      {
+        name: 'black-forest-labs/FLUX.1-schnell',
+        files: [
+          'model_index.json',
+          'scheduler/scheduler_config.json',
+          'text_encoder/config.json',
+          'text_encoder/model.safetensors',
+          'text_encoder_2/config.json',
+          `${encoder}-00001-of-00002.safetensors`,
+          `${encoder}-00002-of-00002.safetensors`,
+          `${encoder}.safetensors.index.json`,
+          'tokenizer/merges.txt',
+          'tokenizer/special_tokens_map.json',
+          'tokenizer/tokenizer_config.json',
+          'tokenizer/vocab.json',
+          'tokenizer_2/special_tokens_map.json',
+          'tokenizer_2/spiece.model',
+          'tokenizer_2/tokenizer.json',
+          'tokenizer_2/tokenizer_config.json',
+          'transformer/config.json',
+          `${transformer}-00001-of-00003.safetensors`,
+          `${transformer}-00002-of-00003.safetensors`,
+          `${transformer}-00003-of-00003.safetensors`,
+          `${transformer}.safetensors.index.json`,
+          'vae/config.json',
+          'vae/diffusion_pytorch_model.safetensors',
+        ],
+        size: 33725923002,
+        folder: 'huggingface/black-forest-labs/FLUX.1-schnell',
+      },
+      {
+        name: `${encoder}.safetensors`,
+        files: [`${encoder}-00001-of-00002.safetensors`, `${encoder}-00002-of-00002.safetensors`, `${encoder}.safetensors.index.json`],
+        size: 9524668469,
+        folder: undefined,
+      },
+      {
+        name: `${transformer}.safetensors`,
+        files: [1, 2, 3].map((n) => `${transformer}-0000${n}-of-00003.safetensors`).concat(`${transformer}.safetensors.index.json`),
+        size: 23782614854,
+        folder: undefined,
+      },
+    ])
   })
 
   it.each(['../../escape.safetensors', '/etc/escape.safetensors'])(

@@ -100,6 +100,13 @@ const offer = z.strictObject({
   }),
   architecture: template.optional(),
   files: file,
+  /**
+   * Files that are one model together, offered beside the files to also be downloaded as one: `diffusers`, a folder
+   * with `model_index.json` and its component folders; `shards`, weights split in parts (`model-00001-of-00002.safetensors`)
+   * with their index. A group may hold the configs and tokenizer files such a model needs (`.json`, `.txt`, `.model`)
+   * and parts in `.bin`, which are never offered alone.
+   */
+  groups: z.array(z.enum(['diffusers', 'shards'])).optional(),
 })
 
 const page = z.strictObject({

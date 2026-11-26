@@ -92,7 +92,8 @@
           "size": "{{s.lfs.size|default:s.size}}",
           "sha256": "{{s.lfs.sha256}}",
           "ref": { "path": "{{s.rfilename}}" }
-        }
+        },
+        "groups": ["diffusers", "shards"]
       }
     }
   ]

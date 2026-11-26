@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,24 +40,38 @@ const rule = {
           ref: { file: '{{f.name}}' },
           kind: [{ value: 'lora' }],
         },
+        groups: ['diffusers'],
       },
     },
   ],
 }
 
+/** The files of model 6, a diffusers folder. */
+const MEMBERS = ['model_index.json', 'unet/config.json', 'unet/diffusion_pytorch_model.safetensors']
 /** What each file served holds, by name. */
 const FILES: Record<string, string> = {
   'pixel.safetensors': 'pixel art weights',
   'taken.safetensors': 'the site’s weights',
   'cookie.safetensors': 'weights a cookie unlocks',
   'token.safetensors': 'weights a token unlocks',
+  'model_index.json': JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }),
+  'unet/config.json': '{}',
+  'unet/diffusion_pytorch_model.safetensors': 'unet weights',
 }
+/** Served only once this is resolved, so a test can see the library while a group is still downloading. */
+const held = new Map<string, Promise<void>>()
 const model = (name: string, file: string, content = FILES[file]!) => ({
   name,
   version: 'v1',
   word: 'wink',
   files: [{ name: file, sha: sha(content) }],
 })
+const pipeline = {
+  name: 'Pipeline',
+  version: 'v1',
+  // The configs are small files the site keeps out of LFS, so it gives no hash for them.
+  files: MEMBERS.map((name) => (name.endsWith('.json') ? { name } : { name, sha: sha(FILES[name]!) })),
+}
 /** The site's API answers, by model id. */
 const MODELS: Record<string, unknown> = {
   1: model('Pixel', 'pixel.safetensors'),
@@ -64,6 +79,8 @@ const MODELS: Record<string, unknown> = {
   3: model('Taken', 'taken.safetensors'),
   4: model('Cookie', 'cookie.safetensors'),
   5: model('Token', 'token.safetensors'),
+  6: pipeline,
+  7: pipeline,
 }
 /** API answers that are not a model, by model id. */
 const ODD: Record<string, (res: ServerResponse) => void> = {
@@ -103,7 +120,7 @@ beforeAll(async () => {
     contributes: { sites: ['sites/hub.json'], credentials: { token: { type: 'secret', title: 'API 令牌', optional: true } } },
   }
   await writeFile(join(plugin, 'manifest.json'), JSON.stringify(manifest))
-  server = createServer((req, res) => {
+  const respond = (req: IncomingMessage, res: ServerResponse) => {
     const path = req.url ?? ''
     if (req.method === 'GET') seen.set(path, req.headers)
     const odd = ODD[/^\/api\/([a-z]+)$/.exec(path)?.[1] ?? '']
@@ -114,6 +131,11 @@ beforeAll(async () => {
     if (req.method === 'HEAD') return res.writeHead(200, { 'content-length': String(content.length) }).end()
     const [, start = 0, end = content.length - 1] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '')?.map(Number) ?? []
     res.writeHead(206, { 'content-range': `bytes ${start}-${end}/${content.length}` }).end(content.subarray(start, end + 1))
+  }
+  server = createServer((req, res) => {
+    const wait = held.get(req.url ?? '')
+    if (wait) void wait.then(() => respond(req, res))
+    else respond(req, res)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   // The site is this server: tests reach no network.
@@ -187,9 +209,52 @@ describe('downloadModel', () => {
     })
   })
 
+  it('queues all members of a group into its folder and lists the folder, as one model, once they are all there', async () => {
+    const offer = await offerOf('6')
+    expect(offer.files.map((f) => f.name)).toEqual(['unet/diffusion_pytorch_model.safetensors'])
+    const folder = join(models(), 'hub', '6')
+    const weights = '/files/unet/diffusion_pytorch_model.safetensors'
+    // The weights wait until the index is downloaded, which alone already makes the folder look like a model.
+    const { promise: indexDone, resolve: release } = Promise.withResolvers<void>()
+    held.set(weights, indexDone)
+    kernel.on('downloads', ({ downloads }) => {
+      if (downloads.some((d) => d.file === join(folder, 'model_index.json') && d.state === 'done')) release()
+    })
+    const whole = new Promise<boolean>((resolve) =>
+      kernel.on('models', ({ models }) => {
+        if (models.some((m) => m.path === folder)) resolve(MEMBERS.every((f) => existsSync(join(folder, f))))
+      }),
+    )
+    const entry = listed((m) => m.path === folder)
+    const { queued } = await kernel.downloadModel({ offer: offer.id, group: offer.groups[0]!.id })
+    expect(queued).toHaveLength(3)
+    expect(await whole).toBe(true)
+    const { source, ...listedEntry } = await entry
+    expect(listedEntry).toMatchObject({ format: 'folder', architecture: 'sdxl', downloaded: true, card: { name: 'Pipeline' } })
+    expect(source).toEqual({ site: 'Hub', page: `${SITE}/m/6`, siteId: 'hub', ref: { model: '6' }, version: 'v1' })
+    held.delete(weights)
+  })
+
+  it('downloads a group whose weights were downloaded alone before', async () => {
+    const offer = await offerOf('7')
+    const folder = join(models(), 'hub', '7')
+    const weights = listed((m) => m.path === join(folder, 'unet', 'diffusion_pytorch_model.safetensors') && m.sha256 !== undefined)
+    await kernel.downloadModel({ offer: offer.id, files: [offer.files[0]!.id] })
+    await weights
+    const whole = listed((m) => m.path === folder)
+    expect((await kernel.downloadModel({ offer: offer.id, group: offer.groups[0]!.id })).queued).toHaveLength(3)
+    expect(await whole).toMatchObject({ format: 'folder', card: { name: 'Pipeline' } })
+  })
+
   it.each<[string, (offer: SiteOffer) => unknown, string]>([
     ['an offer it did not make', () => ({ offer: 'made-up', files: ['x'] }), '这个模型信息已过期'],
     ['a file that is not in the offer', (offer) => ({ offer: offer.id, files: ['made-up'] }), '这个模型没有这个文件'],
+    ['a group that is not in the offer', (offer) => ({ offer: offer.id, group: 'made-up' }), '这个模型没有这组文件'],
+    [
+      'files and a group at once',
+      (offer) => ({ offer: offer.id, files: [offer.files[0]!.id], group: 'made-up' }),
+      'either files or a group',
+    ],
     ['an address given by the caller', (offer) => ({ offer: offer.id, files: [offer.files[0]!.id], urls: [`${SITE}/x`] }), 'urls'],
   ])('refuses %s', async (_, request, message) => {
     const offer = await offerOf('1')

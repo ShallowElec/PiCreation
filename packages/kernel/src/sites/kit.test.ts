@@ -280,6 +280,107 @@ describe('offers', () => {
   })
 })
 
+describe('groups', () => {
+  /** A rule with these group strategies over a listing of files by name, each also its path. */
+  const grouped = (groups: string[]) => oneRequest({ groups })
+  const listing = (names: string[]) => ({ name: 'M', files: names.map((n) => ({ name: n, path: n, url: `https://hub.example/f/${n}` })) })
+  const shown = (offer: KitOffer) => ({
+    alone: offer.files.map((f) => f.name),
+    groups: offer.groups.map((g) => ({ name: g.name, files: g.files.map((f) => f.name), folder: g.folder })),
+  })
+
+  it('groups a diffusers repo into one folder, a pipeline inside it into another, and the weights diffusers loads', async () => {
+    const offer = await offerOf(
+      grouped(['diffusers']),
+      listing([
+        'README.md',
+        'config.json',
+        'single.safetensors',
+        'model_index.json',
+        'unet/config.json',
+        'unet/diffusion_pytorch_model.safetensors',
+        'unet/diffusion_pytorch_model.fp16.safetensors',
+        'unet/model.onnx',
+        'unet/openvino_model.bin',
+        'text_encoder/config.json',
+        'text_encoder/model.fp16.safetensors',
+        'text_encoder_2/model-00001-of-00001.safetensors',
+        'text_encoder_2/model.safetensors.index.json',
+        'text_encoder_2/model.safetensors.index.fp16.json',
+        'text_encoder_2/pytorch_model-00001-of-00001.bin',
+        'text_encoder_2/pytorch_model.bin.index.json',
+        'tokenizer/vocab.txt',
+        'tokenizer/spiece.model',
+        'refiner/model_index.json',
+        'refiner/unet/diffusion_pytorch_model.safetensors',
+      ]),
+    )
+    expect(shown(offer)).toEqual({
+      alone: [
+        'single.safetensors',
+        'unet/diffusion_pytorch_model.safetensors',
+        'unet/diffusion_pytorch_model.fp16.safetensors',
+        'text_encoder/model.fp16.safetensors',
+        'text_encoder_2/model-00001-of-00001.safetensors',
+        'refiner/unet/diffusion_pytorch_model.safetensors',
+      ],
+      groups: [
+        {
+          name: 'M',
+          files: [
+            'model_index.json',
+            'unet/config.json',
+            'unet/diffusion_pytorch_model.safetensors',
+            'text_encoder/config.json',
+            'text_encoder/model.fp16.safetensors',
+            'text_encoder_2/model-00001-of-00001.safetensors',
+            'text_encoder_2/model.safetensors.index.json',
+            'tokenizer/vocab.txt',
+            'tokenizer/spiece.model',
+          ],
+          folder: 'hub',
+        },
+        { name: 'refiner', files: ['refiner/model_index.json', 'refiner/unet/diffusion_pytorch_model.safetensors'], folder: 'hub/refiner' },
+      ],
+    })
+  })
+
+  it.each([
+    [
+      'a set with its index',
+      ['m-00001-of-00002.safetensors', 'm-00002-of-00002.safetensors', 'm.safetensors.index.json'],
+      [{ name: 'm.safetensors', files: ['m-00001-of-00002.safetensors', 'm-00002-of-00002.safetensors', 'm.safetensors.index.json'] }],
+      [],
+    ],
+    [
+      'pickled parts',
+      ['pytorch_model-00001-of-00002.bin', 'pytorch_model-00002-of-00002.bin', 'pytorch_model.bin.index.json'],
+      [
+        {
+          name: 'pytorch_model.bin',
+          files: ['pytorch_model-00001-of-00002.bin', 'pytorch_model-00002-of-00002.bin', 'pytorch_model.bin.index.json'],
+        },
+      ],
+      [],
+    ],
+    [
+      'a variant, whose index names the variant last',
+      ['m.fp16-00001-of-00001.safetensors', 'm.safetensors.index.fp16.json'],
+      [{ name: 'm.fp16.safetensors', files: ['m.fp16-00001-of-00001.safetensors', 'm.safetensors.index.fp16.json'] }],
+      [],
+    ],
+    [
+      'a set missing a part, whose parts stay files and whose index goes',
+      ['m-00001-of-00003.safetensors', 'm-00003-of-00003.safetensors', 'm.safetensors.index.json'],
+      [],
+      ['m-00001-of-00003.safetensors', 'm-00003-of-00003.safetensors'],
+    ],
+  ])('groups sharded weights with their index: %s', async (_, names, groups, alone) => {
+    const offer = await offerOf(grouped(['shards']), listing(names))
+    expect(shown(offer)).toEqual({ alone, groups: groups.map((g) => ({ ...g, folder: undefined })) })
+  })
+})
+
 describe('the shell', () => {
   const rule = site({ downloads: ['/api/download/*'], pages: oneRequest().pages })
 

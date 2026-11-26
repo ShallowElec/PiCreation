@@ -26,13 +26,14 @@ async function safetensors(path: string, names: string[], extra = ''): Promise<s
   return path
 }
 
-async function open(index = new Contributions(APP_MANIFEST, () => {})): Promise<ModelLibrary> {
+async function open(index = new Contributions(APP_MANIFEST, () => {}), pending?: (folder: string) => boolean): Promise<ModelLibrary> {
   const library = new ModelLibrary(
     join(dir, 'data/library.json'),
     join(dir, 'data/models'),
     () => {},
     () => {},
     index,
+    pending,
   )
   await mkdir(join(dir, 'data'), { recursive: true })
   await library.load()
@@ -188,6 +189,23 @@ describe('ModelLibrary', () => {
         card: { name: 'Film', triggerWords: ['film'] },
       },
     ])
+  })
+
+  it('does not list a folder while its group is downloading, and lists it as one model with its card once done', async () => {
+    const folder = join(dir, 'data/models/hub/pipe')
+    await mkdir(join(folder, 'unet'), { recursive: true })
+    await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }))
+    const weights = await safetensors(join(folder, 'unet/diffusion_pytorch_model.safetensors'), ['input_blocks.0.weight'])
+    const downloading = new Set([folder])
+    const library = await open(undefined, (f) => downloading.has(f))
+    expect(library.list()).toEqual([])
+    downloading.delete(folder)
+    await library.downloaded(weights, { url: 'https://hub.example/f/unet.safetensors', site: 'Hub', card: { name: 'Pipe' }, folder })
+    await library.idle()
+    expect(library.list()).toMatchObject([
+      { path: folder, format: 'folder', architecture: 'sdxl', card: { name: 'Pipe' }, source: { site: 'Hub' } },
+    ])
+    expect(library.list()[0]?.source).not.toHaveProperty('url')
   })
 
   it('takes what a plugin says a file is over what it worked out, and keeps it across restarts', async () => {

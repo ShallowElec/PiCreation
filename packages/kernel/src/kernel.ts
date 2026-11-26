@@ -193,6 +193,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     (message) => logs.add('kernel', 'warn', message),
     contributions,
+    (folder) => queue.pending(folder),
   )
   const queue = new Downloads(
     join(dataDir, 'downloads.json'),
@@ -201,11 +202,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         emit('downloads', { downloads, net: net(), upstreams: network.status() })
         plugins.downloads(downloads)
       },
-      finished: async ({ file, urls, sha256, model }, served) => {
+      finished: async ({ file, urls, sha256, model, folder }, served) => {
         if (!file.startsWith(library.dir + sep)) return
         const from = served && served.url !== urls[0] ? { servedFrom: served.url } : {}
         const mirror = served?.mirror ? { mirror: served.mirror.name } : {}
-        await library.downloaded(file, { url: urls[0], ...from, ...mirror, ...(sha256 ? { sha256 } : {}), ...model })
+        const of = folder ? { folder } : {}
+        await library.downloaded(file, { url: urls[0], ...from, ...mirror, ...(sha256 ? { sha256 } : {}), ...model, ...of })
       },
       error: (message) => logs.add('kernel', 'error', message),
     },
@@ -399,8 +401,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // The library's first scan reads the declarations of the plugins turned on, so they are indexed before it.
   const found = plugins.discover()
   await found.catch(() => undefined)
-  await library.load()
+  // The queue first, so the library's first scan knows which model folders are still downloading; a download that
+  // finishes meanwhile waits for the library to have read what it keeps.
   await queue.load()
+  await library.load()
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
     .start()

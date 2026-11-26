@@ -58,6 +58,8 @@ export function within(root: string, file: string): string {
 export interface Wanted extends Omit<DownloadRequest, 'file' | 'into'> {
   /** Absolute. */
   file: string
+  /** The model folder, absolute, this file is one of the files of, such as a diffusers pipeline (see `pending`). */
+  folder?: string
 }
 
 interface Item extends Wanted {
@@ -86,13 +88,17 @@ const EVERY_MS = 250
 /** Why a running download was stopped, which decides what it becomes. */
 type Stop = 'pause' | 'cancel' | 'close'
 
+/** The states of a download that is still to finish; a paused or failed one can be resumed. */
+const UNFINISHED: readonly DownloadInfo['state'][] = ['queued', 'running', 'paused', 'failed']
+
 export class Downloads {
   readonly #file: string
   readonly #events: QueueEvents
   readonly #net: Pick<Net, 'download'>
   readonly #chunk: number | undefined
   #items: Item[] = []
-  readonly #running = new Map<string, { abort: AbortController; progress?: Progress }>()
+  /** `fetched` once the file is whole, while `finished` hears of it. */
+  readonly #running = new Map<string, { abort: AbortController; progress?: Progress; fetched?: true }>()
   readonly #waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
   #parallel = 2
   #timer: NodeJS.Timeout | undefined
@@ -163,6 +169,14 @@ export class Downloads {
     this.#changed(true)
     this.#pump()
     return id
+  }
+
+  /**
+   * Whether a file of the model folder `folder` is still to come, so the folder is not yet the model. One whose file
+   * is whole counts as come while `finished` hears of it, so the library, told there, lists the folder.
+   */
+  pending(folder: string): boolean {
+    return this.#items.some((i) => i.folder === folder && UNFINISHED.includes(i.state) && !this.#running.get(i.id)?.fetched)
   }
 
   /** Resolves once the download is done; rejects when it fails or is cancelled. */
@@ -266,7 +280,7 @@ export class Downloads {
 
   async #run(item: Item): Promise<void> {
     const abort = new AbortController()
-    const running: { abort: AbortController; progress?: Progress } = { abort }
+    const running: { abort: AbortController; progress?: Progress; fetched?: true } = { abort }
     this.#running.set(item.id, running)
     this.#set(item, 'running')
     const progress = (p: Progress) => {
@@ -289,6 +303,7 @@ export class Downloads {
         served = await this.#net.download(request, abort.signal, progress, this.#chunk ? { chunk: this.#chunk } : {})
       }
       if (item.size !== undefined) item.bytes = item.size
+      running.fetched = true
       await this.#events.finished(item, served)
       this.#end(item, 'done')
     } catch (error) {
