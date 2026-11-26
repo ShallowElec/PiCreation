@@ -1,8 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import type { ProjectDocument } from '@picreation/core'
 import type { WhenContext } from '@picreation/plugin-api'
 import type { KeyCommand } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import * as act from '../actions'
+import { openDelivery } from '../chrome/ExportCard'
 import { matchKey, type KeyBinding } from '../keymap'
+import type { Store } from '../store'
+import { toScreen, toWorld, zoomAt, type Point } from './camera'
+import { copy } from './clipboard'
+import type { BringIn } from './hooks/useBringIn'
+import { NOTHING, type Scene } from './hooks/useScene'
+import { incoming } from './incoming'
+import type { LibraryState } from './library/Library'
+import type { View } from './view'
 
 /** The canvas as a key finds it, and what its keys do. */
 export interface CanvasKeys {
@@ -109,4 +120,112 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     }
   }, [root])
   return space
+}
+
+/** What the canvas's keys and clipboard act on. */
+interface KeyTargets {
+  store: Store
+  view: View
+  doc: ProjectDocument
+  scene: Scene
+  projects: LibraryState
+  edgeSelected: string | null
+  setEdgeSelected(id: string | null): void
+  setSelection(ids: ReadonlySet<string>): void
+  focusLayer(i: number): void
+  runPicture(id: string): void
+  openDepth(id: string): void
+  variant(id: string): void
+  compare(): void
+  group(): void
+  fitTo(ids: Iterable<string> | null): void
+  center(): Point
+  /** Where the pointer is over the canvas, on screen; pasted things land there. */
+  pointer: RefObject<Point | null>
+  bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
+}
+
+type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'deselect' | 'copy' | 'paste'
+
+/** What each key command does on the canvas, and what copy, cut and paste do there. */
+export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
+  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, fitTo, center } = t
+  const { selected, solo, byId, frameById, items, cards } = scene
+  return {
+    handlers: {
+      undo: () => void act.undo(),
+      redo: () => void act.redo(),
+      // The digit's place on the keyboard: that is what the binding matched.
+      layer: (e) => focusLayer(Number(e.code.at(-1)) - 1),
+      layerDown: () => view.open && focusLayer(view.open.layer + 1),
+      layerUp: () => view.open && focusLayer(view.open.layer - 1),
+      runOpen: () => view.open && t.runPicture(view.open.node),
+      remove: () => {
+        if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
+        else if (selected.size) void act.remove([...selected])
+      },
+      run: () => {
+        if (solo) t.runPicture(solo)
+        else void act.run(store, [...selected])
+      },
+      openDepth: () => solo && t.openDepth(solo),
+      compare: () => t.compare(),
+      onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
+      like: () => {
+        // Liked if any was not: one key both marks a selection and, pressed again, clears it.
+        const ids = [...selected].filter((i) => byId.has(i))
+        const all = ids.every((i) => {
+          const p = byId.get(i)?.p
+          return p?.results[p.current]?.liked
+        })
+        void act.like(store, ids, !all)
+      },
+      export: () => openDelivery(store, 'export', [...selected]),
+      variant: () => solo && t.variant(solo),
+      group: () => t.group(),
+      ungroup: () => {
+        const ungroup = [...selected].filter((i) => frameById.has(i))
+        if (ungroup.length) void act.remove(ungroup)
+      },
+      selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
+      fitAll: () => fitTo(null),
+      fitSelection: () => fitTo(selected.size ? selected : null),
+      zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
+      zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
+      zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
+      library: () => store.set({ library: !store.state.library }),
+      openIsland: () => {
+        const island = projects.islands.find((i) => i.project.dir === projects.selected)
+        if (island) projects.open(island)
+      },
+    },
+    runCommand: act.runPluginCommand,
+    closeDepth: () => view.closeDepth(),
+    leaveLibrary: () => store.set({ library: false }),
+    deselect: () => {
+      setSelection(NOTHING)
+      setEdgeSelected(null)
+    },
+    // Pictures go to the clipboard as text, so a copy can be pasted into another project.
+    copy: (e, cut) => {
+      if (view.open || projects.shown) return
+      const copied = copy(doc, selected, store.state.project.dir)
+      if (!copied || !e.clipboardData) return
+      e.preventDefault()
+      const text = JSON.stringify(copied)
+      e.clipboardData.setData('text/plain', text)
+      // One picture also goes as an image, for chat apps and image editors; pasting here still takes the pictures.
+      const [only] = copied.nodes
+      if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, text).catch(act.failed)
+      if (cut) void act.remove(copied.nodes.map((n) => n.key))
+    },
+    paste: (e) => {
+      const data = e.clipboardData
+      if (t.bring.busyElsewhere() || !data) return
+      const what = incoming([...data.files], (type) => data.getData(type))
+      if (!what) return
+      e.preventDefault()
+      t.bring.bringIn(what, t.pointer.current ? toWorld(view.camera, t.pointer.current) : center())
+    },
+  }
 }

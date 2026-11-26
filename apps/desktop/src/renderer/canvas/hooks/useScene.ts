@@ -1,0 +1,148 @@
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
+import { readImage } from '@picreation/kernel/shared/image'
+import { useCallback, useMemo } from 'react'
+import type { Rect } from '../camera'
+import { editFrame } from '../EditLayer'
+import { cardRect, nodeRect } from '../geometry'
+import type { FramePiece } from '../layers/FramesLayer'
+import type { Picture } from '../layers/NodesLayer'
+import { createIndex, type SpatialIndex } from '../spatial'
+import { useView, type View } from '../view'
+
+export const NOTHING: ReadonlySet<string> = new Set()
+
+/** A node drawn as neither a picture nor a frame, such as one whose plugin is missing: a card that says why. */
+interface Card {
+  node: NodeRecord
+  rect: Rect
+}
+
+/** What the canvas draws, as the document and the selection have it. */
+export interface Scene {
+  items: Picture[]
+  byId: ReadonlyMap<string, Picture>
+  cards: Card[]
+  cardById: ReadonlyMap<string, Card>
+  frames: FramePiece[]
+  frameById: ReadonlyMap<string, FramePiece>
+  membersOfFrame(id: string): string[]
+  /** Pictures and cards inside a folded frame, with the frame: they are not shown, and lines to them end at the frame. */
+  hidden: ReadonlyMap<string, string>
+  index: SpatialIndex
+  /** The selection, without what is no longer in the document. */
+  selected: ReadonlySet<string>
+  /** The one selected picture, if what is selected is one picture. */
+  solo: string | null
+  /** The one selected frame, if what is selected is one frame. */
+  soloFrame: string | null
+  /** The selected pictures that have something to show, left to right and top to bottom as they lie on the canvas. */
+  comparable: string[]
+  /** The part of the world in view and some way around it: what is drawn. */
+  near: Rect
+  map: { pictures: Rect[]; frames: Rect[]; selected: Rect[] }
+}
+
+/**
+ * The document as the canvas draws it: pieces with their places, folded frames, the selection and the minimap.
+ * `editing` is the picture being edited and the step its timeline shows.
+ */
+export function useScene(
+  doc: ProjectDocument,
+  editing: { node: string; step: string | null } | null,
+  selection: ReadonlySet<string>,
+  view: View,
+): Scene {
+  const items = useMemo(
+    () =>
+      Object.values(doc.nodes).flatMap((node) => {
+        const p = readImage(node)
+        if (!p) return []
+        // The picture being edited takes the shape of the state its timeline shows.
+        const frame = editing?.node === node.id ? editFrame(p, editing.step) : undefined
+        const rect = nodeRect(node, p)
+        return [{ node, p, rect: frame ? { ...rect, h: (rect.w * frame.height) / frame.width } : rect, frame }]
+      }),
+    [doc, editing],
+  )
+  const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
+  const cards = useMemo(
+    () => Object.values(doc.nodes).flatMap((node) => (byId.has(node.id) || readFrame(node) ? [] : [{ node, rect: cardRect(node) }])),
+    [doc, byId],
+  )
+  const cardById = useMemo(() => new Map(cards.map((c) => [c.node.id, c])), [cards])
+  const index = useMemo(() => createIndex([...items, ...cards].map((i) => ({ id: i.node.id, rect: i.rect }))), [items, cards])
+  const frames = useMemo(
+    () =>
+      Object.values(doc.nodes).flatMap((node) => {
+        const f = readFrame(node)
+        return f ? [{ node, f, box: frameBox(node, f) }] : []
+      }),
+    [doc],
+  )
+  const frameById = useMemo(() => new Map(frames.map((f) => [f.node.id, f])), [frames])
+  const membersOfFrame = useCallback(
+    (id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? cardById.get(n.id)?.rect ?? null),
+    [doc, byId, cardById],
+  )
+  const hidden = useMemo(() => {
+    const inside = new Map<string, string>()
+    for (const { node, f } of frames) if (f.collapsed) for (const id of membersOfFrame(node.id)) inside.set(id, node.id)
+    return inside
+  }, [frames, membersOfFrame])
+  const selected = useMemo(
+    () => new Set([...selection].filter((id) => byId.has(id) || frameById.has(id) || cardById.has(id))),
+    [selection, byId, frameById, cardById],
+  )
+
+  // The part of the world in view, coarsely: the key changes only when the view moves by half of itself or the zoom
+  // changes by half a step, so pictures far out of view are dropped without re-rendering on every frame of a pan.
+  const region = useView(view, (v) => {
+    const cell = Math.max(v.viewport.w, v.viewport.h) / v.camera.z / 2
+    return `${Math.floor(-v.camera.x / v.camera.z / cell)},${Math.floor(-v.camera.y / v.camera.z / cell)},${Math.round(Math.log2(v.camera.z) * 2)}`
+  })
+  const near = useMemo(() => {
+    void region
+    const z = view.camera.z
+    const reach = Math.max(view.viewport.w, view.viewport.h) / z
+    const x = -view.camera.x / z - reach / 2
+    const y = -view.camera.y / z - reach / 2
+    return { x, y, w: view.viewport.w / z + reach, h: view.viewport.h / z + reach }
+  }, [region, view])
+  const mapPictures = useMemo(() => [...items, ...cards].filter((i) => !hidden.has(i.node.id)).map((i) => i.rect), [items, cards, hidden])
+  const mapFrames = useMemo(() => frames.map((f) => f.box), [frames])
+  // Selected pictures stand out on the map; a selected frame would cover its pictures, so it does not.
+  const mapSelected = useMemo(
+    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? cardById.get(id)?.rect ?? []))),
+    [selected, byId, cardById, hidden],
+  )
+  const only = selected.size === 1 ? [...selected][0] : undefined
+  const comparable = useMemo(
+    () =>
+      [...selected]
+        .filter((i) => byId.get(i)?.p.results.length)
+        .sort((a, b) => {
+          const [ra, rb] = [byId.get(a)!.rect, byId.get(b)!.rect]
+          return Math.abs(ra.y - rb.y) > Math.min(ra.h, rb.h) / 2 ? ra.y - rb.y : ra.x - rb.x
+        }),
+    [selected, byId],
+  )
+
+  return {
+    items,
+    byId,
+    cards,
+    cardById,
+    frames,
+    frameById,
+    membersOfFrame,
+    hidden,
+    index,
+    selected,
+    solo: only && byId.has(only) ? only : null,
+    soloFrame: only && frameById.has(only) ? only : null,
+    comparable,
+    near,
+    map: { pictures: mapPictures, frames: mapFrames, selected: mapSelected },
+  }
+}
