@@ -37,38 +37,14 @@ jobs:
           fi
 
   build:
-    name: Build (${{ matrix.os }})
+    name: Installers
     needs: version
     if: needs.version.outputs.skip != 'true'
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Set the nightly version
-        working-directory: apps/desktop
-        run: npm pkg set version=${{ needs.version.outputs.version }}
-      - run: pnpm --filter @picreation/desktop dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: dist-${{ matrix.os }}
-          path: |
-            apps/desktop/dist/*.AppImage
-            apps/desktop/dist/*.exe
-            apps/desktop/dist/*.dmg
-            apps/desktop/dist/*.zip
-            apps/desktop/dist/*.blockmap
-            apps/desktop/dist/*.yml
-            !apps/desktop/dist/builder-debug.yml
-          if-no-files-found: error
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
 
   release:
     name: Publish
