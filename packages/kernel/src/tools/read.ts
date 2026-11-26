@@ -1,0 +1,473 @@
+/**
+ * The tools that read the project: what the calling page shows, pictures found by what they are or how they were made,
+ * one picture in full, and the models there are to pick from. Each answers in short lines a model reads at a glance,
+ * names records by handle, and keeps well under the dispatcher's cap by listing a bounded number and saying how to get
+ * the rest.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import type { Cost, Price } from '@picreation/plugin-api'
+import { z } from 'zod'
+import type { BackendInfo, RunState } from '../shared/api'
+import { readFrame, type Box } from '../shared/frame'
+import {
+  freshness,
+  inputEdges,
+  isStale,
+  kindOf,
+  money,
+  readImage,
+  roles,
+  shownResult,
+  stepChain,
+  stillOf,
+  sumCosts,
+  type ImageParams,
+} from '../shared/image'
+import { KernelError } from '../shared/rpc'
+import { editOf } from '../shared/steps'
+import type { ThumbWidth } from '../shared/thumbs'
+import type { SpendGate } from '../spend'
+import type { Views } from '../views'
+import { MAX_TEXT } from './dispatcher'
+import { handle, type Handles } from './handles'
+import { composeView, downscale, sceneOf, type ScenePicture } from './picture'
+import type { ToolContext, ToolRegistry } from './registry'
+
+export interface ReadToolsOptions {
+  views: Pick<Views, 'of' | 'active'>
+  backends(): BackendInfo
+  budget(): Cost | null
+  spend: Pick<SpendGate, 'spent'>
+  /** A WebP of the picture `asset` in the file at `path`, as the kernel makes and keeps thumbnails. */
+  thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
+}
+
+/** At most this many pictures in view are listed one by one: more would crowd out the rest of the answer. */
+const MAX_IN_VIEW = 30
+const MAX_SELECTED = 30
+const MAX_CLUSTERS = 10
+const MAX_FRAMES = 20
+const MAX_RESULTS = 16
+const MAX_INPUTS = 3
+const MAX_MODELS = 40
+/** Pictures to a page of `find_items`. */
+const PAGE = 20
+/** The longest line for a picture, so that a page of `find_items` always fits under the dispatcher's cap. */
+const MAX_LINE = 360
+/** Room for an answer under the dispatcher's cap, less a margin for the line or two added after it is filled. */
+const ROOM = MAX_TEXT - 300
+
+const round = Math.round
+const boxText = ({ x, y, w, h }: Box) => `${round(x)},${round(y)} ${round(w)}×${round(h)}`
+const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+/**
+ * `text` from the document or a plugin, made fit for a line of an answer: line breaks, control characters and
+ * direction overrides become one space, so a name cannot forge lines a model would take for the kernel's own, and it
+ * is cut to `max` characters, so a name cannot crowd out the rest.
+ */
+const excerpt = (text: string, max = 60) => {
+  const chars = [...text.replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()]
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
+}
+const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+/** The characters `lines` take, joined one to a line. */
+const size = (lines: string[]) => lines.reduce((n, line) => n + line.length + 1, 0)
+/** As many of `lines`, from the first, as fit in `room` characters. */
+function fit(lines: string[], room: number): string[] {
+  let left = room
+  const kept: string[] = []
+  for (const line of lines) {
+    left -= line.length + 1
+    if (left < 0) break
+    kept.push(line)
+  }
+  return kept
+}
+
+/** The box around two boxes. */
+function union(a: Box, b: Box): Box {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
+}
+
+/** The handle of the record `id`, for pictures and frames; other nodes have none an agent could use. */
+function handleOf(doc: ProjectDocument, id: string, handles: Handles): string | undefined {
+  const node = doc.nodes[id]
+  if (readImage(node)) return handles.of('p', id)
+  if (readFrame(node)) return handles.of('f', id)
+  return undefined
+}
+
+function state(doc: ProjectDocument, id: string, run: RunState | undefined): string {
+  if (run?.state === 'queued') return 'queued'
+  if (run?.state === 'running') return `running ${round(run.progress * 100)}%`
+  if (run?.state === 'failed') return `failed: ${excerpt(run.message, 80)}`
+  const fresh = freshness(doc, id)
+  return fresh === 'empty' ? 'not run yet' : isStale(fresh) ? 'out of date' : 'up to date'
+}
+
+/** What a picture's runs and its edit steps' outputs cost, per currency. */
+const spentOn = (p: ImageParams) =>
+  sumCosts([...p.results.flatMap((r) => r.made?.cost ?? []), ...p.steps.flatMap((s) => p.outputs[s.id]?.made.cost ?? [])])
+
+/** The pictures feeding `id`, as `reference from p2`. */
+const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
+  inputEdges(doc, id).flatMap(({ edge, role }) =>
+    readImage(doc.nodes[edge.from.node]) ? [`${role} from ${handles.of('p', edge.from.node)}`] : [],
+  )
+
+/** A picture in one line: what it is, how it stands, where it is and what it shows. */
+function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Map<string, RunState>): string {
+  const { p } = s
+  const spent = spentOn(p)
+  const inputs = inputsOf(doc, s.id, handles)
+  return excerpt(
+    [
+      `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
+      p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
+      state(doc, s.id, runs.get(s.id)),
+      ...(p.results.some((r) => r.liked) ? ['liked'] : []),
+      plural(p.results.length, 'result'),
+      ...(spent.length ? [`cost ${excerpt(costText(spent))}`] : []),
+      ...inputs.slice(0, MAX_INPUTS),
+      ...(inputs.length > MAX_INPUTS ? [`${inputs.length - MAX_INPUTS} more inputs`] : []),
+      ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
+      `at ${boxText(s.rect)}`,
+      ...(p.recipe?.prompt ? [`prompt: ${excerpt(p.recipe.prompt, 80)}`] : []),
+    ].join(' · '),
+    MAX_LINE,
+  )
+}
+
+/**
+ * The pictures `items` grouped by the cell of a grid of `cell`-sized squares from `origin` their middles fall in, the
+ * biggest group first: where the rest of the canvas is, without a line for each picture.
+ */
+function clusters(items: ScenePicture[], origin: { x: number; y: number }, cell: number): string[] {
+  const groups = new Map<string, ScenePicture[]>()
+  for (const s of items) {
+    const key = `${Math.floor((s.rect.x + s.rect.w / 2 - origin.x) / cell)},${Math.floor((s.rect.y + s.rect.h / 2 - origin.y) / cell)}`
+    groups.set(key, [...(groups.get(key) ?? []), s])
+  }
+  const sorted = [...groups.values()].sort((a, b) => b.length - a.length)
+  const lines = sorted.slice(0, MAX_CLUSTERS).map((group) => {
+    const names = group
+      .slice(0, 3)
+      .map((s) => `「${excerpt(s.p.name, 30)}」`)
+      .join('')
+    return `${plural(group.length, 'picture')} in ${boxText(group.map((s) => s.rect).reduce(union))}, such as ${names}`
+  })
+  const rest = sorted.slice(MAX_CLUSTERS)
+  if (rest.length) lines.push(`and ${plural(rest.flat().length, 'picture')} in ${rest.length} more places`)
+  return lines
+}
+
+export function registerReadTools(registry: ToolRegistry, options: ReadToolsOptions): void {
+  const { views } = options
+
+  registry.register({
+    name: 'canvas_view',
+    title: '看画布',
+    description:
+      'What the person sees: the view, the selection, each picture in view in one line (handle, name, model, size, state, ' +
+      'liked, results, cost, inputs, place, prompt), where the pictures out of view are, the frames, the budget and what ' +
+      'this turn spent. With image: true, also a schematic picture of the view with each picture labelled by its handle. ' +
+      'With no page open there is no view, and it gives a summary of the whole canvas.',
+    effect: 'read',
+    input: z.object({
+      image: z.boolean().default(false).describe('Also return a schematic picture of the view; costs more context than text'),
+    }),
+    source: 'builtin',
+    async run({ image }, ctx) {
+      const doc = ctx.session.bus.document
+      const { handles } = ctx
+      const { pictures, frames } = sceneOf(doc)
+      const shown = pictures.filter((s) => s.hidden === undefined)
+      const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
+      const budget = options.budget()
+      const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
+      const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent())}${turn}.`
+      // The view, the selection and the spend come first and the pictures in view are listed in what room the rest
+      // leaves, so the answer fits under the dispatcher's cap whatever the canvas holds and is never cut short.
+      const head: string[] = []
+      const rest: string[] = []
+      let inView: ScenePicture[] = []
+      if (!page) {
+        const all = shown.length ? shown.map((s) => s.rect).reduce(union) : null
+        head.push(
+          'No page is showing the canvas, so there is no view and no selection. The whole canvas in summary:',
+          `${plural(pictures.length, 'picture')}, ${pictures.filter((s) => s.p.results.some((r) => r.liked)).length} liked, ` +
+            `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}` +
+            `${all ? `, spread over ${boxText(all)}` : ''}.`,
+          spend,
+        )
+        if (all) rest.push('Where they are:', ...clusters(shown, all, Math.max(all.w, all.h) / 3 || 1))
+      } else {
+        const { viewport, selection, open } = page.view
+        const v = { x: viewport.x, y: viewport.y, w: viewport.width, h: viewport.height }
+        const selected = selection.flatMap((id) => handleOf(doc, id, handles) ?? [])
+        head.push(`View: ${boxText(v)} at zoom ${Number(viewport.zoom.toFixed(2))}.`)
+        head.push(
+          selected.length
+            ? `Selected: ${selected.slice(0, MAX_SELECTED).join(' ')}` +
+                `${selected.length > MAX_SELECTED ? ` and ${selected.length - MAX_SELECTED} more` : ''}.`
+            : 'Nothing is selected.',
+        )
+        if (open !== undefined && readImage(doc.nodes[open])) head.push(`Open in depth: ${handles.of('p', open)}.`)
+        head.push(spend)
+        inView = shown.filter((s) => intersects(s.rect, v)).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
+        const out = shown.filter((s) => !intersects(s.rect, v))
+        if (out.length) rest.push(`Out of view (${out.length}):`, ...clusters(out, v, Math.max(v.w, v.h) || 1))
+      }
+      rest.push(frames.length ? `Frames (${frames.length}):` : 'No frames.')
+      for (const f of frames.slice(0, MAX_FRAMES)) {
+        const v = page?.view.viewport
+        const seen = v && intersects(f.box, { x: v.x, y: v.y, w: v.width, h: v.height })
+        rest.push(
+          [
+            `${handles.of('f', f.id)} 「${excerpt(f.f.name)}」`,
+            `at ${boxText(f.box)}`,
+            plural(f.members.filter((m) => readImage(doc.nodes[m])).length, 'picture'),
+            ...(f.f.collapsed ? ['collapsed'] : []),
+            ...(seen ? ['in view'] : []),
+          ].join(' · '),
+        )
+      }
+      if (frames.length > MAX_FRAMES) rest.push(`…and ${frames.length - MAX_FRAMES} more frames.`)
+      const listed = fit(
+        inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs)),
+        ROOM - size(head) - size(rest),
+      )
+      const lines = [
+        ...head,
+        ...(page ? [inView.length ? `In view (${inView.length}):` : 'No pictures in view.'] : []),
+        ...listed,
+        ...(listed.length < inView.length
+          ? [`…and ${inView.length - listed.length} more in view; zoom in, or read them with find_items.`]
+          : []),
+        ...rest,
+      ]
+
+      if (!image) return { text: lines.join('\n') }
+      if (!page || page.view.viewport.width <= 0 || page.view.viewport.height <= 0) {
+        lines.push(page ? 'No image: the page shows no area of the canvas.' : 'No image: no page is showing the canvas.')
+        return { text: lines.join('\n') }
+      }
+      const picture = await composeView(doc, page.view, thumbnailIn(ctx, options), (id) => handles.of('p', id))
+      return { text: lines.join('\n'), images: [{ mime: picture.mime, data: picture.data }] }
+    },
+  })
+
+  registry.register({
+    name: 'find_items',
+    title: '找图',
+    description:
+      'Finds pictures anywhere on the canvas, newest first, each in one line as canvas_view gives them. Every filter given ' +
+      'must hold. Pages of 20.',
+    effect: 'read',
+    input: z.object({
+      text: z.string().min(1).optional().describe('Words in the prompt or the name, in any case'),
+      model: z.string().min(1).optional().describe('Part of the model id, in any case'),
+      seed: z.int().optional().describe('The seed of the recipe or of any result'),
+      liked: z.boolean().optional().describe('true: has a liked result; false: has none'),
+      frame: handle('f').optional(),
+      after: z
+        .string()
+        .refine((s) => !Number.isNaN(Date.parse(s)), 'an ISO date or time, such as 2026-11-20 or 2026-11-20T18:00Z')
+        .optional()
+        .describe('Has a result made at or after this ISO date or time'),
+      page: z.int().min(1).default(1),
+    }),
+    source: 'builtin',
+    async run({ text, model, seed, liked, frame, after, page }, ctx) {
+      const doc = ctx.session.bus.document
+      const { pictures, frames } = sceneOf(doc)
+      const members = frame === undefined ? undefined : frames.find((f) => f.id === frame)?.members
+      if (frame !== undefined && !members)
+        throw new KernelError('not-found', `${ctx.handles.of('f', frame)} is no longer a frame. Call canvas_view for the frames.`)
+      const since = after === undefined ? undefined : Date.parse(after)
+      const words = text?.toLowerCase()
+      const found = pictures
+        .filter(({ id, p }) => {
+          const made = p.results.flatMap((r) => (r.made ? [r.made] : []))
+          return (
+            (words === undefined || `${p.name}\n${p.recipe?.prompt ?? ''}`.toLowerCase().includes(words)) &&
+            (model === undefined || !!p.recipe?.model.toLowerCase().includes(model.toLowerCase())) &&
+            (seed === undefined || p.recipe?.seed === seed || made.some((m) => m.seed === seed)) &&
+            (liked === undefined || p.results.some((r) => r.liked) === liked) &&
+            (members === undefined || members.includes(id)) &&
+            (since === undefined || made.some((m) => m.at !== undefined && m.at >= since))
+          )
+        })
+        // Nodes keep the order they were added in, so the last is the newest.
+        .reverse()
+      if (!found.length) return { text: 'No picture matches.' }
+      const pages = Math.ceil(found.length / PAGE)
+      if (page > pages) return { text: `Page ${page} is past the end: ${found.length} found, in ${plural(pages, 'page')}.` }
+      const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const lines = [
+        `${found.length} found${pages > 1 ? `, page ${page} of ${pages}` : ''}:`,
+        ...found.slice((page - 1) * PAGE, page * PAGE).map((s) => brief(doc, s, ctx.handles, runs)),
+      ]
+      if (page < pages) lines.push(`Call find_items again with page: ${page + 1} for more.`)
+      return { text: lines.join('\n') }
+    },
+  })
+
+  registry.register({
+    name: 'inspect_item',
+    title: '查看图',
+    description:
+      'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
+      'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side.',
+    effect: 'read',
+    input: z.object({
+      item: handle('p'),
+      images: z.boolean().default(false).describe('Also return the picture it shows now; costs more context than text'),
+    }),
+    source: 'builtin',
+    async run({ item, images }, ctx) {
+      const doc = ctx.session.bus.document
+      const { handles } = ctx
+      const own = handles.of('p', item)
+      const s = sceneOf(doc).pictures.find((x) => x.id === item)
+      if (!s) throw new KernelError('not-found', `${own} is no longer on the canvas. Find the picture again with find_items.`)
+      const { p } = s
+      const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const lines = [
+        [
+          `${own} 「${excerpt(p.name)}」`,
+          `at ${boxText(s.rect)}`,
+          state(doc, item, runs.get(item)),
+          ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),
+        ].join(' · '),
+      ]
+      if (p.recipe) {
+        const { refs, ...recipe } = p.recipe
+        lines.push(`Recipe: ${JSON.stringify(refs.length ? p.recipe : recipe)}`)
+      } else lines.push('Imported: it has no recipe and is never run.')
+      const inputs = inputsOf(doc, item, handles)
+      lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')
+      const feeds = Object.values(doc.edges).flatMap((edge) => {
+        const role = roles.find((r) => r === edge.to.port)
+        return edge.from.node === item && role && readImage(doc.nodes[edge.to.node]) ? [`${role} of ${handles.of('p', edge.to.node)}`] : []
+      })
+      if (feeds.length) lines.push(`Feeds: ${feeds.join(', ')}.`)
+      if (!p.results.length) lines.push('No results yet.')
+      else {
+        lines.push(`Results (${p.results.length}, #${p.current + 1} is current):`)
+        const from = Math.max(0, p.results.length - MAX_RESULTS)
+        if (from > 0) lines.push(`(${plural(from, 'older result')} not listed)`)
+        p.results.slice(from).forEach((r, i) => {
+          const made = r.made
+          lines.push(
+            [
+              `#${from + i + 1}`,
+              ...(kindOf(r) === 'image' ? [] : [`${kindOf(r)}${r.duration === undefined ? '' : ` ${r.duration} s`}`]),
+              `${r.width}×${r.height}`,
+              ...(made ? [`seed ${made.seed}`] : ['imported']),
+              ...(made?.cost ? [`cost ${money(made.cost)}`] : []),
+              ...(made?.at === undefined ? [] : [`made ${new Date(made.at).toISOString().slice(0, 16)}Z`]),
+              ...(r.liked ? ['liked'] : []),
+            ].join(' · '),
+          )
+        })
+      }
+      const chain = stepChain(p)
+      if (chain.length) {
+        lines.push('Edit steps, in order:')
+        chain.forEach(({ step, fresh }, i) => {
+          const edit = editOf(step)
+          const settings = edit.kind === 'inpaint' ? { ...edit, mask: edit.mask ? 'painted' : 'none' } : edit
+          lines.push(
+            `${i + 1}. ${step.on ? 'on' : 'off'} · ${fresh ? 'up to date' : 'not run since changed'} · ${JSON.stringify(settings)}`,
+          )
+        })
+      }
+      if (!images) return { text: lines.join('\n') }
+      const result = shownResult(p)
+      const still = result && stillOf(result)
+      const path = still === undefined ? null : ctx.session.project.assetPath(still)
+      if (still === undefined || path === null) {
+        lines.push('No image: it shows no picture yet.')
+        return { text: lines.join('\n') }
+      }
+      const picture = await downscale(path)
+      return { text: lines.join('\n'), images: [{ asset: still, ...picture }] }
+    },
+  })
+
+  registry.register({
+    name: 'find_models',
+    title: '找模型',
+    description:
+      'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
+      'what it needs, base model, tiers, what it can do, and price. Use the id in a recipe.',
+    effect: 'read',
+    input: z.object({
+      text: z.string().min(1).optional().describe('Part of the model id or name, in any case'),
+      capability: z.string().min(1).optional().describe('What it must be able to do, such as text-to-image or inpaint'),
+      ready: z.boolean().optional().describe('true: only models that can run now'),
+    }),
+    source: 'builtin',
+    async run({ text, capability, ready }) {
+      const info = options.backends()
+      const backends = new Map(info.backends.map((b) => [b.id, b]))
+      const words = text?.toLowerCase()
+      const found = info.models.filter((m) => {
+        const b = backends.get(m.backend)
+        return (
+          (words === undefined || `${m.id}\n${m.name}`.toLowerCase().includes(words)) &&
+          (capability === undefined || m.capabilities.includes(capability)) &&
+          (ready === undefined || (b?.ready ?? false) === ready)
+        )
+      })
+      // Local backends list every checkpoint they find, so the list is bounded, and what is said of the backends whose
+      // models are missing comes first, where it is never left out.
+      const listed = new Set(info.models.map((m) => m.backend))
+      const others = info.backends.filter((b) => !listed.has(b.id))
+      const head =
+        ready !== true && others.length
+          ? [
+              excerpt(
+                `Backends whose models are not listed because they are not ready: ${others
+                  .map((b) => `${excerpt(b.name, 40)}${b.missing ? ` (needs ${excerpt(b.missing, 40)})` : ''}`)
+                  .join(', ')}.`,
+                1000,
+              ),
+            ]
+          : []
+      const models = found.slice(0, MAX_MODELS).map((m) => {
+        const b = backends.get(m.backend)
+        return [
+          `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
+          `${excerpt(b?.name ?? m.backend, 40)} (${b?.cloud ? 'cloud' : 'this machine'})`,
+          b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
+          ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
+          `tiers ${excerpt(m.tiers.join(', '))}`,
+          `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud ? 'price unknown' : 'free',
+          ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
+        ].join(' · ')
+      })
+      const shown = fit(models, ROOM - size(head))
+      const lines = [...head, ...(found.length ? shown : ['No model matches.'])]
+      if (shown.length < found.length) lines.push(`${found.length - shown.length} more; narrow with text or capability.`)
+      return { text: lines.join('\n') }
+    },
+  })
+}
+
+const PER: Record<Price['per'], string> = { run: 'run', second: 'second', megapixel: 'megapixel' }
+const priceText = (price: Price) => `${money(price)} per ${PER[price.per]} at ${price.tier}`
+
+/** Thumbnails of the project the call began in, by asset. */
+const thumbnailIn =
+  (ctx: ToolContext, options: ReadToolsOptions) =>
+  (asset: string, width: ThumbWidth): Promise<Uint8Array | null> => {
+    const path = ctx.session.project.assetPath(asset)
+    return path === null ? Promise.resolve(null) : options.thumbnailAt(asset, path, width)
+  }

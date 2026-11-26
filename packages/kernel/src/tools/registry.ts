@@ -43,7 +43,8 @@ export interface ToolContext extends CallerContext {
 }
 
 interface ToolImage {
-  asset: string
+  /** The project picture it is a smaller copy of, where the full file is read; none for one drawn for the call. */
+  asset?: string
   mime: 'image/webp' | 'image/jpeg'
   /** Base64. */
   data: string
