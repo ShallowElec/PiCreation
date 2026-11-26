@@ -235,4 +235,28 @@ describe('site updates', () => {
     const { models } = await kernel.session()
     expect(models.updates).toEqual(marked)
   })
+
+  it('adopting an expired offer leaves the card unchanged', async () => {
+    const mine = await imported('known.safetensors')
+    const offer = await kernel.identifyModel(mine.id)
+    if (!offer) throw new Error('the site did not know the file')
+    // The kernel keeps offers in memory only, so after a restart this one is gone, as it is an hour on.
+    await kernel.close()
+    latest = undefined
+    await start()
+    await listed((m) => m.id === mine.id)
+    await expect(kernel.adoptSiteSource(mine.id, offer.id)).rejects.toThrow(/过期/)
+    const after = (await kernel.session()).models.models.find((m) => m.id === mine.id)
+    expect(after).toMatchObject({ card: mine.card, source: mine.source })
+  })
+
+  it('adoptSiteSource records the card and site source of an offer', async () => {
+    const mine = await imported('known.safetensors')
+    const offer = await kernel.identifyModel(mine.id)
+    if (!offer) throw new Error('the site did not know the file')
+    await kernel.adoptSiteSource(mine.id, offer.id)
+    const adopted = await listed((m) => m.id === mine.id && m.source.siteId !== undefined)
+    expect(adopted.card.name).toBe('Pixel')
+    expect(adopted.source).toEqual({ site: 'Hub', page: `${SITE}/m/1`, siteId: 'hub', ref: { model: '1' }, version: MODELS[1]!.version })
+  })
 })
