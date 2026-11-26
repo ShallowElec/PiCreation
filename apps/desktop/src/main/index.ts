@@ -5,17 +5,18 @@
 import { execFile, fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { copyFileSync, mkdirSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
+import type { Install } from '@picreation/kernel/shared/api'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type UpdatePreferences } from '../shared/shell'
 import { trackSessions } from './proxy'
-import { Updates } from './updates'
+import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
 
 // Tests (and anyone who wants a separate setup) move everything the app writes under one folder.
@@ -27,9 +28,31 @@ let kernel: ChildProcess | null = null
 let quitting = false
 let port = 0
 const token = randomBytes(32).toString('base64url')
-const updates = new Updates((state) => {
-  if (window && !window.isDestroyed()) window.webContents.send(shellChannels.updateState, state)
-})
+
+/** Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error. */
+async function callKernel<T>(path: string, authorization: string, args: unknown[]): Promise<T> {
+  const res = await fetch(`http://127.0.0.1:${port}/${path}`, { method: 'POST', headers: { authorization }, body: JSON.stringify(args) })
+  const body = (await res.json()) as unknown
+  if (!res.ok) throw new Error((body as { error?: string }).error ?? `内核返回了 ${res.status}`)
+  return body as T
+}
+
+const rollbackKernel: RollbackKernel = {
+  previous: () => callKernel<Install | null>('rpc/installs', `Bearer ${token}`, []),
+  // The launch token does not open the admin channel; its secret is the one the kernel wrote at this start.
+  downgrade: async (to, force) =>
+    callKernel('admin/projects.downgrade', `Admin ${await readFile(join(app.getPath('userData'), 'admin.secret'), 'utf8')}`, [
+      { to, force },
+    ]),
+}
+
+const updates = new Updates(
+  (state) => {
+    if (window && !window.isDestroyed()) window.webContents.send(shellChannels.updateState, state)
+  },
+  rollbackKernel,
+  () => (window && !window.isDestroyed() ? window : null),
+)
 const applyProxy = trackSessions(app, () => session.defaultSession)
 
 // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
@@ -167,6 +190,9 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.configureUpdates, (_event, preferences: UpdatePreferences) => updates.configure(preferences))
   ipcMain.handle(shellChannels.checkUpdates, () => updates.check())
   ipcMain.handle(shellChannels.installUpdate, () => updates.install())
+  ipcMain.handle(shellChannels.previous, () => updates.previous())
+  ipcMain.handle(shellChannels.rollback, () => updates.rollback())
+  ipcMain.handle(shellChannels.resumeUpdates, () => updates.resume())
 }
 
 async function openWindow(port: number, token: string): Promise<void> {

@@ -14,6 +14,8 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number }
   | { state: 'ready'; version: string }
   | { state: 'error'; message: string }
+  /** Rolled back to `version`, which the app stays on, looking for nothing, until the user resumes updates. */
+  | { state: 'pinned'; version: string }
 
 export type UpdatePreferences = Pick<Preferences, 'updateChannel' | 'autoUpdate'>
 
@@ -38,6 +40,15 @@ export interface Shell {
   checkUpdates(): Promise<void>
   /** Quits, installs the downloaded update and starts the new version. */
   installUpdate(): Promise<void>
+  /** The version run before this one, which the app could roll back to; null when there is none. */
+  previous(): Promise<{ version: string } | null>
+  /**
+   * Rolls back to the previous version after the user confirms natively: takes the projects down to its format, pins
+   * the app to it and downloads it, which ends ready to restart into.
+   */
+  rollback(): Promise<void>
+  /** Forgets the pin and updates again on the user's channel. */
+  resumeUpdates(): Promise<void>
   onUpdates(listener: (state: UpdateState) => void): () => void
 }
 
@@ -51,5 +62,8 @@ export const shellChannels = {
   configureUpdates: 'updates:configure',
   checkUpdates: 'updates:check',
   installUpdate: 'updates:install',
+  previous: 'updates:previous',
+  rollback: 'updates:rollback',
+  resumeUpdates: 'updates:resume',
   updateState: 'updates:state',
 } as const
