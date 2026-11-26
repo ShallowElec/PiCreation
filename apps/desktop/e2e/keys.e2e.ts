@@ -167,7 +167,7 @@ test('Escape closes the depth view first, and only the next Escape lets go of th
     await makePicture(window, [0.5, 0.4], '海边')
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    await expect(window.locator('.layer[data-layer]')).toHaveCount(4)
+    await expect(window.locator('.layer[data-layer]')).toHaveCount(5)
     await window.keyboard.press('Escape')
     await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
     // Still selected: its recipe bar stays under it.

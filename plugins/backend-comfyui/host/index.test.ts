@@ -207,6 +207,20 @@ describe('the ComfyUI backend', () => {
     expect(await readFile(made.outputs[0]!.file)).toEqual(Buffer.from(png(96, 64)))
   })
 
+  it.each([
+    ['a checkpoint', () => 'sd_xl_base_1.0.safetensors'],
+    ['an imported workflow', (folder: string) => `workflow:${join(folder, 'flux.json')}`],
+  ])('describes a request on %s as the workflow it would queue', async (_, model) => {
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'flux.json'), JSON.stringify(WORKFLOW))
+    fake.play = playsOut(fake, OUTPUT)
+    const backend = await backendOn(fake.url, [folder])
+    const request = await requestFor({ model: model(folder), seed: 7, loras: [{ id: 'detail.safetensors', strength: 0.7 }] })
+    const described = await backend.describe(request)
+    await backend.generate(request, job().context)
+    expect(described).toEqual({ title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: fake.queued[0]?.graph })
+  })
+
   it('redraws inside a mask from the uploaded picture and mask', async () => {
     fake.play = playsOut(fake, OUTPUT)
     const backend = await backendOn(fake.url)

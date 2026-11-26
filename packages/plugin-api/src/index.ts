@@ -19,6 +19,7 @@ export type {
   Output,
   Price,
   Progress,
+  RequestDescription,
 } from './backend'
 export { addedCapabilities, allowsHost, capabilityLines, type Capabilities, type CapabilityLine } from './capabilities'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'

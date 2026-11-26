@@ -7,7 +7,7 @@ import { cardCentre, toScreen, worldTransform, type Point, type Rect } from '../
 import { CompareView } from '../CompareView'
 import { EditBar } from '../EditLayer'
 import { spanned } from '../geometry'
-import { CardFlight, LAYERS, type Flight } from '../Layers'
+import { CardFlight, useDetailLayers, type Flight } from '../Layers'
 import { Minimap } from '../Minimap'
 import { Mount } from '../Mount'
 import type { View } from '../view'
@@ -77,10 +77,11 @@ export function ScreenLayer({
   onboardingDone(): void
   onFirstPicture(): void
 }) {
+  const layers = useDetailLayers(store).length
   /** The world layer's transform as the camera is now, with `rect` the open picture's. */
   const worldNow = (rect: Rect) => {
     const o = view.open
-    return worldTransform(view.camera, view.viewport, o ? { rect, depth: o.depth, focus: o.focus, count: LAYERS.length } : undefined)
+    return worldTransform(view.camera, view.viewport, o ? { rect, depth: o.depth, focus: o.focus, count: layers } : undefined)
   }
   const box = marquee ? spanned(marquee.start, marquee.now) : null
   return (
@@ -120,9 +121,7 @@ export function ScreenLayer({
               freshness={freshness(doc, open.node.id)}
               world={world}
               worldMatrix={() => new DOMMatrix(worldNow(open.rect))}
-              centre={() =>
-                cardCentre(view.camera, view.viewport, open.rect, flight.layer, view.open?.layer ?? flight.layer, LAYERS.length)
-              }
+              centre={() => cardCentre(view.camera, view.viewport, open.rect, flight.layer, view.open?.layer ?? flight.layer, layers)}
               viewport={view.viewport}
               onBack={() => back(flight.layer)}
             />

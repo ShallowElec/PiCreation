@@ -269,7 +269,7 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   return equal(now, then) ? 'fresh' : 'stale-inputs'
 }
 
-const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
+export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
 
 /** Why `node` cannot run now, or null when it can. */
 export function runBlocker(doc: ProjectDocument, node: string): string | null {

@@ -21,10 +21,11 @@ import type {
   ModelChoice,
   Output,
   PluginContext,
+  RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued } from './client.ts'
 import { Managed } from './managed.ts'
-import { builtIn, capabilitiesOf, fill, isGraph, type Graph } from './workflows.ts'
+import { builtIn, capabilitiesOf, fill, isGraph, type Asked, type Graph, type Uploaded } from './workflows.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:8188'
 /** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
@@ -223,18 +224,30 @@ export class ComfyBackend implements Backend {
     return graph
   }
 
-  /** The workflow a request asks for: a built-in one for a checkpoint, else the imported file filled in. */
-  async #graph(r: GenerateRequest, comfy: Comfy, seed: number): Promise<Graph> {
+  /**
+   * The workflow a request asks for: a built-in one for a checkpoint, else the imported file filled in, with its
+   * pictures named as `upload` names them.
+   */
+  async #graph(r: GenerateRequest, seed: Asked['seed'], upload: (r: GenerateRequest) => Promise<Uploaded>): Promise<Graph> {
     const workflow = r.model.startsWith(WORKFLOW) ? this.#workflows.find((w) => `${WORKFLOW}${w.path}` === r.model) : undefined
     if (r.model.startsWith(WORKFLOW) && !workflow) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
-    const uploaded = {
-      ...(r.init ? { image: await comfy.upload(r.init.path) } : {}),
-      ...(r.mask ? { mask: await comfy.upload(r.mask) } : {}),
-    }
+    const uploaded = await upload(r)
     const asked = { ...r, seed }
     return workflow
       ? fill(await this.#read(workflow.path), asked, uploaded)
       : builtIn(asked, uploaded, this.#offers ?? { samplers: [], schedulers: [] })
+  }
+
+  /**
+   * The workflow `generate` would queue for `r`. Nothing is uploaded, so its pictures go by their own file names where
+   * ComfyUI would have the uploaded copies' names, and a seed left to the run stays null.
+   */
+  async describe(r: GenerateRequest): Promise<RequestDescription> {
+    const named = async ({ init, mask }: GenerateRequest): Promise<Uploaded> => ({
+      ...(init ? { image: basename(init.path) } : {}),
+      ...(mask ? { mask: basename(mask) } : {}),
+    })
+    return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: await this.#graph(r, r.seed, named) }
   }
 
   generate(r: GenerateRequest, job: JobContext): Promise<Made> {
@@ -267,7 +280,10 @@ export class ComfyBackend implements Backend {
     let images: Image[] | null = kept && !gone ? await comfy.resume(kept, follow) : null
     if (!images) {
       comfy = this.#comfy(address.url)
-      const graph = await this.#graph(r, comfy, seed)
+      const graph = await this.#graph(r, seed, async ({ init, mask }) => ({
+        ...(init ? { image: await comfy.upload(init.path) } : {}),
+        ...(mask ? { mask: await comfy.upload(mask) } : {}),
+      }))
       images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server: address.url, managed: address.managed, seed }))
     }
     job.progress({ phase: '取回结果', fraction: 1 })

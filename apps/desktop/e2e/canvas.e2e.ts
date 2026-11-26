@@ -176,7 +176,7 @@ test('opening a picture pulls out the card it faces, the wheel swaps it for the 
     await makePicture(window, [0.5, 0.4], '海边')
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    await expect(window.locator('.layer[data-layer]')).toHaveCount(4)
+    await expect(window.locator('.layer[data-layer]')).toHaveCount(5)
     await expect(window.locator('.pulled.shown h3')).toHaveText('采样')
     await window.locator('.pulled.shown button', { hasText: 'karras' }).click()
     await expect(window.locator('.layer[data-layer]', { hasText: '采样' })).toContainText('karras')
@@ -188,6 +188,28 @@ test('opening a picture pulls out the card it faces, the wheel swaps it for the 
     // The bar comes back as the cards close, and its check adds the estimate (" · 约 1 秒") 400 ms later, which can be
     // before the cards are gone.
     await expect(window.locator('.bar-status')).toHaveText(/^已过期：描述或参数已更改/)
+  } finally {
+    await app.close()
+  }
+})
+
+test("a picture's 流程 card lists what it would run as, and shows the request it would send with no paths in it", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '海边')
+    await node(window, '海边').click()
+    await window.keyboard.press('Enter')
+    const card = window.locator('.pulled.shown')
+    await expect(card.locator('h3')).toHaveText('采样')
+    for (const name of ['LoRA', '模型', '输入', '流程']) {
+      await window.keyboard.press('ArrowDown')
+      await expect(card.locator('h3')).toHaveText(name)
+    }
+    await expect(card.locator('.flow-name')).toHaveText(['输入', '模型', 'LoRA', '采样', '尺寸', '编辑步骤', '输出'])
+    await card.getByRole('switch', { name: '原始数据' }).click()
+    await expect(card.locator('.flow-json')).toContainText('"prompt": "海边"')
+    await expect(card.locator('.flow-json')).not.toContainText(/"(\/|[A-Za-z]:\\)/)
   } finally {
     await app.close()
   }
@@ -367,7 +389,7 @@ test('with the 3D view off, a picture keeps its details in tabs under its bar, a
     await expect(window.locator('.settings')).toHaveCount(0)
     await makePicture(window, [0.5, 0.3], '海边')
     await node(window, '海边').click()
-    await expect(window.getByRole('tab')).toHaveText([/^采样/, /^LoRA/, /^模型/, /^输入/])
+    await expect(window.getByRole('tab')).toHaveText([/^采样/, /^LoRA/, /^模型/, /^输入/, /^流程/])
     await window.keyboard.press('Enter')
     await expect(window.getByRole('tab', { selected: true })).toContainText('采样')
     await window.getByRole('tabpanel').getByRole('radio', { name: 'karras' }).click()

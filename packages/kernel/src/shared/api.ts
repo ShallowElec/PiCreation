@@ -6,12 +6,14 @@ import type {
   ComponentId,
   ContributionData,
   Cost,
+  GenerateRequest,
   Json,
   Kind,
   Library,
   LibraryState,
   LogLevel,
   ModelChoice,
+  RequestDescription,
 } from '@picreation/plugin-api'
 import type { PendingAsk } from './ask'
 import type { PrincipalInfo, Scope } from './auth'
@@ -31,9 +33,10 @@ import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { sitesCalls } from './calls/sites'
 import type { ExportProgress, ShareInfo } from './delivery'
-import type { Recipe } from './image'
+import type { Input, Provenance, Recipe } from './image'
 import type { DownloadsState, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
+import type { Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 
 /** A setting a plugin declares, with the value the user gave it. */
@@ -110,6 +113,25 @@ export type RunState =
    */
   | { node: string; state: 'running'; progress: number; phase?: string; etaSeconds?: number; preview?: number; cost?: Cost }
   | { node: string; state: 'failed'; message: string }
+
+/**
+ * What a picture would run as now, to read and copy: the request its backend would be sent for its first picture, with
+ * every path in it reduced to a file name and no credential in it; who would run it; the files of the backend it uses,
+ * with their hashes when the library knows them; its inputs and its edit steps that are on; and the backend's own form
+ * of the request, when it has one.
+ */
+export interface PipelineInfo {
+  request: GenerateRequest
+  /** Why it would not run now; the request shows what it would send all the same. */
+  blocker?: string
+  /** Who would run it; left out when no ready backend offers the model. */
+  backend?: Provenance['backend'] & { name: string; engine?: Provenance['engine'] }
+  /** `autov2` is the short hash A1111 and Civitai show. */
+  models: (Provenance['models'][number] & { autov2?: string })[]
+  inputs: Input[]
+  steps: Step[]
+  description?: RequestDescription
+}
 
 /** Defaults for a new picture. */
 export type Settings = Pick<Recipe, 'model' | 'tier' | 'width' | 'height' | 'count'>

@@ -193,6 +193,11 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       expect(await host.invoke('backend:b', 'check', [{ prompt: 'a fox' }, {}])).toEqual({ ok: true, prompt: 'a fox' })
     })
 
+    it('answers describe with null for a backend that leaves the optional method out', async () => {
+      const host = await active()
+      expect(await host.invoke('backend:b', 'describe', [{ prompt: 'a fox' }])).toBeNull()
+    })
+
     it.each([
       ['backend:none', 'check', '插件没有提供 backend:none'],
       ['library:b', 'download', '插件没有提供 library:b'],

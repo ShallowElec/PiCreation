@@ -41,6 +41,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
         const made = backends.provenance(job)
         return made && { app: version, ...made }
       },
+      pipeline: (job, assetPath) => backends.pipeline(job, assetPath),
       // A picture that was made, and maybe paid for, is kept without its recipe rather than lost; the log says why.
       embed: (file, mime, meta) =>
         formats

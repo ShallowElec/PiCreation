@@ -13,8 +13,8 @@ export interface Uploaded {
   mask?: string
 }
 
-/** What a request asks of a workflow besides its pictures. */
-export type Asked = Pick<GenerateRequest, 'prompt' | 'negative' | 'steps' | 'cfg' | 'width' | 'height' | 'init'> & { seed: number }
+/** What a request asks of a workflow besides its pictures. The seed is null only in a description: the run picks it. */
+export type Asked = Pick<GenerateRequest, 'prompt' | 'negative' | 'steps' | 'cfg' | 'width' | 'height' | 'init'> & { seed: number | null }
 
 /** Whether `json` is a workflow in API format; the format ComfyUI saves its editor's graph in has `nodes` and `links`. */
 export function isGraph(json: unknown): json is Graph {

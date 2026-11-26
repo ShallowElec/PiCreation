@@ -34,7 +34,7 @@ import { costText, MOD, modelName, modelTags, needsText, priceText } from '../la
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
-import { LAYERS, useCardContent, useSummaries } from './Layers'
+import { useCardContent, useDetailLayers, useSummaries } from './Layers'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -439,10 +439,11 @@ function Details({
 }) {
   const lines = useSummaries(store, id)
   const content = useCardContent(store, id, tab ?? 0, run, fresh)
+  const layers = useDetailLayers(store)
   return (
     <div className="bar-details">
       <div className="detail-tabs" role="tablist">
-        {LAYERS.map(
+        {layers.map(
           (layer, i) =>
             i > 0 && (
               <button
@@ -460,7 +461,7 @@ function Details({
         )}
       </div>
       {tab !== null && (
-        <div className="detail-body" role="tabpanel" style={{ '--hue': LAYERS[tab]?.hue } as CSSProperties}>
+        <div className="detail-body" role="tabpanel" style={{ '--hue': layers[tab]?.hue } as CSSProperties}>
           {content?.body}
         </div>
       )}
