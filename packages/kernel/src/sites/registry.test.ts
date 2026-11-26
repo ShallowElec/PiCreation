@@ -31,8 +31,8 @@ const rule = (id: string, name = id) => ({
   ],
 })
 
-/** A code-free plugin folder in `dir` whose manifest lists `site.json`, holding `file`. */
-async function plugin(id: string, file: unknown, enabled = true) {
+/** A code-free plugin folder in `dir` whose manifest lists `site.json`, holding `file`, and may reach `hosts`. */
+async function plugin(id: string, file: unknown, enabled = true, hosts: string[] | null = ['*']) {
   const at = join(dir, id)
   await mkdir(at)
   await writeFile(join(at, 'site.json'), JSON.stringify(file))
@@ -43,6 +43,7 @@ async function plugin(id: string, file: unknown, enabled = true) {
     name: id,
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
     contributes: { sites: ['site.json'] },
+    ...(hosts ? { capabilities: { net: { hosts, reason: '读取模型网站' } } } : {}),
   }
   return { manifest, dir: at, builtIn: false, enabled }
 }
@@ -79,6 +80,23 @@ describe('SiteRegistry', () => {
       'acme.second: site.json: site hub is already declared by acme.first',
       expect.stringMatching(/^acme\.broken: site\.json: .*hosts/s),
     ])
+  })
+
+  it.each([
+    ['no net capability', false, null],
+    ['the host but not its subdomains', false, ['hub.example']],
+    ['another host', false, ['*.other.example']],
+    ['the host and its subdomains', true, ['*.hub.example']],
+    ['a domain the host is under', true, ['*.example']],
+  ])('a site whose plugin declares %s is kept: %s', async (_, kept, hosts) => {
+    const problems: string[] = []
+    const registry = new SiteRegistry((problem) => problems.push(problem))
+    const index = new Contributions(APP_MANIFEST, () => registry.read(index))
+    index.rebuild([await plugin('acme.hub', rule('hub'), true, hosts)])
+    expect((await registry.sites()).length).toBe(kept ? 1 : 0)
+    expect(problems).toEqual(
+      kept ? [] : ['acme.hub: site.json: site hub is on hub.example, which the plugin’s net capability does not allow'],
+    )
   })
 
   it('forgets an offer after an hour, or once 200 newer ones are kept', () => {

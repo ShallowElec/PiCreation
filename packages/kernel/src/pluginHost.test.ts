@@ -54,6 +54,7 @@ async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugi
       editSteps: [],
       exporters: [],
       commands: [],
+      env: [],
       ...plugin,
     },
     on,
@@ -353,7 +354,7 @@ export function activate(context) {
       }
     })
 
-    // MOSS_SERVER is the moss plugin's to read, not every plugin's.
+    // MOSS_SERVER is for a plugin that declares it, not every plugin.
     it.each([
       ['PICREATION_TOKEN', false],
       ['OPENAI_API_KEY', false],
@@ -368,11 +369,26 @@ export function activate(context) {
       ['SSL_CERT_FILE', true],
       ['USERNAME', true],
     ] as const)('%s reaches it: %s', async (name, passed) => {
-      let seen: Record<string, string> | undefined
-      const source = 'export function activate(context) { context.log(JSON.stringify(process.env)) }'
-      await start(source, events({ log: (source, _, line) => source === 'test.c' && (seen = JSON.parse(line)) }))
-      await expect.poll(() => seen, { timeout: 10_000 }).toBeDefined()
-      expect(seen?.[name]).toBe(passed ? SET[name] : undefined)
+      expect((await seen())[name]).toBe(passed ? SET[name] : undefined)
     })
+
+    // Declared under capabilities.env, a variable reaches the plugin, in any case; the kernel's token never does.
+    it.each([
+      ['MOSS_SERVER', true],
+      ['moss_server', true],
+      ['PICREATION_TOKEN', false],
+    ] as const)('declared as %s, it reaches the plugin: %s', async (declared, passed) => {
+      const env = await seen([declared])
+      expect(env[declared.toUpperCase()]).toBe(passed ? SET[declared.toUpperCase() as keyof typeof SET] : undefined)
+    })
+
+    /** The environment a plugin whose manifest declares `env` sees in its process. */
+    async function seen(env: string[] = []): Promise<Record<string, string>> {
+      let logged: Record<string, string> | undefined
+      const source = 'export function activate(context) { context.log(JSON.stringify(process.env)) }'
+      await start(source, events({ log: (source, _, line) => source === 'test.c' && (logged = JSON.parse(line)) }), { env })
+      await expect.poll(() => logged, { timeout: 10_000 }).toBeDefined()
+      return logged!
+    }
   })
 })

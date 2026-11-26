@@ -20,6 +20,8 @@ export interface HostedPlugin {
   exporters: string[]
   /** The command ids its manifest declares; it may register a handler for these only. */
   commands: string[]
+  /** The environment variables its manifest declares (`capabilities.env`), which its process gets besides the usual. */
+  env: string[]
 }
 
 /**
