@@ -74,8 +74,9 @@ const isKind = (kind: unknown): kind is HandleKind => typeof kind === 'string' &
  * `value` with every field that `schema` marks with `HANDLE_KEYWORD` turned from handles into ids, before the value is
  * checked against the tool's own schema. `schema` is the input as zod reads it (objects not closed for the model), so
  * of the branches of a union the first one the value fits is followed, as zod takes the first branch that parses.
- * Fitting looks at structure only: types, constants, required and extra fields, item counts. That is what tells union
- * branches apart; a branch it picks that a length or pattern check would turn down is followed all the same.
+ * Fitting looks at structure only: types, constants, required and extra fields, item counts, and the kind letter of a
+ * handle. That is what tells union branches apart; a branch it picks that a length or pattern check would turn down is
+ * followed all the same.
  */
 export function resolveHandles(schema: Schema, value: unknown, handles: Handles): unknown {
   const found: Found[] = []
@@ -109,7 +110,9 @@ function visit(root: Schema, schema: Sub, value: unknown, path: Path, found: Fou
     }
   for (const part of schema.allOf ?? []) visit(root, part, value, path, found)
   for (const branches of [schema.anyOf, schema.oneOf]) {
-    const branch = branches?.find((b) => fits(root, b, value))
+    // A string no branch takes as a handle (a raw id, `x9`) still follows the first branch it fits as a plain string,
+    // so it is refused there instead of reaching the tool unresolved through a branch that is only `type: string`.
+    const branch = branches?.find((b) => fits(root, b, value, true)) ?? branches?.find((b) => fits(root, b, value, false))
     if (branch !== undefined) visit(root, branch, value, path, found)
   }
 }
@@ -127,30 +130,36 @@ function deref(root: Schema, ref: string): Sub | undefined {
   return name !== undefined && root.$defs && Object.hasOwn(root.$defs, name) ? root.$defs[name] : undefined
 }
 
-/** Whether `value` has the structure `schema` asks for. */
-function fits(root: Schema, schema: Sub, value: unknown): boolean {
+/**
+ * Whether `value` has the structure `schema` asks for. With `kinds`, a handle field fits only a handle of its kind, so a
+ * union of handle kinds, or of a handle and a word, follows the branch the string names, not the first string branch.
+ */
+function fits(root: Schema, schema: Sub, value: unknown, kinds: boolean): boolean {
   if (typeof schema === 'boolean') return schema
   const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)
-  if (target !== undefined && !fits(root, target, value)) return false
+  if (target !== undefined && !fits(root, target, value, kinds)) return false
+  const kind = schema[HANDLE_KEYWORD]
+  if (kinds && isKind(kind) && (typeof value !== 'string' || SHAPE.exec(value)?.[1] !== kind)) return false
   if ('const' in schema && value !== schema.const) return false
   if (schema.enum && !schema.enum.some((option) => option === value)) return false
   if (schema.type !== undefined && ![schema.type].flat().some((type) => isOfType(type, value))) return false
   if (Array.isArray(value)) {
     if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return false
-    if (!value.every((item, i) => fitsIfAny(root, itemSchema(schema, i), item))) return false
+    if (!value.every((item, i) => fitsIfAny(root, itemSchema(schema, i), item, kinds))) return false
   }
   if (isRecord(value)) {
     if (schema.required?.some((key) => !Object.hasOwn(value, key))) return false
-    if (!Object.entries(value).every(([key, item]) => fitsIfAny(root, propertySchema(schema, key), item))) return false
+    if (!Object.entries(value).every(([key, item]) => fitsIfAny(root, propertySchema(schema, key), item, kinds))) return false
   }
   return (
-    (schema.allOf ?? []).every((part) => fits(root, part, value)) &&
-    (schema.anyOf?.some((branch) => fits(root, branch, value)) ?? true) &&
-    (schema.oneOf?.some((branch) => fits(root, branch, value)) ?? true)
+    (schema.allOf ?? []).every((part) => fits(root, part, value, kinds)) &&
+    (schema.anyOf?.some((branch) => fits(root, branch, value, kinds)) ?? true) &&
+    (schema.oneOf?.some((branch) => fits(root, branch, value, kinds)) ?? true)
   )
 }
 
-const fitsIfAny = (root: Schema, schema: Sub | undefined, value: unknown) => schema === undefined || fits(root, schema, value)
+const fitsIfAny = (root: Schema, schema: Sub | undefined, value: unknown, kinds: boolean) =>
+  schema === undefined || fits(root, schema, value, kinds)
 
 const isOfType = (type: string, value: unknown): boolean =>
   type === 'null'
