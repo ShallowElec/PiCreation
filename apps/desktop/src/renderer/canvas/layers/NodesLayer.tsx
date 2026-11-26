@@ -10,6 +10,7 @@ import { LayerCards, type Flight } from '../Layers'
 import { lodOf } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
 import { resolveNodeType } from '../nodeTypes'
+import type { Pulse } from '../view'
 
 /** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
 export interface Picture {
@@ -52,6 +53,7 @@ export function NodesLayer({
   pulled,
   ghost,
   quiet,
+  pulsed,
 }: {
   store: Store
   doc: ProjectDocument
@@ -82,6 +84,7 @@ export function NodesLayer({
   ghost: Rect | null
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
+  pulsed: Pulse | null
 }) {
   const openNode = open?.node.id
   const zones: DropZones | null =
@@ -140,6 +143,7 @@ export function NodesLayer({
               lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
               show={editing === id ? frame : undefined}
               quiet={quiet}
+              pulse={pulsed?.id === id ? pulsed : null}
             />
           </NodeBoundary>
         )

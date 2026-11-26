@@ -15,6 +15,7 @@ import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { incoming } from './incoming'
 import type { LibraryState } from './library/Library'
+import type { Navigation } from './navigation'
 import type { View } from './view'
 
 /** The canvas as a key finds it, and what its keys do. */
@@ -80,8 +81,9 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         return
       }
       if (!binding) return
-      // ⌘/Ctrl chords have browser meanings too (select the page's text, zoom the page), which must not also happen.
-      if (e.metaKey || e.ctrlKey) e.preventDefault()
+      // ⌘/Ctrl and Alt chords have browser meanings too (select the page's text, zoom the page, go back a page), which
+      // must not also happen.
+      if (e.metaKey || e.ctrlKey || e.altKey) e.preventDefault()
       // The app's bindings are APP_KEYBINDINGS, each of which names a KeyCommand.
       if (app) k.handlers[binding.command as Exclude<KeyCommand, 'escape'>](e)
       else k.runCommand(binding.command)
@@ -134,7 +136,7 @@ interface KeyTargets {
   variant(id: string): void
   compare(): void
   group(): void
-  fitTo(ids: Iterable<string> | null): void
+  navigation: Navigation
   center(): Point
   /** Where the pointer is over the canvas, on screen; pasted things land there. */
   pointer: RefObject<Point | null>
@@ -145,7 +147,7 @@ type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'd
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
-  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, fitTo, center } = t
+  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, navigation, center } = t
   const { selected, solo, byId, frameById, items, cards } = scene
   return {
     handlers: {
@@ -184,8 +186,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         if (ungroup.length) void act.remove(ungroup)
       },
       selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
-      fitAll: () => fitTo(null),
-      fitSelection: () => fitTo(selected.size ? selected : null),
+      fitAll: () => navigation.fitAll(),
+      fitSelection: () => navigation.fitSelection(),
+      nextGroup: () => navigation.group(1),
+      previousGroup: () => navigation.group(-1),
+      back: () => navigation.back(),
+      forward: () => navigation.forward(),
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
       zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),

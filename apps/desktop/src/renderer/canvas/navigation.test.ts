@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Camera, Rect } from './camera'
+import { HISTORY_LIMIT, Navigation, orderGroups, SETTLE_MS, type NavigableView } from './navigation'
+
+/** A view whose glides land at once, which records what it was asked to do. */
+function fakeView() {
+  const listeners = new Set<() => void>()
+  const emit = () => listeners.forEach((l) => l())
+  const view = {
+    camera: { x: 0, y: 0, z: 1 } as Camera,
+    viewport: { w: 1000, h: 800 },
+    pulses: [] as string[],
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    fly(target: Camera) {
+      view.camera = target
+      emit()
+      return Promise.resolve(true)
+    },
+    pulse(id: string) {
+      view.pulses.push(id)
+      emit()
+    },
+    /** The user moving the camera. */
+    move(camera: Camera) {
+      view.camera = camera
+      emit()
+    },
+  } satisfies NavigableView & Record<string, unknown>
+  return view
+}
+
+/** Where the middle of the window is in the world. */
+const middle = (view: ReturnType<typeof fakeView>) => ({
+  x: (view.viewport.w / 2 - view.camera.x) / view.camera.z,
+  y: (view.viewport.h / 2 - view.camera.y) / view.camera.z,
+})
+
+const inside = (r: Rect, p: { x: number; y: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+
+function setup() {
+  const view = fakeView()
+  const nav = new Navigation(view)
+  nav.setScope('project')
+  return { view, nav }
+}
+
+const A: Rect = { x: 0, y: 0, w: 400, h: 300 }
+const B: Rect = { x: 3000, y: 0, w: 400, h: 300 }
+const C: Rect = { x: 0, y: 3000, w: 400, h: 300 }
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('camera history', () => {
+  type Step = 'jumpB' | 'jumpC' | 'pan' | 'nudge' | 'zoom' | 'back' | 'forward' | 'settle'
+  // A pan moves the camera 700 px right of A, which brings the window's middle round here.
+  const places = { A, B, C, panned: { x: 850, y: 100, w: 100, h: 100 } }
+  it.each<[string, Step[], keyof typeof places, boolean, boolean]>([
+    ['a jump can be gone back from', ['jumpB', 'back'], 'A', false, true],
+    ['and forward to again', ['jumpB', 'back', 'forward'], 'B', true, false],
+    ['a pan that settles is a stop', ['pan', 'settle', 'jumpB', 'back'], 'panned', true, true],
+    ['a pan that has not settled yet still counts for Back', ['pan', 'back'], 'A', false, true],
+    ['a nudge is not a stop', ['nudge', 'settle', 'jumpB', 'back'], 'A', false, true],
+    ['a zoom by half again is a stop', ['zoom', 'settle', 'back'], 'A', false, true],
+    ['a jump after going back drops the way forward', ['jumpB', 'back', 'jumpC'], 'C', true, false],
+    ['a settled pan after going back drops the way forward', ['jumpB', 'back', 'pan', 'settle'], 'panned', true, false],
+    ['Back at the first stop stays', ['jumpB', 'back', 'back'], 'A', false, true],
+  ])('%s', async (_, steps, where, canBack, canForward) => {
+    const { view, nav } = setup()
+    nav.goTo(A)
+    const atA = { ...view.camera }
+    const panned = { ...atA, x: atA.x - 700 }
+    for (const step of steps) {
+      if (step === 'jumpB') nav.goTo(B)
+      if (step === 'jumpC') nav.goTo(C)
+      if (step === 'pan') view.move(panned)
+      if (step === 'nudge') view.move({ ...view.camera, x: view.camera.x - 100 })
+      if (step === 'zoom') view.move({ ...view.camera, z: view.camera.z * 1.6 })
+      if (step === 'back') nav.back()
+      if (step === 'forward') nav.forward()
+      if (step === 'settle') vi.advanceTimersByTime(SETTLE_MS)
+      await Promise.resolve()
+    }
+    expect(inside(places[where], middle(view))).toBe(true)
+    expect(nav.canBack).toBe(canBack)
+    expect(nav.canForward).toBe(canForward)
+  })
+
+  it('a pan still moving is not a stop until the view has been still for a while', () => {
+    const { view, nav } = setup()
+    nav.goTo(A)
+    view.move({ ...view.camera, x: view.camera.x - 700 })
+    vi.advanceTimersByTime(SETTLE_MS - 100)
+    view.move({ ...view.camera, x: view.camera.x - 10 })
+    vi.advanceTimersByTime(SETTLE_MS - 100)
+    expect(nav.canBack).toBe(false)
+    vi.advanceTimersByTime(100)
+    expect(nav.canBack).toBe(true)
+  })
+
+  it(`keeps the last ${HISTORY_LIMIT} stops`, () => {
+    const { nav } = setup()
+    for (let i = 0; i < HISTORY_LIMIT + 10; i++) nav.goTo({ x: i * 5000, y: 0, w: 400, h: 300 })
+    let backs = 0
+    while (nav.canBack) {
+      nav.back()
+      backs++
+    }
+    expect(backs).toBe(HISTORY_LIMIT - 1)
+  })
+
+  it('records nothing while the library shows, and starts again for another project', () => {
+    const { view, nav } = setup()
+    nav.goTo(A)
+    nav.goTo(B)
+    nav.setScope(null)
+    view.move({ x: 9000, y: 9000, z: 0.1 })
+    vi.advanceTimersByTime(SETTLE_MS)
+    nav.back()
+    expect(view.camera).toEqual({ x: 9000, y: 9000, z: 0.1 })
+    nav.setScope('project')
+    expect(nav.canBack).toBe(true)
+    nav.setScope('another')
+    expect([nav.canBack, nav.canForward]).toEqual([false, false])
+  })
+
+  it('pulses the target once the camera is there', async () => {
+    const { view, nav } = setup()
+    nav.goTo(B, { pulse: 'b' })
+    await Promise.resolve()
+    expect(view.pulses).toEqual(['b'])
+    expect(inside(B, middle(view))).toBe(true)
+  })
+})
+
+describe('orderGroups', () => {
+  const r = (x: number, y: number, h = 300): Rect => ({ x, y, w: 400, h })
+  it.each<[string, Rect[], Rect[]]>([
+    ['left to right in a row', [r(900, 0), r(0, 0)], [r(0, 0), r(900, 0)]],
+    ['rows from the top', [r(0, 1000), r(900, 0)], [r(900, 0), r(0, 1000)]],
+    ['a frame a little lower is in the same row', [r(900, 0), r(0, 140)], [r(0, 140), r(900, 0)]],
+    ['a frame lower than half the height starts a row', [r(900, 0), r(0, 160)], [r(900, 0), r(0, 160)]],
+    ['a short frame sets the tolerance', [r(900, 0, 100), r(0, 60, 300)], [r(900, 0, 100), r(0, 60, 300)]],
+  ])('reads %s', (_, frames, order) => {
+    expect(orderGroups(frames)).toEqual(order)
+  })
+})
+
+describe('group', () => {
+  const frames = [A, B, C]
+  it.each<[string, Rect, 1 | -1, Rect]>([
+    ['next from the first', A, 1, B],
+    ['round from the last to the first', C, 1, A],
+    ['previous from the first is the last', A, -1, C],
+  ])('goes %s', (_, from, dir, to) => {
+    const { view, nav } = setup()
+    nav.places = { all: () => frames, selected: () => [], groups: () => frames }
+    nav.goTo(from)
+    nav.group(dir)
+    expect(inside(to, middle(view))).toBe(true)
+  })
+
+  it('goes from outside every frame to the nearest', () => {
+    const { view, nav } = setup()
+    nav.places = { all: () => frames, selected: () => [], groups: () => frames }
+    nav.goTo({ x: 2400, y: 100, w: 100, h: 100 })
+    nav.group(1)
+    expect(inside(B, middle(view))).toBe(true)
+  })
+
+  it('does nothing with no frames', () => {
+    const { view, nav } = setup()
+    nav.goTo(A)
+    const before = { ...view.camera }
+    nav.group(1)
+    expect(view.camera).toEqual(before)
+  })
+})

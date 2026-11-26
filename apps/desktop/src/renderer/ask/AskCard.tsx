@@ -2,14 +2,18 @@
  * The page's one place for the kernel's questions (`Ask`): a card that unfolds out of the star in the corner, the
  * oldest question for this tab first, and folds back into it once answered here or anywhere else. While it is open
  * the canvas's keys rest; Enter gives the safe answer, which is never yes to something that cannot be taken back, and
- * Escape says no.
+ * Escape says no. A question about a picture first brings it into view and makes it flash, so it is answered knowing
+ * which.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AskField, AskReply, PendingAsk } from '@picreation/kernel/shared/ask'
+import { readImage } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { failed } from '../actions'
 import { api, client } from '../bridge'
 import { Choice } from '../canvas/controls'
+import { nodeRect } from '../canvas/geometry'
+import type { Navigation } from '../canvas/navigation'
 import { isTyping } from '../keys'
 import { holdModal } from '../modal'
 import { duration } from '../motion'
@@ -20,7 +24,7 @@ import { buttons, initialDrafts, keyAnswer, safeChoice, secondsLeft, valuesOf, v
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
 /** `onShown` hears whether the card is on screen, which it is not while a question waits if drawing it failed. */
-export function AskCard({ store, onShown }: { store: Store; onShown(shown: boolean): void }) {
+export function AskCard({ store, navigation, onShown }: { store: Store; navigation: Navigation; onShown(shown: boolean): void }) {
   const asks = useStore(store, (s) => s.asks)
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
   const shown = visibleAsks(asks, client, answered)
@@ -31,6 +35,12 @@ export function AskCard({ store, onShown }: { store: Store; onShown(shown: boole
   const gone = useCallback(() => setHeld(null), [])
   const current = ask ?? held
   const showing = current !== null
+  const subject = ask?.origin.node
+  useEffect(() => {
+    const node = subject ? store.state.doc.nodes[subject] : undefined
+    const p = readImage(node)
+    if (subject && node && p) navigation.goTo(nodeRect(node, p), { pulse: subject })
+  }, [subject, store, navigation])
   useEffect(() => {
     if (!showing) return
     onShown(true)

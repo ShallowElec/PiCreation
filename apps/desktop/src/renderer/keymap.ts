@@ -6,6 +6,7 @@
 import { when, type WhenContext } from '@picreation/plugin-api'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { MOD } from './labels'
 
 /**
  * When a chord is bound in several active modes, the narrower mode wins. Any other context key a `when` names ranks
@@ -69,10 +70,19 @@ interface Chord {
   key: string
 }
 
-export function parseChord(chord: string): Chord {
+function parseChord(chord: string): Chord {
   // The key may itself be `+`, so the modifiers are taken from the front.
   const [, mods = '', key = ''] = /^((?:(?:Mod|Shift|Alt)\+)*)(.+)$/.exec(chord) ?? []
   return { mod: mods.includes('Mod+'), shift: mods.includes('Shift+'), alt: mods.includes('Alt+'), key }
+}
+
+const ALT = MAC ? '⌥' : 'Alt+'
+const NAMES: Record<string, string> = { Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
+
+/** A chord as the canvas's hints write it: `Ctrl+⇧Z` or `⌘⇧Z`. */
+export function chordText(chord: string): string {
+  const { mod, shift, alt, key } = parseChord(chord)
+  return `${mod ? MOD : ''}${alt ? ALT : ''}${shift ? '⇧' : ''}${NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key)}`
 }
 
 function pressed(chord: string, e: KeyEvent): boolean {
