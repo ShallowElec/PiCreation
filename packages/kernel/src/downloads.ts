@@ -156,7 +156,7 @@ export class Downloads {
 
   /**
    * Queues a download for `owner` and returns its id. A file already queued, paused or under way is that download,
-   * resumed if it was paused, and becomes one of the files of the model folder asked for now; one that finished, failed
+   * resumed if it was paused, and becomes one of the files of the model folder `wanted` names; one that finished, failed
    * or was cancelled is asked for anew.
    */
   add(owner: string, wanted: Wanted, id: string = randomUUID()): string {
