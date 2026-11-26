@@ -18,7 +18,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { GpuDevice } from '@picreation/plugin-api'
+import type { Contributions } from './contributions'
 import { torchBuild } from './gpu/torch'
+import type { EnvInfo } from './shared/api'
 
 export interface EnvSpec {
   /** Lower-case letters, digits and dashes; it names folders. */
@@ -31,23 +33,6 @@ export interface EnvSpec {
   python: string
   /** The project offers PyTorch builds as extras (cu130, cu128, cu126, cpu); the one this machine runs is installed. */
   torch: boolean
-}
-
-export interface EnvInfo {
-  plugin: string
-  id: string
-  name: string
-  note?: string
-  /**
-   * `ready`: python() gives its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
-   * to by the user, or the Python it was made from is gone.
-   */
-  state: 'absent' | 'installing' | 'ready' | 'outdated' | 'failed'
-  progress?: { fraction: number; phase: string }
-  /** Why the last install failed. */
-  problem?: string
-  /** A previous ready environment is kept, so rollback can go back to it. */
-  previous: boolean
 }
 
 /** Starts a program with exactly these variables; tests start a fake uv instead. */
@@ -71,6 +56,8 @@ export interface EnvDeps {
   gpu: { devices(): Promise<GpuDevice[]> }
   spawn?: Spawner
   changed(list: EnvInfo[]): void
+  /** A line for the app's log about an environment a plugin declares that cannot be used. */
+  warn(message: string): void
 }
 
 interface Marker {
@@ -241,10 +228,20 @@ function partition(exported: string, locked: Map<string, string>): Map<string, s
   return groups
 }
 
+/** Why `info`'s environment gives a plugin no Python, in words for the user that say where to fix it. */
+export function unready({ name, state, problem }: EnvInfo): string {
+  if (state === 'installing') return `运行环境「${name}」正在安装，装好后才能使用`
+  if (state === 'outdated') return `运行环境「${name}」已过期：请在「设置 › 组件」中更新「${name}」`
+  if (state === 'failed') return `运行环境「${name}」没有装好（${problem}）：请在「设置 › 组件」中修复「${name}」`
+  return `未安装运行环境：请在「设置 › 组件」中安装「${name}」`
+}
+
 export class PythonEnvs {
   readonly #deps: EnvDeps
   readonly #spawn: Spawner
   readonly #envs = new Map<string, Env>()
+  /** The last `read`; the next waits for it, so two never declare at once. */
+  #reading: Promise<void> = Promise.resolve()
 
   constructor(deps: EnvDeps) {
     this.#deps = deps
@@ -277,6 +274,42 @@ export class PythonEnvs {
       await this.#scan(env)
     }
     this.#emit()
+  }
+
+  /**
+   * Declares the environments of every plugin found, turned on or off, so that a turned-off plugin's can still be
+   * removed. One whose project is not in its plugin's folder, through links too, or has no lock is left out and logged;
+   * the others are declared all the same. One no plugin declares any more is forgotten, unless work on it is under way.
+   */
+  read(index: Pick<Contributions, 'list' | 'fileOf'>): Promise<void> {
+    const declared = index.list('pythonEnvs')
+    const reading = this.#reading.then(async () => {
+      const kept = new Set<string>()
+      for (const { plugin, id, data } of declared) {
+        try {
+          const project = await index.fileOf(plugin, data.project)
+          if (project === undefined) throw new Error(`${data.project} is not a folder inside the plugin's folder`)
+          // `fileOf` resolved the project already, so it is the folder the spec's project is relative to.
+          await this.declare(plugin, [{ id, ...data, project: '.' }], project)
+          kept.add(`${plugin}/${id}`)
+        } catch (error) {
+          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${message(error)}`)
+        }
+      }
+      for (const [key, env] of this.#envs) if (!kept.has(key) && !env.pending) this.#envs.delete(key)
+      this.#emit()
+    })
+    // The next read waits for this one however it ends; how it ended reaches this one's caller.
+    this.#reading = reading.catch(() => undefined)
+    return reading
+  }
+
+  /**
+   * Resolves once the last `read` has declared what it read: a plugin that starts as its declarations are indexed asks
+   * for its environment before they are.
+   */
+  settled(): Promise<void> {
+    return this.#reading
   }
 
   async #scan(env: Env): Promise<void> {

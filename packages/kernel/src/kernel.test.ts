@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
@@ -142,6 +143,38 @@ it('offers the tool folders an enabled plugin declares', async () => {
     expect(offered.path).toBe(join(dir, 'tool/models'))
   } finally {
     vi.unstubAllEnvs()
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('lists the Python environments a plugin declares, built from its lock', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const env = { id: 'torch', name: 'Torch 运行环境', project: 'python', python: '3.12', torch: true }
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.envs',
+    version: '0.1.0',
+    name: 'Envs',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    contributes: { pythonEnvs: [env] },
+  }
+  await cp(fileURLToPath(new URL('../test/fixtures/envs', import.meta.url)), join(dir, 'plugins/envs/python'), { recursive: true })
+  await writeFile(join(dir, 'plugins/envs/manifest.json'), JSON.stringify(manifest))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    backend: 'fake',
+  })
+  try {
+    await vi.waitFor(async () =>
+      expect((await kernel.session()).envs).toEqual([
+        { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
+      ]),
+    )
+  } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
   }

@@ -171,6 +171,7 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
       components,
       changed: () => {},
     }),
+    envs: { settled: async () => {}, list: () => [], python: () => null, install: async () => {} },
     network: net,
     net: () => DEFAULT_NET,
     execute: () => {
