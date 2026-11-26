@@ -56,3 +56,6 @@ jobs:
             apps/desktop/dist/*.yml
             !apps/desktop/dist/builder-debug.yml
           if-no-files-found: error
+          # A set is some 700 MB against a private repository's storage quota, and once that is full every upload fails.
+          # Release and Nightly publish it within the same run, and their releases keep the files.
+          retention-days: 3
