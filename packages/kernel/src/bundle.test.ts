@@ -179,6 +179,30 @@ describe('a project bundle', () => {
     expect(report.models).toEqual([{ ...missing, present: false }])
   })
 
+  it('round-trips a project downloaded from the kernel and uploaded back, as a page does', async () => {
+    const asset = await kernel.importImage(png(1))
+    await picture({ results: [{ asset: asset!, width: 1, height: 1 }] })
+    const server = await serve(kernel, { host: '127.0.0.1', port: 0 })
+    try {
+      const authorization = `Bearer ${TOKEN}`
+      const { download } = await kernel.exportProject({})
+      const got = await fetch(new URL(download!, server.url), { headers: { authorization } })
+      expect(got.status).toBe(200)
+      const sent = await fetch(`${server.url}projects/import`, {
+        method: 'POST',
+        headers: { authorization },
+        body: await got.arrayBuffer(),
+      })
+      const { upload } = (await sent.json()) as { upload: string }
+      const project = await openDir()
+      const report = await kernel.importProject({ upload })
+      expect(await savedDocument(report.dir)).toEqual(await savedDocument(project))
+      expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(await readFile(join(project, 'assets', asset!)))
+    } finally {
+      await server.close()
+    }
+  })
+
   it.each([
     [[], 200],
     [['view', 'edit'], 403],
