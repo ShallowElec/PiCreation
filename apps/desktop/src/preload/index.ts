@@ -13,6 +13,9 @@ const shell: Shell = {
   configureUpdates: (preferences) => ipcRenderer.invoke(shellChannels.configureUpdates, preferences),
   checkUpdates: () => ipcRenderer.invoke(shellChannels.checkUpdates),
   installUpdate: () => ipcRenderer.invoke(shellChannels.installUpdate),
+  previous: () => ipcRenderer.invoke(shellChannels.previous),
+  rollback: () => ipcRenderer.invoke(shellChannels.rollback),
+  resumeUpdates: () => ipcRenderer.invoke(shellChannels.resumeUpdates),
   onUpdates: (listener) => {
     const handler = (_event: IpcRendererEvent, state: UpdateState) => listener(state)
     ipcRenderer.on(shellChannels.updateState, handler)
