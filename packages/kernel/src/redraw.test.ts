@@ -62,6 +62,36 @@ describe('redraw', () => {
     expect(redrawPlan({ width, height }, painted, engineLimits())).toEqual([{ box: { x: 0, y: 0, width, height }, size }])
   })
 
+  it('the engine gets the mask white a little past the painted area, fading out further the stronger the redraw', async () => {
+    // The painted area and its context are the whole picture, at the native size, so the engine's mask lines up with it.
+    const painted = mask(1024, 1024, { x: 200, y: 200, width: 624, height: 624 })
+    const along = async (strength: number) => {
+      const { calls, engine } = recording()
+      await run(picture(1024, 1024), painted, engine, engineLimits(), { strength })
+      const m = calls[0]?.mask
+      // On the middle row, `d` pixels out from the painted area's left edge.
+      return (d: number) => m?.data[(512 * 1024 + 200 - d) * 4]
+    }
+    const [strong, light] = [await along(1), await along(0.2)]
+    expect([strong(5), light(5)]).toEqual([255, 255])
+    expect(strong(40)).toBeGreaterThan(0)
+    expect(light(40)).toBe(0)
+  })
+
+  it('tiles fade into the tiles drawn before them across their overlap, with no seam', async () => {
+    // Each call paints its whole tile one gray, lighter for each tile.
+    let call = 0
+    const engine: Engine = async (init) => ({ bitmap: { ...init, data: new Uint8Array(init.data.length).fill(60 * ++call) } })
+    // Three tiles of 64 at 0, 32 and 64.
+    const small = { native: 64 * 64, maxPixels: 64 * 64, maxSide: 64, grid: 16 }
+    const [out] = await run(picture(128, 64), null, engine, small)
+    const row = Array.from({ length: 128 }, (_, x) => out?.bitmap.data[(32 * 128 + x) * 4] ?? 0)
+    const steps = row.slice(1).map((v, x) => v - (row[x] ?? 0))
+    expect([row[0], row[127]]).toEqual([60, 180])
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...steps)).toBeLessThan(10)
+  })
+
   it('pixels outside the mask are kept exactly', async () => {
     const input = picture(512, 384)
     const m = mask(512, 384, { x: 180, y: 120, width: 90, height: 70 })
