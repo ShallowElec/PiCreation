@@ -14,7 +14,8 @@ export interface CanvasKeys {
   depth: boolean
   /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
   library: boolean
-  selected: boolean
+  /** What a binding's `when` is tested against (registry.ts `whenContext`). */
+  context: WhenContext
   /** The merged key table (keymap.ts). */
   keymap: readonly KeyBinding[]
   /** What each of the app's commands a key runs does; Escape is this hook's own. */
@@ -37,12 +38,6 @@ const isTyping = (target: EventTarget | null) =>
 /** Settings are open over the canvas. */
 const covered = () => document.documentElement.dataset['modal'] !== undefined
 
-const contextOf = (k: CanvasKeys): WhenContext => {
-  if (k.depth) return { depth: true }
-  if (k.library) return { library: true }
-  return { canvas: true, selection: k.selected, edit: k.editing }
-}
-
 /**
  * The canvas's keys, from the merged key table, and its clipboard. Typing in a field keeps its keys, except Escape. Returns whether
  * Space is held, which turns a left drag into a pan; `root` shows the panning cursor meanwhile.
@@ -59,7 +54,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const k = latest.current
       // Settings or the comparison over the canvas: the keys are theirs.
       if (covered() || k.comparing) return
-      const binding = matchKey(e, contextOf(k), k.keymap)
+      const binding = matchKey(e, k.context, k.keymap)
       const app = binding?.plugin === APP
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.

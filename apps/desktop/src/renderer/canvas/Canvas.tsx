@@ -10,7 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
-import { useKeymap } from '../registry'
+import { useKeymap, useWhenContext } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { clampZoom, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
@@ -470,17 +470,23 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     local,
   })
 
+  // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
+  const [inDepth, inLibrary, anySelected, inEdit] = [openNode !== null, projects.shown, selected.size > 0, editing !== null]
+  useLayoutEffect(() => {
+    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit } })
+  }, [store, inDepth, inLibrary, anySelected, inEdit])
   const keymap = useKeymap(store)
+  const context = useWhenContext(store)
   const space = useCanvasKeys(
     {
       keymap,
+      context,
       runCommand: act.runPluginCommand,
       comparing: comparing !== null,
       drafting: draft !== null,
-      editing: editing !== null,
-      depth: openNode !== null,
-      library: projects.shown,
-      selected: selected.size > 0,
+      editing: inEdit,
+      depth: inDepth,
+      library: inLibrary,
       cancelDraft: () => setDraft(null),
       exitEdit,
       closeDepth: () => view.closeDepth(),

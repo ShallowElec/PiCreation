@@ -7,7 +7,6 @@
  * pictures are being made or have failed.
  */
 import { motion } from '@picreation/starry'
-import { when } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
@@ -21,7 +20,7 @@ import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { costText, MOD, money } from '../labels'
-import { useRegistry } from '../registry'
+import { useMenu } from '../registry'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
@@ -166,13 +165,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       on: card !== null && card !== 'models' && card !== 'engine' && card !== 'downloads',
     },
   }
-  const context = { library, downloads: downloads.length > 0 }
-  const { entries } = useStore(store, (s) => s.contributions)
-  const row = useRegistry(store, 'menus', context).flatMap(({ plugin, data }): RowItem[] => {
-    const command = entries.find((e) => e.kind === 'commands' && e.enabled && e.plugin === plugin && e.id === data.command)
-    if (data.menu !== 'star.row' || command?.kind !== 'commands' || !when(command.data.when).test(context)) return []
+  const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
     const id = contributionId(command)
-    if (plugin !== APP) return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => act.runPluginCommand(id) }]
+    if (command.plugin !== APP)
+      return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => act.runPluginCommand(id) }]
     const item = app[id as AppCommand]
     return item ? [{ key: id, ...item }] : []
   })
