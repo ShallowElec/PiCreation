@@ -6,6 +6,7 @@
  * files of an offer the kernel made, by id, so no caller can name an address or a place in the library. A site with no
  * API to describe its models has capture pages instead: a download the site itself starts there is handed over
  * (`captureDownload`) and taken only from the site's download paths, as a model file, into a folder the kernel picks.
+ * Agents find and download models through the same lookups and `downloadModel`, as two tools (`sites/tools.ts`).
  */
 import { stat } from 'node:fs/promises'
 import { requireScope } from '../auth'
@@ -19,6 +20,7 @@ import { inLibrary, reproduceExample, type ExampleParts } from '../sites/example
 import { captured, matchPage, mayDownload, shellRule, step, type KitOffer } from '../sites/kit'
 import type { SiteEntry } from '../sites/registry'
 import { siteReader } from '../sites/reader'
+import { siteTools } from '../sites/tools'
 
 const NONE = { none: true } as const
 
@@ -42,9 +44,12 @@ export function sitesRoutes({
   backends,
   settings,
   current,
-}: Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current'>): Handlers<
-  typeof sitesCalls
-> {
+  tools,
+  asks,
+}: Pick<
+  KernelParts,
+  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'tools' | 'asks'
+>): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
   /** The step as callers get it: an offer is kept to download from, its files without the URLs and paths it keeps. */
@@ -273,6 +278,16 @@ export function sitesRoutes({
       },
     }
   }
+
+  const toolParts = {
+    offerAt,
+    pageOf: (sha256: string) => updates.lookup({ sha256 }),
+    offer: (id: string) => sites.offer(id),
+    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any.
+    download: async (request: Parameters<typeof handlers.downloadModel>[0]) => handlers.downloadModel(request, {}),
+    ask: asks.ask.bind(asks),
+  }
+  for (const tool of siteTools(toolParts)) tools.register(tool)
 
   return handlers
 }
