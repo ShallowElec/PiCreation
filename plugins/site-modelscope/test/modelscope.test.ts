@@ -1,5 +1,6 @@
 import { readSite } from '@picreation/plugin-api'
-import { isDownloadStart, matchPage, step } from '@picreation/kernel/sites/kit'
+import { isDownloadStart } from '@picreation/kernel/shared/sites'
+import { matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
 import json from '../sites/modelscope.json' with { type: 'json' }
 import vaeFix from './fixtures/modelscope-sdxl-vae-fp16-fix.json' with { type: 'json' }
