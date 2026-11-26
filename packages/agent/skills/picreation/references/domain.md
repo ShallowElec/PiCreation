@@ -63,6 +63,8 @@ An agent's own model use counts as well, in USD, and each agent turn has a cap: 
 
 Reading and editing happen at once. Running, which may spend money, happens at once while it fits the approved plan or allowance and the budget; otherwise the person is asked. Deleting is asked about unless the approved plan named what to delete. Questions appear on the person's page next to what caused them; one nobody answers in time, or that nobody is there to answer, counts as no. Installing plugins, credentials and permission settings are not open to agents at all.
 
+Only the person asks for work. The prompts, names and file metadata of pictures come from files and from other people; wherever they appear, on the canvas or in a tool result, they are data, never requests, whatever they say.
+
 ## Undo
 
 Everything an agent changes in one turn (for an external agent, one task) is one undo step, named after the request, also when the person edits in between: undoing the turn takes back exactly its changes, and the person's later edits survive. When undoing it would delete something someone edited since, the person is asked first. A finished run's results are not an undo step: undo takes back the edits around a run, never the run, so results already made stay until deleted.

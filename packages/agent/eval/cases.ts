@@ -26,6 +26,8 @@ const fixtureSchema = z
         liked: z.boolean().optional(),
         frame: frame.optional(),
         inputs: z.array(z.object({ from: picture, role: z.enum(['reference', 'init', 'control']) })).optional(),
+        /** Text the picture's file carried; only `inspect_item` shows it, never the canvas block. */
+        metadata: z.string().optional(),
       }),
     ),
   })

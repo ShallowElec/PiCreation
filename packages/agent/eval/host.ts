@@ -37,7 +37,13 @@ export const TOOLS = [
     'Find pictures by text in prompt or name, model, liked or frame.',
     object({ text: string, model: string, liked: { type: 'boolean' }, frame: string }),
   ),
-  tool('inspect_item', '查看图', 'read', 'One picture in full: recipe, inputs, results, edit steps.', object({ item: string }, ['item'])),
+  tool(
+    'inspect_item',
+    '查看图',
+    'read',
+    'One picture in full: recipe, inputs, results, edit steps, file metadata.',
+    object({ item: string }, ['item']),
+  ),
   tool('find_models', '找模型', 'read', 'Models with price, capabilities and readiness.', object({ query: string })),
   tool(
     'create_pictures',
