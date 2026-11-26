@@ -5,19 +5,17 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { connectBlocker, freshness, kindOf, readImage, roles, rolesFor, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { freshness, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { isLocalGpuBusy } from '../gpuBusy'
-import { duration } from '../motion'
-import { shell } from '../shell'
-import { quietSparkles, sparkleOutline } from '../sparkle'
+import { quietSparkles } from '../sparkle'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { clampZoom, fit, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
+import { clampZoom, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
 import { copy } from './clipboard'
-import { besides, bounds, cardRect, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
-import { incoming, type Incoming } from './incoming'
+import { besides, cardRect, intersects, nodeRect } from './geometry'
+import { incoming } from './incoming'
 import { openDelivery } from '../chrome/ExportCard'
 import { settle, type Awaiting } from './awaiting'
 import { editFrame } from './EditLayer'
@@ -27,47 +25,25 @@ import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
-import { NodesLayer, type Dropping } from './layers/NodesLayer'
+import { NodesLayer } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { createIndex } from './spatial'
 import { Mount } from './Mount'
 import { othersOf } from './RecipeBar'
+import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
+import { useLinking } from './hooks/useLinking'
+import { NOTHING, useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useWheel } from './hooks/useWheel'
 import { useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 
-type Gesture =
-  | { kind: 'pan'; last: Point; trail: { t: number; at: Point }[] }
-  | { kind: 'move'; ids: string[]; start: Point; delta: Point; moved: boolean; guides: Guide[] }
-  | { kind: 'resize'; id: string; start: Point; from: { w: number; h: number }; size: { w: number; h: number } }
-  | { kind: 'marquee'; start: Point; now: Point; base: ReadonlySet<string> }
-  /** A line being drawn from picture `from`; with `rewire`, an existing line whose end was picked up. */
-  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Role; rewire?: string }
-
-const NOTHING: ReadonlySet<string> = new Set()
-/** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
-const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .edit-bar, .edit-tool, .compare, .scrub'
-/** How close, in screen pixels, an edge has to come to another's to snap to it. */
-const SNAP_EDGE = 8
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
-/** How close, in screen pixels, a dragged line has to come to a picture to land on it: as far as its sockets reach. */
-const SNAP = 88
-/** Room, in screen pixels, kept at the window's edges for pictures brought in; below them their bar opens. */
-const IN_VIEW = { side: 40, top: 40, bottom: 120 }
-/** How far, in screen pixels, a picture's left edge takes a picture dropped or pasted there as an input. */
-const SOCKET_REACH = 96
-/** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
-const COAST_WINDOW = 80
-
-/** Distance from `p` to the nearest point of `r`, 0 inside it. */
-const distance = (r: Rect, p: Point) => Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.w), Math.max(r.y - p.y, 0, p.y - r.y - r.h))
 
 const draftRect = (d: act.Draft): Rect => {
   const h = (act.NODE_SIZE * d.recipe.height) / d.recipe.width
@@ -82,16 +58,14 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const layer = useView(view, (v) => v.open?.layer ?? null)
   const [selection, setSelection] = useState<ReadonlySet<string>>(NOTHING)
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
-  const [gesture, setGesture] = useState<Gesture | null>(null)
+  const gestureState = useGesture()
+  const { gesture, gestureRef, pointer } = gestureState
   const [draft, setDraftState] = useState<act.Draft | null>(null)
   // Detail cards out of the open picture's stack, or on their way back into it.
   const [pulled, setPulled] = useState<Flight[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
-  const gestureRef = useRef<Gesture | null>(null)
-  /** Where the pointer is over the canvas, on screen; null when it is elsewhere. Pasted things land there. */
-  const pointer = useRef<Point | null>(null)
   // The draft is read right after a field's blur has changed it, before React renders again.
   const draftRef = useRef<act.Draft | null>(null)
 
@@ -197,11 +171,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   /** The one selected picture, if what is selected is one picture. */
   const solo = only && byId.has(only) ? only : null
   const soloFrame = only && frameById.has(only) ? only : null
-
-  const track = useCallback((next: Gesture | null) => {
-    gestureRef.current = next
-    setGesture(next)
-  }, [])
 
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
@@ -460,60 +429,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
 
   useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
 
-  /** The input sockets a picture shows, by what it makes. */
-  const socketsOf = (id: string) => rolesFor(readImage(doc.nodes[id])?.recipe?.output ?? 'image')
-
-  /**
-   * The picture a line dragged to `at` (screen) lands on, and the socket on its left edge it snaps to: the nearest one
-   * it may take, or, when it may take none, the nearest one, to say why.
-   */
-  const landing = (from: string, at: Point, clientX: number, clientY: number, rewire?: string): { target: string | null; zone: Role } => {
-    const world = toWorld(view.camera, at)
-    let target = document.elementFromPoint(clientX, clientY)?.closest('[data-node]')?.getAttribute('data-node') ?? null
-    if (target === from) target = null
-    if (!target) {
-      const near = items
-        .filter((i) => i.node.id !== from)
-        .map((i) => ({ id: i.node.id, d: distance(i.rect, world) }))
-        .sort((a, b) => a.d - b.d)[0]
-      if (near && near.d * view.camera.z <= SNAP) target = near.id
-    }
-    const rect = target ? byId.get(target)?.rect : undefined
-    if (!target || !rect) return { target, zone: 'reference' }
-    const sockets = socketsOf(target)
-    const usable = sockets.filter((r) => !connectBlocker(doc, from, target, r, backend, rewire))
-    return { target, zone: socketAt(rect, world.y, usable, sockets) }
-  }
-
-  /**
-   * The picture whose left edge `world` is at, where a picture dropped or pasted feeds it like a line, and the socket
-   * it would take: from a little outside the edge to a fifth of the way in. Imported pictures take no inputs.
-   */
-  const socketUnder = (world: Point): { node: string; zone: Role } | null => {
-    const z = view.camera.z
-    const hit = items.find(({ node, p, rect }) => {
-      if (!p.recipe || hidden.has(node.id)) return false
-      const reach = Math.min(rect.w * 0.2, SOCKET_REACH / z)
-      return world.y >= rect.y && world.y <= rect.y + rect.h && world.x >= rect.x - SOCKET_REACH / 2 / z && world.x <= rect.x + reach
-    })
-    if (!hit) return null
-    const sockets = socketsOf(hit.node.id)
-    const usable = sockets.filter((r) => !connectBlocker(doc, null, hit.node.id, r, backend))
-    return { node: hit.node.id, zone: socketAt(hit.rect, world.y, usable, sockets) }
-  }
-
-  /** The part of the world in the window, short of its edges and of the room a bar takes under a picture. */
-  const inView = useCallback((): Rect => {
-    const { camera: c, viewport: v } = view
-    const top = toWorld(c, { x: IN_VIEW.side, y: IN_VIEW.top })
-    return { ...top, w: (v.w - 2 * IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - IN_VIEW.bottom) / c.z }
-  }, [view])
-
-  /**
-   * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
-   * library shows.
-   */
-  const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current || projectsRef.current.shown)
+  const { landing, socketUnder } = useLinking({ view, doc, backend, items, byId, hidden })
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
   // opened, edited or compared or a new one started, and on every run's progress, which is when a panel open over the
@@ -533,337 +449,25 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     } else if (now.wait !== awaiting) setAwaiting(now.wait)
   }, [awaiting, selection, runs, byId, openNode, editing, comparing, draft])
 
-  /**
-   * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
-   * with a little starlight. They are animated when they first show, before the browser paints them.
-   */
-  const bringing = useRef(0)
-  const awaited = useRef(new Set<string>())
-  const known = useRef<Set<string> | null>(null)
-  useLayoutEffect(() => {
-    const ids = new Set(items.map((i) => i.node.id))
-    const before = known.current
-    known.current = ids
-    if (!before) return
-    const arrived = [...ids].filter((id) => !before.has(id) && (bringing.current > 0 || awaited.current.has(id)))
-    // Pictures that found no room in sight bring the camera along, so they are never brought in unseen.
-    const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []))
-    const seen = inView()
-    if (
-      box &&
-      !projectsRef.current.shown &&
-      (box.x < seen.x || box.y < seen.y || box.x + box.w > seen.x + seen.w || box.y + box.h > seen.y + seen.h)
-    ) {
-      const z = view.camera.z
-      const dx = box.w > seen.w ? null : Math.min(0, seen.x + seen.w - box.x - box.w) || Math.max(0, seen.x - box.x)
-      const dy = box.h > seen.h ? null : Math.min(0, seen.y + seen.h - box.y - box.h) || Math.max(0, seen.y - box.y)
-      if (dx === null || dy === null) view.glide(fit(box, view.viewport, 120))
-      else view.glide({ ...view.camera, x: view.camera.x + dx * z, y: view.camera.y + dy * z }, 360)
-    }
-    const ms = duration('develop', 560)
-    arrived.forEach((id, i) => {
-      awaited.current.delete(id)
-      const pile = rootRef.current?.querySelector(`[data-node="${CSS.escape(id)}"] .pile`)
-      if (!ms || !pile) return
-      const delay = Math.min(i, 8) * 70
-      pile.animate(
-        [
-          { opacity: 0, transform: 'translateY(18px) scale(0.92)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        { duration: ms, delay, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
-      )
-      setTimeout(
-        () => {
-          const box = pile.getBoundingClientRect()
-          sparkleOutline({ x: box.x, y: box.y, w: box.width, h: box.height }, 12)
-        },
-        delay + ms * 0.4,
-      )
-    })
-  }, [items, byId, inView, view])
-
-  /** Waits for what bringing something in made, animates it in as it shows, and selects it. */
-  const arrive = useCallback(async (made: Promise<string[]>) => {
-    bringing.current++
-    try {
-      const ids = await made
-      for (const id of ids) if (!known.current?.has(id)) awaited.current.add(id)
-      if (ids.length) setSelection(new Set(ids))
-    } finally {
-      bringing.current--
-    }
-  }, [])
-
-  /** Brings in what a paste or a drop holds, at `at` in the world: pictures, a recipe file, or words for a new picture. */
-  const bringIn = (what: Incoming, at: Point) => {
-    if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at))
-    else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
-    else if (what.kind === 'pictures') {
-      const into = socketUnder(at)
-      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
-    } else {
+  const bring = useBringIn({
+    store,
+    view,
+    doc,
+    items,
+    byId,
+    rootRef,
+    projectsRef,
+    editingRef,
+    comparingRef,
+    draftRef,
+    setSelection,
+    draftWords: (at, text) => {
       setSelection(NOTHING)
-      setDraft({ at, recipe: act.newRecipe(store, what.text), inputs: [] })
-    }
-  }
-
-  /** While something is dragged over the canvas: the glow where it will land, and the picture it would feed, if any. */
-  const [dropping, setDropping] = useState<Dropping | null>(null)
-  const dragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-    const { items: dragged, types } = e.dataTransfer
-    const files = [...dragged].filter((i) => i.kind === 'file').length
-    const count = files || (['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
-    if (busyElsewhere() || !count) {
-      e.dataTransfer.dropEffect = 'none'
-      if (dropping) setDropping(null)
-      return
-    }
-    e.dataTransfer.dropEffect = 'copy'
-    const world = toWorld(view.camera, local(e))
-    const into = socketUnder(world)
-    // The sizes are not known until the pictures are read; most pictures are wider than tall.
-    const size = { w: act.NODE_SIZE, h: act.NODE_SIZE * 0.75 }
-    const sizes = Array.from({ length: Math.min(count, 24) }, () => size)
-    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView())
-    const next = { rects: places.map((p) => ({ ...p, ...size })), into }
-    if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
-  }
-  // Entering a picture leaves the canvas under it, so the drag has left only when every enter has had its leave.
-  const dragDepth = useRef(0)
-  const dragEnter = () => void dragDepth.current++
-  const dragLeave = () => {
-    dragDepth.current = Math.max(0, dragDepth.current - 1)
-    if (!dragDepth.current) setDropping(null)
-  }
-  const drop = (e: React.DragEvent) => {
-    e.preventDefault()
-    dragDepth.current = 0
-    setDropping(null)
-    if (busyElsewhere()) return
-    const data = e.dataTransfer
-    const what = incoming([...data.files], (type) => data.getData(type))
-    if (what) bringIn(what, toWorld(view.camera, local(e)))
-  }
-
-  /**
-   * Alt + drag on a picture drags its file out of the window, to the desktop or another app; a plain drag still moves
-   * it. Only the desktop app can hand the system a file. The card becomes draggable for that one press.
-   */
-  const dragSource = useRef<HTMLElement | null>(null)
-  const releaseDragSource = () => {
-    if (dragSource.current) dragSource.current.draggable = false
-    dragSource.current = null
-  }
-  const dragStart = (e: React.DragEvent) => {
-    const source = dragSource.current
-    if (!source || !(e.target instanceof Node) || !source.contains(e.target)) return
-    const id = source.closest('[data-node]')?.getAttribute('data-node')
-    releaseDragSource()
-    // The system's own drag takes over, with the file; the page's would carry only a picture of the card.
-    e.preventDefault()
-    const p = id ? readImage(doc.nodes[id]) : null
-    const shown = p && shownResult(p)
-    if (shell && p && shown) void shell.dragOut(store.state.project.dir, shown.asset, p.name).catch(act.failed)
-  }
-
-  const pointerDown = (e: React.PointerEvent) => {
-    const target = e.target as Element
-    if (target.closest(UI)) return
-    releaseDragSource()
-    if (projects.shown) {
-      // Above the projects, a press selects the island under it, and any drag moves the sky.
-      projects.select(target.closest('[data-island]')?.getAttribute('data-island') ?? null)
-      if (e.button > 2) return
-      if (e.button !== 0) e.preventDefault()
-      rootRef.current?.setPointerCapture(e.pointerId)
-      const at = local(e)
-      track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
-      return
-    }
-    if (e.altKey && e.button === 0 && shell && !view.open && !editingRef.current) {
-      const card = target.closest('[data-node] .card')
-      const id = target.closest('[data-node]')?.getAttribute('data-node')
-      const p = id ? readImage(doc.nodes[id]) : null
-      if (card instanceof HTMLElement && p && shownResult(p)) {
-        card.draggable = true
-        dragSource.current = card
-        return
-      }
-    }
-    if (draftRef.current) {
-      void finishDraft(false)
-      return
-    }
-    const at = local(e)
-    if (view.open) {
-      const layerEl = target.closest('[data-layer]')
-      if (layerEl) focusLayer(Number(layerEl.getAttribute('data-layer')))
-      else view.closeDepth()
-      return
-    }
-    // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here.
-    if (e.button === 1 || e.button === 2 || (e.button === 0 && (space.current || editingRef.current))) {
-      e.preventDefault()
-      rootRef.current?.setPointerCapture(e.pointerId)
-      track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
-      return
-    }
-    if (e.button !== 0) return
-    rootRef.current?.setPointerCapture(e.pointerId)
-    setEdgeSelected(null)
-    const picked = target.closest('[data-edge-end]')?.getAttribute('data-edge-end')
-    const pickedEdge = picked ? doc.edges[picked] : undefined
-    if (picked && pickedEdge) {
-      const role = roles.find((r) => r === pickedEdge.to.port) ?? 'reference'
-      track({
-        kind: 'link',
-        from: pickedEdge.from.node,
-        start: at,
-        at: toWorld(view.camera, at),
-        target: pickedEdge.to.node,
-        zone: role,
-        rewire: picked,
-      })
-      return
-    }
-    const port = target.closest('[data-port]')?.getAttribute('data-port')
-    if (port) {
-      track({ kind: 'link', from: port, start: at, at: toWorld(view.camera, at), target: null, zone: 'reference' })
-      return
-    }
-    const resize = target.closest('[data-frame-resize]')?.getAttribute('data-frame-resize')
-    const sized = resize ? frameById.get(resize) : undefined
-    if (resize && sized) {
-      const from = { w: sized.f.w, h: sized.f.h }
-      track({ kind: 'resize', id: resize, start: at, from, size: from })
-      return
-    }
-    const id = target.closest('[data-node]')?.getAttribute('data-node') ?? target.closest('[data-frame]')?.getAttribute('data-frame')
-    if (id) {
-      let ids = selected
-      if (e.shiftKey) {
-        ids = new Set(selected)
-        if (ids.has(id)) ids.delete(id)
-        else ids.add(id)
-      } else if (!selected.has(id)) ids = new Set([id])
-      setSelection(ids)
-      // A frame carries the pictures and cards in it.
-      const moving = new Set([...ids].flatMap((i) => (frameById.has(i) ? [i, ...membersOfFrame(i)] : [i])))
-      if (ids.has(id)) {
-        track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })
-        placed.lift(moving)
-      }
-      return
-    }
-    const edge = target.closest('[data-edge]')?.getAttribute('data-edge')
-    if (edge) {
-      setEdgeSelected(edge)
-      setSelection(NOTHING)
-      return
-    }
-    if (!e.shiftKey) setSelection(NOTHING)
-    track({ kind: 'marquee', start: at, now: at, base: e.shiftKey ? selected : NOTHING })
-  }
-
-  const pointerMove = (e: React.PointerEvent) => {
-    pointer.current = local(e)
-    const g = gestureRef.current
-    if (!g) return
-    const at = local(e)
-    if (g.kind === 'pan') {
-      view.setCamera({ ...view.camera, x: view.camera.x + at.x - g.last.x, y: view.camera.y + at.y - g.last.y })
-      track({ ...g, last: at, trail: [...g.trail.filter((p) => e.timeStamp - p.t < COAST_WINDOW), { t: e.timeStamp, at }] })
-    } else if (g.kind === 'move') {
-      const moved = g.moved || Math.hypot(at.x - g.start.x, at.y - g.start.y) > 3
-      if (!moved) return
-      const z = view.camera.z
-      const raw = { x: (at.x - g.start.x) / z, y: (at.y - g.start.y) / z }
-      // The moving pictures line up with the others when an edge or middle comes close; ⌘/Ctrl moves freely.
-      const moving = new Set(g.ids)
-      const box = bounds(g.ids.flatMap((i) => byId.get(i)?.rect ?? frameById.get(i)?.box ?? cardById.get(i)?.rect ?? []))
-      const others = [
-        ...[...items, ...cards].filter((i) => !moving.has(i.node.id) && !hidden.has(i.node.id)).map((i) => i.rect),
-        ...frames.filter((f) => !moving.has(f.node.id)).map((f) => f.box),
-      ]
-      const snapped = box && !(e.metaKey || e.ctrlKey) ? snap({ ...box, x: box.x + raw.x, y: box.y + raw.y }, others, SNAP_EDGE / z) : null
-      track({ ...g, moved, delta: { x: raw.x + (snapped?.dx ?? 0), y: raw.y + (snapped?.dy ?? 0) }, guides: snapped?.guides ?? [] })
-    } else if (g.kind === 'resize') {
-      const z = view.camera.z
-      track({ ...g, size: { w: Math.max(160, g.from.w + (at.x - g.start.x) / z), h: Math.max(120, g.from.h + (at.y - g.start.y) / z) } })
-    } else if (g.kind === 'marquee') {
-      const box = spanned(toWorld(view.camera, g.start), toWorld(view.camera, at))
-      const hit = index.query(box).filter((id) => !hidden.has(id))
-      // A frame is taken only when the box holds all of it.
-      const inside = (r: Rect) => r.x >= box.x && r.y >= box.y && r.x + r.w <= box.x + box.w && r.y + r.h <= box.y + box.h
-      const framesHit = frames.filter((f) => inside(f.box)).map((f) => f.node.id)
-      setSelection(new Set([...g.base, ...hit, ...framesHit]))
-      track({ ...g, now: at })
-    } else {
-      track({ ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) })
-    }
-  }
-
-  const pointerUp = (e: React.PointerEvent) => {
-    releaseDragSource()
-    const g = gestureRef.current
-    track(null)
-    if (!g) return
-    if (g.kind === 'pan') {
-      // Thrown: keeps going at the speed of the last moment of the drag.
-      const first = g.trail.find((p) => e.timeStamp - p.t < COAST_WINDOW)
-      const dt = first ? e.timeStamp - first.t : 0
-      if (first && dt > 8) view.coast({ x: (g.last.x - first.at.x) / dt, y: (g.last.y - first.at.y) / dt })
-    }
-    if (g.kind === 'move' && g.moved) {
-      const moves = g.ids.flatMap((id) => {
-        const node = doc.nodes[id]
-        return node ? [{ id, position: { x: node.position.x + g.delta.x, y: node.position.y + g.delta.y } }] : []
-      })
-      // Where the drag left them, until the document says so too; otherwise they would glide back for a moment.
-      for (const m of moves) {
-        const r = byId.get(m.id)?.rect ?? frameById.get(m.id)?.box ?? cardById.get(m.id)?.rect
-        if (r) placed.leave(m.id, { x: r.x + g.delta.x, y: r.y + g.delta.y })
-      }
-      void act.move(moves)
-    }
-    if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) void act.setFrame(g.id, g.size)
-    if (g.kind === 'link' && g.rewire) {
-      const edge = doc.edges[g.rewire]
-      // Let go on a picture: the line now arrives there. Pulled off into empty canvas: the line is taken away.
-      if (g.target && edge && (g.target !== edge.to.node || g.zone !== edge.to.port)) void act.rewire(store, g.rewire, g.target, g.zone)
-      else if (!g.target) void act.disconnect(g.rewire)
-    } else if (g.kind === 'link') {
-      const at = local(e)
-      if (g.target) void act.connect(store, g.from, g.target, g.zone)
-      else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
-        // Let go on empty canvas: a new picture starts there, fed by this one.
-        const world = toWorld(view.camera, at)
-        startDraft({ x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }, [{ from: g.from, role: 'reference' }])
-      }
-    }
-  }
-
-  const doubleClick = (e: React.MouseEvent) => {
-    // The pointer was captured by the canvas on press, which retargets the click there; ask what is really under it.
-    const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
-    if (target.closest(UI) || view.open) return
-    if (editingRef.current) return
-    if (projects.shown) {
-      const dir = target.closest('[data-island]')?.getAttribute('data-island')
-      const island = projects.islands.find((i) => i.project.dir === dir)
-      if (island) projects.open(island)
-      else if (!dir) projects.create(toWorld(view.camera, local(e)))
-      return
-    }
-    const id = target.closest('[data-node]')?.getAttribute('data-node')
-    const p = id ? readImage(doc.nodes[id]) : null
-    const shown = p && shownResult(p)
-    // Edit steps work on pictures; a video is only played, and a card has nothing to edit.
-    if (id && p && (!shown || kindOf(shown) === 'image')) enterEdit(id)
-    else if (!id) startDraft(toWorld(view.camera, local(e)))
-  }
+      setDraft({ at, recipe: act.newRecipe(store, text), inputs: [] })
+    },
+    socketUnder,
+    local,
+  })
 
   const space = useCanvasKeys(
     {
@@ -943,15 +547,47 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       },
       paste: (e) => {
         const data = e.clipboardData
-        if (busyElsewhere() || !data) return
+        if (bring.busyElsewhere() || !data) return
         const what = incoming([...data.files], (type) => data.getData(type))
         if (!what) return
         e.preventDefault()
-        bringIn(what, pointer.current ? toWorld(view.camera, pointer.current) : center())
+        bring.bringIn(what, pointer.current ? toWorld(view.camera, pointer.current) : center())
       },
     },
     rootRef,
   )
+
+  const pointerHandlers = usePointerGestures({
+    state: gestureState,
+    store,
+    view,
+    doc,
+    rootRef,
+    local,
+    projects,
+    placed,
+    space,
+    editingRef,
+    draftRef,
+    finishDraft,
+    startDraft,
+    enterEdit,
+    focusLayer,
+    selected,
+    setSelection,
+    setEdgeSelected,
+    items,
+    cards,
+    frames,
+    byId,
+    cardById,
+    frameById,
+    membersOfFrame,
+    hidden,
+    index,
+    landing,
+    dragOut: bring,
+  })
 
   /** Compares the selected pictures, left to right and top to bottom as they lie on the canvas. */
   const compareSelected = () => {
@@ -993,18 +629,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       ref={rootRef}
       className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}`}
       style={{ perspective: PERSPECTIVE }}
-      onPointerDown={pointerDown}
-      onPointerMove={pointerMove}
-      onPointerUp={pointerUp}
-      onPointerCancel={() => track(null)}
-      onPointerLeave={() => (pointer.current = null)}
-      onDoubleClick={doubleClick}
+      {...pointerHandlers}
+      {...bring.handlers}
       onContextMenu={(e) => e.preventDefault()}
-      onDragStart={dragStart}
-      onDragOver={dragOver}
-      onDragEnter={dragEnter}
-      onDragLeave={dragLeave}
-      onDrop={drop}
     >
       {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
       <div ref={worldRef} className="world">
@@ -1049,7 +676,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 actions={actions}
                 editing={editing?.node ?? null}
                 link={link}
-                dropping={dropping}
+                dropping={bring.dropping}
                 pulled={pulled}
                 ghost={ghost}
                 quiet={quiet}
