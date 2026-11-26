@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { readManifest, type Manifest } from '@picreation/plugin-api'
 import { extract } from './extract'
+import { KernelError } from './shared/rpc'
 
 /** The plugin folder inside what was unpacked: the top level, or its only folder. */
 async function pluginRoot(dir: string): Promise<string> {
@@ -39,7 +40,8 @@ export async function installPlugin(
   taken: ReadonlySet<string>,
   options: { models?: string } = {},
 ): Promise<Manifest> {
-  if (options.models !== undefined && (await isInside(source, options.models))) throw new Error('不能从模型库文件夹安装插件')
+  if (options.models !== undefined && (await isInside(source, options.models)))
+    throw new KernelError('refused', '不能从模型库文件夹安装插件')
   const staging = await mkdtemp(join(tmpdir(), 'picreation-plugin-'))
   try {
     let root = source

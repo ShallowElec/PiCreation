@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DownloadInfo } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Downloads, requestSchema } from './downloads'
+import { Downloads, requestSchema, within } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
 import { Net, type Served } from './net/service'
 
@@ -280,5 +280,22 @@ describe('requestSchema', () => {
     ['refuses headers not keyed by origin', { authorization: 'Bearer x' }, false],
   ])('%s', (_, headers, ok) => {
     expect(requestSchema.safeParse(asked(headers)).success).toBe(ok)
+  })
+})
+
+describe('within', () => {
+  const root = join(tmpdir(), 'models')
+
+  it('puts a relative path inside its folder', () => {
+    expect(within(root, 'site/a.safetensors')).toBe(join(root, 'site', 'a.safetensors'))
+  })
+
+  it.each([
+    ['a climb out', '../x.safetensors'],
+    ['an absolute path', join(tmpdir(), 'elsewhere.safetensors')],
+    ['the folder itself', '.'],
+    ['a sibling whose name starts with the folder’s', '../models-other/x.safetensors'],
+  ])('refuses %s', (_, file) => {
+    expect(() => within(root, file)).toThrow('a download cannot go outside its folder')
   })
 })
