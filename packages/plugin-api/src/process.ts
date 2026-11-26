@@ -31,10 +31,11 @@ export interface ProcessSpec {
   port?: boolean
   /**
    * How the kernel knows it is up: an HTTP route on its port (a path such as `/system_stats`, which needs `port`),
-   * asked every 500 ms until it answers 2xx, or a line on its stdout matching a RegExp source. Without it, it is up once
-   * it started. Either way it is given `timeoutMs` (180 s when left out), then stopped as failed.
+   * asked every 500 ms until it answers 2xx, or a line on its stdout that contains `line`, or one of several, as plain
+   * text, not a pattern. Without it, it is up once it started. Either way it is given `timeoutMs` (180 s when left out),
+   * then stopped as failed.
    */
-  ready?: { http: string; timeoutMs?: number } | { line: string; timeoutMs?: number }
+  ready?: { http: string; timeoutMs?: number } | { line: string | string[]; timeoutMs?: number }
   /**
    * With this, `ready()` after it exited or failed to start is refused for a wait that starts at `initialMs` (1 s),
    * doubles after each failure up to `maxMs` (60 s), and starts over once it stayed up `stableMs` (60 s); without it,
@@ -49,10 +50,10 @@ export interface ProcessSpec {
   stop?: { line?: string; graceMs?: number }
   /**
    * Its stderr goes to the app's log under the plugin, each line's level told from its words: `python` knows tracebacks
-   * and Python's errors, `plain` (the default) warnings and errors in words. Lines matching `skip`, a RegExp source such
-   * as one for progress bars, are left out of the log and of failure messages.
+   * and Python's errors, `plain` (the default) warnings and errors in words. Lines that contain `skip`, or one of several,
+   * as plain text, not a pattern (such as `it/s]` for progress bars), are left out of the log and of failure messages.
    */
-  log?: { stderr?: 'python' | 'plain'; skip?: string }
+  log?: { stderr?: 'python' | 'plain'; skip?: string | string[] }
 }
 
 /** Where a supervised program stands. */
