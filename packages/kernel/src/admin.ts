@@ -7,6 +7,8 @@
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeAtomic } from './project'
@@ -30,10 +32,13 @@ export function acceptsAdmin(peer: string | undefined, authorization: string | u
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-/** Writes where the CLI finds the running kernel; the function returned removes both files again, at a clean exit. */
-export async function publishAdmin(dataDir: string, port: number, secret: string): Promise<() => Promise<void>> {
+/**
+ * Writes where the CLI finds the running kernel, on `port` and over HTTPS when `https`; the function returned removes
+ * both files again, at a clean exit.
+ */
+export async function publishAdmin(dataDir: string, port: number, https: boolean, secret: string): Promise<() => Promise<void>> {
   await writeAtomic(join(dataDir, SECRET_FILE), secret, 0o600)
-  await writeAtomic(join(dataDir, KERNEL_FILE), JSON.stringify({ port, pid: process.pid }), 0o600)
+  await writeAtomic(join(dataDir, KERNEL_FILE), JSON.stringify({ port, https, pid: process.pid }), 0o600)
   return async () => {
     await rm(join(dataDir, SECRET_FILE), { force: true })
     await rm(join(dataDir, KERNEL_FILE), { force: true })
@@ -41,6 +46,25 @@ export async function publishAdmin(dataDir: string, port: number, secret: string
 }
 
 type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
+
+/**
+ * Posts `body` to the kernel on this machine and reads the answer. Over HTTPS the certificate is not checked: it names
+ * the machine on its network, never 127.0.0.1, and on loopback the port from `kernel.json`, which only this user can
+ * read, is what says the kernel is there, as it is over HTTP.
+ */
+const post = (url: string, authorization: string, body: string) =>
+  new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const send = url.startsWith('https:') ? httpsRequest : httpRequest
+    send(url, { method: 'POST', headers: { authorization }, rejectUnauthorized: false }, (res) => {
+      const chunks: Buffer[] = []
+      res
+        .on('data', (chunk: Buffer) => chunks.push(chunk))
+        .on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }))
+        .on('error', reject)
+    })
+      .on('error', reject)
+      .end(body)
+  })
 
 /** Calls the admin channel of the kernel running on `dataDir`. */
 async function adminCall<N extends keyof AdminCalls>(
@@ -53,14 +77,11 @@ async function adminCall<N extends keyof AdminCalls>(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`no kernel is running on ${dataDir}`)
       throw error
     })
-  const { port } = JSON.parse(await read(KERNEL_FILE)) as { port: number }
-  const res = await fetch(`http://127.0.0.1:${port}/admin/${name}`, {
-    method: 'POST',
-    headers: { authorization: `Admin ${await read(SECRET_FILE)}` },
-    body: JSON.stringify(args),
-  })
-  const body = (await res.json()) as unknown
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `the kernel answered ${res.status}`)
+  const { port, https } = JSON.parse(await read(KERNEL_FILE)) as { port: number; https?: boolean }
+  const url = `${https ? 'https' : 'http'}://127.0.0.1:${port}/admin/${name}`
+  const res = await post(url, `Admin ${await read(SECRET_FILE)}`, JSON.stringify(args))
+  const body = JSON.parse(res.text) as unknown
+  if (res.status !== 200) throw new Error((body as { error?: string }).error ?? `the kernel answered ${res.status}`)
   return body as Awaited<ReturnType<AdminCalls[N]>>
 }
 

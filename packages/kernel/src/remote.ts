@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { z } from 'zod'
 import { writeAtomic } from './project'
-import { remoteSettingsSchema, type RemoteSettings, type RemoteState } from './shared/admin'
+import { remoteSettingsSchema, type RemoteSettings, type RemoteState, type TlsFiles } from './shared/admin'
 import { KernelError } from './shared/rpc'
 
 export interface Listener {
@@ -16,14 +16,14 @@ export interface Listener {
   close(): Promise<void>
 }
 
-/** Opens a listener on `host` and `port` that serves the kernel. */
-export type Listen = (host: string, port: number) => Promise<Listener>
+/** Opens a listener on `host` and `port` that serves the kernel, over HTTPS with `tls` and plain HTTP without. */
+export type Listen = (host: string, port: number, tls: TlsFiles | null) => Promise<Listener>
 
 /** Off until the owner turns it on, then every address of this machine; not ComfyUI's 8188, which may run beside it. */
 const DEFAULT: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47600, tls: null }
 
 /** Where another device opens the kernel served as `settings` say: for 0.0.0.0 or ::, each address of this machine. */
-function urls({ enabled, host, port }: RemoteSettings): string[] {
+function urls({ enabled, host, port, tls }: RemoteSettings): string[] {
   if (!enabled) return []
   const hosts =
     host === '0.0.0.0' || host === '::'
@@ -34,7 +34,7 @@ function urls({ enabled, host, port }: RemoteSettings): string[] {
           // A link-local IPv6 address needs its interface named, which a browser's address bar does not take.
           .filter((address) => !address.toLowerCase().startsWith('fe80:'))
       : [host]
-  return hosts.map((h) => `http://${h.includes(':') ? `[${h}]` : h}:${port}/`)
+  return hosts.map((h) => `${tls ? 'https' : 'http'}://${h.includes(':') ? `[${h}]` : h}:${port}/`)
 }
 
 export class Remote {
@@ -83,12 +83,14 @@ export class Remote {
    * Changes what `change` gives, and opens, moves or closes the listener to match; the file is saved once it does.
    * A listener that failed to open is tried again, even when nothing changed.
    */
-  set(change: Partial<Omit<RemoteSettings, 'tls'>>): Promise<RemoteState> {
+  set(change: Partial<RemoteSettings>): Promise<RemoteState> {
     const run = async () => {
       const previous = this.#settings
       const next = { ...previous, ...change }
       const open = this.#listener !== null
-      if (next.host !== previous.host || next.port !== previous.port || next.enabled !== open) {
+      const moved = next.host !== previous.host || next.port !== previous.port
+      const secured = next.tls?.cert !== previous.tls?.cert || next.tls?.key !== previous.tls?.key
+      if (moved || secured || next.enabled !== open) {
         await this.close()
         try {
           if (next.enabled) await this.#open(next)
@@ -116,8 +118,8 @@ export class Remote {
     await listener?.close()
   }
 
-  async #open({ host, port }: RemoteSettings): Promise<void> {
+  async #open({ host, port, tls }: RemoteSettings): Promise<void> {
     if (!this.#listen) throw new KernelError('unavailable', '这个内核不能对网络提供访问')
-    this.#listener = await this.#listen(host, port)
+    this.#listener = await this.#listen(host, port, tls)
   }
 }

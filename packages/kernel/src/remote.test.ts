@@ -1,12 +1,17 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { X509Certificate } from 'node:crypto'
+import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { get } from 'node:https'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { TLSSocket } from 'node:tls'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { serve } from './http'
 import { createKernel } from './kernel'
 import { Remote } from './remote'
 import type { RemoteState } from './shared/admin'
+import type { LogState } from './shared/api'
 
 let dir = ''
 
@@ -34,7 +39,7 @@ const startKernel = () =>
     projectsDir: join(dir, 'projects'),
     version: '1.0.0',
     token,
-    listen: (served, host, port) => serve(served, { host, port }),
+    listen: (served, host, port, tls) => serve(served, { host, port, ...(tls ? { tls } : {}) }),
   })
 
 it('opens and closes the network listener on remote.set, closing its event streams', async () => {
@@ -79,6 +84,10 @@ it.each([
   ['not JSON', '{'],
   ['an unknown field', JSON.stringify({ enabled: true, host: '0.0.0.0', port: 47600, tls: null, open: true })],
   ['a port out of range', JSON.stringify({ enabled: true, host: '0.0.0.0', port: 70000, tls: null })],
+  [
+    'a relative certificate path',
+    JSON.stringify({ enabled: true, host: '0.0.0.0', port: 47600, tls: { cert: 'cert.pem', key: '/k.pem' } }),
+  ],
 ])('refuses a remote.json that fails its schema, %s, and serves no network', async (_, text) => {
   const file = join(dir, 'remote.json')
   await writeFile(file, text)
@@ -86,4 +95,76 @@ it.each([
   const remote = new Remote(file, listen)
   await expect(remote.start()).rejects.toThrow(file)
   expect([listen.mock.calls, remote.get()]).toEqual([[], expect.objectContaining({ enabled: false, urls: [] })])
+})
+
+const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/tls/${name}`, import.meta.url))
+const fingerprint = async (name: string) => new X509Certificate(await readFile(fixture(name))).fingerprint256
+
+/** The status of `GET /hello` at `url` and the fingerprint of the certificate it was served with, on a new connection. */
+const hello = (url: string) =>
+  new Promise<{ status: number; served: string }>((resolve, reject) => {
+    // A connection kept from before would show the certificate it was opened with.
+    get(`${url}hello`, { agent: false, rejectUnauthorized: false }, (res) => {
+      const served = (res.socket as TLSSocket).getPeerCertificate().fingerprint256
+      res.resume().on('end', () => resolve({ status: res.statusCode ?? 0, served }))
+    }).on('error', reject)
+  })
+
+/** A kernel serving the network over HTTPS with copies of the fixture pair, which a test may then replace. */
+async function serveTls(kernel: Awaited<ReturnType<typeof startKernel>>) {
+  const tls = { cert: join(dir, 'cert.pem'), key: join(dir, 'key.pem') }
+  await copyFile(fixture('cert.pem'), tls.cert)
+  await copyFile(fixture('key.pem'), tls.key)
+  const on = (await kernel.admin('remote.set', [{ enabled: true, host: '127.0.0.1', port: await freePort(), tls }])) as RemoteState
+  return { url: on.urls[0]!, tls }
+}
+
+it('serves https with the configured certificate', async () => {
+  const kernel = await startKernel()
+  try {
+    const { url } = await serveTls(kernel)
+    expect(url).toMatch(/^https:\/\/127\.0\.0\.1:\d+\/$/)
+    expect(await hello(url)).toEqual({ status: 200, served: await fingerprint('cert.pem') })
+  } finally {
+    await kernel.close()
+  }
+})
+
+it('reloads a renewed certificate without restarting', async () => {
+  const kernel = await startKernel()
+  try {
+    const { url, tls } = await serveTls(kernel)
+    // As certbot and `tailscale cert` renew: each new file is written beside the old one and renamed over it.
+    for (const [from, to] of [
+      ['renewed-cert.pem', tls.cert],
+      ['renewed-key.pem', tls.key],
+    ] as const) {
+      await copyFile(fixture(from), `${to}.new`)
+      await rename(`${to}.new`, to)
+    }
+    const renewed = await fingerprint('renewed-cert.pem')
+    await vi.waitFor(async () => expect((await hello(url)).served).toBe(renewed), { timeout: 5000, interval: 200 })
+  } finally {
+    await kernel.close()
+  }
+})
+
+it('keeps the old certificate when the new one is invalid, and logs why', async () => {
+  const kernel = await startKernel()
+  try {
+    const { url, tls } = await serveTls(kernel)
+    await writeFile(tls.cert, 'not a certificate')
+    await vi.waitFor(
+      async () =>
+        expect((await kernel.logs()) as LogState).toMatchObject({
+          entries: expect.arrayContaining([
+            expect.objectContaining({ source: 'kernel', level: 'error', message: expect.stringContaining(tls.cert) }),
+          ]),
+        }),
+      { timeout: 5000, interval: 200 },
+    )
+    expect(await hello(url)).toEqual({ status: 200, served: await fingerprint('cert.pem') })
+  } finally {
+    await kernel.close()
+  }
 })
