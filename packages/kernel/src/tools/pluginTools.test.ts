@@ -15,8 +15,8 @@ import { PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
-import type { AskAnswer } from '../shared/ask'
-import { Dispatcher, type Tier } from './dispatcher'
+import type { AskAnswer, AskRequest } from '../shared/ask'
+import { Dispatcher, type ApprovedPlan, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
 
@@ -108,21 +108,22 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
     warn: (message) => warnings.push(message),
   })
   tools.sync()
-  const asked: string[] = []
+  const asked: AskRequest[] = []
   const dispatcher = new Dispatcher({
     registry,
     session: () => session,
     grants,
     spend: { run: unused },
     ask: async (request) => {
-      asked.push(request.title)
+      asked.push(request)
       const action = o.answer ?? 'accept'
       return action === 'accept' ? { action, values: {} } : { action }
     },
     error: () => undefined,
   })
   const caller = { actor: 'agent:a' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
-  const call = (name: string, args: unknown, tier: Tier = 'run') => dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+  const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) =>
+    dispatcher.call(name, args, caller, { audience: 'builtin', tier }, plan)
   await call('look', {})
   return { pictures, registry, warnings, asked, call }
 }
@@ -211,19 +212,61 @@ describe('PluginTools', () => {
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
   })
 
-  it.each<[string, Effect, boolean]>([
-    ['an approved destructive tool', 'destructive', true],
-    ['an edit tool', 'edit', false],
-  ])('lets the plugin delete in %s only', async (_, effect, deleted) => {
+  it.each<[string, Effect, 0 | 1, boolean]>([
+    ['the picture an approved destructive tool names', 'destructive', 0, true],
+    ['no picture an approved destructive tool does not name', 'destructive', 1, false],
+    ['nothing in an edit tool', 'edit', 0, false],
+  ])('lets the plugin delete %s', async (_, effect, which, deleted) => {
+    let victim = ''
     const set = await setup({
       tools: [declared('drop', effect)],
-      invoke: answering(async ({ items }, call) => {
-        const outcome = tools.execute('test.paint', call, 'node.delete', { ids: items })
-        return { text: outcome?.ok ? 'deleted' : `refused: ${outcome?.ok === false ? outcome.code : 'no call'}` }
+      invoke: answering(async (_args, call) => {
+        tools.execute('test.paint', call, 'node.delete', { ids: [victim] })
+        return { text: 'done' }
       }),
     })
+    victim = set.pictures[which]!
     await set.call('paint_drop', { items: ['p1'] }, 'edit')
-    expect(session.bus.document.nodes[set.pictures[0]!] === undefined).toBe(deleted)
+    expect(session.bus.document.nodes[victim] === undefined).toBe(deleted)
+  })
+
+  it.each<[string, Effect, Tier, boolean]>([
+    ['a read tool on a read-only connection writes nothing', 'read', 'read', false],
+    ['an edit tool writes', 'edit', 'edit', true],
+  ])('holds what the plugin writes during a call to the tool’s effect: %s', async (_, effect, tier, written) => {
+    const set = await setup({
+      tools: [declared('rename', effect)],
+      invoke: answering(async ({ items }, call) => {
+        for (const id of items) tools.execute('test.paint', call, 'node.setParams', { id, params: { name: '夜景' } })
+        return { text: 'done' }
+      }),
+    })
+    await set.call('paint_rename', { items: ['p1'] }, tier)
+    expect(nameOf(set.pictures[0]!)).toBe(written ? '夜景' : '灯塔')
+  })
+
+  it('asks about a destructive plugin tool by the pictures it names, which the turn’s plan can approve', async () => {
+    const set = await setup({ tools: [declared('drop', 'destructive')], invoke: answering(async () => ({ text: 'done' })) })
+    await set.call('paint_drop', { items: ['p1'] }, 'edit')
+    expect(set.asked.map((a) => a.details)).toEqual([[{ type: 'text', text: '「灯塔」' }]])
+    await set.call('paint_drop', { items: ['p1'] }, 'edit', {
+      turn: 't1',
+      cap: { amount: 0, currency: 'USD' },
+      destructive: [set.pictures[0]!],
+    })
+    expect(set.asked).toHaveLength(1)
+  })
+
+  it('keeps a call’s tool while another plugin changes, so the call ends with its own result', async () => {
+    const { call } = await setup({
+      tools: [declared('cut_out', 'edit'), declared('blur', 'edit', 'test.other')],
+      invoke: answering(async () => {
+        running.delete('test.other')
+        tools.sync()
+        return { text: 'cut out' }
+      }),
+    })
+    expect(await call('paint_cut_out', { items: ['p1'] })).toEqual({ text: 'cut out' })
   })
 
   it('runs no command for a call that is over, or for another plugin', async () => {

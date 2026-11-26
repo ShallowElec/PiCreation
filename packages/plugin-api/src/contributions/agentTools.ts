@@ -29,8 +29,8 @@ const inputSchema = z.record(z.string(), z.json()).superRefine((schema, ctx) => 
  * Tools the plugin offers agents, the built-in one and external ones over MCP, beside the app's own. Each runs the
  * handler the plugin's host code registers under its name (`context.agentTools.register`); agents know it as
  * `<plugin>_<name>`, the plugin part being the last part of the plugin's id with `-` as `_`. Its effect is held to
- * what the agent may do, as for the app's tools: a delete is asked about first, a run needs a connection that may
- * spend.
+ * what the agent may do, as for the app's tools: a delete is asked about first, naming the pictures its arguments
+ * name, and a run needs a connection that may spend. The commands its handler runs are held to it too.
  */
 export const agentTools = defineKind({
   schema: z
@@ -58,7 +58,8 @@ export interface AgentToolContext {
   readonly document: {
     /**
      * Runs a command on the open project's document as part of the agent's turn, so undoing the turn takes it back with
-     * the rest; it needs `project.access: write`. A delete goes through only in a `destructive` tool, once approved.
+     * the rest; it needs `project.access: write`. A command beyond the tool's effect is refused: a `read` tool writes
+     * nothing, and only a `destructive` tool deletes, once approved, and only pictures its arguments name.
      */
     execute(command: string, args: unknown): Promise<unknown>
   }
