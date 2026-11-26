@@ -38,9 +38,16 @@ export interface ModelSource {
   /** The site it was found on, e.g. Hugging Face, and its page there. */
   site?: string
   page?: string
+  /** The id of the site's rule, what finds the model on the site again (e.g. its repo and revision), and its version there. */
+  siteId?: string
+  ref?: Record<string, string>
+  version?: string
   /** The tool whose folder it is in, e.g. ComfyUI. */
   tool?: string
 }
+
+/** Where on a site a model was found. */
+type SiteSource = Pick<ModelSource, 'site' | 'page' | 'siteId' | 'ref' | 'version'>
 
 export interface ModelEntry {
   /** `sha256:<hex>` of its bytes once worked out, `path:<path>` until then and for folders. */
@@ -122,7 +129,7 @@ export interface DownloadRequest {
    */
   headers?: Record<string, Record<string, string>>
   /** For a download `into` the models: what the library should know of it once it is there. */
-  model?: { kind?: ModelKind; architecture?: string; card?: Partial<ModelCard>; site?: string; page?: string }
+  model?: { kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> } & SiteSource
 }
 
 export interface DownloadInfo {

@@ -30,7 +30,15 @@ export const requestSchema = z
       .optional(),
     priority: z.number().optional(),
     headers: z.record(z.string(), z.record(z.string(), z.string())).optional(),
-    model: toldSchema.extend({ site: z.string().optional(), page: z.string().optional() }).optional(),
+    model: toldSchema
+      .extend({
+        site: z.string().optional(),
+        page: z.string().optional(),
+        siteId: z.string().optional(),
+        ref: z.record(z.string(), z.string()).optional(),
+        version: z.string().optional(),
+      })
+      .optional(),
   })
   // Headers go only to the origin they are keyed by; a key that is no URL's origin would never be sent, or be meant for
   // a host the request does not name.

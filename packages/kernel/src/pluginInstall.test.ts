@@ -56,9 +56,10 @@ describe('installPlugin', () => {
     await plugin(join(dir, 'models', 'site', 'tool'), 'someone.tool')
     execFileSync('tar', ['-czf', join(dir, 'models', 'site', 'tool.tar.gz'), '-C', join(dir, 'models', 'site'), 'tool'])
     await symlink(join(dir, 'models', 'site', 'tool'), join(dir, 'link'), 'junction') // junctions need no extra rights on Windows
-    await expect(installPlugin(source(), join(dir, 'installed'), new Set(), { models: join(dir, 'models') })).rejects.toThrow(
-      '不能从模型库文件夹安装插件',
-    )
+    await expect(installPlugin(source(), join(dir, 'installed'), new Set(), { models: join(dir, 'models') })).rejects.toMatchObject({
+      code: 'refused',
+      message: '不能从模型库文件夹安装插件',
+    })
     await expect(readFile(join(dir, 'installed', 'someone.tool', 'manifest.json'))).rejects.toThrow()
   })
 

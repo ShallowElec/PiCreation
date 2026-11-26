@@ -27,6 +27,7 @@ import { logsCalls } from './calls/logs'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
+import { sitesCalls } from './calls/sites'
 import type { ExportProgress, ShareInfo } from './delivery'
 import type { Recipe } from './image'
 import type { DownloadsState, ModelsState } from './models'
@@ -381,6 +382,7 @@ export const CALLS = {
   ...logsCalls,
   ...askCalls,
   ...accessCalls,
+  ...sitesCalls,
 } satisfies CallTable
 
 export type Calls = ClientCalls<typeof CALLS> & {
