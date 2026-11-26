@@ -5,7 +5,17 @@
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Invocation, Outcome } from '@picreation/core'
-import type { CheckResult, Cost, DownloadInfo, JobState, Json, Made, ModelEntry, Progress } from '@picreation/plugin-api'
+import type {
+  CheckResult,
+  Cost,
+  DownloadInfo,
+  JobState,
+  Json,
+  Made,
+  ModelEntry,
+  Progress,
+  RequestDescription,
+} from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
@@ -157,6 +167,8 @@ export class PluginManager {
         })
         return made as Made
       },
+      describe: async (backend, request) =>
+        (await hostOf(backend).invoke(`backend:${backend}`, 'describe', [request])) as RequestDescription | null,
       balance: async (backend, credentials) =>
         (await hostOf(backend).invoke(`backend:${backend}`, 'balance', [credentials])) as Cost | null,
       libraryCall: async (backend, method, args) => {

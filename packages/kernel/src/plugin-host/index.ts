@@ -186,8 +186,9 @@ async function libraryEnv(ids: ComponentId[]): Promise<Record<string, string | u
 }
 
 /**
- * Target `backend:<id>`: `check(request, credentials)`, `balance(credentials)`, `generate(request, credentials)` and
- * `resume(request, credentials, state)`.
+ * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `balance(credentials)`,
+ * `generate(request, credentials)` and `resume(request, credentials, state)`. `describe` answers null for a backend
+ * without it.
  */
 function backendTarget(target: string, backend: Backend): TargetHandler {
   return async (method, args, { signal, progress }) => {
@@ -197,6 +198,7 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
     }
     const [request, given, state] = args as [GenerateRequest, Credentials, JobState]
     if (method === 'check') return backend.check ? backend.check(request, given) : { ok: true }
+    if (method === 'describe') return backend.describe ? backend.describe(request) : null
     const job = {
       signal,
       credentials: given,

@@ -22,11 +22,12 @@ import type {
   ModelEntry,
   Output,
   Progress,
+  RequestDescription,
 } from '@picreation/plugin-api'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
-import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
+import type { BackendInfo, CredentialInfo, LibraryMethod, PipelineInfo, PluginSetting } from './shared/api'
 import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { entryFor, familyOf } from './shared/models'
+import { autoV2, entryFor, familyOf } from './shared/models'
 import { outputSize, type Size, type Step } from './shared/steps'
 import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
 import {
@@ -118,6 +119,8 @@ export interface Call {
 /** How to reach backends: the plugin host, or a stand-in in tests. */
 export interface BackendCalls {
   check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult>
+  /** The backend's own form of `request`; null when it has none. */
+  describe(backend: string, request: GenerateRequest): Promise<RequestDescription | null>
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
@@ -284,6 +287,33 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
     ...(call.params ? { params: call.params } : {}),
     dir,
   }
+}
+
+/** A path on the kernel's machine: POSIX, in the home folder, on a Windows drive, or on a share. */
+const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
+/** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
+const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
+/** A saved credential shorter than this is not looked for: it would match ordinary words and numbers. */
+const SECRET_MIN = 4
+
+/**
+ * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
+ * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. The strings under
+ * the keys in `keep` are the user's own words, such as the description, which may well start with a slash.
+ */
+function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string> = new Set()): unknown {
+  if (typeof value === 'string') {
+    const name = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
+    const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
+    let shown = ABSOLUTE.test(value) ? name(value) : ABSOLUTE.test(rest) ? `${prefix}${name(rest)}` : value
+    for (const secret of secrets) if (secret.length >= SECRET_MIN) shown = shown.replaceAll(secret, '••••')
+    return shown
+  }
+  if (Array.isArray(value)) return value.map((v) => redacted(v, secrets, keep))
+  if (typeof value !== 'object' || value === null) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, keep.has(k) && typeof v === 'string' ? v : redacted(v, secrets, keep)]),
+  )
 }
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
@@ -482,6 +512,31 @@ export class Backends {
         ...(adapter === undefined ? [] : used('control', catalog.controls, adapter)),
       ],
     }
+  }
+
+  /**
+   * What `job`'s first picture would be sent as, who would run it and with which files, and the backend's own form of
+   * the request when it has one; see PipelineInfo. Paths are cut to file names and the plugin's credentials masked, as
+   * the page that shows it to be copied may be on another machine.
+   */
+  async pipeline(
+    job: Job,
+    assetPath: (asset: string) => string | null,
+  ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
+    const owner = this.#ownerOf(job.recipe.model)
+    const declared = this.#declared.find((d) => d.id === owner)
+    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#active), assetPath, join(tmpdir(), 'picreation-run'))
+    const made = this.provenance(job)
+    const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
+    const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []
+    const info: Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'> = {
+      request,
+      ...(made && declared ? { backend: { ...made.backend, name: declared.name, ...(made.engine ? { engine: made.engine } : {}) } } : {}),
+      models: (made?.models ?? []).map((m) => (m.sha256 ? { ...m, autov2: autoV2(m.sha256) } : m)),
+      ...(description ? { description } : {}),
+    }
+    // A model's id can hold a path too, such as an imported ComfyUI workflow's.
+    return redacted(info, secrets, new Set(['prompt', 'negative'])) as typeof info
   }
 
   /** What is left on the active backend's account; null when it does not tell. */

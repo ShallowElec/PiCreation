@@ -64,6 +64,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       await spend.run({ actor: actorOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client })
     },
     check: (node, recipe) => current().check(node, recipe),
+    pipeline: (node) => current().pipeline(node),
     stepsCost: (node) => current().stepsCost(node),
   }
 }

@@ -235,6 +235,18 @@ export interface CheckResult {
   cost?: Cost
 }
 
+/**
+ * A request in the backend's own terms, for the user to read and copy: the workflow graph ComfyUI would queue
+ * (`comfy-api`, its API format), or the body a provider would be sent (`json`). Paths in it are reduced to file names
+ * before the user sees it.
+ */
+export interface RequestDescription {
+  /** What `body` is, in words for the user, e.g. ComfyUI 工作流（API 格式）. */
+  title: string
+  format: 'comfy-api' | 'json'
+  body: unknown
+}
+
 /** How a request is called off: the platform's AbortSignal, named here so plugin-api needs no DOM or Node types. */
 export interface CancelSignal {
   readonly aborted: boolean
@@ -281,4 +293,9 @@ export interface Backend {
   resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
   /** What is left on the account, when the provider tells. */
   balance?(credentials: Credentials): Promise<Cost>
+  /**
+   * What `generate` would send for `request`, without sending anything or uploading its files; it is shown read-only.
+   * A backend whose requests are no more than the request itself leaves it out.
+   */
+  describe?(request: GenerateRequest): Promise<RequestDescription>
 }

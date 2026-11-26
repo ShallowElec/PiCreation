@@ -338,6 +338,44 @@ describe('Backends', () => {
     })
   })
 
+  it('shows a page what a job would send with no path or credential of the kernel’s machine, in the request or the backend’s own form of it', async () => {
+    const workflow = 'workflow:/home/me/flows/flux.json'
+    const backends = new Backends(
+      'comfy',
+      () => [],
+      () => ({ fields: [], values: { apiKey: 'sk-live-123456' } }),
+      () => undefined,
+    )
+    const describe = async (_: string, request: GenerateRequest) => ({
+      title: 'ComfyUI 工作流',
+      format: 'comfy-api' as const,
+      body: { '1': { inputs: { image: request.init?.path, auth: 'Bearer sk-live-123456', ckpt_name: 'C:\\Models\\x.safetensors' } } },
+    })
+    backends.attach([{ id: 'comfy', name: 'ComfyUI', plugin: 'q', version: '2.3.0' }], { describe } as unknown as BackendCalls)
+    backends.catalog('comfy', {
+      ready: true,
+      models: [{ id: workflow, name: 'flux', tiers: [] }],
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [{ id: 'depth', name: '深度', kinds: ['depth'] }],
+    })
+    const info = await backends.pipeline(
+      job([input('init', 'a.png'), input('control', 'c.png')], { model: workflow, prompt: '/imagine 灯塔' }),
+      files,
+    )
+    expect(JSON.stringify(info)).not.toMatch(/\/project|\/home|\/tmp|C:\\\\|sk-live/)
+    expect(info.request).toMatchObject({
+      model: 'workflow:flux.json',
+      prompt: '/imagine 灯塔',
+      init: { path: 'a.png' },
+      control: { path: 'c.png' },
+    })
+    expect(info.description?.body).toEqual({ '1': { inputs: { image: 'a.png', auth: 'Bearer ••••', ckpt_name: 'x.safetensors' } } })
+  })
+
   it('refuses to run until the plugin’s credentials are filled in', async () => {
     const backends = new Backends(
       'cloud',

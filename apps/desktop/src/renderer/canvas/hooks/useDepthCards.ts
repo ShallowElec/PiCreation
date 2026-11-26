@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { LAYERS, type Flight } from '../Layers'
+import type { Flight } from '../Layers'
 import { useView, type View } from '../view'
 
 interface Depth {
@@ -7,6 +7,8 @@ interface Depth {
   /** The open picture and the card the camera faces in its stack, each null when no picture is open. */
   openNode: string | null
   layer: number | null
+  /** How many cards the open picture's details have. */
+  layers: number
 }
 
 interface DepthCards {
@@ -19,14 +21,14 @@ interface DepthCards {
 }
 
 /** The open picture's stack of depth cards: which card is out of it, and the flights out and back. */
-export function useDepthCards({ view, openNode, layer }: Depth): DepthCards {
+export function useDepthCards({ view, openNode, layer, layers }: Depth): DepthCards {
   const [pulled, setPulled] = useState<Flight[]>([])
 
   const focusLayer = useCallback(
     (i: number) => {
-      view.focusLayer(Math.max(0, Math.min(LAYERS.length - 1, i)))
+      view.focusLayer(Math.max(0, Math.min(layers - 1, i)))
     },
-    [view],
+    [view, layers],
   )
 
   // The card the camera faces is out of the stack; the others go back. Only once the depth is fully open, so a card

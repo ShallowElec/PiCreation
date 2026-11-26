@@ -30,6 +30,8 @@ A run uploads its input pictures (`POST /upload/image`, into `input/picreation/`
 
 After a restart the run opens the websocket of the same client, then looks the prompt up in the history (finished: its pictures are fetched) and the queue (still there: it is followed to its end), then the history once more, for a prompt that finished in between. A prompt that is in neither, because ComfyUI restarted too, is queued again, and so is one kept from the plugin's own ComfyUI once that has started again on another port.
 
+`describe` gives the app's 流程 view the workflow a run would queue, built the same way but without uploading anything: the input pictures go by their file names, and a seed the run would pick is null.
+
 Read on 2026-11-24, from ComfyUI's `server.py` (routes, the websocket, `/prompt` with a client's `prompt_id`, `/interrupt` with a `prompt_id`), `protocol.py` (binary event types), `main.py` (the history is stored before `executing` with no node is sent), `execution.py` and `latent_preview.py` (`extra_data.preview_method`), on a checkout of 0.33.
 
 Not settled:
