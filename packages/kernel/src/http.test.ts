@@ -604,6 +604,36 @@ describe('tokens and their scopes', () => {
     }
   })
 
+  it(
+    'asks the person before an agent’s token starts a priced run, with no budget set, and starts nothing on no',
+    { timeout: 20_000 },
+    async () => {
+      const backend = await backendReady
+      const still = picture('雨夜', backend)
+      const params = { ...still, recipe: fitRecipe({ ...still.recipe!, output: 'video', duration: 2, fps: 8 }, backend) }
+      const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+      const id = (created.body as { result: { id: string } }).result.id
+      const request = { name: '外部 Agent', kind: 'agent', scopes: ['view', 'edit', 'run'], ttlMs: null }
+      const { token } = (await kernel.admin('tokens.create', [request])) as { token: string }
+      const page = await openStream('tab-c')
+      try {
+        const run = callAs(token, 'run', [id])
+        const [shown] = await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
+        expect(shown).toMatchObject({ origin: { kind: 'external', node: id }, accept: '允许生成' })
+        const answer = {
+          method: 'POST',
+          headers: { ...auth, [CLIENT_HEADER]: 'tab-c' },
+          body: JSON.stringify([shown?.id, { action: 'decline' }]),
+        }
+        expect((await fetch(`${base}/rpc/answerAsk`, answer)).status).toBe(200)
+        expect(await run).toMatchObject({ status: 422, body: { code: 'refused' } })
+        expect(((await call('session')).body as Session).runs.find((r) => r.node === id)).toBeUndefined()
+      } finally {
+        await page.close()
+      }
+    },
+  )
+
   it('closes the event stream of a revoked token, and refuses the token from then on', async () => {
     const { principal, token } = await makeToken([...ROLES.viewer])
     const stream = await openStream(undefined, token)

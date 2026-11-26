@@ -18,6 +18,7 @@ import type { Projects } from './projects'
 import type { Session } from './session'
 import type { Shares } from './shares'
 import type { SiteRegistry } from './sites/registry'
+import type { SpendGate } from './spend'
 import type { SiteUpdates } from './sites/updates'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
 import type { NetSettings } from './shared/models'
@@ -59,6 +60,8 @@ export interface KernelParts {
   asks: Ask
   /** Single-use approvals for commands that actors other than the person may not run on their own. */
   grants: Grants
+  /** The budget gate every run starts through. */
+  spend: SpendGate
   net(): NetSettings
   /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
   proxyChanged(proxy: string): void

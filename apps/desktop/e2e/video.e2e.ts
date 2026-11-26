@@ -105,16 +105,15 @@ test('asks before a new video that would take the project past its budget with a
       await window.keyboard.press('Enter')
     }
 
-    // ¥1.00 of the ¥1.50 starts without asking; a dialog nobody handles is dismissed, and the video would not start.
+    // ¥1.00 of the ¥1.50 starts without asking; a question would hold the video back.
     await video(0.3, '海浪')
     await expect(bar.locator('.bar-status')).toHaveText(/排队中|云端生成中/)
     await window.keyboard.press('Escape')
 
-    const asked = window.waitForEvent('dialog')
     await video(0.7, '晚霞')
-    const dialog = await asked
-    expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
-    await dialog.accept()
+    const card = window.getByRole('alertdialog', { name: '生成后会超出预算' })
+    await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
+    await card.getByRole('button', { name: '仍要生成' }).click()
     // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
     await expect(bar.locator('.bar-status')).toHaveText('排队中 · 约 ¥1.00')
   } finally {
@@ -139,11 +138,11 @@ test('weighs a video made with a second priced model against the budget as a who
     await window.keyboard.type('海浪')
 
     // Each video alone, ¥1.00, is within the ¥1.50; the two together are not.
-    const asked = window.waitForEvent('dialog')
     await window.keyboard.press('Enter')
-    const dialog = await asked
-    expect(dialog.message()).toBe('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。仍要生成吗？')
-    await dialog.dismiss()
+    const card = window.getByRole('alertdialog', { name: '生成后会超出预算' })
+    await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
+    await card.getByRole('button', { name: '取消' }).click()
+    await expect(card).toHaveCount(0)
     // The new picture is kept, not made, and stays selected with its second model, to try again.
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(bar.locator('.bar-status')).toHaveText(/^尚未生成/)
