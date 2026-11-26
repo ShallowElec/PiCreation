@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -218,6 +218,47 @@ describe('Downloads', () => {
     expect(queue.list()[0]!.state).toBe(state)
     await queue.close()
     expect((await readFile(join(dir, 'downloads.json'), 'utf8')).includes('session=secret')).toBe(kept)
+  })
+
+  it('cancels all of a model folder’s files when one is, deleting those it downloaded and leaving one it found', async () => {
+    const { queue, until } = await open()
+    const folder = join(dir, 'pipe')
+    const member = (name: string) => ({ ...request(`pipe/${name}`), folder })
+    await queue.finished(queue.add('test', member('index.json')))
+    await writeFile(join(folder, 'found.safetensors'), content)
+    await queue.finished(queue.add('test', member('found.safetensors')))
+    hold = true
+    const running = queue.add('test', member('weights.safetensors'))
+    await until((list) => list.some((d) => d.id === running && d.bytes >= CHUNK))
+    await queue.cancel(running)
+    await until((list) => list.every((d) => d.state !== 'running'))
+    expect(queue.list().map((d) => d.state)).toEqual(['cancelled', 'done', 'cancelled'])
+    expect(queue.pending(folder)).toBe(true)
+    expect((await readdir(folder)).sort()).toEqual(['found.safetensors'])
+  })
+
+  it('keeps a model folder’s files in the list while one of them failed, so the folder does not count as whole', async () => {
+    const { queue } = await open()
+    const folder = join(dir, 'pipe')
+    const member = (name: string, checksum = sha256) => ({ ...request(`pipe/${name}`, { sha256: checksum }), folder })
+    await queue.finished(queue.add('test', member('index.json')))
+    await queue.finished(queue.add('test', member('bad.safetensors', 'f'.repeat(64)))).catch(() => undefined)
+    queue.clear()
+    expect(queue.list().map((d) => d.state)).toEqual(['done', 'failed'])
+    expect(queue.pending(folder)).toBe(true)
+  })
+
+  it('makes a file under way one of the files of a model folder asked for after it', async () => {
+    hold = true
+    const { queue, until } = await open()
+    const folder = join(dir, 'pipe')
+    const alone = queue.add('test', request('pipe/weights.safetensors'))
+    await until((list) => list[0]!.bytes >= CHUNK)
+    expect(queue.add('test', { ...request('pipe/weights.safetensors'), folder })).toBe(alone)
+    expect(queue.pending(folder)).toBe(true)
+    release()
+    await queue.finished(alone)
+    expect(queue.pending(folder)).toBe(false)
   })
 
   it('has saved a download cancelled while the queue closes by the time close resolves', async () => {
