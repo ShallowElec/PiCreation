@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
+import { jsonLines } from './plugin-host/process'
 import { ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
 
 let dir: string
@@ -13,6 +14,7 @@ beforeEach(async () => {
   await writeFile(join(dir, 'lines.mjs'), LINES)
   await writeFile(join(dir, 'env.mjs'), 'console.log(JSON.stringify(process.env))')
   await writeFile(join(dir, 'chunks.mjs'), CHUNKS)
+  await writeFile(join(dir, 'json.mjs'), JSON_LINES)
 })
 afterEach(async () => {
   vi.unstubAllEnvs()
@@ -51,6 +53,13 @@ const CHUNKS = `const chunks = JSON.parse(process.argv[2])
 const next = () => chunks.length && process.stdout.write(chunks.shift(), next)
 next()`
 
+/** Answers each JSON-lines request with its method's name. */
+const JSON_LINES = `import { createInterface } from 'node:readline'
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line)
+  console.log(JSON.stringify({ id, result: method }))
+})`
+
 /** Plugin `test.a`, which declares the kernel's token too, which it still never gets. */
 const A = { id: 'test.a', env: ['PICREATION_TOKEN'] }
 const B = { id: 'test.b', env: [] }
@@ -66,6 +75,7 @@ function start(deps: Partial<ProcessDeps> = {}): ProcessSupervisor {
   return supervisor
 }
 
+const json = (more: object = {}) => ({ name: 'json', command: process.execPath, args: [join(dir, 'json.mjs')], ...more })
 const lines = (more: object = {}) => ({ name: 'lines', command: process.execPath, args: [join(dir, 'lines.mjs')], ...more })
 
 /** Makes the program crash and resolves with why it ended. */
@@ -174,6 +184,28 @@ describe('ProcessSupervisor', () => {
     await program.stop()
     expect(said).toEqual(heard)
     expect(program.state()).toBe('idle')
+  })
+
+  it('a request sent while it waits for its environment is answered once it runs', async () => {
+    let environment!: () => void
+    const env = () => new Promise<Record<string, string>>((resolve) => (environment = () => resolve({})))
+    const program = start({ net: { env } }).supervise(A, 'h', json())
+    const ready = program.ready()
+    const answer = jsonLines(program).request('hello')
+    environment()
+    await ready
+    expect(await answer).toBe('hello')
+  })
+
+  it('a request sent while it starts is refused when the start fails', async () => {
+    let fail!: (error: Error) => void
+    const env = () => new Promise<Record<string, string>>((_, reject) => (fail = reject))
+    const program = start({ net: { env } }).supervise(A, 'h', json())
+    const ready = program.ready()
+    const answer = jsonLines(program).request('hello')
+    fail(new Error('镜像测速失败'))
+    await expect(ready).rejects.toThrow('镜像测速失败')
+    await expect(answer).rejects.toThrow('镜像测速失败')
   })
 
   it('children stop with their plugin', async () => {

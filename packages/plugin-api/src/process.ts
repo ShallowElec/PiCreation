@@ -75,7 +75,7 @@ export interface Supervised {
    * last lines of stderr, and, during a restart wait, with why it went down.
    */
   ready(): Promise<{ port?: number }>
-  /** Writes `line` and a line break to its stdin. */
+  /** Writes `line` and a line break to its stdin; a line written while it starts goes in once it has been spawned. */
   write(line: string): void
   /** Hears each line it writes, without its line break, cut at 1,048,576 characters; returns how to stop. */
   onLine(listener: (stream: 'stdout' | 'stderr', line: string) => void): () => void
@@ -97,8 +97,8 @@ export type JsonEvent = { event: string; id?: number } & Record<string, unknown>
 export interface JsonLineClient {
   /**
    * Sends a request and resolves with its result. It rejects with the error's message, and its `code` on the error, or
-   * when the program exits first, and at once when it is not running. Until it is answered, `events` hears the events
-   * that carry its id.
+   * when the program ends first, and at once when it is neither starting nor ready. Until it is answered, `events`
+   * hears the events that carry its id.
    */
   request<T>(method: string, params?: object, events?: (event: JsonEvent) => void): Promise<T> & { id: number }
   /**

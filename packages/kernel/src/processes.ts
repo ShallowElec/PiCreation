@@ -398,6 +398,11 @@ export class SupervisedProcess {
   #launched: Launched | undefined
   #port: number | undefined
   #starting: Promise<{ port?: number }> | undefined
+  /**
+   * Lines written while it starts and is not spawned yet, which can take minutes while a library downloads; they go to
+   * its stdin once it is, and with a start that fails, its end tells whoever wrote them.
+   */
+  #held: string[] | undefined
   /** Counts the stops, so a start still finding its port and environment knows it was called off. */
   #stops = 0
   /** Why it last went down, and with what lines; a restart wait refuses `ready()` with it. */
@@ -451,6 +456,10 @@ export class SupervisedProcess {
   }
 
   write(line: string): void {
+    if (this.#held) {
+      this.#held.push(line)
+      return
+    }
     const launched = this.#launched
     if (!launched || !running(launched)) throw new Error(`${this.name} 没有在运行`)
     if (launched.stdinError) throw new Error(`${this.name} 不再接受输入：${launched.stdinError.message}`)
@@ -492,6 +501,7 @@ export class SupervisedProcess {
     this.#state = state
     this.#changed()
     for (const listener of this.#states) listener(state, ended)
+    if (ended) for (const listener of this.#exits) listener(ended)
   }
 
   async #start(): Promise<{ port?: number }> {
@@ -499,6 +509,7 @@ export class SupervisedProcess {
     const stops = this.#stops
     this.#port = undefined
     this.#set('starting')
+    this.#held = []
     let launched: Launched
     try {
       const [port, env] = await Promise.all([spec.port ? freePort() : undefined, this.#launcher.environment(spec)])
@@ -509,16 +520,17 @@ export class SupervisedProcess {
         for (const listener of this.#lines) listener(stream, line)
       })
     } catch (error) {
+      this.#held = undefined
       if (stops !== this.#stops) throw error
       // It never ran: a free port, the environment or a library could not be had.
       throw this.#failed(`${this.name} 无法启动：${error instanceof Error ? error.message : String(error)}`, [])
     }
     this.#launched = launched
-    const gone = launched.ended.then((outcome) => {
-      const error = launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail)
-      for (const listener of this.#exits) listener(error)
-      return error
-    })
+    for (const line of this.#held ?? []) launched.child.stdin?.write(`${line}\n`)
+    this.#held = undefined
+    const gone = launched.ended.then((outcome) =>
+      launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail),
+    )
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
     // Readiness also ends when the program does; then why it ended is the answer.
     if (first || !running(launched)) throw first ?? (await gone)
