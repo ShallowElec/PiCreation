@@ -14,8 +14,10 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
 import { activatePlugin } from './plugin-host/activate'
+import { processClient } from './plugin-host/process'
 import { pluginApi } from './pluginApi'
 import { discoverPlugins, type FoundPlugin } from './plugins'
+import { ProcessSupervisor } from './processes'
 
 // Activating an engine plugin probes the GPU and looks for its engine; here it starts no program and reaches no host.
 vi.mock('node:child_process', async (original) => {
@@ -62,6 +64,13 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
   const register = (kind: keyof typeof declared, id: string) => {
     if (!declared[kind].includes(id)) contract.undeclared.push(`${kind} ${id}`)
   }
+  // Programs it asks for are taken but never started: child_process refuses above.
+  const supervisor = new ProcessSupervisor({
+    log: () => {},
+    net: { env: async () => ({}) },
+    components: { need: async () => join(dataDir, 'component') },
+    changed: () => {},
+  })
   // The facade as the kernel runs it, over services that do nothing: only its schemas and capability checks matter.
   const api = pluginApi({
     dataDir,
@@ -73,6 +82,8 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     steps: { running: () => false } as unknown as StepRuns,
     declares: (_, backend) => declared.backend.includes(backend),
     execute: () => ({ ok: true, result: null, rev: 0 }),
+    processes: supervisor,
+    tell: () => {},
   })
   const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const, dir: plugin.dir, capabilities: manifest.capabilities ?? {} }
   /** A request to the facade, which rejects for the plugin as it would in its process. */
@@ -89,6 +100,16 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
   const notify = (method: string, ...args: unknown[]) => {
     notices.push(request(method, ...args).catch(() => undefined))
   }
+  // `context.process` as a plugin's process has it; nothing awaits the kernel taking a supervised program until its
+  // `ready()`, so the contract waits for those requests as for notices.
+  const processes = processClient({
+    request: (method, ...args) => {
+      const asked = request(method, ...args)
+      notices.push(asked.catch(() => undefined))
+      return asked
+    },
+    notify,
+  })
   const none = () => () => {}
   const context: PluginContext = {
     id: manifest.id,
@@ -111,6 +132,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     // Page methods are the plugin's own to name; the manifest declares none.
     handle: none,
     events: { emit: () => {} },
+    process: processes.service,
     providers: { define: (definition, hooks) => createProvider(definition, hooks) },
     components: {
       need: async (id) => (await request('components.need', id)) as string,
@@ -151,6 +173,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
   const module = await activatePlugin(plugin.entry!, context, 10_000)
   await module.deactivate?.()
   await Promise.all(notices)
+  await supervisor.close()
   return contract
 }
 
@@ -172,6 +195,11 @@ it.each([
     'asks for a runtime without the process capability',
     "export async function activate(c) { await c.components.need('uv').catch(() => {}) }",
     { undeclared: [], refused: ['components.need: 插件未声明能力「process」'] },
+  ],
+  [
+    'supervises a program without the process capability',
+    "export function activate(c) { c.process.supervise({ name: 'x', command: 'x', args: [] }) }",
+    { undeclared: [], refused: ['process.supervise: 插件未声明能力「process」'] },
   ],
 ])('the contract catches a plugin that %s', async (_, source, broken) => {
   // A folder of its own each time, since a module once imported stays loaded.
