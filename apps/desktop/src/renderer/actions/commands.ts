@@ -23,6 +23,11 @@ export function failed(error: unknown): void {
   toast(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
 }
 
+/** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */
+export function runPluginCommand(id: string): void {
+  void api.runPluginCommand(id).catch(failed)
+}
+
 export async function send(command: string, args: unknown): Promise<Outcome> {
   const outcome = await api.execute({ command, args }).catch((error: unknown) => {
     failed(error)

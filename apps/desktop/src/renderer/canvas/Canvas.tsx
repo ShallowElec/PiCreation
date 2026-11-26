@@ -10,6 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
+import { useKeymap, useWhenContext } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { clampZoom, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
@@ -65,6 +66,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const [pulled, setPulled] = useState<Flight[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
+  const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
   // The draft is read right after a field's blur has changed it, before React renders again.
   const draftRef = useRef<act.Draft | null>(null)
@@ -469,14 +471,23 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     local,
   })
 
+  // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
+  const [inDepth, inLibrary, anySelected, inEdit] = [openNode !== null, projects.shown, selected.size > 0, editing !== null]
+  useLayoutEffect(() => {
+    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit } })
+  }, [store, inDepth, inLibrary, anySelected, inEdit])
+  const keymap = useKeymap(store)
+  const context = useWhenContext(store)
   const space = useCanvasKeys(
     {
+      keymap,
+      context,
+      runCommand: act.runPluginCommand,
       comparing: comparing !== null,
       drafting: draft !== null,
-      editing: editing !== null,
-      depth: openNode !== null,
-      library: projects.shown,
-      selected: selected.size > 0,
+      editing: inEdit,
+      depth: inDepth,
+      library: inLibrary,
       cancelDraft: () => setDraft(null),
       exitEdit,
       closeDepth: () => view.closeDepth(),
@@ -634,17 +645,19 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       onContextMenu={(e) => e.preventDefault()}
     >
       {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
+      {/* The world layers' marks, which their own place would carry off with the camera. */}
+      <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">
         {projects.shown ? (
-          <Mount id="canvas.world.library">
+          <Mount id="canvas.world.library" store={store} tray={markTray}>
             <Library library={projects} zoom={zoom} />
           </Mount>
         ) : (
           <>
-            <Mount id="canvas.world.frames">
+            <Mount id="canvas.world.frames" store={store} tray={markTray}>
               <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} />
             </Mount>
-            <Mount id="canvas.world.edges">
+            <Mount id="canvas.world.edges" store={store} tray={markTray}>
               <EdgesLayer
                 store={store}
                 edges={edges}
@@ -656,7 +669,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 depth={!!openNode}
               />
             </Mount>
-            <Mount id="canvas.world.nodes">
+            <Mount id="canvas.world.nodes" store={store} tray={markTray}>
               <NodesLayer
                 store={store}
                 doc={doc}
@@ -682,10 +695,10 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 quiet={quiet}
               />
             </Mount>
-            <Mount id="canvas.world.adornments">
+            <Mount id="canvas.world.adornments" store={store} tray={markTray}>
               <EdgeEnds edges={edges} link={link} depth={!!openNode} />
             </Mount>
-            <Mount id="canvas.world.bars">
+            <Mount id="canvas.world.bars" store={store} tray={markTray}>
               <BarsLayer
                 store={store}
                 view={view}

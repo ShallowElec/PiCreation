@@ -2540,6 +2540,45 @@ input.frame-name {
 
 /* ---- minimap ---- */
 
+/* The marks of world layers that failed, on screen whatever the camera does. */
+.mount-marks {
+  position: fixed;
+  left: 24px;
+  top: 20px;
+  z-index: 10;
+  display: flex;
+  gap: 6px;
+}
+
+/* The tray sits in the top left corner: a tip above its mark, centred on it, would leave the window. */
+.mount-marks [data-tip]::after {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: 0;
+  transform: translate(0, -4px);
+}
+
+.mount-marks [data-tip]:hover::after {
+  transform: none;
+}
+
+/* A part of the canvas that failed to draw, in its place: small, but never gone without a trace. */
+.mount-failed {
+  position: relative;
+  z-index: 10;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: var(--sr-err);
+  color: var(--sr-star-ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  cursor: pointer;
+}
+
 .minimap {
   position: fixed;
   right: 24px;

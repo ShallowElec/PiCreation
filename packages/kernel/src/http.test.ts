@@ -78,6 +78,25 @@ beforeAll(async () => {
     join(dir, 'plugins', 'rules-only', 'rules.json'),
     JSON.stringify({ schemaVersion: 1, upstreams: [{ id: 'acme', name: 'Acme', match: ['https://acme.invalid/{path*}'] }], mirrors: [] }),
   )
+  // Commands of each effect with no host code to handle them, so a call that passes the scope check answers unavailable.
+  await mkdir(join(dir, 'plugins', 'commands-only'))
+  await writeFile(
+    join(dir, 'plugins', 'commands-only', 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      id: 'acme.commands-only',
+      version: '0.1.0',
+      name: '只有命令',
+      engines: { '@picreation/plugin-api': '^0.5.0' },
+      contributes: {
+        commands: [
+          { id: 'peek', title: '查看', effect: 'read' },
+          { id: 'tidy', title: '整理', effect: 'edit' },
+          { id: 'render', title: '生成', effect: 'run' },
+        ],
+      },
+    }),
+  )
   await mkdir(join(dir, 'web'))
   await writeFile(join(dir, 'web', 'index.html'), '<!doctype html><title>PiCreation</title>')
   kernel = await createKernel({
@@ -527,6 +546,19 @@ describe('tokens and their scopes', () => {
     const { token } = await makeToken([...scopes])
     const args = command === 'node.create' ? note.args : { ids: ['nobody'] }
     expect((await callAs(token, 'execute', { command, args })).status).toBe(status)
+  })
+
+  // Past the scope check, a command with no host code to handle it answers unavailable (503).
+  it.each([
+    [['view'], 'peek', 403],
+    [['view'], 'tidy', 403],
+    [['view', 'edit'], 'peek', 503],
+    [['view', 'edit'], 'tidy', 503],
+    [['view', 'edit'], 'render', 403],
+    [['view', 'edit', 'run'], 'render', 503],
+  ] as const)('needs edit to run a plugin command, and run as well for one that runs: %j running %s', async (scopes, command, status) => {
+    const { token } = await makeToken([...scopes])
+    expect((await callAs(token, 'runPluginCommand', `acme.commands-only.${command}`)).status).toBe(status)
   })
 
   it('sends a viewer only the channels it may see', async () => {

@@ -4,6 +4,7 @@
  */
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Invocation, Outcome } from '@picreation/core'
 import type { CheckResult, Cost, DownloadInfo, JobState, Made, ModelEntry, Progress } from '@picreation/plugin-api'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
@@ -13,12 +14,14 @@ import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi } from './pluginApi'
-import { PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
+import { NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
-import type { CredentialInfo, PluginInfo, PluginSetting, Plugins } from './shared/api'
+import type { Contribution, CredentialInfo, PluginInfo, PluginSetting, Plugins } from './shared/api'
+import { contributionId } from './shared/appContributions'
+import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
 
@@ -42,6 +45,8 @@ export interface PluginManagerOptions {
   /** The edit-step runs under way, whose redraws and engine calls the plugins running them ask for. */
   steps: StepRuns
   net(): NetSettings
+  /** Runs a command a plugin sends on the open project's document. */
+  execute(invocation: Invocation): Outcome
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
 }
@@ -69,7 +74,7 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, logs, components, backends, library, queue, steps } = options
+    const { dataDir, logs, components, backends, library, queue, steps, execute } = options
     const api = pluginApi({
       dataDir,
       backends,
@@ -77,6 +82,7 @@ export class PluginManager {
       library,
       queue,
       steps,
+      execute,
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
     this.#events = {
@@ -260,6 +266,10 @@ export class PluginManager {
           .list('editSteps', { enabled: true })
           .filter((s) => s.plugin === id)
           .map((s) => s.id),
+        commands: contributions
+          .list('commands')
+          .filter((c) => c.plugin === id)
+          .map((c) => c.id),
       }
       this.#hosts.set(id, new PluginHost(plugin, this.#events))
     }
@@ -298,6 +308,30 @@ export class PluginManager {
   /** The download queue changed. */
   downloads(downloads: DownloadInfo[]): void {
     for (const host of this.#hosts.values()) host.event('downloads', downloads)
+  }
+
+  /** The plugin command a key or a menu entry names by its global id; the app's own commands run in the page. */
+  command(id: string): Contribution<'commands'> {
+    const entry = this.#o.contributions.list('commands').find((c) => c.plugin !== APP && contributionId(c) === id)
+    if (!entry) throw new KernelError('not-found', `没有命令 ${id}`)
+    return entry
+  }
+
+  /**
+   * Runs a plugin's command in the plugin's process; what its handler changes in the document is the plugin's doing
+   * (pluginApi.ts). A plugin that is off runs nothing, and one with no handler for it cannot run it.
+   */
+  async runCommand(entry: Contribution<'commands'>, args: unknown): Promise<unknown> {
+    const name = this.#found.find((p) => p.manifest.id === entry.plugin)?.manifest.name ?? entry.plugin
+    if (!entry.enabled) throw new KernelError('refused', `插件「${name}」已停用`)
+    const host = this.#hosts.get(entry.plugin)
+    if (!host) throw new KernelError('unavailable', `插件「${name}」没有在运行`)
+    try {
+      return await host.invoke(`command:${entry.id}`, 'run', [args])
+    } catch (error) {
+      if (error instanceof NoTarget) throw new KernelError('unavailable', `插件「${name}」没有处理「${entry.data.title}」的代码`)
+      throw error
+    }
   }
 
   async saveSetting(plugin: string, key: string, value: unknown): Promise<void> {

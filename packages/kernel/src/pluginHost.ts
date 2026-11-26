@@ -88,6 +88,11 @@ export interface HostEvents {
   api(plugin: string, method: string, args: unknown[]): Promise<unknown>
 }
 
+/** An `invoke` of a target the plugin did not register, such as a command it declares but has no handler for. */
+export class NoTarget extends Error {
+  override name = 'NoTarget'
+}
+
 /** How a caller of `invoke` hears of the call while it runs, and calls it off. */
 export interface InvokeOptions {
   signal?: AbortSignal
@@ -249,7 +254,7 @@ export class PluginHost {
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
-        else pending?.reject(new Error(message.error))
+        else pending?.reject(message.missing ? new NoTarget(message.error) : new Error(message.error))
         break
       }
     }

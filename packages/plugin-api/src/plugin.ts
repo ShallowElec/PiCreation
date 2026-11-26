@@ -44,6 +44,21 @@ export interface PluginContext extends PluginServices {
     /** Offers a backend the manifest declares. */
     register(backend: Backend): void
   }
+  readonly commands: {
+    /**
+     * Handles a command the manifest declares, which a key or a menu entry runs; `args` is what the caller passed, or
+     * undefined. What the handler resolves with goes back to the caller.
+     */
+    register(id: string, handler: (args: unknown) => unknown): void
+  }
+  readonly document: {
+    /**
+     * Runs a command on the open project's document, such as `node.create`, and resolves with its result. The history
+     * names the plugin for the change; like any actor other than the person, it needs the person's approval to delete
+     * or to spend, and it is refused when no project is open.
+     */
+    execute(command: string, args: unknown): Promise<unknown>
+  }
   readonly providers: {
     /**
      * The backend a provider definition describes (the format is `@picreation/provider-kit`'s `definition.ts`), with

@@ -1,5 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
-// (`backend:<id>`, `library:<id>`, `editStep:<id>`). The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
+// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `command:<id>`). The kernel forks one per plugin with host code,
+// with an IPC channel; see protocol.ts.
 import type {
   Backend,
   ComponentId,
@@ -282,6 +283,18 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         return () => credentialListeners.delete(listener)
       },
     },
+    commands: {
+      register: (id, handler) => {
+        if (!plugin.commands.includes(id)) throw new Error(`command ${id} is not declared in the manifest`)
+        const target = `command:${id}`
+        if (targets.has(target)) throw new Error(`command ${id} is already registered`)
+        targets.set(target, async (method, args) => {
+          if (method !== 'run') throw unsupported(target, method)
+          return (await handler(args[0])) ?? null
+        })
+      },
+    },
+    document: { execute: (command, args) => request('document.execute', command, args) },
     backends: {
       register: (backend) => {
         if (!plugin.backends.includes(backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)
@@ -320,7 +333,10 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
   calls.set(call, abort)
   try {
     const handler = targets.get(target)
-    if (!handler) throw new Error(`插件没有提供 ${target}`)
+    if (!handler) {
+      send({ type: 'result', call, ok: false, error: `插件没有提供 ${target}`, missing: true })
+      return
+    }
     const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
     const value = await handler(method, args, { signal: abort.signal, progress })
     send({ type: 'result', call, ok: true, value })

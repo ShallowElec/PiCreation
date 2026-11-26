@@ -6,6 +6,7 @@
  */
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { Invocation, Outcome } from '@picreation/core'
 import type { BackendCatalog, ComponentId, LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
@@ -72,6 +73,8 @@ export interface PluginApiServices {
   steps: StepRuns
   /** Whether `plugin`'s manifest declares `backend`; a plugin reports for those only. */
   declares(plugin: string, backend: string): boolean
+  /** Runs a command on the open project's document. */
+  execute(invocation: Invocation): Outcome
 }
 
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
@@ -106,6 +109,11 @@ const taskSchema = z.strictObject({
   duration: z.number().positive().optional(),
   seed: seed.optional(),
 })
+/** How a command the bus would not run is told to the plugin; the rest are `refused`. */
+const OUTCOME_CODE: Partial<Record<Extract<Outcome, { ok: false }>['code'], RefusalCode>> = {
+  unknown_command: 'not-found',
+  invalid_args: 'invalid',
+}
 
 /** The methods every plugin process can call, over the kernel's services. */
 export function pluginApi(s: PluginApiServices): PluginApi {
@@ -133,6 +141,15 @@ export function pluginApi(s: PluginApiServices): PluginApi {
     },
     // Any name: the kernel answers one it does not have with an error.
     'components.need': { args: z.tuple([z.string()]), run: (_, [id]) => s.components.need(id as ComponentId) },
+    'document.execute': {
+      args: z.tuple([z.string().min(1), z.unknown()]),
+      run: ({ actor }, [command, args]) => {
+        // The actor is the facade's, never the process's word, so the history names the plugin for what it changes.
+        const outcome = s.execute({ command, args, actor })
+        if (outcome.ok) return outcome.result
+        throw new PluginApiError(OUTCOME_CODE[outcome.code] ?? 'refused', outcome.message)
+      },
+    },
     'downloads.cancel': {
       args: z.tuple([z.string()]),
       run: async ({ id }, [download]) => {

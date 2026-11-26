@@ -1,12 +1,14 @@
 /**
  * What the app itself contributes, declared as a plugin would, so the contributions index holds the app's entries beside
- * the plugins' and reads them first: model families beyond the classifier's own table, and where other tools keep their
- * model files by default. The app is not a plugin: it is never listed among them, turned off or removed. Its version is
- * the plugin-api's, which its declarations change with; the app's own version can be a nightly one, which a manifest
- * does not take. Its node types are defined in code once, and declared from that as a plugin's are.
+ * the plugins' and reads them first: model families beyond the classifier's own table, where other tools keep their
+ * model files by default, and the commands, keys and menu entries the page handles itself. The app is not a plugin: it
+ * is never listed among them, turned off or removed. Its version is the plugin-api's, which its declarations change
+ * with; the app's own version can be a nightly one, which a manifest does not take. Its node types are defined in code
+ * once, and declared from that as a plugin's are.
  */
 import { API_VERSION, type Manifest, type ModelKind } from '@picreation/plugin-api'
 import type { NodeTypeDef } from './nodeTypes'
+import { APP_COMMANDS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, roles } from './shared/image'
 import { APP } from './shared/nodeTypes'
@@ -45,6 +47,9 @@ export const APP_MANIFEST: Manifest = {
   name: 'PiCreation',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
   contributes: {
+    commands: [...APP_COMMANDS],
+    keybindings: APP_KEYBINDINGS,
+    menus: APP_MENUS,
     nodeTypes: APP_NODE_TYPES.map((d) => ({ id: d.type, name: d.name, version: d.version })),
     // Each new one shares a pipeline class prefix or tensor names with an older family, so it goes just before it.
     // The signatures are tensor names of Lightricks/LTX-2 ltx-2-19b-dev-fp8 and of Comfy-Org's HunyuanVideo 1.5

@@ -24,6 +24,16 @@ export const insidePlugin = (path: string) => !/^([\\/]|[A-Za-z]:)/.test(path) &
 /** Whether every entry of a kind declared as a list has an id of its own. */
 export const uniqueIds = (list: { id: string }[]) => new Set(list.map((e) => e.id)).size === list.length
 
+/** The id of an interactive contribution within its plugin; the app's own ids are camelCase, such as `fitAll`. */
+export const localId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9-]*$/, 'an id is letters, digits and dashes, starting with a letter')
+
+/** Entries of a kind declared as a list of items with ids, keyed by them. */
+export const byId = <D extends { id: string }>(list: D[]): { id: string; data: Omit<D, 'id'> }[] =>
+  list.map(({ id, ...data }) => ({ id, data }))
+
+/** Entries of a kind declared as a list whose items have no id of their own, keyed by their place in it. */
+export const byPlace = <D>(list: D[]): { id: string; data: D }[] => list.map((data, i) => ({ id: String(i), data }))
+
 /**
  * A kind declared as a list of JSON data files inside the plugin, one entry per file keyed by its path, so a rule or a
  * provider is updated or removed as data rather than code. Each file is read with the kind's own file schema.

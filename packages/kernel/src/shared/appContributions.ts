@@ -1,0 +1,116 @@
+/**
+ * The app's own commands, keys and menu entries, declared as a plugin's are: APP_MANIFEST carries them into the
+ * contributions index, where the page reads them together with the plugins'. The page handles these commands itself,
+ * by their bare ids; a plugin's run in its host code.
+ */
+import type { Contributes } from '@picreation/plugin-api'
+import type { Contribution } from './api'
+import { APP } from './nodeTypes'
+
+/** The id a key or a menu entry runs a command by, and a settings section is opened by: bare for the app's own. */
+export const contributionId = (entry: Pick<Contribution, 'plugin' | 'id'>): string =>
+  entry.plugin === APP ? entry.id : `${entry.plugin}.${entry.id}`
+
+export const APP_COMMANDS = [
+  { id: 'fitAll', title: '显示全部', category: '画布', effect: 'read' },
+  { id: 'fitSelection', title: '显示所选', category: '画布', effect: 'read' },
+  { id: 'zoomReset', title: '缩放至 100%', category: '画布', effect: 'read' },
+  { id: 'zoomIn', title: '放大', category: '画布', effect: 'read' },
+  { id: 'zoomOut', title: '缩小', category: '画布', effect: 'read' },
+  { id: 'run', title: '生成所选图片', category: '图片', effect: 'run' },
+  { id: 'variant', title: '生成变体', category: '图片', effect: 'run' },
+  { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit' },
+  { id: 'onlyLiked', title: '只看喜欢的图片', category: '图片', effect: 'read' },
+  { id: 'compare', title: '并排对比所选图片', category: '图片', effect: 'read' },
+  { id: 'export', title: '导出所选图片', category: '图片', effect: 'read' },
+  { id: 'selectAll', title: '选中全部图片', category: '图片', effect: 'read' },
+  { id: 'group', title: '编组所选图片', category: '图片', effect: 'edit' },
+  { id: 'ungroup', title: '取消编组', category: '图片', effect: 'destructive' },
+  { id: 'remove', title: '删除所选图片或连线', category: '图片', effect: 'destructive' },
+  { id: 'undo', title: '撤销', category: '图片', effect: 'edit' },
+  { id: 'redo', title: '重做', category: '图片', effect: 'edit' },
+  { id: 'escape', title: '退出或取消选择', category: '图片', effect: 'read' },
+  { id: 'openDepth', title: '打开细节层', category: '细节层', effect: 'read' },
+  // One digit per card in the depth view's stack (LAYERS in the page's canvas/Layers.tsx).
+  { id: 'layer', title: '跳到第 1–5 层', category: '细节层', effect: 'read' },
+  { id: 'layerDown', title: '下一层', category: '细节层', effect: 'read' },
+  { id: 'layerUp', title: '上一层', category: '细节层', effect: 'read' },
+  { id: 'runOpen', title: '生成这张图片', category: '细节层', effect: 'run' },
+  { id: 'library', title: '查看所有项目，或回到当前项目', category: '项目', effect: 'read' },
+  { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read' },
+  { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read' },
+  { id: 'zoomMenu', title: '缩放', effect: 'read' },
+  { id: 'queue', title: '队列', effect: 'read' },
+  { id: 'importRecipes', title: '导入配方', effect: 'edit' },
+  { id: 'exportLiked', title: '导出全部喜欢的图', effect: 'read' },
+  { id: 'models', title: '引擎与模型', effect: 'read' },
+  { id: 'downloads', title: '下载', effect: 'read' },
+  { id: 'logs', title: '引擎日志', effect: 'read' },
+  { id: 'settings', title: '设置', effect: 'read' },
+] as const satisfies NonNullable<Contributes['commands']>
+
+export type AppCommand = (typeof APP_COMMANDS)[number]['id']
+
+/** A key binding of one of the app's commands, keeping which, so the page can require a handler for each. */
+const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
+
+/** The page's modes: `canvas` alone or with `selection` and `edit`, or `depth` or `library` instead of it. */
+export const APP_KEYBINDINGS = [
+  bind('fitAll', ['Shift+1'], 'canvas'),
+  bind('fitSelection', ['Shift+2'], 'canvas'),
+  bind('zoomReset', ['Mod+0'], 'canvas'),
+  bind('zoomIn', ['Mod+=', 'Mod++'], 'canvas'),
+  bind('zoomOut', ['Mod+-'], 'canvas'),
+  bind('run', ['Mod+Enter'], 'canvas'),
+  bind('variant', ['Mod+D'], 'canvas'),
+  bind('like', ['L'], 'selection'),
+  bind('onlyLiked', ['Shift+L'], 'canvas'),
+  bind('compare', ['C'], 'selection'),
+  bind('export', ['Mod+E'], 'selection'),
+  bind('selectAll', ['Mod+A'], 'canvas'),
+  bind('group', ['Mod+G'], 'canvas'),
+  bind('ungroup', ['Shift+Mod+G'], 'canvas'),
+  bind('remove', ['Delete', 'Backspace'], 'canvas'),
+  bind('undo', ['Mod+Z'], 'canvas || depth'),
+  bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),
+  bind('escape', ['Escape'], 'canvas || depth || edit || library || selection'),
+  bind('openDepth', ['Enter'], 'selection'),
+  bind('layer', ['1', '2', '3', '4', '5'], 'depth'),
+  bind('layerDown', ['ArrowDown'], 'depth'),
+  bind('layerUp', ['ArrowUp'], 'depth'),
+  bind('runOpen', ['Mod+Enter'], 'depth'),
+  bind('library', ['Shift+P'], 'canvas || library'),
+  bind('openIsland', ['Enter'], 'library'),
+] satisfies NonNullable<Contributes['keybindings']>
+
+/** The app's commands that keys run. */
+export type KeyCommand = (typeof APP_KEYBINDINGS)[number]['command']
+
+type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
+
+/**
+ * The row the ✦ unfolds, at orders ten apart so a plugin's entry can go between two. What only makes sense inside a
+ * project leaves it while the library shows (`library`); downloads show while there are any (`downloads`).
+ */
+const STAR_ROW: [AppCommand, string?][] = [
+  ['library'],
+  ['openElsewhere', 'library'],
+  ['undo', '!library'],
+  ['redo', '!library'],
+  ['zoomMenu', '!library'],
+  ['onlyLiked', '!library'],
+  ['queue', '!library'],
+  ['importRecipes', '!library'],
+  ['exportLiked', '!library'],
+  ['models'],
+  ['downloads', 'downloads'],
+  ['logs'],
+  ['settings'],
+]
+
+export const APP_MENUS: Entry[] = STAR_ROW.map(([command, when], i) => ({
+  menu: 'star.row',
+  command,
+  order: (i + 1) * 10,
+  ...(when ? { when } : {}),
+}))

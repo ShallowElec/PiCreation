@@ -237,6 +237,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     steps,
     net,
+    execute: (invocation) => current().bus.execute(invocation),
     changed: (info) => emit('plugins', info),
   })
   const shares = new Shares(join(dataDir, 'shares'), (project) => {

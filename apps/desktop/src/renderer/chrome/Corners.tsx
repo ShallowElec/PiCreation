@@ -1,12 +1,17 @@
 /**
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, zoom, the
- * queue, models, downloads while there are any, the log and settings; most open a small panel above the row. What must never be missed stays visible folded: the way back out of depth,
- * and a mark on the star while pictures are being made or have failed.
+ * queue, models, downloads while there are any, the log and settings, and what plugins place in menu `star.row`; most
+ * open a small panel above the row. The row is that menu's entries in the contributions index, the app's first
+ * (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the star while
+ * pictures are being made or have failed.
  */
 import { motion } from '@picreation/starry'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import type { AppCommand } from '@picreation/kernel/shared/appContributions'
+import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { api } from '../bridge'
 import * as act from '../actions'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
@@ -15,19 +20,25 @@ import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { costText, MOD, money } from '../labels'
+import { useMenu } from '../registry'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { LogPanel } from './LogPanel'
 import { SettingsCard } from './settings/SettingsCard'
 
-type Panel = 'queue' | 'zoom' | 'logs'
+/** The panels, each by the command of the row item that opens it. */
+type Panel = 'queue' | 'zoomMenu' | 'logs'
 
-/**
- * What only makes sense inside a project, and so leaves the row while the library shows. The queue is the open
- * project's runs, framed in its camera; while it is busy or has failed, the star still says so.
- */
-const PROJECT_ONLY = new Set<string>(['undo', 'redo', 'zoom', 'liked', 'queue', 'import-recipes', 'export-liked'])
+interface RowItem {
+  key: string
+  label: string
+  icon: ReactNode
+  onClick(e: MouseEvent<HTMLButtonElement>): void
+  on?: boolean
+  disabled?: boolean
+  mark?: string
+}
 
 export function Corners({ store, view }: { store: Store; view: View }) {
   const [unfolded, setUnfolded] = useState(false)
@@ -57,27 +68,21 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     setPanel(null)
     setCard(settingsAt.section)
   }, [settingsAt])
-  // A panel of the project, opened before ⇧P, would frame its pictures in the library's camera.
+  const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
-    if (library) setPanel((current) => (current && PROJECT_ONLY.has(current) ? null : current))
-  }, [library])
+    if (!openLogs) return
+    setPanel('logs')
+    store.set({ openLogs: false })
+  }, [openLogs, store])
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
   const downloads = useStore(store, (s) => s.downloads.downloads)
   const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running').length
   const stalled = downloads.some((d) => d.state === 'failed')
-  const items: {
-    key: string
-    label: string
-    icon: ReactNode
-    onClick(e: MouseEvent<HTMLButtonElement>): void
-    on?: boolean
-    disabled?: boolean
-    mark?: string
-  }[] = [
-    {
-      key: 'project',
+  // How each of the app's commands in the row shows.
+  const app: Partial<Record<AppCommand, Omit<RowItem, 'key'>>> = {
+    library: {
       label: library ? '回到当前项目 ⇧P' : '所有项目 ⇧P',
       icon: <icon.Folder />,
       onClick: () => {
@@ -86,48 +91,38 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       },
       on: library,
     },
-    ...(library
-      ? [
-          {
-            key: 'open-elsewhere',
-            label: '打开其他位置的项目…',
-            icon: <icon.FolderOpen />,
-            onClick: () => void act.openProject().catch(act.failed),
-          },
-        ]
-      : []),
-    {
-      key: 'undo',
+    openElsewhere: {
+      label: '打开其他位置的项目…',
+      icon: <icon.FolderOpen />,
+      onClick: () => void act.openProject().catch(act.failed),
+    },
+    undo: {
       label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '没有可撤销的',
       icon: <icon.Undo />,
       onClick: () => void act.undo(),
       disabled: !history.undo,
     },
-    {
-      key: 'redo',
+    redo: {
       label: history.redo ? `重做「${history.redo}」 ${MOD}⇧Z` : '没有可重做的',
       icon: <icon.Redo />,
       onClick: () => void act.redo(),
       disabled: !history.redo,
     },
-    { key: 'zoom', label: `缩放 ${zoom}%`, icon: <icon.Zoom />, onClick: () => toggle('zoom'), on: panel === 'zoom' },
-    {
-      key: 'liked',
+    zoomMenu: { label: `缩放 ${zoom}%`, icon: <icon.Zoom />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
+    onlyLiked: {
       label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
       icon: <icon.Heart filled={onlyLiked} />,
       onClick: () => store.set({ onlyLiked: !onlyLiked }),
       on: onlyLiked,
     },
-    {
-      key: 'queue',
+    queue: {
       label: active ? `队列 · ${active} 张在做` : failed ? `队列 · ${failed} 张失败` : '队列',
       icon: <icon.Queue />,
       onClick: () => toggle('queue'),
       on: panel === 'queue',
-      mark: active ? String(active) : failed ? '!' : undefined,
+      ...(active ? { mark: String(active) } : failed ? { mark: '!' } : {}),
     },
-    {
-      key: 'import-recipes',
+    importRecipes: {
       label: '导入配方',
       icon: <icon.Import />,
       onClick: () => {
@@ -135,15 +130,13 @@ export function Corners({ store, view }: { store: Store; view: View }) {
         void act.importRecipeFile(store, middle).catch(act.failed)
       },
     },
-    {
-      key: 'export-liked',
+    exportLiked: {
       label: '导出全部喜欢的图',
       // The export arrow, not a second heart: the heart in this row is the liked-only view.
       icon: <icon.Export />,
       onClick: (e) => openDelivery(store, 'export', 'liked', e.currentTarget),
     },
-    {
-      key: 'models',
+    models: {
       label: backend.ready ? '引擎与模型' : `引擎与模型 · ${backend.problem ?? '不可用'}`,
       icon: <icon.Models />,
       // Without an engine nothing runs, so that is where it opens until one is in use.
@@ -151,36 +144,41 @@ export function Corners({ store, view }: { store: Store; view: View }) {
       on: card === 'models' || card === 'engine',
       ...(backend.ready ? {} : { mark: '!' }),
     },
-    ...(downloads.length
-      ? [
-          {
-            key: 'downloads',
-            label: downloading ? `下载 · ${downloading} 项进行中` : stalled ? '下载 · 有任务失败' : '下载',
-            icon: <icon.Download />,
-            onClick: () => openCard('downloads'),
-            on: card === 'downloads',
-            ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
-          },
-        ]
-      : []),
-    {
-      key: 'logs',
+    downloads: {
+      label: downloading ? `下载 · ${downloading} 项进行中` : stalled ? '下载 · 有任务失败' : '下载',
+      icon: <icon.Download />,
+      onClick: () => openCard('downloads'),
+      on: card === 'downloads',
+      ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
+    },
+    logs: {
       label: unseenLogs ? `引擎日志 · ${unseenLogs} 条新的提示或错误` : '引擎日志',
       icon: <icon.Log />,
       onClick: () => toggle('logs'),
       on: panel === 'logs',
       ...(unseenLogs ? { mark: unseenLogs > 99 ? '99+' : String(unseenLogs) } : {}),
     },
-    {
-      key: 'settings',
+    settings: {
       label: '设置',
       icon: <icon.Settings />,
       onClick: () => openCard('general'),
       on: card !== null && card !== 'models' && card !== 'engine' && card !== 'downloads',
     },
-  ]
+  }
+  const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
+    const id = contributionId(command)
+    if (command.plugin !== APP)
+      return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => act.runPluginCommand(id) }]
+    const item = app[id as AppCommand]
+    return item ? [{ key: id, ...item }] : []
+  })
+  // A panel whose item left the row, such as the project's queue once the library shows, would frame its pictures in
+  // a camera that is no longer the project's.
+  const offered = row.some((item) => item.key === panel)
+  useEffect(() => {
+    if (!offered) setPanel(null)
+  }, [offered])
   // A downloaded update waits at the front of the row, and the star carries a mark until it is installed.
-  const row = library ? items.filter((item) => !PROJECT_ONLY.has(item.key)) : items
   if (updates.state === 'ready' && shell) {
     row.unshift({
       key: 'update',
@@ -230,7 +228,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
           ))}
         </div>
         {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-        {panel === 'zoom' && <ZoomMenu store={store} view={view} close={close} />}
+        {panel === 'zoomMenu' && <ZoomMenu store={store} view={view} close={close} />}
         {panel === 'logs' && (
           <Flyout close={close} size="log">
             <LogPanel store={store} />

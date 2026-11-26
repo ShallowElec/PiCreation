@@ -16,6 +16,8 @@ export interface HostedPlugin {
   backends: string[]
   /** The edit step ids its manifest declares; it may register only these. */
   editSteps: string[]
+  /** The command ids its manifest declares; it may register a handler for these only. */
+  commands: string[]
 }
 
 /**
@@ -75,7 +77,8 @@ export type HostMessage =
   | { type: 'log'; level: LogLevel; message: string }
   | { type: 'progress'; call: number; kind: ProgressKind; value: unknown }
   | { type: 'result'; call: number; ok: true; value: unknown }
-  | { type: 'result'; call: number; ok: false; error: string }
+  /** `missing`: the plugin registered no such target, so the call never reached its code. */
+  | { type: 'result'; call: number; ok: false; error: string; missing?: true }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a
    * notification, which gets no answer; the kernel logs it under the plugin if it fails.

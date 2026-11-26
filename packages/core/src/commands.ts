@@ -4,8 +4,11 @@ import type { Transaction } from './transaction'
 /** What a command does to the project, which decides what an actor may run without asking. */
 export type Effect = 'read' | 'edit' | 'run' | 'destructive'
 
-/** Who sent a command. `system` is the app's own bookkeeping and is never an undo step. */
-export type Actor = 'user' | `agent:${string}` | `external:${string}` | 'system'
+/**
+ * Who sent a command. `system` is the app's own bookkeeping and is never an undo step; `plugin:<id>` is a plugin's
+ * host code, such as a command of its own the user ran.
+ */
+export type Actor = 'user' | `agent:${string}` | `external:${string}` | `plugin:${string}` | 'system'
 
 export interface CommandDef<A = unknown, R = unknown> {
   /** `area.verb`, e.g. `node.create`. */
