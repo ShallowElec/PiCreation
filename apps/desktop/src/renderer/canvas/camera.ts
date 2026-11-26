@@ -48,6 +48,20 @@ export function zoomAt(cam: Camera, at: Point, factor: number): Camera {
   return { x: at.x - (at.x - cam.x) * k, y: at.y - (at.y - cam.y) * k, z }
 }
 
+/**
+ * Two fingers moved from `prev` to `next`: the camera zooms by how much further apart they are, about their old
+ * midpoint, and moves that point to their new midpoint. Steps compose exactly, so moving one finger at a time ends
+ * where moving both at once does.
+ */
+export function pinch(prev: readonly [Point, Point], next: readonly [Point, Point], cam: Camera): Camera {
+  const mid = ([a, b]: readonly [Point, Point]): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+  const span = ([a, b]: readonly [Point, Point]): number => Math.hypot(a.x - b.x, a.y - b.y)
+  const [from, to] = [mid(prev), mid(next)]
+  const before = span(prev)
+  const zoomed = zoomAt(cam, from, before > 0 ? span(next) / before : 1)
+  return { x: zoomed.x + to.x - from.x, y: zoomed.y + to.y - from.y, z: zoomed.z }
+}
+
 /** The camera that shows `rect` whole in the middle of the viewport, never zoomed in past `maxZoom`. */
 export function fit(rect: Rect, view: Viewport, padding = 96, maxZoom = 1): Camera {
   const z = clampZoom(Math.min(maxZoom, (view.w - 2 * padding) / Math.max(1, rect.w), (view.h - 2 * padding) / Math.max(1, rect.h)))

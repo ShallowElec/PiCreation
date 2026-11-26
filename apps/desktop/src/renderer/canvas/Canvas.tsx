@@ -1,7 +1,8 @@
 /**
  * The one canvas the whole window is. Input follows design tools: two-finger scroll or the wheel pans, pinch or
- * Ctrl/⌘ + wheel zooms, dragging empty space selects, Space + drag or the middle button pans. Every gesture has a key or
- * a visible control too.
+ * Ctrl/⌘ + wheel zooms, dragging empty space selects, Space + drag or the middle button pans. On a touch screen it
+ * follows phones: a finger on empty space pans, two pinch, a double tap is a double-click and a long press the right
+ * button. Every gesture has a key or a visible control too.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'

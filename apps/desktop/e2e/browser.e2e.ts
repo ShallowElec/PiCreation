@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { makePicture, newHome, node, startKernel, TWO_RUNS } from './app'
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
@@ -153,4 +153,153 @@ test('on a plain-HTTP network address, copying the log by hand copies every line
   } finally {
     await close()
   }
+})
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true })
+
+  type Finger = { x: number; y: number; id: number }
+  /**
+   * Fingers on the page's screen, through the DevTools protocol: Playwright's own touchscreen only taps. The events
+   * carry their own clock, one frame apart, so a finger is never held long enough for a long press however long the
+   * test takes between them.
+   */
+  async function touchscreen(page: Page) {
+    const cdp = await page.context().newCDPSession(page)
+    let seconds = Date.now() / 1000
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Finger[]) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp: (seconds += 0.016) })
+    return {
+      /** Puts the fingers down, or moves them; a finger left out stays where it is. */
+      on: (type: 'touchStart' | 'touchMove', touchPoints: Finger[]) => send(type, touchPoints),
+      /** Lifts the fingers given, or every finger when none is. */
+      lift: (touchPoints: Finger[] = []) => send('touchEnd', touchPoints),
+    }
+  }
+  /** The one finger on the screen, at `from`, moved on by `by` in steps and left on the screen. */
+  async function slide(screen: Awaited<ReturnType<typeof touchscreen>>, from: { x: number; y: number }, by: { x: number; y: number }) {
+    for (const step of [0.25, 0.5, 0.75, 1]) await screen.on('touchMove', [{ x: from.x + by.x * step, y: from.y + by.y * step, id: 0 }])
+  }
+  /** How far off, in px, the picture is from `before` moved by `by`. */
+  const offBy = async (picture: Locator, before: { x: number; y: number }, by: { x: number; y: number }) => {
+    const box = (await picture.boundingBox())!
+    return Math.max(Math.abs(box.x - before.x - by.x), Math.abs(box.y - before.y - by.y))
+  }
+  /** Two frames: whatever the last event changed has been drawn. */
+  const drawn = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+
+  test('pinching zooms the canvas around the fingers', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
+      await expect(picture).toBeVisible()
+      await page.keyboard.press('Escape')
+      const before = (await picture.boundingBox())!
+      // Two fingers 100 px apart about a point of empty canvas right of the picture, spread to 200 px.
+      const mid = { x: 1000, y: 500 }
+      const fingers = (apart: number) => [
+        { x: mid.x - apart / 2, y: mid.y, id: 0 },
+        { x: mid.x + apart / 2, y: mid.y, id: 1 },
+      ]
+      const screen = await touchscreen(page)
+      await screen.on('touchStart', fingers(100))
+      for (const apart of [120, 140, 160, 180, 200]) await screen.on('touchMove', fingers(apart))
+      await screen.lift()
+
+      // Twice as far apart: the picture is twice the size, and twice as far from the midpoint, which stays where it was.
+      await expect.poll(async () => Math.abs((await picture.boundingBox())!.width - 2 * before.width)).toBeLessThan(1.5)
+      const after = (await picture.boundingBox())!
+      expect(Math.abs(after.x - mid.x - 2 * (before.x - mid.x))).toBeLessThan(1.5)
+      expect(Math.abs(after.y - mid.y - 2 * (before.y - mid.y))).toBeLessThan(1.5)
+    } finally {
+      await close()
+    }
+  })
+
+  test('one finger on empty canvas moves the canvas with it', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
+      await expect(picture).toBeVisible()
+      await page.keyboard.press('Escape')
+      const before = (await picture.boundingBox())!
+      const screen = await touchscreen(page)
+      // Still down, so the canvas has not been thrown on: it is where the finger took it.
+      await screen.on('touchStart', [{ x: 1000, y: 500, id: 0 }])
+      await slide(screen, { x: 1000, y: 500 }, { x: 150, y: 80 })
+      await expect.poll(() => offBy(picture, before, { x: 150, y: 80 })).toBeLessThan(1)
+      await screen.lift()
+    } finally {
+      await close()
+    }
+  })
+
+  test('one finger on a picture selects it, and moves it once it has gone further than a finger wanders', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
+      await expect(picture).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(node(page, '雾中灯塔')).not.toHaveClass(/\bselected\b/)
+      const before = (await picture.boundingBox())!
+      const at = { x: before.x + before.width / 2, y: before.y + before.height / 2 }
+      const screen = await touchscreen(page)
+      await screen.on('touchStart', [{ ...at, id: 0 }])
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+
+      // 6 px is past the mouse's 3 but within a finger's 8: the picture stays put.
+      await screen.on('touchMove', [{ x: at.x + 6, y: at.y, id: 0 }])
+      await drawn(page)
+      expect(await offBy(picture, before, { x: 0, y: 0 })).toBeLessThan(0.5)
+
+      await screen.on('touchMove', [{ x: at.x + 60, y: at.y + 40, id: 0 }])
+      await expect.poll(() => offBy(picture, before, { x: 60, y: 40 })).toBeLessThan(1)
+      await screen.lift()
+      await expect.poll(() => offBy(picture, before, { x: 60, y: 40 })).toBeLessThan(1)
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+    } finally {
+      await close()
+    }
+  })
+
+  test('lifting one finger out of a pinch leaves the other moving the canvas', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
+      await expect(picture).toBeVisible()
+      await page.keyboard.press('Escape')
+      const before = (await picture.boundingBox())!
+      const screen = await touchscreen(page)
+      await screen.on('touchStart', [
+        { x: 1000, y: 500, id: 0 },
+        { x: 1200, y: 500, id: 1 },
+      ])
+      // Finger 1 is lifted; the canvas has not moved yet, as neither finger has.
+      await screen.lift([{ x: 1200, y: 500, id: 1 }])
+      await slide(screen, { x: 1000, y: 500 }, { x: 120, y: 60 })
+      await expect.poll(() => offBy(picture, before, { x: 120, y: 60 })).toBeLessThan(1)
+      await screen.lift()
+    } finally {
+      await close()
+    }
+  })
+
+  test('double-tapping empty canvas starts a new picture', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await page.locator('.canvas').waitFor()
+      await page.touchscreen.tap(1200, 300)
+      await page.touchscreen.tap(1200, 300)
+      await expect(page.locator('.bar .prompt')).toBeFocused()
+      await page.keyboard.type('雾中灯塔')
+      await page.keyboard.press('Enter')
+      await expect(node(page, '雾中灯塔')).toBeVisible()
+    } finally {
+      await close()
+    }
+  })
 })

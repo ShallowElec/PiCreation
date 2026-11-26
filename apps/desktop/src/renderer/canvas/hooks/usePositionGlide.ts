@@ -8,7 +8,7 @@ import type { View } from '../view'
 type Moving =
   | { kind: 'move'; ids: string[]; delta: Point }
   | { kind: 'resize'; id: string; size: { w: number; h: number } }
-  | { kind: 'pan' | 'marquee' | 'link' }
+  | { kind: 'pan' | 'marquee' | 'link' | 'pinch' }
 
 /** Where the document has each picture, frame and card. */
 interface Boxes {

@@ -53,6 +53,9 @@ button:disabled {
   inset: 0;
   overflow: hidden;
   touch-action: none;
+  /* A held finger is the right button's press, not the system's menu for the picture under it; a tap flashes nothing. */
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .canvas.panning,
