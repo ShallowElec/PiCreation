@@ -18,11 +18,15 @@ export const handle = (kind: HandleKind) =>
 
 const SHAPE = /^([a-z])(\d+)$/
 
-/** One actor's handles in one project, both ways. */
+/**
+ * One actor's handles in one project, both ways, and the revision at which the actor last read each record. A write to
+ * records is refused when one changed after that, so the actor looks again instead of writing over what it has not seen.
+ */
 export class Handles {
   readonly #byId = new Map<string, string>()
   readonly #byHandle = new Map<string, string>()
   readonly #next: Record<HandleKind, number> = { p: 1, f: 1, r: 1, t: 1 }
+  readonly #read = new Map<string, number>()
 
   /** The handle of the `kind` with id `id`, the same one each time. */
   of(kind: HandleKind, id: string): string {
@@ -55,6 +59,20 @@ export class Handles {
         `${at}: ${value} is not a ${KINDS[kind]} handle any tool has given. Look the ${KINDS[kind]} up again for its handle.`,
       )
     return id
+  }
+
+  /**
+   * Notes that the actor has read the records `ids` as they were at revision `rev`: a tool showed what they hold, or
+   * the actor just wrote them. Handing out a handle is not reading, since a message may name a record it does not show.
+   */
+  saw(ids: Iterable<string>, rev: number): void {
+    for (const id of ids) this.#read.set(id, rev)
+  }
+
+  /** The oldest revision at which the actor last read any of `ids`, for a write to them to send as its `baseRev`. */
+  readAt(ids: readonly string[]): number {
+    // A record the actor never read counts as read before anything was written, so any change to it refuses the write.
+    return Math.min(...ids.map((id) => this.#read.get(id) ?? 0))
   }
 }
 

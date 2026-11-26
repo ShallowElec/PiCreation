@@ -23,6 +23,8 @@ export interface CallerContext {
   client?: string
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
   turn?: string
+  /** What the turn is called in the undo history, such as `Agent：把这组图换成夜景`. */
+  turnLabel?: string
   signal: AbortSignal
   progress(text: string): void
 }
