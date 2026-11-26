@@ -3,7 +3,7 @@
   "id": "picreation.mirrors",
   "version": "0.1.0",
   "name": "下载镜像",
-  "engines": { "@picreation/plugin-api": "^0.4.1" },
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
   "contributes": {
     "mirrors": [
       "mirrors/huggingface.json",
