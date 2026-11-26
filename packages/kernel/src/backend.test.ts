@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Capability, GenerateRequest, LibraryState, ModelChoice } from '@picreation/plugin-api'
+import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
@@ -341,8 +341,16 @@ describe('Backends', () => {
   })
 
   describe('edit steps', () => {
-    /** Backends whose only one is ready, offers model `m` for redrawing as `can` says, and is reached through `calls`. */
-    function editing(calls: Partial<BackendCalls>, can: Capability[] = ['image-to-image', 'inpaint']) {
+    /**
+     * Backends whose only one is ready, offers model `m` (with `model`'s fields) for redrawing as `can` says, and the
+     * control adapters `controls`, and is reached through `calls`.
+     */
+    function editing(
+      calls: Partial<BackendCalls>,
+      can: Capability[] = ['image-to-image', 'inpaint'],
+      model: Partial<ModelChoice> = {},
+      controls: ControlChoice[] = [],
+    ) {
       const backends = new Backends(
         'cloud',
         () => [],
@@ -352,16 +360,61 @@ describe('Backends', () => {
       backends.attach([{ id: 'cloud', name: '云端', plugin: 'p' }], calls as BackendCalls)
       backends.catalog('cloud', {
         ready: true,
-        models: [{ id: 'm', name: 'm', tiers: ['high'] }],
+        models: [{ id: 'm', name: 'm', tiers: ['high'], ...model }],
         capabilities: can,
         vaes: [],
         loras: [],
         samplers: [],
         schedulers: [],
-        controls: [],
+        controls,
       })
       return backends
     }
+
+    /**
+     * The requests an upscale ×4 of a 32-pixel picture makes on a model that draws at most 64×64 in one call, with the
+     * backend's control adapters `controls`.
+     */
+    async function tiledUpscale(controls: ControlChoice[] = []) {
+      const drawn = new Map<string, number>()
+      const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
+        const file = join(r.dir, 'picture.png')
+        drawn.set(file, r.width)
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }] }
+      })
+      const bitmap = (side: number) => ({ width: side, height: side, data: new Uint8Array(side * side * 4) })
+      const codec: Codec = {
+        read: async (path) => bitmap(drawn.get(path) ?? 32),
+        encode: async () => Uint8Array.of(1),
+        resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
+      }
+      const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
+      await editing({ generate }, undefined, { limits }, controls)
+        .runner(files, codec)
+        .edit(
+          {
+            recipe: { ...recipe, model: 'm' },
+            step: { id: 's', on: true, ...newEdit('upscale'), factor: 4 } as Step,
+            input: { asset: 'a.png', width: 32, height: 32 },
+          },
+          new AbortController().signal,
+          () => {},
+        )
+      return generate.mock.calls.map((c) => c[1])
+    }
+
+    it('draws a step in tiles past the limits its model declares', async () => {
+      // 128×128 in tiles of 64 that overlap by half: 3 by 3.
+      expect((await tiledUpscale()).map((r) => `${r.width}×${r.height}`)).toEqual(Array(9).fill('64×64'))
+    })
+
+    it.each([
+      ['with', [{ id: 'tile.safetensors', name: 't', kinds: ['tile'] }], { adapter: 'tile.safetensors', kind: 'tile', strength: 0.5 }],
+      ['without', [{ id: 'depth.safetensors', name: 'd', kinds: ['depth'] }], undefined],
+    ])('gives each tile its own pixels as control on a backend %s a tile adapter', async (_, controls, control) => {
+      const [first] = await tiledUpscale(controls)
+      expect(first?.control).toEqual(control && { ...control, path: first?.init?.path, start: 0, end: 1 })
+    })
 
     // The picture's description is 灯塔; a step's own prompt replaces it.
     it.each([

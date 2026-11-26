@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { adjust, blend, cut, extend, feather, padded, runEdit, seam, type Bitmap, type Codec } from './edits'
+import { codec } from './codec'
+import { adjust, blend, cut, extend, feather, padded, runEdit, seam, type Bitmap } from './edits'
+import { engineLimits, redraw } from './redraw'
 
 /** One row of pixels, each given as [R, G, B]. */
 const row = (...pixels: number[][]): Bitmap => ({
@@ -78,7 +80,6 @@ describe('redrawing part of a picture', () => {
   }
   /** The right half white. */
   const half: Bitmap = { width: 64, height: 32, data: new Uint8Array(64 * 32 * 4).map((_, i) => ((i >> 2) % 64 >= 32 ? 255 : 0)) }
-  const codec = {} as Codec
   /** An engine that draws the picture it is given again, 20 levels lighter, as a VAE round trip can. */
   const lighter = async (init: Bitmap) => ({ bitmap: { ...init, data: init.data.map((v, i) => (i % 4 === 3 ? v : v + 20)) }, seed: 1 })
 
@@ -86,7 +87,8 @@ describe('redrawing part of a picture', () => {
     ['an inpaint', { kind: 'inpaint' as const, mask: 'm.png', prompt: '', strength: 1, seed: null }],
     ['an outpaint', { kind: 'outpaint' as const, pad: { left: 0, top: 0, right: 16, bottom: 0 }, prompt: '', seed: null }],
   ])('%s whose redraw comes back lighter meets the picture without a step', async (_, step) => {
-    const { bitmap } = await runEdit(step, ramp, { codec, asset: async () => half, engine: lighter, prompt: '灯塔' })
+    const tools = { codec, engine: lighter, limits: engineLimits(), progress: () => undefined }
+    const { bitmap } = await runEdit(step, ramp, { codec, asset: async () => half, redraw: (spec) => redraw(spec, tools), prompt: '灯塔' })
     const at = (x: number) => bitmap.data[(16 * bitmap.width + x) * 4] ?? 0
     // Kept pixels stay exact, and the redrawn ones carry on from them as the engine drew them, not 20 levels above.
     expect(at(10)).toBe(70)

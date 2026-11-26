@@ -53,17 +53,18 @@ describe('stepBlocker', () => {
   const inpaint: Step = { id: 'i', on: true, kind: 'inpaint', mask: `${'a'.repeat(64)}.png`, prompt: '', strength: 1, seed: null }
 
   it.each([
-    ['an upscale that adds detail and stays within 4096 a side and 4.2 MP', upscale(2), { width: 1000, height: 750 }],
-    ['an upscale that only resizes, however large', upscale(4, 0), { width: 2048, height: 2048 }],
+    ['an upscale past what the engine draws at once, which is drawn in tiles', upscale(2), { width: 1024, height: 1056 }],
+    ['an upscale to 8192 a side', upscale(4), { width: 2048, height: 2048 }],
+    ['an extension past 4096 a side', outpaint, { width: 3100, height: 500 }],
   ])('lets %s run', (_, s, input) => {
     expect(stepBlocker(s, input)).toBeNull()
   })
 
   it.each([
-    ['an upscale past 4096 a side', upscale(3), { width: 1400, height: 200 }, '4208×608'],
-    ['an upscale past 4.2 MP', upscale(2), { width: 1024, height: 1056 }, '2048×2112'],
-    ['an extension past 4096 a side, widened to the grid of 16', outpaint, { width: 3100, height: 500 }, '4112×512'],
-  ])('refuses %s, naming the size it would draw', (_, s, input, size) => {
+    ['an upscale past 16384 a side', upscale(3), { width: 5500, height: 200 }, '16500×600'],
+    ['an upscale past 64 MP', upscale(2), { width: 4100, height: 4100 }, '8200×8200'],
+    ['an extension past 16384 a side, widened to the grid of 16', outpaint, { width: 15390, height: 500 }, '16400×512'],
+  ])('refuses %s, naming the size it would make', (_, s, input, size) => {
     expect(stepBlocker(s, input)).toContain(size)
   })
 
