@@ -193,6 +193,47 @@ describe('SpendGate', () => {
     expect(asked).toHaveLength(2)
   })
 
+  it.each([
+    ['the budget', user, 1.5, () => undefined],
+    ['what an agent was allowed', agent, null, (queued: string[]) => ({ cap: yuan(1.5), used: () => queued.map(() => yuan(1)) })],
+  ])('asks about the second of two runs weighed at once when only one fits in %s', async (_, by, budget, allowed) => {
+    const { session, queued } = project()
+    let release = () => {}
+    const checked = new Promise<void>((resolve) => (release = resolve))
+    const slow: Spending = { ...session, estimate: async (...args) => checked.then(() => session.estimate(...args)) }
+    const { spend, asked } = gate(slow, budget, 'decline')
+    const runs = Promise.allSettled([spend.run(by(['a']), allowed(queued)), spend.run(by(['b']), allowed(queued))])
+    release()
+    expect((await runs).map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
+    expect(asked).toHaveLength(1)
+    expect(queued).toEqual(['a'])
+  })
+
+  it('counts what a run waiting on the person would spend against a run weighed meanwhile', async () => {
+    const { session, queued } = project()
+    const asked: AskRequest[] = []
+    let answer = (_: AskAnswer) => {}
+    let opened = () => {}
+    const open = new Promise<void>((resolve) => (opened = resolve))
+    const spend = new SpendGate({
+      session: () => session,
+      budget: () => yuan(1.5),
+      ask: (request) => {
+        asked.push(request)
+        if (asked.length > 1) return Promise.resolve({ action: 'decline' })
+        opened()
+        return new Promise((resolve) => (answer = resolve))
+      },
+    })
+    const first = spend.run(agent(['a']))
+    await open
+    await expect(spend.run(user(['b']))).rejects.toMatchObject({ code: 'refused' })
+    answer({ action: 'accept', values: {} })
+    await first
+    expect(asked[1]).toMatchObject({ title: '生成后会超出预算' })
+    expect(queued).toEqual(['a'])
+  })
+
   it('asks again for a run with a grant when it would cost more than was approved', async () => {
     const { session } = project()
     const { spend, asked } = gate(session, 0.5)

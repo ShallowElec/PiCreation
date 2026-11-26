@@ -36,10 +36,11 @@ export interface SpendRequest {
 /** What an actor other than the person may spend without asking, such as a turn's approved plan or an MCP token's cap. */
 export interface Allowance {
   cap: Cost
+  /** What the actor has spent of it, counting the runs it started that are still under way. */
   used(): Cost[]
 }
 
-export type Verdict = { ok: true; grant?: string } | { ok: false; reason: string }
+type Verdict = { ok: true; grant?: string } | { ok: false; reason: string }
 
 /** What the gate reads of the open project, and how it starts runs there; the session is one. */
 export interface Spending {
@@ -90,9 +91,23 @@ function origin(actor: Actor, node: string | undefined): AskOrigin {
   return { kind: 'agent', label: 'Agent', ...at }
 }
 
+/** What a request holds of the budget, and of its actor's allowance, before its runs are under way. */
+interface Hold {
+  actor: Actor
+  cost: Cost[]
+}
+
+/** A request weighed: it may start, or the person is asked first. `more` is what its planned pictures cost. */
+type Weighed = { ask: null; more: Cost[] } | { ask: AskRequest; hold: Hold; more: Cost[] }
+
 export class SpendGate {
   readonly #options: SpendOptions
-  readonly #grants = new Map<string, { actor: Actor; cost: Cost[]; expires: number }>()
+  /** Grants for planned pictures, each holding what it was given until it is used or runs out. */
+  readonly #grants = new Map<string, Hold & { expires: number }>()
+  /** Requests the person is being asked about, each holding what it would spend until they answer. */
+  readonly #asking = new Set<Hold>()
+  /** The weighing of the request before, which the next one waits for. */
+  #turn: Promise<unknown> = Promise.resolve()
 
   constructor(options: SpendOptions) {
     this.#options = options
@@ -103,11 +118,6 @@ export class SpendGate {
     return (await this.#estimate(this.#options.session(), request)).flat()
   }
 
-  /** Whether `request` may run, asking the person when it goes past the budget or, for another actor, its allowance. */
-  approve(request: SpendRequest, allowance?: Allowance): Promise<Verdict> {
-    return this.#approve(this.#options.session(), request, allowance)
-  }
-
   /** What the project has spent so far. */
   spent(): Cost[] {
     return projectCost(this.#options.session().bus.document)
@@ -115,17 +125,19 @@ export class SpendGate {
 
   /**
    * Starts `request`'s runs once approved, in the project that was open when they were weighed; otherwise refuses with
-   * the reason, in words for the person. Returns the grant for its planned pictures.
+   * the reason, in words for the person. Approving and starting are one step, so whatever is weighed next sees these
+   * runs under way. Returns the grant for its planned pictures.
    */
   async run(request: SpendRequest, allowance?: Allowance): Promise<{ grant?: string }> {
     const session = this.#options.session()
-    const verdict = await this.#approve(session, request, allowance)
     const verb = VERB[request.kind]
+    const verdict = await this.#approve(session, request, allowance, () => {
+      // The person agreed to spend on the project they were shown, not on one opened while they were asked.
+      if (this.#options.session() !== session) throw new KernelError('refused', `没有${verb}：询问期间打开了另一个项目`)
+      if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node)
+      else session.runs.start(request.nodes)
+    })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
-    // The person agreed to spend on the project they were shown, not on one opened while they were asked.
-    if (this.#options.session() !== session) throw new KernelError('refused', `没有${verb}：询问期间打开了另一个项目`)
-    if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node)
-    else session.runs.start(request.nodes)
     return verdict.grant === undefined ? {} : { grant: verdict.grant }
   }
 
@@ -141,28 +153,68 @@ export class SpendGate {
     return [own.flat(), more.flat()]
   }
 
-  async #approve(session: Spending, request: SpendRequest, allowance?: Allowance): Promise<Verdict> {
+  /**
+   * Weighs `request` and calls `start` the moment it may run. Requests are weighed one after another, each once the one
+   * before has started or holds its cost while the person is asked: weighed side by side, two runs could each fit in
+   * room left for one. The question is asked outside that order, so a person slow to answer holds up no other run.
+   */
+  async #approve(session: Spending, request: SpendRequest, allowance: Allowance | undefined, start: () => void): Promise<Verdict> {
+    const approved = (more: Cost[]): Verdict => {
+      start()
+      return more.length ? { ok: true, grant: this.#grant(request.actor, more) } : { ok: true }
+    }
+    const weighed = await this.#inTurn(async () => {
+      const w = await this.#weigh(session, request, allowance)
+      if (!w.ask) return approved(w.more)
+      this.#asking.add(w.hold)
+      return w
+    })
+    if ('ok' in weighed) return weighed
+    try {
+      const answer = await this.#options.ask(weighed.ask)
+      return answer.action === 'accept'
+        ? approved(weighed.more)
+        : { ok: false, reason: `没有${VERB[request.kind]}：${REFUSED[answer.action]}` }
+    } finally {
+      this.#asking.delete(weighed.hold)
+    }
+  }
+
+  /** Runs `weigh` once every request weighed before it has been. */
+  #inTurn<T>(weigh: () => Promise<T>): Promise<T> {
+    const turn = this.#turn.then(weigh)
+    // The next request waits for this weighing however it ends; this request's caller hears how it ended from `turn`.
+    this.#turn = turn.then(
+      () => undefined,
+      () => undefined,
+    )
+    return turn
+  }
+
+  async #weigh(session: Spending, request: SpendRequest, allowance?: Allowance): Promise<Weighed> {
     const user = request.actor === 'user'
     const budget = this.#options.budget()
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
-    if (user && !budget) return { ok: true }
+    if (user && !budget) return { ask: null, more: [] }
     const [own, more] = await this.#estimate(session, request)
     const adds = [...own, ...more]
     // A free run needs no grant either: weighed again once added, its pictures are still free.
-    if (!adds.length) return { ok: true }
-    if (request.grant !== undefined && this.#use(request.grant, request.actor, adds)) return { ok: true }
-    const approved = (): Verdict => (more.length ? { ok: true, grant: this.#grant(request.actor, more) } : { ok: true })
-    // What runs under way will cost is as good as spent, though it is in no result yet.
+    if (!adds.length) return { ask: null, more: [] }
+    if (request.grant !== undefined && this.#use(request.grant, request.actor, adds)) return { ask: null, more: [] }
+    // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
+    // approved but not added yet, or waiting on the person.
     const going = budget ? await Promise.all(goingNodes(session).map((node) => session.estimate(node, 'generate'))) : []
-    const under = going.flat()
+    const held = this.#held()
+    const under = [...going.flat(), ...held.flatMap((h) => h.cost)]
     const spent = this.spent()
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
-    if (!past && (user || (allowance && within(left(allowance), adds)))) return approved()
+    const mine = held.flatMap((h) => (h.actor === request.actor ? h.cost : []))
+    if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, more }
     const verb = VERB[request.kind]
     const node = request.nodes[0] ?? request.planned?.[0]?.on
     const asker = origin(request.actor, node)
     const name = node === undefined ? undefined : readImage(session.bus.document.nodes[node])?.name
-    const answer = await this.#options.ask({
+    const ask: AskRequest = {
       title: past ? `${verb}后会超出预算` : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
       message:
         past && budget
@@ -184,8 +236,14 @@ export class SpendGate {
       danger: true,
       origin: asker,
       client: request.client,
-    })
-    return answer.action === 'accept' ? approved() : { ok: false, reason: `没有${verb}：${REFUSED[answer.action]}` }
+    }
+    return { ask, hold: { actor: request.actor, cost: adds }, more }
+  }
+
+  /** What requests hold that their runs do not show yet: the questions open, and the grants neither used nor run out. */
+  #held(): Hold[] {
+    const now = Date.now()
+    return [...this.#asking, ...[...this.#grants.values()].filter((grant) => grant.expires > now)]
   }
 
   #grant(actor: Actor, cost: Cost[]): string {
