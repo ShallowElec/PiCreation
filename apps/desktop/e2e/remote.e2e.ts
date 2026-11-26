@@ -1,5 +1,6 @@
 import { createServer, type AddressInfo } from 'node:net'
-import { expect, type Browser, type ElectronApplication } from '@playwright/test'
+import { expect, type Browser, type ElectronApplication, type Page } from '@playwright/test'
+import type { Shell } from '../src/shared/shell'
 import { launch, test } from './app'
 
 // The second device is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts).
@@ -30,6 +31,15 @@ async function answerDialogs(app: ElectronApplication, response: number) {
 
 const asked = (app: ElectronApplication) => app.evaluate(() => (globalThis as { asked?: number }).asked ?? 0)
 
+/** Opens settings › 远程访问 in the app's window. */
+async function openRemote(window: Page) {
+  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '设置', exact: true }).click()
+  const card = window.getByRole('dialog', { name: '设置' })
+  await card.locator('nav').getByRole('button', { name: '远程访问', exact: true }).click()
+  return card
+}
+
 /**
  * Turns remote access on in the app's settings, cancelling the confirmation once first, makes a pairing code and types
  * it in a second browser, which lands on the canvas as the device 测试平板.
@@ -37,10 +47,7 @@ const asked = (app: ElectronApplication) => app.evaluate(() => (globalThis as { 
 async function pairSecondBrowser(app: ElectronApplication, browser: Browser) {
   const window = await app.firstWindow()
   await window.locator('.canvas').waitFor()
-  await window.getByRole('button', { name: '菜单' }).click()
-  await window.getByRole('button', { name: '设置', exact: true }).click()
-  const card = window.getByRole('dialog', { name: '设置' })
-  await card.locator('nav').getByRole('button', { name: '远程访问', exact: true }).click()
+  const card = await openRemote(window)
 
   // A port of the test's own, so two workers never meet on the default one; changing it while off asks nothing.
   await answerDialogs(app, 1)
@@ -93,6 +100,30 @@ test('revoking a device ends its session', async ({ browser }) => {
     await page.reload()
     await expect(page.getByRole('heading', { name: '输入配对码' })).toBeVisible()
     await context.close()
+  } finally {
+    await app.close()
+  }
+})
+
+test('an agent token made through the shell is listed with the devices and can be revoked', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await answerDialogs(app, 0)
+    await window.evaluate(() =>
+      (globalThis as unknown as { picreationShell: Shell }).picreationShell.security.createToken({
+        name: '测试 Agent',
+        kind: 'agent',
+        scopes: ['view'],
+        ttlDays: 1,
+      }),
+    )
+    const card = await openRemote(window)
+    const agent = card.locator('.library-item', { hasText: '测试 Agent' })
+    await expect(agent.locator('.badge', { hasText: 'Agent' })).toBeVisible()
+    await agent.getByRole('button', { name: '撤销' }).click()
+    await expect(agent).toHaveCount(0)
   } finally {
     await app.close()
   }

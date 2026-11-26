@@ -75,8 +75,8 @@ function RemoteSettings({ security }: { security: Security }) {
     setState(next)
     setAnswers((n) => n + 1)
   }, [])
-  // Agents' tokens are listed with the agents; this lists people and devices.
-  const refresh = useCallback(() => void api.devices().then((all) => setDevices(all.filter((p) => p.kind !== 'agent')), act.failed), [])
+  // Agents' tokens are listed here too, marked, since no other list in the app shows them to be revoked.
+  const refresh = useCallback(() => void api.devices().then(setDevices, act.failed), [])
   useEffect(() => {
     void security.remote().then(answered, act.failed)
     refresh()
@@ -157,7 +157,7 @@ function RemoteSettings({ security }: { security: Security }) {
       {state.enabled && <Pairing security={security} devices={devices} refresh={refresh} />}
       <Group title="已连接的设备">
         {devices.length === 0 ? (
-          <Row label="尚无设备" note="配对后的设备列在这里，可以随时撤销。" />
+          <Row label="尚无设备" note="配对后的设备和 Agent 令牌列在这里，可以随时撤销。" />
         ) : (
           <ul className="library">
             {devices.map((d) => (
@@ -165,6 +165,7 @@ function RemoteSettings({ security }: { security: Security }) {
                 <div className="library-text">
                   <span className="library-name">
                     {d.name}
+                    {d.kind === 'agent' && <span className="badge">Agent</span>}
                     <span className="badge">{roleOf(d)}</span>
                   </span>
                   <small>{whenOf(d, Date.now())}</small>
