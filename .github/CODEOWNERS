@@ -5,6 +5,7 @@
 /plugins/backend-comfyui/ @xycld
 /plugins/backend-diffusers/ @xycld
 /plugins/backend-moss/ @xycld
+/plugins/backend-sdcpp/ @xycld
 /plugins/fake-backend/ @xycld
 /plugins/formats-basic/ @xycld
 /plugins/mirrors/ @xycld

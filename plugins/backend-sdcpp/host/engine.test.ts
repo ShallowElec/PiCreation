@@ -1,0 +1,154 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { afterEach, expect, it } from 'vitest'
+import { localProcesses } from '@picreation/kernel/testing'
+import type { DownloadInfo, DownloadQueue, GpuDevice } from '@picreation/plugin-api'
+import { Engines, recommend, RELEASE, supervise, type Variant } from './engine.ts'
+
+const sh = promisify(execFile)
+const FAKE_SERVER = fileURLToPath(new URL('../test/fake-server.mjs', import.meta.url))
+const nvidia = (driver: string): GpuDevice => ({
+  index: 0,
+  name: 'RTX 4090',
+  vendor: 'nvidia',
+  driver,
+  computeCapability: '8.9',
+  totalBytes: 16e9,
+})
+const offered = (platform: string) => Object.keys(RELEASE.builds[platform]!) as Variant[]
+
+it.each([
+  ['an NVIDIA GPU with a new driver on Windows', [nvidia('580.97')], 'win32-x64', 'cuda12'],
+  ['an NVIDIA GPU with a driver too old for CUDA 12', [nvidia('472.12')], 'win32-x64', 'vulkan'],
+  ['an NVIDIA GPU on Linux, which has no CUDA build', [nvidia('580.95.05')], 'linux-x64', 'vulkan'],
+  ['an AMD GPU', [{ index: 0, name: 'Radeon RX 7900', vendor: 'other', totalBytes: 24e9 }], 'win32-x64', 'vulkan'],
+  ['no GPU', [], 'linux-x64', 'cpu'],
+  ['an Apple chip', [{ index: 0, name: 'Apple M3', vendor: 'apple', totalBytes: 24e9, unified: true }], 'darwin-arm64', 'metal'],
+] satisfies [string, GpuDevice[], string, Variant][])('recommends the build for %s', (_, devices, platform, build) => {
+  expect(recommend(devices, offered(platform))).toBe(build)
+})
+
+let dirs: string[] = []
+let close: (() => Promise<void>) | undefined
+afterEach(async () => {
+  await close?.()
+  close = undefined
+  for (const dir of dirs) await rm(dir, { recursive: true, force: true })
+  dirs = []
+})
+
+/** A queue that downloads from `files` (by name) and, as the app's does, fails a file whose SHA-256 does not match. */
+function fakeQueue(dataDir: string, files: Record<string, string>): DownloadQueue {
+  const downloads: (DownloadInfo & { done: Promise<void> })[] = []
+  return {
+    enqueue: async (request) => {
+      const file = join(dataDir, request.file)
+      const source = files[basename(request.urls[0]!)]!
+      const info: DownloadInfo = {
+        id: `d${downloads.length}`,
+        name: request.name,
+        owner: 'test',
+        file,
+        state: 'running',
+        priority: 0,
+        bytes: 0,
+      }
+      const done = (async () => {
+        const hash = createHash('sha256')
+          .update(await readFile(source))
+          .digest('hex')
+        if (hash !== request.sha256) {
+          Object.assign(info, { state: 'failed', problem: '文件校验失败' })
+          throw new Error('文件校验失败')
+        }
+        await mkdir(dirname(file), { recursive: true })
+        await copyFile(source, file)
+        info.state = 'done'
+      })()
+      done.catch(() => {})
+      downloads.push(Object.assign(info, { done }))
+      return info.id
+    },
+    finished: (id) => downloads.find((d) => d.id === id)!.done,
+    list: () => downloads,
+    onProgress: () => () => {},
+    cancel: () => {},
+  }
+}
+
+/** An engine library over a release with one CPU build: an archive holding the fake sd-server, listed with `sha256`. */
+async function setUp(sha256?: string) {
+  const root = await mkdtemp(join(tmpdir(), 'sdcpp-'))
+  dirs.push(root)
+  await mkdir(join(root, 'build'))
+  await copyFile(FAKE_SERVER, join(root, 'build', 'sd-server'))
+  const archive = join(root, 'sd-cpu.tar.gz')
+  await sh('tar', ['-czf', archive, '-C', join(root, 'build'), '.'])
+  const bytes = await readFile(archive)
+  const release = {
+    tag: 'master-2-abc1234',
+    builds: {
+      'test-x64': {
+        cpu: [{ name: 'sd-cpu.tar.gz', size: bytes.length, sha256: sha256 ?? createHash('sha256').update(bytes).digest('hex') }],
+      },
+    },
+  }
+  const dataDir = join(root, 'data')
+  let changed = 0
+  const engines = new Engines(
+    dataDir,
+    {
+      downloads: fakeQueue(dataDir, { 'sd-cpu.tar.gz': archive }),
+      archive: { extract: async (file, into) => void (await sh('tar', ['-xzf', file, '-C', into])) },
+      devices: async () => [],
+      engineChanged: async () => void changed++,
+      log: () => {},
+    },
+    release,
+    'test-x64',
+  )
+  await engines.start()
+  const settled = new Promise<void>((resolve) =>
+    engines.onChange(() => {
+      const state = engines.state().items[0]!.state
+      if (state === 'installed' || state === 'failed') resolve()
+    }),
+  )
+  engines.download('engine:cpu')
+  await settled
+  return { root, engines, changed: () => changed }
+}
+
+it('installs a build once the queue has its archive and makes it the engine in use', async () => {
+  const { engines, changed } = await setUp()
+  expect(engines.state().items).toEqual([
+    expect.objectContaining({ id: 'engine:cpu', state: 'installed', active: true, recommended: true }),
+  ])
+  const engine = engines.engine()!
+  expect(engine).toMatchObject({ tag: 'master-2-abc1234', variant: 'cpu' })
+  expect((await stat(join(engine.dir, 'sd-server'))).mode & 0o111).not.toBe(0)
+  expect(changed()).toBe(1)
+})
+
+it('installs nothing from an archive that does not match its SHA-256, and says why', async () => {
+  const { engines, changed } = await setUp('0'.repeat(64))
+  expect(engines.state().items).toEqual([expect.objectContaining({ id: 'engine:cpu', state: 'failed', problem: '文件校验失败' })])
+  expect(engines.engine()).toBeNull()
+  expect(changed()).toBe(0)
+})
+
+it('starts sd-server on a loopback port, up once it answers, and serving its API only with its key', async () => {
+  const { root, engines } = await setUp()
+  const processes = localProcesses(() => {})
+  close = () => processes.close()
+  const work = join(root, 'work')
+  const server = await supervise(processes, engines.engine()!.dir, work).ready()
+  expect(JSON.parse(await readFile(join(work, 'listening.json'), 'utf8'))).toMatchObject({ address: '127.0.0.1' })
+  expect((await fetch(`${server.url}/sdcpp/v1/capabilities`, { headers: server.headers })).status).toBe(200)
+  expect((await fetch(`${server.url}/sdcpp/v1/capabilities`)).status).toBe(401)
+})

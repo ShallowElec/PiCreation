@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.backend-sdcpp",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "stable-diffusion.cpp",
+  "engines": {
+    "@picreation/plugin-api": "^0.5.0"
+  },
+  "capabilities": {
+    "net": {
+      "hosts": ["github.com", "loopback"],
+      "reason": "从 GitHub 下载 stable-diffusion.cpp 引擎，并连接它在本机运行的 sd-server"
+    },
+    "process": { "reason": "运行 stable-diffusion.cpp 的 sd-server 引擎" }
+  },
+  "host": "host/index.ts",
+  "contributes": {
+    "backends": [
+      {
+        "id": "sdcpp",
+        "name": "stable-diffusion.cpp"
+      }
+    ]
+  }
+}
