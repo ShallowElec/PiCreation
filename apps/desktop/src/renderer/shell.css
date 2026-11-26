@@ -368,6 +368,58 @@ button:disabled {
   cursor: pointer;
 }
 
+/* ---- far away: a picture as a block, then as a dot (lod.ts) ---- */
+
+/* Thousands of them can be in view, so a block casts no shadow and a dot is one box. */
+.node.block .card {
+  box-shadow: none;
+}
+
+.node.dot {
+  border-radius: calc(3px * var(--inv));
+  background: oklch(0.975 0.014 85 / 0.32);
+}
+
+.node.dot.is-liked {
+  background: oklch(0.78 0.14 18);
+}
+
+/* A liked block is tinted around, like a dot: the heart would cover most of it and spill onto its neighbours. */
+.node.block.is-liked .card {
+  outline: calc(1.5px * var(--inv)) solid oklch(0.78 0.14 18);
+}
+
+/* A failed picture says so at any distance. */
+.node.dot.failed {
+  background: var(--sr-err);
+}
+
+.node.block.failed .card {
+  outline: calc(2px * var(--inv)) solid var(--sr-err);
+}
+
+/* A picture being made breathes slowly; with motion off it is outlined instead. */
+.node.block.busy .card {
+  outline: calc(1.5px * var(--inv)) solid var(--sr-star);
+  animation: far-busy 2.4s ease-in-out infinite;
+}
+
+.node.dot.busy {
+  background: var(--sr-star);
+  animation: far-busy 2.4s ease-in-out infinite;
+}
+
+@keyframes far-busy {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+:root[data-motion='off'] .node.block.busy .card,
+:root[data-motion='off'] .node.dot.busy {
+  animation: none;
+}
+
 /* The end a line leaves from: a bright dot on the right edge, with a wider ring that is easy to catch. */
 .port {
   position: absolute;
@@ -2245,6 +2297,11 @@ input.number {
   color: var(--sr-t2);
   white-space: nowrap;
   cursor: default;
+}
+
+/* Far out the groups are the landmarks, so their names grow a step (lod.ts). */
+.world.far .frame-name {
+  font-size: 18px;
 }
 
 input.frame-name {

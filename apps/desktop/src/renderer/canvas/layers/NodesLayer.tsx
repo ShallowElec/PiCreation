@@ -6,6 +6,7 @@ import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
+import { lodOf } from '../lod'
 
 /** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
 export interface Picture {
@@ -60,6 +61,7 @@ export function NodesLayer({
   moving: readonly string[]
   /** The pictures near enough to the view to draw. */
   near: ReadonlySet<string>
+  /** The zoom in half steps: a picture changes its level of detail only when it changes, not on every frame of a zoom. */
   zoom: number
   actions: NodeActions
   /** The picture being edited on its own. */
@@ -115,6 +117,7 @@ export function NodesLayer({
             drop={zonesOn === id ? zones : null}
             actions={actions}
             zoom={zoom}
+            lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
             show={editing === id ? frame : undefined}
           />
         )

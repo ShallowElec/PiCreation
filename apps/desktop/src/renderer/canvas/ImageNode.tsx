@@ -21,12 +21,13 @@ import {
   type Result,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { steppedWidth } from '@picreation/kernel/shared/thumbs'
+import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '../labels'
 import { duration } from '../motion'
 import { LAYER_WIDTH, type Rect } from './camera'
 import { STATUS_GAP } from './geometry'
+import type { Lod } from './lod'
 import { runLabel, statusOf } from './RecipeBar'
 
 export interface NodeActions {
@@ -59,6 +60,8 @@ interface Props {
   actions: NodeActions
   /** The camera's zoom, roughly: a picture loads the narrowest thumbnail as wide as it is on screen, or its full file. */
   zoom: number
+  /** How much of it is drawn for its size on screen. */
+  lod: Lod
   /** Edited on its own: the state of the picture its timeline shows, instead of its current result. */
   show?: { asset: string; width: number; height: number } | undefined
 }
@@ -156,9 +159,10 @@ function Clip({
 
 /** Older results that peek out from under the current one. */
 const PEEK = 2
-function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, show }: Props) {
-  // Opened or edited on its own, a picture is looked at closely and shows its full file.
-  const thumb = open || show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
+function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, focused, drop, actions, zoom, lod, show }: Props) {
+  // Opened or edited on its own, a picture is looked at closely and shows its full file. A block takes the smallest
+  // thumbnail whatever the screen's density: at that size it only has to say which picture it is.
+  const thumb = open || show ? null : lod === 'block' ? THUMB_WIDTHS[0] : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   const result = show ?? shownResult(p)
   // A video takes no edit steps, so what it shows is its current result.
@@ -201,7 +205,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
   }, [preview])
 
   const currentLiked = !!p.results[p.current]?.liked
-  const older = p.results.filter((_, i) => i !== p.current).slice(-PEEK)
+  const older = lod === 'full' ? p.results.filter((_, i) => i !== p.current).slice(-PEEK) : []
   const said = statusLine(p, run, freshness)
   const style = {
     transform: `translate(${rect.x}px, ${rect.y}px)`,
@@ -216,14 +220,29 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
     transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)`,
   })
 
+  const shell = {
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}`,
+    'data-node': node.id,
+    style,
+    onPointerEnter: () => setHovered(true),
+    onPointerLeave: () => setHovered(false),
+  }
+  // A dot is only where the picture is and what state it is in; it still takes the pointer, so it can be picked and moved.
+  if (lod === 'dot') return <div {...shell} />
+  // A block is the picture, small: no veil to develop through, no previews and nothing said underneath.
+  if (lod === 'block') {
+    const still = clip ? stillOf(clip) : result?.asset
+    return (
+      <div {...shell}>
+        <div className="pile">
+          <div className="card">{still && <img src={src(still)} alt={p.name} draggable={false} />}</div>
+        </div>
+      </div>
+    )
+  }
+
   return (
-    <div
-      className={`node${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}`}
-      data-node={node.id}
-      style={style}
-      onPointerEnter={() => setHovered(true)}
-      onPointerLeave={() => setHovered(false)}
-    >
+    <div {...shell}>
       <div className={`pile${focused ? ' focused' : ''}`} data-layer={open ? '0' : undefined}>
         {older.map((r, i) => {
           const still = stillOf(r)
