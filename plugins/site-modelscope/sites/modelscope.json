@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "modelscope",
+  "name": "ModelScope",
+  "home": "https://modelscope.cn/aigc/models",
+  "hosts": ["modelscope.cn"],
+  "downloads": ["/models/:owner/:name/resolve/*"],
+  "auth": {
+    "credential": "token",
+    "header": "Authorization",
+    "value": "Bearer {{token}}",
+    "help": "https://modelscope.cn/my/access/token"
+  },
+  "pages": [
+    {
+      "id": "model",
+      "match": {
+        "hostname": "{www.}?modelscope.cn",
+        "pathname": "/models/:owner/:name{/tree/:tree}?{/file/view/:view}?{/files/:commit}?{/*}?"
+      },
+      "except": { "owner": ["create", "edit"] },
+      "requests": {
+        "model": {
+          "url": "https://modelscope.cn/api/v1/models/{{params.owner|uri}}/{{params.name|uri}}/repo/files?Recursive=true{{params.tree|default:params.view|default:params.commit|uri|prefix:&Revision=}}"
+        }
+      },
+      "offer": {
+        "page": "https://modelscope.cn/models/{{params.owner|uri}}/{{params.name|uri}}",
+        "version": "{{model.Data.LatestCommitter.ShortId}}",
+        "ref": {
+          "repo": "{{params.owner}}/{{params.name}}",
+          "revision": "{{params.tree|default:params.view|default:params.commit}}"
+        },
+        "card": { "name": "{{params.owner}}/{{params.name}}" },
+        "files": {
+          "each": "model.Data.Files[]",
+          "as": "f",
+          "where": { "Type": "blob" },
+          "name": "{{f.Path}}",
+          "path": "{{params.owner}}/{{params.name}}/{{f.Path}}",
+          "url": "https://modelscope.cn/models/{{params.owner|uri}}/{{params.name|uri}}/resolve/{{f.Revision|uri}}/{{f.Path|segments}}",
+          "size": "{{f.Size}}",
+          "sha256": "{{f.Sha256}}",
+          "ref": { "path": "{{f.Path}}" }
+        }
+      }
+    }
+  ]
+}
