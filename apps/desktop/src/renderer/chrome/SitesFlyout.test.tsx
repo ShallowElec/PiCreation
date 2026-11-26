@@ -62,7 +62,7 @@ it('lists the enabled sites, in a browser each a link to its home in a new tab',
   expect(html).toContain('href="https://huggingface.co/"')
   expect(html).toContain('href="https://civitai.com/"')
   expect(html.match(/target="_blank"/g)).toHaveLength(2)
-  expect(html).toContain('Civitai：在浏览器中打开，用扩展发送到 PiCreation')
+  expect(html).toContain('用扩展把模型发送到 PiCreation')
   // Nothing to press that would ask a shell to open a window.
   expect(html).not.toContain('<button')
 })

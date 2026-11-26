@@ -52,31 +52,37 @@ export function SitesFlyout({ store }: { store: Store }) {
   )
 }
 
-/** One icon per site, named in its tooltip: a site's window in the desktop app, a new tab in a browser. */
+/**
+ * One icon per site, named in its tooltip: a site's window in the desktop app, a new tab in a browser, where one line
+ * below says the extension sends a model from there.
+ */
 export function SiteIcons({ sites }: { sites: readonly SiteShellRule[] }) {
   if (sites.length === 0) return <p className="quiet">启用提供模型网站的插件后，网站会列在这里</p>
   return (
-    <div className="sites">
-      {sites.map((site) =>
-        shell ? (
-          <button key={site.id} className="icon-button" aria-label={site.name} data-tip={site.name} onClick={() => act.sites.open(site)}>
-            <Glyph site={site} />
-          </button>
-        ) : (
-          <a
-            key={site.id}
-            className="icon-button"
-            href={site.home}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={site.name}
-            data-tip={`${site.name}：在浏览器中打开，用扩展发送到 PiCreation`}
-          >
-            <Glyph site={site} />
-          </a>
-        ),
-      )}
-    </div>
+    <>
+      <div className="sites">
+        {sites.map((site) =>
+          shell ? (
+            <button key={site.id} className="icon-button" aria-label={site.name} data-tip={site.name} onClick={() => act.sites.open(site)}>
+              <Glyph site={site} />
+            </button>
+          ) : (
+            <a
+              key={site.id}
+              className="icon-button"
+              href={site.home}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={site.name}
+              data-tip={site.name}
+            >
+              <Glyph site={site} />
+            </a>
+          ),
+        )}
+      </div>
+      {!shell && <p className="quiet">在浏览器中打开网站，用扩展把模型发送到 PiCreation</p>}
+    </>
   )
 }
 
