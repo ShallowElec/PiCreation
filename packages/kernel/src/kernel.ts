@@ -35,6 +35,7 @@ import { Remote, type Listener } from './remote'
 import { bindCalls } from './routes'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
+import { bundleRoutes, uploadProject } from './routes/bundle'
 import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
@@ -98,6 +99,8 @@ export interface Kernel extends Api {
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
   assetPath(id: string): string | null
+  /** Keeps a project bundle, the body of `POST /projects/import`, for `importProject`; returns its upload id. */
+  uploadProject(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
    * Counts the page `client` as there while its event stream is open; returns what to call when the stream closes.
    * A page's last stream closing ends the questions put to it.
@@ -321,6 +324,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
+    ...bundleRoutes(parts, prepared),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
@@ -350,6 +354,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...calls,
     dispatch,
     importImage: importImage(parts),
+    uploadProject: uploadProject(parts),
     connect: (client) => clients.connect(client),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,

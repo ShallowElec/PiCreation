@@ -144,7 +144,8 @@ async function unzip(archive: string, unpacker: Unpacker): Promise<void> {
       const header = Buffer.alloc(30)
       await handle.read(header, 0, 30, local)
       const start = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
-      const raw = () => createReadStream(archive, { start, end: start + packed - 1 })
+      // An empty entry has no byte range to read: `end` would come before `start`.
+      const raw = () => (packed === 0 ? Readable.from([]) : createReadStream(archive, { start, end: start + packed - 1 }))
       if (method !== 0 && method !== 8) throw new Error(`不支持的 ZIP 压缩方式 ${method}：${name}`)
       const body = () => (method === 8 ? raw().pipe(createInflateRaw()) : raw())
       if (mode !== null && (mode & 0o170000) === 0o120000) {
