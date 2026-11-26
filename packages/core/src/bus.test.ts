@@ -85,6 +85,35 @@ describe('CommandBus', () => {
     expect(bus.document).toBe(before)
   })
 
+  it.each([
+    ['undo', 'undo', (bus: CommandBus) => bus.undo({ actor: 'agent:x' })],
+    ['redo', 'redo', (bus: CommandBus) => bus.redo({ actor: 'agent:x' })],
+    ['undoTurn', 'undo', (bus: CommandBus) => bus.undoTurn('t1', { actor: 'agent:x' })],
+    ['undoByActor', 'undo', (bus: CommandBus) => bus.undoByActor('user', { actor: 'agent:x' })],
+  ])('asks authorize about %s as the destructive command %s, and leaves the document as it was when refused', (_, id, travel) => {
+    const { bus, create } = setup({
+      authorize: ({ actor }, command) => (actor !== 'user' && command.effect === 'destructive' ? `${command.id} not allowed` : null),
+    })
+    create({ turn: 't1' })
+    create()
+    bus.undo({ actor: 'user' })
+    const before = bus.document
+    expect(travel(bus)).toEqual({ ok: false, code: 'denied', message: `${id} not allowed`, rev: 3 })
+    expect(bus.document).toBe(before)
+  })
+
+  it.each(['undo', 'redo'] as const)(
+    'counts the records an %s changes as written then, so a write based on an older revision is refused',
+    (travel) => {
+      const { bus, run, create } = setup()
+      const a = create()
+      run('node.setParams', { id: a, params: { prompt: 'fox' } })
+      bus.undo({ actor: 'user' })
+      if (travel === 'redo') bus.redo({ actor: 'user' })
+      expect(run('node.setParams', { id: a, params: { steps: 1 } }, { baseRev: bus.rev - 1 })).toMatchObject({ ok: false, code: 'stale' })
+    },
+  )
+
   it('deletes the edges of deleted nodes, and undo brings both back', () => {
     const { bus, run, create } = setup()
     const a = create()
