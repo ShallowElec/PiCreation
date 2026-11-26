@@ -248,12 +248,47 @@ test('a picture loads the file that fits its size on screen: its smallest thumbn
       await window.keyboard.up('Control')
     }
     const img = picture.locator('.card img')
-    await zoom(8, 100)
+    // About a tenth: further out the picture is a dot and loads nothing at all.
+    await zoom(3, 100)
     await expect(img).toHaveAttribute('src', /^\/thumbs\/64\//)
     // The kernel serves the width the canvas asked for.
     await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
     await zoom(12, -100)
     await expect(img).toHaveAttribute('src', /^\/assets\//)
+  } finally {
+    await app.close()
+  }
+})
+
+test('far out, pictures become blocks and frame names keep one size on screen, a step larger than close up', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '甲')
+    await makePicture(window, [0.6, 0.3], '乙')
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    await window.mouse.click(40, 600)
+    await window.keyboard.press('Control+a')
+    await window.getByRole('button', { name: /^编组/ }).click()
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.node.selected')).toHaveCount(0)
+    const name = window.locator('.frame-name')
+    const height = async () => (await name.boundingBox())?.height ?? 0
+    const close = await height()
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
+    // Each notch zooms out by about half: two take the camera below a quarter, the third to about a tenth.
+    const zoomOut = async (notches: number) => {
+      await window.keyboard.down('Control')
+      for (let i = 0; i < notches; i++) await window.mouse.wheel(0, 100)
+      await window.keyboard.up('Control')
+    }
+    await zoomOut(2)
+    await expect.poll(height).toBeGreaterThan(close + 3)
+    const far = await height()
+    await zoomOut(1)
+    await expect(window.locator('.node.block')).toHaveCount(2)
+    expect(Math.abs((await height()) - far)).toBeLessThan(1)
   } finally {
     await app.close()
   }

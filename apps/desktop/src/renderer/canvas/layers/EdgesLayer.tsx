@@ -6,6 +6,7 @@ import type { Store } from '../../store'
 import type { Point, Rect } from '../camera'
 import { EdgeChip } from '../EdgeChip'
 import { edgeEnd, edgePath } from '../geometry'
+import { isFar, lodOf } from '../lod'
 
 /** Below this zoom the tags on lines show only for selected pictures and lines, so a far view stays quiet. */
 const CHIPS_FROM = 0.35
@@ -82,10 +83,14 @@ export function EdgesLayer({
 }) {
   const linkFrom = link ? rectOf(link.from) : null
   const linkTo = link?.target ? rectOf(link.target) : null
+  // Between two pictures too small to tell apart, a line only says that they are linked: its tag could not be read, and
+  // its flow would keep animating across a view the user is only looking over.
+  const far = (e: Line) => isFar(lodOf(e.a.w * zoom, selected.has(e.from))) && isFar(lodOf(e.b.w * zoom, selected.has(e.to)))
   return (
     <>
       <svg className="edges" width="1" height="1" aria-hidden="true">
-        {edges.map(({ id, a, b, role, real }) => {
+        {edges.map((e) => {
+          const { id, a, b, role, real } = e
           const d = edgePath(a, b, role)
           return (
             <g
@@ -96,7 +101,7 @@ export function EdgesLayer({
             >
               {real && <path className="hit" d={d} />}
               <path className="line" d={d} />
-              <path className="flow" d={d} />
+              {!far(e) && <path className="flow" d={d} />}
             </g>
           )
         })}
@@ -114,7 +119,7 @@ export function EdgesLayer({
             (e) =>
               e.real &&
               link?.rewire !== e.id &&
-              (zoom >= CHIPS_FROM || edgeSelected === e.id || selected.has(e.from) || selected.has(e.to)),
+              (edgeSelected === e.id || (!far(e) && (zoom >= CHIPS_FROM || selected.has(e.from) || selected.has(e.to)))),
           )
           .map(({ id, a, b, role, to }) => {
             const tip = edgeEnd(b, role)

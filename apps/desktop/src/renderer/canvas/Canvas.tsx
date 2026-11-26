@@ -28,6 +28,7 @@ import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
 import { NodesLayer, type Dropping } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
+import { TITLES_GROW_BELOW } from './lod'
 import { createIndex } from './spatial'
 import { Mount } from './Mount'
 import { othersOf } from './RecipeBar'
@@ -390,6 +391,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         open && rect ? { rect, depth: open.depth, focus: open.focus, count: LAYERS.length } : undefined,
       )
       world.style.setProperty('--inv', String(1 / view.camera.z))
+      world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       rootRef.current?.classList.toggle('in-depth', !!open)
       sky.current?.view(view.camera.x, view.camera.y, view.camera.z)
