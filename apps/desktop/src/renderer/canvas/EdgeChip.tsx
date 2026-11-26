@@ -5,7 +5,7 @@
 import type { CSSProperties } from 'react'
 import { readImage, roleName, rolesFor, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
-import { roleHue } from '../labels'
+import { roleHue } from '@picreation/kernel/shared/roles'
 import { useStore, type Store } from '../store'
 import type { Point } from './camera'
 import { Chip, Field, MenuItem, Slider } from './controls'

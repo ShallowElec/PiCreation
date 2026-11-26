@@ -71,6 +71,7 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { Dispatcher } from './tools/dispatcher'
+import { registerReadTools } from './tools/read'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, recordInstall, Workspace } from './workspace'
@@ -310,6 +311,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port, tls) => listen(kernel, host, port, tls)))
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
+  registerReadTools(tools, { views, backends: () => backends.info(), budget: () => preferences().budget, spend, thumbnailAt })
   const projects = new Projects({
     workspace,
     prefs,
