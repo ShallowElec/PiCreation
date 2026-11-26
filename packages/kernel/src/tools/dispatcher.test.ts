@@ -10,6 +10,7 @@ import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { Project } from '../project'
+import type { RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { SpendGate, type Spending } from '../spend'
@@ -125,10 +126,10 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5) {
   }
   const a = add()
   const b = add()
-  const started: string[] = []
+  const started: { nodes: string[]; origin: RunOrigin }[] = []
   const spending: Spending = {
     bus: session.bus,
-    runs: { states: () => [], start: (nodes) => started.push(...nodes), origin: () => undefined },
+    runs: { states: () => [], start: (nodes, _kind, origin) => started.push({ nodes, origin }), origin: () => undefined },
     ledger: session.ledger,
     estimate: async () => [usd(price)],
     charged: () => [],
@@ -226,10 +227,20 @@ describe('Dispatcher', () => {
     expect(session.bus.document.nodes[a]).toBeDefined()
   })
 
-  it('starts runs through the gate as the caller, not as the person', async () => {
+  it('starts runs through the gate as the caller in its turn, not as the person', async () => {
     const { a, call, started } = await setup('accept', 0.5)
     await call('make', { items: ['p1'] })
-    expect(started).toEqual([a])
+    expect(started).toEqual([{ nodes: [a], origin: { actor: 'agent:a', turn: 't1' } }])
+  })
+
+  it('puts each call that ran in the ledger under the caller’s turn, with what it acted on', async () => {
+    const { a, call } = await setup('accept')
+    await call('rename', { items: ['p1'] }, { tier: 'read' })
+    await call('remove', { items: ['p1'] }, { tier: 'edit' })
+    expect(session.ledger.turn('t1').entries).toEqual([
+      expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '查看', cost: [] }),
+      expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '删除图片', targets: [a], cost: [] }),
+    ])
   })
 
   it.each([

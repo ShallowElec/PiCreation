@@ -36,10 +36,10 @@ export interface ToolContext extends CallerContext {
   /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
   grant(command: string): string
   /**
-   * Starts runs through the budget gate as the caller, weighed against its allowance; only a `run` call may. Refuses
-   * with the reason when the person says no.
+   * Starts runs through the budget gate as the caller, in its turn, weighed against its allowance; only a `run` call
+   * may. Refuses with the reason when the person says no.
    */
-  spend(request: Omit<SpendRequest, 'actor' | 'client'>): Promise<{ grant?: string }>
+  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn'>): Promise<{ grant?: string }>
 }
 
 interface ToolImage {

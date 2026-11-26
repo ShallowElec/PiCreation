@@ -41,7 +41,7 @@ export interface DispatcherOptions {
   grants: Grants
   spend: Pick<SpendGate, 'run'>
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
-  /** Reports a tool that failed in a way it did not name, which is a bug the person should see in the log. */
+  /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
   error(message: string): void
 }
 
@@ -114,13 +114,13 @@ export class Dispatcher {
       spend: (request) => {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
         return this.#options.spend.run(
-          { ...request, actor: caller.actor, ...(caller.client ? { client: caller.client } : {}) },
+          { ...request, actor: caller.actor, ...turnOf(caller), ...(caller.client ? { client: caller.client } : {}) },
           scope.allowance,
         )
       },
     }
+    const targets = def.targets?.(args, ctx) ?? []
     if (def.effect === 'destructive') {
-      const targets = def.targets?.(args, ctx) ?? []
       // A tool that names no targets is approved for nothing in particular, so it always asks.
       const planned =
         plan !== undefined && plan.turn === caller.turn && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
@@ -130,7 +130,21 @@ export class Dispatcher {
       }
       approved = true
     }
-    return cap(def, registry.schema(def), args, await def.run(args, ctx))
+    const result = await def.run(args, ctx)
+    // Every call goes in the turn's receipt. It costs nothing of its own here: what its runs spend is in their entries.
+    session.ledger
+      .add({
+        at: Date.now(),
+        actor: caller.actor,
+        ...turnOf(caller),
+        kind: 'tool',
+        title: def.title,
+        ...(targets.length ? { targets } : {}),
+        cost: [],
+        estimated: false,
+      })
+      .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
+    return cap(def, registry.schema(def), args, result)
   }
 
   #handlesOf(session: Session, actor: Actor): Handles {
@@ -141,6 +155,8 @@ export class Dispatcher {
     return handles
   }
 }
+
+const turnOf = ({ turn }: CallerContext): { turn?: string } => (turn === undefined ? {} : { turn })
 
 const VERB: Record<Effect, string> = {
   read: 'reads the project',
