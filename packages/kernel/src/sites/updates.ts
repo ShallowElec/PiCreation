@@ -30,11 +30,11 @@ export interface SiteUpdatesOptions {
 }
 
 /**
- * Whether the library has the newer version: a model downloaded from that page of the site at that version (another
- * model's versions may be named alike), or, for a site whose version of a file is its hash, a model with those bytes.
+ * Whether the library has the newer version: a model downloaded from that page of the site at that version, as another
+ * model's versions may be named alike.
  */
 const has = (models: ModelEntry[], siteId: string | undefined, { version, page }: ModelUpdate) =>
-  models.some((m) => m.sha256 === version || (m.source.siteId === siteId && m.source.page === page && m.source.version === version))
+  models.some((m) => m.source.siteId === siteId && m.source.page === page && m.source.version === version)
 
 export class SiteUpdates {
   readonly #options: SiteUpdatesOptions

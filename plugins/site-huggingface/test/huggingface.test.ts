@@ -1,6 +1,6 @@
 import { readSite } from '@picreation/plugin-api'
 import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
-import { lookupStep, matchPage, step } from '@picreation/kernel/sites/kit'
+import { matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
 import json from '../sites/huggingface.json' with { type: 'json' }
 import flux from './fixtures/huggingface-diffusers-repo.json' with { type: 'json' }
@@ -153,18 +153,6 @@ describe('Hugging Face', () => {
         folder: undefined,
       },
     ])
-  })
-
-  it.each([
-    ['a file the repo has', 'pixel-art-xl.safetensors', '4234637cb80c998f41e348e6a6cb6bc20d8d038b2b0f256b6129b3b5e353eef7'],
-    ['a file the repo no longer has', 'gone.safetensors', undefined],
-  ])('takes the hash on the default branch as the newest version of %s', async (_, path, version) => {
-    const updates = rule.updates!
-    const given = { ref: { repo: 'nerijs/pixel-art-xl', revision: 'old', path } }
-    expect(await lookupStep(rule, updates, given, {})).toEqual({ fetch: [{ name: 'model', url: `${API}?blobs=true` }] })
-    expect(await lookupStep(rule, updates, given, { model: { status: 200, body: pixelArt } })).toEqual({
-      found: version ? { page: PIXEL_ART, version } : { page: PIXEL_ART },
-    })
   })
 
   it.each(['../../escape.safetensors', '/etc/escape.safetensors'])(
