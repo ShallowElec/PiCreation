@@ -271,6 +271,7 @@ function CardFields({ model }: { model: ModelEntry }) {
             .join(' · ')}
         </small>
       )}
+      {source.mirror && <small>{source.site ? `来源：${source.site}（经 ${source.mirror} 下载）` : `经 ${source.mirror} 下载`}</small>}
       <span className="links">
         {source.page && (
           <a className="link" href={source.page} target="_blank" rel="noreferrer">

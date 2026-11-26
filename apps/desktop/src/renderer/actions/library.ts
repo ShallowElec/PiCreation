@@ -36,6 +36,8 @@ export const downloads = {
   cancel: (id: string) => api.cancelDownload(id).catch(failed),
   clear: () => api.clearDownloads().catch(failed),
   save: (net: NetSettings) => api.saveNetSettings(net).catch(failed),
+  /** Measures every source again; the speeds come back in `state.downloads.upstreams`. */
+  probe: () => api.probeMirrors().catch(failed),
 }
 
 /** The runtimes the app provides to plugins; their state is `state.components`. */
