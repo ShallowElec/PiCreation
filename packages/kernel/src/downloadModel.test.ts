@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
-import type { SiteOffer } from './shared/sites'
+import { SITE_ANSWER_LIMIT, type SiteOffer } from './shared/sites'
 
 const SITE = 'https://hub.example'
 const PLUGIN = 'test.hub'
@@ -70,6 +70,16 @@ const ODD: Record<string, (res: ServerResponse) => void> = {
   busy: (res) => res.writeHead(503).end(),
   private: (res) => res.writeHead(401).end(),
   missing: (res) => res.writeHead(404).end(),
+  signin: (res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<html>请登录</html>'),
+  // Says it is too large and sends no more, so reading it to the end would never finish.
+  declared: (res) => res.writeHead(200, { 'content-length': String(SITE_ANSWER_LIMIT + 1) }).write('{}'),
+  // Not JSON, so a body read whole would only come back as none.
+  streamed: (res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    const chunk = Buffer.alloc(1024 * 1024, 'x')
+    for (let sent = 0; sent <= SITE_ANSWER_LIMIT; sent += chunk.length) res.write(chunk)
+    res.end()
+  },
 }
 
 let dir = ''
@@ -236,7 +246,17 @@ describe('downloadModel', () => {
     await expect(kernel.siteOffer(`${SITE}/m/${id}`)).rejects.toThrow(message)
   })
 
-  it.each([['a model the site does not have', 'missing']])('finds no model in %s', async (_, id) => {
+  it.each([
+    ['a model the site does not have', 'missing'],
+    ['an answer that is not JSON, such as a sign-in page', 'signin'],
+  ])('finds no model in %s', async (_, id) => {
     expect(await kernel.siteOffer(`${SITE}/m/${id}`)).toEqual({ none: true })
+  })
+
+  it.each([
+    ['says so in its Content-Length', 'declared'],
+    ['is streamed without a length', 'streamed'],
+  ])('refuses an answer over 8 MiB that %s', async (_, id) => {
+    await expect(kernel.siteOffer(`${SITE}/m/${id}`)).rejects.toThrow('超过 8 MiB')
   })
 })
