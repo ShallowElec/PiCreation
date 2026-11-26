@@ -1,0 +1,243 @@
+import type { ProjectDocument } from '@picreation/core'
+import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import * as act from '../../actions'
+import { duration } from '../../motion'
+import { shell } from '../../shell'
+import { sparkleOutline } from '../../sparkle'
+import type { Store } from '../../store'
+import { fit, toWorld, type Point, type Rect } from '../camera'
+import { bounds } from '../geometry'
+import { incoming, type Incoming } from '../incoming'
+import type { Dropping, Picture } from '../layers/NodesLayer'
+import type { View } from '../view'
+import type { Sockets } from './useLinking'
+
+/** Room, in screen pixels, kept at the window's edges for pictures brought in; below them their bar opens. */
+const IN_VIEW = { side: 40, top: 40, bottom: 120 }
+
+interface Bring {
+  store: Store
+  view: View
+  doc: ProjectDocument
+  items: readonly Picture[]
+  byId: ReadonlyMap<string, Picture>
+  rootRef: RefObject<HTMLDivElement | null>
+  /** Whether the library shows. */
+  projectsRef: RefObject<{ shown: boolean }>
+  /** The picture being edited, the pictures being compared and the picture being written, each null when there is none. */
+  editingRef: RefObject<unknown>
+  comparingRef: RefObject<unknown>
+  draftRef: RefObject<unknown>
+  setSelection(ids: ReadonlySet<string>): void
+  /** Starts a new picture at `at`, described by `text`. */
+  draftWords(at: Point, text: string): void
+  socketUnder: Sockets['socketUnder']
+  local(e: { clientX: number; clientY: number }): Point
+}
+
+export interface BringIn {
+  /** Brings in what a paste or a drop holds, at `at` in the world: pictures, a recipe file, or words for a new picture. */
+  bringIn(what: Incoming, at: Point): void
+  /**
+   * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
+   * library shows.
+   */
+  busyElsewhere(): boolean
+  /** While something is dragged over the canvas: the glow where it will land, and the picture it would feed, if any. */
+  dropping: Dropping | null
+  /** For the canvas: dropping onto it, and dragging a picture's file out of it. */
+  handlers: {
+    onDragStart(e: React.DragEvent): void
+    onDragOver(e: React.DragEvent): void
+    onDragEnter(): void
+    onDragLeave(): void
+    onDrop(e: React.DragEvent): void
+  }
+  /** On an Alt press on a picture that has a file, makes its card draggable for this press; whether it did. */
+  armDragOut(e: React.PointerEvent): boolean
+  /** Ends the press that made a card draggable. */
+  releaseDragSource(): void
+}
+
+/** Pictures, recipes and words brought in by a paste or a drop, and pictures dragged out to other apps. */
+export function useBringIn(b: Bring): BringIn {
+  const {
+    store,
+    view,
+    doc,
+    items,
+    byId,
+    rootRef,
+    projectsRef,
+    editingRef,
+    comparingRef,
+    draftRef,
+    setSelection,
+    draftWords,
+    socketUnder,
+    local,
+  } = b
+
+  /** The part of the world in the window, short of its edges and of the room a bar takes under a picture. */
+  const inView = useCallback((): Rect => {
+    const { camera: c, viewport: v } = view
+    const top = toWorld(c, { x: IN_VIEW.side, y: IN_VIEW.top })
+    return { ...top, w: (v.w - 2 * IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - IN_VIEW.bottom) / c.z }
+  }, [view])
+
+  const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current || projectsRef.current.shown)
+
+  /**
+   * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
+   * with a little starlight. They are animated when they first show, before the browser paints them.
+   */
+  const bringing = useRef(0)
+  const awaited = useRef(new Set<string>())
+  const known = useRef<Set<string> | null>(null)
+  useLayoutEffect(() => {
+    const ids = new Set(items.map((i) => i.node.id))
+    const before = known.current
+    known.current = ids
+    if (!before) return
+    const arrived = [...ids].filter((id) => !before.has(id) && (bringing.current > 0 || awaited.current.has(id)))
+    // Pictures that found no room in sight bring the camera along, so they are never brought in unseen.
+    const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []))
+    const seen = inView()
+    if (
+      box &&
+      !projectsRef.current.shown &&
+      (box.x < seen.x || box.y < seen.y || box.x + box.w > seen.x + seen.w || box.y + box.h > seen.y + seen.h)
+    ) {
+      const z = view.camera.z
+      const dx = box.w > seen.w ? null : Math.min(0, seen.x + seen.w - box.x - box.w) || Math.max(0, seen.x - box.x)
+      const dy = box.h > seen.h ? null : Math.min(0, seen.y + seen.h - box.y - box.h) || Math.max(0, seen.y - box.y)
+      if (dx === null || dy === null) view.glide(fit(box, view.viewport, 120))
+      else view.glide({ ...view.camera, x: view.camera.x + dx * z, y: view.camera.y + dy * z }, 360)
+    }
+    const ms = duration('develop', 560)
+    arrived.forEach((id, i) => {
+      awaited.current.delete(id)
+      const pile = rootRef.current?.querySelector(`[data-node="${CSS.escape(id)}"] .pile`)
+      if (!ms || !pile) return
+      const delay = Math.min(i, 8) * 70
+      pile.animate(
+        [
+          { opacity: 0, transform: 'translateY(18px) scale(0.92)' },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: ms, delay, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+      )
+      setTimeout(
+        () => {
+          const box = pile.getBoundingClientRect()
+          sparkleOutline({ x: box.x, y: box.y, w: box.width, h: box.height }, 12)
+        },
+        delay + ms * 0.4,
+      )
+    })
+  }, [items, byId, inView, view, projectsRef, rootRef])
+
+  /** Waits for what bringing something in made, animates it in as it shows, and selects it. */
+  const arrive = useCallback(
+    async (made: Promise<string[]>) => {
+      bringing.current++
+      try {
+        const ids = await made
+        for (const id of ids) if (!known.current?.has(id)) awaited.current.add(id)
+        if (ids.length) setSelection(new Set(ids))
+      } finally {
+        bringing.current--
+      }
+    },
+    [setSelection],
+  )
+
+  const bringIn = (what: Incoming, at: Point) => {
+    if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at))
+    else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
+    else if (what.kind === 'pictures') {
+      const into = socketUnder(at)
+      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
+    } else draftWords(at, what.text)
+  }
+
+  const [dropping, setDropping] = useState<Dropping | null>(null)
+  const onDragOver = (e: React.DragEvent) => {
+    e.preventDefault()
+    const { items: dragged, types } = e.dataTransfer
+    const files = [...dragged].filter((i) => i.kind === 'file').length
+    const count = files || (['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
+    if (busyElsewhere() || !count) {
+      e.dataTransfer.dropEffect = 'none'
+      if (dropping) setDropping(null)
+      return
+    }
+    e.dataTransfer.dropEffect = 'copy'
+    const world = toWorld(view.camera, local(e))
+    const into = socketUnder(world)
+    // The sizes are not known until the pictures are read; most pictures are wider than tall.
+    const size = { w: act.NODE_SIZE, h: act.NODE_SIZE * 0.75 }
+    const sizes = Array.from({ length: Math.min(count, 24) }, () => size)
+    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView())
+    const next = { rects: places.map((p) => ({ ...p, ...size })), into }
+    if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
+  }
+  // Entering a picture leaves the canvas under it, so the drag has left only when every enter has had its leave.
+  const dragDepth = useRef(0)
+  const onDragEnter = () => void dragDepth.current++
+  const onDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (!dragDepth.current) setDropping(null)
+  }
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    dragDepth.current = 0
+    setDropping(null)
+    if (busyElsewhere()) return
+    const data = e.dataTransfer
+    const what = incoming([...data.files], (type) => data.getData(type))
+    if (what) bringIn(what, toWorld(view.camera, local(e)))
+  }
+
+  /**
+   * Alt + drag on a picture drags its file out of the window, to the desktop or another app; a plain drag still moves
+   * it. Only the desktop app can hand the system a file. The card becomes draggable for that one press.
+   */
+  const dragSource = useRef<HTMLElement | null>(null)
+  const releaseDragSource = () => {
+    if (dragSource.current) dragSource.current.draggable = false
+    dragSource.current = null
+  }
+  const armDragOut = (e: React.PointerEvent) => {
+    if (!(e.altKey && e.button === 0 && shell && !view.open && !editingRef.current)) return false
+    const target = e.target as Element
+    const card = target.closest('[data-node] .card')
+    const id = target.closest('[data-node]')?.getAttribute('data-node')
+    const p = id ? readImage(doc.nodes[id]) : null
+    if (!(card instanceof HTMLElement && p && shownResult(p))) return false
+    card.draggable = true
+    dragSource.current = card
+    return true
+  }
+  const onDragStart = (e: React.DragEvent) => {
+    const source = dragSource.current
+    if (!source || !(e.target instanceof Node) || !source.contains(e.target)) return
+    const id = source.closest('[data-node]')?.getAttribute('data-node')
+    releaseDragSource()
+    // The system's own drag takes over, with the file; the page's would carry only a picture of the card.
+    e.preventDefault()
+    const p = id ? readImage(doc.nodes[id]) : null
+    const shown = p && shownResult(p)
+    if (shell && p && shown) void shell.dragOut(store.state.project.dir, shown.asset, p.name).catch(act.failed)
+  }
+
+  return {
+    bringIn,
+    busyElsewhere,
+    dropping,
+    handlers: { onDragStart, onDragOver, onDragEnter, onDragLeave, onDrop },
+    armDragOut,
+    releaseDragSource,
+  }
+}
