@@ -1,5 +1,5 @@
-// The plugin host process: activates each plugin's host entry in turn, keeps the backends they register, and answers
-// the kernel's calls to them. The kernel forks it with an IPC channel.
+// A plugin's process: activates the plugin's host entry, keeps the backends it registers, and answers the kernel's
+// calls to them. The kernel forks one per plugin with host code, with an IPC channel.
 import type {
   Backend,
   ComponentId,
@@ -10,6 +10,7 @@ import type {
   ModelEntry,
   ModelLibrary,
   PluginContext,
+  PluginModule,
   Progress,
 } from '@picreation/plugin-api'
 import { randomUUID } from 'node:crypto'
@@ -20,8 +21,10 @@ import { extract } from '../extract.ts'
 import { activatePlugin } from './activate.ts'
 import type { HostedPlugin, HostMessage, KernelMessage } from './protocol.ts'
 
-/** One slow plugin must not stall the others. A synchronous endless loop still does; only a process boundary would stop it. */
+/** A plugin whose activation never settles is reported as failed rather than left starting. */
 const ACTIVATE_TIMEOUT_MS = 10_000
+/** How long a plugin's `deactivate` may take before its process exits anyway; the kernel's grace allows for this. */
+const DEACTIVATE_TIMEOUT_MS = 5_000
 /** A download changes the library many times a second; the kernel and the page need it a few times a second at most. */
 const LIBRARY_EVERY_MS = 250
 
@@ -263,23 +266,57 @@ async function libraryCall(message: Extract<KernelMessage, { type: 'library-call
   }
 }
 
-// Without the kernel nobody can use the plugins, and a host left behind would keep their engines running.
+/** The plugin's module once it activated, and its id for log lines. */
+let activated: { id: string; module: PluginModule } | undefined
+
+/** Gives the plugin its `deactivate`, at most DEACTIVATE_TIMEOUT_MS, then exits whatever it did. */
+async function deactivate(): Promise<never> {
+  if (activated?.module.deactivate) {
+    const { id, module } = activated
+    let timer: NodeJS.Timeout | undefined
+    try {
+      await Promise.race([
+        module.deactivate?.(),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, DEACTIVATE_TIMEOUT_MS)
+        }),
+      ])
+    } catch (error) {
+      // The process exits next either way; the line says why the plugin may have left something behind. It is waited
+      // for, since exiting drops what the channel has not written yet.
+      const line: HostMessage = {
+        type: 'log',
+        id,
+        level: 'error',
+        message: `deactivate failed: ${error instanceof Error ? error.message : String(error)}`,
+      }
+      await new Promise((resolve) => (process.send ? process.send(line, resolve) : resolve(undefined)))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  process.exit()
+}
+
+// Without the kernel nobody can use the plugin, and a process left behind would keep its engines running.
 process.on('disconnect', () => process.exit())
 
 process.on('message', (data: KernelMessage) => {
   switch (data.type) {
-    case 'activate':
-      void (async () => {
-        for (const plugin of data.plugins) {
-          send({ type: 'activating', id: plugin.id })
-          try {
-            await activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS)
-            send({ type: 'activated', id: plugin.id })
-          } catch (error) {
-            send({ type: 'failed', id: plugin.id, reason: error instanceof Error ? error.message : String(error) })
-          }
-        }
-      })()
+    case 'activate': {
+      const { plugin } = data
+      send({ type: 'activating', id: plugin.id })
+      activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS).then(
+        (module) => {
+          activated = { id: plugin.id, module }
+          send({ type: 'activated', id: plugin.id })
+        },
+        (error: unknown) => send({ type: 'failed', id: plugin.id, reason: error instanceof Error ? error.message : String(error) }),
+      )
+      break
+    }
+    case 'deactivate':
+      void deactivate()
       break
     case 'settings':
       settings.set(data.id, data.settings)

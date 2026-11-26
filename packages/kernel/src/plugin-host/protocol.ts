@@ -1,4 +1,4 @@
-/** Messages between the kernel and the plugin host process. */
+/** Messages between the kernel and a plugin's process. */
 import type {
   BackendCatalog,
   CheckResult,
@@ -33,8 +33,10 @@ export interface HostedPlugin {
 
 /** kernel → host. */
 export type KernelMessage =
-  /** Activate these plugins, in order. */
-  | { type: 'activate'; plugins: HostedPlugin[] }
+  /** Activate the process's plugin. */
+  | { type: 'activate'; plugin: HostedPlugin }
+  /** Call the plugin's `deactivate` and exit. */
+  | { type: 'deactivate' }
   /** The user changed a plugin's settings. */
   | { type: 'settings'; id: string; settings: Record<string, unknown> }
   /** The user saved or removed one of a plugin's credentials; these are all of them now. */
@@ -70,7 +72,7 @@ export type KernelMessage =
   /** The proxy every request goes through, empty for none; sent before `activate` and when the user changes it. */
   | { type: 'proxy'; proxy: string }
 
-/** host → kernel. `activating` comes before a plugin's other messages, so the kernel knows which plugin a crash happened in. */
+/** host → kernel. `activating` comes before the plugin's other messages. */
 export type HostMessage =
   | { type: 'activating'; id: string }
   | { type: 'log'; id: string; message: string; level: LogLevel }

@@ -50,7 +50,7 @@ export type {
   Price,
   Progress,
 } from './backend'
-export type { LogLevel, PluginContext } from './plugin'
+export type { LogLevel, PluginContext, PluginModule } from './plugin'
 export type { Json, ProviderHooks } from './provider'
 export type { ComponentId, DownloadOptions, PluginServices } from './services'
 export type { Library, LibraryItem, LibraryKind, LibraryState } from './library'

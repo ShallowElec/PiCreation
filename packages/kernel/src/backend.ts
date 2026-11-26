@@ -128,7 +128,8 @@ export interface PluginCredentials {
   missing?: string
 }
 
-const nothing = (problem: string): BackendCatalog => ({
+/** A catalog that offers nothing, saying why. */
+export const nothing = (problem: string): BackendCatalog => ({
   ready: false,
   problem,
   models: [],
@@ -290,6 +291,8 @@ function validOutputs(made: Made, dir: string): Made {
 
 export class Backends {
   readonly #catalogs = new Map<string, BackendCatalog>()
+  /** The backends that have reported at least once; one that later drops out is not starting again. */
+  readonly #reported = new Set<string>()
   readonly #libraries = new Map<string, LibraryState>()
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
@@ -321,8 +324,10 @@ export class Backends {
 
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
-    if (catalog) this.#catalogs.set(backend, catalog)
-    else this.#catalogs.delete(backend)
+    if (catalog) {
+      this.#catalogs.set(backend, catalog)
+      this.#reported.add(backend)
+    } else this.#catalogs.delete(backend)
     for (const wake of this.#waiting) wake()
     this.#emit()
   }
@@ -372,7 +377,10 @@ export class Backends {
     const declared = this.#declared.find((d) => d.id === this.#active)
     const library = this.#libraries.get(this.#active)
     const catalog = this.#catalogOf(this.#active)
-    const others = this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready)
+    // The active backend's models come first and give a new picture its model; until it has reported or cannot, another
+    // backend that was quicker to start must not stand in for it.
+    const starting = declared !== undefined && !this.#reported.has(this.#active)
+    const others = !starting ? this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready) : []
     const models = [{ id: this.#active, catalog }, ...others.map((d) => ({ id: d.id, catalog: this.#catalogOf(d.id) }))].flatMap(
       ({ id, catalog: c }) => c.models.map((m) => ({ ...m, capabilities: m.capabilities ?? c.capabilities, backend: id })),
     )

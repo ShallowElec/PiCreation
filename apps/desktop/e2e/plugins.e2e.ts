@@ -14,15 +14,21 @@ async function launch(pluginDir: string) {
 }
 
 /**
- * Waits for the plugin host's restarts one at a time: each wait then covers one host start (about 1 s, at most 1.6 s
- * with eight workers), or the app's start and the first (at most 3.1 s). All of them in one wait come close to or past
- * the poll's 5 s, as app start and four host starts take 5.2 s on the median.
+ * Waits for a plugin's three crashes one at a time: restarted after 1 s, after 2 s, then left off. Each wait then
+ * covers one backoff and one process start, or the app's start and the plugin's first; all of them in one wait would
+ * come close to the poll's 5 s.
  */
-async function restarts(lines: string[], count: number) {
-  for (let n = 1; n <= count; n++) await expect.poll(() => lines).toContain(`[kernel] plugin host exited with code 3; restarting (${n}/3)`)
+async function struck(lines: string[], plugin: string) {
+  for (const line of [
+    `[kernel] plugin ${plugin} exited with code 3; restarting in 1 s`,
+    `[kernel] plugin ${plugin} exited with code 3; restarting in 2 s`,
+    `[kernel] plugin ${plugin} exited with code 3; 3 crashes in 10 min, so it stays off`,
+  ]) {
+    await expect.poll(() => lines).toContain(line)
+  }
 }
 
-test('activates valid plugins in the plugin host and reports the ones that fail, without stopping the app', async () => {
+test('activates valid plugins, each in its own process, and reports the ones that fail, without stopping the app', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
     await expect.poll(() => lines).toContain('[kernel] activated plugin test.good')
@@ -35,27 +41,21 @@ test('activates valid plugins in the plugin host and reports the ones that fail,
   }
 })
 
-test('turns off a plugin that crashes the host while activating twice, and activates the others after the restarts', async () => {
+test('turns off a plugin that crashes while activating three times, and the other plugin keeps its one process', async () => {
   const { app, lines } = await launch(fixtures('crashing'))
   try {
-    await restarts(lines, 2)
-    await expect.poll(() => lines).toContain('[kernel] activated plugin test.good')
-    expect(lines).toContain('[kernel] plugin test.crash was activating during 2 host crashes; it stays off')
-    expect(lines.filter((l) => l.includes('restarting ('))).toEqual([
-      '[kernel] plugin host exited with code 3; restarting (1/3)',
-      '[kernel] plugin host exited with code 3; restarting (2/3)',
-    ])
+    await struck(lines, 'test.crash')
+    expect(lines.filter((l) => l === '[kernel] activated plugin test.good')).toHaveLength(1)
   } finally {
     await app.close()
   }
 })
 
-test('restarts a host that keeps crashing after activation three times, then leaves it stopped', async () => {
+test('restarts a plugin that crashes after activating, and leaves it off after its third crash', async () => {
   const { app, lines } = await launch(fixtures('crash-later'))
   try {
-    await restarts(lines, 3)
-    await expect.poll(() => lines).toContain('[kernel] plugin host exited with code 3; not restarting after 3 restarts')
-    expect(lines.filter((l) => l.includes('restarting ('))).toHaveLength(3)
+    await struck(lines, 'test.later')
+    expect(lines.filter((l) => l === '[kernel] activated plugin test.later')).toHaveLength(3)
     await expect((await app.firstWindow()).locator('canvas.sky')).toBeVisible()
   } finally {
     await app.close()
