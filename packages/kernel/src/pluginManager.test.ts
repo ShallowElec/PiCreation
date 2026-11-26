@@ -62,9 +62,11 @@ const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MOD
 
 /**
  * Handles `add`, `send` and `burst` for the page, and handled `gone` only until it stopped. `send(kind)` emits topic
- * `t` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more.
+ * `t` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more, `deep` an array
+ * nested 2,000 deep.
  */
-const UI = `const PAYLOADS = { fits: 'x'.repeat(${256 * 1024 - 2}), over: 'x'.repeat(${256 * 1024 - 1}), map: new Map([[1, 2]]), none: undefined }
+const UI = `const deep = () => { let v = []; for (let i = 0; i < 2000; i++) v = [v]; return v }
+const PAYLOADS = { fits: 'x'.repeat(${256 * 1024 - 2}), over: 'x'.repeat(${256 * 1024 - 1}), map: new Map([[1, 2]]), none: undefined, deep: deep() }
 export function activate(context) {
   context.handle('add', (a, b) => a + b)
   context.handle('gone', () => 'still here')()
@@ -213,6 +215,7 @@ describe('PluginManager', () => {
       ['over', [], ['event t dropped: its payload is 257 KB as JSON, over the 256 KB limit']],
       ['map', [], ['event t dropped: its payload is not JSON']],
       ['none', [], ['event t dropped: its payload is not JSON']],
+      ['deep', [], ['event t dropped: its payload is not JSON']],
     ])('an event whose payload is %s reaches the pages only when it is JSON of at most 256 KB', async (kind, heard, logged) => {
       const { plugins, logs, events } = await start({ ui: UI })
       const add = vi.spyOn(logs, 'add')

@@ -40,14 +40,14 @@ const JSON_VALUE = z.json()
  * see as the plugin sent it.
  */
 function jsonBytes(value: unknown): number | undefined {
-  let text: string | undefined
   try {
-    text = JSON.stringify(value)
+    const text = JSON.stringify(value)
+    return text !== undefined && JSON_VALUE.safeParse(value).success ? Buffer.byteLength(text) : undefined
   } catch {
-    // A cycle or a BigInt: not JSON, which is the answer.
+    // A cycle or a BigInt, or nesting deeper than the check can recurse (it overflows the stack at about 1,500 levels,
+    // which a plugin's message can carry): not JSON, which is the answer.
     return undefined
   }
-  return text !== undefined && JSON_VALUE.safeParse(value).success ? Buffer.byteLength(text) : undefined
 }
 
 /** One plugin's events on their way to the pages: when the last went, and the newest payload of each topic waiting. */
