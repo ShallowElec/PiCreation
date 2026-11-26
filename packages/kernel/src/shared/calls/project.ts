@@ -15,7 +15,8 @@ export const projectCalls = {
   newProject: call('manage').returns(),
   /** Opens the project in `dir`, making one there when it has none; pages hear `project` and load it. */
   openProject: call('manage', absolutePath('项目文件夹')).returns(),
-  renameProject: call('manage', z.string().trim().min(1, 'a project needs a name')).returns(),
+  /** Renames the project in `dir`, the open one without it. */
+  renameProject: call('manage', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
   /** Makes new projects in `dir` from now on; returns it. */
   moveProjects: call('manage', absolutePath('项目位置')).returns<string>(),
   /** Every project in the projects folder and every one opened from elsewhere, those opened last first. */

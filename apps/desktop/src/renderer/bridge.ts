@@ -90,6 +90,12 @@ export const api: Api = {
   },
 }
 
+/** Sends a project file to the kernel for `importProject`; returns the upload id it answers. */
+export async function uploadProject(file: Blob): Promise<string> {
+  const res = await fetch('/projects/import', { method: 'POST', body: file })
+  return ((await answer(res)) as { upload: string }).upload
+}
+
 /** Listens for the event stream dropping (`false`) and coming back (`true`). */
 export function onConnection(listener: (online: boolean) => void): void {
   connection.add(listener)

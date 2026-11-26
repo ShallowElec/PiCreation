@@ -5,7 +5,8 @@
  * the model sites, downloads while there are any, the log and settings, and what plugins place in menu `star.row`;
  * most open a small panel above the row. The row is that menu's entries in the contributions index, the app's first
  * (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the star while
- * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx).
+ * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx). The
+ * first page of a project just imported shows above the row what it lacks (ImportNotice.tsx).
  */
 import { motion } from '@picreation/starry'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
@@ -32,6 +33,7 @@ import { useKeymap, useMenu } from '../registry'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
+import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
 import { SettingsCard } from './settings/SettingsCard'
 import { SitesFlyout } from './SitesFlyout'
@@ -54,6 +56,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
   const [carded, setCarded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
+  const [imported, setImported] = useState(act.importedReport)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   const library = useStore(store, (s) => s.library)
@@ -110,6 +113,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       label: '打开其他位置的项目…',
       icon: <icon.FolderOpen />,
       onClick: () => void act.openProject().catch(act.failed),
+    },
+    importProject: {
+      label: '导入项目文件',
+      icon: <icon.Import />,
+      onClick: () => void act.projects.importPicked().catch(act.failed),
     },
     undo: {
       label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '没有可撤销的',
@@ -259,6 +267,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             <LogPanel store={store} />
           </Flyout>
         )}
+        {/* It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. */}
+        {!carded && !panel && imported && <ImportNotice report={imported} close={() => setImported(null)} />}
       </div>
       {card && (
         <SettingsCard
@@ -464,7 +474,14 @@ function Toasts() {
   return (
     <div className="toasts" role="status">
       {toasts.map((t) => (
-        <p key={t.id}>{t.text}</p>
+        <p key={t.id}>
+          {t.text}
+          {t.action && (
+            <button className="link" onClick={t.action.run}>
+              {t.action.label}
+            </button>
+          )}
+        </p>
       ))}
     </div>
   )

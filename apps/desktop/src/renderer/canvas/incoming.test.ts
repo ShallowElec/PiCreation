@@ -40,6 +40,11 @@ describe('what a paste or a drop brings', () => {
     expect(incoming([], data({ 'text/plain': text }))?.kind).toBe(kind)
   })
 
+  it('treats a dropped .picreation file as a project import', () => {
+    const bundle = new File([new Uint8Array([0x50, 0x4b])], '海边 2026年11月26日.PiCreation')
+    expect(incoming([png, bundle], data({}))).toEqual({ kind: 'project', file: bundle })
+  })
+
   it('brings nothing for empty data', () => {
     expect(incoming([], data({ 'text/plain': '  ' }))).toBeNull()
   })

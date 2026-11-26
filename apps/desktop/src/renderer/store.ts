@@ -201,6 +201,17 @@ export class Store {
   }
 }
 
+/** What this page asked for that opens a project and answers what the next page needs; reloading waits for it. */
+let opening: Promise<unknown> = Promise.resolve()
+
+/**
+ * Holds the reload on `project` until `call` settles: the kernel tells pages about the project it opened before it
+ * answers the call that opened it, and the reload would cut that answer off. Its failure is the caller's to show.
+ */
+export function reloadAfter(call: Promise<unknown>): void {
+  opening = Promise.allSettled([call])
+}
+
 /**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
@@ -214,7 +225,7 @@ export async function connect(): Promise<Store> {
   api.on('update', (update) => (store ? store.update(update) : early.push(update)))
   keepSlices((patch) => (store ? store.set(patch) : (earlySlices = { ...earlySlices, ...patch })))
   api.on('error', toast)
-  api.on('project', () => location.reload())
+  api.on('project', () => void opening.then(() => location.reload()))
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
   onConnection((online) => {

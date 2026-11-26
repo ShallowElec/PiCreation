@@ -1,20 +1,11 @@
 import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-  BUNDLE_EXTENSION,
-  bundleOf,
-  hasModel,
-  neededModels,
-  receiveUpload,
-  saveBundle,
-  unpackBundle,
-  uploadPath,
-  usedPlugins,
-  writeBundle,
-} from '../bundle'
+import type { ProjectDocument } from '@picreation/core'
+import { bundleOf, hasModel, neededModels, receiveUpload, saveBundle, unpackBundle, uploadPath, usedPlugins, writeBundle } from '../bundle'
 import { freeName } from '../delivery'
 import type { KernelParts } from '../parts'
-import type { bundleCalls } from '../shared/calls/bundle'
+import type { Project } from '../project'
+import { BUNDLE_EXTENSION, type bundleCalls } from '../shared/calls/bundle'
 import { cleanName, day } from '../shared/delivery'
 import { IMAGE } from '../shared/image'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -24,7 +15,18 @@ import type { PreparedDownloads } from './delivery'
 const uploadsOf = (dataDir: string): string => join(dataDir, 'uploads')
 
 export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
-  const { version, dataDir, current, workspace, backends, library, contributions, plugins, openProject } = parts
+  const { version, dataDir, current, workspace, projects, backends, library, contributions, plugins, openProject } = parts
+
+  /** The project in `dir`, the open one without it, and its document as its file has it: a bundle is read from the file. */
+  async function saved(dir: string | undefined): Promise<{ project: Project; document: ProjectDocument }> {
+    if (dir !== undefined && !projects.isOpen(dir)) {
+      const project = await projects.other(dir, version)
+      return { project, document: project.document }
+    }
+    const s = current()
+    await s.project.save(s.bus.document)
+    return { project: s.project, document: s.bus.document }
+  }
 
   async function unpack(archive: string) {
     const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
@@ -41,22 +43,20 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
   }
 
   return {
-    async exportProject({ folder }) {
-      const s = current()
-      // What is bundled is project.json as saved, so the last change must be in it.
-      await s.project.save(s.bus.document)
+    async exportProject({ folder, dir }) {
+      const { project, document } = await saved(dir)
       const info = backends.info()
       const bundle = await bundleOf({
-        dir: s.project.dir,
+        dir: project.dir,
         app: version,
-        assetPath: (id) => s.project.assetPath(id),
-        models: neededModels(s.bus.document, info, library.list()),
-        plugins: usedPlugins(s.bus.document, info, {
+        assetPath: (id) => project.assetPath(id),
+        models: neededModels(document, info, library.list()),
+        plugins: usedPlugins(document, info, {
           nodeTypes: contributions.list('nodeTypes'),
           backends: contributions.list('backends', { enabled: true }),
         }),
       })
-      const base = `${s.project.name} ${day(new Date())}`
+      const base = `${project.name} ${day(new Date())}`
       if (folder !== undefined) {
         const path = join(folder, `${await freeName(folder, base, BUNDLE_EXTENSION)}.${BUNDLE_EXTENSION}`)
         await saveBundle(bundle, path)
