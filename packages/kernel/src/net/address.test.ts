@@ -17,6 +17,7 @@ describe('isPublicAddress', () => {
     ['localhost', false],
     ['93.184.215.14', true],
     ['172.32.0.1', true],
+    ['198.18.0.5', true],
     ['::ffff:93.184.215.14', true],
     ['2606:4700::1111', true],
   ])('%s is public: %s', (address, expected) => {

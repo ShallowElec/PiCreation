@@ -4,7 +4,11 @@
  */
 import { BlockList, isIP } from 'node:net'
 
-/** This machine, private and shared networks, link-local, documentation, benchmarking, multicast and reserved ranges. */
+/**
+ * This machine, private and shared networks, link-local, documentation, multicast and reserved ranges. Benchmarking's
+ * 198.18.0.0/15 stays open: it is neither this machine nor a network the user is on, and proxies in fake-ip mode (Clash,
+ * mihomo) answer every name with an address from it, so closing it would refuse every page on their machines.
+ */
 const NOT_PUBLIC: [string, number, 'ipv4' | 'ipv6'][] = [
   ['0.0.0.0', 8, 'ipv4'],
   ['10.0.0.0', 8, 'ipv4'],
@@ -15,7 +19,6 @@ const NOT_PUBLIC: [string, number, 'ipv4' | 'ipv6'][] = [
   ['192.0.0.0', 24, 'ipv4'],
   ['192.0.2.0', 24, 'ipv4'],
   ['192.168.0.0', 16, 'ipv4'],
-  ['198.18.0.0', 15, 'ipv4'],
   ['198.51.100.0', 24, 'ipv4'],
   ['203.0.113.0', 24, 'ipv4'],
   ['224.0.0.0', 4, 'ipv4'],
