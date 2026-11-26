@@ -11,10 +11,14 @@ import { allowsHost } from './api.mjs'
 
 const WAIVERS = 'scan-waivers.json'
 /**
- * Test code is not packed into a plugin's archive, so the rules on what a plugin does when it runs skip it; the rules
- * on hidden code do not.
+ * Whether a file of a plugin folder (its path relative to the folder, with `/`) is test code, which a plugin's archive
+ * leaves out: a `test/` folder or a `*.test.*` file. The rules on what a plugin does when it runs skip only these; the
+ * rules on hidden code do not. Packing must leave out these files and no others (by this predicate, not a copy of it),
+ * or the archive ships code the scan let through.
  */
-const TESTS = /(^|\/)(test|tests|fixtures|__snapshots__)\/|\.(test|spec)\.[cm]?[jt]sx?$/
+const isTest = (file) => /(^|\/)test\/|\.test\.[^./]+$/.test(file)
+/** Files that may be binary, as no code is: images, fonts and model weights. One without a NUL byte is read as text. */
+const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|safetensors|gguf|onnx|ckpt|pt|pth)$/i
 /** Words of a command, as typed or as items of an argument array: `pip install`, `'pnpm', ['add'`. */
 const SEP = `['"\`\\s,[]+`
 /** A lock that pins every artifact by its SHA-256, which is what an install should run from. */
@@ -22,7 +26,7 @@ const LOCKS = /(^|\/)uv\.lock$/
 
 /**
  * Each rule: what it looks for (`patterns`, matched per line unless `whole`), and which files it skips. `undeclared-host`
- * also needs the manifest, so it is applied apart.
+ * also needs the manifest, and `link` and `binary` are about the file rather than its text, so they are applied apart.
  */
 export const RULES = {
   eval: {
@@ -36,7 +40,7 @@ export const RULES = {
   'process-or-socket': {
     text: 'imports node:child_process or node:net outside tests: programs run through the kernel',
     patterns: [/(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](node:)?(child_process|net)['"]/],
-    skip: (file) => TESTS.test(file),
+    skip: isTest,
   },
   'unpinned-install': {
     text: 'installs packages that no lock pins by hash',
@@ -47,7 +51,7 @@ export const RULES = {
       /\bgit\+(https?|ssh|git):\/\//,
       /\bhttps?:\/\/[^\s'"`]+\.whl\b/,
     ],
-    skip: (file) => TESTS.test(file) || LOCKS.test(file),
+    skip: (file) => isTest(file) || LOCKS.test(file),
   },
   blob: {
     text: 'carries a base64 or hex blob over 4 KB',
@@ -56,7 +60,13 @@ export const RULES = {
   },
   'undeclared-host': {
     text: 'names a host that capabilities.net does not allow',
-    skip: (file) => TESTS.test(file),
+    skip: isTest,
+  },
+  link: {
+    text: 'is a symbolic link or other special file: a plugin folder is packed and run as it is, so it holds plain files only',
+  },
+  binary: {
+    text: 'holds a NUL byte, so the scan cannot read it: only images, fonts and model weights may be binary',
   },
 }
 
@@ -69,17 +79,29 @@ function hostOf(authority) {
   return name && !/[$*%{]/.test(name) ? name : undefined
 }
 
-/** Every file of the plugin that the scan reads: not node_modules, links, Markdown, binaries or the waivers. */
+/**
+ * Every file of the plugin that the scan reads as text (not node_modules, Markdown, the waivers or binary images, fonts
+ * and models), and the findings about files it cannot read, links and other binary files, which would ship unscanned.
+ */
 async function files(dir) {
   const found = []
+  const unread = []
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
     const file = relative(dir, path).split(sep).join('/')
-    if (!entry.isFile() || file.split('/').includes('node_modules') || file.endsWith('.md') || file === WAIVERS) continue
+    if (entry.isDirectory() || file.split('/').includes('node_modules')) continue
+    if (!entry.isFile()) {
+      unread.push({ rule: 'link', file, line: 1, text: entry.isSymbolicLink() ? 'symbolic link' : 'special file' })
+      continue
+    }
+    if (file.endsWith('.md') || file === WAIVERS) continue
     const bytes = await readFile(path)
-    if (!bytes.includes(0)) found.push({ file, text: bytes.toString('utf8') })
+    const nul = bytes.indexOf(0)
+    if (nul === -1) found.push({ file, text: bytes.toString('utf8') })
+    else if (!BINARY.test(file)) unread.push({ rule: 'binary', file, line: lineAt(bytes.toString('latin1'), nul), text: 'NUL byte' })
   }
-  return found.sort((a, b) => a.file.localeCompare(b.file))
+  const byFile = (a, b) => a.file.localeCompare(b.file)
+  return { found: found.sort(byFile), unread: unread.sort(byFile) }
 }
 
 const lineAt = (text, index) => text.slice(0, index).split('\n').length
@@ -150,7 +172,8 @@ async function waiversOf(dir) {
 export async function scan(dir) {
   const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
   const { waivers, problems } = await waiversOf(dir)
-  const all = (await files(dir)).flatMap((f) => findingsIn(f, manifest))
+  const { found, unread } = await files(dir)
+  const all = [...unread, ...found.flatMap((f) => findingsIn(f, manifest))]
   const covers = (w, f) => w.rule === f.rule && w.file === f.file
   for (const w of waivers) {
     if (!all.some((f) => covers(w, f))) problems.push(`${WAIVERS}: ${w.rule} in ${w.file} matches nothing; remove the waiver`)

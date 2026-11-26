@@ -26,7 +26,7 @@ Code gets unit tests beside it (`*.test.ts`), which run without network, GPU or 
 
 A pull request runs the plugin checks (`.github/workflows/plugins.yml`) on each plugin folder it changes: the manifest, the licence and the owner, the static scan below, then types, lint, unit tests and the contract test. Run them locally with `node .github/scripts/plugins/check.mjs <folder>...`.
 
-The scan (`.github/scripts/plugins/scan.mjs`) refuses:
+The scan (`.github/scripts/plugins/scan.mjs`) refuses the following. Tests are `test/` folders and `*.test.*` files, which are what a plugin's archive leaves out.
 
 | Rule                | What it finds                                                                                                                                                                 |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,6 +36,8 @@ The scan (`.github/scripts/plugins/scan.mjs`) refuses:
 | `unpinned-install`  | outside tests, installing packages: `pip install` without `--require-hashes`, `uv add`, `npm`/`pnpm`/`yarn` installs, `git+` URLs, direct `.whl` URLs; a `uv.lock` is allowed |
 | `blob`              | a base64 or hex blob over 4 KB                                                                                                                                                |
 | `undeclared-host`   | in a plugin with host code, a URL outside tests whose host `capabilities.net` does not allow                                                                                  |
+| `link`              | a symbolic link or other special file                                                                                                                                         |
+| `binary`            | a file with a NUL byte that is not an image, font or model weights                                                                                                            |
 
 A plugin installs nothing at run time that no lock pins by hash: Python packages come from a `uv.lock` (`uv sync --frozen`), and programs and runtimes from the app (`context.components`).
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -12,12 +12,12 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** A plugin with host code that may reach api.example.com, and these files. */
+/** A plugin with host code that may reach api.example.com, and these files; `{ link }` makes a symbolic link. */
 async function plugin(files) {
   const manifest = { host: 'host/index.ts', capabilities: { net: { hosts: ['api.example.com'], reason: '调用接口' } } }
   for (const [file, text] of Object.entries({ 'manifest.json': JSON.stringify(manifest), ...files })) {
     await mkdir(dirname(join(dir, file)), { recursive: true })
-    await writeFile(join(dir, file), text)
+    await (typeof text === 'string' ? writeFile(join(dir, file), text) : symlink(text.link, join(dir, file)))
   }
   return scan(dir)
 }
@@ -28,6 +28,7 @@ const rulesOf = (report) => report.findings.map((f) => f.rule)
 const cases = [
   ['eval', ['host/index.ts', 'const run = eval(source)'], ['host/index.ts', 'const run = evaluate(source)']],
   ['eval', ['host/index.ts', 'const run = new Function("a", body)'], ['host/index.ts', 'const run = (a) => a']],
+  ['eval', ['assets/icon.png', 'eval(source)'], ['assets/icon.png', '\x89PNG\r\n\x1a\n\0\0\0\rIHDR eval(source)']],
   ['dynamic-import', ['host/index.ts', 'const m = await import(name)'], ['host/index.ts', "const m = await import('./other.ts')"]],
   ['dynamic-import', ['host/index.ts', 'const m = require(`./${name}`)'], ['host/index.ts', "const m = require('node:fs')"]],
   [
@@ -39,6 +40,11 @@ const cases = [
     'process-or-socket',
     ['host/port.ts', "import { createServer } from 'net'"],
     ['test/fake.ts', "import { createServer } from 'node:net'"],
+  ],
+  [
+    'process-or-socket',
+    ['host/fixtures/run.ts', "import { spawn } from 'node:child_process'"],
+    ['test/fixtures/run.ts', "import { spawn } from 'node:child_process'"],
   ],
   [
     'unpinned-install',
@@ -59,6 +65,8 @@ const cases = [
   ],
   ['blob', ['host/data.ts', `export const data = '${'Qk'.repeat(2100)}'`], ['host/data.ts', `export const data = '${'Qk'.repeat(1900)}'`]],
   ['blob', ['host/key.ts', `${'QUJD'.repeat(16)}\n`.repeat(70)], ['host/key.ts', `${'QUJD'.repeat(16)}\n`.repeat(50)]],
+  ['binary', ['host/nul.ts', "import { spawn } from 'node:child_process'\n// \0"], ['host/nul.ts', "import './run.ts'\n"]],
+  ['link', ['host/link.ts', { link: '../../outside.ts' }], ['host/link.ts', 'export {}']],
   [
     'undeclared-host',
     ['host/index.ts', "fetch('https://evil.example.org/x')"],

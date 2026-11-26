@@ -26,7 +26,7 @@
 
 PR 会对改到的每个插件文件夹运行插件检查（`.github/workflows/plugins.yml`）：manifest、许可证和负责人，下面的静态扫描，然后是类型检查、lint、单元测试和契约测试。本地运行：`node .github/scripts/plugins/check.mjs <文件夹>...`。
 
-静态扫描（`.github/scripts/plugins/scan.mjs`）拒绝：
+静态扫描（`.github/scripts/plugins/scan.mjs`）拒绝下面这些。测试指 `test/` 文件夹和 `*.test.*` 文件，也就是插件归档里不打包的部分。
 
 | 规则                | 查找的内容                                                                                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,6 +36,8 @@ PR 会对改到的每个插件文件夹运行插件检查（`.github/workflows/p
 | `unpinned-install`  | 测试以外安装软件包：不带 `--require-hashes` 的 `pip install`、`uv add`、`npm`/`pnpm`/`yarn` 安装、`git+` 地址、直接的 `.whl` 地址；`uv.lock` 不算 |
 | `blob`              | 超过 4 KB 的 base64 或十六进制数据                                                                                                                |
 | `undeclared-host`   | 有宿主代码的插件里，测试以外出现的、`capabilities.net` 不允许的主机地址                                                                           |
+| `link`              | 符号链接或其他特殊文件                                                                                                                            |
+| `binary`            | 含 NUL 字节、又不是图片、字体或模型权重的文件                                                                                                     |
 
 插件运行时不安装任何没有用哈希锁定的东西：Python 包来自 `uv.lock`（`uv sync --frozen`），程序和运行环境由应用提供（`context.components`）。
 
