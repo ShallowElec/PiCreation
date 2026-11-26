@@ -10,6 +10,8 @@ export interface NodeRecord {
   type: string
   position: Position
   params: Record<string, unknown>
+  /** The version of its type's params that `params` follow; absent is 1, so a type's first version stores nothing. */
+  version?: number
 }
 
 export interface PortRef {

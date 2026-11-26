@@ -5,12 +5,24 @@ import { credentials } from './credentials'
 import { editSteps } from './editSteps'
 import { mirrors } from './mirrors'
 import { modelFamilies } from './modelFamilies'
+import { nodeTypes } from './nodeTypes'
 import { settings } from './settings'
 import { sites } from './sites'
 import { toolFolders } from './toolFolders'
 
 /** Every kind a manifest may declare under `contributes`. A new kind is a file of its own and a line here. */
-export const KINDS = { backends, settings, credentials, mirrors, editSteps, modelFamilies, toolFolders, agentProviders, sites } as const
+export const KINDS = {
+  agentProviders,
+  backends,
+  credentials,
+  editSteps,
+  mirrors,
+  modelFamilies,
+  nodeTypes,
+  settings,
+  sites,
+  toolFolders,
+} as const
 
 export type Kind = keyof typeof KINDS
 /** What an index entry of each kind carries besides its id. */

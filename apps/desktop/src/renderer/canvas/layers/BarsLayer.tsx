@@ -119,9 +119,15 @@ export function BarsLayer({
           <SelectionBar store={store} items={multiple} onGroup={group} onCompare={compare} />
         </ClearOfStatus>
       )}
+      {/* The bar counts and runs the pictures inside; a card there is neither. */}
       {quiet && soloFrame && (
         <Anchor x={soloFrame.box.x} y={soloFrame.box.y + soloFrame.box.h} w={0}>
-          <FrameBar store={store} id={soloFrame.node.id} f={soloFrame.f} members={membersOf(soloFrame.node.id)} />
+          <FrameBar
+            store={store}
+            id={soloFrame.node.id}
+            f={soloFrame.f}
+            members={membersOf(soloFrame.node.id).filter((m) => byId.has(m))}
+          />
         </Anchor>
       )}
     </>

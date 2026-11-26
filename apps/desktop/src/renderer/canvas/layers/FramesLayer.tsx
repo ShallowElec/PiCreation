@@ -27,7 +27,8 @@ export function FramesLayer({
 }) {
   return frames.map(({ node, f }) => {
     const box = rectOf(node.id)
-    const members = f.collapsed ? membersOf(node.id) : []
+    // A card inside is folded away with the pictures, but is not a picture to count.
+    const members = f.collapsed ? membersOf(node.id).filter((m) => byId.has(m)) : []
     return box ? (
       <FrameNode
         key={node.id}

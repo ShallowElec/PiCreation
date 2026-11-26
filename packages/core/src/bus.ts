@@ -85,6 +85,12 @@ export interface BusOptions {
    * place every write passes.
    */
   authorize?: (invocation: Pick<Invocation, 'actor' | 'grant'>, command: Pick<CommandDef, 'id' | 'title' | 'effect'>) => string | null
+  /**
+   * Checks what a command leaves, before it is kept: null keeps it, a reason refuses it as `invalid_args`. The core takes
+   * any JSON as params; the host knows what each type of node may hold, and every command, whoever runs it, passes here.
+   * Undo and redo are not checked: they put back what was kept before.
+   */
+  check?: (changes: readonly Change[], document: ProjectDocument) => string | null
 }
 
 /**
@@ -168,6 +174,8 @@ export class CommandBus {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
         return this.#staleOutcome(baseRev)
+      const problem = this.#options.check?.(changes, tx.document) ?? null
+      if (problem !== null) return this.#fail('invalid_args', problem)
       if (invocation.actor !== 'system')
         this.#record({
           actor: invocation.actor,
