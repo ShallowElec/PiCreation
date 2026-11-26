@@ -48,7 +48,7 @@ export interface KernelParts {
   /** Which model a file is, by its hash, and which downloaded models have a newer version on their site. */
   updates: SiteUpdates
   contributions: Contributions
-  /** Writes recipes into picture files through the plugins' exporters. */
+  /** Writes recipes into picture files through the plugins' exporters, and reads them through their importers. */
   formats: ImageFormats
   /** What each node type holds; every session checks its writes against it. */
   nodeTypes: NodeTypes

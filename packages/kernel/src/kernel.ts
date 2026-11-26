@@ -246,6 +246,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const formats = new ImageFormats({
     contributions,
     invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
+    warn: (message) => logs.add('kernel', 'warn', message),
   })
   const plugins: PluginManager = new PluginManager({
     dataDir,

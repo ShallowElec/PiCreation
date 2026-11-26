@@ -6,6 +6,16 @@ import type { ExportMeta } from '@picreation/plugin-api'
 import { ImageFormats } from './imageFormats'
 import type { Contribution } from './shared/api'
 
+const importer = (plugin: string, id: string, mime: string[], order?: number): Contribution<'importers'> => ({
+  plugin,
+  version: '0.1.0',
+  enabled: true,
+  builtIn: true,
+  kind: 'importers',
+  id,
+  data: { name: id, mime, ...(order === undefined ? {} : { order }) },
+})
+
 const exporter = (plugin: string, id: string, mime: string[], enabled = true): Contribution<'exporters'> => ({
   plugin,
   version: '0.1.0',
@@ -27,6 +37,7 @@ function formats(entries: Contribution<'exporters'>[]) {
       await writeFile(to, Buffer.concat([await readFile(from), Buffer.from(`+${meta.name}`)]))
       return null
     },
+    warn: () => {},
   })
   return { f, calls }
 }
@@ -61,11 +72,81 @@ describe('ImageFormats', () => {
           await writeFile(to as string, 'pn')
           throw new Error('disk full')
         },
+        warn: () => {},
       })
       await expect(f.embedFile(file, 'image/png', meta)).rejects.toThrow('disk full')
       expect([await readFile(file, 'utf8'), await readdir(dir)]).toEqual(['png', ['made.png']])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('reading the recipe in a picture', () => {
+  /** Formats over `entries`, whose importers answer as `answers` says by id, and the importers asked in turn. */
+  function readers(entries: Contribution<'importers'>[], answers: Record<string, string | null | Error>) {
+    const asked: string[] = []
+    const warnings: string[] = []
+    const f = new ImageFormats({
+      contributions: { list: (kind) => (kind === 'importers' ? entries : []) as never },
+      invoke: async (_plugin, target) => {
+        const id = target.replace('importer:', '')
+        asked.push(id)
+        const answer = answers[id] ?? null
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      warn: (message) => warnings.push(message),
+    })
+    return { f, asked, warnings }
+  }
+  const use = (found: unknown) => (found === 'unusable' ? null : found)
+
+  it.each([
+    [
+      'the lowest order',
+      [importer('p', 'late', ['image/png'], 2), importer('p', 'early', ['image/png'], 1)],
+      { late: 'b', early: 'a' },
+      'a',
+      ['early'],
+    ],
+    [
+      'one with an order before one without',
+      [importer('p', 'plain', ['image/png']), importer('p', 'ranked', ['image/png'], 9)],
+      { plain: 'b', ranked: 'a' },
+      'a',
+      ['ranked'],
+    ],
+    [
+      'the next when one finds nothing',
+      [importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)],
+      { a: null, b: 'b' },
+      'b',
+      ['a', 'b'],
+    ],
+    [
+      'the next when the first answer is of no use',
+      [importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)],
+      { a: 'unusable', b: 'b' },
+      'b',
+      ['a', 'b'],
+    ],
+    [
+      'only those for the type',
+      [importer('p', 'jpeg', ['image/jpeg'], 0), importer('p', 'png', ['image/png'], 1)],
+      { jpeg: 'j', png: 'p' },
+      'p',
+      ['png'],
+    ],
+  ])('the first importer that recognises the image wins: %s', async (_, entries, answers, found, asked) => {
+    const r = readers(entries, answers)
+    expect(await r.f.read('/pictures/a.png', 'image/png', use)).toBe(found)
+    expect(r.asked).toEqual(asked)
+  })
+
+  it('passes over an importer that fails, and says so in the log', async () => {
+    const r = readers([importer('p', 'a', ['image/png'], 1), importer('p', 'b', ['image/png'], 2)], { a: new Error('crashed'), b: 'b' })
+    expect(await r.f.read('/pictures/a.png', 'image/png', use)).toBe('b')
+    expect(r.warnings).toEqual(['importer a of p failed: crashed'])
   })
 })

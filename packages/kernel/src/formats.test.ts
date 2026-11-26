@@ -26,6 +26,7 @@ const recipe: Recipe = {
   fps: 24,
   strength: 0.6,
   control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+  refs: [],
 }
 const adjust = { kind: 'adjust', crop: null, rotate: 90, flip: false, brightness: 0, contrast: 0, saturation: 0 } as const
 const picture = (n: number, made?: object) => ({ asset: asset(n), width: 512, height: 512, ...(made ? { made } : {}) })

@@ -42,6 +42,11 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
     [{ id: 'png-text', data: { name: 'PNG 文本', mime: ['image/png'] } }],
   ],
   [
+    'importers',
+    [{ id: 'a1111', name: 'A1111 参数', mime: ['image/png'], order: 1 }],
+    [{ id: 'a1111', data: { name: 'A1111 参数', mime: ['image/png'], order: 1 } }],
+  ],
+  [
     'keybindings',
     [{ command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' }],
     [{ id: '0', data: { command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' } }],

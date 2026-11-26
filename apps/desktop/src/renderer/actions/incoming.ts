@@ -25,7 +25,12 @@ export async function pngOf(blob: Blob): Promise<Uint8Array> {
 }
 
 /** The tools whose recipes a picture file can carry, as the user knows them. */
-const SOURCE_NAMES: Record<RecipeSource, string> = { PiCreation: 'PiCreation', A1111: 'A1111 / Forge', ComfyUI: 'ComfyUI' }
+const SOURCE_NAMES: Record<RecipeSource, string> = {
+  PiCreation: 'PiCreation',
+  A1111: 'A1111 / Forge',
+  ComfyUI: 'ComfyUI',
+  Invoke: 'InvokeAI',
+}
 
 /** Stores one picture brought in and returns its asset and the name its file or address suggests. */
 async function bring(source: Source): Promise<{ asset: string; name: string }> {
@@ -104,8 +109,9 @@ export async function importPictures(store: Store, sources: Source[], landing: L
   const read = brought.flatMap((b) => (b.info.recipe ? [b.info.recipe] : []))
   const from = [...new Set(brought.flatMap((b) => (b.info.source ? [SOURCE_NAMES[b.info.source]] : [])))].join('、')
   const models = new Set(store.state.backend.models.map((m) => m.id))
-  const missing = read.filter((r) => !models.has(r.model)).length
-  const unavailable = missing ? `，${read.length === 1 ? '' : `其中 ${missing} 张`}所用的模型在当前后端不可用` : ''
+  // The refs are what no backend here offers; a PiCreation recipe names its model by id instead.
+  const missing = read.reduce((n, r) => n + r.refs.length + (r.refs.some((ref) => ref.kind === 'model') || models.has(r.model) ? 0 : 1), 0)
+  const unavailable = missing ? `，有 ${missing} 个所用的模型在本机找不到` : ''
   if (read.length) toast(`${brought.length === 1 ? '已读取配方' : `已读取 ${read.length} 张图的配方`}（来源：${from}）${unavailable}`)
   return ids
 }
