@@ -31,9 +31,9 @@ Creating a picture does not run it. Changing a recipe does not run it either: th
 Examples:
 
 - "把这组都换成夜景": `edit_recipes {"items": ["p1","p2","p3","p4"], "prompt": {"append": ", at night"}}`; then generate them if the person wants results.
-- "用这张当参考再画一张猫": `create_pictures {"count": 1, "prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}`.
+- "用这张当参考再画一张猫": `create_pictures {"pictures": [{"prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}]}`.
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
-- "放大一倍": `edit_steps {"items": ["p3"], "add": {"kind": "upscale", "factor": 2}}`.
+- "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`.
 
 ## Running
 

@@ -13,6 +13,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { FRAME, frameBox, readFrame, type FrameParams } from '@picreation/kernel/shared/frame'
+import { NODE_SIZE } from '@picreation/kernel/shared/layout'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -20,8 +21,7 @@ import { besides, nodeRect } from '../canvas/geometry'
 import type { Store } from '../store'
 import { connect, createdId, failed, send } from './commands'
 
-/** A new picture's width on the canvas, in world units. */
-export const NODE_SIZE = 260
+export { NODE_SIZE }
 
 /** The recipe a new picture starts from, with the user's defaults and the active backend's choices. */
 export const newRecipe = (store: Store, prompt = ''): Recipe => defaultRecipe(store.state.settings, store.state.backend, prompt)

@@ -394,6 +394,14 @@ describe('CommandBus', () => {
     expect(bus.undo({ actor: 'agent:s1', baseRev: 2 })).toMatchObject({ ok: true })
   })
 
+  it('tells the revision a record was last written at, by a command or an undo, and 0 for one never written', () => {
+    const { bus, run, create } = setup()
+    const [a, b] = [create(), create()]
+    run('node.setParams', { id: a, params: { prompt: 'a fox' } })
+    bus.undo({ actor: 'user' })
+    expect([bus.writtenAt('nodes', a), bus.writtenAt('nodes', b), bus.writtenAt('nodes', 'none')]).toEqual([4, 2, 0])
+  })
+
   it('does not let an agent turn continue across an undo and redo', () => {
     const { bus, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const
