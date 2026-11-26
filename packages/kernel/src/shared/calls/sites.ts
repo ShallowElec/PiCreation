@@ -75,6 +75,12 @@ export const sitesCalls = {
   reproduceExample: call('manage', z.string(), z.int().nonnegative(), cookieSchema).returns<{ node: string; queued: string[] }>(),
   /** `lookupModel` for the library's model `id`, by its hash. */
   identifyModel: call('manage', z.string()).returns<SiteOffer | null>(),
+  /**
+   * Records that the library's model `id` is the model of offer `offer`, as the user confirmed what `identifyModel`
+   * found: its site, page, version and what the site names it by, so it is checked for newer versions as a model
+   * downloaded from there is. Its card is the caller's to merge (`setModelCard`).
+   */
+  adoptSiteSource: call('manage', z.string(), z.string()).returns(),
   /** Asks the sites the library's models came from for newer versions; what they have shows in `ModelsState.updates`. */
   checkModelUpdates: call('manage').returns(),
   /**

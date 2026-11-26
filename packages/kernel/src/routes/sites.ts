@@ -1,11 +1,11 @@
 /**
- * Model sites: what a page of one offers, and downloading it into the library; which model a file's hash is, and
- * which downloaded models have a newer version (`sites/updates.ts`). A shell or the browser extension fetches
- * a site's requests with the user's session and hands the answers over; the kernel fetches them itself, through Net,
- * for a pasted link and for a site whose token is saved. A download takes only files of an offer the kernel made, by
- * id, so no caller can name an address or a place in the library. A site with no API to describe its models has
- * capture pages instead: a download the site itself starts there is handed over (`captureDownload`) and taken only from
- * the site's download paths, as a model file, into a folder the kernel picks.
+ * Model sites: what a page of one offers, and downloading it into the library; which model a file's hash is, which
+ * downloaded models have a newer version (`sites/updates.ts`), and recording the site of a model the user identified.
+ * A shell or the browser extension fetches a site's requests with the user's session and hands the answers over; the
+ * kernel fetches them itself, through Net, for a pasted link and for a site whose token is saved. A download takes only
+ * files of an offer the kernel made, by id, so no caller can name an address or a place in the library. A site with no
+ * API to describe its models has capture pages instead: a download the site itself starts there is handed over
+ * (`captureDownload`) and taken only from the site's download paths, as a model file, into a folder the kernel picks.
  */
 import { stat } from 'node:fs/promises'
 import { requireScope } from '../auth'
@@ -96,6 +96,23 @@ export function sitesRoutes({
     return entry
   }
 
+  /** The offer `id` the kernel made and keeps, with its site; refused once it expired or its site was turned off. */
+  async function offerWithSite(id: string): Promise<{ offer: KitOffer; entry: SiteEntry }> {
+    const offer = sites.offer(id)
+    const entry = offer && (await sites.sites()).find((s) => s.rule.id === offer.site)
+    if (!offer || !entry) throw new KernelError('not-found', '这个模型信息已过期，请重新打开页面')
+    return { offer, entry }
+  }
+
+  /** Where on its site the model of `offer` is, as the library keeps it: `ref` is what the site names it by. */
+  const sourceOf = (rule: SiteEntry['rule'], offer: KitOffer, ref: Record<string, string>) => ({
+    site: rule.name,
+    page: offer.page,
+    siteId: rule.id,
+    ref,
+    ...(offer.version ? { version: offer.version } : {}),
+  })
+
   /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
   async function foundOffer(page: string | null): Promise<SiteOffer | null> {
     const next = page === null ? NONE : await offerAt(page)
@@ -130,6 +147,15 @@ export function sitesRoutes({
 
     identifyModel: async (id) => foundOffer(await updates.identify(id)),
 
+    async adoptSiteSource(id, offerId) {
+      const { offer, entry } = await offerWithSite(offerId)
+      const model = library.list().find((m) => m.id === id)
+      if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
+      // The offer's file with the model's bytes names it on the site as a download of that file would have.
+      const file = model.sha256 ? offer.files.find((f) => f.sha256 === model.sha256) : undefined
+      await library.register({ path: model.path, source: sourceOf(entry.rule, offer, file?.ref ?? offer.ref) })
+    },
+
     checkModelUpdates: () => updates.check(),
 
     async clearSiteLogin(site) {
@@ -141,9 +167,7 @@ export function sitesRoutes({
     },
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }) {
-      const offer = sites.offer(id)
-      const entry = offer && (await sites.sites()).find((s) => s.rule.id === offer.site)
-      if (!offer || !entry) throw new KernelError('not-found', '这个模型信息已过期，请重新打开页面')
+      const { offer, entry } = await offerWithSite(id)
       const { rule } = entry
       const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
       if (groupId !== undefined && !group) throw new KernelError('refused', '这个模型没有这组文件，请重新打开页面')
@@ -178,13 +202,7 @@ export function sitesRoutes({
       const result: ModelDownloadResult = { queued: [], already: [] }
       for (const planned of plan) {
         const { file } = planned
-        const source = {
-          site: rule.name,
-          page: offer.page,
-          siteId: rule.id,
-          ref: folder ? offer.ref : file.ref,
-          ...(offer.version ? { version: offer.version } : {}),
-        }
+        const source = sourceOf(rule, offer, folder ? offer.ref : file.ref)
         if (planned.have) {
           await library.register({ path: planned.have.path, card: offer.card, source })
           result.already.push(planned.have.id)

@@ -1690,7 +1690,9 @@ input.number {
   left: 0;
 }
 
-.flyout .item {
+/* An offer's files list the same in the ✦ panel and under a model in the library (SitesFlyout's OfferFiles). */
+.flyout .item,
+.offer .item {
   display: flex;
   justify-content: space-between;
   gap: 24px;
@@ -1705,12 +1707,14 @@ input.number {
   position: relative;
 }
 
-.flyout .item:hover:not(:disabled) {
+.flyout .item:hover:not(:disabled),
+.offer .item:hover:not(:disabled) {
   background: var(--sr-s3);
   color: var(--sr-t1);
 }
 
-.flyout kbd {
+.flyout kbd,
+.offer kbd {
   font: inherit;
   color: var(--sr-t4);
 }
@@ -2613,6 +2617,14 @@ input.number {
 
 .card-field input {
   padding: 6px 10px;
+}
+
+/* What a site found a model to be, under the model, to take or turn down. */
+.identified {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
 }
 
 /* A plugin: name, state and its actions on the left, on/off at the right, its settings unfolded under it. */

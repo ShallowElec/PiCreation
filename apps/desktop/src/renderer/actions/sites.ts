@@ -1,8 +1,10 @@
 /**
  * The model sites the plugins turned on: opening one, reading what a pasted model page offers and downloading a file of
- * it, and signing out of one.
+ * it, signing out of one, and what the sites say of the library's models: a newer version to update to, and which
+ * model a file is.
  */
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
+import type { ModelEntry } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import { toast } from '../toast'
@@ -13,6 +15,29 @@ export type Found = { offer: SiteOffer } | { problem: string }
 
 /** A file of an offer by its id, or one of its groups whole. */
 export type Choice = { file: string } | { group: string }
+
+/** What updating a model came to: its newer version queued, the files to pick it from, or why neither. */
+export type Updated = { queued: true } | Found
+
+const extension = (name: string) => /\.[^./\\]+$/.exec(name)?.[0].toLowerCase() ?? ''
+/** A file's name without its folder, extension and numbers, which is what stays alike from one version to the next. */
+const pattern = (name: string) =>
+  (name.split(/[/\\]/).pop() ?? '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/\d+/g, '')
+    .toLowerCase()
+
+/**
+ * The file of `offer` that is the newer version of `model`, when one alone can be: a folder's one group, else the one
+ * file of the same type and kind, else, of those, the one named alike but for its numbers. Undefined when it is not
+ * clear, for the user to pick.
+ */
+function newerFile(model: ModelEntry, offer: SiteOffer): Choice | undefined {
+  if (model.format === 'folder') return offer.groups.length === 1 ? { group: offer.groups[0]!.id } : undefined
+  const alike = offer.files.filter((f) => extension(f.name) === extension(model.path) && (f.kind ?? model.kind) === model.kind)
+  const named = alike.length === 1 ? alike : alike.filter((f) => pattern(f.name) === pattern(model.path))
+  return named.length === 1 ? { file: named[0]!.id } : undefined
+}
 
 export const sites = {
   /** Opens the site in its window in the desktop app. */
@@ -46,6 +71,53 @@ export const sites = {
       return undefined
     } catch (error) {
       return reason(error)
+    }
+  },
+
+  /**
+   * Updates `model` to the newer version its site has on `page`: the page is read, and the file that is plainly the
+   * model's newer version is queued; when none or several could be, the page's files come back to pick from.
+   */
+  update: async (model: ModelEntry, page: string): Promise<Updated> => {
+    const found = await sites.look(page)
+    if (!('offer' in found)) return found
+    const choice = newerFile(model, found.offer)
+    if (!choice) return found
+    const refused = await sites.download(found.offer, choice)
+    return refused ? { problem: refused } : { queued: true }
+  },
+
+  /** Which model on the sites `model` is, by its hash; nothing is changed until the user adopts what was found. */
+  identify: async (model: Pick<ModelEntry, 'id'>): Promise<Found> => {
+    try {
+      const offer = await api.identifyModel(model.id)
+      return offer ? { offer } : { problem: '没有网站认出这个模型' }
+    } catch (error) {
+      return { problem: reason(error) }
+    }
+  },
+
+  /**
+   * Takes what a site says `model` is: the found card merged into the model's, and the site as where it is from. The
+   * reason when the kernel refused, for the model's row to show.
+   */
+  adopt: async (model: Pick<ModelEntry, 'id'>, offer: Pick<SiteOffer, 'id' | 'card'>): Promise<string | undefined> => {
+    try {
+      await api.setModelCard(model.id, offer.card)
+      await api.adoptSiteSource(model.id, offer.id)
+      return undefined
+    } catch (error) {
+      return reason(error)
+    }
+  },
+
+  /** Asks the sites the library's models came from for newer versions, which then show on the models. */
+  checkUpdates: async () => {
+    try {
+      await api.checkModelUpdates()
+      toast('已检查新版本')
+    } catch (error) {
+      failed(error)
     }
   },
 
