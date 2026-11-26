@@ -16,20 +16,33 @@ import { toldSchema } from './modelLibrary'
 import type { Net, Progress, Served } from './net/service'
 import { writeAtomic } from './project'
 
+/** What names one file to download, from a plugin: its canonical URLs, and the size, hash and headers it is fetched with. */
+const fileSchema = z.object({
+  urls: z.array(z.url({ protocol: /^https?$/ })).min(1),
+  size: z.int().min(0).optional(),
+  sha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  headers: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+})
+
+// Headers go only to the origin they are keyed by; a key that is no URL's origin would never be sent, or be meant for a
+// host the request does not name.
+const keyedByOrigin = ({ urls, headers = {} }: z.infer<typeof fileSchema>) =>
+  Object.keys(headers).every((key) => urls.some((url) => new URL(url).origin === key))
+const KEYED_BY_ORIGIN = { message: 'each key of headers must be the origin of one of urls', path: ['headers'] }
+
+/** A file a plugin downloads itself (`context.net.download`), checked as the queue's are. */
+export const netFileSchema = fileSchema.refine(keyedByOrigin, KEYED_BY_ORIGIN)
+
 /** A plugin's request, checked: it comes from plugin code the kernel does not trust with paths. */
-export const requestSchema = z
-  .object({
-    urls: z.array(z.url({ protocol: /^https?$/ })).min(1),
+export const requestSchema = fileSchema
+  .extend({
     file: z.string().min(1),
     into: z.enum(['models', 'data']),
     name: z.string().min(1),
-    size: z.int().min(0).optional(),
-    sha256: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
     priority: z.number().optional(),
-    headers: z.record(z.string(), z.record(z.string(), z.string())).optional(),
     model: toldSchema
       .extend({
         site: z.string().optional(),
@@ -40,12 +53,7 @@ export const requestSchema = z
       })
       .optional(),
   })
-  // Headers go only to the origin they are keyed by; a key that is no URL's origin would never be sent, or be meant for
-  // a host the request does not name.
-  .refine(({ urls, headers = {} }) => Object.keys(headers).every((key) => urls.some((url) => new URL(url).origin === key)), {
-    message: 'each key of headers must be the origin of one of urls',
-    path: ['headers'],
-  })
+  .refine(keyedByOrigin, KEYED_BY_ORIGIN)
 
 /** Where a download's relative `file` goes in `root`; the path comes from code the kernel does not trust with paths. */
 export function within(root: string, file: string): string {

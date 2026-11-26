@@ -160,6 +160,7 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
       components,
       changed: () => {},
     }),
+    network: net,
     net: () => DEFAULT_NET,
     execute: () => {
       throw new Error('no plugin here edits a document')

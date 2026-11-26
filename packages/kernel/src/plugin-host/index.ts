@@ -29,10 +29,11 @@ import type {
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
 import { codec, writePicture } from '../codec.ts'
-import { download, sourcesOf, useProxy } from '../download.ts'
+import { useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
+import { netClient } from './net.ts'
 import { processClient } from './process.ts'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, StepRunScope, Topics } from './protocol.ts'
 
@@ -83,6 +84,7 @@ function request(method: string, ...args: unknown[]): Promise<unknown> {
 const notify = (method: string, ...args: unknown[]) => send({ type: 'api', method, args })
 
 const processes = processClient({ request, notify })
+const net = netClient({ request, notify })
 
 /** Settles whoever waits for a download that ended. */
 function settle(id: string): void {
@@ -117,6 +119,7 @@ const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
     for (const listener of modelListeners) listener()
   },
   downloads: receiveDownloads,
+  // The process's own requests, such as a provider's, go through the proxy too; `context.net` goes through the kernel.
   proxy: useProxy,
   settings: (next) => {
     settings = next
@@ -127,6 +130,7 @@ const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
     for (const listener of credentialListeners) listener()
   },
   ...processes.topics,
+  ...net.topics,
 }
 
 function receive<T extends keyof Topics>(topic: T, payload: Topics[T]): void {
@@ -276,20 +280,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
     models: modelsFor(),
     downloads: downloadsFor(plugin.id),
-    net: {
-      download: async (url, file, options = {}) => {
-        await download(
-          {
-            sources: sourcesOf(Array.isArray(url) ? url : [url]),
-            target: file,
-            ...(options.size !== undefined ? { size: options.size } : {}),
-            ...(options.sha256 ? { sha256: options.sha256 } : {}),
-          },
-          (options.signal as AbortSignal | undefined) ?? new AbortController().signal,
-          (bytes, total) => options.onProgress?.(bytes, total),
-        )
-      },
-    },
+    net: net.service,
     archive: { extract: (archive, into) => extract(archive, into) },
     process: processes.service,
     providers: { define: (definition, hooks) => createProvider(definition, hooks) },
