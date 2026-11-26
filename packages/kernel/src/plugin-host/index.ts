@@ -10,6 +10,7 @@ import type {
   Drawn,
   EditStepRunner,
   GenerateRequest,
+  GpuDevice,
   JobState,
   Library,
   ModelEntry,
@@ -251,6 +252,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     log: (message, level) => send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
     dataDir: plugin.dataDir,
     components: { need, env: libraryEnv },
+    gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
     models: modelsFor(),
     downloads: downloadsFor(plugin.id),
     net: {

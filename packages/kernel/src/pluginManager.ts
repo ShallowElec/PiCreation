@@ -8,6 +8,7 @@ import type { Invocation, Outcome } from '@picreation/core'
 import type { CheckResult, Cost, DownloadInfo, JobState, Made, ModelEntry, Progress } from '@picreation/plugin-api'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
+import type { Gpu } from './gpu/probe'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
@@ -37,6 +38,7 @@ export interface PluginManagerOptions {
   prefs: PrefsStore
   logs: Logs
   components: Components
+  gpu: Pick<Gpu, 'devices'>
   backends: Backends
   library: ModelLibrary
   queue: Downloads
@@ -74,11 +76,12 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, logs, components, backends, library, queue, steps, execute } = options
+    const { dataDir, logs, components, gpu, backends, library, queue, steps, execute } = options
     const api = pluginApi({
       dataDir,
       backends,
       components,
+      gpu,
       library,
       queue,
       steps,
