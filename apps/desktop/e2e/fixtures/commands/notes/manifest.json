@@ -8,7 +8,7 @@
   "contributes": {
     "commands": [{ "id": "addNote", "title": "添加便签", "effect": "edit", "when": "canvas" }],
     "menus": [{ "menu": "star.row", "command": "addNote", "when": "!library" }],
-    "keybindings": [{ "command": "addNote", "keys": ["Shift+N"], "when": "canvas" }],
+    "keybindings": [{ "command": "addNote", "keys": ["Shift+J"], "when": "canvas" }],
     "nodeTypes": [{ "id": "note", "name": "便签", "version": 1 }],
     "settings": { "folder": { "type": "file", "title": "便签文件" } },
     "settingsSections": [{ "id": "notes", "name": "便签", "group": "扩展", "intro": "便签的存放位置。", "fields": ["folder"] }]
