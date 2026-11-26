@@ -3,7 +3,6 @@
  * Ctrl/⌘ + wheel zooms, dragging empty space selects, Space + drag or the middle button pans. Every gesture has a key or
  * a visible control too.
  */
-import { StarField } from '@picreation/starry'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { connectBlocker, freshness, kindOf, readImage, roles, rolesFor, shownResult, type Role } from '@picreation/kernel/shared/image'
@@ -12,23 +11,10 @@ import { api } from '../bridge'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { duration } from '../motion'
 import { shell } from '../shell'
-import { quietSparkles, sparkleOutline, sparkleTrail } from '../sparkle'
+import { quietSparkles, sparkleOutline } from '../sparkle'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import {
-  clampZoom,
-  fit,
-  framing,
-  MIN_ZOOM,
-  PERSPECTIVE,
-  toScreen,
-  toWorld,
-  worldTransform,
-  zoomAt,
-  type Camera,
-  type Point,
-  type Rect,
-} from './camera'
+import { clampZoom, fit, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
 import { copy } from './clipboard'
 import { besides, bounds, cardRect, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
 import { incoming, type Incoming } from './incoming'
@@ -43,10 +29,12 @@ import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer, type Dropping } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
-import { TITLES_GROW_BELOW } from './lod'
 import { createIndex } from './spatial'
 import { Mount } from './Mount'
 import { othersOf } from './RecipeBar'
+import { useCameraBinding } from './hooks/useCameraBinding'
+import { usePositionGlide } from './hooks/usePositionGlide'
+import { useWheel } from './hooks/useWheel'
 import { useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 
@@ -75,19 +63,8 @@ const SNAP = 88
 const IN_VIEW = { side: 40, top: 40, bottom: 120 }
 /** How far, in screen pixels, a picture's left edge takes a picture dropped or pasted there as an input. */
 const SOCKET_REACH = 96
-/** Wheel travel, in pixels, that moves the camera one layer along an open picture's stack. */
-const LAYER_STEP = 90
-/** How long, in ms, the wheel rests after moving a layer. */
-const LAYER_REST = 320
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
 const COAST_WINDOW = 80
-/** A pause, in ms, after which the next wheel event starts a new gesture. */
-const WHEEL_GAP = 250
-/**
- * How long, in ms, zooming out has to go on at the smallest zoom before the canvas leaves the project for the library,
- * so a scroll that merely overshoots stays in the project.
- */
-const PULL_MS = 250
 
 /** Distance from `p` to the nearest point of `r`, 0 inside it. */
 const distance = (r: Rect, p: Point) => Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.w), Math.max(r.y - p.y, 0, p.y - r.y - r.h))
@@ -112,7 +89,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
-  const sky = useRef<StarField | null>(null)
   const gestureRef = useRef<Gesture | null>(null)
   /** Where the pointer is over the canvas, on screen; null when it is elsewhere. Pasted things land there. */
   const pointer = useRef<Point | null>(null)
@@ -308,108 +284,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     [store, setDraft],
   )
 
-  /**
-   * Where each picture and frame should be now: where the document has it, moved by a drag under way, or where a drag
-   * just left it while the document catches up.
-   */
-  const pending = useRef(new Map<string, Point>())
-  const targetOf = useCallback(
-    (id: string): Rect | null => {
-      const base = byId.get(id)?.rect ?? frameById.get(id)?.box ?? cardById.get(id)?.rect
-      if (!base) return null
-      const g = gestureRef.current
-      if (g?.kind === 'move' && g.ids.includes(id)) return { ...base, x: base.x + g.delta.x, y: base.y + g.delta.y }
-      if (g?.kind === 'resize' && g.id === id) return { ...base, ...g.size }
-      const left = pending.current.get(id)
-      return left ? { ...base, ...left } : base
-    },
-    [byId, frameById, cardById],
-  )
-
-  /**
-   * Where things are drawn while they move. Nothing jumps: a dragged picture eases onto the line it snaps to, and one the
-   * document moves (lined up, spread out, undone) glides from where it was. Each entry is a drawn top-left on its way
-   * to its target; it goes once it arrives, and as they move they shed a little starlight.
-   */
-  const shown = useRef(new Map<string, Point>())
-  const [, setFrameTick] = useState(0)
-  const gliding = useRef(0)
-  const glide = useCallback(() => {
-    if (gliding.current) return
-    let last = performance.now()
-    const step = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
-      const g = gestureRef.current
-      const z = view.camera.z
-      for (const [id, at] of shown.current) {
-        const target = targetOf(id)
-        const dragged = g?.kind === 'move' && g.ids.includes(id)
-        if (!target) {
-          shown.current.delete(id)
-          continue
-        }
-        // Tight behind the pointer while dragged, softer when the document moved it.
-        const k = 1 - Math.exp(-dt / (dragged ? 0.045 : duration('glide', 0.11) || 1e-3))
-        const next = { x: at.x + (target.x - at.x) * k, y: at.y + (target.y - at.y) * k }
-        if (Math.hypot(target.x - next.x, target.y - next.y) * z < 0.3) {
-          if (dragged) shown.current.set(id, { x: target.x, y: target.y })
-          else shown.current.delete(id)
-        } else shown.current.set(id, next)
-        const vx = ((next.x - at.x) * z) / Math.max(dt, 1e-3)
-        const vy = ((next.y - at.y) * z) / Math.max(dt, 1e-3)
-        const corner = toScreen(view.camera, next)
-        sparkleTrail({ x: corner.x, y: corner.y, w: target.w * z, h: target.h * z }, vx, vy, dt)
-      }
-      setFrameTick((n) => n + 1)
-      const moving = gestureRef.current?.kind === 'move'
-      gliding.current = shown.current.size || moving ? requestAnimationFrame(step) : 0
-    }
-    gliding.current = requestAnimationFrame(step)
-  }, [targetOf, view])
-  useEffect(() => () => cancelAnimationFrame(gliding.current), [])
-
-  // A picture or frame the document moved, other than by the drag that just ended, glides there from where it was. The
-  // drag's own positions are dropped with the first change the document makes after it (its move, or whatever came
-  // instead when the move was refused).
-  const drawnBefore = useRef(new Map<string, Point>())
-  useLayoutEffect(() => {
-    const before = drawnBefore.current
-    const now = new Map<string, Point>()
-    const boxes: [string, Rect][] = [
-      ...items.map((i): [string, Rect] => [i.node.id, i.rect]),
-      ...frames.map((f): [string, Rect] => [f.node.id, f.box]),
-      ...cards.map((c): [string, Rect] => [c.node.id, c.rect]),
-    ]
-    for (const [id, rect] of boxes) {
-      now.set(id, { x: rect.x, y: rect.y })
-      const was = before.get(id)
-      if (was && (was.x !== rect.x || was.y !== rect.y) && !pending.current.has(id) && !shown.current.has(id)) shown.current.set(id, was)
-    }
-    pending.current.clear()
-    drawnBefore.current = now
-    if (!shown.current.size) return
-    // Drawn again before the browser paints, so not one frame shows the picture already where it is going.
-    setFrameTick((n) => n + 1)
-    glide()
-  }, [items, frames, cards, glide])
-
-  const rectOf = useCallback(
-    (id: string): Rect | null => {
-      const target = targetOf(id)
-      const at = shown.current.get(id)
-      return target && at ? { ...target, x: at.x, y: at.y } : target
-    },
-    // The gesture is read through its ref; naming it here redraws every rect with the gesture as it is now.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
-    [targetOf, gesture],
-  )
-
-  const local = (e: { clientX: number; clientY: number }): Point => {
-    const box = rootRef.current?.getBoundingClientRect()
-    return { x: e.clientX - (box?.left ?? 0), y: e.clientY - (box?.top ?? 0) }
-  }
-  const center = (): Point => toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 })
+  const placed = usePositionGlide(view, gestureRef, gesture, { byId, frameById, cardById })
+  const { rectOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
     // The depth view has its own camera swing; the library waits for it to close.
@@ -424,75 +300,27 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const projectsRef = useRef(projects)
   projectsRef.current = projects
 
-  // The world layer follows the camera every frame without React re-rendering the pictures.
-  useLayoutEffect(() => {
-    const apply = () => {
-      const world = worldRef.current
-      if (!world) return
-      const open = view.open
-      const rect = open ? itemsRef.current.get(open.node)?.rect : undefined
-      world.style.transform = worldTransform(
-        view.camera,
-        view.viewport,
-        open && rect ? { rect, depth: open.depth, focus: open.focus, count: LAYERS.length } : undefined,
-      )
-      world.style.setProperty('--inv', String(1 / view.camera.z))
-      world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
-      world.style.setProperty('--depth', String(open?.depth ?? 0))
-      rootRef.current?.classList.toggle('in-depth', !!open)
-      const behind = projectsRef.current.projectCamera()
-      sky.current?.view(behind.x, behind.y, behind.z)
-    }
-    apply()
-    return view.subscribe(apply)
-  }, [view, items])
-
-  // The star field, when the user wants it; it starts where the camera is and follows it from then on.
   const showSky = useStore(store, (s) => s.preferences.sky)
-  useEffect(() => {
-    const canvas = skyRef.current
-    if (!showSky || !canvas) return
-    const field = new StarField(canvas, { band: true, parallax: 0.04 })
-    sky.current = field
-    const behind = projectsRef.current.projectCamera()
-    field.view(behind.x, behind.y, behind.z)
-    return () => {
-      field.destroy()
-      sky.current = null
-    }
-  }, [showSky, view])
-
-  // While a picture is made on this machine's GPU, the decoration stands still: the sky, the specks and the looping CSS
-  // animations (on the page's root, so the corners stop too). A sky turned on meanwhile starts still.
+  // While a picture is made on this machine's GPU, the decoration stands still: the specks and the looping CSS
+  // animations (on the page's root, so the corners stop too); the camera binding stills the sky.
   const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
   useEffect(() => {
     quietSparkles(quiet)
     document.documentElement.classList.toggle('gpu-busy', quiet)
-    if (quiet) sky.current?.pause()
-    else sky.current?.resume()
-  }, [quiet, showSky])
+  }, [quiet])
 
-  useEffect(() => {
-    const root = rootRef.current
-    if (!root) return
-    const resize = () => view.setViewport({ w: root.clientWidth, h: root.clientHeight })
-    resize()
-    const observer = new ResizeObserver(resize)
-    observer.observe(root)
-    view.setCamera(framing(bounds([...itemsRef.current.values()].map((i) => i.rect)), view.viewport))
-    return () => observer.disconnect()
-  }, [view])
-
-  const fitTo = useCallback(
-    (ids: Iterable<string> | null) => {
-      const rects = ids
-        ? [...ids].flatMap((id) => byId.get(id)?.rect ?? cardById.get(id)?.rect ?? [])
-        : [...items, ...cards].map((i) => i.rect)
-      const box = bounds(rects)
-      if (box) view.glide(fit(box, view.viewport, 120, ids ? 2 : 1))
-    },
-    [byId, items, cardById, cards, view],
-  )
+  const { local, center, fitTo } = useCameraBinding({
+    view,
+    rootRef,
+    worldRef,
+    skyRef,
+    showSky,
+    quiet,
+    itemsRef,
+    byId,
+    cardById,
+    projectsRef,
+  })
 
   const actions: NodeActions = useMemo(
     () => ({
@@ -630,83 +458,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     [view],
   )
 
-  // Wheel and trackpad. Registered by hand because React's wheel listener is passive and cannot stop the page zooming.
-  useEffect(() => {
-    const root = rootRef.current
-    if (!root) return
-    let travel = 0
-    let resting = 0
-    let last = -Infinity
-    let mouse = false
-    /** When zooming out at the smallest zoom began in this gesture; `pulled` once it took the canvas to the library. */
-    let pull: number | null = null
-    let pulled = false
-    const wheel = (e: WheelEvent) => {
-      // A mouse wheel and a trackpad send the same events. Each gesture is judged by its first event: a mouse notch is
-      // whole lines or a big vertical step, a trackpad starts with small ones.
-      if (e.timeStamp - last > WHEEL_GAP) {
-        mouse = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50)
-        pull = null
-        pulled = false
-      }
-      last = e.timeStamp
-      if (e.target instanceof Element && e.target.closest('.flyout, .menu')) return
-      // Comparing zooms the compared pictures, not the canvas behind them.
-      if (e.target instanceof Element && e.target.closest('.compare')) {
-        e.preventDefault()
-        return
-      }
-      // A pulled-out card with more settings than fit scrolls them; otherwise the wheel moves along the stack.
-      const body = e.target instanceof Element ? e.target.closest('.pulled-body') : null
-      if (body && body.scrollHeight > body.clientHeight) return
-      e.preventDefault()
-      const unit = e.deltaMode === 1 ? 16 : 1
-      const zoom = e.ctrlKey || e.metaKey
-      if (view.open) {
-        // In depth the wheel travels along the stack, and pinching out leaves it.
-        if (zoom) {
-          if (e.deltaY > 0) view.closeDepth()
-          return
-        }
-        // One layer per flick: a card takes a moment to change places, and a trackpad keeps sending after the fingers lift.
-        if (e.timeStamp < resting) return
-        travel += e.deltaY * unit
-        if (Math.abs(travel) >= LAYER_STEP) {
-          focusLayer(view.open.layer + Math.sign(travel))
-          travel = 0
-          resting = e.timeStamp + LAYER_REST
-        }
-        return
-      }
-      travel = 0
-      // The rest of the gesture that pulled the canvas out to the library lets the flight out play.
-      if (pulled) return
-      const out = (zoom || (mouse && store.state.preferences.wheel === 'zoom')) && e.deltaY > 0
-      if (out && !projectsRef.current.shown && view.camera.z <= MIN_ZOOM * 1.01) {
-        pull ??= e.timeStamp
-        if (e.timeStamp - pull >= PULL_MS) {
-          pulled = true
-          store.set({ library: true })
-          return
-        }
-      } else pull = null
-      if (zoom) {
-        const dy = Math.max(-60, Math.min(60, e.deltaY * unit))
-        view.setCamera(zoomAt(view.camera, local(e), Math.exp(-dy * 0.012)))
-        return
-      }
-      if (mouse && store.state.preferences.wheel === 'zoom') {
-        // A notch of 100 px zooms by a fifth, about the cursor.
-        view.zoomSmoothly(1.2 ** (-(e.deltaY * (e.deltaMode === 1 ? 33 : 1)) / 100), local(e))
-        return
-      }
-      const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX
-      const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY
-      view.setCamera({ ...view.camera, x: view.camera.x - dx * unit, y: view.camera.y - dy * unit })
-    }
-    root.addEventListener('wheel', wheel, { passive: false })
-    return () => root.removeEventListener('wheel', wheel)
-  }, [view, focusLayer, store])
+  useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
 
   /** The input sockets a picture shows, by what it makes. */
   const socketsOf = (id: string) => rolesFor(readImage(doc.nodes[id])?.recipe?.output ?? 'image')
@@ -1001,11 +753,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       const moving = new Set([...ids].flatMap((i) => (frameById.has(i) ? [i, ...membersOfFrame(i)] : [i])))
       if (ids.has(id)) {
         track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })
-        for (const m of moving) {
-          const r = targetOf(m)
-          if (r) shown.current.set(m, { x: r.x, y: r.y })
-        }
-        glide()
+        placed.lift(moving)
       }
       return
     }
@@ -1076,7 +824,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       // Where the drag left them, until the document says so too; otherwise they would glide back for a moment.
       for (const m of moves) {
         const r = byId.get(m.id)?.rect ?? frameById.get(m.id)?.box ?? cardById.get(m.id)?.rect
-        if (r) pending.current.set(m.id, { x: r.x + g.delta.x, y: r.y + g.delta.y })
+        if (r) placed.leave(m.id, { x: r.x + g.delta.x, y: r.y + g.delta.y })
       }
       void act.move(moves)
     }
@@ -1234,7 +982,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
   // dropped, gliding back after an undo) is in reach by where it is drawn.
   const inReach = new Set(
-    [...index.query(near), ...shown.current.keys(), ...pending.current.keys()].filter((id) => {
+    [...index.query(near), ...placed.away()].filter((id) => {
       const rect = rectOf(id)
       return rect !== null && intersects(rect, near)
     }),
