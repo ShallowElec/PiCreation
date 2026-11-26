@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import sharp from 'sharp'
-import { referencedAssets, unusedFiles, type AssetFile } from '../assetUsage'
+import type { AssetFile } from '../assetUsage'
 import { embeddedRecipe } from '../embedded'
 import { fetchPicture } from '../fetchPicture'
 import type { KernelParts } from '../parts'
@@ -15,10 +15,7 @@ export function assetsRoutes({ current, backends, settings, shares }: KernelPart
   /** The open project and the files of it nothing uses. */
   async function unused() {
     const s = current()
-    const files = await s.project.assetFiles()
-    // Read after the files, so a file stored while they were listed is seen with what uses it.
-    const used = referencedAssets([s.bus.document, shares.list(s.project.dir), s.keptRuns()])
-    return { project: s.project, files: unusedFiles(files, used, Date.now()) }
+    return { project: s.project, files: await s.unusedFiles(shares.list(s.project.dir)) }
   }
 
   return {
