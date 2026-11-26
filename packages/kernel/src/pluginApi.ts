@@ -4,12 +4,12 @@
  * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
  * the plugin the kernel started the process for, never what the process says it is.
  */
-import { join, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 import { z } from 'zod'
 import type { BackendCatalog, ComponentId, LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
-import { requestSchema, type Downloads } from './downloads'
+import { requestSchema, within, type Downloads } from './downloads'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import { absolutePath } from './shared/rpc'
 
@@ -109,9 +109,7 @@ export function pluginApi(s: PluginApiServices): PluginApi {
       args: z.tuple([z.string().min(1), requestSchema]),
       run: ({ id }, [download, { file, into, ...request }]) => {
         const root = into === 'models' ? s.library.dir : join(s.dataDir, 'plugins', id)
-        const target = resolve(root, file)
-        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
-        return s.queue.add(id, { ...request, file: target }, download)
+        return s.queue.add(id, { ...request, file: within(root, file) }, download)
       },
     },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
