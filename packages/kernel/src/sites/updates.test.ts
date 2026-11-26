@@ -55,6 +55,7 @@ const content = (file: string) => `the bytes of ${file}`
 const MODELS: Record<string, { name: string; version: string; file: string }> = {
   1: { name: 'Pixel', version: 'v1', file: 'pixel-v1.safetensors' },
   2: { name: 'Sketch', version: 'v1', file: 'sketch-v1.safetensors' },
+  3: { name: 'Line', version: 'v1', file: 'line-v1.safetensors' },
 }
 /** A file the user has on disk that the site knows as model 1, and one it does not know. */
 const KNOWN = 'the bytes the site knows'
@@ -184,6 +185,18 @@ describe('site updates', () => {
       failing = false
     }
     expect((await kernel.session()).models.updates).toEqual(marked)
+  })
+
+  it('drops the mark of a model that is gone, also for the next start', async () => {
+    const old = await download('3')
+    MODELS[3] = { name: 'Line', version: 'v2', file: 'line-v2.safetensors' }
+    await kernel.checkModelUpdates()
+    expect(latest?.updates).toHaveProperty(old.id)
+    await kernel.removeModel(old.id)
+    await vi.waitFor(() => expect(latest?.updates).not.toHaveProperty(old.id))
+    await kernel.close()
+    await start()
+    expect((await kernel.session()).models.updates).not.toHaveProperty(old.id)
   })
 
   it('does not ask sites about models without a site source', async () => {
