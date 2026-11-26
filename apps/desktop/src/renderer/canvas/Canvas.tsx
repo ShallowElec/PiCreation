@@ -30,7 +30,7 @@ import {
   type Rect,
 } from './camera'
 import { copy } from './clipboard'
-import { besides, bounds, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
+import { besides, bounds, cardRect, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
 import { incoming, type Incoming } from './incoming'
 import { openDelivery } from '../chrome/ExportCard'
 import { settle, type Awaiting } from './awaiting'
@@ -155,7 +155,13 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     [doc, editing],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
-  const index = useMemo(() => createIndex(items.map((i) => ({ id: i.node.id, rect: i.rect }))), [items])
+  /** Nodes drawn as neither a picture nor a frame, such as one whose plugin is missing: each is a card that says why. */
+  const cards = useMemo(
+    () => Object.values(doc.nodes).flatMap((node) => (byId.has(node.id) || readFrame(node) ? [] : [{ node, rect: cardRect(node) }])),
+    [doc, byId],
+  )
+  const cardById = useMemo(() => new Map(cards.map((c) => [c.node.id, c])), [cards])
+  const index = useMemo(() => createIndex([...items, ...cards].map((i) => ({ id: i.node.id, rect: i.rect }))), [items, cards])
   const itemsRef = useRef(byId)
   itemsRef.current = byId
   // The open picture was deleted, by undo for instance: there is nothing left to look into.
@@ -171,14 +177,20 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     [doc],
   )
   const frameById = useMemo(() => new Map(frames.map((f) => [f.node.id, f])), [frames])
-  const membersOfFrame = useCallback((id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? null), [doc, byId])
-  /** Pictures inside a folded frame, with the frame: they are not shown, and lines to them end at the frame. */
+  const membersOfFrame = useCallback(
+    (id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? cardById.get(n.id)?.rect ?? null),
+    [doc, byId, cardById],
+  )
+  /** Pictures and cards inside a folded frame, with the frame: they are not shown, and lines to them end at the frame. */
   const hidden = useMemo(() => {
     const inside = new Map<string, string>()
     for (const { node, f } of frames) if (f.collapsed) for (const id of membersOfFrame(node.id)) inside.set(id, node.id)
     return inside
   }, [frames, membersOfFrame])
-  const selected = useMemo(() => new Set([...selection].filter((id) => byId.has(id) || frameById.has(id))), [selection, byId, frameById])
+  const selected = useMemo(
+    () => new Set([...selection].filter((id) => byId.has(id) || frameById.has(id) || cardById.has(id))),
+    [selection, byId, frameById, cardById],
+  )
 
   // The part of the world in view, coarsely: the key changes only when the view moves by half of itself or the zoom
   // changes by half a step, so pictures far out of view are dropped without re-rendering on every frame of a pan.
@@ -198,12 +210,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   }, [region, view])
   const showMinimap = useStore(store, (s) => s.preferences.minimap)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
-  const mapPictures = useMemo(() => items.filter((i) => !hidden.has(i.node.id)).map((i) => i.rect), [items, hidden])
+  const mapPictures = useMemo(() => [...items, ...cards].filter((i) => !hidden.has(i.node.id)).map((i) => i.rect), [items, cards, hidden])
   const mapFrames = useMemo(() => frames.map((f) => f.box), [frames])
   // Selected pictures stand out on the map; a selected frame would cover its pictures, so it does not.
   const mapSelected = useMemo(
-    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? []))),
-    [selected, byId, hidden],
+    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? cardById.get(id)?.rect ?? []))),
+    [selected, byId, cardById, hidden],
   )
   const only = selected.size === 1 ? [...selected][0] : undefined
   /** The one selected picture, if what is selected is one picture. */
@@ -303,7 +315,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const pending = useRef(new Map<string, Point>())
   const targetOf = useCallback(
     (id: string): Rect | null => {
-      const base = byId.get(id)?.rect ?? frameById.get(id)?.box
+      const base = byId.get(id)?.rect ?? frameById.get(id)?.box ?? cardById.get(id)?.rect
       if (!base) return null
       const g = gestureRef.current
       if (g?.kind === 'move' && g.ids.includes(id)) return { ...base, x: base.x + g.delta.x, y: base.y + g.delta.y }
@@ -311,7 +323,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       const left = pending.current.get(id)
       return left ? { ...base, ...left } : base
     },
-    [byId, frameById],
+    [byId, frameById, cardById],
   )
 
   /**
@@ -367,6 +379,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     const boxes: [string, Rect][] = [
       ...items.map((i): [string, Rect] => [i.node.id, i.rect]),
       ...frames.map((f): [string, Rect] => [f.node.id, f.box]),
+      ...cards.map((c): [string, Rect] => [c.node.id, c.rect]),
     ]
     for (const [id, rect] of boxes) {
       now.set(id, { x: rect.x, y: rect.y })
@@ -379,7 +392,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     // Drawn again before the browser paints, so not one frame shows the picture already where it is going.
     setFrameTick((n) => n + 1)
     glide()
-  }, [items, frames, glide])
+  }, [items, frames, cards, glide])
 
   const rectOf = useCallback(
     (id: string): Rect | null => {
@@ -472,11 +485,13 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
 
   const fitTo = useCallback(
     (ids: Iterable<string> | null) => {
-      const rects = ids ? [...ids].flatMap((id) => byId.get(id)?.rect ?? []) : items.map((i) => i.rect)
+      const rects = ids
+        ? [...ids].flatMap((id) => byId.get(id)?.rect ?? cardById.get(id)?.rect ?? [])
+        : [...items, ...cards].map((i) => i.rect)
       const box = bounds(rects)
       if (box) view.glide(fit(box, view.viewport, 120, ids ? 2 : 1))
     },
-    [byId, items, view],
+    [byId, items, cardById, cards, view],
   )
 
   const actions: NodeActions = useMemo(
@@ -982,7 +997,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         else ids.add(id)
       } else if (!selected.has(id)) ids = new Set([id])
       setSelection(ids)
-      // A frame carries the pictures in it.
+      // A frame carries the pictures and cards in it.
       const moving = new Set([...ids].flatMap((i) => (frameById.has(i) ? [i, ...membersOfFrame(i)] : [i])))
       if (ids.has(id)) {
         track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })
@@ -1019,9 +1034,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       const raw = { x: (at.x - g.start.x) / z, y: (at.y - g.start.y) / z }
       // The moving pictures line up with the others when an edge or middle comes close; ⌘/Ctrl moves freely.
       const moving = new Set(g.ids)
-      const box = bounds(g.ids.flatMap((i) => byId.get(i)?.rect ?? frameById.get(i)?.box ?? []))
+      const box = bounds(g.ids.flatMap((i) => byId.get(i)?.rect ?? frameById.get(i)?.box ?? cardById.get(i)?.rect ?? []))
       const others = [
-        ...items.filter((i) => !moving.has(i.node.id) && !hidden.has(i.node.id)).map((i) => i.rect),
+        ...[...items, ...cards].filter((i) => !moving.has(i.node.id) && !hidden.has(i.node.id)).map((i) => i.rect),
         ...frames.filter((f) => !moving.has(f.node.id)).map((f) => f.box),
       ]
       const snapped = box && !(e.metaKey || e.ctrlKey) ? snap({ ...box, x: box.x + raw.x, y: box.y + raw.y }, others, SNAP_EDGE / z) : null
@@ -1060,7 +1075,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       })
       // Where the drag left them, until the document says so too; otherwise they would glide back for a moment.
       for (const m of moves) {
-        const r = byId.get(m.id)?.rect ?? frameById.get(m.id)?.box
+        const r = byId.get(m.id)?.rect ?? frameById.get(m.id)?.box ?? cardById.get(m.id)?.rect
         if (r) pending.current.set(m.id, { x: r.x + g.delta.x, y: r.y + g.delta.y })
       }
       void act.move(moves)
@@ -1097,8 +1112,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     const shown = p && shownResult(p)
-    // Edit steps work on pictures; a video is only played.
-    if (id && (!shown || kindOf(shown) === 'image')) enterEdit(id)
+    // Edit steps work on pictures; a video is only played, and a card has nothing to edit.
+    if (id && p && (!shown || kindOf(shown) === 'image')) enterEdit(id)
     else if (!id) startDraft(toWorld(view.camera, local(e)))
   }
 
@@ -1153,7 +1168,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
           const ungroup = [...selected].filter((i) => frameById.has(i))
           if (ungroup.length) void act.remove(ungroup)
         },
-        selectAll: () => setSelection(new Set(items.map((i) => i.node.id))),
+        selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
         fitAll: () => fitTo(null),
         fitSelection: () => fitTo(selected.size ? selected : null),
         zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
@@ -1273,6 +1288,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 runs={runs}
                 backend={backend}
                 items={items}
+                cards={cards}
                 rectOf={rectOf}
                 hidden={hidden}
                 selected={selected}
@@ -1335,7 +1351,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         view={view}
         doc={doc}
         runs={runs}
-        empty={items.length === 0 && !projects.shown}
+        empty={items.length === 0 && cards.length === 0 && !projects.shown}
         depth={!!openNode}
         drafting={draft !== null}
         showMinimap={showMinimap && !projects.shown}

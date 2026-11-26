@@ -9,6 +9,7 @@ import type { Logs } from './logs'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
+import type { NodeTypes } from './nodeTypes'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { Projects } from './projects'
@@ -38,6 +39,8 @@ export interface KernelParts {
   shares: Shares
   plugins: PluginManager
   contributions: Contributions
+  /** What each node type holds; every session checks its writes against it. */
+  nodeTypes: NodeTypes
   /** Who holds a token, and what it may do. */
   principals: Principals
   /** Questions to the person at a page. */

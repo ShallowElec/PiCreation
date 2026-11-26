@@ -10,7 +10,7 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup(options: Pick<BusOptions, 'authorize'> = {}) {
+function setup(options: Pick<BusOptions, 'authorize' | 'check'> = {}) {
   let n = 0
   const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
@@ -82,6 +82,23 @@ describe('CommandBus', () => {
     const a = create()
     const before = bus.document
     expect(run('node.delete', { ids: [a] }, { actor: 'agent:x' })).toEqual({ ok: false, code: 'denied', message: 'not allowed', rev: 1 })
+    expect(bus.document).toBe(before)
+  })
+
+  it('refuses a write whose result check refuses, whoever runs it, leaving the document and revision as they were', () => {
+    const { bus, run, create } = setup({
+      check: (changes) => (changes.some((c) => c.after && 'params' in c.after && c.after.params['size'] === 0) ? 'no size' : null),
+    })
+    const a = create()
+    const before = bus.document
+    for (const actor of ['user', 'agent:x', 'system'] as const) {
+      expect(run('node.setParams', { id: a, params: { size: 0 } }, { actor })).toEqual({
+        ok: false,
+        code: 'invalid_args',
+        message: 'no size',
+        rev: 1,
+      })
+    }
     expect(bus.document).toBe(before)
   })
 

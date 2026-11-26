@@ -1,12 +1,15 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
 import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@picreation/kernel/shared/image'
-import type { Store } from '../../store'
+import { useMemo } from 'react'
+import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
 import { lodOf } from '../lod'
+import { MissingNode, NodeBoundary } from '../MissingNode'
+import { resolveNodeType } from '../nodeTypes'
 
 /** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
 export interface Picture {
@@ -22,13 +25,17 @@ export interface Dropping {
   into: { node: string; zone: Role } | null
 }
 
-/** The pictures in reach of the view, the open picture's detail cards, and where a drop or a new picture will land. */
+/**
+ * The pictures in reach of the view, the cards of nodes drawn as neither a picture nor a frame, the open picture's
+ * detail cards, and where a drop or a new picture will land.
+ */
 export function NodesLayer({
   store,
   doc,
   runs,
   backend,
   items,
+  cards,
   rectOf,
   hidden,
   selected,
@@ -51,6 +58,7 @@ export function NodesLayer({
   runs: ReadonlyMap<string, RunState>
   backend: BackendInfo
   items: readonly Picture[]
+  cards: readonly { node: NodeRecord }[]
   rectOf(id: string): Rect | null
   hidden: ReadonlyMap<string, string>
   selected: ReadonlySet<string>
@@ -94,6 +102,9 @@ export function NodesLayer({
           }
         : null
   const zonesOn = link?.target ?? dropping?.into?.node ?? null
+  const entries = useStore(store, (s) => s.contributions.entries)
+  const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
+  const plugins = useStore(store, (s) => s.plugins.plugins)
   return (
     <>
       {items.map(({ node, p, frame }) => {
@@ -106,24 +117,47 @@ export function NodesLayer({
         if (!rect) return null
         const isOpen = openNode === id
         return (
-          <ImageNode
+          <NodeBoundary
             key={id}
             node={node}
-            p={p}
-            rect={rect}
-            freshness={freshness(doc, id)}
-            run={runs.get(id)}
-            selected={selected.has(id)}
-            solo={solo === id}
-            open={isOpen}
-            focused={isOpen && layer === 0}
-            drop={zonesOn === id ? zones : null}
-            actions={actions}
-            zoom={zoom}
-            lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
-            show={editing === id ? frame : undefined}
-            quiet={quiet}
-          />
+            fallback={() => (
+              <MissingNode id={id} rect={rect} selected={selected.has(id)} view={{ kind: 'builtin', title: p.name }} store={store} />
+            )}
+          >
+            <ImageNode
+              node={node}
+              p={p}
+              rect={rect}
+              freshness={freshness(doc, id)}
+              run={runs.get(id)}
+              selected={selected.has(id)}
+              solo={solo === id}
+              open={isOpen}
+              focused={isOpen && layer === 0}
+              drop={zonesOn === id ? zones : null}
+              actions={actions}
+              zoom={zoom}
+              lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
+              show={editing === id ? frame : undefined}
+              quiet={quiet}
+            />
+          </NodeBoundary>
+        )
+      })}
+      {cards.map(({ node }) => {
+        if (hidden.has(node.id)) return null
+        const rect = rectOf(node.id)
+        return (
+          rect && (
+            <MissingNode
+              key={node.id}
+              id={node.id}
+              rect={rect}
+              selected={selected.has(node.id)}
+              view={resolveNodeType(node.type, declared, plugins)}
+              store={store}
+            />
+          )
         )
       })}
       {open && layer !== null && (

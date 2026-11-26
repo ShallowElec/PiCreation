@@ -22,7 +22,16 @@ const fileSchema = z.object({
   app: z.string().optional(),
   name: z.string(),
   document: z.object({
-    nodes: z.record(z.string(), z.object({ id: z.string(), type: z.string(), position: point, params: z.record(z.string(), z.json()) })),
+    nodes: z.record(
+      z.string(),
+      z.object({
+        id: z.string(),
+        type: z.string(),
+        position: point,
+        params: z.record(z.string(), z.json()),
+        version: z.int().min(1).optional(),
+      }),
+    ),
     edges: z.record(z.string(), z.object({ id: z.string(), from: port, to: port })),
   }),
 })

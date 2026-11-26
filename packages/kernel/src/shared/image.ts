@@ -129,7 +129,7 @@ export const resultSchema = z.object({
 })
 export type Result = z.infer<typeof resultSchema>
 
-const paramsSchema = z.object({
+export const imageParamsSchema = z.object({
   name: z.string(),
   /** `null` for an imported picture, which is never run. */
   recipe: recipeSchema.nullable(),
@@ -147,20 +147,12 @@ const paramsSchema = z.object({
   /** Each step's last output, by step id; kept when a step is removed, so undo brings it back current. */
   outputs: z.record(z.string(), outputSchema).default({}),
 })
-export type ImageParams = z.infer<typeof paramsSchema>
-
-/** Why `params` cannot be a picture's, in words for the user, or null when they can. */
-export function imageParamsProblem(params: unknown): string | null {
-  const parsed = paramsSchema.safeParse(params)
-  if (parsed.success) return null
-  const issue = parsed.error.issues[0]
-  return `图的参数不对：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
-}
+export type ImageParams = z.infer<typeof imageParamsSchema>
 
 /** A node's picture data, or null when the node is not an image or its params are damaged. */
 export function readImage(node: NodeRecord | undefined): ImageParams | null {
   if (!node || node.type !== IMAGE) return null
-  const parsed = paramsSchema.safeParse(node.params)
+  const parsed = imageParamsSchema.safeParse(node.params)
   return parsed.success ? parsed.data : null
 }
 

@@ -2446,6 +2446,39 @@ input.frame-name {
   cursor: nwse-resize;
 }
 
+/* ---- a node the canvas cannot draw: a card that says why (MissingNode.tsx) ---- */
+
+.missing-node .card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px;
+  box-sizing: border-box;
+  background: var(--panel);
+  color: var(--sr-t2);
+}
+
+.missing-node strong {
+  color: var(--sr-t1);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.missing-actions {
+  display: flex;
+  gap: 18px;
+  margin-top: 8px;
+}
+
+.missing-node .link {
+  color: var(--sr-star);
+}
+
+.missing-node .link:hover {
+  text-decoration: underline;
+}
+
 /* ---- snap guides ---- */
 
 .guides {

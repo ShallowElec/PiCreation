@@ -1,9 +1,13 @@
 /** Where pictures sit on the canvas and how edges run between them. */
+import type { NodeRecord } from '@picreation/core'
 import { rolesFor, type Role } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes.
 export { nodeRect } from '@picreation/kernel/shared/image'
+
+/** The box of a node drawn as a card, which has no picture to take its shape from. */
+export const cardRect = (node: NodeRecord): Rect => ({ x: node.position.x, y: node.position.y, w: 240, h: 160 })
 
 export function bounds(rects: Rect[]): Rect | null {
   if (rects.length === 0) return null
