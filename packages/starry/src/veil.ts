@@ -40,6 +40,9 @@ export class NoiseVeil {
   private readonly ctx: CanvasRenderingContext2D
   private frames: HTMLCanvasElement[] = []
   private raf = 0
+  /** Covering a picture, so the noise should boil; frozen, it stays one still frame until thawed. */
+  private live = false
+  private frozen = false
   private last = 0
   private index = 0
   private fade: Animation | null = null
@@ -134,8 +137,22 @@ export class NoiseVeil {
     this.fade?.cancel()
     this.fade = null
     this.canvas.style.opacity = '0'
-    cancelAnimationFrame(this.raf)
-    this.raf = 0
+    this.live = false
+    this.stop()
+  }
+
+  /**
+   * Keeps the noise still, for while something else needs the GPU, such as a picture being made on this machine. Fades
+   * and developing still play: they are short and end by themselves.
+   */
+  freeze(): void {
+    this.frozen = true
+    this.stop()
+  }
+
+  thaw(): void {
+    this.frozen = false
+    if (this.live) this.boil()
   }
 
   destroy(): void {
@@ -161,7 +178,17 @@ export class NoiseVeil {
     if (frame) this.ctx.drawImage(frame, 0, 0)
   }
 
+  private stop(): void {
+    cancelAnimationFrame(this.raf)
+    this.raf = 0
+  }
+
   private boil(): void {
+    this.live = true
+    if (this.frozen) {
+      this.draw()
+      return
+    }
     if (this.raf || !this.ctx) return
     const step = (now: number): void => {
       this.raf = requestAnimationFrame(step)

@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunState } from './shared/api'
 import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
 import { editOf, newEdit, outputSize, type Step } from './shared/steps'
@@ -67,6 +67,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
 })
 afterEach(async () => {
+  vi.useRealTimers()
   // Saves still in flight would write into the folder while it is removed.
   await Promise.all(sessions.splice(0).map((s) => s.flush()))
   await rm(dir, { recursive: true, force: true })
@@ -104,7 +105,7 @@ const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageP
   outputs: {},
 })
 
-async function open() {
+async function open(using = backends) {
   let ids = 0
   let runs: RunState[] = []
   /** Every list of runs the session reported, oldest first. */
@@ -114,7 +115,7 @@ async function open() {
   const grants = new Grants()
   const session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
-    backends,
+    using,
     {
       update: () => undefined,
       runs: (r) => {
@@ -306,6 +307,31 @@ describe('Session', () => {
     await idle()
     const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
+  })
+
+  it('tells no page the progress it held back once the session is closed, as the pages show another project by then', async () => {
+    let progress: ((p: { fraction: number }) => void) | undefined
+    const { session, create, reported } = await open({
+      ...backends,
+      // A run that reports progress and then goes on until it is cancelled.
+      runner: () => ({
+        ...backends.runner(() => null),
+        generate: (_job, hooks) => {
+          progress = hooks.progress
+          return new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+        },
+      }),
+    })
+    session.runs.start([create(params())])
+    await vi.waitUntil(() => progress)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    progress?.({ fraction: 0.5 })
+    const before = reported.length
+    const closed = session.close()
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+    expect(reported).toHaveLength(before)
+    await closed
   })
 
   it('reports a run the backend refuses as failed with its reason', async () => {

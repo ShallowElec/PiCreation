@@ -39,7 +39,9 @@ let backendReady: Promise<BackendInfo>
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-http-'))
   // Only the fake backend, which paints without a GPU or network; the plugin host inherits how fast it pretends to be.
-  process.env['PICREATION_MOCK_STEP_MS'] = '0'
+  // A picture's 30 steps take 0.6 s: long enough to outlast the quarter second the kernel holds progress back, so its
+  // previews are announced before it is made.
+  process.env['PICREATION_MOCK_STEP_MS'] = '20'
   await mkdir(join(dir, 'plugins'))
   await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
   // A plugin of declarations only, as a site plugin is: no host code, a credential to fill in.

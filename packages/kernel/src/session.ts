@@ -28,6 +28,7 @@ import { authorizer, type Grants } from './permissions'
 import type { Redraw } from './edits'
 import { appCommands } from './commands'
 import { estimate } from './estimate'
+import { throttleRuns } from './runsThrottle'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Project } from './project'
 import { RunQueue, type Run } from './runs'
@@ -92,13 +93,15 @@ export class Session {
       authorize: authorizer(grants),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
+    // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
+    const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
       job: (node, kind) => (kind === 'steps' ? this.#stepsRun(node) : this.#generateRun(node)),
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         this.#kept.forget((node) => live.has(node)).catch(events.error)
-        events.runs(runs)
+        report(runs)
       }),
     })
     this.#keepError = events.error
