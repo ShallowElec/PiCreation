@@ -342,6 +342,7 @@ describe('Net for the processes the app starts', () => {
   it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string, string]>([
     ['the pick on the enclosing upstream alone', { picks: { github: 'ghfast' } }, { 'github.com': 1, npm: 100 }, ghfast, 'ghfast'],
     ['the inner upstream’s pick over the enclosing one', { picks: { github: 'ghfast', pbs: 'origin' } }, { npm: 100 }, release, 'origin'],
+    ['the inner upstream’s pick of the enclosing one’s mirror', { picks: { pbs: 'ghfast' } }, { 'github.com': 10, npm: 100 }, ghfast, 'ghfast'],
     ['in auto, the enclosing upstream’s mirrors too', {}, { 'github.com': 1, ghfast: 10 }, ghfast, 'ghfast'],
   ])('chooses for an upstream inside another as downloads do: %s', async (_, settings, speeds, resolved, current) => {
     const rules = compile([
