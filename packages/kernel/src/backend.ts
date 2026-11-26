@@ -24,8 +24,9 @@ import type {
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
 import { capabilitiesOf, type Input, type Recipe } from './shared/image'
-import type { Size, Step } from './shared/steps'
-import { engineAsk, runEdit, type Bitmap, type Codec, type Engine, type Redraw } from './edits'
+import { outputSize, type Size, type Step } from './shared/steps'
+import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
+import { engineLimits, redraw, redrawPasses, type Engine, type EngineAsk, type EngineLimits, type Pass, type Redrawn } from './redraw'
 
 /** One run: a node's recipe and inputs as they were when the run was asked for. */
 export interface Job {
@@ -87,6 +88,8 @@ export interface Runner {
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
   ): Promise<{ bytes: Uint8Array; width: number; height: number; seed?: number; cost?: Cost }>
+  /** The engine calls running the step would make, for the picture's model; only the input's size counts. */
+  passes(job: Omit<EditJob, 'input'> & { input: Size }): Promise<Pass[]>
 }
 
 /** One call to a backend's `generate` (or its `resume`, with `state`). */
@@ -206,8 +209,12 @@ export function requestFor(
   }
 }
 
-/** One engine call of an edit step at `size`: its picture, and mask if any, are files in `dir`; it writes into `dir/out`. */
-function editRequest(recipe: Recipe, o: Parameters<Engine>[2], size: Size, mask: boolean, dir: string): GenerateRequest {
+/**
+ * One engine call of an edit step at `size`: its picture, and mask if any, are files in `dir`; it writes into `dir/out`.
+ * With `adapter`, the picture is also its own control image, of the kind `o.control` asks for.
+ */
+function editRequest(recipe: Recipe, o: EngineAsk, size: Size, mask: boolean, dir: string, adapter?: string): GenerateRequest {
+  const init = join(dir, 'init.png')
   return {
     kind: 'image',
     ...sampling(recipe),
@@ -215,8 +222,11 @@ function editRequest(recipe: Recipe, o: Parameters<Engine>[2], size: Size, mask:
     seed: o.seed,
     width: size.width,
     height: size.height,
-    init: { path: join(dir, 'init.png'), strength: o.strength },
+    init: { path: init, strength: o.strength },
     ...(mask ? { mask: join(dir, 'mask.png') } : {}),
+    ...(adapter && o.control
+      ? { control: { adapter, kind: o.control.kind, path: init, strength: o.control.strength, start: 0, end: 1 } }
+      : {}),
     dir: join(dir, 'out'),
   }
 }
@@ -415,19 +425,24 @@ export class Backends {
 
   /** A runner that reads input pictures from a project's assets, and decodes them with `codec` for edit steps. */
   runner(assetPath: (asset: string) => string | null, codec: Codec): Runner {
+    const read = (asset: string) => {
+      const file = assetPath(asset)
+      if (!file) throw new Error('要编辑的图在项目里找不到了')
+      return codec.read(file)
+    }
     return {
       generate: (job, hooks) => this.#generate(job, assetPath, hooks),
       edit: async (job, signal, progress) => {
-        const read = (asset: string) => {
-          const file = assetPath(asset)
-          if (!file) throw new Error('要编辑的图在项目里找不到了')
-          return codec.read(file)
-        }
-        const engine: Engine = (init, mask, o) => this.#draw(job.recipe, codec, init, mask, o, signal, progress)
+        const { model } = job.recipe
+        const engine: Engine = (init, mask, o, report) => this.#draw(job.recipe, codec, init, mask, o, signal, report)
         const { bitmap, seed, cost } = await runEdit(job.step, await read(job.input.asset), {
           codec,
           asset: read,
-          engine,
+          redraw: async (spec): Promise<Redrawn[]> => {
+            // The limits are the model's, known once its backend has started.
+            await this.#started(signal, model)
+            return redraw(spec, { codec, engine, limits: this.#limits(model), progress })
+          },
           prompt: job.recipe.prompt,
         })
         return {
@@ -438,7 +453,20 @@ export class Backends {
           ...(cost ? { cost } : {}),
         }
       },
+      passes: async ({ recipe, step, input }) => {
+        if (step.kind === 'adjust' || !draws(step)) return []
+        const mask = await stepMask(step, input, { codec, asset: read })
+        const plan = redrawPasses(outputSize(step, input), mask, this.#limits(recipe.model))
+        if (typeof plan === 'string') throw new Error(plan)
+        return plan
+      },
     }
+  }
+
+  /** What `model` draws well and at most, as its catalog says. */
+  #limits(model: string): EngineLimits {
+    const catalog = this.#catalogs.get(this.#ownerOf(model) ?? this.#active)
+    return engineLimits(catalog?.models.find((m) => m.id === model)?.limits)
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
@@ -620,30 +648,28 @@ export class Backends {
     codec: Codec,
     init: Bitmap,
     mask: Bitmap | null,
-    o: Parameters<Engine>[2],
+    o: EngineAsk,
     signal: AbortSignal,
-    progress: (progress: RunProgress) => void,
-  ): Promise<{ bitmap: Bitmap; seed: number; cost?: Cost }> {
+    progress: (progress: Progress) => void,
+  ): Promise<Redrawn> {
     const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
     const blocker = redrawBlocker(catalog, recipe.model, !!mask)
     if (blocker) throw new Error(blocker)
     const dir = await mkdtemp(join(tmpdir(), 'picreation-edit-'))
     try {
-      const request = editRequest(recipe, o, init, !!mask, dir)
+      // A control the backend has no adapter for is left out: the call draws as well as it can without it.
+      const adapter = o.control && catalog.controls.find((c) => c.kinds.includes(o.control?.kind ?? ''))?.id
+      const request = editRequest(recipe, o, init, !!mask, dir, adapter)
       await writeFile(join(dir, 'init.png'), await codec.encode(init))
       if (mask) await writeFile(join(dir, 'mask.png'), await codec.encode(mask))
       await mkdir(request.dir)
-      let last = 0
       const made = validOutputs(
         await calls.generate(backend, request, {
           credentials,
           signal,
           // An edit step runs again after a restart rather than being picked up, so there is nothing to keep.
           submitted: () => undefined,
-          progress: (p) => {
-            last = p.fraction ?? last
-            progress({ ...p, fraction: last })
-          },
+          progress,
         }),
         request.dir,
       )

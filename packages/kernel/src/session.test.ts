@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
 import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
-import { newEdit, type Step } from './shared/steps'
+import { editOf, newEdit, outputSize, type Step } from './shared/steps'
+import { engineLimits, redrawPlan } from './redraw'
 import type { SessionBackends } from './session'
 import { KeptRuns } from './keptRuns'
 import { Grants } from './permissions'
@@ -20,14 +21,20 @@ const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255,
 
 /**
  * A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. An
- * upscale costs ¥0.5, as on a cloud model, and so does each engine call of an edit step it is asked about. Model
- * `cloud` has a price: a check says ¥0.25 a picture, and each picture then costs ¥0.2.
+ * upscale costs ¥0.5, as on a cloud model, and so does each engine call of an edit step it is asked about. An edit
+ * step redraws all of its output, in tiles past the default engine limits. Model `cloud` has a price: a check says
+ * ¥0.25 a picture, and each picture then costs ¥0.2.
  */
 const backends: SessionBackends = {
   runner: () => ({
     edit: async ({ step, input }) => {
       edits.push(`${step.id}<${input.asset}`)
       return { bytes: picture(), width: input.width, height: input.height, ...(step.kind === 'upscale' ? { cost: yuan(0.5) } : {}) }
+    },
+    passes: async ({ step, input }) => {
+      const plan = redrawPlan(outputSize(editOf(step), input), null, engineLimits())
+      if (typeof plan === 'string') throw new Error(plan)
+      return plan
     },
     generate: async (job, hooks) => {
       const { width, height, count, seed } = job.recipe
@@ -386,6 +393,19 @@ describe('Session', () => {
       // needs no engine.
       expect(await session.stepsCost(id)).toEqual([yuan(0.5), yuan(0.5), yuan(0.5)])
       expect(checked).toEqual(['inpaint 80×64', 'outpaint 80×64', 'upscale 160×128'])
+    })
+
+    it('estimates an upscale past the engine limit as one engine call per tile', async () => {
+      const { session, id } = await edited([{ id: 'u', on: true, ...newEdit('upscale'), factor: 4 } as Step], { width: 2000, height: 2000 })
+      // 8000×8000 in tiles of 1024 that overlap by 128: 9 by 9, each checked at the same size once.
+      expect(await session.stepsCost(id)).toEqual([yuan(0.5 * 81)])
+      expect(checked).toEqual(['upscale 1024×1024'])
+    })
+
+    it('estimates nothing from the first step that cannot run, since the run stops there', async () => {
+      const blocked = { id: 'i', on: true, ...newEdit('inpaint') } as Step
+      const { session, id } = await edited([blocked, { id: 'u', on: true, ...newEdit('upscale') } as Step])
+      expect(await session.stepsCost(id)).toEqual([])
     })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {

@@ -101,34 +101,27 @@ export interface Size {
   height: number
 }
 
-/** The largest picture the engine draws: 4096 on a side and 4.2 MP in all. */
-const MAX_SIDE = 4096
-const MAX_PIXELS = 4.2e6
+/** A part of a picture, in its pixels from the top left. */
+export interface Box extends Size {
+  x: number
+  y: number
+}
+
+/**
+ * The largest picture a step may make: 16384 on a side and 64 MP (8192 × 8192) in all. Past the engine's own limit a
+ * redraw goes in tiles, but the whole picture is held in memory several times over while it does, about 1 GB here.
+ */
+const OUTPUT_SIDE = 16384
+const OUTPUT_PIXELS = 64 * 1024 * 1024
+
+/** Why a picture of `size` is too large to make, or null when it is not. */
+export function sizeBlocker(size: Size): string | null {
+  if (size.width <= OUTPUT_SIDE && size.height <= OUTPUT_SIDE && size.width * size.height <= OUTPUT_PIXELS) return null
+  return `目标尺寸 ${size.width}×${size.height} 超出上限（单边 ${OUTPUT_SIDE}，总计 ${OUTPUT_PIXELS / 1024 / 1024} MP）`
+}
 
 /** The engine draws at sizes that are multiples of 16. */
 const up16 = (n: number) => Math.max(16, Math.ceil(n / 16) * 16)
-
-/**
- * The size of the picture a step has the engine draw, from its input's size, or null for a step that needs no engine.
- * The engine draws on a grid of 16: a picture off it is padded out to the next line of the grid and the padding cut off
- * again, so nothing is resampled. Extending keeps that padding on the right and bottom, so the user gets at least the
- * border they dragged. An upscale that adds no detail is a resize only, which no engine limit applies to.
- */
-export function engineSize(step: Edit, input: Size): Size | null {
-  switch (step.kind) {
-    case 'inpaint':
-      return { width: up16(input.width), height: up16(input.height) }
-    case 'outpaint':
-      return { width: up16(input.width + step.pad.left + step.pad.right), height: up16(input.height + step.pad.top + step.pad.bottom) }
-    case 'upscale': {
-      if (step.strength === 0) return null
-      const big = upscaled(step.factor, input)
-      return { width: up16(big.width), height: up16(big.height) }
-    }
-    case 'adjust':
-      return null
-  }
-}
 
 /** The size an upscale by `factor` makes, exactly, before any padding for the engine. */
 export const upscaled = (factor: number, input: Size): Size => ({
@@ -139,7 +132,7 @@ export const upscaled = (factor: number, input: Size): Size => ({
 type Crop = NonNullable<Extract<Edit, { kind: 'adjust' }>['crop']>
 
 /** The pixels a crop keeps of a picture of `input`'s size: at least one, and never past its edges. */
-export function cropBox(c: Crop, input: Size): Size & { x: number; y: number } {
+export function cropBox(c: Crop, input: Size): Box {
   const x = Math.min(input.width - 1, Math.round(c.x * input.width))
   const y = Math.min(input.height - 1, Math.round(c.y * input.height))
   const width = Math.max(1, Math.min(input.width - x, Math.round(c.w * input.width)))
@@ -152,9 +145,10 @@ export function outputSize(step: Edit, input: Size): Size {
   switch (step.kind) {
     case 'inpaint':
       return input
-    // Extending keeps the padding to the engine's grid; see engineSize.
+    // Extended out to the engine's grid of 16 on the right and bottom, as when the engine drew the whole picture, so
+    // the user gets at least the border they dragged.
     case 'outpaint':
-      return engineSize(step, input) ?? input
+      return { width: up16(input.width + step.pad.left + step.pad.right), height: up16(input.height + step.pad.top + step.pad.bottom) }
     case 'upscale':
       return upscaled(step.factor, input)
     case 'adjust': {
@@ -166,8 +160,8 @@ export function outputSize(step: Edit, input: Size): Size {
 
 /**
  * Why a step cannot run as it is, in words for the user, or null when it can. With the size of the picture it reads,
- * it also says when the picture it would draw is larger than the engine can; with the picture's own description
- * (empty for an imported picture), that a redraw has nothing to draw from.
+ * it also says when the picture it would make is too large (one larger than the engine draws is drawn in tiles); with
+ * the picture's own description (empty for an imported picture), that a redraw has nothing to draw from.
  */
 export function stepBlocker(step: Step, input?: Size, description?: string): string | null {
   if (step.kind === 'inpaint' && !step.mask) return '尚未涂抹需要重绘的区域'
@@ -176,11 +170,7 @@ export function stepBlocker(step: Step, input?: Size, description?: string): str
   if ((step.kind === 'inpaint' || step.kind === 'outpaint') && description !== undefined && !description.trim() && !step.prompt.trim()) {
     return step.kind === 'inpaint' ? '原图没有描述，请填写「重绘内容」' : '原图没有描述，请填写「扩展内容」'
   }
-  const size = input && engineSize(step, input)
-  if (size && (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_PIXELS)) {
-    return `目标尺寸 ${size.width}×${size.height} 超出引擎上限（单边 ${MAX_SIDE}，总计 ${MAX_PIXELS / 1e6} MP）`
-  }
-  return null
+  return input ? sizeBlocker(outputSize(editOf(step), input)) : null
 }
 
 export interface Link {

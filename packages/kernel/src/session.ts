@@ -21,7 +21,7 @@ import {
   type Recipe,
   type Result,
 } from './shared/image'
-import { editOf, engineSize, outputSize, shown, staleSteps, stepBlocker, stepName, type Output, type Size } from './shared/steps'
+import { editOf, outputSize, shown, staleSteps, stepBlocker, stepName, type Output, type Size } from './shared/steps'
 import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
 import { authorizer, type Grants } from './permissions'
@@ -138,7 +138,8 @@ export class Session {
 
   /**
    * What running picture `node`'s edit steps that are out of date would cost: the backend's estimate of each engine
-   * call they would make, at the size it would draw, for the calls it names a cost for.
+   * call they would make, at the size it would draw (one call per tile of a picture larger than the model draws), for
+   * the calls it names a cost for. The run stops at a step that cannot run, so nothing from there on is counted.
    */
   async stepsCost(node: string): Promise<Cost[]> {
     const p = readImage(this.bus.document.nodes[node])
@@ -147,15 +148,25 @@ export class Session {
     const first = shown(currentResult(p), links)
     if (!first || kindOf(first) !== 'image') return []
     const recipe = p.recipe ?? this.#backends.newRecipe()
-    const checks: Promise<CheckResult>[] = []
+    const costs: Promise<Cost | undefined>[] = []
     let input: Size = first
     for (const { step } of staleSteps(links)) {
+      if (stepBlocker(step, input, p.recipe?.prompt ?? '')) break
       const edit = editOf(step)
-      const size = engineSize(edit, input)
-      if (size && edit.kind !== 'adjust') checks.push(this.#backends.checkEdit(recipe, edit, size))
+      if (edit.kind !== 'adjust') {
+        // Calls of one size cost the same, so each size is checked once: an upscale may draw hundreds of tiles.
+        const sizes = new Map<string, { size: Size; calls: number }>()
+        for (const { size } of await this.#runner.passes({ recipe, step, input })) {
+          const key = `${size.width}×${size.height}`
+          sizes.set(key, { size, calls: (sizes.get(key)?.calls ?? 0) + 1 })
+        }
+        for (const { size, calls } of sizes.values()) {
+          costs.push(this.#backends.checkEdit(recipe, edit, size).then((c) => c.cost && { ...c.cost, amount: c.cost.amount * calls }))
+        }
+      }
       input = outputSize(edit, input)
     }
-    return (await Promise.all(checks)).flatMap((c) => c.cost ?? [])
+    return (await Promise.all(costs)).flatMap((c) => c ?? [])
   }
 
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
