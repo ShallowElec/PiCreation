@@ -413,6 +413,7 @@ export class SupervisedProcess {
   #upSince: number | undefined
   #waitTimer: NodeJS.Timeout | undefined
   #closed = false
+  #closing: Promise<void> | undefined
 
   constructor(spec: z.infer<typeof processSpecSchema>, launcher: Launcher, changed: () => void, now: () => number) {
     this.name = spec.name
@@ -438,7 +439,7 @@ export class SupervisedProcess {
   }
 
   ready(): Promise<{ port?: number }> {
-    if (this.#closed) return Promise.reject(new Error(`${this.name} 已随插件停止`))
+    if (this.#closed) return Promise.reject(new Error(`${this.name} 已停用`))
     switch (this.state()) {
       case 'ready':
         return Promise.resolve(this.#port === undefined ? {} : { port: this.#port })
@@ -490,11 +491,11 @@ export class SupervisedProcess {
     await end(launched, this.#spec.stop, (message) => this.#launcher.log('error', message))
   }
 
-  /** Stops it for good, as its plugin stopped. */
+  /** Stops it for good, as its plugin stopped or let it go; once, however often it is asked. */
   close(): Promise<void> {
     this.#closed = true
     clearTimeout(this.#waitTimer)
-    return this.stop()
+    return (this.#closing ??= this.stop())
   }
 
   #set(state: ProcessState, ended?: Error): void {
@@ -688,6 +689,15 @@ export class ProcessSupervisor {
     const entry = this.#owners.get(owner)?.get(handle)
     if (entry instanceof SupervisedProcess) await entry.stop()
     else await entry?.close()
+  }
+
+  /** Stops `owner`'s supervised program `handle` for good and forgets it, so settings list it no more. */
+  async dispose(owner: string, handle: string): Promise<void> {
+    const program = this.get(owner, handle)
+    if (!program) return
+    // Forgotten only once it exited, so a plugin stopping meanwhile still waits for it.
+    await program.close()
+    if (this.#owners.get(owner)?.delete(handle)) this.#deps.changed(owner)
   }
 
   /** `owner`'s supervised programs, for settings. */

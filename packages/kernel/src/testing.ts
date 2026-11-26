@@ -24,7 +24,8 @@ export function localProcesses(log: (message: string, level: LogLevel) => void):
   })
   return {
     supervise: (spec) => {
-      const program = supervisor.supervise(OWNER, randomUUID(), processSpecSchema.parse(spec))
+      const handle = randomUUID()
+      const program = supervisor.supervise(OWNER, handle, processSpecSchema.parse(spec))
       let client: JsonLineClient | undefined
       const supervised: Supervised = {
         name: program.name,
@@ -34,6 +35,7 @@ export function localProcesses(log: (message: string, level: LogLevel) => void):
         onLine: (listener) => program.onLine(listener),
         onExit: (listener) => program.onExit(listener),
         stop: () => program.stop(),
+        dispose: () => supervisor.dispose(OWNER.id, handle),
         jsonLines: () => (client ??= jsonLines(supervised)),
       }
       return supervised

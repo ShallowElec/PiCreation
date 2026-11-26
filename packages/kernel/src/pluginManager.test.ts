@@ -82,12 +82,21 @@ export function activate(context) {
   })
 }`
 
-/** `start` runs a program that waits forever, through context.process, and answers where it stands once it is up; `crash` exits. */
-const PROC = `export function activate(context) {
-  context.handle('start', async () => {
-    const program = context.process.supervise({ name: 'idle', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1 << 30)'] })
+/**
+ * `start` runs a program that waits forever, through context.process, and answers where it stands once it is up;
+ * `replace` lets it go and starts another the same way; `crash` exits.
+ */
+const PROC = `let program
+export function activate(context) {
+  const start = async () => {
+    program = context.process.supervise({ name: 'idle', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1 << 30)'] })
     await program.ready()
     return program.state()
+  }
+  context.handle('start', start)
+  context.handle('replace', async () => {
+    await program.dispose()
+    return start()
   })
   context.handle('crash', () => process.exit(3))
 }`
@@ -230,6 +239,15 @@ describe('PluginManager', () => {
   it('turning a plugin off stops the programs it runs', async () => {
     const pid = await program()
     await plugins!.enable('test.proc', false)
+    expect(alive(pid)).toBe(false)
+  })
+
+  it('a program the plugin replaced is listed no more', async () => {
+    const pid = await program()
+    expect(await plugins!.pluginCall('test.proc', 'replace', [])).toBe('ready')
+    const listed = plugins!.info().plugins.find((p) => p.id === 'test.proc')!.processes
+    expect(listed).toEqual([expect.objectContaining({ name: 'idle', state: 'ready' })])
+    expect(listed[0]!.pid).not.toBe(pid)
     expect(alive(pid)).toBe(false)
   })
 

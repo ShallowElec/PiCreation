@@ -215,6 +215,7 @@ export function pluginApi(s: PluginApiServices): PluginApi {
       },
     },
     'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
+    'process.dispose': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => s.processes.dispose(id, handle) },
     'process.ready': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => supervised(id, handle).ready() },
     // The run's own lines go back to the process that asked, which hears them while it waits for the answer.
     'process.run': {

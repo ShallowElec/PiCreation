@@ -221,6 +221,18 @@ describe('ProcessSupervisor', () => {
     expect(processes.list('test.a')).toEqual([])
   })
 
+  it('a disposed program is listed no more, and refuses to start', async () => {
+    const processes = start()
+    const old = processes.supervise(A, 'h1', lines())
+    await old.ready()
+    const [pid] = pids('test.a')
+    await processes.dispose('test.a', 'h1')
+    processes.supervise(A, 'h2', lines())
+    expect(processes.list('test.a')).toEqual([{ name: 'lines', state: 'idle' }])
+    expect(alive(pid!)).toBe(false)
+    await expect(old.ready()).rejects.toThrow('已停用')
+  })
+
   it('closing leaves no child running', async () => {
     const processes = start()
     await Promise.all([processes.supervise(A, 'a1', lines()).ready(), processes.supervise(B, 'b1', lines()).ready()])
@@ -265,8 +277,7 @@ describe('ProcessSupervisor', () => {
       args: [join(dir, 'long.mjs')],
       ready: { line: 'never' },
     })
-    const error = await program.ready().catch((error: unknown) => error as Error)
-    expect(error.message).toMatch(/已退出（代码 1）\nx{4096}$/)
+    await expect(program.ready()).rejects.toThrow(/已退出（代码 1）\nx{4096}$/)
   })
 
   it('unlocked installs are logged', async () => {

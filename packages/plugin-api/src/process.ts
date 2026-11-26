@@ -83,6 +83,11 @@ export interface Supervised {
   onExit(listener: (error: Error) => void): () => void
   /** Asks it to stop as `stop` says, and resolves once it has exited. */
   stop(): Promise<void>
+  /**
+   * Stops it as `stop()` does and lets it go: settings list it no more, and `ready()` is refused. For a program a new
+   * `supervise()` replaces, such as a server started again with other arguments; otherwise it is kept until the plugin stops.
+   */
+  dispose(): Promise<void>
   /** Speaks the JSON-lines protocol of moss-server and the diffusers server with it; the same client every call. */
   jsonLines(): JsonLineClient
 }

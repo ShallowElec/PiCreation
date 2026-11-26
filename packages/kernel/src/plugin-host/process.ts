@@ -84,6 +84,7 @@ export function processClient(kernel: Kernel): {
     const handle = randomUUID()
     let state: ProcessState = 'idle'
     let refused: Error | undefined
+    let disposed: Error | undefined
     const lines = new Set<(stream: Stream, line: string) => void>()
     const exits = new Set<(error: Error) => void>()
     // Whether the kernel took the program; what follows waits for that, in the order it was asked.
@@ -107,10 +108,11 @@ export function processClient(kernel: Kernel): {
       state: () => state,
       ready: async () => {
         if (!(await made)) throw refused!
+        if (disposed) throw disposed
         return (await kernel.request('process.ready', handle)) as { port?: number }
       },
       write: (line) => {
-        if (refused) throw refused
+        if (refused ?? disposed) throw refused ?? disposed
         void made.then((ok) => ok && kernel.notify('process.write', handle, line))
       },
       onLine: (listener) => {
@@ -123,6 +125,16 @@ export function processClient(kernel: Kernel): {
       },
       stop: async () => {
         if (await made) await kernel.request('process.stop', handle)
+      },
+      dispose: async () => {
+        disposed = new Error(`${spec.name} 已停用`)
+        try {
+          if (await made) await kernel.request('process.dispose', handle)
+        } finally {
+          // Its last state, and why it ended, came before the answer.
+          lineListeners.delete(handle)
+          stateListeners.delete(handle)
+        }
       },
       jsonLines: () => (client ??= jsonLines(supervised)),
     }
