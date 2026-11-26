@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { duration } from '../../motion'
+import { sparkleTrail } from '../../sparkle'
+import { toScreen, type Point, type Rect } from '../camera'
+import type { View } from '../view'
+
+/** What of a gesture moves things: a drag moves `ids` by `delta`, resizing a frame gives `id` its `size`. */
+type Moving =
+  | { kind: 'move'; ids: string[]; delta: Point }
+  | { kind: 'resize'; id: string; size: { w: number; h: number } }
+  | { kind: 'pan' | 'marquee' | 'link' }
+
+/** Where the document has each picture, frame and card. */
+interface Boxes {
+  byId: ReadonlyMap<string, { rect: Rect }>
+  frameById: ReadonlyMap<string, { box: Rect }>
+  cardById: ReadonlyMap<string, { rect: Rect }>
+}
+
+export interface PositionGlide {
+  /** Where `id` is drawn now, or null when it is gone. */
+  rectOf(id: string): Rect | null
+  /** Draws `ids` from where they are, so they follow the drag that has just begun. */
+  lift(ids: Iterable<string>): void
+  /** Keeps `id` where a drag left it, at `at`, until the document has it there too. */
+  leave(id: string, at: Point): void
+  /** The ids drawn away from where the document has them: dragged, just dropped, or gliding. */
+  away(): string[]
+}
+
+/**
+ * Where things are drawn while they move. Nothing jumps: a dragged picture eases onto the line it snaps to, and one the
+ * document moves (lined up, spread out, undone) glides from where it was. As they move they shed a little starlight.
+ */
+export function usePositionGlide(view: View, gestureRef: RefObject<Moving | null>, gesture: Moving | null, boxes: Boxes): PositionGlide {
+  const { byId, frameById, cardById } = boxes
+  /**
+   * Where each picture and frame should be now: where the document has it, moved by a drag under way, or where a drag
+   * just left it while the document catches up.
+   */
+  const pending = useRef(new Map<string, Point>())
+  const targetOf = useCallback(
+    (id: string): Rect | null => {
+      const base = byId.get(id)?.rect ?? frameById.get(id)?.box ?? cardById.get(id)?.rect
+      if (!base) return null
+      const g = gestureRef.current
+      if (g?.kind === 'move' && g.ids.includes(id)) return { ...base, x: base.x + g.delta.x, y: base.y + g.delta.y }
+      if (g?.kind === 'resize' && g.id === id) return { ...base, ...g.size }
+      const left = pending.current.get(id)
+      return left ? { ...base, ...left } : base
+    },
+    [byId, frameById, cardById, gestureRef],
+  )
+
+  // Each entry is a drawn top-left on its way to its target; it goes once it arrives.
+  const shown = useRef(new Map<string, Point>())
+  const [, setFrameTick] = useState(0)
+  const gliding = useRef(0)
+  const glide = useCallback(() => {
+    if (gliding.current) return
+    let last = performance.now()
+    const step = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      const g = gestureRef.current
+      const z = view.camera.z
+      for (const [id, at] of shown.current) {
+        const target = targetOf(id)
+        const dragged = g?.kind === 'move' && g.ids.includes(id)
+        if (!target) {
+          shown.current.delete(id)
+          continue
+        }
+        // Tight behind the pointer while dragged, softer when the document moved it.
+        const k = 1 - Math.exp(-dt / (dragged ? 0.045 : duration('glide', 0.11) || 1e-3))
+        const next = { x: at.x + (target.x - at.x) * k, y: at.y + (target.y - at.y) * k }
+        if (Math.hypot(target.x - next.x, target.y - next.y) * z < 0.3) {
+          if (dragged) shown.current.set(id, { x: target.x, y: target.y })
+          else shown.current.delete(id)
+        } else shown.current.set(id, next)
+        const vx = ((next.x - at.x) * z) / Math.max(dt, 1e-3)
+        const vy = ((next.y - at.y) * z) / Math.max(dt, 1e-3)
+        const corner = toScreen(view.camera, next)
+        sparkleTrail({ x: corner.x, y: corner.y, w: target.w * z, h: target.h * z }, vx, vy, dt)
+      }
+      setFrameTick((n) => n + 1)
+      const moving = gestureRef.current?.kind === 'move'
+      gliding.current = shown.current.size || moving ? requestAnimationFrame(step) : 0
+    }
+    gliding.current = requestAnimationFrame(step)
+  }, [targetOf, view, gestureRef])
+  useEffect(() => () => cancelAnimationFrame(gliding.current), [])
+
+  // A picture or frame the document moved, other than by the drag that just ended, glides there from where it was. The
+  // drag's own positions are dropped with the first change the document makes after it (its move, or whatever came
+  // instead when the move was refused).
+  const drawnBefore = useRef(new Map<string, Point>())
+  useLayoutEffect(() => {
+    const before = drawnBefore.current
+    const now = new Map<string, Point>()
+    const all: [string, Rect][] = [
+      ...[...byId].map(([id, i]): [string, Rect] => [id, i.rect]),
+      ...[...frameById].map(([id, f]): [string, Rect] => [id, f.box]),
+      ...[...cardById].map(([id, c]): [string, Rect] => [id, c.rect]),
+    ]
+    for (const [id, rect] of all) {
+      now.set(id, { x: rect.x, y: rect.y })
+      const was = before.get(id)
+      if (was && (was.x !== rect.x || was.y !== rect.y) && !pending.current.has(id) && !shown.current.has(id)) shown.current.set(id, was)
+    }
+    pending.current.clear()
+    drawnBefore.current = now
+    if (!shown.current.size) return
+    // Drawn again before the browser paints, so not one frame shows the picture already where it is going.
+    setFrameTick((n) => n + 1)
+    glide()
+  }, [byId, frameById, cardById, glide])
+
+  const rectOf = useCallback(
+    (id: string): Rect | null => {
+      const target = targetOf(id)
+      const at = shown.current.get(id)
+      return target && at ? { ...target, x: at.x, y: at.y } : target
+    },
+    // The gesture is read through its ref; naming it here redraws every rect with the gesture as it is now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
+    [targetOf, gesture],
+  )
+
+  const lift = useCallback(
+    (ids: Iterable<string>) => {
+      for (const id of ids) {
+        const r = targetOf(id)
+        if (r) shown.current.set(id, { x: r.x, y: r.y })
+      }
+      glide()
+    },
+    [targetOf, glide],
+  )
+  const leave = useCallback((id: string, at: Point) => void pending.current.set(id, at), [])
+  const away = useCallback(() => [...shown.current.keys(), ...pending.current.keys()], [])
+
+  return { rectOf, lift, leave, away }
+}
