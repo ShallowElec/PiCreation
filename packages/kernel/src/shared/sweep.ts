@@ -134,9 +134,38 @@ function axisBlocker(recipe: Recipe, axis: Axis): string | null {
 }
 
 /**
+ * Why cell recipe `fitted`, fitted to its model in `catalog`, does not have the `i`th value of `axis` its name says, or
+ * null when it does: fitting clamps steps to the model's range and drops a sampler or LoRA its backend does not offer.
+ */
+function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string | null {
+  const name = catalog.models.find((m) => m.id === fitted.model)?.name ?? fitted.model
+  switch (axis.kind) {
+    case 'steps': {
+      // Clamped, the fitted steps are the end of the model's range the value is past.
+      const value = axis.values[i] ?? fitted.steps
+      if (fitted.steps === value) return null
+      return value > fitted.steps
+        ? `「${value} 步」超出 ${name} 的上限 ${fitted.steps}`
+        : `「${value} 步」低于 ${name} 的下限 ${fitted.steps}`
+    }
+    case 'sampler':
+      return fitted.sampler === axis.values[i] ? null : `${name} 没有采样器「${axis.values[i]}」`
+    case 'lora':
+      return fitted.loras.some((l) => l.id === axis.id) ? null : `${axis.name} 不适用于这个模型`
+    case 'seed':
+    case 'cfg':
+    case 'model':
+    case 'prompt':
+      // Fitting keeps these as they are: a model axis holds only models that can make the output, at a tier they have.
+      return null
+  }
+}
+
+/**
  * The cells of `recipe` swept over `axes`, each fitted to its model in `catalog`, for a picture taking inputs in
  * `roles`. A model axis leaves out the models that cannot make the recipe's output or take those inputs, and says
- * which. A recipe that draws a new seed each run gets one seed for all its cells unless a seed axis sets them.
+ * which; a value its cell's model would change, so the cell would not be what its name says, refuses the sweep. A
+ * recipe that draws a new seed each run gets one seed for all its cells unless a seed axis sets them.
  */
 export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: readonly Role[], random: () => number = Math.random): Sweep {
   if (!axes.length) return { refused: '先选一个轴' }
@@ -174,8 +203,10 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
         placed.reduce((r, { axis, i }) => apply(r, axis, i), base),
         catalog,
       )
-      const lora = kept.find((a) => a.kind === 'lora')
-      if (lora && !fitted.loras.some((l) => l.id === lora.id)) return { refused: `${lora.name} 不适用于这个模型` }
+      for (const { axis, i } of placed) {
+        const reason = unfit(fitted, axis, i, catalog)
+        if (reason) return { refused: reason }
+      }
       cells.push({ recipe: fitted, name: placed.map(({ axis, i }) => valueName(axis, i)).join(' · '), row, col })
     }
   }

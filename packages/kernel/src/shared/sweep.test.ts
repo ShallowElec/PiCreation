@@ -31,12 +31,27 @@ const catalog: Offering = {
   models: [
     { id: 'xl', name: 'XL', tiers: ['high'], family: 'sdxl', capabilities: ['text-to-image', 'control'] },
     { id: 'flux', name: 'Flux', tiers: ['high'], family: 'flux', capabilities: ['text-to-image'] },
+    {
+      id: 'turbo',
+      name: 'Turbo',
+      tiers: ['high'],
+      family: 'sdxl',
+      capabilities: ['text-to-image', 'control'],
+      limits: { steps: { min: 1, max: 30 } },
+      backend: 'cloud',
+    },
   ],
   vaes: [],
   loras: [{ id: 'detail', name: 'Detail', family: 'sdxl' }],
   samplers: ['euler', 'dpmpp_2m'],
   schedulers: ['normal'],
   controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }],
+  backends: [
+    {
+      id: 'cloud',
+      offers: { vaes: [], loras: [], samplers: ['euler'], schedulers: ['normal'], controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }] },
+    },
+  ],
 }
 
 const cells = (axes: Axis[], base = recipe) => {
@@ -126,7 +141,7 @@ describe('sweep', () => {
     expect('cells' in result && result.cells.map((c) => c.name)).toEqual(['XL'])
   })
 
-  it.each<[string, Axis[], string]>([
+  it.each<[string, Axis[], string, Partial<Recipe>?]>([
     ['no axis', [], '先选一个轴'],
     [
       'three axes',
@@ -155,15 +170,34 @@ describe('sweep', () => {
     ],
     ['an axis with no values', [{ kind: 'sampler', values: [] }], '采样器还没有值'],
     ['a search word the description does not have', [{ kind: 'prompt', search: '绿', values: ['蓝'] }], '描述里没有「绿」'],
-    ['a LoRA its model does not take', [{ kind: 'lora', id: 'detail', name: 'Detail', values: [1] }], 'Detail 不适用于这个模型'],
+    [
+      'a LoRA its model does not take',
+      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [1] }],
+      'Detail 不适用于这个模型',
+      { model: 'flux' },
+    ],
     [
       'a model axis with no model left',
       [{ kind: 'model', values: [{ model: 'flux', tier: 'high', name: 'Flux' }] }],
       '没有能用的模型：Flux：当前模型没有构图用的控制适配器',
     ],
-  ])('refuses %s', (what, axes, reason) => {
-    const base = what.startsWith('a LoRA') ? { ...recipe, model: 'flux' } : recipe
-    expect(sweep(base, axes, catalog, ['control'])).toEqual({ refused: reason })
+    ['steps past what its model takes', [{ kind: 'steps', values: [20, 40] }], '「40 步」超出 Turbo 的上限 30', { model: 'turbo' }],
+    [
+      "a sampler one model's backend does not offer",
+      [
+        {
+          kind: 'model',
+          values: [
+            { model: 'xl', tier: 'high', name: 'XL' },
+            { model: 'turbo', tier: 'high', name: 'Turbo' },
+          ],
+        },
+        { kind: 'sampler', values: ['euler', 'dpmpp_2m'] },
+      ],
+      'Turbo 没有采样器「dpmpp_2m」',
+    ],
+  ])('refuses %s', (_, axes, reason, base = {}) => {
+    expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })
   })
 })
 
