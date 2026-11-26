@@ -16,7 +16,7 @@ export interface NodeTypeDef {
   /** Of its params; a node without one is at 1. */
   version: number
   params: z.ZodType
-  /** Raises params stored at version `from` to this one. A type without it reads its older params as they are. */
+  /** Raises params stored at version `from` to this one. A type without it reads its older params as they are, and leaves their version as stored. */
   migrate?(params: Record<string, unknown>, from: number): Record<string, unknown>
   /** The ports lines leave and arrive by; a type without them takes lines at any port. */
   sockets?: { in: readonly string[]; out: readonly string[] }
@@ -63,12 +63,15 @@ export class NodeTypes {
     return `${def.name}的参数不对：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
   }
 
-  /** `node` with its params raised to its type's version; as it is when it is there already or its type is unknown. */
+  /**
+   * `node` with its params raised to its type's version; as it is when it is there already, its type is unknown or the
+   * type cannot raise them. A version is only stamped beside params raised to it, so it never claims a shape they lack.
+   */
   migrate(node: NodeRecord): NodeRecord {
     const def = this.#types.get(node.type)?.def
     const from = node.version ?? 1
-    if (!def || from >= def.version) return node
-    return { ...node, params: def.migrate ? def.migrate(node.params, from) : node.params, version: def.version }
+    if (!def?.migrate || from >= def.version) return node
+    return { ...node, params: def.migrate(node.params, from), version: def.version }
   }
 
   /** Why the records a command leaves in `doc` cannot be kept, or null when they can; see `BusOptions.check`. */

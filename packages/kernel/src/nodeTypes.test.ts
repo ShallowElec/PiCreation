@@ -22,6 +22,16 @@ const node = (type: string, params: Record<string, unknown>, version?: number): 
   params,
   ...(version === undefined ? {} : { version }),
 })
+/** A plugin's note, at version 2, as its manifest declares it: with no params schema or migrate. */
+const declared = (enabled: boolean): Contribution<'nodeTypes'> => ({
+  plugin: 'someone.notes',
+  version: '1.0.0',
+  enabled,
+  builtIn: false,
+  kind: 'nodeTypes',
+  id: 'note',
+  data: { name: '便签', version: 2 },
+})
 const picture = { name: '灯塔', recipe: null, results: [], current: 0, size: 260 }
 const frame = { name: '分组 1', w: 400, h: 300, collapsed: false }
 
@@ -54,6 +64,13 @@ describe('NodeTypes', () => {
     expect(types().migrate(node('someone.thing/box', { n: 3 }))).toMatchObject({ params: { count: 3 }, version: 2 })
   })
 
+  it('leaves the version of a node as it is when its type has no migrate, so it still says what its params are', () => {
+    const registry = types()
+    registry.declare([declared(true)])
+    const n = node('someone.notes/note', { text: 'hi' })
+    expect(registry.migrate(n)).toBe(n)
+  })
+
   it.each([
     ['a line from a port the picture has not', 'image', 'frame', '图没有插口 frame'],
     ['a line to a port the picture has not', 'image', 'image', '图没有插口 image'],
@@ -74,15 +91,6 @@ describe('NodeTypes', () => {
   })
 
   it('checks the types a plugin turned on declares, and forgets them once it is off', () => {
-    const declared = (enabled: boolean): Contribution<'nodeTypes'> => ({
-      plugin: 'someone.notes',
-      version: '1.0.0',
-      enabled,
-      builtIn: false,
-      kind: 'nodeTypes',
-      id: 'note',
-      data: { name: '便签', version: 2 },
-    })
     const registry = types()
     const newer = node('someone.notes/note', {}, 3)
     registry.declare([declared(true)])

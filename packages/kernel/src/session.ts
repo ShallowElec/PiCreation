@@ -78,7 +78,8 @@ export class Session {
 
   /**
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
-   * against `nodeTypes`, and the document's nodes are raised to the versions of their types as it opens.
+   * against `nodeTypes`, and as the document opens, a node whose type can raise its params is raised to that type's
+   * version.
    */
   constructor(
     project: Project,
