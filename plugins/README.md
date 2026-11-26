@@ -37,7 +37,7 @@ The scan (`.github/scripts/plugins/scan.mjs`) refuses the following. Tests are `
 | `blob`              | a base64 or hex blob over 4 KB                                                                                                                                                |
 | `undeclared-host`   | in a plugin with host code, a URL outside tests whose host `capabilities.net` does not allow                                                                                  |
 | `link`              | a symbolic link or other special file                                                                                                                                         |
-| `binary`            | a file with a NUL byte that is not an image, font or model weights                                                                                                            |
+| `binary`            | a file with a NUL byte, unless an image, font or model weights (not `.ckpt`/`.pt`/`.pth`: pickles) with its format's header that Node cannot run                              |
 
 A plugin installs nothing at run time that no lock pins by hash: Python packages come from a `uv.lock` (`uv sync --frozen`), and programs and runtimes from the app (`context.components`).
 

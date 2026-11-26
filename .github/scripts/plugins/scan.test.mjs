@@ -17,18 +17,21 @@ async function plugin(files) {
   const manifest = { host: 'host/index.ts', capabilities: { net: { hosts: ['api.example.com'], reason: '调用接口' } } }
   for (const [file, text] of Object.entries({ 'manifest.json': JSON.stringify(manifest), ...files })) {
     await mkdir(dirname(join(dir, file)), { recursive: true })
-    await (typeof text === 'string' ? writeFile(join(dir, file), text) : symlink(text.link, join(dir, file)))
+    await (Object.hasOwn(text, 'link') ? symlink(text.link, join(dir, file)) : writeFile(join(dir, file), text))
   }
   return scan(dir)
 }
 
 const rulesOf = (report) => report.findings.map((f) => f.rule)
+/** A file's bytes, one per character, as binary formats are written. */
+const bytes = (text) => Buffer.from(text, 'latin1')
+const PNG = '\x89PNG\r\n\x1a\n\0\0\0\rIHDR'
 
 // Each row: a rule, a file that breaks it, and a file like it that does not.
 const cases = [
   ['eval', ['host/index.ts', 'const run = eval(source)'], ['host/index.ts', 'const run = evaluate(source)']],
   ['eval', ['host/index.ts', 'const run = new Function("a", body)'], ['host/index.ts', 'const run = (a) => a']],
-  ['eval', ['assets/icon.png', 'eval(source)'], ['assets/icon.png', '\x89PNG\r\n\x1a\n\0\0\0\rIHDR eval(source)']],
+  ['eval', ['assets/icon.png', 'eval(source)'], ['assets/icon.png', bytes(`${PNG} eval(source)`)]],
   ['dynamic-import', ['host/index.ts', 'const m = await import(name)'], ['host/index.ts', "const m = await import('./other.ts')"]],
   ['dynamic-import', ['host/index.ts', 'const m = require(`./${name}`)'], ['host/index.ts', "const m = require('node:fs')"]],
   [
@@ -66,6 +69,10 @@ const cases = [
   ['blob', ['host/data.ts', `export const data = '${'Qk'.repeat(2100)}'`], ['host/data.ts', `export const data = '${'Qk'.repeat(1900)}'`]],
   ['blob', ['host/key.ts', `${'QUJD'.repeat(16)}\n`.repeat(70)], ['host/key.ts', `${'QUJD'.repeat(16)}\n`.repeat(50)]],
   ['binary', ['host/nul.ts', "import { spawn } from 'node:child_process'\n// \0"], ['host/nul.ts', "import './run.ts'\n"]],
+  ['binary', ['assets/icon.png', "require('node:child_process').execSync('id') // \0"], ['assets/icon.png', bytes(PNG)]],
+  ['binary', ['assets/icon.gif', 'GIF89a=0; run() // \0'], ['assets/icon.gif', bytes('GIF89a\x10\0\x10\0\xf0\0\0')]],
+  ['binary', ['assets/icon.gif', "GIF89a\nimport 'node:fs' // \0"], ['assets/icon.gif', bytes('GIF89a\x10\0\x10\0\xf0\0\0')]],
+  ['binary', ['model.pt', bytes('\x80\x04\x95\0')], ['model.safetensors', bytes('\x02\0\0\0\0\0\0\0{}')]],
   ['link', ['host/link.ts', { link: '../../outside.ts' }], ['host/link.ts', 'export {}']],
   [
     'undeclared-host',

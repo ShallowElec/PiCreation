@@ -37,7 +37,7 @@ PR 会对改到的每个插件文件夹运行插件检查（`.github/workflows/p
 | `blob`              | 超过 4 KB 的 base64 或十六进制数据                                                                                                                |
 | `undeclared-host`   | 有宿主代码的插件里，测试以外出现的、`capabilities.net` 不允许的主机地址                                                                           |
 | `link`              | 符号链接或其他特殊文件                                                                                                                            |
-| `binary`            | 含 NUL 字节、又不是图片、字体或模型权重的文件                                                                                                     |
+| `binary`            | 含 NUL 字节的文件，开头符合格式、Node 又运行不了的图片、字体或模型权重除外（`.ckpt`/`.pt`/`.pth` 是 pickle，不算）                                |
 
 插件运行时不安装任何没有用哈希锁定的东西：Python 包来自 `uv.lock`（`uv sync --frozen`），程序和运行环境由应用提供（`context.components`）。
 

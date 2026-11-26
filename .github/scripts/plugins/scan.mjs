@@ -4,9 +4,11 @@
 // file and says why; CODEOWNERS gives that file to the maintainer.
 //
 //   node .github/scripts/plugins/scan.mjs plugins/<dir>...   prints a JSON report, exits 1 on any finding left
+import { spawnSync } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { extname, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { compileFunction } from 'node:vm'
 import { allowsHost } from './api.mjs'
 
 const WAIVERS = 'scan-waivers.json'
@@ -17,8 +19,33 @@ const WAIVERS = 'scan-waivers.json'
  * or the archive ships code the scan let through.
  */
 const isTest = (file) => /(^|\/)test\/|\.test\.[^./]+$/.test(file)
-/** Files that may be binary, as no code is: images, fonts and model weights. One without a NUL byte is read as text. */
-const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|safetensors|gguf|onnx|ckpt|pt|pth)$/i
+/** Whether `bytes` holds `text` (one byte per character) at `offset`. */
+const at = (bytes, offset, text) => bytes.subarray(offset, offset + text.length).equals(Buffer.from(text, 'latin1'))
+const sfnt = (b) => at(b, 0, '\0\x01\0\0') || at(b, 0, 'OTTO') || at(b, 0, 'true')
+const jpeg = (b) => at(b, 0, '\xff\xd8\xff')
+/**
+ * The files that may be binary, as no code is (images, fonts and model weights), each with the header its format starts
+ * with. ckpt, pt and pth are not among them: they are pickles, which run code when they are loaded. A file of one of
+ * these names without a NUL byte is read as text.
+ */
+const HEADERS = {
+  '.png': (b) => at(b, 0, '\x89PNG\r\n\x1a\n'),
+  '.jpg': jpeg,
+  '.jpeg': jpeg,
+  '.gif': (b) => at(b, 0, 'GIF87a') || at(b, 0, 'GIF89a'),
+  '.webp': (b) => at(b, 0, 'RIFF') && at(b, 8, 'WEBP'),
+  '.avif': (b) => at(b, 4, 'ftypavif'),
+  '.ico': (b) => at(b, 0, '\0\0\x01\0'),
+  '.woff': (b) => at(b, 0, 'wOFF'),
+  '.woff2': (b) => at(b, 0, 'wOF2'),
+  '.ttf': sfnt,
+  '.otf': sfnt,
+  '.gguf': (b) => at(b, 0, 'GGUF'),
+  // An 8-byte little-endian length of the JSON header that follows.
+  '.safetensors': (b) => b.length > 8 && b.readBigUInt64LE(0) <= BigInt(b.length - 8) && at(b, 8, '{'),
+}
+/** The parameters Node's CommonJS loader wraps a module in. */
+const CJS = ['exports', 'require', 'module', '__filename', '__dirname']
 /** Words of a command, as typed or as items of an argument array: `pip install`, `'pnpm', ['add'`. */
 const SEP = `['"\`\\s,[]+`
 /** A lock that pins every artifact by its SHA-256, which is what an install should run from. */
@@ -66,7 +93,7 @@ export const RULES = {
     text: 'is a symbolic link or other special file: a plugin folder is packed and run as it is, so it holds plain files only',
   },
   binary: {
-    text: 'holds a NUL byte, so the scan cannot read it: only images, fonts and model weights may be binary',
+    text: "holds a NUL byte, so the scan cannot read it: only images, fonts and model weights with their format's header may be binary",
   },
 }
 
@@ -97,11 +124,45 @@ async function files(dir) {
     if (file.endsWith('.md') || file === WAIVERS) continue
     const bytes = await readFile(path)
     const nul = bytes.indexOf(0)
-    if (nul === -1) found.push({ file, text: bytes.toString('utf8') })
-    else if (!BINARY.test(file)) unread.push({ rule: 'binary', file, line: lineAt(bytes.toString('latin1'), nul), text: 'NUL byte' })
+    if (nul === -1) {
+      found.push({ file, text: bytes.toString('utf8') })
+      continue
+    }
+    const wrong = notMedia(file, bytes)
+    if (wrong) unread.push({ rule: 'binary', file, line: lineAt(bytes.toString('latin1'), nul), text: `NUL byte; ${wrong}` })
   }
   const byFile = (a, b) => a.file.localeCompare(b.file)
   return { found: found.sort(byFile), unread: unread.sort(byFile) }
+}
+
+/**
+ * Why a file with a NUL byte is not the image, font or model its name says, or undefined when it is. Its header must be
+ * its format's, and Node must not be able to run it: `require` loads a file of a name it does not know as CommonJS, or
+ * as an ES module when it has their syntax, and a header like `GIF89a` can start a script (`GIF89a=0;run()// \0`).
+ */
+function notMedia(file, bytes) {
+  const header = HEADERS[extname(file).toLowerCase()]
+  if (!header) return 'only images, fonts and model weights may be binary'
+  if (!header(bytes)) return `does not start as a ${extname(file)} file does`
+  if (nodeParses(bytes)) return 'Node can run it as JavaScript'
+  return undefined
+}
+
+/**
+ * Whether Node parses these bytes as CommonJS or as an ES module; neither runs them. The module check is a `node --check`
+ * because `node:vm` parses modules only behind a flag.
+ */
+function nodeParses(bytes) {
+  try {
+    compileFunction(bytes.toString('utf8'), CJS)
+    return true
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  const check = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: bytes, encoding: 'utf8' })
+  if (check.error) throw check.error
+  if (check.status !== 0 && !check.stderr.includes('SyntaxError')) throw new Error(`node --check failed: ${check.stderr}`)
+  return check.status === 0
 }
 
 const lineAt = (text, index) => text.slice(0, index).split('\n').length
