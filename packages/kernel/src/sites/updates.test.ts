@@ -66,6 +66,8 @@ let server: Server
 let latest: ModelsState | undefined
 /** The path of every request the site got. */
 const asked: string[] = []
+/** Whether the site answers its newest versions with a server error. */
+let failing = false
 let options: KernelOptions
 
 beforeAll(async () => {
@@ -93,6 +95,7 @@ beforeAll(async () => {
     const [, route = '', arg = ''] = /^\/([a-z-]+)\/(.+)$/.exec(path) ?? []
     const model = MODELS[arg]
     if (route === 'api' && model) return json({ ...model, files: [{ name: model.file, sha: sha(content(model.file)) }] })
+    if (route === 'latest' && failing) return res.writeHead(500).end()
     if (route === 'latest' && model) return json({ version: model.version })
     if (route === 'by-hash' && (arg === sha(KNOWN) || arg === autoV2(sha(KNOWN)))) return json({ model: '1' })
     if (route === 'files') {
@@ -115,9 +118,13 @@ beforeAll(async () => {
     backend: 'fake',
     secrets: { load: async () => ({}), save: async () => undefined },
   }
+  await start()
+})
+
+async function start(): Promise<void> {
   kernel = await createKernel(options)
   kernel.on('models', (state) => (latest = state))
-})
+}
 
 afterAll(async () => {
   await kernel.close()
@@ -167,6 +174,18 @@ describe('site updates', () => {
     await vi.waitFor(() => expect(latest?.updates).not.toHaveProperty(old.id))
   })
 
+  it('fails a check that a site could not answer, keeping the marks it had', async () => {
+    const marked = latest?.updates ?? {}
+    expect(Object.keys(marked)).not.toHaveLength(0)
+    failing = true
+    try {
+      await expect(kernel.checkModelUpdates()).rejects.toThrow(/Hub.*HTTP 500/)
+    } finally {
+      failing = false
+    }
+    expect((await kernel.session()).models.updates).toEqual(marked)
+  })
+
   it('does not ask sites about models without a site source', async () => {
     const mine = await imported('unknown.safetensors')
     asked.length = 0
@@ -198,7 +217,7 @@ describe('site updates', () => {
     const marked = latest?.updates ?? {}
     expect(Object.keys(marked)).not.toHaveLength(0)
     await kernel.close()
-    kernel = await createKernel(options)
+    await start()
     const { models } = await kernel.session()
     expect(models.updates).toEqual(marked)
   })

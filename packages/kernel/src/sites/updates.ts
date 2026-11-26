@@ -88,7 +88,8 @@ export class SiteUpdates {
 
   /**
    * Asks the site of each model downloaded from one whose rule has `updates` for its newest version, one model after
-   * another so a big library does not flood a site. A model its site could not answer for keeps what it had.
+   * another so a big library does not flood a site. A model its site could not answer for keeps what it had, and the
+   * check then fails naming the sites, so whoever asked for it learns that some models went unchecked.
    */
   check(): Promise<void> {
     this.#checking ??= this.#check().finally(() => (this.#checking = undefined))
@@ -128,6 +129,7 @@ export class SiteUpdates {
     const { sites, library, log, changed } = this.#options
     const entries = await sites.sites()
     const next: Record<string, ModelUpdate> = {}
+    const failed: { site: string; reason: string }[] = []
     for (const model of library.list()) {
       const { siteId, ref } = model.source
       const entry = entries.find((s) => s.rule.id === siteId)
@@ -138,9 +140,9 @@ export class SiteUpdates {
       try {
         found = await this.#find(entry, lookup, { ref })
       } catch (error) {
-        log(
-          `could not ask ${entry.rule.name} for a newer version of ${model.card.name}: ${error instanceof Error ? error.message : String(error)}`,
-        )
+        const reason = error instanceof Error ? error.message : String(error)
+        log(`could not ask ${entry.rule.name} for a newer version of ${model.card.name}: ${reason}`)
+        failed.push({ site: entry.rule.name, reason })
         const before = this.#updates[model.id]
         if (before) next[model.id] = before
         continue
@@ -148,10 +150,16 @@ export class SiteUpdates {
       const newest = found?.version && { version: found.version, page: found.page }
       if (newest && !has(library.list(), siteId, newest)) next[model.id] = newest
     }
-    if (this.#closed || JSON.stringify(next) === JSON.stringify(this.#updates)) return
-    this.#updates = next
-    changed(next)
-    await this.#save()
+    if (this.#closed) return
+    if (JSON.stringify(next) !== JSON.stringify(this.#updates)) {
+      this.#updates = next
+      changed(next)
+      await this.#save()
+    }
+    const [first] = failed
+    if (!first) return
+    const names = [...new Set(failed.map((f) => f.site))].join('、')
+    throw new KernelError('unavailable', `没能向 ${names} 检查 ${failed.length} 个模型的新版本：${first.reason}`)
   }
 
   async #find(entry: SiteEntry, lookup: SiteLookup, given: Record<string, unknown>): Promise<Found | null> {
