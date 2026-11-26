@@ -1,14 +1,23 @@
+import type { Actor } from '@picreation/core'
 import { EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Session } from '../shared/api'
+import type { Principal } from '../shared/auth'
 import type { documentCalls } from '../shared/calls/document'
 import type { Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../workspace'
 
+/**
+ * Who a run is started for: an agent's token runs as that agent, never as the person, so the gate holds it to an
+ * outside agent's rules. No allowance goes with it, since nothing here counts what the token has spent, so each priced
+ * run it starts asks the person.
+ */
+const actorOf = (principal: Principal | undefined): Actor => (principal?.kind === 'agent' ? `external:${principal.id}` : 'user')
+
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
-  const { current, backends, plugins, contributions, components, library, queue, asks, logs, workspace, version, principals } = parts
+  const { current, backends, plugins, contributions, components, library, queue, asks, logs, workspace, version, principals, spend } = parts
   const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
   return {
     async session(ctx): Promise<Session> {
@@ -48,9 +57,12 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     undo: (baseRev, ctx) => undoAsking(undoing, ctx.client, undefined, baseRev),
     redo: (baseRev) => current().bus.redo({ actor: 'user', baseRev }),
     undoTurn: (turn, ctx) => undoAsking(undoing, ctx.client, turn),
-    run: (nodes) => current().runs.start(nodes),
+    // A run past the budget asks the page that started it.
+    run: (nodes, options, ctx) => spend.run({ ...options, actor: actorOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
-    runSteps: (node) => current().runSteps(node),
+    runSteps: async (node, ctx) => {
+      await spend.run({ actor: actorOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client })
+    },
     check: (node, recipe) => current().check(node, recipe),
     stepsCost: (node) => current().stepsCost(node),
   }

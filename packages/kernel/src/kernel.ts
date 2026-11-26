@@ -60,6 +60,7 @@ import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
 import { SiteRegistry } from './sites/registry'
 import { SiteUpdates } from './sites/updates'
+import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type Settings } from './shared/api'
 import { isPictureAsset } from './shared/image'
@@ -271,6 +272,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
   const clients = new Clients((client) => asks.cancel((ask) => ask.client === client))
   const grants = new Grants()
+  const spend = new SpendGate({ session: current, budget: () => preferences().budget, ask: (request) => asks.ask(request) })
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
@@ -332,6 +334,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     principals,
     remote,
     grants,
+    spend,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
     network,
