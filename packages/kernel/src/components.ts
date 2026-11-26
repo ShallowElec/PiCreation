@@ -8,7 +8,8 @@ import { access, readFile, rm } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import type { ComponentId } from '@picreation/plugin-api'
 import type { ComponentInfo } from './shared/api'
-import { newer, runtimes, type Found, type Machine, type Runtime } from './runtimes'
+import type { Progress } from './net/service'
+import { newer, runtimes, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
 
 const exec = promisify(execFile)
 
@@ -50,8 +51,8 @@ export class Components {
   /** The last look on the machine; `need` waits for it so it never downloads what is there. */
   #detected: Promise<void> | null = null
 
-  constructor(root: string, changed: (list: ComponentInfo[]) => void, machine: Machine = thisMachine) {
-    this.#runtimes = runtimes(machine, root)
+  constructor(root: string, net: RuntimeNet, changed: (list: ComponentInfo[]) => void, machine: Machine = thisMachine) {
+    this.#runtimes = runtimes(machine, root, net)
     this.#changed = changed
     for (const r of this.#runtimes) this.#status.set(r.id, { system: null, ours: null })
   }
@@ -131,17 +132,13 @@ export class Components {
     if (s.job) return s.job.done
     const runtime = this.#runtimes.find((r) => r.id === id)!
     const abort = new AbortController()
-    let last = { at: Date.now(), bytes: 0 }
     let shown = 0
     const job: NonNullable<Status['job']> = { abort, fraction: 0, done: Promise.resolve() }
-    const progress = (bytes: number, total?: number) => {
+    const progress = ({ bytes, total, bytesPerSecond, etaSeconds }: Progress) => {
       job.fraction = total ? bytes / total : 0
+      job.bytesPerSecond = bytesPerSecond
+      job.etaSeconds = etaSeconds
       const now = Date.now()
-      if (now - last.at >= 1000) {
-        job.bytesPerSecond = ((bytes - last.bytes) * 1000) / (now - last.at)
-        if (total && job.bytesPerSecond > 0) job.etaSeconds = (total - bytes) / job.bytesPerSecond
-        last = { at: now, bytes }
-      }
       // The page needs a download's progress a few times a second, not once per network packet.
       if (now - shown >= 250) {
         shown = now

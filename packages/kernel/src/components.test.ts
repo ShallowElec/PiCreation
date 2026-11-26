@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ComponentInfo } from './shared/api'
 import { Components } from './components'
-import { pickWheel, uvAsset, type Machine } from './runtimes'
+import type { NetRequest, Progress } from './net/service'
+import { pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
 
 let root: string
 beforeEach(async () => {
@@ -12,6 +13,12 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await rm(root, { recursive: true, force: true })
+})
+
+/** The programs run on a fake machine, each with the variables it was given. */
+let ran: { command: string; env?: Record<string, string> }[]
+beforeEach(() => {
+  ran = []
 })
 
 /** A machine with these files (and what some of them hold) and these programs' answers; nothing else is there. */
@@ -25,7 +32,11 @@ const machine = (
   platform: platform as NodeJS.Platform,
   arch: 'x64',
   env: { PATH: '/usr/bin', ...env },
-  run: async (command, args) => answers[[command, ...args].join(' ')] ?? null,
+  run: async (command, args, options) => {
+    const line = [command, ...args].join(' ')
+    ran.push({ command: line, ...(options?.env ? { env: options.env } : {}) })
+    return answers[line] ?? null
+  },
   contains: async (path, text) => texts[path]?.includes(text) ?? false,
   // Only the test's own folder is looked at for real, never this machine's CUDA or Python.
   exists: async (path) =>
@@ -37,11 +48,33 @@ const machine = (
       )),
 })
 
+/**
+ * A network that answers these URLs with these JSON bodies or texts from the origin, gives processes `env`, and hands
+ * each download to `download`; any other request fails, as it would offline.
+ */
+const fakeNet = (
+  answers: Record<string, unknown> = {},
+  options: { env?: Record<string, Record<string, string>>; download?: RuntimeNet['download'] } = {},
+): RuntimeNet => {
+  const answer = (url: string, init?: { mirrors?: boolean }) => {
+    // Release metadata carries the hashes that vouch for a mirror's bytes, so it must never come from one.
+    if (init?.mirrors) throw new Error(`${url} asked through mirrors`)
+    if (!(url in answers)) throw new Error(`${url} is not reachable`)
+    return answers[url]
+  }
+  return {
+    json: async <T>(url: string, init?: { mirrors?: boolean }) => answer(url, init) as T,
+    fetch: async (url, init) => new Response(String(answer(url, init))),
+    env: async (upstreams) => Object.assign({}, ...upstreams.map((id) => options.env?.[id] ?? {})) as Record<string, string>,
+    download: options.download ?? (() => Promise.reject(new Error('offline'))),
+  }
+}
+
 /** nvidia-smi's answer on a machine with an NVIDIA driver of this version. */
 const driver = (version: string) => ({ 'nvidia-smi --query-gpu=driver_version --format=csv,noheader': `${version}\n` })
 
 async function states(m: Machine): Promise<Record<string, Pick<ComponentInfo, 'state' | 'path'>>> {
-  const components = new Components(root, () => {}, m)
+  const components = new Components(root, fakeNet(), () => {}, m)
   await components.detect()
   return Object.fromEntries(components.list().map((c) => [c.id, { state: c.state, ...(c.path ? { path: c.path } : {}) }]))
 }
@@ -108,7 +141,7 @@ describe('Components', () => {
   })
 
   it('gives what it found on the machine without downloading anything', async () => {
-    const components = new Components(root, () => {}, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
+    const components = new Components(root, fakeNet(), () => {}, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
     expect(await components.need('uv')).toBe('/usr/bin/uv')
   })
 
@@ -116,11 +149,70 @@ describe('Components', () => {
     await mkdir(join(root, 'uv', '0.13.9'), { recursive: true })
     await writeFile(join(root, 'uv', '0.13.9', 'uv'), '')
     const m = machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })
-    const components = new Components(root, () => {}, m)
+    const components = new Components(root, fakeNet(), () => {}, m)
     await components.detect()
     expect(components.list()[0]).toMatchObject({ state: 'installed', path: join(root, 'uv', '0.13.9', 'uv') })
     await components.remove('uv')
     expect(components.list()[0]).toMatchObject({ state: 'system', path: '/usr/bin/uv' })
+  })
+
+  const UV_RELEASES = 'https://api.github.com/repos/astral-sh/uv/releases/latest'
+  const UV_ASSET = 'uv-x86_64-unknown-linux-gnu.tar.gz'
+  const UV_URL = `https://github.com/astral-sh/uv/releases/download/0.13.9/${UV_ASSET}`
+  const SHA = 'ab'.repeat(32)
+  const release = (asset: Record<string, unknown>, ...more: Record<string, unknown>[]) => ({
+    tag_name: '0.13.9',
+    assets: [{ name: UV_ASSET, browser_download_url: UV_URL, size: 100, ...asset }, ...more],
+  })
+
+  it.each([
+    ['in the release', { [UV_RELEASES]: release({ digest: `sha256:${SHA}` }) }],
+    [
+      'beside it',
+      {
+        [UV_RELEASES]: release({}, { name: `${UV_ASSET}.sha256`, browser_download_url: `${UV_URL}.sha256`, size: 1 }),
+        [`${UV_URL}.sha256`]: `${SHA}  ${UV_ASSET}\n`,
+      },
+    ],
+  ])('downloads uv from its GitHub URL with the checksum given %s', async (_, answers) => {
+    const asked: (NetRequest & { target: string })[] = []
+    const net = fakeNet(answers, {
+      download: async (request) => {
+        asked.push(request)
+        throw new Error('stopped here')
+      },
+    })
+    await new Components(root, net, () => {}, machine([], {})).install('uv')
+    expect(asked).toEqual([{ urls: [UV_URL], target: join(root, 'uv', '.downloads', UV_ASSET), size: 100, sha256: SHA }])
+  })
+
+  it('reports the fraction, speed and time left that the network measures', async () => {
+    let reported!: () => void
+    const midway = new Promise<void>((resolve) => (reported = resolve))
+    let finish!: () => void
+    const net = fakeNet(
+      { [UV_RELEASES]: release({ digest: `sha256:${SHA}` }) },
+      {
+        download: (_request, _signal, progress: (p: Progress) => void) => {
+          progress({ bytes: 25, total: 100, bytesPerSecond: 50, etaSeconds: 1.5 })
+          reported()
+          return new Promise((_, reject) => (finish = () => reject(new Error('stopped here'))))
+        },
+      },
+    )
+    const components = new Components(root, net, () => {}, machine([], {}))
+    const installing = components.install('uv')
+    await midway
+    expect(components.list()[0]?.progress).toEqual({ fraction: 0.25, bytesPerSecond: 50, etaSeconds: 1.5 })
+    finish()
+    await installing
+  })
+
+  it('installs Python with the variables the network gives its downloads', async () => {
+    const mirror = { UV_PYTHON_INSTALL_MIRROR: 'https://mirror.example/python-build-standalone' }
+    const net = fakeNet({}, { env: { 'python-build-standalone': mirror } })
+    await new Components(root, net, () => {}, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })).install('python')
+    expect(ran.find((r) => r.command.startsWith('/usr/bin/uv python install'))?.env).toEqual(mirror)
   })
 })
 

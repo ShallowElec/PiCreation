@@ -85,13 +85,14 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
   const attach = vi.spyOn(backends, 'attach')
   const logs = new Logs(() => {})
   const contributions = new Contributions(APP_MANIFEST, () => {})
+  const net = new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} })
   plugins = new PluginManager({
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
     vault: { load: async () => ({}), save: async () => {} },
     prefs,
     logs,
-    components: new Components(join(data, 'components'), () => {}),
+    components: new Components(join(data, 'components'), net, () => {}),
     backends,
     library: new ModelLibrary(
       join(data, 'library.json'),
@@ -100,11 +101,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
       () => {},
       contributions,
     ),
-    queue: new Downloads(
-      join(data, 'downloads.json'),
-      { changed: () => {}, finished: async () => {}, error: () => {} },
-      new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} }),
-    ),
+    queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }, net),
     contributions,
     net: () => DEFAULT_NET,
     changed: () => {},
