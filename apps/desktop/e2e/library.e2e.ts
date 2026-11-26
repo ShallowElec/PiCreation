@@ -151,3 +151,28 @@ test('the library moves with the camera, and Escape flies back to where the proj
     await app.close()
   }
 })
+
+test('asking for the library again on the way back keeps it, and Escape still returns to where the project was', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.4], '雾中灯塔')
+    await window.keyboard.press('Escape')
+    const before = await still(node(window, '雾中灯塔'))
+
+    await window.keyboard.press('Shift+P')
+    await still(island(window, '未命名项目'))
+    // Pressed one after the other, the second ⇧P comes well inside the flight back.
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Shift+P')
+    await still(island(window, '未命名项目'))
+
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.island')).toHaveCount(0)
+    const after = await still(node(window, '雾中灯塔'))
+    expect(Math.abs(after.x - before.x)).toBeLessThan(1)
+    expect(Math.abs(after.y - before.y)).toBeLessThan(1)
+  } finally {
+    await app.close()
+  }
+})

@@ -100,6 +100,8 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
       void view.fly(toLibraryCamera(from, here.current), OUT_MS).then((arrived) => {
         leaving.current = false
         if (!arrived) store.set({ library: true })
+        // Asked for again on the way back: the library never left, so it flies out again from where the flight got to.
+        else if (store.state.library) void view.fly(overview(view.viewport), OUT_MS)
         else {
           returning.current = from
           setBack(null)
