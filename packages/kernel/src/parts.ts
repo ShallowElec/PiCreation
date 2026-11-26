@@ -5,6 +5,7 @@ import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
+import type { ImageFormats } from './imageFormats'
 import type { Logs } from './logs'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
@@ -46,6 +47,8 @@ export interface KernelParts {
   /** Which model a file is, by its hash, and which downloaded models have a newer version on their site. */
   updates: SiteUpdates
   contributions: Contributions
+  /** Writes recipes into picture files through the plugins' exporters. */
+  formats: ImageFormats
   /** What each node type holds; every session checks its writes against it. */
   nodeTypes: NodeTypes
   /** Who holds a token, and what it may do. */

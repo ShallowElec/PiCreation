@@ -20,7 +20,7 @@ import {
   type Result,
 } from './shared/image'
 import { editOf, outputSize, shown, staleSteps, stepBlocker, stepName, type Output, type Size } from './shared/steps'
-import type { CheckResult, Cost, Made } from '@picreation/plugin-api'
+import type { CheckResult, Cost, ExportMeta, Made } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
 import { authorizer, type Grants } from './permissions'
 import type { Redraw } from './edits'
@@ -47,7 +47,8 @@ function spentOn(results: Result[]): Cost | undefined {
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
  * step before it runs, whether a model has a price, the recipe a new picture would get, which edits of an imported
- * picture draw with, and what a job's results record as made by, if that is still known.
+ * picture draw with, what a job's results record as made by, if that is still known, and how a picture's recipe is
+ * written into its file.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
@@ -56,6 +57,8 @@ export interface SessionBackends {
   checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
+  /** Rewrites the picture in `file`, of type `mime`, with `meta` inside (`ImageFormats.embedFile`). */
+  embed(file: string, mime: string, meta: ExportMeta): Promise<void>
 }
 
 export interface SessionEvents {
@@ -306,13 +309,24 @@ export class Session {
 
   /**
    * Stores the files one request made as results, with what they were made from, when, in how many ms and by what; a
-   * cost is shared among them.
+   * cost is shared among them. A picture gets its recipe written into its file first, so a copy dragged out of the app
+   * carries it, and its asset is the file with the recipe.
    */
   async #store(job: Job, made: Made & { seed: number }, at: number, ms: number): Promise<Result[]> {
     const share = made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
     const provenance = this.#backends.provenance(job)
+    const modelName = provenance?.models.find((m) => m.kind === 'model')?.name
+    const meta: ExportMeta = {
+      name: readImage(this.bus.document.nodes[job.node])?.name ?? '',
+      recipe: job.recipe,
+      seed: made.seed,
+      ...(modelName ? { modelName } : {}),
+      edits: [],
+      ...(provenance ? { provenance } : {}),
+    }
     const results: Result[] = []
     for (const output of made.outputs) {
+      if (output.kind === 'image') await this.#backends.embed(output.file, output.mime, meta)
       const asset = await this.project.putFile(output.file)
       if ((output.kind === 'image') !== isPictureAsset(asset)) throw new Error('后端给出的文件与它说的类型不符')
       const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster) : undefined

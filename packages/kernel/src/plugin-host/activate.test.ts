@@ -21,6 +21,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   credentials: { get: () => undefined, onChange: () => () => {} },
   backends: { register: () => {} },
   editSteps: { register: () => {} },
+  exporters: { register: () => {} },
   commands: { register: () => {} },
   document: { execute: async () => null },
   components: { need: async () => '', env: async () => ({}) },

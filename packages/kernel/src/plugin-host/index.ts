@@ -1,6 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
-// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `command:<id>`). The kernel forks one per plugin with host code,
-// with an IPC channel; see protocol.ts.
+// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `command:<id>`). The kernel forks one per plugin
+// with host code, with an IPC channel; see protocol.ts.
 import type {
   Backend,
   ComponentId,
@@ -9,6 +9,8 @@ import type {
   DownloadQueue,
   Drawn,
   EditStepRunner,
+  Exporter,
+  ExportMeta,
   GenerateRequest,
   GpuDevice,
   JobState,
@@ -243,6 +245,16 @@ function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {
   }
 }
 
+/** Target `exporter:<id>`: `embed(from, to, mime, meta)`. */
+function exporterTarget(target: string, exporter: Exporter): TargetHandler {
+  return async (method, args) => {
+    if (method !== 'embed') throw unsupported(target, method)
+    const [from, to, mime, meta] = args as [string, string, string, ExportMeta]
+    await exporter.embed(from, to, mime, meta)
+    return null
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
@@ -325,6 +337,14 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         const target = `editStep:${id}`
         if (targets.has(target)) throw new Error(`edit step ${id} is already registered`)
         targets.set(target, editStepTarget(target, runner))
+      },
+    },
+    exporters: {
+      register: (id, exporter) => {
+        if (!plugin.exporters.includes(id)) throw new Error(`exporter ${id} is not declared in the manifest`)
+        const target = `exporter:${id}`
+        if (targets.has(target)) throw new Error(`exporter ${id} is already registered`)
+        targets.set(target, exporterTarget(target, exporter))
       },
     },
   }

@@ -16,6 +16,8 @@ export interface HostedPlugin {
   backends: string[]
   /** The edit step ids its manifest declares; it may register only these. */
   editSteps: string[]
+  /** The exporter ids its manifest declares; it may register only these. */
+  exporters: string[]
   /** The command ids its manifest declares; it may register a handler for these only. */
   commands: string[]
 }

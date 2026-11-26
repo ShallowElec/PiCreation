@@ -26,7 +26,7 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
 }
 
 function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
-  const { backends, logs, emit, version } = parts
+  const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
   const session: Session = new Session(
@@ -41,6 +41,13 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
         const made = backends.provenance(job)
         return made && { app: version, ...made }
       },
+      // A picture that was made, and maybe paid for, is kept without its recipe rather than lost; the log says why.
+      embed: (file, mime, meta) =>
+        formats
+          .embedFile(file, mime, meta)
+          .catch((error: unknown) =>
+            logs.add('kernel', 'warn', `kept a picture without its recipe: ${error instanceof Error ? error.message : String(error)}`),
+          ),
     },
     {
       update: (update) => emit('update', update),

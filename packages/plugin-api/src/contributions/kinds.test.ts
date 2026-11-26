@@ -37,6 +37,11 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
     [{ id: 'flip', data: { name: '翻转', hue: 22, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} } }],
   ],
   [
+    'exporters',
+    [{ id: 'png-text', name: 'PNG 文本', mime: ['image/png'] }],
+    [{ id: 'png-text', data: { name: 'PNG 文本', mime: ['image/png'] } }],
+  ],
+  [
     'keybindings',
     [{ command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' }],
     [{ id: '0', data: { command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' } }],

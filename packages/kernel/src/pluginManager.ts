@@ -271,6 +271,10 @@ export class PluginManager {
           .list('editSteps', { enabled: true })
           .filter((s) => s.plugin === id)
           .map((s) => s.id),
+        exporters: contributions
+          .list('exporters', { enabled: true })
+          .filter((e) => e.plugin === id)
+          .map((e) => e.id),
         commands: contributions
           .list('commands')
           .filter((c) => c.plugin === id)

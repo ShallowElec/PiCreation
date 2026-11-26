@@ -2,21 +2,14 @@
  * Pictures out of the project: as files in a folder or a zip, with or without their recipe inside, and as one contact
  * sheet. Everything is encoded by sharp from the project's own files; nothing here changes the project.
  *
- * What a file with metadata carries:
- * - PNG: two iTXt chunks (UTF-8 text). `parameters` is the recipe in the text form other image tools read (the
- *   description, `Negative prompt: …`, then `Steps, Sampler, Schedule type, CFG scale, Shift, Seed, Size, Model, Model
- *   id, Tier`, and `VAE` and `LoRAs` when set); `picreation` is JSON `{ app, name, recipe, seed, edits }`, the edits
- *   being the edit steps' settings as in a recipe file.
- * - JPEG and WebP: one XMP packet with the name as `dc:title`, the `parameters` text as `dc:description` and the same
- *   JSON as `picreation:recipe`.
- * An imported picture has no recipe and carries only its name. Without metadata a file has none at all: no EXIF, XMP,
- * ICC profile or text. A video or sound is copied as the backend made it, whatever the format, size and metadata asked
+ * With metadata, each picture's recipe is written into its file by the exporter for its type (`imageFormats.ts`); an
+ * imported picture has no recipe and carries only its name. Without metadata a file has none at all: no EXIF, XMP, ICC
+ * profile or text. A video or sound is copied as the backend made it, whatever the format, size and metadata asked
  * for; a contact sheet shows a video by its poster.
  */
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
-import type { MediaKind } from '@picreation/plugin-api'
-import { crc32 } from 'node:zlib'
+import type { ExportMeta, MediaKind } from '@picreation/plugin-api'
 import type { ProjectDocument } from '@picreation/core'
 import sharp, { type OverlayOptions, type Sharp } from 'sharp'
 import {
@@ -29,7 +22,7 @@ import {
   type PicturePick,
   type SheetOptions,
 } from './shared/delivery'
-import { currentResult, kindOf, readImage, shownResult, stepChain, type Recipe } from './shared/image'
+import { currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
 import { editOf, type Edit } from './shared/steps'
 import { ZipWriter } from './zip'
 
@@ -52,7 +45,12 @@ export interface Picture {
   modelName?: string
   /** The settings of the edit steps it went through. */
   edits: Edit[]
+  /** What made it, when the app recorded that. */
+  provenance?: Provenance
 }
+
+/** Writes a picture's recipe into its encoded file, as `ImageFormats.embed` does. */
+export type Embed = (bytes: Uint8Array, mime: string, meta: ExportMeta) => Promise<Uint8Array>
 
 /**
  * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped; a picture's
@@ -101,6 +99,7 @@ export async function resolvePictures(
       ...(result?.made ? { seed: result.made.seed } : {}),
       ...(modelName ? { modelName } : {}),
       edits: edits.map((e) => (e.kind === 'inpaint' ? { ...e, mask: null } : e)),
+      ...(result?.made?.provenance ? { provenance: result.made.provenance } : {}),
     })
   }
   return found
@@ -142,70 +141,7 @@ function named(
   })
 }
 
-/** The recipe in the text form other image tools read from a PNG's `parameters`. */
-function parameters(p: Picture): string | null {
-  const r = p.recipe
-  if (!r) return null
-  const fields: [string, string | number | undefined][] = [
-    ['Steps', r.steps],
-    ['Sampler', r.sampler],
-    ['Schedule type', r.scheduler],
-    ['CFG scale', r.cfg],
-    ['Shift', r.shift],
-    ['Seed', p.seed ?? r.seed ?? undefined],
-    ['Size', `${r.width}x${r.height}`],
-    ['Model', p.modelName ?? r.model],
-    ['Model id', r.model],
-    ['Tier', r.tier],
-    ['VAE', r.vae || undefined],
-    ['LoRAs', r.loras.map((l) => `${l.id}:${l.strength}`).join(' ') || undefined],
-  ]
-  const line = fields.flatMap(([k, v]) => (v === undefined ? [] : [`${k}: ${v}`])).join(', ')
-  return [r.prompt, ...(r.negative ? [`Negative prompt: ${r.negative}`] : []), line].join('\n')
-}
-
-const recipeJson = (p: Picture) =>
-  JSON.stringify({ app: 'PiCreation', name: p.name, recipe: p.recipe, ...(p.seed === undefined ? {} : { seed: p.seed }), edits: p.edits })
-
-/** A PNG chunk: length, type, data and the CRC of type and data. */
-function chunk(type: string, data: Buffer): Buffer {
-  const head = Buffer.alloc(8)
-  head.writeUInt32BE(data.length, 0)
-  head.write(type, 4, 'latin1')
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0)
-  return Buffer.concat([head, data, crc])
-}
-
-/** The PNG signature and the IHDR chunk, which always come first. */
-const PNG_HEAD = 8 + 25
-
-/**
- * Adds uncompressed iTXt chunks right after a PNG's header, before the pixels, where readers that stop at the pixels
- * still find them.
- */
-function withText(png: Buffer, entries: [string, string][]): Buffer {
-  const chunks = entries.map(([key, text]) =>
-    chunk('iTXt', Buffer.concat([Buffer.from(key, 'latin1'), Buffer.from([0, 0, 0, 0, 0]), Buffer.from(text, 'utf8')])),
-  )
-  return Buffer.concat([png.subarray(0, PNG_HEAD), ...chunks, png.subarray(PNG_HEAD)])
-}
-
 const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-function xmp(p: Picture): string {
-  const alt = (text: string) => `<rdf:Alt><rdf:li xml:lang="x-default">${xml(text)}</rdf:li></rdf:Alt>`
-  const description = parameters(p)
-  return [
-    '<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>',
-    '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
-    '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:picreation="urn:picreation:recipe:1">',
-    `<dc:title>${alt(p.name)}</dc:title>`,
-    description ? `<dc:description>${alt(description)}</dc:description>` : '',
-    `<picreation:recipe>${xml(recipeJson(p))}</picreation:recipe>`,
-    '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>',
-  ].join('')
-}
 
 function sized(image: Sharp, p: Picture, size: ExportOptions['size']): Sharp {
   if (size.kind === 'long') return image.resize(size.px, size.px, { fit: 'inside', withoutEnlargement: true, kernel: 'lanczos3' })
@@ -217,21 +153,27 @@ function sized(image: Sharp, p: Picture, size: ExportOptions['size']): Sharp {
   return image
 }
 
+const metaOf = (p: Picture): ExportMeta => ({
+  name: p.name,
+  recipe: p.recipe,
+  ...(p.seed === undefined ? {} : { seed: p.seed }),
+  ...(p.modelName ? { modelName: p.modelName } : {}),
+  edits: p.edits,
+  ...(p.provenance ? { provenance: p.provenance } : {}),
+})
+
 /** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
-async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>): Promise<Buffer> {
+async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>, embed: Embed): Promise<Uint8Array> {
   if (p.kind !== 'image') return readFile(p.path)
   const image = sized(sharp(p.path), p, o.size)
-  if (o.format === 'png') {
-    const png = await image.png().toBuffer()
-    if (!o.metadata) return png
-    const text = parameters(p)
-    return withText(png, [...(text ? [['parameters', text] as [string, string]] : []), ['picreation', recipeJson(p)]])
-  }
-  const lossy =
-    o.format === 'jpeg'
-      ? image.flatten({ background: '#ffffff' }).jpeg({ quality: o.quality, mozjpeg: true })
-      : image.webp({ quality: o.quality })
-  return (o.metadata ? lossy.withXmp(xmp(p)) : lossy).toBuffer()
+  const encoded =
+    o.format === 'png'
+      ? image.png()
+      : o.format === 'jpeg'
+        ? image.flatten({ background: '#ffffff' }).jpeg({ quality: o.quality, mozjpeg: true })
+        : image.webp({ quality: o.quality })
+  const bytes = await encoded.toBuffer()
+  return o.metadata ? embed(bytes, `image/${o.format}`, metaOf(p)) : bytes
 }
 
 /**
@@ -243,13 +185,14 @@ export async function exportToFolder(
   o: ExportOptions,
   folder: string,
   progress: (done: number) => void,
+  embed: Embed,
   date = new Date(),
 ): Promise<ExportResult> {
   await mkdir(folder, { recursive: true })
   const existing = new Set((await readdir(folder)).map((f) => f.toLowerCase()))
   let bytes = 0
   for (const [i, [p, name]] of named(pictures, o, date, existing).entries()) {
-    const data = await encode(p, o)
+    const data = await encode(p, o, embed)
     // The name was free a moment ago; a file that appeared since is still not overwritten.
     await writeFile(join(folder, name), data, { flag: 'wx' })
     bytes += data.length
@@ -263,10 +206,11 @@ export async function exportZip(
   pictures: Picture[],
   o: ExportOptions,
   write: (chunk: Uint8Array) => Promise<void>,
+  embed: Embed,
   date = new Date(),
 ): Promise<void> {
   const zip = new ZipWriter(write)
-  for (const [p, name] of named(pictures, o, date)) await zip.add(name, await encode(p, o), false, date)
+  for (const [p, name] of named(pictures, o, date)) await zip.add(name, await encode(p, o, embed), false, date)
   await zip.finish()
 }
 
