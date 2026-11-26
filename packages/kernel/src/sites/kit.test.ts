@@ -233,6 +233,29 @@ describe('offers', () => {
     expect(offer.card.name).toBe(`M ${version}`)
   })
 
+  it.each([
+    [{ lte: 1 }, 'one'],
+    [{ gte: 1 }, 'two'],
+    [{ gte: 1, lte: 1 }, 'one'],
+    [{ lte: -1 }, undefined],
+  ])('binds the first item whose number is within %j, never a number written as text', async (level, chosen) => {
+    const rule = oneRequest(
+      { card: { name: '{{model.name}}', notes: '{{image.name}}' } },
+      { let: { image: { from: 'model.images[]', where: { level } } } },
+    )
+    const offer = await offerOf(rule, {
+      name: 'M',
+      files: [],
+      images: [
+        { level: '1', name: 'text' },
+        { level: 2, name: 'two' },
+        { level: 1, name: 'one' },
+        { level: 0, name: 'zero' },
+      ],
+    })
+    expect(offer.card.notes).toBe(chosen)
+  })
+
   it('makes the card, resolving a relative cover and leaving out blank trigger words', async () => {
     const rule = oneRequest({
       page: 'https://hub.example/m/{{model.id}}',
