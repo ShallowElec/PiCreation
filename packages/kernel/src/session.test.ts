@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -338,6 +339,17 @@ describe('Session', () => {
     await idle()
     const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
+  })
+
+  it('counts a file only a run kept from before a restart has made as used', async () => {
+    const [made, loose] = [1, 2].map((n) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n))
+    const asset = `${createHash('sha256').update(made!).digest('hex')}.png`
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: 'gone', recipe: params().recipe!, inputs: [] }, results: [{ asset, width: 96, height: 64 }], index: 1 })
+    const { session } = await open()
+    await session.project.putAsset(made!)
+    const unused = await session.project.putAsset(loose!)
+    expect((await session.unusedFiles([])).map((f) => f.name)).toEqual([unused])
   })
 
   it('tells no page the progress it held back once the session is closed, as the pages show another project by then', async () => {
