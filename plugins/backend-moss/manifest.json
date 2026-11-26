@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "id": "picreation.backend-moss",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "name": "MOSS 本地引擎",
   "engines": {
     "@picreation/plugin-api": "^0.5.0"

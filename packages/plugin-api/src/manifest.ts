@@ -11,12 +11,21 @@ export const API_VERSION = '0.5.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+/** One SPDX licence id, such as `Apache-2.0`, `GPL-2.0+` or `LicenseRef-Own`, optionally behind a `DocumentRef-…:`. */
+const spdxId = '(DocumentRef-[A-Za-z0-9.-]+:)?[A-Za-z0-9][A-Za-z0-9.-]*\\+?'
+/** An SPDX licence expression: ids joined by AND, OR and WITH, in brackets as needed. Brackets are not counted. */
+const spdx = new RegExp(`^\\(*${spdxId}\\)*( (AND|OR|WITH) \\(*${spdxId}\\)*)*$`)
 
 export const manifestSchema = z.strictObject({
   schemaVersion: z.literal(2, 'this app reads manifest schemaVersion 2, which declares everything under contributes'),
   id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'id must be publisher.name in lower case, e.g. picreation.nodes'),
   version: z.string().regex(version, 'version must be major.minor.patch'),
   name: z.string().min(1),
+  /**
+   * The SPDX licence expression the plugin is under. The app runs a plugin without one; the plugins in this
+   * repository need one (plugins/README.md).
+   */
+  license: z.string().regex(spdx, 'license must be an SPDX licence expression such as Apache-2.0 or MIT').optional(),
   engines: z.strictObject({
     '@picreation/plugin-api': z.string().regex(caretRange, 'the plugin-api range must be a caret range such as ^0.1.0'),
   }),
