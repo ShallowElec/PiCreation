@@ -12,6 +12,7 @@ beforeEach(async () => {
   await writeFile(join(dir, 'web.mjs'), WEB)
   await writeFile(join(dir, 'lines.mjs'), LINES)
   await writeFile(join(dir, 'env.mjs'), 'console.log(JSON.stringify(process.env))')
+  await writeFile(join(dir, 'chunks.mjs'), CHUNKS)
 })
 afterEach(async () => {
   vi.unstubAllEnvs()
@@ -44,6 +45,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (line === 'crash') { console.error('boom'); process.exit(1) }
   if (line === 'bye') process.exit(0)
 })`
+
+/** Writes each chunk of the JSON array in its first argument to stdout once the one before has gone out. */
+const CHUNKS = `const chunks = JSON.parse(process.argv[2])
+const next = () => chunks.length && process.stdout.write(chunks.shift(), next)
+next()`
 
 /** Plugin `test.a`, which declares the kernel's token too, which it still never gets. */
 const A = { id: 'test.a', env: ['PICREATION_TOKEN'] }
@@ -205,6 +211,30 @@ describe('ProcessSupervisor', () => {
     expect(seen).toMatchObject({ HTTPS_PROXY: 'http://proxy.test:8080', HF_ENDPOINT: 'https://hf-mirror.com', OWN: '1' })
     expect(seen['LD_LIBRARY_PATH']?.split(':')[0]).toBe('/opt/cuda-12/lib')
     expect([seen['PICREATION_TOKEN'], seen['SOME_SECRET']]).toEqual([undefined, undefined])
+  })
+
+  it.each([
+    ['\\n', ['a\n', 'b\n'], ['a', 'b']],
+    ['\\r\\n', ['a\r\n', 'b\r\n'], ['a', 'b']],
+    ['\\r', ['10%\r', '50%\r', '100%\n'], ['10%', '50%', '100%']],
+    ['\\r\\n split between writes', ['a\r', '\nb'], ['a', 'b']],
+  ])('lines end at %s, as readline ends them', async (_, chunks, heard) => {
+    const out: string[] = []
+    const spec = { name: 'chunks', command: process.execPath, args: [join(dir, 'chunks.mjs'), JSON.stringify(chunks)] }
+    await start().run(A, 'h', spec, (stream, line) => stream === 'stdout' && out.push(line))
+    expect(out).toEqual(heard)
+  })
+
+  it('a failure keeps only the start of each long stderr line', async () => {
+    await writeFile(join(dir, 'long.mjs'), "console.error('x'.repeat(100_000)); process.exit(1)")
+    const program = start().supervise(A, 'h', {
+      name: 'long',
+      command: process.execPath,
+      args: [join(dir, 'long.mjs')],
+      ready: { line: 'never' },
+    })
+    const error = await program.ready().catch((error: unknown) => error as Error)
+    expect(error.message).toMatch(/已退出（代码 1）\nx{4096}$/)
   })
 
   it('unlocked installs are logged', async () => {

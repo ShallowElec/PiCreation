@@ -113,6 +113,8 @@ export function unlockedInstall(command: string, args: readonly string[]): boole
 const MAX_LINE = 1024 * 1024
 /** The lines of stderr kept to say why a program failed. */
 const TAIL = 8
+/** How much of a stderr line the log and failure messages keep: enough for any message, not for a dump. */
+const KEPT_LINE = 4096
 const READY_TIMEOUT_MS = 180_000
 const READY_POLL_MS = 500
 /** How long one readiness request may take; a server still loading may accept and not answer yet. */
@@ -122,34 +124,42 @@ const GRACE_MS = 5_000
 const KILL_AFTER_MS = 10_000
 const RESTART = { initialMs: 1_000, maxMs: 60_000, stableMs: 60_000 }
 
+/**
+ * A line break as readline takes one: `\r\n`, `\n`, or a `\r` alone, with which progress bars (tqdm, uv) redraw
+ * themselves and which would otherwise pile every redraw into one line. A `\r` that ends what has arrived waits for the
+ * next chunk, which may start with its `\n`.
+ */
+const BREAK = /\r\n|\r(?!$)|\n/g
+
 /** Calls `each` with every line `stream` carries, without its line break; see MAX_LINE. */
 function readLines(stream: Readable, each: (line: string) => void): void {
   stream.setEncoding('utf8')
   let pending = ''
   // A line that never ends must not grow without bound: once cut, the rest of it is dropped up to its end.
   let dropping = false
-  const emit = (line: string) => each((line.endsWith('\r') ? line.slice(0, -1) : line).slice(0, MAX_LINE))
+  const emit = (line: string) => each(line.slice(0, MAX_LINE))
   stream.on('data', (chunk: string) => {
-    let text = chunk
-    if (dropping) {
-      const end = text.indexOf('\n')
-      if (end < 0) return
-      dropping = false
-      text = text.slice(end + 1)
+    pending += chunk
+    let start = 0
+    for (const found of pending.matchAll(BREAK)) {
+      if (dropping) dropping = false
+      else emit(pending.slice(start, found.index))
+      start = found.index + found[0].length
     }
-    pending += text
-    let end: number
-    while ((end = pending.indexOf('\n')) >= 0) {
-      emit(pending.slice(0, end))
-      pending = pending.slice(end + 1)
-    }
-    if (pending.length > MAX_LINE) {
+    pending = pending.slice(start)
+    const held = pending.endsWith('\r') ? '\r' : ''
+    if (dropping) pending = held
+    else if (pending.length - held.length > MAX_LINE) {
       emit(pending)
-      pending = ''
+      // A `\r` held back still ends the line cut, and the empty rest before it is dropped.
+      pending = held
       dropping = true
     }
   })
-  stream.on('end', () => pending && emit(pending))
+  stream.on('end', () => {
+    const rest = pending.replace(/\r$/, '')
+    if (rest && !dropping) emit(rest)
+  })
 }
 
 /** A free port on 127.0.0.1, which the program then takes. */
@@ -363,9 +373,10 @@ class Launcher {
     readLines(child.stderr, (text) => {
       line('stderr', text)
       if (!text.trim() || skip?.test(text)) return
-      l.tail.push(text)
+      const kept = text.slice(0, KEPT_LINE)
+      l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()
-      this.log(stderrLevel(text, options?.stderr), `${name}: ${text}`)
+      this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
     })
     return l
   }
