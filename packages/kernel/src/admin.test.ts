@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { acceptsAdmin, adminSecret, publishAdmin, tokensCommand } from './admin'
+import { acceptsAdmin, adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { Session } from './shared/api'
@@ -22,7 +22,7 @@ it.each([
   expect(acceptsAdmin(peer, authorization, 's3cret')).toBe(accepted)
 })
 
-describe('the tokens CLI', () => {
+describe('the tokens and pair CLI', () => {
   let dir = ''
   let kernel: Kernel
   let server: Server
@@ -59,5 +59,16 @@ describe('the tokens CLI', () => {
       body: '[]',
     })
     expect(((await res.json()) as Session).principal).toEqual({ name: '平板', kind: 'person', scopes })
+  })
+
+  it('prints a pairing code that a browser redeems for a device with the scopes asked', async () => {
+    const printed: string[] = []
+    await pairCommand(['--data', join(dir, 'data'), '--scopes', 'sites', '--expires', 'never'], (line) => printed.push(line))
+    // Remote access is off, so there is no address of the network to print.
+    expect(printed).toEqual([expect.stringMatching(/^\d{6}$/)])
+    const form = new URLSearchParams({ code: printed[0]!, name: '浏览器扩展' })
+    const res = await fetch(`http://127.0.0.1:${server.port}/pair`, { method: 'POST', body: form, redirect: 'manual' })
+    expect(res.status).toBe(303)
+    expect(await kernel.devices()).toContainEqual(expect.objectContaining({ name: '浏览器扩展', kind: 'device', scopes: ['sites'] }))
   })
 })

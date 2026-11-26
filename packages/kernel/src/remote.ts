@@ -1,0 +1,123 @@
+/**
+ * Serving the kernel to a network: `<data>/remote.json` says whether, and on which address. The listener the kernel
+ * was started with, on loopback for a shell, never changes; turning remote access on adds a second listener with the
+ * same handler, so turning it on, moving it or turning it off never restarts the kernel or drops the shell's page.
+ * Only the admin channel changes the file.
+ */
+import { readFile } from 'node:fs/promises'
+import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
+import { z } from 'zod'
+import { writeAtomic } from './project'
+import { remoteSettingsSchema, type RemoteSettings, type RemoteState } from './shared/admin'
+import { KernelError } from './shared/rpc'
+
+export interface Listener {
+  /** Stops listening and ends the connections it has open, event streams too. */
+  close(): Promise<void>
+}
+
+/** Opens a listener on `host` and `port` that serves the kernel. */
+export type Listen = (host: string, port: number) => Promise<Listener>
+
+/** Off until the owner turns it on, then every address of this machine; not ComfyUI's 8188, which may run beside it. */
+const DEFAULT: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47600, tls: null }
+
+/** Where another device opens the kernel served as `settings` say: for 0.0.0.0 or ::, each address of this machine. */
+function urls({ enabled, host, port }: RemoteSettings): string[] {
+  if (!enabled) return []
+  const hosts =
+    host === '0.0.0.0' || host === '::'
+      ? Object.values(networkInterfaces())
+          .flat()
+          .filter((a): a is NetworkInterfaceInfo => !!a && !a.internal && (host === '::' || a.family === 'IPv4'))
+          .map((a) => a.address)
+          // A link-local IPv6 address needs its interface named, which a browser's address bar does not take.
+          .filter((address) => !address.toLowerCase().startsWith('fe80:'))
+      : [host]
+  return hosts.map((h) => `http://${h.includes(':') ? `[${h}]` : h}:${port}/`)
+}
+
+export class Remote {
+  readonly #file: string
+  readonly #listen: Listen | undefined
+  #settings = DEFAULT
+  #listener: Listener | null = null
+  /** Changes run one after another, so two at once never leave two listeners open. */
+  #changing: Promise<unknown> = Promise.resolve()
+
+  /** `listen` opens the network listener; a kernel without one, as in tests, cannot turn remote access on. */
+  constructor(file: string, listen?: Listen) {
+    this.#file = file
+    this.#listen = listen
+  }
+
+  /**
+   * Reads the settings and serves the network when they say so. A file that is not settings is refused, and the
+   * network stays unserved: it was written by hand, and guessing what it meant could open the kernel to a network.
+   */
+  async start(): Promise<void> {
+    const text = await readFile(this.#file, 'utf8').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
+    if (text === null) return
+    let raw: unknown
+    try {
+      raw = JSON.parse(text)
+    } catch {
+      throw new Error(`${this.#file} is not JSON`)
+    }
+    const parsed = remoteSettingsSchema.safeParse(raw)
+    if (!parsed.success) throw new Error(`${this.#file} is not remote access settings: ${z.prettifyError(parsed.error)}`)
+    this.#settings = parsed.data
+    if (parsed.data.enabled) await this.#open(parsed.data)
+  }
+
+  /** The settings as served: `enabled` only while the listener is open, so one that failed to open shows as off. */
+  get(): RemoteState {
+    const served = { ...this.#settings, enabled: this.#listener !== null }
+    return { ...served, urls: urls(served) }
+  }
+
+  /**
+   * Changes what `change` gives, and opens, moves or closes the listener to match; the file is saved once it does.
+   * A listener that failed to open is tried again, even when nothing changed.
+   */
+  set(change: Partial<Omit<RemoteSettings, 'tls'>>): Promise<RemoteState> {
+    const run = async () => {
+      const previous = this.#settings
+      const next = { ...previous, ...change }
+      const open = this.#listener !== null
+      if (next.host !== previous.host || next.port !== previous.port || next.enabled !== open) {
+        await this.close()
+        try {
+          if (next.enabled) await this.#open(next)
+        } catch (error) {
+          // The old address is served again, so what is served stays what the file says.
+          if (open) await this.#open(previous)
+          if (error instanceof KernelError) throw error
+          const why = error instanceof Error ? error.message : String(error)
+          throw new KernelError('refused', `无法在 ${next.host}:${next.port} 上提供访问：${why}`)
+        }
+      }
+      this.#settings = next
+      await writeAtomic(this.#file, JSON.stringify(next, null, 2), 0o600)
+      return this.get()
+    }
+    const changed = this.#changing.then(run, run)
+    this.#changing = changed.catch(() => undefined)
+    return changed
+  }
+
+  /** Stops serving the network, as when the kernel closes; the settings stay as they are. */
+  async close(): Promise<void> {
+    const listener = this.#listener
+    this.#listener = null
+    await listener?.close()
+  }
+
+  async #open({ host, port }: RemoteSettings): Promise<void> {
+    if (!this.#listen) throw new KernelError('unavailable', '这个内核不能对网络提供访问')
+    this.#listener = await this.#listen(host, port)
+  }
+}

@@ -22,12 +22,43 @@ export const tokenRequestSchema = z
 
 export type TokenRequest = z.output<typeof tokenRequestSchema>
 
+/**
+ * A pairing code for a device: a role's preset scopes or the scopes named, such as `['sites']` for the browser
+ * extension, and how long the device's token works once the code is redeemed, in ms (null: for good).
+ */
+const pairRequestSchema = z.union([
+  z.strictObject({ role: z.enum(['editor', 'viewer']), ttlMs: z.int().positive().nullable() }),
+  z.strictObject({ scopes: z.array(z.enum(SCOPES)).min(1, '配对至少要给一项权限'), ttlMs: z.int().positive().nullable() }),
+])
+
+/** What `<data>/remote.json` holds: whether the kernel also serves a network, and on which address. */
+export const remoteSettingsSchema = z.strictObject({
+  enabled: z.boolean(),
+  /** One address of this machine, or 0.0.0.0 (every IPv4 one) or :: (every one). */
+  host: z.string().trim().min(1),
+  port: z.int().min(1).max(65535),
+  /** The kernel serves no TLS of its own: the network is plain HTTP, or a proxy such as `tailscale serve` adds it. */
+  tls: z.null(),
+})
+
+export type RemoteSettings = z.output<typeof remoteSettingsSchema>
+
+export interface RemoteState extends RemoteSettings {
+  /** Where another device opens the kernel, one per address of this machine; empty while the network is not served. */
+  urls: string[]
+}
+
 // The scope is never checked here: whoever holds the admin secret is the owner at this machine.
 export const ADMIN_CALLS = {
   /** Makes a token; the token is in this answer only and never stored. */
   'tokens.create': call('manage', tokenRequestSchema).returns<{ principal: Principal; token: string }>(),
   'tokens.list': call('manage').returns<Principal[]>(),
   'tokens.revoke': call('manage', z.strictObject({ id: z.string() })).returns(),
+  /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
+  'pair.start': call('manage', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
+  'remote.get': call('manage').returns<RemoteState>(),
+  /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
+  'remote.set': call('manage', remoteSettingsSchema.omit({ tls: true }).partial()).returns<RemoteState>(),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('manage', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]

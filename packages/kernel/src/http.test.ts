@@ -189,7 +189,7 @@ describe('the HTTP layer', () => {
   })
 
   it('tells a person in a browser why, on a page, when the address has no token', async () => {
-    const res = await fetch(`${base}/`, { headers: { accept: 'text/html' } })
+    const res = await fetch(`${base}/index.html`, { headers: { accept: 'text/html' } })
     expect(res.status).toBe(401)
     expect(res.headers.get('content-type')).toContain('text/html')
     expect(await res.text()).toContain('需要令牌')
@@ -584,5 +584,53 @@ describe('tokens and their scopes', () => {
   it('offers pages no call that makes a token', async () => {
     const request = { name: '页面', kind: 'person', scopes: ['view'], ttlMs: null }
     expect((await call('tokens.create', request)).status).toBe(404)
+  })
+})
+
+describe('pairing a device', () => {
+  const HOUR = 60 * 60 * 1000
+  const html = { accept: 'text/html' }
+  /** Posts `code` from the pairing page's form, a digit to a box, as a browser does. */
+  const post = (code: string, at = base) => {
+    const form = new URLSearchParams([...code].map((digit) => ['code', digit]))
+    form.set('name', '我的手机')
+    return fetch(`${at}/pair`, { method: 'POST', body: form, redirect: 'manual' })
+  }
+
+  it.each([
+    ['no credentials', () => ({}), false],
+    ['the cookie of a token that no longer works', () => ({ cookie: `picreation-${server.port}=pc_0123456789abcdef_gone` }), true],
+  ])('serves the pairing page to a browser with %s', async (_, headers, saysWhy) => {
+    const res = await fetch(`${base}/`, { headers: { ...html, ...headers() } })
+    const page = await res.text()
+    expect([res.status, res.headers.get('cache-control')]).toEqual([200, 'no-store'])
+    expect(page).toContain('输入配对码')
+    expect(page.match(/name="code"/g)).toHaveLength(6)
+    expect(page.includes('访问链接已过期或无效')).toBe(saysWhy)
+  })
+
+  it('sets the device cookie after a correct code, which lets the browser onto the canvas', async () => {
+    const { code } = (await kernel.admin('pair.start', [{ role: 'viewer', ttlMs: HOUR }])) as { code: string }
+    const res = await post(code)
+    expect([res.status, res.headers.get('location')]).toEqual([303, '/'])
+    const cookie = res.headers.get('set-cookie')!
+    expect(cookie).toMatch(/HttpOnly; SameSite=Strict; Path=\/; Max-Age=3600$/)
+    const headers = { cookie: cookie.split(';')[0]! }
+    expect(await (await fetch(`${base}/`, { headers: { ...html, ...headers } })).text()).toContain('<title>PiCreation</title>')
+    const session = (await (await fetch(`${base}/rpc/session`, { method: 'POST', headers, body: '[]' })).json()) as Session
+    expect(session.principal).toEqual({ name: '我的手机', kind: 'device', scopes: ['view'] })
+    expect((await post(code)).status).toBe(400)
+  })
+
+  it('limits pairing attempts per address to 10 a minute', async () => {
+    const own = await serve(kernel, { host: '127.0.0.1', port: 0 })
+    try {
+      const at = `http://127.0.0.1:${own.port}`
+      const statuses = []
+      for (let i = 0; i < 11; i++) statuses.push((await post(String(100_000 + i), at)).status)
+      expect(statuses).toEqual([...Array<number>(10).fill(400), 429])
+    } finally {
+      await own.close()
+    }
   })
 })

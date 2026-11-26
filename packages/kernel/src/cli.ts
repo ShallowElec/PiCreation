@@ -1,7 +1,10 @@
 /**
  * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
  * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
- * `--data`, through its admin channel.
+ * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel.
+ *
+ * `--host` and `--port` are where the kernel always listens; turning on remote access through the admin channel adds a
+ * second listener for the network (see `remote.ts`).
  *
  * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
@@ -11,7 +14,7 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version } from '../package.json'
-import { adminSecret, publishAdmin, tokensCommand } from './admin'
+import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 
@@ -26,11 +29,13 @@ export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]... [--backend <id>] [--app-version <version>]
-picreation-kernel tokens create|list|revoke --data <dir> ...`
+picreation-kernel tokens create|list|revoke --data <dir> ...
+picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never`
 
-if (process.argv[2] === 'tokens') {
+const subcommand = process.argv[2] === 'tokens' ? tokensCommand : process.argv[2] === 'pair' ? pairCommand : null
+if (subcommand) {
   try {
-    await tokensCommand(process.argv.slice(3), (line) => console.log(line))
+    await subcommand(process.argv.slice(3), (line) => console.log(line))
     process.exit(0)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
@@ -81,6 +86,8 @@ try {
     token,
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
+    // The network gets the same web UI and no admin channel, which only this machine may use.
+    listen: (served, host, port) => serve(served, { host, port, ...(values.web ? { webRoot: resolve(values.web) } : {}) }),
   })
   server = await serve(kernel, {
     host: values.host,
