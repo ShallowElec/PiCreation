@@ -3,11 +3,12 @@
  * by priority, then in the order asked, a few at a time, through the Net service; each can be paused, resumed and
  * cancelled, and reports its speed, time left and the mirror serving it. The queue is kept in downloads.json with each
  * file's canonical URLs, so after a restart what was queued or under way carries on from its part file, through the
- * mirrors of then. Request headers (credentials, cookies) are kept there too, readable by the user only, and never
- * logged or shown.
+ * mirrors of then. Request headers (credentials, cookies) are kept there too until the download is done or cancelled,
+ * readable by the user only, and never logged or shown.
  */
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
 import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { sha256Of } from './download'
@@ -37,6 +38,13 @@ export const requestSchema = z
     message: 'each key of headers must be the origin of one of urls',
     path: ['headers'],
   })
+
+/** Where a download's relative `file` goes in `root`; the path comes from code the kernel does not trust with paths. */
+export function within(root: string, file: string): string {
+  const target = resolve(root, file)
+  if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
+  return target
+}
 
 /** A request as the queue takes it: the plugin's relative path resolved to where the file goes. */
 export interface Wanted extends Omit<DownloadRequest, 'file' | 'into'> {
@@ -214,6 +222,8 @@ export class Downloads {
 
   #end(item: Item, state: 'done' | 'failed' | 'cancelled', problem?: string): void {
     if (problem) item.problem = problem
+    // Credentials and cookies are kept no longer than they are needed; a failed download keeps them to be resumed.
+    if (state !== 'failed') delete item.headers
     this.#set(item, state)
     const waiting = this.#waiting.get(item.id) ?? []
     this.#waiting.delete(item.id)
