@@ -13,6 +13,7 @@
     "typecheck": "tsc -p . && tsc -p src/renderer && tsc -p e2e",
     "test:e2e": "node e2e/run.mjs",
     "dist": "pnpm build && node scripts/runtime.mjs && electron-builder --publish never",
+    "smoke": "node scripts/smoke.mjs",
     "icon": "node scripts/icon.mjs"
   },
   "devDependencies": {
