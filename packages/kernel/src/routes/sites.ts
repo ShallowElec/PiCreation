@@ -44,6 +44,13 @@ async function bodyOf(response: Response): Promise<unknown> {
   }
 }
 
+/** A site's failed answer to a request the kernel made, naming the host, and the token when it may be the cause. */
+function failed({ auth }: Site, url: string, status: number, signedIn: boolean): KernelError {
+  const denied = auth && (status === 401 || status === 403)
+  const hint = !denied ? '' : signedIn ? '，请检查插件设置里的 API 令牌' : '；这个模型可能需要登录，可以在插件设置里填写 API 令牌'
+  return new KernelError('unavailable', `${new URL(url).host} 回答 HTTP ${status}${hint}`)
+}
+
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
@@ -78,7 +85,11 @@ export function sitesRoutes({
         next.fetch.map(async ({ name, url }) => {
           // Net sends the headers to the request's own origin only, which the kit keeps on the site's hosts.
           const response = await network.fetch(url, { headers: { accept: 'application/json', ...headers } })
-          if (!response.ok) await response.body?.cancel()
+          if (!response.ok) {
+            await response.body?.cancel()
+            // Only a 404 says the page names no model; any other failure is the site's, and the user has to see it.
+            if (response.status !== 404) throw failed(rule, url, response.status, Object.keys(headers).length > 0)
+          }
           answers[name] = { status: response.status, body: response.ok ? await bodyOf(response) : null }
         }),
       )

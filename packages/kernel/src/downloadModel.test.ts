@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,6 +65,12 @@ const MODELS: Record<string, unknown> = {
   4: model('Cookie', 'cookie.safetensors'),
   5: model('Token', 'token.safetensors'),
 }
+/** API answers that are not a model, by model id. */
+const ODD: Record<string, (res: ServerResponse) => void> = {
+  busy: (res) => res.writeHead(503).end(),
+  private: (res) => res.writeHead(401).end(),
+  missing: (res) => res.writeHead(404).end(),
+}
 
 let dir = ''
 let kernel: Kernel
@@ -90,6 +96,8 @@ beforeAll(async () => {
   server = createServer((req, res) => {
     const path = req.url ?? ''
     if (req.method === 'GET') seen.set(path, req.headers)
+    const odd = ODD[/^\/api\/([a-z]+)$/.exec(path)?.[1] ?? '']
+    if (odd) return odd(res)
     const api = /^\/api\/(\d+)$/.exec(path)?.[1]
     if (api) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(MODELS[api]))
     const content = Buffer.from(FILES[path.replace('/files/', '')] ?? '')
@@ -219,5 +227,16 @@ describe('downloadModel', () => {
     const next = await kernel.siteOffer(`${SITE}/m/1`)
     expect(next).toMatchObject({ offer: { site: 'hub', card: { name: 'Pixel' }, files: [{ name: 'pixel.safetensors' }] } })
     expect(seen.get('/api/1')).toMatchObject({ accept: 'application/json' })
+  })
+
+  it.each([
+    ['a server error', 'busy', 'HTTP 503'],
+    ['a refusal and that a token may let it in', 'private', 'HTTP 401；这个模型可能需要登录，可以在插件设置里填写 API 令牌'],
+  ])('tells the user the site answered with %s, not that the page has no model', async (_, id, message) => {
+    await expect(kernel.siteOffer(`${SITE}/m/${id}`)).rejects.toThrow(message)
+  })
+
+  it.each([['a model the site does not have', 'missing']])('finds no model in %s', async (_, id) => {
+    expect(await kernel.siteOffer(`${SITE}/m/${id}`)).toEqual({ none: true })
   })
 })
