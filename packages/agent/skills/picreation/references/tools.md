@@ -47,9 +47,9 @@ A plan the person accepts sets the cap the turn may spend and the deletions it m
 
 ## External agents only
 
-| Tool         | Use it to                                                                                                 |
-| ------------ | --------------------------------------------------------------------------------------------------------- |
-| `start_task` | Name the request first; pass its handle as the turn of every later call, so all of it undoes as one step. |
+| Tool         | Use it to                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| `start_task` | Name the request first; pass its handle as `task` in every later call, so all of it undoes as one step. |
 
 ## When a call fails
 
