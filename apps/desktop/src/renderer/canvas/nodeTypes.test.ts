@@ -22,11 +22,11 @@ const plugin = (id: string, name: string, enabled: boolean): PluginInfo => ({
   settings: [],
   credentials: [],
 })
-const app = [declared('picreation.app', 'image', '图片'), declared('picreation.app', 'frame', '分组')]
+const app = [declared('picreation.app', 'image', '图'), declared('picreation.app', 'frame', '分组')]
 
 describe('resolveNodeType', () => {
   it.each<[string, string, Contribution<'nodeTypes'>[], PluginInfo[], NodeTypeView]>([
-    ['a picture', 'image', app, [], { kind: 'builtin', title: '图片' }],
+    ['a picture', 'image', app, [], { kind: 'builtin', title: '图' }],
     ['a frame', 'frame', app, [], { kind: 'builtin', title: '分组' }],
     [
       'a type an enabled plugin declares',

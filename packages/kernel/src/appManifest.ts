@@ -3,7 +3,7 @@
  * the plugins' and reads them first: model families beyond the classifier's own table, and where other tools keep their
  * model files by default. The app is not a plugin: it is never listed among them, turned off or removed. Its version is
  * the plugin-api's, which its declarations change with; the app's own version can be a nightly one, which a manifest
- * does not take. Its node types are declared here as a plugin's are, and defined in code next to them.
+ * does not take. Its node types are defined in code once, and declared from that as a plugin's are.
  */
 import { API_VERSION, type Manifest, type ModelKind } from '@picreation/plugin-api'
 import type { NodeTypeDef } from './nodeTypes'
@@ -32,6 +32,12 @@ const COMFYUI: Record<string, ModelKind[]> = {
 /** Invoke sorts its models into folders by family and kind itself, so the library takes its models/ as one. */
 const INVOKE: ModelKind[] = ['model', 'lora', 'vae', 'control', 'embedding', 'text-encoder', 'upscaler']
 
+/** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
+export const APP_NODE_TYPES: NodeTypeDef[] = [
+  { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: roles, out: [OUT] } },
+  { type: FRAME, name: '分组', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
+]
+
 export const APP_MANIFEST: Manifest = {
   schemaVersion: 2,
   id: APP,
@@ -39,10 +45,7 @@ export const APP_MANIFEST: Manifest = {
   name: 'PiCreation',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
   contributes: {
-    nodeTypes: [
-      { id: IMAGE, name: '图片', version: 1 },
-      { id: FRAME, name: '分组', version: 1 },
-    ],
+    nodeTypes: APP_NODE_TYPES.map((d) => ({ id: d.type, name: d.name, version: d.version })),
     // Each new one shares a pipeline class prefix or tensor names with an older family, so it goes just before it.
     // The signatures are tensor names of Lightricks/LTX-2 ltx-2-19b-dev-fp8 and of Comfy-Org's HunyuanVideo 1.5
     // repackaged t2v 720p and i2v 480p files, which LTX-Video 0.9.6, HunyuanVideo 1.0 and HunyuanImage 2.1 lack.
@@ -100,9 +103,3 @@ export const APP_MANIFEST: Manifest = {
     ],
   },
 }
-
-/** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
-export const APP_NODE_TYPES: NodeTypeDef[] = [
-  { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: roles, out: [OUT] } },
-  { type: FRAME, name: '分组', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
-]
