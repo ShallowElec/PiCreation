@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { codec } from './codec'
 import { KeptRuns } from './keptRuns'
+import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
 import { Project } from './project'
 import { Session } from './session'
@@ -22,10 +23,11 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   const kept = await KeptRuns.open(keptFile, (error) =>
     logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
   )
-  return () => start(parts, project, kept)
+  const ledger = await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message))
+  return () => start(parts, project, kept, ledger)
 }
 
-function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
+function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
@@ -61,6 +63,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)
       },
+      llmSpent: (total) => emit('llmSpent', total),
       error: (error) => {
         logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)
         emit('error', `没能保存项目：${error instanceof Error ? error.message : String(error)}`)
@@ -70,6 +73,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
     kept,
     parts.grants,
     parts.nodeTypes,
+    ledger,
   )
   session.resume()
   return session

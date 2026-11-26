@@ -15,6 +15,7 @@ import type { ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
+import { LEDGER } from './ledger'
 import { FORMAT, type RawProject } from './formats'
 import { parseProjectFile } from './project'
 import type { BackendInfo, Contribution, NeededModel } from './shared/api'
@@ -31,8 +32,7 @@ export const BUNDLE_LIMIT = 0xffffffff
 
 const MANIFEST = 'picreation-project.json'
 const PROJECT = 'project.json'
-/** What the agent spent is kept beside the document, not in it, and has to travel with it. */
-const LEDGER = 'agent/ledger.jsonl'
+/** The largest ledger a bundle holds: what the agent spent is kept beside the document, not in it, and travels with it. */
 const LEDGER_LIMIT = 16 * 1024 * 1024
 /** The largest manifest or project.json a bundle may hold: as large as a call's body, which carries a whole document. */
 const DOCUMENT_LIMIT = 32 * 1024 * 1024

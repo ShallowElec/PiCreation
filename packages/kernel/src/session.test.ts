@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import type { Cost } from '@picreation/plugin-api'
 import type { RunState } from './shared/api'
 import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
 import { editOf, newEdit, outputSize, type Step } from './shared/steps'
@@ -11,6 +12,7 @@ import { engineLimits, redrawPlan } from './redraw'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
 import { KeptRuns } from './keptRuns'
+import { Ledger, type LedgerEntry } from './ledger'
 import { NodeTypes, type NodeTypeDef } from './nodeTypes'
 import { Grants } from './permissions'
 import { Project } from './project'
@@ -24,6 +26,17 @@ let edits: string[] = []
 /** Each engine call of an edit step the backend was asked about, as `kind width×height`. */
 let checked: string[] = []
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+/** A call to a language model an agent made in turn `t`. */
+const llmCall = (amount: number): LedgerEntry => ({
+  at: 1,
+  actor: 'agent:a',
+  turn: 't',
+  kind: 'llm',
+  title: '对话',
+  cost: [usd(amount)],
+  estimated: true,
+})
 const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
 
 /**
@@ -121,6 +134,8 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
   let runs: RunState[] = []
   /** Every list of runs the session reported, oldest first. */
   const reported: RunState[][] = []
+  /** What calls to language models cost, as the session told the pages each time. */
+  const llm: Cost[][] = []
   const waiting: (() => void)[] = []
   const busy = () => runs.some((r) => r.state !== 'failed')
   const grants = new Grants()
@@ -134,6 +149,7 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
         reported.push(r)
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
+      llmSpent: (total) => llm.push(total),
       error: (e) => {
         throw e
       },
@@ -144,6 +160,9 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
     }),
     grants,
     new NodeTypes(types),
+    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (message) => {
+      throw new Error(message)
+    }),
   )
   sessions.push(session)
   const create = (p: ImageParams) => {
@@ -153,7 +172,7 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs, reported, grants }
+  return { session, create, idle, runs: () => runs, reported, grants, llm }
 }
 
 describe('Session', () => {
@@ -354,6 +373,28 @@ describe('Session', () => {
       expect(session.runs.states()).toEqual([])
     })
 
+    it.each([
+      [
+        'to the agent and turn that started it',
+        'agent:a',
+        [{ at: expect.any(Number), actor: 'agent:a', turn: 't', kind: 'run', title: '生成「灯塔」', cost: [yuan(0.4)], estimated: false }],
+      ],
+      ['to no one when the person started it, as the picture records it', 'user', []],
+    ] as const)('puts what a run spent down in the ledger %s', async (_, actor, entries) => {
+      const { session, spend, id, idle } = await gated(async () => ({ action: 'accept', values: {} }))
+      await spend.run({ actor, turn: 't', kind: 'generate', nodes: [id] })
+      await idle()
+      expect(session.ledger.turn('t').entries).toEqual(entries.map((e) => ({ ...e, targets: [id] })))
+    })
+
+    it('counts what calls to language models cost in what the project spent, and what an agent’s run spent once', async () => {
+      const { session, spend, id, idle } = await gated(async () => ({ action: 'accept', values: {} }))
+      await spend.run({ actor: 'agent:a', kind: 'generate', nodes: [id] })
+      await idle()
+      await session.ledger.add(llmCall(0.01))
+      expect(spend.spent()).toEqual([yuan(0.4), usd(0.01)])
+    })
+
     it('enqueues a run past the budget once the person agrees, asking once', async () => {
       const ask = vi.fn(async () => ({ action: 'accept', values: {} }) as const)
       const { session, spend, id, idle } = await gated(ask)
@@ -385,6 +426,60 @@ describe('Session', () => {
     await idle()
     const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
     expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(expected)
+  })
+
+  it('charges an agent for a run kept from before a restart with what it spent before and after', async () => {
+    const recipe = { ...params({ model: 'cloud' }).recipe!, count: 2 }
+    const result = { asset: `${'0'.repeat(64)}.png`, width: 96, height: 64, made: { recipe, inputs: [], seed: 7, cost: yuan(0.2) } }
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    await kept.set({ job: { node: 'gone', recipe, inputs: [] }, results: [result], index: 1, origin: { actor: 'agent:a', turn: 't' } })
+    const { session, idle } = await open()
+    session.resume()
+    await idle()
+    expect(session.ledger.turn('t').total).toEqual([yuan(0.4)])
+  })
+
+  it('charges an agent once for a run the app quit in the middle of, when it ends after the restart', async () => {
+    let quitting = true
+    const runner = backends.runner(() => null)
+    // A run that stops after its first picture until it is cancelled, as when the app quits, but not after the restart.
+    const stalling: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        ...runner,
+        generate: (job, hooks) =>
+          runner.generate(job, {
+            ...hooks,
+            made: async (index, made) => {
+              await hooks.made(index, made)
+              if (quitting) await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+            },
+          }),
+      }),
+    }
+    const first = await open(APP_NODE_TYPES, stalling)
+    first.session.runs.start([first.create(params({ model: 'cloud' }))], 'generate', { actor: 'agent:a', turn: 't' })
+    await vi.waitUntil(() => first.runs().some((r) => r.state === 'running' && r.cost?.amount === 0.2))
+    await first.session.close(true)
+    quitting = false
+    const { session, idle } = await open()
+    session.resume()
+    await idle()
+    expect(session.ledger.turn('t').total).toEqual([yuan(0.4)])
+  })
+
+  it('tells the pages what calls to language models cost each time one is recorded', async () => {
+    const { session, llm } = await open()
+    await session.ledger.add(llmCall(0.01))
+    await session.ledger.add(llmCall(0.02))
+    expect(llm).toEqual([[usd(0.01)], [usd(0.03)]])
+  })
+
+  it('has a flush wait for the ledger to be written', async () => {
+    const { session } = await open()
+    void session.ledger.add(llmCall(0.01))
+    await session.flush()
+    expect((await readFile(join(dir, 'agent', 'ledger.jsonl'), 'utf8')).split('\n')).toHaveLength(2)
   })
 
   it('counts a file only a run kept from before a restart has made as used', async () => {
@@ -568,6 +663,15 @@ describe('Session', () => {
       expect(projectCost(session.bus.document)).toEqual([yuan(0.5)])
       session.execute({ command: 'image.setSteps', args: { id, steps: [adjust('a')] } })
       expect(projectCost(session.bus.document)).toEqual([])
+    })
+
+    it('puts what an agent’s edit steps spent down in the ledger to it', async () => {
+      const { session, id, idle } = await edited([adjust('a'), { id: 'u', on: true, ...newEdit('upscale') } as Step])
+      session.runSteps(id, { actor: 'agent:a', turn: 't' })
+      await idle()
+      expect(session.ledger.turn('t').entries).toMatchObject([
+        { kind: 'run', title: '运行编辑步骤「灯塔」', targets: [id], cost: [yuan(0.5)] },
+      ])
     })
 
     it('estimates the steps out of date by each engine call they would make, at the size each would draw', async () => {

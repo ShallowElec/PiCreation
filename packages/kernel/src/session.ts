@@ -29,9 +29,10 @@ import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import type { KeptRun, KeptRuns } from './keptRuns'
+import type { Ledger } from './ledger'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
-import { RunQueue, type Run, type RunKind } from './runs'
+import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
@@ -68,6 +69,8 @@ export interface SessionBackends {
 export interface SessionEvents {
   update(update: Update): void
   runs(runs: RunState[]): void
+  /** What the project's calls to language models have cost, after the ledger recorded another. */
+  llmSpent(total: Cost[]): void
   /** A save or a subscriber failed; the change itself stands. */
   error(error: unknown): void
 }
@@ -76,6 +79,8 @@ export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
   readonly project: Project
+  /** What actors other than the person spent here, which the document does not record. */
+  readonly ledger: Ledger
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
@@ -93,7 +98,7 @@ export class Session {
   /**
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
    * against `nodeTypes`, and as the document opens, a node whose type can raise its params is raised to that type's
-   * version.
+   * version. `ledger` is the project's.
    */
   constructor(
     project: Project,
@@ -103,8 +108,10 @@ export class Session {
     kept: KeptRuns,
     grants: Grants,
     nodeTypes: NodeTypes,
+    ledger: Ledger,
   ) {
     this.project = project
+    this.ledger = ledger
     this.#backends = backends
     this.#kept = kept
     // A closed session's late runs and saves must not reach the pages, which by then show another project.
@@ -125,7 +132,7 @@ export class Session {
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
-      job: (node, kind) => (kind === 'steps' ? this.#stepsRun(node) : this.#generateRun(node)),
+      job: (node, kind, origin) => (kind === 'steps' ? this.#stepsRun(node, origin) : this.#generateRun(node, origin)),
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
@@ -134,6 +141,7 @@ export class Session {
       }),
     })
     this.#keepError = events.error
+    ledger.listen(open((entry) => entry.kind === 'llm' && events.llmSpent(ledger.llmTotal())))
     const update = open(events.update)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
@@ -157,11 +165,11 @@ export class Session {
     return this.bus.execute({ command, args, actor: 'user', ...(baseRev === undefined ? {} : { baseRev }) })
   }
 
-  /** Runs picture `node`'s edit steps that are out of date; when none is, there is nothing to do. */
-  runSteps(node: string): void {
+  /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
+  runSteps(node: string, origin?: RunOrigin): void {
     const p = readImage(this.bus.document.nodes[node])
     if (p && staleSteps(stepChain(p)).length === 0) return
-    this.runs.start([node], 'steps')
+    this.runs.start([node], 'steps', origin)
   }
 
   /** Whether `node` would run as it is now, or with `recipe` instead of its own, by the backend's own check. */
@@ -239,7 +247,7 @@ export class Session {
 
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
   flush(): Promise<void> {
-    return Promise.all([this.project.saved(), this.#kept.saved()]).then(() => undefined)
+    return Promise.all([this.project.saved(), this.#kept.saved(), this.ledger.saved()]).then(() => undefined)
   }
 
   /**
@@ -257,7 +265,7 @@ export class Session {
   resume(): void {
     for (const kept of this.#kept.list()) {
       const run = this.#generate(kept)
-      this.runs.add(kept.job.node, run)
+      this.runs.add(kept.job.node, run, kept.origin)
       this.#price(kept, run)
     }
   }
@@ -284,10 +292,10 @@ export class Session {
     return { node, recipe: p.recipe, inputs }
   }
 
-  #generateRun(node: string): Run | string {
+  #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
     const job = this.#job(node)
     if (typeof job === 'string') return job
-    const kept: KeptRun = { job, results: [], index: 0 }
+    const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
     this.#keep(kept)
     const run = this.#generate(kept)
     this.#price(kept, run)
@@ -316,25 +324,33 @@ export class Session {
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()
-      await this.#runner.generate(kept.job, {
-        signal,
-        progress,
-        preview,
-        from: { index: kept.index, ...(kept.state === undefined ? {} : { state: kept.state }) },
-        submitted: (index, state) => {
-          kept = { ...kept, index, state }
-          this.#keep(kept)
-        },
-        made: async (index, made) => {
-          const results = await this.#store(kept.job, made, Date.now(), Math.round(performance.now() - since))
-          since = performance.now()
-          kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
-          this.#keep(kept)
-          const spent = spentOn(kept.results)
-          if (spent) this.runs.spent(run, spent)
-        },
-      })
-      this.#done(kept.job, kept.results, signal)
+      try {
+        await this.#runner.generate(kept.job, {
+          signal,
+          progress,
+          preview,
+          from: { index: kept.index, ...(kept.state === undefined ? {} : { state: kept.state }) },
+          submitted: (index, state) => {
+            kept = { ...kept, index, state }
+            this.#keep(kept)
+          },
+          made: async (index, made) => {
+            const results = await this.#store(kept.job, made, Date.now(), Math.round(performance.now() - since))
+            since = performance.now()
+            const { job, origin } = kept
+            kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}) }
+            this.#keep(kept)
+            const spent = spentOn(kept.results)
+            if (spent) this.runs.spent(run, spent)
+          },
+        })
+        this.#done(kept.job, kept.results, signal)
+      } finally {
+        // Charged once it ends however it ends, as a failed or cancelled run spent what its finished requests cost. A run
+        // kept for the next start is charged when it ends then, with what it spent before the restart too.
+        const spent = kept.results.flatMap((r) => r.made?.cost ?? [])
+        if (!(this.#closed && this.#keeping)) this.#charge(kept.origin, '生成', kept.job.node, spent)
+      }
     }
     return run
   }
@@ -395,7 +411,7 @@ export class Session {
    * Runs the steps that are out of date, each reading the output of the one before, and stores each output as it is
    * made, so a later step that fails or is cancelled keeps the earlier ones. The steps are taken as they are now.
    */
-  #stepsRun(node: string): Run | string {
+  #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return '这不是一张图'
     const links = stepChain(p)
@@ -405,33 +421,53 @@ export class Session {
     const steps = staleSteps(links).map((l) => l.step)
     const recipe = p.recipe ?? this.#backends.newRecipe()
     return async (signal, progress) => {
-      let input = { asset: first.asset, width: first.width, height: first.height }
-      for (const [i, step] of steps.entries()) {
-        const phase = `${stepName[step.kind]} · ${i + 1}/${steps.length}`
-        const blocker = stepBlocker(step, input, p.recipe?.prompt ?? '')
-        if (blocker) throw new Error(`${phase}：${blocker}`)
-        progress({ fraction: i / steps.length, phase })
-        const made = await this.#runner.edit({ recipe, step, input }, signal, (s) =>
-          progress({ ...s, phase, fraction: (i + Math.max(0, Math.min(1, s.fraction))) / steps.length }),
-        )
-        const output: Output = {
-          asset: await this.project.putAsset(made.bytes),
-          width: made.width,
-          height: made.height,
-          made: {
-            input: input.asset,
-            edit: editOf(step),
-            ...(made.seed === undefined ? {} : { seed: made.seed }),
-            ...(made.cost ? { cost: made.cost } : {}),
-            at: Date.now(),
-          },
+      const spent: Cost[] = []
+      try {
+        let input = { asset: first.asset, width: first.width, height: first.height }
+        for (const [i, step] of steps.entries()) {
+          const phase = `${stepName[step.kind]} · ${i + 1}/${steps.length}`
+          const blocker = stepBlocker(step, input, p.recipe?.prompt ?? '')
+          if (blocker) throw new Error(`${phase}：${blocker}`)
+          progress({ fraction: i / steps.length, phase })
+          const made = await this.#runner.edit({ recipe, step, input }, signal, (s) =>
+            progress({ ...s, phase, fraction: (i + Math.max(0, Math.min(1, s.fraction))) / steps.length }),
+          )
+          if (made.cost) spent.push(made.cost)
+          const output: Output = {
+            asset: await this.project.putAsset(made.bytes),
+            width: made.width,
+            height: made.height,
+            made: {
+              input: input.asset,
+              edit: editOf(step),
+              ...(made.seed === undefined ? {} : { seed: made.seed }),
+              ...(made.cost ? { cost: made.cost } : {}),
+              at: Date.now(),
+            },
+          }
+          const now = readImage(this.bus.document.nodes[node])
+          if (signal.aborted || this.#closed || !now) return
+          this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
+          input = output
         }
-        const now = readImage(this.bus.document.nodes[node])
-        if (signal.aborted || this.#closed || !now) return
-        this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
-        input = output
+      } finally {
+        // A step the engine made spent its cost, even one whose output came too late to be kept.
+        this.#charge(origin, '运行编辑步骤', node, spent)
       }
     }
+  }
+
+  /**
+   * Puts what a run spent down to `origin` in the ledger when that is an actor other than the person, whose spend the
+   * document records in the results.
+   */
+  #charge(origin: RunOrigin | undefined, verb: string, node: string, cost: Cost[]): void {
+    if (!origin || origin.actor === 'user' || !cost.length) return
+    const name = readImage(this.bus.document.nodes[node])?.name
+    const title = name ? `${verb}「${name}」` : verb
+    this.ledger
+      .add({ at: Date.now(), ...origin, kind: 'run', title, targets: [node], cost: sumCosts(cost), estimated: false })
+      .catch(this.#keepError)
   }
 
   /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */

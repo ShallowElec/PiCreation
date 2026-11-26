@@ -2,7 +2,9 @@
  * The run queue: one run at a time, in the order asked. A run takes its node's recipe and inputs as they are when it
  * is queued, so editing a node while it waits makes the result arrive already out of date, which is what happened.
  */
+import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { RunState } from './shared/api'
 
@@ -15,15 +17,27 @@ export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, 
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
+/** Who started a run, and in which agent turn or task, so what it spends is put down to them. */
+export interface RunOrigin {
+  actor: Actor
+  turn?: string
+}
+
+export const originSchema = z.object({
+  actor: z.custom<Actor>((actor) => typeof actor === 'string' && /^(user|system|(agent|external|plugin):.+)$/.test(actor)),
+  turn: z.string().optional(),
+}) satisfies z.ZodType<RunOrigin>
+
 export interface RunHooks {
-  /** The run for a node now, or why it cannot run. */
-  job(node: string, kind: RunKind): Run | string
+  /** The run for a node now, started by `origin`, or why it cannot run. */
+  job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
   changed(runs: RunState[]): void
 }
 
 interface Job {
   node: string
   run: Run
+  origin?: RunOrigin
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
 }
@@ -71,22 +85,22 @@ export class RunQueue {
   }
 
   /** Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. */
-  start(nodes: string[], kind: RunKind = 'generate'): void {
+  start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin): void {
     for (const node of nodes) {
       if (this.#has(node)) continue
       this.#failed.delete(node)
-      const run = this.#hooks.job(node, kind)
+      const run = this.#hooks.job(node, kind, origin)
       if (typeof run === 'string') this.#failed.set(node, run)
-      else this.#waiting.push({ node, run })
+      else this.#waiting.push({ node, run, ...(origin ? { origin } : {}) })
     }
     this.#changed()
     this.#pump()
   }
 
   /** Queues a run made elsewhere, such as one picked up after a restart, unless the node already has one. */
-  add(node: string, run: Run): void {
+  add(node: string, run: Run, origin?: RunOrigin): void {
     if (this.#has(node)) return
-    this.#waiting.push({ node, run })
+    this.#waiting.push({ node, run, ...(origin ? { origin } : {}) })
     this.#changed()
     this.#pump()
   }
@@ -108,6 +122,11 @@ export class RunQueue {
     if (!job) return
     job.cost = { cost, spent: true }
     this.#changed()
+  }
+
+  /** Who started the run `node` has queued or running; undefined for none, or one started with no origin. */
+  origin(node: string): RunOrigin | undefined {
+    return this.#running?.job.node === node ? this.#running.job.origin : this.#waiting.find((j) => j.node === node)?.origin
   }
 
   #jobOf(run: Run): Job | undefined {

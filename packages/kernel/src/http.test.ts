@@ -634,6 +634,28 @@ describe('tokens and their scopes', () => {
     },
   )
 
+  it('starts a priced run of an agent’s token within its allowance without asking', { timeout: 20_000 }, async () => {
+    const backend = await backendReady
+    const still = picture('雨夜', backend)
+    const params = { ...still, recipe: fitRecipe({ ...still.recipe!, output: 'video', duration: 2, fps: 8 }, backend) }
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const id = (created.body as { result: { id: string } }).result.id
+    const request = {
+      name: '外部 Agent',
+      kind: 'agent',
+      scopes: ['view', 'edit', 'run'],
+      ttlMs: null,
+      limits: { allowance: { amount: 5, currency: 'CNY' } },
+    }
+    const { token } = (await kernel.admin('tokens.create', [request])) as { token: string }
+    try {
+      // With no page to ask, a run that had to ask would be refused.
+      expect(await callAs(token, 'run', [id])).toMatchObject({ status: 200 })
+    } finally {
+      await call('cancel', id)
+    }
+  })
+
   it('closes the event stream of a revoked token, and refuses the token from then on', async () => {
     const { principal, token } = await makeToken([...ROLES.viewer])
     const stream = await openStream(undefined, token)
