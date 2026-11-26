@@ -6,8 +6,8 @@
  * Details that are rarely touched live in the picture's depth layers instead.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { CheckResult } from '@picreation/plugin-api'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import type { CheckResult, ModelEntry } from '@picreation/plugin-api'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -18,6 +18,7 @@ import {
   isStale,
   modelBlocker,
   money,
+  offersFor,
   readImage,
   roleName,
   shownResult,
@@ -27,6 +28,7 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
@@ -76,6 +78,8 @@ interface BarProps {
   /** Below everything else: the picture's details, when they are shown in the bar rather than in 3D. */
   details?: ReactNode
   backend: BackendInfo
+  /** The model library, whose cards hold the trigger words of the recipe's LoRAs. */
+  library: ModelEntry[]
   set(patch: Partial<Recipe>): void
   /** The other models the recipe is made with too, as `othersOf` keeps them. */
   others: act.ModelPick[]
@@ -212,6 +216,7 @@ function Bar({
   doc,
   details,
   backend,
+  library,
   set,
   others,
   setOthers,
@@ -237,6 +242,17 @@ function Bar({
   const video = recipe.output === 'video'
   /** A change that may take the recipe outside what its model does, brought back within it. */
   const fit = (patch: Partial<Recipe>) => set(fitRecipe({ ...recipe, ...patch }, backend))
+  const triggers = recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)
+  // The description as last sent. A trigger chip clicked straight after typing runs after the typing was sent on blur
+  // but before the changed recipe comes back, and must build on the typing rather than undo it.
+  const prompt = useRef(recipe.prompt)
+  useEffect(() => {
+    prompt.current = recipe.prompt
+  }, [recipe.prompt])
+  const setPrompt = (value: string) => {
+    prompt.current = value
+    set({ prompt: value })
+  }
   return (
     <div className="bar">
       <div className="bar-head">{head}</div>
@@ -259,10 +275,38 @@ function Bar({
         value={recipe.prompt}
         placeholder="描述这张图，回车生成"
         autoFocus={autoFocus}
-        onCommit={(prompt) => set({ prompt })}
+        onCommit={setPrompt}
         onSubmit={submit}
         onEscape={onEscape}
       />
+      {triggers.length > 0 && (
+        <div className="triggers">
+          <span>触发词</span>
+          {triggers.map((word) =>
+            hasTrigger(recipe.prompt, word) ? (
+              <span key={word} className="trigger">
+                {word}
+                <button
+                  aria-label={`从描述里去掉「${word}」`}
+                  title="从描述里去掉"
+                  onClick={() => setPrompt(dropTriggers(prompt.current, [word]))}
+                >
+                  ×
+                </button>
+              </span>
+            ) : (
+              <button
+                key={word}
+                className="trigger missing"
+                title="加回描述"
+                onClick={() => setPrompt(addTriggers(prompt.current, [word]))}
+              >
+                + {word}
+              </button>
+            ),
+          )}
+        </div>
+      )}
       {(negative || recipe.negative) && (
         <label className="negative">
           <span>不要出现</span>
@@ -593,6 +637,7 @@ export function NodeBar({
   const depthView = useStore(store, (s) => s.preferences.depthView)
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
   const others = p?.recipe
@@ -707,6 +752,7 @@ export function NodeBar({
       recipe={p.recipe}
       doc={doc}
       backend={backend}
+      library={library}
       onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => void act.setRecipe(store, id, patch)}
       others={others}
@@ -758,6 +804,7 @@ export function DraftBar({
 }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
+  const library = useStore(store, (s) => s.models.models)
   const others = othersOf(
     draft.also,
     draft.recipe,
@@ -780,6 +827,7 @@ export function DraftBar({
       recipe={draft.recipe}
       doc={doc}
       backend={backend}
+      library={library}
       onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
       others={others}
