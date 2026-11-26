@@ -99,7 +99,7 @@ const state = (envs: PythonEnvs) => envs.list()[0]!.state
 /** The directory of the environment whose python `python` is. */
 const envDir = (python: string) => dirname(dirname(python))
 
-it('installs with a venv, a hashed export and one hashed pip install per index, in that order, with the proxy', async () => {
+it('installs with a venv, a hashed export and one hashed wheels-only pip install per index, in order, with the proxy', async () => {
   const { envs, declare } = make()
   await declare()
   await envs.install(PLUGIN, 'diffusers')
@@ -110,8 +110,8 @@ it('installs with a venv, a hashed export and one hashed pip install per index, 
   expect(ran.map((c) => c.args)).toEqual([
     ['venv', '--python', '/opt/python3.12/bin/python3', dir],
     ['export', '--frozen', '--no-dev', '--no-emit-project', '--format', 'requirements-txt', '--extra', 'cu130', '--project', project],
-    ['pip', 'install', '--require-hashes', '--no-deps', '--python', python, '--index-url', PYPI, '-r', expect.any(String)],
-    ['pip', 'install', '--require-hashes', '--no-deps', '--python', python, '--index-url', TORCH, '-r', expect.any(String)],
+    ['pip', 'install', '--require-hashes', '--no-build', '--no-deps', '--python', python, '--index-url', PYPI, '-r', expect.any(String)],
+    ['pip', 'install', '--require-hashes', '--no-build', '--no-deps', '--python', python, '--index-url', TORCH, '-r', expect.any(String)],
     ['cache', 'prune'],
   ])
   const env = { UV_NO_CONFIG: '1', UV_CACHE_DIR: join(home, 'uv-cache'), UV_PYTHON_DOWNLOADS: 'never', HTTPS_PROXY: 'http://proxy:8080' }

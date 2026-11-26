@@ -2,7 +2,8 @@
  * The Python environments plugins run their servers in, all built here from each plugin's own lock. `uv sync --frozen`
  * would fetch from the URLs in uv.lock and ignore every mirror, so the lock is exported to requirements with its hashes
  * and installed one package index at a time, from the indexes Net ranks for it: every file is checked against the
- * lock's hash whichever index serves it, and a mirror can only be slow or missing, never change what is installed.
+ * lock's hash whichever index serves it and only wheels are installed, never built, so a mirror can only be slow or
+ * missing, never change what is installed.
  *
  * Each combination of lock, PyTorch build and Python gets a directory of its own under envs/<plugin>/, which is never
  * changed once its marker (picreation.json) is written: a directory without one is an install that did not finish.
@@ -414,7 +415,8 @@ export class PythonEnvs {
         const pip = (index: string, progress: SyncProgress) =>
           run(
             [
-              ...['pip', 'install', '--require-hashes', '--no-deps', ...(refresh ? ['--refresh'] : [])],
+              // --require-hashes does not reach the backend uv would fetch to build a source distribution, so none is built.
+              ...['pip', 'install', '--require-hashes', '--no-build', '--no-deps', ...(refresh ? ['--refresh'] : [])],
               ...['--python', pythonIn(dir), '--index-url', index, '-r', file],
             ],
             (line) => {
