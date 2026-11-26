@@ -5,6 +5,7 @@
  * changed what it draws from.
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
 
@@ -29,13 +30,18 @@ type MountId = BuiltInMount | (string & {})
 interface Props {
   id: MountId
   store: Store
+  /**
+   * Where its mark goes instead of in place. A place in the world moves and scales with the camera, so a mark there
+   * would leave the screen or shrink to nothing.
+   */
+  tray?: HTMLElement | null
   children: ReactNode
 }
 
-export function Mount({ id, store, children }: Props) {
+export function Mount({ id, store, tray, children }: Props) {
   const rev = useStore(store, (s) => s.rev)
   return (
-    <Boundary id={id} store={store} rev={rev}>
+    <Boundary id={id} store={store} tray={tray} rev={rev}>
       {children}
     </Boundary>
   )
@@ -70,10 +76,17 @@ class Boundary extends Component<Props & { rev: number }, State> {
     const { error } = this.state
     if (error === null) return this.props.children
     const tip = `这部分界面出错：${error}。点按查看日志`
-    return (
-      <button className="mount-failed" aria-label={tip} data-tip={tip} onClick={() => this.props.store.set({ openLogs: true })}>
+    const mark = (
+      <button
+        className="mount-failed"
+        data-mount={this.props.id}
+        aria-label={tip}
+        data-tip={tip}
+        onClick={() => this.props.store.set({ openLogs: true })}
+      >
         !
       </button>
     )
+    return this.props.tray ? createPortal(mark, this.props.tray) : mark
   }
 }

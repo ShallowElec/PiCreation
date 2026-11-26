@@ -2540,6 +2540,16 @@ input.frame-name {
 
 /* ---- minimap ---- */
 
+/* The marks of world layers that failed, on screen whatever the camera does. */
+.mount-marks {
+  position: fixed;
+  left: 24px;
+  top: 20px;
+  z-index: 10;
+  display: flex;
+  gap: 6px;
+}
+
 /* A part of the canvas that failed to draw, in its place: small, but never gone without a trace. */
 .mount-failed {
   position: relative;
