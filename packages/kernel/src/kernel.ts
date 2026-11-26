@@ -153,7 +153,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let notice: string | undefined
 
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
-  const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)
   const sites = new SiteRegistry((problem) => logs.add('kernel', 'warn', `left out a model site: ${problem}`))
@@ -182,6 +181,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     changed: (upstreams) => emit('downloads', { downloads: queue.list(), net: net(), upstreams }),
     error: (message) => logs.add('kernel', 'error', message),
   })
+  const components = new Components(join(dataDir, 'components'), network, (list) => emit('components', list))
 
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),

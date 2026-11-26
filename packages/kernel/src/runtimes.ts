@@ -3,13 +3,14 @@
  * Python itself (installed through uv), and NVIDIA's CUDA libraries from their PyPI wheels: cuBLAS (what the engines'
  * `-system-cuda` builds load) and cuDNN, per CUDA major. The CUDA ones apply only with an NVIDIA driver new enough for
  * that major. Each says where it is found, where its own download goes, and
- * how to fetch it. Everything that touches the machine goes through `Machine`, so detection can be tested.
+ * how to fetch it. Everything that touches the machine goes through `Machine`, and everything that touches the network
+ * through `Net`, so detection and installs can be tested.
  */
 import { readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ComponentId } from '@picreation/plugin-api'
-import { download, sourcesOf } from './download'
 import { extract } from './extract'
+import type { Net, Progress } from './net/service'
 
 export interface Machine {
   platform: NodeJS.Platform
@@ -27,10 +28,16 @@ export interface Found {
   version?: string
 }
 
-/** A download that is running: where its files go, how to report bytes, and how to call it off. */
+/**
+ * What the runtimes ask of the network. They ask for release metadata without mirrors: it carries the hashes that
+ * vouch for whatever mirror serves the files.
+ */
+export type RuntimeNet = Pick<Net, 'download' | 'fetch' | 'json' | 'env'>
+
+/** A download that is running: how to report it, and how to call it off. */
 interface Job {
   signal: AbortSignal
-  progress(bytes: number, total?: number): void
+  progress(p: Progress): void
   /** Another runtime this one needs to install, e.g. uv for Python. */
   need(id: ComponentId): Promise<string>
 }
@@ -84,30 +91,23 @@ interface GithubAsset {
   digest?: string | null
 }
 
-async function json<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal: signal ?? AbortSignal.timeout(20_000) })
-  if (!response.ok) throw new Error(`${new URL(url).host} 回答 HTTP ${response.status}`)
-  return (await response.json()) as T
-}
-
 /** Newest first, by the version in each folder's name. */
 const versions = async (dir: string) =>
   (await readdir(dir).catch(() => [])).filter((n) => /^\d/.test(n)).sort((a, b) => (newer(a, b) ? -1 : 1))
 
-function uv(m: Machine, root: string): Runtime {
+function uv(m: Machine, root: string, net: RuntimeNet): Runtime {
   const dir = join(root, 'uv')
   const release = async (signal?: AbortSignal) => {
     const name = uvAsset(m.platform, m.arch)
     if (!name) throw new Error('uv 没有这个平台的版本')
-    const body = await json<{ tag_name: string; assets: GithubAsset[] }>(
-      'https://api.github.com/repos/astral-sh/uv/releases/latest',
+    const body = await net.json<{ tag_name: string; assets: GithubAsset[] }>('https://api.github.com/repos/astral-sh/uv/releases/latest', {
       signal,
-    )
+    })
     const asset = body.assets.find((a) => a.name === name)
     if (!asset) throw new Error(`uv ${body.tag_name} 里没有 ${name}`)
     let sha256 = /^sha256:([a-f0-9]{64})$/.exec(asset.digest ?? '')?.[1]
     const sums = body.assets.find((a) => a.name === `${name}.sha256`)
-    if (!sha256 && sums) sha256 = /^[a-f0-9]{64}/.exec(await (await fetch(sums.browser_download_url, { signal })).text())?.[0]
+    if (!sha256 && sums) sha256 = /^[a-f0-9]{64}/.exec(await (await net.fetch(sums.browser_download_url, { signal })).text())?.[0]
     if (!sha256) throw new Error('uv 的下载没有校验值')
     return { version: body.tag_name.replace(/^v/, ''), asset, sha256 }
   }
@@ -135,11 +135,7 @@ function uv(m: Machine, root: string): Runtime {
     async install(job) {
       const { version, asset, sha256 } = await release(job.signal)
       const archive = join(dir, '.downloads', asset.name)
-      await download(
-        { sources: sourcesOf([asset.browser_download_url]), target: archive, size: asset.size, sha256 },
-        job.signal,
-        job.progress,
-      )
+      await net.download({ urls: [asset.browser_download_url], target: archive, size: asset.size, sha256 }, job.signal, job.progress)
       const staging = join(dir, '.staging')
       await rm(staging, { recursive: true, force: true })
       await extract(archive, staging, { only: (p) => /(^|\/)uvx?(\.exe)?$/.test(p) })
@@ -158,7 +154,7 @@ const pythonVersion = (text: string | null) => /Python (\d+)\.(\d+)\.(\d+)/.exec
 const recentEnough = (v: RegExpExecArray | null) =>
   !!v && (Number(v[1]) > MIN_PYTHON[0]! || (Number(v[1]) === MIN_PYTHON[0] && Number(v[2]) >= MIN_PYTHON[1]!))
 
-function python(m: Machine, root: string, uvOf: () => Promise<Found | null>): Runtime {
+function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<Found | null>): Runtime {
   const dir = join(root, 'python')
   const check = async (path: string): Promise<Found | null> => {
     // A virtual environment belongs to some project; plugins get a Python of their own instead.
@@ -192,7 +188,9 @@ function python(m: Machine, root: string, uvOf: () => Promise<Found | null>): Ru
       const tool = await job.need('uv')
       // Kept to its own folder: no python3.12 in ~/.local/bin and no Windows registry entry, so removing it is clean.
       const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
-      if ((await m.run(tool, args, { timeout: 15 * 60_000 })) === null) throw new Error('uv 没能装好 Python 3.12')
+      // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it.
+      const env = await net.env(['python-build-standalone'])
+      if ((await m.run(tool, args, { env, timeout: 15 * 60_000 })) === null) throw new Error('uv 没能装好 Python 3.12')
     },
   }
 }
@@ -319,14 +317,20 @@ function cudaPlaces(m: Machine, major: number): string[] {
   ]
 }
 
-function cuda(m: Machine, root: string, row: (typeof CUDA_LIBRARIES)[number], driver: () => Promise<string | null>): Runtime {
+function cuda(
+  m: Machine,
+  root: string,
+  net: RuntimeNet,
+  row: (typeof CUDA_LIBRARIES)[number],
+  driver: () => Promise<string | null>,
+): Runtime {
   const dir = join(root, row.id)
   const key = m.platform === 'win32' ? 'win32' : 'linux'
   const lib = row.file[key]
   const own = join(dir, m.platform === 'win32' ? 'bin' : 'lib')
   const shared = m.platform === 'win32' ? /\.dll$/ : /\.so(\.\d+)*$/
   const wheel = async (signal?: AbortSignal) => {
-    const body = await json<{ releases: Record<string, PypiFile[]> }>(`https://pypi.org/pypi/${row.pypi}/json`, signal)
+    const body = await net.json<{ releases: Record<string, PypiFile[]> }>(`https://pypi.org/pypi/${row.pypi}/json`, { signal })
     const file = pickWheel(body.releases, m.platform, m.arch)
     if (!file) throw new Error(`PyPI 上没有这个平台的 ${row.pypi}`)
     return file
@@ -358,11 +362,7 @@ function cuda(m: Machine, root: string, row: (typeof CUDA_LIBRARIES)[number], dr
     async install(job) {
       const file = await wheel(job.signal)
       const archive = join(dir, '.downloads', file.filename)
-      await download(
-        { sources: sourcesOf([file.url]), target: archive, size: file.size, sha256: file.digests.sha256 },
-        job.signal,
-        job.progress,
-      )
+      await net.download({ urls: [file.url], target: archive, size: file.size, sha256: file.digests.sha256 }, job.signal, job.progress)
       const staging = join(dir, '.staging')
       await rm(staging, { recursive: true, force: true })
       // Every shared library in the wheel: cuDNN, for one, is several that load each other.
@@ -377,13 +377,13 @@ function cuda(m: Machine, root: string, row: (typeof CUDA_LIBRARIES)[number], dr
   }
 }
 
-export function runtimes(m: Machine, root: string): Runtime[] {
-  const tool = uv(m, root)
+export function runtimes(m: Machine, root: string, net: RuntimeNet): Runtime[] {
+  const tool = uv(m, root, net)
   const driver = () =>
     m.run('nvidia-smi', ['--query-gpu=driver_version', '--format=csv,noheader']).then((out) => out?.trim().split('\n')[0]?.trim() || null)
   return [
     tool,
-    python(m, root, async () => (await tool.ours()) ?? (await tool.system())),
-    ...CUDA_LIBRARIES.map((row) => cuda(m, root, row, driver)),
+    python(m, root, net, async () => (await tool.ours()) ?? (await tool.system())),
+    ...CUDA_LIBRARIES.map((row) => cuda(m, root, net, row, driver)),
   ]
 }
