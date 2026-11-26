@@ -47,10 +47,31 @@ const boundaries = [
     message: 'Plugin tests may also use @picreation/provider-kit, to run a definition against a fake provider.',
   },
   {
-    files: ['packages/kernel/**'],
-    patterns: ['@picreation/*', '!@picreation/kernel', '!@picreation/core', '!@picreation/plugin-api', '!@picreation/provider-kit'],
+    // The kernel hands the agent its vault and tools, so external agents keep working with the agent package removed.
+    files: ['packages/agent/**'],
+    patterns: [
+      '@picreation/*',
+      '!@picreation/agent',
+      '!@picreation/plugin-api',
+      '@earendil-works/pi-ai/providers/all',
+      '@earendil-works/pi-ai/providers/github-copilot',
+    ],
+    regex: '^(\\.\\./)+kernel(/|$)',
     message:
-      'The kernel is plain Node that any shell runs: no Electron, and no workspace package except core, plugin-api and provider-kit.',
+      'The agent stands apart from the kernel that runs it: no Electron, no workspace package except plugin-api, and pi providers one subpath each, never providers/all or GitHub Copilot.',
+  },
+  {
+    files: ['packages/kernel/**'],
+    patterns: [
+      '@picreation/*',
+      '!@picreation/kernel',
+      '!@picreation/core',
+      '!@picreation/plugin-api',
+      '!@picreation/provider-kit',
+      '!@picreation/agent',
+    ],
+    message:
+      'The kernel is plain Node that any shell runs: no Electron, and no workspace package except core, plugin-api, provider-kit and agent.',
   },
   {
     files: ['packages/kernel/src/shared/**'],

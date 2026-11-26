@@ -1,5 +1,6 @@
 export { API_VERSION, manifestSchema, readManifest, satisfiesCaret, type Manifest, type ManifestResult } from './manifest'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
+export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'
 export { fieldSchema, type Field } from './contributions/fields'
 export { defineKind, type KindDef } from './contributions/kind'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
