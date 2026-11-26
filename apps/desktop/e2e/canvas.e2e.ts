@@ -484,6 +484,54 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
   }
 })
 
+test('the minimap starts folded with one picture, M unfolds it, dragging its view pans by as much, and it stays as left after a restart', async () => {
+  const home = newHome()
+  const first = await launch(home)
+  try {
+    const window = await first.firstWindow()
+    await makePicture(window, [0.5, 0.5], '雪山')
+    await expect(node(window, '雪山')).toBeVisible()
+    await expect(window.getByRole('button', { name: /^展开小地图/ })).toBeVisible()
+    await expect(window.locator('.minimap-map')).toHaveCount(0)
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('m')
+    const area = window.locator('.minimap-view')
+    await expect(area).toBeVisible()
+    const camera = () =>
+      window.locator('.world').evaluate((world: HTMLElement) => {
+        const [x = 0, y = 0, z = 1] = (/translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(world.style.transform) ?? []).slice(1).map(Number)
+        return { x, y, z }
+      })
+    const before = await camera()
+    const box = await area.boundingBox()
+    if (!box) throw new Error('the minimap shows no view')
+    // Grabbed off its middle: the view must not jump to centre on the pointer.
+    const grab = { x: box.x + box.width * 0.25, y: box.y + box.height * 0.25 }
+    await window.mouse.move(grab.x, grab.y)
+    await window.mouse.down()
+    await window.mouse.move(grab.x + 20, grab.y + 10, { steps: 4 })
+    await window.mouse.up()
+    // Map px per world unit, from the view's width on the map and the window's in the world.
+    const k = box.width / ((await window.evaluate(() => innerWidth)) / before.z)
+    const after = await camera()
+    expect(Math.abs(after.x - before.x - (-20 / k) * before.z)).toBeLessThan(2)
+    expect(Math.abs(after.y - before.y - (-10 / k) * before.z)).toBeLessThan(2)
+  } finally {
+    await first.close()
+  }
+  const second = await launch(home)
+  try {
+    const window = await second.firstWindow()
+    await expect(node(window, '雪山')).toBeVisible()
+    await expect(window.locator('.minimap-map')).toBeVisible()
+    await window.keyboard.press('m')
+    await expect(window.locator('.minimap-map')).toHaveCount(0)
+    await expect(window.getByRole('button', { name: /^展开小地图/ })).toBeVisible()
+  } finally {
+    await second.close()
+  }
+})
+
 test('with two pictures selected side by side, the run button under each stays clickable below their bar', async () => {
   const app = await launch()
   try {

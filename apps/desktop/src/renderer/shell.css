@@ -1,6 +1,8 @@
 :root {
   /* The plain colour of panels that hold settings. */
   --panel: oklch(0.19 0.008 64);
+  /* A liked picture's warm mark, wherever it shows: its heart, its block far away, the minimap. */
+  --liked: oklch(0.78 0.14 18);
 }
 
 html,
@@ -69,7 +71,8 @@ button:disabled {
 :root.gpu-busy .star.busy,
 :root.gpu-busy .constellation .star.current .halo,
 :root.gpu-busy .node.block.busy .card,
-:root.gpu-busy .node.dot.busy {
+:root.gpu-busy .node.dot.busy,
+:root.gpu-busy .minimap-map .running {
   animation: none;
 }
 
@@ -394,12 +397,12 @@ button:disabled {
 }
 
 .node.dot.is-liked {
-  background: oklch(0.78 0.14 18);
+  background: var(--liked);
 }
 
 /* A liked block is tinted around, like a dot: the heart would cover most of it and spill onto its neighbours. */
 .node.block.is-liked .card {
-  outline: calc(1.5px * var(--inv)) solid oklch(0.78 0.14 18);
+  outline: calc(1.5px * var(--inv)) solid var(--liked);
 }
 
 /* A failed picture says so at any distance. */
@@ -429,7 +432,8 @@ button:disabled {
 }
 
 :root[data-motion='off'] .node.block.busy .card,
-:root[data-motion='off'] .node.dot.busy {
+:root[data-motion='off'] .node.dot.busy,
+:root[data-motion='off'] .minimap-map .running {
   animation: none;
 }
 
@@ -3036,22 +3040,77 @@ input.frame-name {
   cursor: pointer;
 }
 
+/* The minimap in the bottom-right corner, with the button that folds it away, or only that button. EDGE, BUTTON and
+   GAP in Minimap.tsx follow these sizes. */
 .minimap {
   position: fixed;
   right: 24px;
   bottom: 20px;
   z-index: 10;
-  border-radius: 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.minimap > .icon-button,
+.minimap-map {
   background: oklch(0.15 0.007 62 / 0.72);
   backdrop-filter: blur(12px);
   box-shadow: var(--sr-float);
+}
+
+/* The button sits at the window's right edge: a tip centred on it would leave the window. */
+.minimap [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, 4px);
+}
+
+.minimap [data-tip]:hover::after {
+  transform: none;
+}
+
+.minimap-map {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
   opacity: 0.7;
   cursor: pointer;
+  touch-action: none;
   transition: opacity var(--sr-medium);
 }
 
-.minimap:hover {
+.minimap-map:hover,
+.minimap-map:focus-visible {
   opacity: 1;
+}
+
+.minimap-map:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--sr-float),
+    0 0 0 2px oklch(0.975 0.014 85 / 0.35);
+}
+
+.minimap-map canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+/* Pictures being made breathe slowly, as their blocks on the canvas do. */
+.minimap-map .running {
+  animation: far-busy 2.4s ease-in-out infinite;
+}
+
+/* The window's part of the canvas: what dragging moves. */
+.minimap-view {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 3px;
+  background: oklch(0.975 0.014 85 / 0.13);
+  cursor: grab;
 }
 
 .selection-bar .bar-status {
@@ -3664,12 +3723,12 @@ input.frame-name {
   height: 22px;
   transform: translate(10px, 10px) scale(var(--inv));
   transform-origin: 0 0;
-  background: oklch(0.78 0.14 18);
+  background: var(--liked);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.5s-8-5-8-11A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.5c0 6-8 11-8 11z'/%3E%3C/svg%3E")
     center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20.5s-8-5-8-11A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 8 2.5c0 6-8 11-8 11z'/%3E%3C/svg%3E")
     center / contain no-repeat;
-  filter: drop-shadow(0 0 6px oklch(0.78 0.14 18 / 0.7));
+  filter: drop-shadow(0 0 6px oklch(from var(--liked) l c h / 0.7));
   pointer-events: none;
   animation: liked-in var(--sr-medium) var(--sr-drift) both;
 }

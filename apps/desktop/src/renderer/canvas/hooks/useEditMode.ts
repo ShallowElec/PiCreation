@@ -144,8 +144,8 @@ export function useEditMode(m: EditMode) {
     const margin = { side: 24, bottom: 64 }
     const dx = Math.max(0, bar.right - (w - margin.side)) || Math.min(0, bar.left - margin.side)
     // The minimap holds the bottom-right corner: a bar that reaches over it stops above it.
-    const map = rootRef.current?.querySelector('.minimap')?.getBoundingClientRect()
-    const floor = map && bar.right - dx > map.left ? map.top - 12 : h - margin.bottom
+    const corner = view.insets.bottomRight
+    const floor = corner.w > 0 && bar.right - dx > w - corner.w ? h - corner.h - 12 : h - margin.bottom
     const dy = Math.min(Math.max(0, bar.bottom - floor), Math.max(0, bar.top - margin.side))
     if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
   }, [solo, drafting, still, view, details, rootRef])

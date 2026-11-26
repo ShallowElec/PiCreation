@@ -11,7 +11,7 @@ export const settingsSchema = z.object({
 export const preferencesSchema = z.object({
   wheel: z.enum(['zoom', 'pan']),
   sky: z.boolean(),
-  minimap: z.boolean(),
+  minimap: z.enum(['auto', 'shown', 'hidden']),
   motion: z.enum(['system', 'off', 'slow', 'normal', 'fast']),
   depthView: z.boolean(),
   still: z.array(z.enum(['glide', 'coast', 'flight', 'develop', 'unfold', 'sparkle'])),

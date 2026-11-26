@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import type { Rect } from './camera'
+import { arrowAt, hit, mapModel, mapShown, mapSize, outlierAt, type MapFrame, type MapPicture } from './minimapModel'
+
+const viewport = { w: 1000, h: 500 }
+const picture = (id: string, x: number, y: number, over: Partial<MapPicture> = {}): MapPicture => ({
+  id,
+  rect: { x, y, w: 260, h: 195 },
+  state: 'idle',
+  liked: false,
+  ...over,
+})
+/** Four pictures side by side around the origin: where the work is. */
+const cluster = [picture('a', 0, 0), picture('b', 300, 0), picture('c', 0, 240), picture('d', 300, 240)]
+const contains = (outer: Rect, inner: Rect) =>
+  inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h
+
+describe('mapModel', () => {
+  it('covers at least three windows either way around a single picture, in the window’s shape', () => {
+    const { bounds } = mapModel({ pictures: [picture('a', 0, 0)], frames: [], viewport })
+    expect(bounds.w).toBeGreaterThanOrEqual(3 * viewport.w)
+    expect(bounds.h).toBeGreaterThanOrEqual(3 * viewport.h)
+    expect(bounds.w / bounds.h).toBeCloseTo(viewport.w / viewport.h)
+    expect(contains(bounds, { x: 0, y: 0, w: 260, h: 195 })).toBe(true)
+  })
+
+  it.each([
+    ['one picture far to the right', [picture('e', 100_000, 0)], [{ angle: 0, count: 1, ids: ['e'] }]],
+    ['one picture far below', [picture('s', 100, 50_000)], [{ angle: Math.PI / 2, count: 1, ids: ['s'] }]],
+    [
+      'two pictures far up and to the left, and one far to the right',
+      [picture('nw1', -60_000, -30_000), picture('nw2', -61_000, -29_000), picture('e', 80_000, 100)],
+      [
+        { angle: 0, count: 1, ids: ['e'] },
+        { angle: (5 * Math.PI) / 4, count: 2, ids: ['nw1', 'nw2'] },
+      ],
+    ],
+  ])('points at %s with rim arrows, keeping the map on the rest', (_, far, expected) => {
+    const pictures = [...cluster, ...far]
+    const model = mapModel({ pictures, frames: [], viewport })
+    expect(model.blocks.map((b) => b.id)).toEqual(['a', 'b', 'c', 'd'])
+    // Far from shrinking everything to dots, the map covers about what a single picture gets.
+    expect(model.bounds.w).toBeLessThanOrEqual(4 * viewport.w)
+    expect(model.outliers.map(({ angle, count }) => ({ angle, count }))).toEqual(expected.map(({ angle, count }) => ({ angle, count })))
+    const size = mapSize(viewport)
+    expected.forEach(({ angle, ids }, n) => {
+      const rects = pictures.filter((p) => ids.includes(p.id)).map((p) => p.rect)
+      expect(rects.every((r) => contains(model.outliers[n]!.target, r))).toBe(true)
+      expect(outlierAt(model, size, arrowAt(angle, size))).toBe(model.outliers[n])
+    })
+  })
+
+  it('keeps every picture on the map when a stray is only a little way off', () => {
+    const model = mapModel({ pictures: [...cluster, picture('near', 2500, 0)], frames: [], viewport })
+    expect(model.outliers).toEqual([])
+    expect(model.blocks).toHaveLength(5)
+  })
+
+  it('keeps its version for the same layout, however often it is rebuilt from fresh arrays', () => {
+    const frames: MapFrame[] = [{ id: 'f', box: { x: -40, y: -40, w: 700, h: 600 }, name: '分组 1' }]
+    const first = mapModel({ pictures: cluster.map((p) => ({ ...p })), frames: frames.map((f) => ({ ...f })), viewport })
+    const again = mapModel({ pictures: cluster.map((p) => ({ ...p })), frames: frames.map((f) => ({ ...f })), viewport: { ...viewport } })
+    expect(again.version).toBe(first.version)
+  })
+
+  it.each<[string, (p: MapPicture[], f: MapFrame[]) => [MapPicture[], MapFrame[]]]>([
+    ['a picture moves', (p, f) => [[{ ...p[0]!, rect: { ...p[0]!.rect, x: 10 } }, ...p.slice(1)], f]],
+    ['a picture starts running', (p, f) => [[{ ...p[0]!, state: 'running' }, ...p.slice(1)], f]],
+    ['a picture is liked', (p, f) => [[{ ...p[0]!, liked: true }, ...p.slice(1)], f]],
+    ['a picture is added', (p, f) => [[...p, picture('e', 600, 0)], f]],
+    ['a frame is renamed', (p, f) => [p, [{ ...f[0]!, name: '分组 2' }]]],
+    ['a frame grows', (p, f) => [p, [{ ...f[0]!, box: { ...f[0]!.box, w: 900 } }]]],
+  ])('changes its version when %s', (_, change) => {
+    const frames: MapFrame[] = [{ id: 'f', box: { x: -40, y: -40, w: 700, h: 600 }, name: '分组 1' }]
+    const before = mapModel({ pictures: cluster, frames, viewport })
+    const [pictures, changed] = change(cluster, frames)
+    expect(mapModel({ pictures, frames: changed, viewport }).version).not.toBe(before.version)
+  })
+})
+
+describe('hit', () => {
+  const model = mapModel({
+    pictures: [...cluster, picture('top', 100, 100), { ...picture('tiny', 2000, 0), rect: { x: 2000, y: 0, w: 4, h: 4 } }],
+    frames: [],
+    viewport,
+  })
+
+  it.each([
+    ['a picture', { x: 400, y: 50 }, 0, 'b'],
+    ['two overlapping pictures, the one drawn last', { x: 150, y: 150 }, 0, 'top'],
+    ['near a tiny picture, within the slop', { x: 2010, y: 2 }, 12, 'tiny'],
+    ['empty space', { x: 1500, y: 1500 }, 12, null],
+  ])('finds what is under %s', (_, point, slop, id) => {
+    expect(hit(model, point, slop)?.id ?? null).toBe(id)
+  })
+})
+
+describe('mapShown', () => {
+  const big = { pictures: [picture('a', 0, 0), picture('far', 2500, 0)], frames: [] }
+  const small = { pictures: cluster, frames: [] }
+  it.each([
+    ['auto', small, false],
+    ['auto', big, true],
+    ['shown', small, true],
+    ['hidden', big, false],
+  ] as const)('with %s, opens the map for that content: %#', (setting, content, shown) => {
+    expect(mapShown(setting, content, viewport)).toBe(shown)
+  })
+})
+
+describe('mapSize', () => {
+  it.each([[{ w: 1920, h: 1080 }], [{ w: 640, h: 480 }], [{ w: 390, h: 844 }]])(
+    'takes at most a tenth of a %o window, in its shape',
+    (window) => {
+      const size = mapSize(window)
+      expect(size.w * size.h).toBeLessThanOrEqual(0.1 * window.w * window.h + 1)
+      expect(size.w / size.h).toBeCloseTo(window.w / window.h, 1)
+    },
+  )
+})
