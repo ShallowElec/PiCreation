@@ -71,7 +71,10 @@ export async function siteAnswer(response: Response, failure: (status: number) =
   return { status: response.status, body: null }
 }
 
-/** What a shell needs to keep a site's window on the site and to hand its downloads over. */
+/**
+ * What a shell needs to keep a site's window on the site and to hand its downloads over, and what a page needs to show
+ * the site and where its API token is saved.
+ */
 export interface SiteShellRule {
   id: string
   name: string
@@ -80,6 +83,11 @@ export interface SiteShellRule {
   signIn: string[]
   /** URLPattern pathnames on `hosts` whose redirect leads to a file. */
   downloads: string[]
+  /**
+   * The credential of plugin `plugin` that holds the site's API token, and the site's page that makes one (`help`);
+   * absent for a site that signs in only in its window. Names the credential, never its value.
+   */
+  token?: { plugin: string; credential: string; help?: string }
 }
 
 /** A request the shell or extension makes with the site's session, and hands the answer back under `name`. */

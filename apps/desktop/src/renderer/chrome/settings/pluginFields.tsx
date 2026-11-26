@@ -2,7 +2,7 @@
  * The rows a plugin's settings and credentials appear as, alike wherever they are shown: in Engine, in Plugins and in a
  * section the plugin declares.
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { CredentialInfo, PluginSetting } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -13,15 +13,15 @@ import { Group, Row } from './primitives'
 
 /**
  * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
- * and pressing Enter replaces it.
+ * and pressing Enter replaces it. `detail` goes under its description, such as where to get one.
  */
-export function CredentialRow({ c }: { c: CredentialInfo }) {
+export function CredentialRow({ c, detail }: { c: CredentialInfo; detail?: ReactNode }) {
   const [draft, setDraft] = useState(c.value ?? '')
   const save = (value: string) =>
     void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
   const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
   return (
-    <Row label={c.title} note={c.description}>
+    <Row label={c.title} note={c.description} detail={detail}>
       <span className="credential">
         <input
           type={c.type === 'secret' ? 'password' : 'text'}
