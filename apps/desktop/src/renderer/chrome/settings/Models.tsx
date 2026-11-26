@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { ModelUpdate } from '@picreation/kernel/shared/models'
 import type { ModelCard, ModelEntry, ModelFormat, ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Choice } from '../../canvas/controls'
@@ -6,6 +7,7 @@ import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { LibraryRow } from './libraryRow'
+import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Foot, Group, Row } from './primitives'
 
 const KINDS: { kind: ModelKind; label: string }[] = [
@@ -50,8 +52,9 @@ function usage(models: ModelEntry[]): string {
 export function Models({ store }: { store: Store }) {
   const library = useStore(store, (s) => s.backend.library)
   const offered = library?.items.filter((i) => i.kind !== 'engine') ?? []
-  const { models, folders, found, busy } = useStore(store, (s) => s.models)
+  const { models, folders, found, busy, updates } = useStore(store, (s) => s.models)
   const [query, setQuery] = useState('')
+  const [checking, setChecking] = useState(false)
   const [kind, setKind] = useState<ModelKind | 'all'>('all')
   const present = KINDS.filter((k) => models.some((m) => m.kind === k.kind))
   const words = query.trim().toLowerCase()
@@ -78,6 +81,18 @@ export function Models({ store }: { store: Store }) {
               onChange={(v) => setKind(v as ModelKind | 'all')}
             />
           )}
+          {models.some((m) => m.source.siteId) && (
+            <button
+              className="link"
+              disabled={checking}
+              onClick={() => {
+                setChecking(true)
+                void act.sites.checkUpdates().finally(() => setChecking(false))
+              }}
+            >
+              {checking ? '正在检查…' : '检查更新'}
+            </button>
+          )}
         </div>
       )}
       {models.length === 0 && (
@@ -97,7 +112,7 @@ export function Models({ store }: { store: Store }) {
             <Group key={k} title={`${label} · ${items.length} 个 · ${bytes(total(items))}`}>
               <ul className="library">
                 {items.map((m) => (
-                  <ModelRow key={m.id} model={m} imported={folders.some((f) => f.path === m.path)} />
+                  <ModelRow key={m.id} model={m} update={updates?.[m.id]} imported={folders.some((f) => f.path === m.path)} />
                 ))}
               </ul>
             </Group>
@@ -173,8 +188,8 @@ export function Models({ store }: { store: Store }) {
   )
 }
 
-/** One model: what it is, where it is and came from, its card to fill in, and removing it. */
-function ModelRow({ model, imported }: { model: ModelEntry; imported: boolean }) {
+/** One model: what it is, where it is and came from, what its site says of it, its card to fill in, and removing it. */
+function ModelRow({ model, update, imported }: { model: ModelEntry; update: ModelUpdate | undefined; imported: boolean }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
   const { card, source } = model
@@ -199,6 +214,7 @@ function ModelRow({ model, imported }: { model: ModelEntry; imported: boolean })
             .join(' · ')}
         </small>
         <span className="path">{model.path}</span>
+        <ModelSiteInfo model={model} update={update} />
         {open && <CardFields model={model} />}
       </div>
       <span className="links">
@@ -272,18 +288,13 @@ function CardFields({ model }: { model: ModelEntry }) {
         </small>
       )}
       {source.mirror && <small>{source.site ? `来源：${source.site}（经 ${source.mirror} 下载）` : `经 ${source.mirror} 下载`}</small>}
-      <span className="links">
-        {source.page && (
-          <a className="link" href={source.page} target="_blank" rel="noreferrer">
-            {source.site ? `在 ${source.site} 查看` : '来源页面'}
-          </a>
-        )}
-        {card.cover && (
+      {card.cover && (
+        <span className="links">
           <a className="link" href={card.cover} target="_blank" rel="noreferrer">
             查看封面
           </a>
-        )}
-      </span>
+        </span>
+      )}
     </div>
   )
 }
