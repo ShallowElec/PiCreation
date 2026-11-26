@@ -6,7 +6,7 @@
 import { z } from 'zod'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
-import { call, type CallTable } from './rpc'
+import { absolutePath, call, type CallTable } from './rpc'
 import { costSchema } from './steps'
 
 export const tokenRequestSchema = z
@@ -31,14 +31,19 @@ const pairRequestSchema = z.union([
   z.strictObject({ scopes: z.array(z.enum(SCOPES)).min(1, '配对至少要给一项权限'), ttlMs: z.int().positive().nullable() }),
 ])
 
+/** A certificate chain and its private key, as the absolute paths of their PEM files. */
+const tlsFilesSchema = z.strictObject({ cert: absolutePath('证书文件'), key: absolutePath('私钥文件') })
+
+export type TlsFiles = z.output<typeof tlsFilesSchema>
+
 /** What `<data>/remote.json` holds: whether the kernel also serves a network, and on which address. */
 export const remoteSettingsSchema = z.strictObject({
   enabled: z.boolean(),
   /** One address of this machine, or 0.0.0.0 (every IPv4 one) or :: (every one). */
   host: z.string().trim().min(1),
   port: z.int().min(1).max(65535),
-  /** The kernel serves no TLS of its own: the network is plain HTTP, or a proxy such as `tailscale serve` adds it. */
-  tls: z.null(),
+  /** Serves HTTPS with this certificate and key, PEM files the owner keeps renewed; null serves plain HTTP. */
+  tls: tlsFilesSchema.nullable(),
 })
 
 export type RemoteSettings = z.output<typeof remoteSettingsSchema>
@@ -58,7 +63,7 @@ export const ADMIN_CALLS = {
   'pair.start': call('manage', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
   'remote.get': call('manage').returns<RemoteState>(),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
-  'remote.set': call('manage', remoteSettingsSchema.omit({ tls: true }).partial()).returns<RemoteState>(),
+  'remote.set': call('manage', remoteSettingsSchema.partial()).returns<RemoteState>(),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('manage', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]

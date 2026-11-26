@@ -4,7 +4,7 @@
  * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel.
  *
  * `--host` and `--port` are where the kernel always listens; turning on remote access through the admin channel adds a
- * second listener for the network (see `remote.ts`).
+ * second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
@@ -28,9 +28,15 @@ export type KernelReport =
 export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
-  [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]... [--backend <id>] [--app-version <version>]
+  [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
+  [--backend <id>] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
-picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never`
+picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
+
+HTTPS with Tailscale, either way:
+  tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
+    (renewed files are picked up without a restart);
+  or keep the kernel on 127.0.0.1 and put tailscale serve <port> in front of it, which brings its own certificate.`
 
 const subcommand = process.argv[2] === 'tokens' ? tokensCommand : process.argv[2] === 'pair' ? pairCommand : null
 if (subcommand) {
@@ -48,6 +54,8 @@ const { values } = parseArgs({
     host: { type: 'string', default: '127.0.0.1' },
     port: { type: 'string', default: '0' },
     token: { type: 'string' },
+    'tls-cert': { type: 'string' },
+    'tls-key': { type: 'string' },
     data: { type: 'string' },
     projects: { type: 'string' },
     web: { type: 'string' },
@@ -61,10 +69,11 @@ const { values } = parseArgs({
 const report = (message: KernelReport) =>
   new Promise<void>((resolve) => (process.send ? process.send(message, undefined, {}, () => resolve()) : resolve()))
 
-if (!values.data || !values.projects) {
+if (!values.data || !values.projects || !values['tls-cert'] !== !values['tls-key']) {
   console.error(USAGE)
   process.exit(2)
 }
+const tls = values['tls-cert'] && values['tls-key'] ? { cert: resolve(values['tls-cert']), key: resolve(values['tls-key']) } : null
 
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
 const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
@@ -87,15 +96,17 @@ try {
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
     // The network gets the same web UI and no admin channel, which only this machine may use.
-    listen: (served, host, port) => serve(served, { host, port, ...(values.web ? { webRoot: resolve(values.web) } : {}) }),
+    listen: (served, host, port, remoteTls) =>
+      serve(served, { host, port, ...(remoteTls ? { tls: remoteTls } : {}), ...(values.web ? { webRoot: resolve(values.web) } : {}) }),
   })
   server = await serve(kernel, {
     host: values.host,
     port: Number(values.port),
     adminSecret: secret,
+    ...(tls ? { tls } : {}),
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
   })
-  unpublish = await publishAdmin(dataDir, server.port, secret)
+  unpublish = await publishAdmin(dataDir, server.port, tls !== null, secret)
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
