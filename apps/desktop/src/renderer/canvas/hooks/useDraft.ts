@@ -1,0 +1,164 @@
+import type { RunState } from '@picreation/kernel/shared/api'
+import { readImage } from '@picreation/kernel/shared/image'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import * as act from '../../actions'
+import type { Store } from '../../store'
+import { toast } from '../../toast'
+import { settle, type Awaiting } from '../awaiting'
+import type { Point, Rect } from '../camera'
+import type { Picture } from '../layers/NodesLayer'
+import { othersOf } from '../RecipeBar'
+import { NOTHING } from './usePointerGestures'
+
+const draftRect = (d: act.Draft): Rect => {
+  const h = (act.NODE_SIZE * d.recipe.height) / d.recipe.width
+  return { x: d.at.x - act.NODE_SIZE / 2, y: d.at.y - h / 2, w: act.NODE_SIZE, h }
+}
+
+interface Drafting {
+  store: Store
+  runs: ReadonlyMap<string, RunState>
+  byId: ReadonlyMap<string, Picture>
+  selection: ReadonlySet<string>
+  setSelection(ids: ReadonlySet<string>): void
+  /** A picture is open or edited, or pictures are compared: pictures made with several models stop waiting. */
+  elsewhere: boolean
+  /** Compares pictures side by side. */
+  compare(ids: string[]): void
+}
+
+export interface DraftState {
+  /** The new picture being written, before it is made. */
+  draft: act.Draft | null
+  /** The same, for handlers that run right after a field's blur has changed it, before React renders again. */
+  draftRef: RefObject<act.Draft | null>
+  /** Where the draft is drawn in the world; null without one. */
+  ghost: Rect | null
+  changeDraft(update: (d: act.Draft) => act.Draft): void
+  cancelDraft(): void
+  /** Starts a new picture at `at` with `inputs`, from a fresh recipe unless given one, and selects nothing. */
+  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe']): void
+  /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
+  finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
+  /**
+   * The other models picked in a picture's bar to make its recipe with too, by picture; kept here, since the bar goes
+   * away while the picture is dragged or the canvas moves.
+   */
+  picks: Record<string, act.ModelPick[]>
+  setPicks: Dispatch<SetStateAction<Record<string, act.ModelPick[]>>>
+  /**
+   * Makes picture `id` with its own model and with each of `others`, each into a picture of its own, and selects them.
+   * A picture's picks are spent once it runs with them.
+   */
+  runModels(id: string, others: act.ModelPick[]): Promise<void>
+  /** Runs picture `id` as its run button does: with the other models picked in its bar too, when it has any. */
+  runPicture(id: string): void
+}
+
+/** The new picture being written, and pictures made from one recipe with several models until they are compared. */
+export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare }: Drafting): DraftState {
+  const [draft, setDraftState] = useState<act.Draft | null>(null)
+  const draftRef = useRef<act.Draft | null>(null)
+  const setDraft = useCallback((next: act.Draft | null) => {
+    draftRef.current = next
+    setDraftState(next)
+  }, [])
+  const changeDraft = useCallback(
+    (update: (d: act.Draft) => act.Draft) => {
+      if (draftRef.current) setDraft(update(draftRef.current))
+    },
+    [setDraft],
+  )
+  /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
+  const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
+  const [picks, setPicks] = useState<Record<string, act.ModelPick[]>>({})
+  const runModels = useCallback(
+    async (id: string, others: act.ModelPick[]) => {
+      const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
+      const ids = await act.runWithModels(store, id, others)
+      if (!ids.length) {
+        // Nothing ran: the picture stays selected with its picks, as a new picture's draft had them, to try again.
+        setPicks((p) => ({ ...p, [id]: others }))
+        setSelection(new Set([id]))
+        return
+      }
+      setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
+      setSelection(new Set(ids))
+      if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })
+    },
+    [store, setSelection],
+  )
+  const runPicture = (id: string) => {
+    const recipe = readImage(store.state.doc.nodes[id])?.recipe
+    const others = recipe ? othersOf(picks[id], recipe, store.state.backend) : []
+    if (others.length) void runModels(id, others)
+    else void act.run(store, [id])
+  }
+  // A deleted picture's picks go with it.
+  useEffect(
+    () =>
+      setPicks((p) => {
+        const kept = Object.entries(p).filter(([id]) => byId.has(id))
+        return kept.length === Object.keys(p).length ? p : Object.fromEntries(kept)
+      }),
+    [byId],
+  )
+  const finishDraft = useCallback(
+    async (start: boolean, others: act.ModelPick[] = []) => {
+      // Sends what is still being typed into the draft.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      const d = draftRef.current
+      if (!d) return
+      if (!d.recipe.prompt.trim()) {
+        if (start) toast('先写一句描述')
+        else setDraft(null)
+        return
+      }
+      setDraft(null)
+      const several = start && others.length > 0
+      const id = await act.createPicture(store, d, start && !several)
+      if (id && several) await runModels(id, others)
+      else if (id) setSelection(new Set([id]))
+    },
+    [store, setDraft, runModels, setSelection],
+  )
+  const startDraft = useCallback(
+    (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store)) => {
+      setSelection(NOTHING)
+      setDraft({ at, recipe, inputs })
+    },
+    [store, setDraft, setSelection],
+  )
+
+  // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
+  // opened, edited or compared or a new one started, and on every run's progress, which is when a panel open over the
+  // canvas is seen; any of these while they wait drops them for good, as does selecting something else.
+  useEffect(() => {
+    if (!awaiting) return
+    const now = settle(awaiting, {
+      selection,
+      runs,
+      results: (id) => byId.get(id)?.p.results.length ?? 0,
+      elsewhere: elsewhere || !!draft || document.documentElement.dataset['modal'] !== undefined,
+    })
+    if (!now) setAwaiting(null)
+    else if ('compare' in now) {
+      setAwaiting(null)
+      compare(now.compare)
+    } else if (now.wait !== awaiting) setAwaiting(now.wait)
+  }, [awaiting, selection, runs, byId, elsewhere, draft, compare])
+
+  return {
+    draft,
+    draftRef,
+    ghost: draft ? draftRect(draft) : null,
+    changeDraft,
+    cancelDraft: () => setDraft(null),
+    startDraft,
+    finishDraft,
+    picks,
+    setPicks,
+    runModels,
+    runPicture,
+  }
+}
