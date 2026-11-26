@@ -30,13 +30,14 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
+import type { Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 
-export function Canvas({ store, view }: { store: Store; view: View }) {
+export function Canvas({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const doc = useStore(store, (s) => s.doc)
   const runs = useStore(store, (s) => s.runs)
   const backend = useStore(store, (s) => s.backend)
@@ -117,7 +118,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     document.documentElement.classList.toggle('gpu-busy', quiet)
   }, [quiet])
 
-  const { local, center, fitTo } = useCameraBinding({
+  const { local, center } = useCameraBinding({
     view,
     rootRef,
     worldRef,
@@ -126,7 +127,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     quiet,
     itemsRef,
     byId,
-    cardById,
     projectsRef,
   })
 
@@ -167,6 +167,17 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     socketUnder,
     local,
   })
+
+  const projectDir = useStore(store, (s) => s.project.dir)
+  useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
+  useLayoutEffect(() => {
+    navigation.places = {
+      all: () => [...byId.values(), ...cardById.values()].map((i) => i.rect),
+      selected: () => [...selected].flatMap((id) => byId.get(id)?.rect ?? cardById.get(id)?.rect ?? frameById.get(id)?.box ?? []),
+      groups: () => frames.map((f) => f.box),
+    }
+  }, [navigation, byId, cardById, frameById, frames, selected])
+  const pulsed = useView(view, (v) => v.pulsed)
 
   const compareSelected = () => {
     if (scene.comparable.length >= 2) setComparing(scene.comparable)
@@ -211,7 +222,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         variant,
         compare: compareSelected,
         group: groupSelected,
-        fitTo,
+        navigation,
         center,
         pointer,
         bring,
@@ -268,6 +279,14 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       {...pointerHandlers}
       {...bring.handlers}
       onContextMenu={(e) => e.preventDefault()}
+      onMouseUp={(e) => {
+        // The mouse's back and forward buttons walk the camera's history, as they walk a browser's, and only that.
+        if (e.button !== 3 && e.button !== 4) return
+        e.preventDefault()
+        if (inDepth || comparing) return
+        if (e.button === 3) navigation.back()
+        else navigation.forward()
+      }}
     >
       {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
       {/* The world layers' marks, which their own place would carry off with the camera. */}
@@ -280,7 +299,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         ) : (
           <>
             <Mount id="canvas.world.frames" store={store} tray={markTray}>
-              <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} />
+              <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} pulsed={pulsed} />
             </Mount>
             <Mount id="canvas.world.edges" store={store} tray={markTray}>
               <EdgesLayer
@@ -318,6 +337,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 pulled={pulled}
                 ghost={ghost}
                 quiet={quiet}
+                pulsed={pulsed}
               />
             </Mount>
             <Mount id="canvas.world.adornments" store={store} tray={markTray}>

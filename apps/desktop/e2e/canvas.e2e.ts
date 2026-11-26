@@ -420,6 +420,48 @@ test('several selected pictures can be grouped, and moving the group moves the p
   }
 })
 
+test('N and the view panel step from one group to the next, and Alt+← and Alt+→ walk back and forward through them', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Far enough apart that going from one to the other is a stop of its own in the camera's history.
+    await makePicture(window, [0.15, 0.3], '甲')
+    await makePicture(window, [0.85, 0.3], '乙')
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    for (const name of ['甲', '乙']) {
+      await node(window, name).click()
+      await window.keyboard.press('Control+g')
+    }
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.frame')).toHaveCount(2)
+    /** The name of the frame the middle of the window is in, or null. */
+    const centred = () =>
+      window.evaluate(() => {
+        const [x, y] = [innerWidth / 2, innerHeight / 2]
+        const frame = [...document.querySelectorAll('.frame')].find((f) => {
+          const r = f.getBoundingClientRect()
+          return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+        })
+        return frame?.querySelector('.frame-name')?.textContent ?? null
+      })
+    await window.keyboard.press('n')
+    await expect.poll(centred).not.toBeNull()
+    const first = await centred()
+    const second = first === '分组 1' ? '分组 2' : '分组 1'
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: /^视图/ }).click()
+    await window.getByRole('button', { name: /^下一组/ }).click()
+    await expect.poll(centred).toBe(second)
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Alt+ArrowLeft')
+    await expect.poll(centred).toBe(first)
+    await window.keyboard.press('Alt+ArrowRight')
+    await expect.poll(centred).toBe(second)
+  } finally {
+    await app.close()
+  }
+})
+
 test('with two pictures selected side by side, the run button under each stays clickable below their bar', async () => {
   const app = await launch()
   try {

@@ -12,6 +12,8 @@ import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { MOD } from '../labels'
 import type { Store } from '../store'
+import { PulseRing } from './ImageNode'
+import type { Pulse } from './view'
 
 interface Props {
   node: NodeRecord
@@ -21,9 +23,11 @@ interface Props {
   count: number
   /** A few of its pictures' current results, for the folded card. */
   thumbs: string[]
+  /** The flash that says "here" (navigation.ts), while this frame has one. */
+  pulse: Pulse | null
 }
 
-function FrameNodeView({ node, f, box, selected, count, thumbs }: Props) {
+function FrameNodeView({ node, f, box, selected, count, thumbs, pulse }: Props) {
   const [renaming, setRenaming] = useState(false)
   const style = { transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h } as CSSProperties
   return (
@@ -62,6 +66,7 @@ function FrameNodeView({ node, f, box, selected, count, thumbs }: Props) {
         </div>
       )}
       {selected && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} title="拖动调整大小" />}
+      {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
     </div>
   )
 }

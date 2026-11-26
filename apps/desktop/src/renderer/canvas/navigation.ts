@@ -1,0 +1,219 @@
+/**
+ * Sending the camera somewhere on purpose, and back again: fitting everything or the selection, stepping through the
+ * groups in reading order, and a history of where the camera has been that Back and Forward walk, as a browser's does.
+ * Keys, the ✦ 视图 panel, questions about a picture and searches all go through here, so every jump can be undone with
+ * Back.
+ */
+import { useSyncExternalStore } from 'react'
+import { fit, toWorld, type Camera, type Rect, type Viewport } from './camera'
+import { bounds } from './geometry'
+import type { View } from './view'
+
+/** The parts of the view navigation moves and listens to. */
+export type NavigableView = Pick<View, 'camera' | 'viewport' | 'subscribe' | 'fly' | 'pulse'>
+
+/** What the canvas holds that the camera can be sent to; the canvas keeps it current. */
+export interface Places {
+  /** Every picture and card. */
+  all(): Rect[]
+  selected(): Rect[]
+  /** The frames, in any order. */
+  groups(): Rect[]
+}
+
+const NOWHERE: Places = { all: () => [], selected: () => [], groups: () => [] }
+
+/** How many stops the history keeps; the oldest go first. */
+export const HISTORY_LIMIT = 50
+/** How long the view has to stay still after the user moved it before where it stopped counts as a stop. */
+export const SETTLE_MS = 600
+/** How long a jump's glide takes, as long as the canvas's other glides. */
+const JUMP_MS = 320
+/** Space, in px, left around what a fit shows: the same as the canvas's other fits. */
+const PAD = 120
+
+/**
+ * Whether the camera moved far enough from `from` to `to` to be a different place: by half the window or more, or
+ * zoomed by half again or more. A nudge to see a little more is not.
+ */
+function apart(from: Camera, to: Camera, view: Viewport): boolean {
+  if (Math.max(from.z / to.z, to.z / from.z) >= 1.5) return true
+  const middle = { x: view.w / 2, y: view.h / 2 }
+  const [a, b] = [toWorld(from, middle), toWorld(to, middle)]
+  return Math.abs(a.x - b.x) * to.z >= view.w / 2 || Math.abs(a.y - b.y) * to.z >= view.h / 2
+}
+
+/**
+ * The frames in reading order: in rows from the top, a frame starting within half its height of a row's first frame
+ * joining that row, and each row from the left.
+ */
+export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
+  const rows: T[][] = []
+  for (const frame of [...frames].sort((a, b) => a.y - b.y)) {
+    const row = rows.at(-1)
+    const first = row?.[0]
+    if (row && first && frame.y - first.y <= Math.min(first.h, frame.h) / 2) row.push(frame)
+    else rows.push([frame])
+  }
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x))
+}
+
+const contains = (r: Rect, p: { x: number; y: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+
+const distance = (r: Rect, p: { x: number; y: number }) =>
+  Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.w), Math.max(r.y - p.y, 0, p.y - r.y - r.h))
+
+export class Navigation {
+  /** Set by the canvas whenever what it holds changes. */
+  places: Places = NOWHERE
+  readonly #view: NavigableView
+  #stops: Camera[] = []
+  /** The stop the camera is at or was last at; -1 before the first. */
+  #at = -1
+  #settle: ReturnType<typeof setTimeout> | undefined
+  /** The project whose camera this is; null while the library shows, whose camera is not the project's. */
+  #scope: string | null = null
+  #project: string | null = null
+  /**
+   * The camera is on a glide this sent it on: it counts as at the stop the glide is going to, not where it is on the
+   * way, so Back pressed again before it lands goes on from that stop.
+   */
+  #flying = false
+  #flights = 0
+  readonly #listeners = new Set<() => void>()
+
+  constructor(view: NavigableView) {
+    this.#view = view
+    view.subscribe(() => {
+      clearTimeout(this.#settle)
+      this.#settle = setTimeout(() => this.#record(), SETTLE_MS)
+    })
+  }
+
+  get canBack(): boolean {
+    return this.#at > 0
+  }
+
+  get canForward(): boolean {
+    return this.#at < this.#stops.length - 1
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  /**
+   * Which project's camera the view now is, or null while the library shows: nothing is recorded or jumped to then. A
+   * different project starts a history of its own.
+   */
+  setScope(scope: string | null): void {
+    if (scope !== null && this.#project !== null && scope !== this.#project) {
+      this.#stops = []
+      this.#at = -1
+      this.#changed()
+    }
+    if (scope !== null) this.#project = scope
+    this.#scope = scope
+  }
+
+  /** Glides to show `rect` whole and, once there, makes the picture or frame `pulse` flash once. */
+  goTo(rect: Rect, o: { pulse?: string; pad?: number; maxZoom?: number } = {}): void {
+    const target = fit(rect, this.#view.viewport, o.pad ?? PAD, o.maxZoom ?? 1)
+    const pulse = o.pulse
+    this.#jump(target, pulse === undefined ? undefined : () => this.#view.pulse(pulse))
+  }
+
+  fitAll(): void {
+    const box = bounds(this.places.all())
+    if (box) this.goTo(box)
+  }
+
+  /** Fits the selection, closer than everything may come; with nothing selected, everything. */
+  fitSelection(): void {
+    const box = bounds(this.places.selected())
+    if (box) this.goTo(box, { maxZoom: 2 })
+    else this.fitAll()
+  }
+
+  /**
+   * Goes to the next frame in reading order (`dir` 1) or the previous one (-1) from the one the middle of the window is
+   * in, round from the last to the first; from outside every frame, to the nearest.
+   */
+  group(dir: 1 | -1): void {
+    const frames = orderGroups(this.places.groups())
+    if (frames.length === 0) return
+    const { camera, viewport } = this.#view
+    const middle = toWorld(camera, { x: viewport.w / 2, y: viewport.h / 2 })
+    // Of frames inside one another, the innermost is the one the user is looking at.
+    const inside = frames.filter((f) => contains(f, middle)).sort((a, b) => a.w * a.h - b.w * b.h)[0]
+    const nearest = frames.reduce((a, b) => (distance(b, middle) < distance(a, middle) ? b : a))
+    const next = inside ? frames[(frames.indexOf(inside) + dir + frames.length) % frames.length] : nearest
+    if (next) this.goTo(next)
+  }
+
+  back(): void {
+    if (this.#scope === null) return
+    // A move that has not settled yet is where Back comes back from, so it counts now.
+    if (!this.#flying) this.#record()
+    this.#step(this.#at - 1)
+  }
+
+  forward(): void {
+    if (this.#scope !== null) this.#step(this.#at + 1)
+  }
+
+  #step(to: number): void {
+    const stop = this.#stops[to]
+    if (!stop) return
+    this.#at = to
+    this.#changed()
+    this.#fly(stop)
+  }
+
+  #jump(target: Camera, then?: () => void): void {
+    if (this.#scope === null) return
+    if (!this.#flying) this.#record()
+    const top = this.#stops[this.#at]
+    // Already there, as after pressing the same fit twice: one stop, not two.
+    if (top && !apart(top, target, this.#view.viewport)) this.#stops[this.#at] = target
+    else this.#push(target)
+    this.#fly(target, then)
+  }
+
+  #fly(target: Camera, then?: () => void): void {
+    const flight = ++this.#flights
+    this.#flying = true
+    void this.#view.fly(target, JUMP_MS).then((arrived) => {
+      // A later flight, which ended this one, is still on its way.
+      if (flight === this.#flights) this.#flying = false
+      if (arrived) then?.()
+    })
+  }
+
+  /** Makes where the camera is a stop, if it is far enough from the last one. */
+  #record(): void {
+    clearTimeout(this.#settle)
+    if (this.#scope === null) return
+    const here = this.#view.camera
+    const top = this.#stops[this.#at]
+    if (!top || apart(top, here, this.#view.viewport)) this.#push({ ...here })
+  }
+
+  /** A new stop after the current one; those Forward would have gone to are gone, as in a browser. */
+  #push(stop: Camera): void {
+    this.#stops.splice(this.#at + 1, Infinity, stop)
+    if (this.#stops.length > HISTORY_LIMIT) this.#stops.shift()
+    this.#at = this.#stops.length - 1
+    this.#changed()
+  }
+
+  #changed(): void {
+    for (const listener of this.#listeners) listener()
+  }
+}
+
+/** Reads one value from the navigation, such as whether Back can go anywhere. */
+export function useNavigation<T>(navigation: Navigation, select: (navigation: Navigation) => T): T {
+  return useSyncExternalStore(navigation.subscribe, () => select(navigation))
+}

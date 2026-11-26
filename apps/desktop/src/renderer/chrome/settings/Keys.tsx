@@ -1,4 +1,4 @@
-import { parseChord } from '../../keymap'
+import { chordText } from '../../keymap'
 import { MOD } from '../../labels'
 import { useKeymap } from '../../registry'
 import { useStore, type Store } from '../../store'
@@ -22,6 +22,8 @@ const GESTURES: Shortcut[] = [
   { label: '新建图片', group: '画布', keys: ['双击空白处'] },
   { label: '平移画布', group: '画布', keys: ['右键或中键拖动', '空格 + 拖动', '双指滑动'] },
   { label: '缩放画布', group: '画布', keys: ['鼠标滚轮', '双指捏合'] },
+  { label: '后退', group: '画布', keys: ['鼠标后退键'] },
+  { label: '前进', group: '画布', keys: ['鼠标前进键'] },
   { label: '连接或派生图片', group: '图片', keys: ['从图片右侧的连接点拖出'] },
   { label: '编辑图片', group: '图片', keys: ['双击图片'] },
   { label: '复制所选图片（同时作为图片放入剪贴板）', group: '图片', keys: [`${MOD}C`] },
@@ -34,15 +36,6 @@ const GESTURES: Shortcut[] = [
   { label: '新建项目', group: '项目', keys: ['在所有项目中双击空白处'] },
   { label: '打开项目', group: '项目', keys: ['双击项目'] },
 ]
-
-const ALT = MAC ? '⌥' : 'Alt+'
-const NAMES: Record<string, string> = { Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
-
-/** A chord as the canvas's other hints write it: `Ctrl+⇧Z` or `⌘⇧Z`. */
-function chordText(chord: string): string {
-  const { mod, shift, alt, key } = parseChord(chord)
-  return `${mod ? MOD : ''}${alt ? ALT : ''}${shift ? '⇧' : ''}${NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key)}`
-}
 
 export function Keys({ store }: { store: Store }) {
   const keymap = useKeymap(store)

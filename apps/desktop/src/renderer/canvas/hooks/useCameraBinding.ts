@@ -1,6 +1,6 @@
 import { StarField } from '@picreation/starry'
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { fit, framing, toWorld, worldTransform, type Camera, type Point, type Rect } from '../camera'
+import { framing, toWorld, worldTransform, type Camera, type Point, type Rect } from '../camera'
 import { bounds } from '../geometry'
 import { LAYERS } from '../Layers'
 import { TITLES_GROW_BELOW } from '../lod'
@@ -18,7 +18,6 @@ interface Binding {
   /** The pictures as the canvas last rendered them, for the open picture's place and the first framing. */
   itemsRef: RefObject<ReadonlyMap<string, { rect: Rect }>>
   byId: ReadonlyMap<string, { rect: Rect }>
-  cardById: ReadonlyMap<string, { rect: Rect }>
   /** The camera of the project, which the star field follows even while the library shows. */
   projectsRef: RefObject<{ projectCamera(): Camera }>
 }
@@ -28,8 +27,6 @@ export interface CameraBinding {
   local(e: { clientX: number; clientY: number }): Point
   /** The world point in the middle of the window. */
   center(): Point
-  /** Glides the camera to fit the pictures and cards `ids`, or all of them when null. */
-  fitTo(ids: Iterable<string> | null): void
 }
 
 /**
@@ -37,7 +34,7 @@ export interface CameraBinding {
  * the canvas first shows.
  */
 export function useCameraBinding(b: Binding): CameraBinding {
-  const { view, rootRef, worldRef, skyRef, showSky, quiet, itemsRef, byId, cardById, projectsRef } = b
+  const { view, rootRef, worldRef, skyRef, showSky, quiet, itemsRef, byId, projectsRef } = b
   const sky = useRef<StarField | null>(null)
 
   // The world layer follows the camera every frame without React re-rendering the pictures. The pictures are read
@@ -104,16 +101,5 @@ export function useCameraBinding(b: Binding): CameraBinding {
   )
   const center = useCallback((): Point => toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }), [view])
 
-  const fitTo = useCallback(
-    (ids: Iterable<string> | null) => {
-      const rects = ids
-        ? [...ids].flatMap((id) => byId.get(id)?.rect ?? cardById.get(id)?.rect ?? [])
-        : [...byId.values(), ...cardById.values()].map((i) => i.rect)
-      const box = bounds(rects)
-      if (box) view.glide(fit(box, view.viewport, 120, ids ? 2 : 1))
-    },
-    [byId, cardById, view],
-  )
-
-  return { local, center, fitTo }
+  return { local, center }
 }

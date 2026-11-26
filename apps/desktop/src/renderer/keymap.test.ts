@@ -25,7 +25,7 @@ const NOTES = keymapOf([
       { id: 'pin', title: '钉住便签', effect: 'edit', when: 'selection' },
     ],
     keybindings: [
-      { command: 'addNote', keys: ['Shift+N'], when: 'canvas' },
+      { command: 'addNote', keys: ['Shift+J'], when: 'canvas' },
       { command: 'pin', keys: ['P'] },
     ],
   }),
@@ -66,7 +66,7 @@ describe('matchKey', () => {
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
     ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
     ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
-    ["a plugin's key", press('N', { shiftKey: true }), on('canvas'), 'test.notes.addNote'],
+    ["a plugin's key", press('J', { shiftKey: true }), on('canvas'), 'test.notes.addNote'],
   ])('matches each binding from its key event: %s', (_, event, contexts, command) => {
     expect(matchKey(event, contexts, NOTES)?.command).toBe(command)
   })
