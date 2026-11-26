@@ -1,9 +1,12 @@
 /**
  * What the Electron shell adds to the page, as `window.picreationShell`: native dialogs, the file manager, the system
- * clipboard and dragging files out, its own versions and updates, and the model sites' windows. A browser has no shell, and the page does without it. The shell always runs its own kernel
- * on the same machine, so the paths it picks are paths the kernel can open.
+ * clipboard and dragging files out, its own versions and updates, the model sites' windows, and turning on remote
+ * access. A browser has no shell, and the page does without it. The shell always runs its own kernel on the same
+ * machine, so the paths it picks are paths the kernel can open.
  */
 import type { Preferences } from '@picreation/kernel/shared/api'
+import type { RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
+import type { Scope } from '@picreation/kernel/shared/auth'
 
 /** Where updating stands. A build run from source (development) does not update. */
 export type UpdateState =
@@ -19,6 +22,15 @@ export type UpdateState =
   | { state: 'pinned'; version: string }
 
 export type UpdatePreferences = Pick<Preferences, 'updateChannel' | 'autoUpdate'>
+
+/**
+ * Who a pairing code lets in, a role's preset scopes or the scopes named (`['sites']` is the browser extension's), and
+ * for how many days the device's token works; null for good.
+ */
+export type PairRequest = ({ role: 'editor' | 'viewer' } | { scopes: Scope[] }) & { ttlDays: number | null }
+
+/** A token for an external agent, working for `ttlDays` days or, with null, for good. */
+type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
 export interface Shell {
   versions: { electron: string; chromium: string }
@@ -58,6 +70,19 @@ export interface Shell {
   openSite(site: string): Promise<void>
   /** Signs the app out of model site `site`: forgets its window's cookies, storage and cache. */
   clearSiteSession(site: string): Promise<void>
+  /**
+   * Who may reach the kernel, through its admin channel, which no page can call. Each call that lets more in first asks
+   * the user in a native dialog, which no script can answer; cancelled, it changes nothing.
+   */
+  security: {
+    remote(): Promise<RemoteState>
+    /** Changes what is given and opens, moves or closes the network listener; cancelled, answers the state unchanged. */
+    setRemote(change: Partial<RemoteSettings>): Promise<RemoteState>
+    /** A one-time code a device types at one of `urls`; null when the user cancels. */
+    pair(request: PairRequest): Promise<{ code: string; expiresAt: number; urls: string[] } | null>
+    /** A token for an external agent, shown in this answer only; null when the user cancels. */
+    createToken(request: AgentTokenRequest): Promise<{ token: string } | null>
+  }
 }
 
 export const shellChannels = {
@@ -76,4 +101,8 @@ export const shellChannels = {
   updateState: 'updates:state',
   openSite: 'site:open',
   clearSiteSession: 'site:clear',
+  remote: 'security:remote',
+  setRemote: 'security:set-remote',
+  pair: 'security:pair',
+  createToken: 'security:create-token',
 } as const

@@ -1,0 +1,252 @@
+/**
+ * 远程访问: whether other devices may open this canvas, pairing a new one, and the devices that may. Only the shell
+ * turns it on or makes a code, each after it asked natively; in a browser the section says how to do both from the
+ * command line on the kernel's machine.
+ */
+import { useCallback, useEffect, useState } from 'react'
+import type { RemoteSettings, RemoteState } from '@picreation/kernel/shared/admin'
+import { ROLES, type Principal, type Scope } from '@picreation/kernel/shared/auth'
+import type { Shell } from '../../../shared/shell'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { Choice } from '../../canvas/controls'
+import { Close, IconButton } from '../../icons'
+import { isEnter } from '../../keys'
+import { pickPath, shell } from '../../shell'
+import { toast } from '../../toast'
+import { copyLink } from '../ExportCard'
+import { Foot, Group, ON_OFF, Row } from './primitives'
+
+type Security = Shell['security']
+
+const ROLE_OPTIONS = [
+  { value: 'editor', label: '可编辑' },
+  { value: 'viewer', label: '只读' },
+]
+
+const EXPIRIES = [
+  { value: '1', label: '1 天' },
+  { value: '7', label: '7 天' },
+  { value: '30', label: '30 天' },
+  { value: 'never', label: '永久' },
+]
+
+const SCOPE_LABELS: Record<Scope, string> = { view: '查看', edit: '修改', run: '生成', manage: '管理', sites: '模型网站' }
+
+const same = (a: readonly Scope[], b: readonly Scope[]) => a.length === b.length && a.every((s) => b.includes(s))
+
+/** What a device may do, by its role's name when its scopes are one's. */
+function roleOf({ scopes }: Principal): string {
+  if (same(scopes, ROLES.editor)) return '可编辑'
+  if (same(scopes, ROLES.viewer)) return '只读'
+  if (same(scopes, ROLES.owner)) return '全部权限'
+  return scopes.map((s) => SCOPE_LABELS[s]).join('、')
+}
+
+function whenOf({ lastUsedAt, expiresAt }: Principal, now: number): string {
+  const used = lastUsedAt === undefined ? '尚未使用' : `上次使用 ${new Date(lastUsedAt).toLocaleString()}`
+  const expiry = expiresAt === null ? '永久有效' : expiresAt <= now ? '已过期' : `有效期至 ${new Date(expiresAt).toLocaleString()}`
+  return `${used} · ${expiry}`
+}
+
+export function Remote() {
+  return shell ? <RemoteSettings security={shell.security} /> : <FromTheCommandLine />
+}
+
+function FromTheCommandLine() {
+  return (
+    <Group>
+      <p className="settings-text">
+        远程访问只能在运行内核的电脑上设置：在那台电脑上打开 PiCreation，或在终端运行{' '}
+        <code>picreation-kernel pair --data &lt;数据文件夹&gt; --role editor --expires 7d</code> 生成配对码（只读访问用{' '}
+        <code>--role viewer</code>），用 <code>picreation-kernel tokens list --data &lt;数据文件夹&gt;</code> 列出已连接的设备，用{' '}
+        <code>picreation-kernel tokens revoke --data &lt;数据文件夹&gt; &lt;id&gt;</code> 撤销其中一台。
+      </p>
+    </Group>
+  )
+}
+
+function RemoteSettings({ security }: { security: Security }) {
+  const [state, setState] = useState<RemoteState | null>(null)
+  // Counts the answers, so the port field shows the served port again after a refused or cancelled change.
+  const [answers, setAnswers] = useState(0)
+  const [devices, setDevices] = useState<Principal[]>([])
+  const answered = useCallback((next: RemoteState) => {
+    setState(next)
+    setAnswers((n) => n + 1)
+  }, [])
+  // Agents' tokens are listed with the agents; this lists people and devices.
+  const refresh = useCallback(() => void api.devices().then((all) => setDevices(all.filter((p) => p.kind !== 'agent')), act.failed), [])
+  useEffect(() => {
+    void security.remote().then(answered, act.failed)
+    refresh()
+  }, [security, answered, refresh])
+  if (!state) return null
+
+  const change = (patch: Partial<RemoteSettings>) =>
+    void security.setRemote(patch).then(answered, (error: unknown) => {
+      act.failed(error)
+      void security.remote().then(answered, act.failed)
+    })
+  const pickTls = async () => {
+    const cert = await pickPath('file', '选择证书文件（PEM）', ['pem', 'crt', 'cer'])
+    const key = cert && (await pickPath('file', '选择私钥文件（PEM）', ['pem', 'key']))
+    if (cert && key) change({ tls: { cert, key } })
+  }
+
+  return (
+    <>
+      <Group title="访问">
+        <Row label="允许其他设备访问" note="开启后，同一网络中的设备打开下面的地址，输入配对码即可进入画布。开启前会再次确认。">
+          <Choice value={state.enabled ? 'on' : 'off'} options={ON_OFF} onChange={(v) => change({ enabled: v === 'on' })} />
+        </Row>
+        <Row label="端口" note="1024 到 65535 之间。">
+          <input
+            className="pref-input remote-port"
+            key={answers}
+            defaultValue={state.port}
+            inputMode="numeric"
+            aria-label="端口"
+            onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
+            onBlur={(e) => {
+              const port = Number(e.currentTarget.value.trim())
+              if (port === state.port) return
+              if (Number.isInteger(port) && port >= 1024 && port <= 65535) return change({ port })
+              e.currentTarget.value = String(state.port)
+              toast('端口需为 1024 到 65535 之间的整数')
+            }}
+          />
+        </Row>
+        <Row
+          label="证书"
+          note="选择证书与私钥（PEM 文件）后改用 HTTPS 访问，证书续期后自动生效。使用 Tailscale 时，可以用 tailscale cert 为这台电脑获取证书，或关闭这里的访问，改用 tailscale serve 转发到本机。"
+          detail={
+            state.tls && (
+              <>
+                <span className="path">{state.tls.cert}</span>
+                <span className="path">{state.tls.key}</span>
+              </>
+            )
+          }
+        >
+          <span className="links">
+            <button className="link" onClick={() => void pickTls().catch(act.failed)}>
+              {state.tls ? '更换…' : '选择…'}
+            </button>
+            {state.tls && (
+              <button className="link quiet-link" onClick={() => change({ tls: null })}>
+                移除
+              </button>
+            )}
+          </span>
+        </Row>
+        {state.urls.length > 0 && (
+          <Row
+            label="访问地址"
+            detail={state.urls.map((url) => (
+              <span key={url} className="path-row">
+                <span className="path">{url}</span>
+                <button className="link" onClick={() => void copyLink(url)}>
+                  复制
+                </button>
+              </span>
+            ))}
+          />
+        )}
+      </Group>
+      {state.enabled && <Pairing security={security} devices={devices} refresh={refresh} />}
+      <Group title="已连接的设备">
+        {devices.length === 0 ? (
+          <Row label="尚无设备" note="配对后的设备列在这里，可以随时撤销。" />
+        ) : (
+          <ul className="library">
+            {devices.map((d) => (
+              <li key={d.id} className="library-item">
+                <div className="library-text">
+                  <span className="library-name">
+                    {d.name}
+                    <span className="badge">{roleOf(d)}</span>
+                  </span>
+                  <small>{whenOf(d, Date.now())}</small>
+                </div>
+                <IconButton label="撤销" small onClick={() => void api.revokeDevice(d.id).then(refresh, act.failed)}>
+                  <Close size={16} />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Group>
+      <Foot text="撤销后，该设备立即断开，需要重新配对才能再次进入。">{null}</Foot>
+    </>
+  )
+}
+
+/** How often, in ms, the device list is read while a code waits: no event says a code was redeemed. */
+const LOOK_MS = 2000
+
+function Pairing({ security, devices, refresh }: { security: Security; devices: Principal[]; refresh(): void }) {
+  const [role, setRole] = useState<'editor' | 'viewer'>('editor')
+  const [days, setDays] = useState('7')
+  const [code, setCode] = useState<{ code: string; expiresAt: number; since: number } | null>(null)
+  const [now, setNow] = useState(Date.now)
+  const left = code ? Math.max(0, code.expiresAt - now) : 0
+  const joined = code && devices.find((d) => d.kind === 'device' && d.createdAt >= code.since)
+  const waiting = left > 0 && !joined
+  useEffect(() => {
+    if (!waiting) return
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    const look = setInterval(refresh, LOOK_MS)
+    return () => {
+      clearInterval(tick)
+      clearInterval(look)
+    }
+  }, [waiting, refresh])
+
+  const start = async () => {
+    const since = Date.now()
+    const made = await security.pair({ role, ttlDays: days === 'never' ? null : Number(days) })
+    if (!made) return
+    setNow(Date.now())
+    setCode({ code: made.code, expiresAt: made.expiresAt, since })
+  }
+
+  if (!code) {
+    return (
+      <Group title="连接新设备">
+        <Row label="权限" note="可编辑的设备可以修改画布和生成图片；只读的设备只能查看。">
+          <Choice value={role} options={ROLE_OPTIONS} onChange={(v) => setRole(v as 'editor' | 'viewer')} />
+        </Row>
+        <Row label="有效期" note="到期后，设备需要重新配对。">
+          <Choice value={days} options={EXPIRIES} onChange={setDays} />
+        </Row>
+        <Row label="配对码" note="五分钟内有效，只能使用一次。">
+          <button className="link" onClick={() => void start().catch(act.failed)}>
+            生成配对码
+          </button>
+        </Row>
+      </Group>
+    )
+  }
+  const seconds = Math.ceil(left / 1000)
+  return (
+    <Group title="连接新设备" note={joined ? undefined : '在新设备的浏览器中打开上面的访问地址，输入配对码。'}>
+      <Row
+        label={joined ? `${joined.name} 已连接` : '配对码'}
+        note={joined ? undefined : left ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后失效` : '已过期'}
+        detail={
+          !joined &&
+          left > 0 && (
+            <output className="pair-code" aria-label="配对码">
+              {code.code.slice(0, 3)} {code.code.slice(3)}
+            </output>
+          )
+        }
+      >
+        <button className="link" onClick={() => setCode(null)}>
+          {joined ? '连接另一台设备' : '重新生成'}
+        </button>
+      </Row>
+    </Group>
+  )
+}
