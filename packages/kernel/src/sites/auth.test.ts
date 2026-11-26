@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -77,9 +77,12 @@ beforeAll(async () => {
     if (req.method === 'GET') seen.set(`${host}${path}`, req.headers)
     if (req.headers.authorization !== `Bearer ${TOKENS[host]}`) return res.writeHead(401).end()
     if (path.startsWith('/api/'))
-      return res
-        .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ name: 'Gated', files: [{ name: 'w.safetensors', sha }] }))
+      return (
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          // The model `bad` names a hash its file does not have, so its download fails and keeps its headers to resume.
+          .end(JSON.stringify({ name: 'Gated', files: [{ name: 'w.safetensors', sha: path === '/api/bad' ? 'f'.repeat(64) : sha }] }))
+      )
     const content = Buffer.from(WEIGHTS)
     if (req.method === 'HEAD') return res.writeHead(200, { 'content-length': String(content.length) }).end()
     const [, start = 0, end = content.length - 1] = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '')?.map(Number) ?? []
@@ -183,5 +186,17 @@ describe('a site’s API token', () => {
       'test.other.account': false,
     })
     await expect(kernel.siteOffer(PAGE)).rejects.toThrow('HTTP 401')
+  })
+
+  it('clearSiteLogin takes the token out of the site’s downloads kept in downloads.json', async () => {
+    const { id, files } = await offer('https://gated.example/m/bad')
+    await kernel.downloadModel({ offer: id, files: [files[0]!.id] })
+    const queue = join(dir, 'data', 'downloads.json')
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(queue, 'utf8'))).toContainEqual(expect.objectContaining({ state: 'failed' })),
+    )
+    expect(await readFile(queue, 'utf8')).toContain(TOKENS.gated)
+    await kernel.clearSiteLogin('gated')
+    expect(await readFile(queue, 'utf8')).not.toContain(TOKENS.gated)
   })
 })

@@ -116,6 +116,8 @@ export function sitesRoutes({
       const { plugin, rule } = await siteOf(site)
       // Saving none removes the credential; the plugin's other credentials stay.
       if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '')
+      // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them.
+      await queue.forget(`site:${rule.id}`)
     },
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }) {
