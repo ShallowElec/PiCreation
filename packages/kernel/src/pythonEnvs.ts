@@ -38,7 +38,10 @@ export interface EnvInfo {
   id: string
   name: string
   note?: string
-  /** `outdated`: made from an older lock than the plugin has now, or the Python it was made from is gone. */
+  /**
+   * `ready`: python() gives its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
+   * to by the user, or the Python it was made from is gone.
+   */
   state: 'absent' | 'installing' | 'ready' | 'outdated' | 'failed'
   progress?: { fraction: number; phase: string }
   /** Why the last install failed. */
@@ -310,7 +313,13 @@ export class PythonEnvs {
     const { active } = env.pointer
     const told = problem ? { problem } : {}
     if (!active || !env.markers.has(active)) return { ...base, state: problem ? 'failed' : 'absent', ...told }
-    return { ...base, state: this.#current(env, active) ? 'ready' : 'outdated', ...told }
+    return { ...base, state: this.#served(env) ? 'ready' : 'outdated', ...told }
+  }
+
+  /** Whether the active environment is the one to run: made from the plugin's lock, or rolled back to by the user. */
+  #served(env: Env): boolean {
+    const { active, chosen } = env.pointer
+    return this.#usable(env, active) && (!!chosen || this.#current(env, active))
   }
 
   /** Whether `name` is a complete environment whose Python is still there. */
@@ -324,12 +333,10 @@ export class PythonEnvs {
     return !!marker && !env.lost.has(name) && marker.lock === env.lock && marker.python === env.spec.python
   }
 
-  /** The active environment's Python, or null without one or when it was made from another lock than the plugin's. */
+  /** The active environment's Python while its state is ready, else null. */
   python(plugin: string, id: string): string | null {
     const env = this.#env(plugin, id)
-    const { active, chosen } = env.pointer
-    if (!this.#usable(env, active) || !(chosen || this.#current(env, active))) return null
-    return pythonIn(join(this.#folder(env), active))
+    return this.#served(env) ? pythonIn(join(this.#folder(env), env.pointer.active!)) : null
   }
 
   /** Builds the environment for the plugin's lock; resolves when done, and says why it failed in the state. */

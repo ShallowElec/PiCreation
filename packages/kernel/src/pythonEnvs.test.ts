@@ -226,6 +226,7 @@ it('rolls back to the previous ready environment', async () => {
   expect(envs.list()[0]!.previous).toBe(true)
   await envs.rollback(PLUGIN, 'diffusers')
   expect(envs.python(PLUGIN, 'diffusers')).toBe(before)
+  expect(state(envs)).toBe('ready')
 })
 
 it('leaves no environment behind when an install is cancelled', async () => {
