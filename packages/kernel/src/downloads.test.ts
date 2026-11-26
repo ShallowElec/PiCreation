@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DownloadInfo } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Downloads } from './downloads'
+import { Downloads, requestSchema } from './downloads'
+import { compile, type MirrorSettings } from './net/mirrors'
+import { Net, type Served } from './net/service'
 
 const CHUNK = 8
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
@@ -54,9 +56,38 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** A queue kept in `dir`, and a way to wait until its list says something. */
-async function open() {
+/** Rules by which the test server's `/mirror/<path>` is a mirror, named 镜像, of `<path>`. */
+const mirrorRules = () =>
+  compile([
+    {
+      plugin: 'test',
+      file: {
+        schemaVersion: 1,
+        upstreams: [{ id: 'site', name: 'Site', match: [`${base}/{path*}`] }],
+        mirrors: [
+          {
+            id: 'm',
+            name: '镜像',
+            upstream: 'site',
+            rewrite: [{ from: `${base}/{path*}`, to: `${base}/mirror/{path*}`, example: { from: '', to: '' } }],
+            exact: true,
+            partial: false,
+            index: true,
+          },
+        ],
+      },
+    },
+  ])
+
+/**
+ * A queue kept in `dir`, through the mirrors `settings` choose (none by default), and a way to wait until its list says
+ * something; `served` collects who served each finished download.
+ */
+async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
+  const served: (Served | undefined)[] = []
+  const rules = mirrorRules()
+  const net = new Net({ rules: async () => rules, settings: () => ({ proxy: '', bandwidth: 0, parallel: 2, ...settings }) })
   const queue = new Downloads(
     join(dir, 'downloads.json'),
     {
@@ -66,20 +97,28 @@ async function open() {
           w.resolve()
         }
       },
-      finished: async () => {},
+      finished: async (_, by) => {
+        served.push(by)
+      },
       error: (message) => {
         throw new Error(message)
       },
     },
+    net,
     { chunk: CHUNK },
   )
   await queue.load()
   const until = (test: (list: DownloadInfo[]) => boolean) =>
     test(queue.list()) ? Promise.resolve() : new Promise<void>((resolve) => waits.push({ test, resolve }))
-  return { queue, until }
+  return { queue, until, served }
 }
 
-const request = (name: string, rest: Partial<{ sha256: string; priority: number; headers: Record<string, string> }> = {}) => ({
+const viaMirror: MirrorSettings = { mirrors: 'auto', picks: { site: 'm' } }
+
+const request = (
+  name: string,
+  rest: Partial<{ sha256: string; priority: number; headers: Record<string, Record<string, string>> }> = {},
+) => ({
   urls: [`${base}/${name}`],
   file: join(dir, name),
   name,
@@ -138,7 +177,7 @@ describe('Downloads', () => {
   it('starts the download of the highest priority next, and equal ones in the order asked', async () => {
     hold = true
     const { queue, until } = await open()
-    queue.limit(1, 0)
+    queue.limit(1)
     const ids = [queue.add('test', request('a')), queue.add('test', request('b')), queue.add('test', request('c', { priority: 5 }))]
     await until((list) => list[0]!.bytes >= CHUNK)
     release()
@@ -148,9 +187,58 @@ describe('Downloads', () => {
 
   it('sends a request’s headers with every request but never shows them', async () => {
     const { queue } = await open()
-    const id = queue.add('test', request('private', { headers: { authorization: 'Bearer secret' } }))
+    const id = queue.add('test', request('private', { headers: { [base]: { authorization: 'Bearer secret' } } }))
     await queue.finished(id)
     expect(seen.every((s) => s.auth === 'Bearer secret')).toBe(true)
     expect(JSON.stringify(queue.list())).not.toContain('secret')
+  })
+
+  it('keeps only canonical URLs, so a download resumed after a restart takes the mirrors of then', async () => {
+    hold = true
+    const first = await open(viaMirror)
+    const id = first.queue.add('test', request('model.safetensors', { sha256 }))
+    await vi.waitFor(async () =>
+      expect(JSON.parse(await readFile(join(dir, 'model.safetensors.part.json'), 'utf8'))).toMatchObject({ done: [0] }),
+    )
+    await first.queue.close()
+    expect(seen[0]?.url).toBe('/mirror/model.safetensors')
+    expect(await readFile(join(dir, 'downloads.json'), 'utf8')).not.toContain('/mirror/')
+    seen = []
+    release()
+    const second = await open()
+    await second.queue.finished(id)
+    expect(await readFile(join(dir, 'model.safetensors'))).toEqual(content)
+    expect(new Set(seen.map((s) => s.url))).toEqual(new Set(['/model.safetensors']))
+  })
+
+  it('tells who served a finished download', async () => {
+    const { queue, served } = await open(viaMirror)
+    await queue.finished(queue.add('test', request('vae.safetensors')))
+    expect(served).toEqual([{ url: `${base}/mirror/vae.safetensors`, mirror: { id: 'm', name: '镜像' } }])
+  })
+
+  it('names the mirror a running download comes from', async () => {
+    hold = true
+    const { queue, until } = await open(viaMirror)
+    const id = queue.add('test', request('lora.safetensors'))
+    await until((list) => list[0]!.bytes >= CHUNK)
+    expect(queue.list()[0]).toMatchObject({ state: 'running', via: '镜像' })
+    release()
+    await queue.finished(id)
+  })
+})
+
+describe('requestSchema', () => {
+  const urls = ['https://huggingface.co/m/model.safetensors', 'https://www.modelscope.cn/models/m/model.safetensors']
+  const asked = (headers: unknown) => ({ urls, file: 'model.safetensors', into: 'models', name: 'model', headers })
+
+  it.each<[string, unknown, boolean]>([
+    ['takes headers for the first URL’s origin', { 'https://huggingface.co': { authorization: 'Bearer x' } }, true],
+    ['takes headers for the second URL’s origin', { 'https://www.modelscope.cn': { cookie: 'a=b' } }, true],
+    ['refuses headers for a host no URL names', { 'https://evil.example': { authorization: 'Bearer x' } }, false],
+    ['refuses headers keyed by a URL rather than its origin', { 'https://huggingface.co/m': { authorization: 'Bearer x' } }, false],
+    ['refuses headers not keyed by origin', { authorization: 'Bearer x' }, false],
+  ])('%s', (_, headers, ok) => {
+    expect(requestSchema.safeParse(asked(headers)).success).toBe(ok)
   })
 })

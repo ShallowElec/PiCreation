@@ -3,7 +3,7 @@
   "id": "picreation.bfl",
   "version": "0.1.0",
   "name": "Black Forest Labs",
-  "engines": { "@picreation/plugin-api": "^0.4.0" },
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "bfl", "name": "Black Forest Labs" }],

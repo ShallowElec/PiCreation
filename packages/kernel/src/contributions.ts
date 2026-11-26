@@ -3,6 +3,7 @@
  * declaration from here rather than from manifests.
  */
 import { KINDS, type Kind, type Manifest } from '@picreation/plugin-api'
+import { fileInside } from './plugins'
 import type { Contribution, ContributionsState } from './shared/api'
 
 /** A found plugin's manifest and where it stands. */
@@ -11,6 +12,8 @@ export interface ContributionSource {
   builtIn: boolean
   /** Not turned off by the user. A plugin without host code counts too: it starts no process, but what it declares holds. */
   enabled: boolean
+  /** The plugin's folder, against which the files its declarations name are read. */
+  dir?: string
 }
 
 /** A declaration the index left out, and why. */
@@ -23,6 +26,7 @@ export class Contributions {
   readonly #app: Manifest
   readonly #onChange: (state: ContributionsState) => void
   #entries: Contribution[]
+  #dirs = new Map<string, string>()
 
   /** `app` is the app's own manifest, indexed before every plugin, so no plugin can take an id it declares. */
   constructor(app: Manifest, onChange: (state: ContributionsState) => void) {
@@ -35,6 +39,7 @@ export class Contributions {
   rebuild(plugins: ContributionSource[]): ContributionProblem[] {
     const { entries, problems } = this.#index(plugins)
     this.#entries = entries
+    this.#dirs = new Map(plugins.flatMap(({ manifest, dir }) => (dir ? [[manifest.id, dir] as const] : [])))
     this.#onChange(this.state())
     return problems
   }
@@ -76,6 +81,15 @@ export class Contributions {
 
   get<K extends Kind>(kind: K, plugin: string, id: string): Contribution<K> | undefined {
     return this.list(kind).find((e) => e.plugin === plugin && e.id === id)
+  }
+
+  /**
+   * The real path of a file that a plugin's declaration names. Undefined when it is missing, when a link takes it outside
+   * the plugin's folder, or for a plugin whose folder is not known, such as the app.
+   */
+  async fileOf(plugin: string, file: string): Promise<string | undefined> {
+    const dir = this.#dirs.get(plugin)
+    return dir === undefined ? undefined : fileInside(dir, file)
   }
 
   state(): ContributionsState {

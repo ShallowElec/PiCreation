@@ -9,6 +9,7 @@ import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
 import { Logs } from './logs'
+import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
@@ -56,7 +57,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
       id: `test.${name}`,
       version: '1.0.0',
       name: `test.${name}`,
-      engines: { '@picreation/plugin-api': '^0.4.0' },
+      engines: { '@picreation/plugin-api': '^0.5.0' },
       host: 'host.mjs',
       contributes: { backends: [{ id: name, name }] },
     }
@@ -89,7 +90,11 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
       () => {},
       contributions,
     ),
-    queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }),
+    queue: new Downloads(
+      join(data, 'downloads.json'),
+      { changed: () => {}, finished: async () => {}, error: () => {} },
+      new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET }),
+    ),
     contributions,
     net: () => DEFAULT_NET,
     changed: () => {},
