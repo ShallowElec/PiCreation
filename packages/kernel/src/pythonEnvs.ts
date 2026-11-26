@@ -1,0 +1,524 @@
+/**
+ * The Python environments plugins run their servers in, all built here from each plugin's own lock. `uv sync --frozen`
+ * would fetch from the URLs in uv.lock and ignore every mirror, so the lock is exported to requirements with its hashes
+ * and installed one package index at a time, from the indexes Net ranks for it: every file is checked against the
+ * lock's hash whichever index serves it, and a mirror can only be slow or missing, never change what is installed.
+ *
+ * Each combination of lock, PyTorch build and Python gets a directory of its own under envs/<plugin>/, which is never
+ * changed once its marker (picreation.json) is written: a directory without one is an install that did not finish.
+ * envs/<plugin>/<id>.json names the active one and the one before it, kept for rollback; older ones are deleted.
+ * Every uv call shares one cache (uv links from it, so a second environment with PyTorch costs little disk) and the
+ * app's one Python, and reads none of the user's uv settings.
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import type { GpuDevice } from '@picreation/plugin-api'
+import { torchBuild } from './gpu/torch'
+
+export interface EnvSpec {
+  /** Lower-case letters, digits and dashes; it names folders. */
+  id: string
+  name: string
+  note?: string
+  /** The folder inside the plugin with pyproject.toml and uv.lock. */
+  project: string
+  /** The Python the lock is installed for, e.g. '3.12'. */
+  python: string
+  /** The project offers PyTorch builds as extras (cu130, cu128, cu126, cpu); the one this machine runs is installed. */
+  torch: boolean
+}
+
+export interface EnvInfo {
+  plugin: string
+  id: string
+  name: string
+  note?: string
+  /** `outdated`: made from an older lock than the plugin has now. */
+  state: 'absent' | 'installing' | 'ready' | 'outdated' | 'failed'
+  progress?: { fraction: number; phase: string }
+  /** Why the last install failed. */
+  problem?: string
+  /** A previous ready environment is kept, so rollback can go back to it. */
+  previous: boolean
+}
+
+/** Starts a program with exactly these variables; tests start a fake uv instead. */
+export type Spawner = (command: string, args: string[], env: Record<string, string>) => ChildProcess
+
+export interface EnvDeps {
+  /** Where the environments live. */
+  root: string
+  /** uv's cache, shared by every environment and on the same disk as `root`, so uv links files instead of copying. */
+  cache: string
+  /** The app's Python (the `python` component). */
+  python(): Promise<string>
+  /** The `uv` component. */
+  uv(): Promise<string>
+  net: {
+    /** The proxy variables. */
+    env(): Promise<Record<string, string>>
+    /** The index URLs to try for a canonical one, the canonical last. */
+    mirrors(canonicalIndex: string): Promise<string[]>
+  }
+  gpu: { devices(): Promise<GpuDevice[]> }
+  spawn?: Spawner
+  changed(list: EnvInfo[]): void
+}
+
+interface Marker {
+  key: string
+  /** SHA-256 of the uv.lock it was made from. */
+  lock: string
+  extra: string | null
+  python: string
+}
+
+interface Pointer {
+  active?: string
+  previous?: string
+  /** The user rolled back to `active`: it stays in use even when the plugin's lock has moved on since. */
+  chosen?: boolean
+}
+
+interface Job {
+  /** The directory being built, once known. */
+  dir?: string
+  child: ChildProcess | null
+  cancelled: boolean
+  fraction: number
+  phase: string
+  done: Promise<Outcome>
+}
+
+type Outcome = 'ready' | 'failed' | 'cancelled'
+
+interface Env {
+  plugin: string
+  spec: EnvSpec
+  project: string
+  /** SHA-256 of the plugin's uv.lock as last read. */
+  lock: string
+  pointer: Pointer
+  /** The markers of the directories `pointer` names that are complete. */
+  markers: Map<string, Marker>
+  job?: Job
+  problem?: string
+}
+
+const MARKER = 'picreation.json'
+const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }
+
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const isEnvDir = (id: string, name: string) => new RegExp(`^${id}-[0-9a-f]{12}$`).test(name)
+const pythonIn = (dir: string) => (process.platform === 'win32' ? join(dir, 'Scripts', 'python.exe') : join(dir, 'bin', 'python'))
+
+const defaultSpawn: Spawner = (command, args, env) => spawn(command, args, { env, windowsHide: true })
+
+async function readJson<T>(file: string): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(file, 'utf8')) as T
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** The names in a folder; none when it does not exist yet. */
+async function entries(folder: string): Promise<string[]> {
+  try {
+    return await readdir(folder)
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return []
+    throw error
+  }
+}
+
+/** Written whole or not at all, so a crash never leaves a marker that half says an environment is complete. */
+async function writeJson(file: string, value: unknown): Promise<void> {
+  await writeFile(`${file}.tmp`, JSON.stringify(value))
+  await rename(`${file}.tmp`, file)
+}
+
+/**
+ * Follows uv's output for the share of one `uv pip install` done: uv names each large package as it starts
+ * downloading, with its size, and again when it is in. Downloads are most of the time an install takes.
+ */
+class SyncProgress {
+  readonly #sizes = new Map<string, number>()
+  #done = 0
+  #installed = false
+
+  line(line: string): void {
+    const started = /^Downloading (\S+) \(([\d.]+)(B|KiB|MiB|GiB)\)$/.exec(line)
+    if (started) this.#sizes.set(started[1]!, Number(started[2]) * UNITS[started[3]!]!)
+    const finished = /^\s+Downloading (\S+)$/.exec(line)
+    if (finished) this.#done += this.#sizes.get(finished[1]!) ?? 0
+    if (/^(Installed|Audited) \d+ package/.test(line)) this.#installed = true
+  }
+
+  get fraction(): number {
+    if (this.#installed) return 1
+    const total = [...this.#sizes.values()].reduce((sum, size) => sum + size, 0)
+    return total ? 0.95 * (this.#done / total) : 0
+  }
+}
+
+/** The extras of `[project.optional-dependencies]` in a pyproject.toml. */
+function extrasOf(pyproject: string): string[] {
+  const extras: string[] = []
+  let inside = false
+  for (const line of pyproject.split(/\r?\n/)) {
+    if (/^\s*\[/.test(line)) inside = /^\s*\[project\.optional-dependencies\]\s*$/.test(line)
+    else if (inside) {
+      const key = /^\s*([A-Za-z0-9][\w.-]*)\s*=/.exec(line)?.[1]
+      if (key) extras.push(key)
+    }
+  }
+  return extras
+}
+
+const normalize = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '-')
+
+/**
+ * The index each package of a uv.lock comes from, by `name==version`: the same name can be locked twice, e.g. PyTorch's
+ * CUDA build from its own index and the plain one from PyPI. The project itself, git and path sources have none.
+ */
+function registries(lock: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const block of lock.split(/^\[\[package\]\]\s*$/m).slice(1)) {
+    const name = /^name = "(.+)"$/m.exec(block)?.[1]
+    const version = /^version = "(.+)"$/m.exec(block)?.[1]
+    const registry = /^source = \{ registry = "(.+?)" \}$/m.exec(block)?.[1]
+    if (name && version && registry) found.set(`${normalize(name)}==${version}`, registry)
+  }
+  return found
+}
+
+/** The exported requirements, each with its hashes, grouped by the index its package is locked to. */
+function partition(exported: string, locked: Map<string, string>): Map<string, string[]> {
+  const groups = new Map<string, string[]>()
+  // A requirement spans several lines joined by backslashes: the pin, then one line per hash.
+  for (const line of exported.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const requirement = line.trim().replace(/\s+/g, ' ')
+    if (!requirement || requirement.startsWith('#')) continue
+    const pin = /^([A-Za-z0-9][\w.-]*)==([^\s;]+)/.exec(requirement)
+    const registry = pin && locked.get(`${normalize(pin[1]!)}==${pin[2]}`)
+    if (!registry) throw new Error(`${requirement.split(/[\s;]/)[0]} 不是从软件包索引锁定的，无法按校验值安装`)
+    const group = groups.get(registry)
+    if (group) group.push(requirement)
+    else groups.set(registry, [requirement])
+  }
+  return groups
+}
+
+export class PythonEnvs {
+  readonly #deps: EnvDeps
+  readonly #spawn: Spawner
+  readonly #envs = new Map<string, Env>()
+
+  constructor(deps: EnvDeps) {
+    this.#deps = deps
+    this.#spawn = deps.spawn ?? defaultSpawn
+  }
+
+  /**
+   * Registers a plugin's environments (`pluginDir` is the plugin's folder) and reads what is installed, deleting the
+   * directories of installs that did not finish; resolves once their states are known.
+   */
+  async declare(plugin: string, specs: EnvSpec[], pluginDir: string): Promise<void> {
+    for (const spec of specs) {
+      if (!/^[a-z0-9-]+$/.test(spec.id)) throw new Error(`运行环境的 id「${spec.id}」只能用小写字母、数字和连字符`)
+      const key = `${plugin}/${spec.id}`
+      // A running install keeps working on the same record when its plugin declares again.
+      const env: Env = this.#envs.get(key) ?? { plugin, spec, project: '', lock: '', pointer: {}, markers: new Map() }
+      env.spec = spec
+      env.project = join(pluginDir, spec.project)
+      this.#envs.set(key, env)
+      await this.#scan(env)
+    }
+    this.#emit()
+  }
+
+  async #scan(env: Env): Promise<void> {
+    const folder = this.#folder(env)
+    env.lock = sha256(await readFile(join(env.project, 'uv.lock')))
+    env.pointer = (await readJson<Pointer>(this.#pointerFile(env))) ?? {}
+    env.markers.clear()
+    for (const name of await entries(folder)) {
+      if (!isEnvDir(env.spec.id, name) || name === env.job?.dir) continue
+      const marker = await readJson<Marker>(join(folder, name, MARKER))
+      if (!marker) await rm(join(folder, name), { recursive: true, force: true })
+      else if (name === env.pointer.active || name === env.pointer.previous) env.markers.set(name, marker)
+    }
+  }
+
+  list(): EnvInfo[] {
+    return [...this.#envs.values()].map((env) => this.#info(env))
+  }
+
+  #info(env: Env): EnvInfo {
+    const { plugin, spec, job, problem } = env
+    const base = {
+      plugin,
+      id: spec.id,
+      name: spec.name,
+      ...(spec.note ? { note: spec.note } : {}),
+      previous: env.pointer.previous !== undefined && env.markers.has(env.pointer.previous),
+    }
+    if (job) return { ...base, state: 'installing', progress: { fraction: job.fraction, phase: job.phase } }
+    const active = env.pointer.active && env.markers.get(env.pointer.active)
+    const told = problem ? { problem } : {}
+    if (!active) return { ...base, state: problem ? 'failed' : 'absent', ...told }
+    return { ...base, state: this.#current(env, active) ? 'ready' : 'outdated', ...told }
+  }
+
+  #current(env: Env, marker: Marker): boolean {
+    return marker.lock === env.lock && marker.python === env.spec.python
+  }
+
+  /** The active environment's Python, or null without one or when it was made from another lock than the plugin's. */
+  python(plugin: string, id: string): string | null {
+    const env = this.#env(plugin, id)
+    const { active, chosen } = env.pointer
+    const marker = active && env.markers.get(active)
+    if (!marker || !(chosen || this.#current(env, marker))) return null
+    return pythonIn(join(this.#folder(env), active))
+  }
+
+  /** Builds the environment for the plugin's lock; resolves when done, and says why it failed in the state. */
+  async install(plugin: string, id: string): Promise<void> {
+    const env = this.#env(plugin, id)
+    await (env.job?.done ?? this.#start(env, false))
+  }
+
+  /** Stops a running install; what it had built is deleted. */
+  cancel(plugin: string, id: string): void {
+    const job = this.#env(plugin, id).job
+    if (!job) return
+    job.cancelled = true
+    job.child?.kill()
+  }
+
+  /** Deletes every directory of the environment, the previous one too. */
+  async remove(plugin: string, id: string): Promise<void> {
+    const env = this.#env(plugin, id)
+    this.cancel(plugin, id)
+    await env.job?.done
+    const folder = this.#folder(env)
+    for (const name of await entries(folder)) if (isEnvDir(id, name)) await rm(join(folder, name), { recursive: true, force: true })
+    await rm(this.#pointerFile(env), { force: true })
+    env.pointer = {}
+    env.markers.clear()
+    delete env.problem
+    this.#emit()
+  }
+
+  /**
+   * Deletes the active environment and builds it again, keeping the previous one. When that fails it tries once more
+   * with uv's cache refreshed: a stale or damaged cache entry is the known cause of an install that fails again where
+   * it worked before.
+   */
+  async repair(plugin: string, id: string): Promise<void> {
+    const env = this.#env(plugin, id)
+    this.cancel(plugin, id)
+    await env.job?.done
+    const { active, previous } = env.pointer
+    if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
+    env.markers.delete(active ?? '')
+    env.pointer = previous && env.markers.has(previous) ? { previous } : {}
+    await mkdir(this.#folder(env), { recursive: true })
+    await writeJson(this.#pointerFile(env), env.pointer)
+    if ((await this.#start(env, false)) !== 'failed') return
+    console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
+    await this.#start(env, true)
+  }
+
+  /** Makes the previous environment the active one; the one it replaces becomes the previous, to go forward again. */
+  async rollback(plugin: string, id: string): Promise<void> {
+    const env = this.#env(plugin, id)
+    if (env.job) throw new Error('运行环境正在安装，结束后才能回退')
+    const { active, previous } = env.pointer
+    if (!previous || !env.markers.has(previous)) throw new Error('没有可以回退到的上一个运行环境')
+    env.pointer = { active: previous, ...(active && env.markers.has(active) ? { previous: active } : {}), chosen: true }
+    await writeJson(this.#pointerFile(env), env.pointer)
+    delete env.problem
+    this.#emit()
+  }
+
+  #start(env: Env, refresh: boolean): Promise<Outcome> {
+    const job: Job = { child: null, cancelled: false, fraction: 0, phase: '准备', done: Promise.resolve('ready') }
+    env.job = job
+    delete env.problem
+    this.#emit()
+    job.done = this.#build(env, job, refresh)
+      .then(
+        (): Outcome => 'ready',
+        async (error: unknown): Promise<Outcome> => {
+          if (job.dir) await rm(join(this.#folder(env), job.dir), { recursive: true, force: true })
+          if (job.cancelled) return 'cancelled'
+          env.problem = message(error)
+          console.warn(`[envs] ${env.plugin}/${env.spec.id} did not install: ${env.problem}`)
+          return 'failed'
+        },
+      )
+      .finally(() => {
+        delete env.job
+        this.#emit()
+      })
+    return job.done
+  }
+
+  async #build(env: Env, job: Job, refresh: boolean): Promise<void> {
+    const { spec } = env
+    const lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
+    env.lock = sha256(lock)
+    const extra = spec.torch ? await this.#torchExtra(env) : null
+    const key = sha256(`${env.lock}\n${extra ?? ''}\n${spec.python}`)
+    const name = `${spec.id}-${key.slice(0, 12)}`
+    const dir = join(this.#folder(env), name)
+    const built = await readJson<Marker>(join(dir, MARKER))
+    if (built) return this.#activate(env, name, built)
+    job.dir = name
+    await rm(dir, { recursive: true, force: true })
+    await mkdir(this.#folder(env), { recursive: true })
+    const [uv, python, proxy] = await Promise.all([this.#deps.uv(), this.#deps.python(), this.#deps.net.env()])
+    const inherited = Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith('UV_'))
+    const vars: Record<string, string> = {
+      ...(Object.fromEntries(inherited) as Record<string, string>),
+      ...proxy,
+      UV_NO_CONFIG: '1',
+      UV_CACHE_DIR: this.#deps.cache,
+      UV_PYTHON_DOWNLOADS: 'never',
+    }
+    const run = (args: string[], line?: (line: string) => void) => this.#uv(job, uv, args, vars, line)
+    job.phase = '创建环境'
+    this.#emit()
+    await run(['venv', '--python', python, dir])
+    const exported = await run([
+      ...['export', '--frozen', '--no-dev', '--no-emit-project', '--format', 'requirements-txt'],
+      ...(extra ? ['--extra', extra] : []),
+      ...['--project', env.project],
+    ])
+    const groups = [...partition(exported, registries(lock))]
+    const temp = await mkdtemp(join(tmpdir(), 'picreation-env-'))
+    try {
+      for (const [i, [registry, requirements]] of groups.entries()) {
+        const file = join(temp, `${i}.txt`)
+        await writeFile(file, `${requirements.join('\n')}\n`)
+        job.phase = `安装软件包（${i + 1}/${groups.length}）`
+        const pip = (index: string, progress: SyncProgress) =>
+          run(
+            [
+              ...['pip', 'install', '--require-hashes', '--no-deps', ...(refresh ? ['--refresh'] : [])],
+              ...['--python', pythonIn(dir), '--index-url', index, '-r', file],
+            ],
+            (line) => {
+              progress.line(line)
+              this.#progress(job, 0.02 + 0.96 * ((i + progress.fraction) / groups.length))
+            },
+          )
+        await this.#fromMirrors(job, registry, pip)
+      }
+    } finally {
+      await rm(temp, { recursive: true, force: true })
+    }
+    const marker: Marker = { key, lock: env.lock, extra, python: spec.python }
+    await writeJson(join(dir, MARKER), marker)
+    // Complete now: whatever fails from here on must not delete it.
+    delete job.dir
+    await this.#activate(env, name, marker)
+    // The cache only saves time and disk; an environment that installed has not failed because pruning it did.
+    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${message(error)}`))
+  }
+
+  /** Installs from each index Net offers for `registry` in turn, until one serves every file. */
+  async #fromMirrors(job: Job, registry: string, pip: (index: string, progress: SyncProgress) => Promise<string>) {
+    let failure: unknown
+    for (const index of await this.#deps.net.mirrors(registry)) {
+      try {
+        await pip(index, new SyncProgress())
+        return
+      } catch (error) {
+        if (job.cancelled) throw error
+        failure = error
+        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${message(error)}`)
+      }
+    }
+    throw failure
+  }
+
+  async #torchExtra(env: Env): Promise<string | null> {
+    const offered = extrasOf(await readFile(join(env.project, 'pyproject.toml'), 'utf8'))
+    const devices = await this.#deps.gpu.devices()
+    const build = torchBuild(devices.find((d) => d.vendor === 'nvidia') ?? devices[0], process.platform, offered)
+    if ('problem' in build) throw new Error(build.problem)
+    return build.extra
+  }
+
+  async #activate(env: Env, name: string, marker: Marker): Promise<void> {
+    const { active, previous } = env.pointer
+    const kept = active && active !== name && env.markers.has(active) ? active : previous !== name ? previous : undefined
+    env.pointer = { active: name, ...(kept ? { previous: kept } : {}) }
+    await writeJson(this.#pointerFile(env), env.pointer)
+    for (const old of env.markers.keys()) if (old !== kept) env.markers.delete(old)
+    env.markers.set(name, marker)
+    const folder = this.#folder(env)
+    for (const other of await readdir(folder))
+      if (isEnvDir(env.spec.id, other) && other !== name && other !== kept) await rm(join(folder, other), { recursive: true, force: true })
+  }
+
+  /** Runs uv; resolves with its standard output, or rejects with its error lines. */
+  async #uv(job: Job, uv: string, args: string[], vars: Record<string, string>, onLine?: (line: string) => void): Promise<string> {
+    if (job.cancelled) throw new Error('已取消')
+    const child = this.#spawn(uv, args, vars)
+    job.child = child
+    let out = ''
+    const errors: string[] = []
+    createInterface({ input: child.stdout! }).on('line', (line) => {
+      out += `${line}\n`
+      onLine?.(line)
+    })
+    createInterface({ input: child.stderr! }).on('line', (line) => {
+      if (/^error:/.test(line) || (errors.length && /^\s/.test(line))) errors.push(line.trim())
+      onLine?.(line)
+    })
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.on('error', reject)
+      child.on('close', resolve)
+    })
+    job.child = null
+    if (job.cancelled) throw new Error('已取消')
+    if (code !== 0) throw new Error(`uv ${args[0]} 失败：${errors.length ? errors.join(' ') : `代码 ${code}`}`)
+    return out
+  }
+
+  /** Tells the page of progress by the percent, not at every line uv prints. */
+  #progress(job: Job, fraction: number): void {
+    const shown = Math.floor(job.fraction * 100)
+    job.fraction = fraction
+    if (Math.floor(fraction * 100) !== shown) this.#emit()
+  }
+
+  #env(plugin: string, id: string): Env {
+    const env = this.#envs.get(`${plugin}/${id}`)
+    if (!env) throw new Error(`没有叫 ${plugin}/${id} 的运行环境`)
+    return env
+  }
+
+  #folder(env: Env): string {
+    return join(this.#deps.root, env.plugin)
+  }
+
+  #pointerFile(env: Env): string {
+    return join(this.#folder(env), `${env.spec.id}.json`)
+  }
+
+  #emit(): void {
+    this.#deps.changed(this.list())
+  }
+}
