@@ -91,7 +91,11 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
   const rules = mirrorRules()
-  const net = new Net({ rules: async () => rules, settings: () => ({ proxy: '', bandwidth: 0, parallel: 2, ...settings }) })
+  const net = new Net({
+    rules: async () => rules,
+    settings: () => ({ proxy: '', bandwidth: 0, parallel: 2, ...settings }),
+    error: () => {},
+  })
   const queue = new Downloads(
     join(dir, 'downloads.json'),
     {

@@ -60,6 +60,23 @@ beforeAll(async () => {
       contributes: { credentials: { token: { type: 'secret', title: '令牌' } } },
     }),
   )
+  // A plugin of mirror rules only: one upstream with no probe file, so its status shows without a request leaving.
+  await mkdir(join(dir, 'plugins', 'rules-only'))
+  await writeFile(
+    join(dir, 'plugins', 'rules-only', 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      id: 'acme.rules-only',
+      version: '0.1.0',
+      name: '只有镜像规则',
+      engines: { '@picreation/plugin-api': '^0.5.0' },
+      contributes: { mirrors: ['rules.json'] },
+    }),
+  )
+  await writeFile(
+    join(dir, 'plugins', 'rules-only', 'rules.json'),
+    JSON.stringify({ schemaVersion: 1, upstreams: [{ id: 'acme', name: 'Acme', match: ['https://acme.invalid/{path*}'] }], mirrors: [] }),
+  )
   await mkdir(join(dir, 'web'))
   await writeFile(join(dir, 'web', 'index.html'), '<!doctype html><title>PiCreation</title>')
   kernel = await createKernel({
@@ -461,6 +478,7 @@ describe('tokens and their scopes', () => {
     ['editor', 'saveCredential', ['acme.keys-only', 'token', 'x'], 403, 'forbidden'],
     ['editor', 'enablePlugin', ['acme.keys-only', true], 403, 'forbidden'],
     ['editor', 'listFolder', ['/'], 403, 'forbidden'],
+    ['editor', 'probeMirrors', [], 403, 'forbidden'],
   ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
     const { token } = await makeToken([...ROLES[role]])
     const { status: got, body } = await callAs(token, name, ...args)
@@ -507,16 +525,18 @@ describe('tokens and their scopes', () => {
 
   it('gives a viewer a session without what its channels withhold or the paths on the kernel’s machine', async () => {
     const { token } = await makeToken([...ROLES.viewer])
-    const net = { proxy: '', bandwidth: 123_456, parallel: 3 }
+    const net = { proxy: '', bandwidth: 123_456, parallel: 3, mirrors: 'off' as const, picks: { acme: 'origin' } }
     expect((await call('saveNetSettings', net)).status).toBe(200)
     try {
+      // The plugins' mirror rules are read after the kernel starts.
+      await vi.waitFor(async () => expect(((await call('session')).body as Session).downloads.upstreams).not.toEqual([]))
       const owner = (await call('session')).body as Session
       const viewer = (await callAs(token, 'session')).body as Session
       expect(owner.plugins.plugins).not.toEqual([])
       expect(owner.downloads.net).toEqual(net)
+      expect(viewer.downloads).toEqual({ downloads: [], net: DEFAULT_NET, upstreams: [] })
       expect(viewer).toMatchObject({
         plugins: { plugins: [], problems: [] },
-        downloads: { downloads: [], net: DEFAULT_NET },
         asks: [],
         unseenLogs: 0,
         project: { name: owner.project.name, dir: '' },

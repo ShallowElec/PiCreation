@@ -148,6 +148,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     emit('contributions', state)
     library.declarationsChanged()
     mirrorRules.read(contributions)
+    network.rulesChanged()
   })
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
@@ -160,7 +161,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   )
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(backends.info().models)
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
-  const network = new Net({ rules: () => mirrorRules.rules(), settings: net })
+  const network = new Net({
+    rules: () => mirrorRules.rules(),
+    settings: net,
+    changed: (upstreams) => emit('downloads', { downloads: queue.list(), net: net(), upstreams }),
+    error: (message) => logs.add('kernel', 'error', message),
+  })
 
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
@@ -176,7 +182,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     join(dataDir, 'downloads.json'),
     {
       changed: (downloads) => {
-        emit('downloads', { downloads, net: net() })
+        emit('downloads', { downloads, net: net(), upstreams: network.status() })
         plugins.downloads(downloads)
       },
       finished: async ({ file, urls, sha256, model }, served) => {

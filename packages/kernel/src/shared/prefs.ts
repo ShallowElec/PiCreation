@@ -34,4 +34,7 @@ export const netSchema = z.object({
   ]),
   bandwidth: z.int().min(0),
   parallel: z.int().min(1).max(8),
+  // Defaults, so settings saved before these existed still load.
+  mirrors: z.enum(['auto', 'off']).default('auto'),
+  picks: z.record(z.string(), z.string()).default({}),
 })
