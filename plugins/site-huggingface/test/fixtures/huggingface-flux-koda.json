@@ -1,0 +1,114 @@
+{
+  "id": "alvdansen/flux-koda",
+  "sha": "9812c8d2cf02d836dd851857d7423596fe6558e5",
+  "gated": false,
+  "pipeline_tag": "text-to-image",
+  "cardData": {
+    "tags": ["text-to-image", "stable-diffusion", "lora", "diffusers", "template:sd-lora"],
+    "widget": [
+      {
+        "text": "woman, flmft kodachrome style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00566_%20(2).png" }
+      },
+      {
+        "text": "Road trip, view through car window of desert highway, light leak effect, flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00572_.png" }
+      },
+      {
+        "text": "view through car window looking out on the desert, light leak effect, scenery, blurry, flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00577_%20(1).png" }
+      },
+      {
+        "text": "the morning after new years eve with scattered party tinsel on the floor, still life, light particles, no humans,  flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00578_.png" }
+      },
+      {
+        "text": "Teenage bedroom with posters and clutter, warm color palette, flmft style ",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00581_.png" }
+      },
+      {
+        "text": "A young woman with tousled hair and minimal makeup, wearing a oversized flannel shirt, looking directly at the camera with a slight smile. The background is slightly out of focus, suggesting a cozy bedroom, kodachrome, flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00583_%20(1).png" }
+      },
+      {
+        "text": "A candid shot of a child's hand reaching out to pet a curious deer at a petting zoo. The deer's nose is slightly blurred as it moves towards the hand, creating a sense of motion. The background is busy but out of focus, hinting at other animals and visitors, flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00584_.png" }
+      },
+      {
+        "text": "A candid shot of a japanese skateboarder mid-laugh, sitting on the curb of a suburban street. He's wearing a baggy graphic tee, The lighting suggests late afternoon, casting a warm glow on the scene, golden hour, blur, flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00593_.png" }
+      },
+      {
+        "text": "A tabby cat lounging on a sun-dappled windowsill, half its body in shadow, half in bright light, flmft style",
+        "output": { "url": "https://huggingface.co/alvdansen/flux-koda/resolve/main/images/ComfyUI_00594_.png" }
+      }
+    ],
+    "base_model": "black-forest-labs/FLUX.1-dev",
+    "instance_prompt": "flmft style",
+    "license": "creativeml-openrail-m"
+  },
+  "siblings": [
+    { "rfilename": ".gitattributes", "blobId": "28df5f900b358436f0267334b3e3e9af33f917ba", "size": 2307 },
+    { "rfilename": "README.md", "blobId": "461f3f00fc1ddab4c1ef05d85d63af2541918b1d", "size": 3162 },
+    {
+      "rfilename": "araminta_k_flux_koda.safetensors",
+      "blobId": "14633f0baca70305632f3d4b9eddfb5752599fce",
+      "size": 687476680,
+      "lfs": { "sha256": "1c835c096722c4bff455e691b89350ee21b49d5cc4399d2ea5fcccbcf678843c", "size": 687476680, "pointerSize": 134 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00566_ (2).png",
+      "blobId": "7e20d0ad73360a96c96e6e9602f93aee13759046",
+      "size": 1156456,
+      "lfs": { "sha256": "29502b359d968234ffec34b4f3c1a5c6ee11ce8f3eb36707e819742214181842", "size": 1156456, "pointerSize": 132 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00572_.png",
+      "blobId": "4ffc7c67e7c0957c341f7487d700603295c99710",
+      "size": 1032654,
+      "lfs": { "sha256": "1734f190ca2a1b7cbf30bf40a8483e6fae556baf27bcba7cef82f7bc1b0dc1dc", "size": 1032654, "pointerSize": 132 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00577_ (1).png",
+      "blobId": "c6fbedb9d0f8e4495b85ffb75a7b62a5356605c8",
+      "size": 959363,
+      "lfs": { "sha256": "7d08788a7c3249c0a3bb0db99a21d608dcf14181d08889446be5d96e13925903", "size": 959363, "pointerSize": 131 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00578_.png",
+      "blobId": "e139f5bb2b71b085f870f5a86afeb8781689cb0c",
+      "size": 1368080,
+      "lfs": { "sha256": "02d0280bd654a90fd1b3c498a0b9bb0e050864f04545c67d6d9c0718829e8aa2", "size": 1368080, "pointerSize": 132 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00581_.png",
+      "blobId": "163bfa60d86204285ee9f9fb41192f9d1a9146fa",
+      "size": 1297209,
+      "lfs": { "sha256": "0824e8f77ccb6f853a28118f42e90fe354e1dc853366e605ba9c85f09a02c601", "size": 1297209, "pointerSize": 132 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00583_ (1).png",
+      "blobId": "730c0a3f853fe3051e96ca4c0e62c788979e9c64",
+      "size": 1037377,
+      "lfs": { "sha256": "d9ff47790bbc7ee1f095de18c0483f3815187acbd48e0668e7fd361ea5c9f723", "size": 1037377, "pointerSize": 132 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00584_.png",
+      "blobId": "d28e57fce956018f0448ad06ce1b908a8f6e9584",
+      "size": 997830,
+      "lfs": { "sha256": "97a328a201cea248f924cfc2060574f646b255687b43a2b215259bf8b4bcbe24", "size": 997830, "pointerSize": 131 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00593_.png",
+      "blobId": "31304fea873252dc95ee3cfe2718274e3b35bc77",
+      "size": 1190537,
+      "lfs": { "sha256": "598da1fcbec1629c585986820c29289d0037284df3b8cdd46cb51cfe9f2e7a6b", "size": 1190537, "pointerSize": 132 }
+    },
+    {
+      "rfilename": "images/ComfyUI_00594_.png",
+      "blobId": "ca2e939b31918496e1d4d96aa5ce3dd144311101",
+      "size": 1042455,
+      "lfs": { "sha256": "27274d42c56b36f4951cdab3b303228d58d46b5650ec9c7a2da2bcc928abba9b", "size": 1042455, "pointerSize": 132 }
+    }
+  ]
+}

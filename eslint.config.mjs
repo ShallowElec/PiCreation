@@ -47,6 +47,13 @@ const boundaries = [
     message: 'Plugin tests may also use @picreation/provider-kit, to run a definition against a fake provider.',
   },
   {
+    // Site rules are interpreted by the kernel's site kit, so a site plugin's tests run its rules through the kit.
+    files: ['plugins/site-*/**/*.test.ts'],
+    patterns: ['@picreation/*', '!@picreation/plugin-api', '!@picreation/kernel'],
+    regex: '^@picreation/kernel(?!/(sites/kit|shared/sites)$)',
+    message: 'Site plugin tests may also use the kernel’s site kit (@picreation/kernel/sites/kit and shared/sites).',
+  },
+  {
     // The kernel hands the agent its vault and tools, so external agents keep working with the agent package removed.
     files: ['packages/agent/**'],
     patterns: [

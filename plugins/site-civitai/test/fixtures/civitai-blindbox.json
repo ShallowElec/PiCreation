@@ -1,0 +1,33 @@
+{
+  "id": 25995,
+  "name": "blindbox/大概是盲盒",
+  "type": "LORA",
+  "nsfw": false,
+  "modelVersions": [
+    {
+      "id": 32988,
+      "name": "blindbox_v1_mix",
+      "baseModel": "SD 1.5",
+      "trainedWords": ["full body, chibi,"],
+      "files": [
+        {
+          "name": "blindbox_v1_mix.safetensors",
+          "type": "Model",
+          "sizeKB": 147567.2177734375,
+          "primary": true,
+          "downloadUrl": "https://civitai.com/api/download/models/32988?fileId=27171",
+          "hashes": { "SHA256": "525491E6289D1912839C0BB5E3C3C390FEAD13C46CDD435C1B6A6AB3EA9AC14F" }
+        }
+      ],
+      "images": [
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/4b7a4f48-77a5-4f0f-745b-d80df908dc00/original=true/375787.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 864,
+          "height": 1152
+        }
+      ]
+    }
+  ]
+}

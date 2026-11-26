@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.site-civitai",
+  "version": "0.1.0",
+  "name": "Civitai",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "contributes": {
+    "sites": ["sites/civitai.json"],
+    "credentials": {
+      "token": {
+        "type": "secret",
+        "title": "API 令牌",
+        "description": "下载要求登录的模型时才需要。在 https://civitai.com/user/account 的 API Keys 一栏创建。",
+        "optional": true
+      }
+    }
+  }
+}
