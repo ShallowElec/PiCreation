@@ -110,6 +110,7 @@ describe('Civitai', () => {
       'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/1c65dc07-2e32-4e76-a0b7-458c450ff1ae/original=true/12221824.jpeg',
     ],
     ['no picture rated above safe', blindboxWith({ images: [{ ...blindbox.modelVersions[0]!.images[0]!, nsfwLevel: 4 }] }), undefined],
+    ['no picture not yet rated', blindboxWith({ images: [{ ...blindbox.modelVersions[0]!.images[0]!, nsfwLevel: 0 }] }), undefined],
     [
       'no picture without a rating',
       blindboxWith({ images: [{ url: blindbox.modelVersions[0]!.images[0]!.url, type: 'image' }] }),

@@ -75,7 +75,7 @@
           "where": { "id": "{{query.modelVersionId|number}}" },
           "fallback": "first"
         },
-        "cover": { "from": "version.images[]", "where": { "type": "image", "nsfwLevel": { "lte": 1 } } }
+        "cover": { "from": "version.images[]", "where": { "type": "image", "nsfwLevel": 1 } }
       },
       "offer": {
         "page": "https://civitai.com/models/{{model.id}}?modelVersionId={{version.id}}",
