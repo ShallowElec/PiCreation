@@ -18,6 +18,8 @@ export interface HostedPlugin {
   editSteps: string[]
   /** The exporter ids its manifest declares; it may register only these. */
   exporters: string[]
+  /** The importer ids its manifest declares; it may register only these. */
+  importers: string[]
   /** The command ids its manifest declares; it may register a handler for these only. */
   commands: string[]
   /** The environment variables its manifest declares (`capabilities.env`), which its process gets besides the usual. */

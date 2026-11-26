@@ -174,7 +174,7 @@ describe('made pictures', () => {
     await done
     const result = readImage((await kernel.session()).document.nodes[id])?.results[0]
     const info = await kernel.pictureInfo(result?.asset ?? '')
-    expect(info).toMatchObject({ source: 'PiCreation', recipe: { ...made, seed: 42 } })
+    expect(info).toMatchObject({ importer: 'PiCreation 配方', recipe: { ...made, seed: 42 } })
   })
 })
 

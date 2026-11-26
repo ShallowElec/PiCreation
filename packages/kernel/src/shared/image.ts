@@ -5,7 +5,7 @@
  * starts or ends on.
  */
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice } from '@picreation/plugin-api'
+import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
@@ -51,7 +51,7 @@ type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'>
  * What a recipe is fitted to and checked against: one backend's catalog, or the page's view of them all (`BackendInfo`),
  * which also says which backend runs each model and what each backend offers.
  */
-type Offering = Pick<BackendCatalog, 'capabilities'> &
+export type Offering = Pick<BackendCatalog, 'capabilities'> &
   Offers & { id?: string; models: (ModelChoice & { backend?: string })[]; backends?: { id: string; offers: Offers }[] }
 
 /** What a model can do: its own capabilities, or the backend's. */
@@ -61,6 +61,20 @@ export const capabilitiesOf = (catalog: Catalog, model: string): Capability[] =>
 /** Whether a model can make `output`. */
 export const canMake = (catalog: Catalog, model: string, output: MediaKind): boolean =>
   capabilitiesOf(catalog, model).some((c) => makers[output].includes(c))
+
+const hex = (digits: number) => z.string().regex(new RegExp(`^[0-9a-f]{${digits}}$`))
+
+/** A model, LoRA or VAE an imported recipe names, with the hashes its file gave to tell which file it is. */
+export const modelRefSchema = z.object({
+  kind: z.enum(['model', 'lora', 'vae']),
+  name: z.string(),
+  sha256: hex(64).optional(),
+  autov2: hex(10).optional(),
+  autov3: hex(12).optional(),
+  blake3: hex(64).optional(),
+  family: z.string().optional(),
+  strength: z.number().optional(),
+}) satisfies z.ZodType<ModelRef>
 
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */
@@ -103,6 +117,8 @@ export const recipeSchema = z.object({
     start: z.number().min(0).max(1),
     end: z.number().min(0).max(1),
   }),
+  /** The models an imported recipe names that no backend here offers yet, by hash where its file gave one. */
+  refs: z.array(modelRefSchema).default([]),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -368,6 +384,7 @@ export function defaultRecipe(
     fps: 24,
     strength: 0.6,
     control: { adapter: '', kind: backend.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
+    refs: [],
   }
 }
 

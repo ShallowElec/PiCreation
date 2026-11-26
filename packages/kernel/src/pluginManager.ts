@@ -319,6 +319,10 @@ export class PluginManager {
           .list('exporters', { enabled: true })
           .filter((e) => e.plugin === id)
           .map((e) => e.id),
+        importers: contributions
+          .list('importers', { enabled: true })
+          .filter((e) => e.plugin === id)
+          .map((e) => e.id),
         commands: contributions
           .list('commands')
           .filter((c) => c.plugin === id)

@@ -393,16 +393,14 @@ export interface Folder {
   entries: FolderEntry[]
 }
 
-/** The tool whose recipe a picture file carried. */
-export type RecipeSource = 'PiCreation' | 'A1111' | 'ComfyUI'
-
 /** A stored picture as it shows, and the recipe it carries from the tool that made it, if any. */
 export interface PictureInfo {
   width: number
   height: number
   /** Built on the recipe a new picture would start from; null when the file carries none PiCreation reads. */
   recipe: Recipe | null
-  source?: RecipeSource
+  /** The importer that read the recipe, by the name its plugin gives it. */
+  importer?: string
   /** The name the file gives the picture. */
   name?: string
 }

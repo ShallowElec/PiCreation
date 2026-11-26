@@ -54,6 +54,7 @@ async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugi
       backends: [],
       editSteps: [],
       exporters: [],
+      importers: [],
       commands: [],
       env: [],
       ...plugin,
