@@ -79,6 +79,13 @@ describe('expand', () => {
     ['several canonical URLs keep their order, loose last', [model, pinned], auto, { sha256 }, [model, pinned, viaMirror, viaLoose]],
     ['a URL no upstream owns stays alone', ['https://example.com/x.bin'], auto, { sha256 }, ['https://example.com/x.bin']],
     ['a source given twice is tried once', [model, viaMirror], auto, { sha256 }, [model, viaMirror, viaLoose]],
+    [
+      'a pick under an upstream may name a mirror of the one around it',
+      [`${pbs}x.tar.gz`],
+      { mirrors: 'auto', picks: { 'python-build-standalone': 'ghfast' } },
+      {},
+      [`https://ghfast.top/${pbs}x.tar.gz`, `${pbs}x.tar.gz`],
+    ],
   ])('%s', (_, urls, settings, file, expected) => {
     expect(expand(urls, rules, settings, file).map((c) => c.url)).toEqual(expected)
   })

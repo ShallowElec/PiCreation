@@ -115,18 +115,20 @@ function through(mirror: RuleMirror, url: string, origin: string): Candidate | u
 
 /**
  * The user's choice for the most specific of `upstreams` (a chain, most specific first) that has one among `mirrors`;
- * downloads and processes both choose by it. A pick names `origin` or an exact mirror of that upstream; a loose mirror
- * cannot be picked, since only a SHA-256 makes its bytes safe, and a pick not among `mirrors` is ignored.
+ * downloads and processes both choose by it. A pick names `origin` or an exact mirror of that upstream or of one around
+ * it, as the settings offer them: Python's row lists GitHub's mirrors too. A loose mirror cannot be picked, since only a
+ * SHA-256 makes its bytes safe, and a pick not among `mirrors` is ignored.
  */
 export function pickFor(
   upstreams: RuleUpstream[],
   mirrors: RuleMirror[],
   picks: Record<string, string>,
 ): RuleMirror | 'origin' | undefined {
-  for (const upstream of upstreams) {
+  for (const [i, upstream] of upstreams.entries()) {
     const pick = picks[upstream.id]
     if (pick === 'origin') return pick
-    const mirror = mirrors.find((m) => m.id === pick && m.upstream === upstream.id && m.exact)
+    const outward = upstreams.slice(i)
+    const mirror = mirrors.find((m) => m.id === pick && m.exact && outward.some((u) => u.id === m.upstream))
     if (mirror) return mirror
   }
   return undefined
