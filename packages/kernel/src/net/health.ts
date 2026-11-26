@@ -188,7 +188,7 @@ export class Health {
     return at === undefined || !this.#within(at)
   }
 
-  /** Whether `at` is recent enough to stand for now. */
+  /** Whether `at` is recent enough to still count. */
   #within(at: number): boolean {
     return this.#now() - at < TTL
   }
