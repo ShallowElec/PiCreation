@@ -31,6 +31,10 @@ import { KernelError } from './shared/rpc'
 const MAX_EVENT_BYTES = 256 * 1024
 /** The least time between two of one plugin's events, so a plugin emitting in a loop cannot flood the pages: 20 a second. */
 const EVENT_GAP_MS = 50
+/** The most of one plugin's events, topics and payloads as JSON, that may wait for the gap at once. */
+const MAX_WAITING_BYTES = 1024 * 1024
+/** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
+const MAX_TOPIC_LENGTH = 128
 
 const JSON_VALUE = z.json()
 
@@ -50,10 +54,14 @@ function jsonBytes(value: unknown): number | undefined {
   }
 }
 
-/** One plugin's events on their way to the pages: when the last went, and the newest payload of each topic waiting. */
+/**
+ * One plugin's events on their way to the pages: when the last went, the newest payload of each topic waiting with
+ * the bytes it takes, topic included, and the bytes of all of them.
+ */
 interface EventGate {
   last: number
-  waiting: Map<string, Json>
+  waiting: Map<string, { payload: Json; bytes: number }>
+  bytes: number
   timer?: NodeJS.Timeout
 }
 
@@ -288,6 +296,7 @@ export class PluginManager {
       [...this.#hosts].flatMap(([id, host]) => {
         if (wanted.has(id) && id !== restart) return []
         this.#hosts.delete(id)
+        this.#closeGate(id)
         return [host.stop()]
       }),
     )
@@ -344,6 +353,7 @@ export class PluginManager {
     this.#stopped = true
     const hosts = [...this.#hosts.values()]
     this.#hosts.clear()
+    for (const id of [...this.#gates.keys()]) this.#closeGate(id)
     return Promise.all(hosts.map((host) => host.stop())).then(() => undefined)
   }
 
@@ -413,17 +423,32 @@ export class PluginManager {
 
   /** Checks an event a plugin's process sent, and passes it on, at most one every EVENT_GAP_MS per plugin. */
   #emit(plugin: string, topic: unknown, payload: unknown): void {
-    const refuse = (why: string) => this.#o.logs.add(plugin, 'error', `event ${String(topic)} dropped: ${why}`)
+    // A process being stopped can still send; the plugin is off, removed or starting afresh, so its pages are done with it.
+    if (!this.#hosts.has(plugin)) return
+    const refuse = (why: string) => this.#o.logs.add(plugin, 'error', `event ${String(topic).slice(0, MAX_TOPIC_LENGTH)} dropped: ${why}`)
     if (typeof topic !== 'string' || !topic) return refuse('it has no topic')
-    const bytes = jsonBytes(payload)
-    if (bytes === undefined) return refuse('its payload is not JSON')
-    if (bytes > MAX_EVENT_BYTES)
-      return refuse(`its payload is ${Math.ceil(bytes / 1024)} KB as JSON, over the ${MAX_EVENT_BYTES / 1024} KB limit`)
-    const gate = this.#gates.get(plugin) ?? { last: -Infinity, waiting: new Map() }
+    if (topic.length > MAX_TOPIC_LENGTH) return refuse(`its topic is longer than ${MAX_TOPIC_LENGTH} characters`)
+    const size = jsonBytes(payload)
+    if (size === undefined) return refuse('its payload is not JSON')
+    if (size > MAX_EVENT_BYTES)
+      return refuse(`its payload is ${Math.ceil(size / 1024)} KB as JSON, over the ${MAX_EVENT_BYTES / 1024} KB limit`)
+    const gate = this.#gates.get(plugin) ?? { last: -Infinity, waiting: new Map(), bytes: 0 }
     this.#gates.set(plugin, gate)
+    const bytes = Buffer.byteLength(topic) + size
+    // Coalescing bounds the line only when topics repeat; a plugin emitting a new topic each time must not fill the kernel.
+    const waiting = gate.bytes - (gate.waiting.get(topic)?.bytes ?? 0) + bytes
+    if (waiting > MAX_WAITING_BYTES)
+      return refuse(`its events waiting would come to ${Math.ceil(waiting / 1024)} KB, over the ${MAX_WAITING_BYTES / 1024} KB limit`)
     // A topic already waiting keeps its place in line with the newer payload: pages want where it stands, not each step.
-    gate.waiting.set(topic, payload as Json)
+    gate.waiting.set(topic, { payload: payload as Json, bytes })
+    gate.bytes = waiting
     this.#release(plugin, gate)
+  }
+
+  /** Forgets a plugin's events still waiting, whose process is being stopped. */
+  #closeGate(plugin: string): void {
+    clearTimeout(this.#gates.get(plugin)?.timer)
+    this.#gates.delete(plugin)
   }
 
   /** Passes on the gate's first waiting event if the last went EVENT_GAP_MS ago, and otherwise waits until then. */
@@ -439,8 +464,9 @@ export class PluginManager {
       gate.timer.unref()
       return
     }
-    const [topic, payload] = gate.waiting.entries().next().value!
+    const [topic, { payload, bytes }] = gate.waiting.entries().next().value!
     gate.waiting.delete(topic)
+    gate.bytes -= bytes
     gate.last = performance.now()
     this.#o.event({ plugin, topic, payload })
     this.#release(plugin, gate)
@@ -502,6 +528,7 @@ export class PluginManager {
       // Its process stops first, so none of its files is in use while the folder is deleted (Windows refuses that).
       const host = this.#hosts.get(id)
       this.#hosts.delete(id)
+      this.#closeGate(id)
       await host?.stop()
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Backends, type BackendCalls, type Call } from './backend'
@@ -61,9 +61,9 @@ const WAITS_FOR_MODELS = `export function activate(context) {
 const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
 
 /**
- * Handles `add`, `send` and `burst` for the page, and handled `gone` only until it stopped. `send(kind)` emits topic
- * `t` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more, `deep` an array
- * nested 2,000 deep.
+ * Handles `add`, `send`, `burst` and `flood` for the page, and handled `gone` only until it stopped. `send(kind, topic)`
+ * emits `topic` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more, `deep`
+ * an array nested 2,000 deep. `flood` emits topics t0 to t5, each with the `fits` payload.
  */
 const UI = `const deep = () => { let v = []; for (let i = 0; i < 2000; i++) v = [v]; return v }
 const PAYLOADS = { fits: 'x'.repeat(${256 * 1024 - 2}), over: 'x'.repeat(${256 * 1024 - 1}), map: new Map([[1, 2]]), none: undefined, deep: deep() }
@@ -71,10 +71,13 @@ export function activate(context) {
   context.handle('add', (a, b) => a + b)
   context.handle('gone', () => 'still here')()
   context.handle('map', () => new Map())
-  context.handle('send', (kind) => context.events.emit('t', PAYLOADS[kind]))
+  context.handle('send', (kind, topic = 't') => context.events.emit(topic, PAYLOADS[kind]))
   context.handle('burst', () => {
     for (let i = 0; i < 100; i++) context.events.emit('a', i)
     context.events.emit('b', 'last')
+  })
+  context.handle('flood', () => {
+    for (let i = 0; i < 6; i++) context.events.emit('t' + i, PAYLOADS.fits)
   })
 }`
 
@@ -210,6 +213,9 @@ describe('PluginManager', () => {
       await expect(plugins.pluginCall('test.ui', 'map', [])).rejects.toThrow('插件「test.ui」的 map 返回的不是 JSON')
     })
 
+    const errors = (add: MockInstance<Logs['add']>) =>
+      add.mock.calls.filter(([source, level]) => source === 'test.ui' && level === 'error').map(([, , line]) => line)
+
     it.each([
       ['fits', ['t'], []],
       ['over', [], ['event t dropped: its payload is 257 KB as JSON, over the 256 KB limit']],
@@ -221,9 +227,38 @@ describe('PluginManager', () => {
       const add = vi.spyOn(logs, 'add')
       await plugins.pluginCall('test.ui', 'send', [kind])
       expect(events.map((e) => e.topic)).toEqual(heard)
-      expect(add.mock.calls.filter(([source, level]) => source === 'test.ui' && level === 'error').map(([, , line]) => line)).toEqual(
-        logged,
-      )
+      expect(errors(add)).toEqual(logged)
+    })
+
+    it.each([
+      ['empty', '', 'event  dropped: it has no topic'],
+      ['129 characters long', 'x'.repeat(129), `event ${'x'.repeat(128)} dropped: its topic is longer than 128 characters`],
+    ])('an event whose topic is %s is dropped and logged', async (_, topic, logged) => {
+      const { plugins, logs, events } = await start({ ui: UI })
+      const add = vi.spyOn(logs, 'add')
+      await plugins.pluginCall('test.ui', 'send', ['fits', topic])
+      expect(events).toEqual([])
+      expect(errors(add)).toEqual([logged])
+    })
+
+    it('an event that would take one plugin’s waiting events past 1 MB is dropped and logged', async () => {
+      const { plugins, logs, events } = await start({ ui: UI })
+      const add = vi.spyOn(logs, 'add')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      await plugins.pluginCall('test.ui', 'flood', [])
+      vi.advanceTimersByTime(1_000)
+      expect(events.map((e) => e.topic)).toEqual(['t0', 't1', 't2', 't3'])
+      const over = 'its events waiting would come to 1025 KB, over the 1024 KB limit'
+      expect(errors(add)).toEqual([`event t4 dropped: ${over}`, `event t5 dropped: ${over}`])
+    })
+
+    it('events waiting when their plugin is turned off never reach the pages', async () => {
+      const { plugins, events } = await start({ ui: UI })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      await plugins.pluginCall('test.ui', 'burst', [])
+      await plugins.enable('test.ui', false)
+      vi.advanceTimersByTime(1_000)
+      expect(events.map((e) => [e.topic, e.payload])).toEqual([['a', 0]])
     })
 
     it('a burst reaches the pages one event per 50 ms, each topic with its newest payload', async () => {
