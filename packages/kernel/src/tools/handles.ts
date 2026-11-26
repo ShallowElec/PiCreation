@@ -59,39 +59,147 @@ export class Handles {
 }
 
 type Schema = z.core.JSONSchema.JSONSchema
+type Sub = Schema | boolean
+type Path = (string | number)[]
+interface Found {
+  path: Path
+  kind: HandleKind
+  handle: string
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isKind = (kind: unknown): kind is HandleKind => typeof kind === 'string' && Object.hasOwn(KINDS, kind)
 
 /**
  * `value` with every field that `schema` marks with `HANDLE_KEYWORD` turned from handles into ids, before the value is
- * checked against the tool's own schema. It walks object properties, array items and the branches of `anyOf`, which
- * is how optional and nullable fields come out of zod.
+ * checked against the tool's own schema. `schema` is the input as zod reads it (objects not closed for the model), so
+ * of the branches of a union the first one the value fits is followed, as zod takes the first branch that parses.
+ * Fitting looks at structure only: types, constants, required and extra fields, item counts. That is what tells union
+ * branches apart; a branch it picks that a length or pattern check would turn down is followed all the same.
  */
-export function resolveHandles(schema: Schema | boolean, value: unknown, handles: Handles, at = 'input'): unknown {
-  if (typeof schema === 'boolean') return value
-  const kind = schema[HANDLE_KEYWORD]
-  if (typeof kind === 'string' && kind in KINDS && typeof value === 'string') return handles.id(kind as HandleKind, value, at)
-  if (Array.isArray(value) && schema.items !== undefined && !Array.isArray(schema.items)) {
-    const items = schema.items
-    return value.map((item, i) => resolveHandles(items, item, handles, `${at}[${i}]`))
+export function resolveHandles(schema: Schema, value: unknown, handles: Handles): unknown {
+  const found: Found[] = []
+  visit(schema, schema, value, ['input'], found)
+  // Collected first and set afterwards: two parts of an `allOf` may name the same field, which must resolve once.
+  const box: Record<string, unknown> = { input: found.length > 0 ? structuredClone(value) : value }
+  for (const { path, kind, handle } of found) {
+    const at = path.map((key, i) => (typeof key === 'number' ? `[${key}]` : i === 0 ? key : `.${key}`)).join('')
+    const id = handles.id(kind, handle, at)
+    const parent = path.slice(0, -1).reduce<unknown>((node, key) => (node as Record<string | number, unknown>)[key], box)
+    ;(parent as Record<string | number, unknown>)[path.at(-1) as string | number] = id
   }
-  if (isRecord(value) && schema.properties) {
-    const properties = schema.properties
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => {
-        const property = properties[key]
-        return [key, property === undefined ? item : resolveHandles(property, item, handles, `${at}.${key}`)]
-      }),
-    )
-  }
-  const branch = schema.anyOf?.find((b) => typeof b !== 'boolean' && fits(b, value))
-  return branch === undefined ? value : resolveHandles(branch, value, handles, at)
+  return box.input
 }
 
-/** Whether `value` is of the JSON type `schema` names, so a branch of `anyOf` is followed only for values it can hold. */
-function fits(schema: Schema, value: unknown): boolean {
-  // Handles are strings, and only strings, arrays and objects can hold one.
-  if (schema.type === 'string') return typeof value === 'string'
-  if (schema.type === 'array') return Array.isArray(value)
-  return schema.type === 'object' && isRecord(value)
+function visit(root: Schema, schema: Sub, value: unknown, path: Path, found: Found[]): void {
+  if (typeof schema === 'boolean') return
+  const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)
+  if (target !== undefined) visit(root, target, value, path, found)
+  const kind = schema[HANDLE_KEYWORD]
+  if (isKind(kind) && typeof value === 'string') found.push({ path, kind, handle: value })
+  if (Array.isArray(value))
+    value.forEach((item, i) => {
+      const sub = itemSchema(schema, i)
+      if (sub !== undefined) visit(root, sub, item, [...path, i], found)
+    })
+  if (isRecord(value))
+    for (const [key, item] of Object.entries(value)) {
+      const sub = propertySchema(schema, key)
+      if (sub !== undefined) visit(root, sub, item, [...path, key], found)
+    }
+  for (const part of schema.allOf ?? []) visit(root, part, value, path, found)
+  for (const branches of [schema.anyOf, schema.oneOf]) {
+    const branch = branches?.find((b) => fits(root, b, value))
+    if (branch !== undefined) visit(root, branch, value, path, found)
+  }
+}
+
+const itemSchema = (schema: Schema, i: number): Sub | undefined =>
+  schema.prefixItems?.[i] ?? (Array.isArray(schema.items) ? undefined : schema.items)
+
+const propertySchema = (schema: Schema, key: string): Sub | undefined =>
+  schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : schema.additionalProperties
+
+/** The schema a local `$ref` names; zod writes only `#` and `#/$defs/<name>`. */
+function deref(root: Schema, ref: string): Sub | undefined {
+  if (ref === '#') return root
+  const name = ref.startsWith('#/$defs/') ? ref.slice('#/$defs/'.length) : undefined
+  return name !== undefined && root.$defs && Object.hasOwn(root.$defs, name) ? root.$defs[name] : undefined
+}
+
+/** Whether `value` has the structure `schema` asks for. */
+function fits(root: Schema, schema: Sub, value: unknown): boolean {
+  if (typeof schema === 'boolean') return schema
+  const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)
+  if (target !== undefined && !fits(root, target, value)) return false
+  if ('const' in schema && value !== schema.const) return false
+  if (schema.enum && !schema.enum.some((option) => option === value)) return false
+  if (schema.type !== undefined && ![schema.type].flat().some((type) => isOfType(type, value))) return false
+  if (Array.isArray(value)) {
+    if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return false
+    if (!value.every((item, i) => fitsIfAny(root, itemSchema(schema, i), item))) return false
+  }
+  if (isRecord(value)) {
+    if (schema.required?.some((key) => !Object.hasOwn(value, key))) return false
+    if (!Object.entries(value).every(([key, item]) => fitsIfAny(root, propertySchema(schema, key), item))) return false
+  }
+  return (
+    (schema.allOf ?? []).every((part) => fits(root, part, value)) &&
+    (schema.anyOf?.some((branch) => fits(root, branch, value)) ?? true) &&
+    (schema.oneOf?.some((branch) => fits(root, branch, value)) ?? true)
+  )
+}
+
+const fitsIfAny = (root: Schema, schema: Sub | undefined, value: unknown) => schema === undefined || fits(root, schema, value)
+
+const isOfType = (type: string, value: unknown): boolean =>
+  type === 'null'
+    ? value === null
+    : type === 'integer'
+      ? Number.isInteger(value)
+      : type === 'array'
+        ? Array.isArray(value)
+        : type === 'object'
+          ? isRecord(value)
+          : typeof value === type
+
+const named = (child: unknown) => (isRecord(child) ? Object.entries(child) : undefined)
+const listed = (child: unknown) => (Array.isArray(child) ? child.map((sub, i): [string, unknown] => [String(i), sub]) : undefined)
+
+/** The keywords whose subschemas `resolveHandles` follows, each to its subschemas by name, when in the shape it follows. */
+const FOLLOWED: Record<string, (child: unknown) => [string, unknown][] | undefined> = {
+  properties: named,
+  $defs: named,
+  additionalProperties: (child) => [['', child]],
+  items: (child) => (Array.isArray(child) ? undefined : [['', child]]),
+  prefixItems: listed,
+  allOf: listed,
+  anyOf: listed,
+  oneOf: listed,
+}
+
+const marks = (node: unknown): boolean =>
+  Array.isArray(node) ? node.some(marks) : isRecord(node) && (HANDLE_KEYWORD in node || Object.values(node).some(marks))
+
+/**
+ * Where `schema` marks a handle that `resolveHandles` would not reach, as a JSON pointer, or undefined when it reaches
+ * them all. A tool with such a field must be refused: a handle there would reach the tool unresolved, as if an id.
+ */
+export function unreachedHandle(schema: Schema, root: Schema = schema, at = '#'): string | undefined {
+  const kind = schema[HANDLE_KEYWORD]
+  if (kind !== undefined && !isKind(kind)) return `${at}/${HANDLE_KEYWORD}`
+  if (schema.$ref !== undefined && deref(root, schema.$ref) === undefined) return `${at}/$ref`
+  for (const [key, child] of Object.entries(schema)) {
+    if (key === HANDLE_KEYWORD) continue
+    const subs = Object.hasOwn(FOLLOWED, key) ? FOLLOWED[key]?.(child) : undefined
+    if (subs === undefined) {
+      if (marks(child)) return `${at}/${key}`
+      continue
+    }
+    for (const [name, sub] of subs) {
+      const found = isRecord(sub) ? unreachedHandle(sub, root, name === '' ? `${at}/${key}` : `${at}/${key}/${name}`) : undefined
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
 }

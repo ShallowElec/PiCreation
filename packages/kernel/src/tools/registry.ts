@@ -8,7 +8,7 @@ import { z } from 'zod'
 import type { Session } from '../session'
 import type { SpendRequest } from '../spend'
 import { KernelError } from '../shared/rpc'
-import { HANDLE_KEYWORD, type Handles } from './handles'
+import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
 
 export type Audience = 'builtin' | 'mcp'
 
@@ -78,20 +78,21 @@ interface Entry {
   def: ToolDef
   /** The input schema as a model is shown it. */
   shown: JsonSchema
-  /** The same with the handle fields still marked, for resolving them. */
+  /** The input as zod reads it, objects not closed, with the handle fields still marked, for resolving them. */
   marked: JsonSchema
 }
 
 /**
- * The input of a tool as JSON Schema, in its input form (a field with a default may be left out). Every object is
- * closed, which strict tool use asks for and which tells the model at once that a field it made up is not there.
+ * The input of a tool as JSON Schema, in its input form (a field with a default may be left out), as a model is shown it.
+ * Every object is closed, which strict tool use asks for and which tells the model at once that a field it made up is not
+ * there.
  */
-function jsonSchema(input: z.ZodType, keepHandles: boolean): JsonSchema {
+function shownSchema(input: z.ZodType): JsonSchema {
   return z.toJSONSchema(input, {
     io: 'input',
     override: ({ jsonSchema: schema }) => {
       if (schema.type === 'object' && schema.additionalProperties === undefined) schema.additionalProperties = false
-      if (!keepHandles) delete schema[HANDLE_KEYWORD]
+      delete schema[HANDLE_KEYWORD]
     },
   })
 }
@@ -106,16 +107,23 @@ function order(a: ToolDef, b: ToolDef): number {
 export class ToolRegistry {
   readonly #tools = new Map<string, Entry>()
 
-  /** Adds `def`; refused when its name is taken or malformed, its effect is not one of the four, or its input is no object. */
+  /**
+   * Adds `def`; refused when its name is taken or malformed, its effect is not one of the four, its input is no object,
+   * or its input marks a handle where the dispatcher does not resolve one.
+   */
   register<A>(def: ToolDef<A>): void {
     if (!NAME.test(def.name)) throw new KernelError('invalid', `tool name ${def.name} is not snake_case of at most 64 characters`)
     if (this.#tools.has(def.name)) throw new KernelError('conflict', `a tool named ${def.name} is registered already`)
     // A plugin's tool is declared in JSON, which no type holds to the four effects; an unknown one could not be tiered.
     if (!EFFECTS.includes(def.effect))
       throw new KernelError('invalid', `tool ${def.name} declares the unknown effect ${String(def.effect)}`)
-    const shown = jsonSchema(def.input, false)
+    const shown = shownSchema(def.input)
     if (shown.type !== 'object') throw new KernelError('invalid', `tool ${def.name} must take an object`)
-    this.#tools.set(def.name, { def, shown, marked: jsonSchema(def.input, true) })
+    const marked = z.toJSONSchema(def.input, { io: 'input' })
+    const unreached = unreachedHandle(marked)
+    if (unreached !== undefined)
+      throw new KernelError('invalid', `tool ${def.name} takes a handle at ${unreached}, where handles are not resolved`)
+    this.#tools.set(def.name, { def, shown, marked })
   }
 
   unregister(name: string): void {

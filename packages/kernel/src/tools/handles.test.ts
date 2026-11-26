@@ -34,4 +34,48 @@ describe('Handles', () => {
     })
     expect(resolveHandles(schema, { name: 'x', base: null, groups: [] }, handles)).toEqual({ name: 'x', base: null, groups: [] })
   })
+
+  const Node: z.ZodType = z.lazy(() => z.object({ picture: handle('p'), children: z.array(Node) }))
+  it.each<[string, z.ZodType, unknown, unknown]>([
+    [
+      'a union of objects',
+      z.union([z.object({ kind: z.literal('a'), item: handle('p') }), z.object({ kind: z.literal('b'), frame: handle('f') })]),
+      { kind: 'b', frame: 'f1' },
+      { kind: 'b', frame: 'id-f' },
+    ],
+    [
+      'a discriminated union',
+      z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('a'), item: handle('p') }),
+        z.object({ kind: z.enum(['b', 'c']), frame: handle('f') }),
+      ]),
+      { kind: 'c', frame: 'f1' },
+      { kind: 'c', frame: 'id-f' },
+    ],
+    [
+      'a union told apart by its fields',
+      z.union([z.object({ item: handle('p') }), z.object({ frame: handle('f') })]),
+      { frame: 'f1' },
+      { frame: 'id-f' },
+    ],
+    ['a tuple with a rest', z.tuple([handle('p'), handle('f')], handle('p')), ['p1', 'f1', 'p1'], ['id-a', 'id-f', 'id-a']],
+    ['a record', z.record(z.string(), handle('f')), { left: 'f1' }, { left: 'id-f' }],
+    [
+      'a recursive schema',
+      Node,
+      { picture: 'p1', children: [{ picture: 'p1', children: [] }] },
+      { picture: 'id-a', children: [{ picture: 'id-a', children: [] }] },
+    ],
+    [
+      'an intersection that names a field twice',
+      z.intersection(z.record(z.string(), handle('p')), z.object({ at: handle('p') })),
+      { at: 'p1', base: 'p1' },
+      { at: 'id-a', base: 'id-a' },
+    ],
+  ])('resolves handles in %s', (_, schema, input, expected) => {
+    const handles = new Handles()
+    handles.of('p', 'id-a')
+    handles.of('f', 'id-f')
+    expect(resolveHandles(z.toJSONSchema(schema, { io: 'input' }), input, handles)).toEqual(expected)
+  })
 })

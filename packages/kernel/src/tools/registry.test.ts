@@ -46,6 +46,11 @@ describe('ToolRegistry', () => {
     ['a name that is not snake_case', tool('Look-Around')],
     ['an effect outside the four', tool('look', 'plugin:x', { effect: 'admin' as Effect })],
     ['an input that is not an object', tool('look', 'builtin', { input: z.string() })],
+    ['a handle where handles are not resolved', tool('look', 'builtin', { input: z.object({ names: z.record(handle('p'), z.string()) }) })],
+    [
+      'a handle of an unknown kind',
+      tool('look', 'plugin:x', { input: z.object({ item: z.string().meta({ 'x-picreation-handle': 'q' }) }) }),
+    ],
   ])('refuses a tool with %s', (_, def) => {
     expect(() => new ToolRegistry().register(def)).toThrow()
   })
