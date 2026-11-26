@@ -4,7 +4,7 @@ name: Publish plugins
 # archive per plugin version, catalog.json and its signature catalog.json.sig. Archives are uploaded before the catalog
 # that names them, and never replaced: a version already published with other bytes fails pack.mjs, and an archive
 # name the release already has fails the upload. Only the catalog and its signature are replaced. Run by hand for the
-# first publish, or to sign the catalog again.
+# first publish, or to sign the catalog again; only main publishes.
 on:
   push:
     branches: [main]
@@ -27,6 +27,8 @@ defaults:
 jobs:
   publish:
     name: Publish plugins
+    # A run started by hand gets PLUGIN_CATALOG_KEY whatever its ref, and would sign that ref's unmerged plugins.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
