@@ -23,7 +23,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { CancelButton, RunButton } from '../icons'
-import { roleHue } from '../labels'
+import { roleHue } from '@picreation/kernel/shared/roles'
 import { duration } from '../motion'
 import { LAYER_WIDTH, type Rect } from './camera'
 import { STATUS_GAP } from './geometry'

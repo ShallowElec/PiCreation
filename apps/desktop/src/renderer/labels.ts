@@ -1,7 +1,7 @@
 /** How the backend's words are shown. */
 import type { Capability, Choice, Cost, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { money, sameFamily, type Result, type Role } from '@picreation/kernel/shared/image'
+import { money, sameFamily, type Result } from '@picreation/kernel/shared/image'
 
 const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
@@ -81,6 +81,3 @@ export const needsText = (missing: string): string => `需要${/^[A-Za-z]/.test(
 
 /** ⌘ on a Mac, Ctrl elsewhere, for shortcut hints. */
 export const MOD = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
-
-/** Each role's colour, as an oklch hue: the sockets a line lands on and the lines themselves wear it. */
-export const roleHue: Record<Role, number> = { reference: 265, init: 40, control: 165, first: 330, last: 95 }

@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { roles, type Role } from '@picreation/kernel/shared/image'
 import type { Draft } from '../../actions'
-import { roleHue } from '../../labels'
+import { roleHue } from '@picreation/kernel/shared/roles'
 import type { Store } from '../../store'
 import type { Point, Rect } from '../camera'
 import { EdgeChip } from '../EdgeChip'

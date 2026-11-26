@@ -46,7 +46,7 @@ export interface DispatcherOptions {
 }
 
 /** What a result may hold: past this, a model's context fills with one answer. */
-const MAX_TEXT = 8000
+export const MAX_TEXT = 8000
 const MAX_IMAGES = 2
 
 const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
