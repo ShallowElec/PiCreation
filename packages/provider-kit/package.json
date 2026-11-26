@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./test/fake.ts",
+    "./template": "./src/template.ts",
     "./verbs": "./src/verbs.ts"
   },
   "scripts": {

@@ -7,7 +7,8 @@
  * differently.
  *
  * Templates. Any JSON value in a request is a template: a string that is exactly `{{name}}` becomes that variable's
- * value with its type (a number stays a number; `{{name|string}}` makes it text), and `{{name}}` inside a longer
+ * value with its type (a number stays a number; `{{name|string}}` makes it text, and the other filters are listed at
+ * `render` in template.ts), and `{{name}}` inside a longer
  * string is replaced by its text. A key or array item whose variable has no value is left out, so a request carries
  * only what the user set. `{ "$if": "name", "then": value }` stands for `value` only when `name` has a value, and in an
  * array `{ "$each": "name", "do": value }` for one `value` per item of the list `name`, with the item as `item`.

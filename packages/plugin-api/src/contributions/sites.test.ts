@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest'
+import { readSite } from './sites'
+
+const page = (changes: object = {}) => ({
+  id: 'model',
+  match: { hostname: 'hub.example', pathname: '/m/:id' },
+  requests: { model: { url: 'https://hub.example/api/{{params.id}}' } },
+  offer: {
+    card: { name: '{{model.name}}' },
+    files: { each: 'model.files[]', as: 'f', name: '{{f.name}}', path: '{{f.name}}', url: '{{f.url}}' },
+  },
+  ...changes,
+})
+const site = (changes: object = {}) => ({
+  schemaVersion: 1,
+  id: 'hub',
+  name: 'Hub',
+  home: 'https://hub.example/',
+  hosts: ['hub.example'],
+  pages: [page()],
+  ...changes,
+})
+const chain = (length: number) =>
+  Object.fromEntries(Array.from({ length }, (_, i) => [`r${i}`, { url: 'https://hub.example/x', ...(i ? { after: [`r${i - 1}`] } : {}) }]))
+
+describe('readSite', () => {
+  it('accepts a rule whose requests take four rounds', () => {
+    expect(readSite(site({ pages: [page({ requests: chain(4) })] })).ok).toBe(true)
+  })
+
+  it.each([
+    [
+      'an after that names an unknown request',
+      site({ pages: [page({ requests: { model: { url: 'https://hub.example/x', after: ['list'] } } })] }),
+      'request model comes after list, which is not a request of this page',
+    ],
+    [
+      'requests that wait for each other',
+      site({
+        pages: [
+          page({
+            requests: { a: { url: 'https://hub.example/a', after: ['b'] }, b: { url: 'https://hub.example/b', after: ['a'] } },
+          }),
+        ],
+      }),
+      'take more than 4 rounds, or wait for each other',
+    ],
+    ['five rounds of requests', site({ pages: [page({ requests: chain(5) })] }), 'take more than 4 rounds'],
+    [
+      'a table it does not have',
+      site({ pages: [page({ offer: { ...page().offer, architecture: '{{model.base|table:bases}}' } })] }),
+      'uses table bases, which tables does not have',
+    ],
+    [
+      'a request named like a variable every template sees',
+      site({ pages: [page({ requests: { url: { url: 'https://hub.example/x' } } })] }),
+      'url is a reserved name',
+    ],
+    [
+      'a binding named like a request',
+      site({ pages: [page({ let: { model: { from: 'model.versions[]' } } })] }),
+      'model is a reserved name or names a request and a binding both',
+    ],
+    [
+      'a pattern URLPattern cannot read',
+      site({ pages: [page({ match: { hostname: 'hub.example', pathname: '/m/(' } })] }),
+      'match is not a URL pattern',
+    ],
+    ['two pages with one id', site({ pages: [page(), page()] }), 'each page has an id of its own'],
+  ])('refuses %s, naming the problem', (_, json, message) => {
+    const read = readSite(json)
+    expect(read.ok).toBe(false)
+    expect(read.ok ? '' : read.reason).toContain(message)
+  })
+})

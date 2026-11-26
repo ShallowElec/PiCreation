@@ -17,7 +17,7 @@ import { writeAtomic } from './project'
 import { cardSchema, MODEL_FORMATS, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
 import { findToolFolders, usualPlaces } from './toolFolders'
 
-const kindSchema = z.enum([
+export const kindSchema = z.enum([
   'model',
   'video',
   'text-encoder',
