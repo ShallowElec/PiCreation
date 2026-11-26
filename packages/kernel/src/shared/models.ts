@@ -51,6 +51,14 @@ export interface ModelsState {
   found: FoundFolder[]
   /** Looking through the folders, or working out files' hashes, is under way. */
   busy: boolean
+  /** By model id: the newer version the site a model came from has, and its page there. */
+  updates?: Record<string, ModelUpdate>
+}
+
+/** A newer version of a model on the site it was downloaded from. */
+export interface ModelUpdate {
+  version: string
+  page: string
 }
 
 /** How the app reaches the network for downloads. */

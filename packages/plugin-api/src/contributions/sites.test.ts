@@ -77,6 +77,21 @@ describe('readSite', () => {
       'match is not a URL pattern',
     ],
     ['two pages with one id', site({ pages: [page(), page()] }), 'each page has an id of its own'],
+    [
+      'a lookup request named like a variable its templates see',
+      site({ identify: { requests: { sha256: { url: 'https://hub.example/x' } }, page: 'https://hub.example/m/1' } }),
+      'sha256 is a reserved name',
+    ],
+    [
+      'a lookup template with a filter it does not know',
+      site({ updates: { requests: { m: { url: 'https://hub.example/{{ref.id|upper}}' } }, page: '{{m.page}}', version: '{{m.v}}' } }),
+      '{{ref.id|upper}} uses filter upper, which templates do not have',
+    ],
+    [
+      'an updates lookup without a version',
+      site({ updates: { requests: { m: { url: 'https://hub.example/x' } }, page: '{{m.page}}' } }),
+      'updates.version',
+    ],
   ])('refuses %s, naming the problem', (_, json, message) => {
     const read = readSite(json)
     expect(read.ok).toBe(false)

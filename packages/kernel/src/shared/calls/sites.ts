@@ -1,7 +1,7 @@
 /** Calls on the model sites the plugins turned on describe: their pages, what a page offers, and downloading it. */
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
-import type { ModelDownloadResult, SiteShellRule, SiteStep } from '../sites'
+import type { ModelDownloadResult, SiteOffer, SiteShellRule, SiteStep } from '../sites'
 
 /** A site's answers by request name, as the shell or extension fetched them with the site's session. */
 const answersSchema = z.record(z.string(), z.strictObject({ status: z.int(), body: z.unknown() }))
@@ -36,4 +36,27 @@ export const sitesCalls = {
       })
       .refine((r) => (r.files === undefined) !== (r.group === undefined), 'name either files or a group'),
   ).returns<ModelDownloadResult>(),
+  /**
+   * The offer of the model a file with these hashes is, as the first site that knows it describes it; null when none
+   * does. For a model a recipe names that the library does not have. Only this call and `identifyModel` send a hash.
+   */
+  lookupModel: call(
+    'manage',
+    z
+      .strictObject({
+        sha256: z
+          .string()
+          .regex(/^[0-9a-fA-F]{64}$/)
+          .optional(),
+        autov2: z
+          .string()
+          .regex(/^[0-9a-fA-F]{10}$/)
+          .optional(),
+      })
+      .refine((h) => h.sha256 !== undefined || h.autov2 !== undefined, 'name a SHA-256 or an AutoV2 hash'),
+  ).returns<SiteOffer | null>(),
+  /** `lookupModel` for the library's model `id`, by its hash. */
+  identifyModel: call('manage', z.string()).returns<SiteOffer | null>(),
+  /** Asks the sites the library's models came from for newer versions; what they have shows in `ModelsState.updates`. */
+  checkModelUpdates: call('manage').returns(),
 } satisfies CallTable

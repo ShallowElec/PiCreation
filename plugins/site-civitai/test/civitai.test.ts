@@ -1,6 +1,6 @@
 import { readSite } from '@picreation/plugin-api'
 import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
-import { matchPage, step } from '@picreation/kernel/sites/kit'
+import { lookupStep, matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
 import json from '../sites/civitai.json' with { type: 'json' }
 import blindbox from './fixtures/civitai-blindbox.json' with { type: 'json' }
@@ -11,6 +11,7 @@ const read = readSite(json)
 if (!read.ok) throw new Error(read.reason)
 const rule = read.site
 const BLINDBOX = 'https://civitai.com/models/25995/blindbox'
+const BLINDBOX_SHA = '525491e6289d1912839c0bb5e3c3c390fead13c46cdd435c1b6a6ab3ea9ac14f'
 
 /** The offer the rule makes on `page` when the model API answers `answer`. */
 async function offerOn(page: string, answer: unknown) {
@@ -134,6 +135,31 @@ describe('Civitai', () => {
   ])('maps base models to architectures: %s is %s', async (baseModel, architecture) => {
     const offer = await offerOn(BLINDBOX, blindboxWith({ baseModel }))
     expect(offer.architecture).toBe(architecture)
+  })
+
+  it.each([
+    ['its SHA-256', { sha256: BLINDBOX_SHA, autov2: BLINDBOX_SHA.slice(0, 10) }, BLINDBOX_SHA],
+    ['its AutoV2 alone', { autov2: BLINDBOX_SHA.slice(0, 10) }, BLINDBOX_SHA.slice(0, 10)],
+  ])('identifies a version by %s', async (_, given, hash) => {
+    const identify = rule.identify!
+    const api = `https://civitai.com/api/v1/model-versions/by-hash/${hash}`
+    expect(await lookupStep(rule, identify, given, {})).toEqual({ fetch: [{ name: 'v', url: api }] })
+    // The by-hash answer is a model version with the id of its model.
+    const version = { id: 32988, modelId: 25995, name: 'blindbox_v1_mix' }
+    expect(await lookupStep(rule, identify, given, { v: { status: 200, body: version } })).toEqual({
+      found: { page: 'https://civitai.com/models/25995?modelVersionId=32988' },
+    })
+  })
+
+  it('takes the first version listed as the newest of a downloaded model', async () => {
+    const updates = rule.updates!
+    const given = { ref: { modelId: '4201', versionId: '130072' } }
+    expect(await lookupStep(rule, updates, given, {})).toEqual({
+      fetch: [{ name: 'model', url: 'https://civitai.com/api/v1/models/4201' }],
+    })
+    expect(await lookupStep(rule, updates, given, { model: { status: 200, body: realisticVision } })).toEqual({
+      found: { page: 'https://civitai.com/models/4201?modelVersionId=501240', version: '501240' },
+    })
   })
 
   it.each(['..\\escape.safetensors', 'C:\\escape.safetensors', '../escape.safetensors'])(

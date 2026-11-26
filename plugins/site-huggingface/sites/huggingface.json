@@ -96,5 +96,15 @@
         "groups": ["diffusers", "shards"]
       }
     }
-  ]
+  ],
+  "updates": {
+    "requests": {
+      "model": { "url": "https://huggingface.co/api/models/{{ref.repo|segments}}?blobs=true" }
+    },
+    "let": {
+      "file": { "from": "model.siblings[]", "where": { "rfilename": "{{ref.path}}" } }
+    },
+    "page": "https://huggingface.co/{{model.id|segments}}",
+    "version": "{{file.lfs.sha256|lower}}"
+  }
 }

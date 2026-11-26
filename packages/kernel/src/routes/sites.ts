@@ -1,28 +1,20 @@
 /**
- * Model sites: what a page of one offers, and downloading it into the library. A shell or the browser extension fetches
+ * Model sites: what a page of one offers, and downloading it into the library; which model a file's hash is, and
+ * which downloaded models have a newer version (`sites/updates.ts`). A shell or the browser extension fetches
  * a site's requests with the user's session and hands the answers over; the kernel fetches them itself, through Net,
  * for a pasted link and for a site whose token is saved. A download takes only files of an offer the kernel made, by
  * id, so no caller can name an address or a place in the library.
  */
 import { stat } from 'node:fs/promises'
-import type { Site } from '@picreation/plugin-api'
-import { render } from '@picreation/provider-kit/template'
 import { within, type Wanted } from '../downloads'
 import type { KernelParts } from '../parts'
 import type { sitesCalls } from '../shared/calls/sites'
 import { KernelError, type Handlers } from '../shared/rpc'
-import { onHosts, siteAnswer, type ModelDownloadResult, type SiteAnswer, type SiteStep } from '../shared/sites'
-import { matchPage, mayDownload, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
-import type { SiteEntry } from '../sites/registry'
+import { onHosts, type ModelDownloadResult, type SiteOffer, type SiteStep } from '../shared/sites'
+import { matchPage, mayDownload, shellRule, step, type KitOffer } from '../sites/kit'
+import { siteReader } from '../sites/reader'
 
 const NONE = { none: true } as const
-
-/** A site's failed answer to a request the kernel made, naming the host, and the token when it may be the cause. */
-function failed({ auth }: Site, url: string, status: number, signedIn: boolean): KernelError {
-  const denied = auth && (status === 401 || status === 403)
-  const hint = !denied ? '' : signedIn ? '，请检查插件设置里的 API 令牌' : '；这个模型可能需要登录，可以在插件设置里填写 API 令牌'
-  return new KernelError('unavailable', `${new URL(url).host} 回答 HTTP ${status}${hint}`)
-}
 
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
@@ -40,29 +32,9 @@ export function sitesRoutes({
   library,
   queue,
   plugins,
-}: Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins'>): Handlers<typeof sitesCalls> {
-  /** The header that signs a request to the site in with its plugin's saved token; undefined when none is saved. */
-  async function signIn({ plugin, rule }: SiteEntry): Promise<Record<string, string> | undefined> {
-    const token = rule.auth && plugins.credentialsOf(plugin).values[rule.auth.credential]
-    if (!rule.auth || !token) return undefined
-    return { [rule.auth.header]: String(await render(rule.auth.value, { token })) }
-  }
-
-  /** Fetches the page's requests through Net, round by round, until the kit has the offer or none. */
-  async function drive(rule: Site, match: PageMatch, headers: Record<string, string>): Promise<SiteStep<KitOffer>> {
-    const answers: Record<string, SiteAnswer> = {}
-    for (;;) {
-      const next = await step(rule, match, answers)
-      if (!('fetch' in next)) return next
-      await Promise.all(
-        next.fetch.map(async ({ name, url }) => {
-          // Net sends the headers to the request's own origin only, which the kit keeps on the site's hosts.
-          const response = await network.fetch(url, { headers: { accept: 'application/json', ...headers } })
-          answers[name] = await siteAnswer(response, (status) => failed(rule, url, status, Object.keys(headers).length > 0))
-        }),
-      )
-    }
-  }
+  updates,
+}: Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates'>): Handlers<typeof sitesCalls> {
+  const { signIn, drive } = siteReader(network, plugins)
 
   /** The step as callers get it: an offer is kept to download from, its files without the URLs and paths it keeps. */
   function shown(next: SiteStep<KitOffer>): SiteStep {
@@ -78,6 +50,24 @@ export function sitesRoutes({
     return { offer: { ...offer, files, groups: shownGroups } }
   }
 
+  /** What the page `url` offers, the kernel reading the site itself. */
+  async function offerAt(url: string): Promise<SiteStep> {
+    const all = await sites.sites()
+    const match = matchPage(
+      all.map((s) => s.rule),
+      url,
+    )
+    const entry = match && all.find((s) => s.rule.id === match.site)
+    if (!match || !entry) return NONE
+    return shown(await drive(entry.rule, (answers) => step(entry.rule, match, answers), (await signIn(entry)) ?? {}))
+  }
+
+  /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
+  async function foundOffer(page: string | null): Promise<SiteOffer | null> {
+    const next = page === null ? NONE : await offerAt(page)
+    return 'offer' in next ? next.offer : null
+  }
+
   return {
     siteRules: async () => (await sites.sites()).map(({ rule }) => shellRule(rule)),
 
@@ -87,19 +77,17 @@ export function sitesRoutes({
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
       const token = await signIn(entry)
-      return shown(token ? await drive(entry.rule, match, token) : await step(entry.rule, match, answers))
+      const next = (given: typeof answers) => step(entry.rule, match, given)
+      return shown(token ? await drive(entry.rule, next, token) : await next(answers))
     },
 
-    async siteOffer(url) {
-      const all = await sites.sites()
-      const match = matchPage(
-        all.map((s) => s.rule),
-        url,
-      )
-      const entry = match && all.find((s) => s.rule.id === match.site)
-      if (!match || !entry) return NONE
-      return shown(await drive(entry.rule, match, (await signIn(entry)) ?? {}))
-    },
+    siteOffer: offerAt,
+
+    lookupModel: async (hashes) => foundOffer(await updates.lookup(hashes)),
+
+    identifyModel: async (id) => foundOffer(await updates.identify(id)),
+
+    checkModelUpdates: () => updates.check(),
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }) {
       const offer = sites.offer(id)

@@ -36,7 +36,7 @@ export { fieldSchema, type Field } from './contributions/fields'
 export { defineKind, type KindDef } from './contributions/kind'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
 export type { ModelFamily } from './contributions/modelFamilies'
-export { readSite, type Site, type SiteCondition, type SitePage } from './contributions/sites'
+export { readSite, type Site, type SiteCondition, type SiteLookup, type SitePage } from './contributions/sites'
 export type { ToolFolders } from './contributions/toolFolders'
 export type {
   Bitmap,
