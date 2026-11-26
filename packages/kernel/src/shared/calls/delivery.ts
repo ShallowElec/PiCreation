@@ -5,18 +5,18 @@ import { absolutePath, call, type CallTable } from '../rpc'
 
 export const deliveryCalls = {
   /** Writes pictures as files into `folder`, never over a file there; `job` names the export in its `export` events. */
-  exportPictures: call(exportSchema, absolutePath('导出位置'), z.string()).returns<ExportResult>(),
+  exportPictures: call('manage', exportSchema, absolutePath('导出位置'), z.string()).returns<ExportResult>(),
   /** Saves a contact sheet into `folder`. */
-  saveSheet: call(sheetSchema, absolutePath('保存位置')).returns<ExportResult>(),
+  saveSheet: call('manage', sheetSchema, absolutePath('保存位置')).returns<ExportResult>(),
   /**
    * Readies a download: an export as one zip, or a contact sheet. Returns its address on this kernel, which serves it,
    * made as it is sent, for 10 minutes.
    */
-  prepareDownload: call(z.enum(['zip', 'sheet']), z.union([exportSchema, sheetSchema])).returns<string>(),
+  prepareDownload: call('view', z.enum(['zip', 'sheet']), z.union([exportSchema, sheetSchema])).returns<string>(),
   /** Makes a read-only share link of the pictures, as they show now. */
-  createShare: call(shareSchema.shape.pictures, shareSchema.shape.title).returns<ShareInfo>(),
+  createShare: call('manage', shareSchema.shape.pictures, shareSchema.shape.title).returns<ShareInfo>(),
   /** The open project's shares, newest first. */
-  listShares: call().returns<ShareInfo[]>(),
+  listShares: call('manage').returns<ShareInfo[]>(),
   /** Ends a share; its link stops working. */
-  revokeShare: call(z.string()).returns(),
+  revokeShare: call('manage', z.string()).returns(),
 } satisfies CallTable

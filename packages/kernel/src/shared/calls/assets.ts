@@ -8,9 +8,9 @@ export const assetsCalls = {
    * Fetches the picture at an http or https address on the kernel's machine and stores it like `importImage`; refuses
    * anything that is not a picture, larger than 50 MB or slower than 30 s. GIF, AVIF, HEIF and TIFF become PNG.
    */
-  importUrl: call(z.string()).returns<string>(),
+  importUrl: call('edit', z.string()).returns<string>(),
   /** The size of a stored picture and the recipe its file carries. */
-  pictureInfo: call(z.string()).returns<PictureInfo>(),
+  pictureInfo: call('view', z.string()).returns<PictureInfo>(),
   /** Copies pictures from another project's folder into this one; returns the ids it could not find there. */
-  adoptAssets: call(absolutePath('项目文件夹'), z.array(z.string())).returns<string[]>(),
+  adoptAssets: call('edit', absolutePath('项目文件夹'), z.array(z.string())).returns<string[]>(),
 } satisfies CallTable

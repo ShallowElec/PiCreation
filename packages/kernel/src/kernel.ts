@@ -8,7 +8,9 @@
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { APP_MANIFEST } from './appManifest'
+import { randomBytes } from 'node:crypto'
 import { Ask } from './ask'
+import { Principals } from './auth'
 import { Backends } from './backend'
 import { Clients } from './clients'
 import { Components } from './components'
@@ -32,6 +34,10 @@ import { componentsRoutes } from './routes/components'
 import { deliveryRoutes, PreparedDownloads, type Download } from './routes/delivery'
 import { documentRoutes } from './routes/document'
 import { askRoutes } from './routes/ask'
+import { accessRoutes } from './routes/access'
+import { adminRoutes } from './routes/admin'
+import { ADMIN_CALLS } from './shared/admin'
+import type { Principal } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { logsRoutes } from './routes/logs'
@@ -65,6 +71,11 @@ export interface KernelOptions {
   backend?: string
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless the shell has a keychain to offer. */
   secrets?: SecretStore
+  /**
+   * The launch token: the owner's, which opens everything and never expires. A kernel that is never served needs none;
+   * it then makes one that only its own process knows.
+   */
+  token?: string
   /** Hears the proxy the user set (empty for none) at start and whenever it changes, so the shell can use it too. */
   proxyChanged?(proxy: string): void
 }
@@ -94,11 +105,15 @@ export interface Kernel extends Api {
   thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** A WebP of a picture of the project `key` names in the last `listProjects`, as `thumbnail` makes; null for any other. */
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /** Who holds `token`, the launch token or one made since; null for an unknown, revoked or expired one. */
+  authenticate(token: string): Principal | null
+  /** Hears the id of each token revoked, at once. */
+  onRevoke(listener: (id: string) => void): () => void
   /**
-   * Takes every library project above format `to` down to it before an older app is installed; see
-   * `Projects.downgrade`. Not a page call: rewriting projects for another app is the shell's to ask for.
+   * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
+   * `serve` takes it only from this machine with the admin secret.
    */
-  downgradeProjects(to: number, force?: boolean): Promise<{ dir: string; name: string; lost: string[] }[]>
+  admin(name: string, args: unknown): Promise<unknown>
   /** Stops the plugins and waits for the last save. */
   close(): Promise<void>
 }
@@ -192,6 +207,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
   const clients = new Clients((client) => asks.cancel((ask) => ask.client === client))
   const grants = new Grants()
+  const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
+    logs.add('kernel', 'warn', message),
+  )
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   const projects = new Projects({
@@ -240,6 +258,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plugins,
     contributions,
     asks,
+    principals,
     grants,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
@@ -266,8 +285,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
     ...askRoutes(parts),
+    ...accessRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
+  const admin = bindCalls(
+    ADMIN_CALLS,
+    adminRoutes(parts, async () => session?.project.saved()),
+  )
 
   const kernel: Kernel = {
     version,
@@ -295,11 +319,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
-    async downgradeProjects(to, force = false) {
-      // What the open project would lose is read from its file, so a save still on its way must land first.
-      await session?.project.saved()
-      return projects.downgrade(to, force)
-    },
+    authenticate: (token) => principals.verify(token),
+    onRevoke: (listener) => principals.onRevoke(listener),
+    admin: (name, args) => admin.dispatch(name, args, {}),
     async close() {
       clearInterval(checking)
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
@@ -319,6 +341,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   await mkdir(dataDir, { recursive: true })
   await shares.load()
+  await principals.load()
   await prefs.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()

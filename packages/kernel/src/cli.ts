@@ -1,6 +1,7 @@
 /**
  * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
- * open, token included.
+ * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
+ * `--data`, through its admin channel.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
@@ -10,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version } from '../package.json'
+import { adminSecret, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 
@@ -23,7 +25,18 @@ export type KernelReport =
 export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
-  [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]... [--backend <id>] [--app-version <version>]`
+  [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]... [--backend <id>] [--app-version <version>]
+picreation-kernel tokens create|list|revoke --data <dir> ...`
+
+if (process.argv[2] === 'tokens') {
+  try {
+    await tokensCommand(process.argv.slice(3), (line) => console.log(line))
+    process.exit(0)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
 
 const { values } = parseArgs({
   options: {
@@ -51,26 +64,31 @@ if (!values.data || !values.projects) {
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
 const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
 delete process.env['PICREATION_TOKEN']
+const dataDir = resolve(values.data)
+const secret = adminSecret()
 
 let kernel: Kernel
 let server: Server
+let unpublish: () => Promise<void>
 try {
   kernel = await createKernel({
-    dataDir: resolve(values.data),
+    dataDir,
     projectsDir: resolve(values.projects),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     version: values['app-version'] ?? version,
     ...(values.backend ? { backend: values.backend } : {}),
+    token,
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
   })
   server = await serve(kernel, {
     host: values.host,
     port: Number(values.port),
-    token,
+    adminSecret: secret,
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
   })
+  unpublish = await publishAdmin(dataDir, server.port, secret)
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
@@ -79,13 +97,14 @@ try {
 }
 
 // A shell keeps the token to itself; its log need not have it.
-console.log(`[kernel] PiCreation ${kernel.version} on ${process.send ? server.url.replace(/\?.*$/, '') : server.url}`)
+console.log(`[kernel] PiCreation ${kernel.version} on ${process.send ? server.url : `${server.url}?token=${encodeURIComponent(token)}`}`)
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
 async function stop(): Promise<void> {
   if (stopping) return
   stopping = true
+  await unpublish()
   await server.close()
   await kernel.close()
   process.exit(0)

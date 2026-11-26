@@ -3,7 +3,7 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
-import { builtinCommands, CommandBus, type Outcome } from '@picreation/core'
+import { builtinCommands, CommandBus, type Effect, type Outcome } from '@picreation/core'
 import type { History, Request, RunState, Update } from './shared/api'
 import { FRAME, frameParamsProblem } from './shared/frame'
 import {
@@ -35,6 +35,9 @@ import { RunQueue, type Run } from './runs'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
+
+const COMMANDS = [...builtinCommands, ...appCommands]
+const EFFECTS = new Map<string, Effect>(COMMANDS.map((c) => [c.id, c.effect]))
 
 /** What a run's results have cost so far; one run's requests all go to one backend, which charges in one currency. */
 function spentOn(results: Result[]): Cost | undefined {
@@ -86,7 +89,7 @@ export class Session {
       (...args: A) => {
         if (!this.#closed) fn(...args)
       }
-    this.bus = new CommandBus([...builtinCommands, ...appCommands], {
+    this.bus = new CommandBus(COMMANDS, {
       newId,
       document: project.document,
       onListenerError: events.error,
@@ -116,6 +119,11 @@ export class Session {
 
   history(): History {
     return { undo: this.bus.undoLabel, redo: this.bus.redoLabel }
+  }
+
+  /** What the command `id` does to the project, which decides the scope a page needs to send it; undefined for none such. */
+  effectOf(id: string): Effect | undefined {
+    return EFFECTS.get(id)
   }
 
   /** Runs a request from a page as the user. Image params are checked here, since the core takes any JSON. */

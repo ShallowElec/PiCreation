@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
 import type { AskRequest, PendingAsk } from './shared/ask'
+import { ROLES, type Principal, type Scope } from './shared/auth'
 import {
   PROTOCOL,
   type BackendInfo,
@@ -26,6 +27,7 @@ import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
+const ADMIN = 'admin-secret'
 /** The smallest PNG there is: one transparent pixel. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64')
 
@@ -66,9 +68,10 @@ beforeAll(async () => {
     builtInPlugins: join(dir, 'plugins'),
     version: '1.2.3',
     backend: 'fake',
+    token: TOKEN,
   })
   backendReady = new Promise((resolve) => kernel.on('backend', (backend) => backend.ready && resolve(backend)))
-  server = await serve(kernel, { host: '127.0.0.1', port: 0, token: TOKEN, webRoot: join(dir, 'web') })
+  server = await serve(kernel, { host: '127.0.0.1', port: 0, adminSecret: ADMIN, webRoot: join(dir, 'web') })
   base = `http://127.0.0.1:${server.port}`
 })
 
@@ -78,31 +81,53 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const call = async (name: string, ...args: unknown[]) => {
-  const res = await fetch(`${base}/rpc/${name}`, { method: 'POST', headers: auth, body: JSON.stringify(args) })
+/** Calls the kernel with the launch token, or with `token`. */
+const callAs = async (token: string, name: string, ...args: unknown[]) => {
+  const res = await fetch(`${base}/rpc/${name}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify(args),
+  })
   return { status: res.status, body: (await res.json()) as unknown }
 }
+const call = (name: string, ...args: unknown[]) => callAs(TOKEN, name, ...args)
 
-/** Opens the event stream, as the page `client` when given; resolves once the kernel listens. */
-async function openStream(client?: string) {
-  const res = await fetch(`${base}/events${client ? `?client=${client}` : ''}`, { headers: auth })
+/** Makes a token through the admin channel's handlers. */
+const makeToken = async (scopes: Scope[], ttlMs: number | null = null) =>
+  (await kernel.admin('tokens.create', [{ name: '测试', kind: 'person', scopes, ttlMs }])) as { principal: Principal; token: string }
+
+/** Opens the event stream, as the page `client` when given and with `token`; resolves once the kernel listens. */
+async function openStream(client?: string, token = TOKEN, at = base) {
+  const res = await fetch(`${at}/events${client ? `?client=${client}` : ''}`, { headers: { authorization: `Bearer ${token}` } })
+  if (!res.ok) throw new Error(`the event stream was refused with ${res.status}`)
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ''
   // The stream says it is connected before anything else, so nothing the test does next can run before the kernel listens.
   while (!text.includes('\n\n')) text += (await reader.read()).value ?? ''
+  /** Every channel heard so far, in order. */
+  const heard: string[] = []
   return {
+    heard,
     /** Reads until `match` takes an event on `channel`. */
     async next<T>(channel: string, match: (payload: T) => boolean): Promise<T> {
       for (;;) {
         for (const block of text.split('\n\n').slice(0, -1)) {
           const [, name, data] = block.match(/^event: (.+)\ndata: (.+)$/) ?? []
-          if (name === channel && data && match(JSON.parse(data) as T)) return JSON.parse(data) as T
+          if (name) heard.push(name)
+          if (name === channel && data && match(JSON.parse(data) as T)) {
+            text = text.slice(text.indexOf(block) + block.length + 2)
+            return JSON.parse(data) as T
+          }
         }
         text = text.slice(text.lastIndexOf('\n\n') + 2)
         const { value, done } = await reader.read()
         if (done) throw new Error('the event stream ended')
         text += value
       }
+    },
+    /** Resolves once the kernel has ended the stream, whether cleanly or by dropping the connection. */
+    async ended(): Promise<void> {
+      for (;;) if ((await reader.read().catch(() => ({ done: true }))).done) return
     },
     close: () => reader.cancel(),
   }
@@ -191,8 +216,8 @@ describe('the HTTP layer', () => {
   })
 
   it('tells a handler which tab called, by its x-picreation-client header, and no tab for an in-process call', async () => {
-    const echo = bindCalls({ whoCalled: defineCall().returns<string | undefined>() }, { whoCalled: (ctx) => ctx.client })
-    const own = await serve({ ...kernel, dispatch: echo.dispatch }, { host: '127.0.0.1', port: 0, token: TOKEN })
+    const echo = bindCalls({ whoCalled: defineCall('view').returns<string | undefined>() }, { whoCalled: (ctx) => ctx.client })
+    const own = await serve({ ...kernel, dispatch: echo.dispatch }, { host: '127.0.0.1', port: 0 })
     try {
       const res = await fetch(`http://127.0.0.1:${own.port}/rpc/whoCalled`, {
         method: 'POST',
@@ -417,5 +442,104 @@ describe('the HTTP layer', () => {
     )
     expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'acme.keys-only', id: 'token', enabled: false }))
     expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'picreation.fake-backend', id: 'fake', enabled: true }))
+  })
+})
+
+describe('tokens and their scopes', () => {
+  const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+  const expired = { error: '访问链接已过期或无效，请向项目所有者重新获取。' }
+
+  it.each([
+    ['viewer', 'session', [], 200, undefined],
+    ['viewer', 'execute', [note], 403, 'forbidden'],
+    ['viewer', 'run', [[]], 403, 'forbidden'],
+    ['viewer', 'enablePlugin', ['acme.keys-only', true], 403, 'forbidden'],
+    ['viewer', 'listFolder', ['/'], 403, 'forbidden'],
+    ['editor', 'execute', [note], 200, undefined],
+    ['editor', 'run', [[]], 200, undefined],
+    ['editor', 'saveCredential', ['acme.keys-only', 'token', 'x'], 403, 'forbidden'],
+    ['editor', 'enablePlugin', ['acme.keys-only', true], 403, 'forbidden'],
+    ['editor', 'listFolder', ['/'], 403, 'forbidden'],
+  ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
+    const { token } = await makeToken([...ROLES[role]])
+    const { status: got, body } = await callAs(token, name, ...args)
+    expect([got, (body as { code?: string } | null)?.code]).toEqual([status, code])
+  })
+
+  it('lets a viewer load pictures and events, but not upload one', async () => {
+    const { token } = await makeToken([...ROLES.viewer])
+    const { id } = (await (await fetch(`${base}/assets`, { method: 'POST', headers: auth, body: PNG })).json()) as { id: string }
+    const headers = { authorization: `Bearer ${token}` }
+    expect((await fetch(`${base}/assets/${id}`, { headers })).status).toBe(200)
+    expect((await fetch(`${base}/assets`, { method: 'POST', headers, body: PNG })).status).toBe(403)
+    await (await openStream(undefined, token)).close()
+  })
+
+  it.each([
+    [['view', 'edit'], 'node.create', 200],
+    [['view', 'run'], 'node.create', 403],
+    [['view', 'edit'], 'node.delete', 200],
+    [['view', 'run'], 'node.delete', 403],
+    [['view'], 'no.such', 403],
+  ] as const)('maps a command’s effect to the scope execute needs: %j sending %s', async (scopes, command, status) => {
+    const { token } = await makeToken([...scopes])
+    const args = command === 'node.create' ? note.args : { ids: ['nobody'] }
+    expect((await callAs(token, 'execute', { command, args })).status).toBe(status)
+  })
+
+  it('sends a viewer only the channels it may see', async () => {
+    const { token } = await makeToken([...ROLES.viewer])
+    const viewer = await openStream(undefined, token)
+    const owner = await openStream()
+    try {
+      await call('clearDownloads')
+      await call('execute', note)
+      await owner.next('update', () => true)
+      await viewer.next('update', () => true)
+      expect(owner.heard).toContain('downloads')
+      expect(viewer.heard).not.toContain('downloads')
+    } finally {
+      await viewer.close()
+      await owner.close()
+    }
+  })
+
+  it('closes the event stream of a revoked token, and refuses the token from then on', async () => {
+    const { principal, token } = await makeToken([...ROLES.viewer])
+    const stream = await openStream(undefined, token)
+    expect((await call('revokeDevice', principal.id)).status).toBe(200)
+    await stream.ended()
+    expect(await callAs(token, 'session')).toEqual({ status: 401, body: expired })
+  })
+
+  it('closes the event stream of a token that expires, and refuses the token from then on', async () => {
+    // Only the clock and the server's sweep of its streams are faked; the sockets run as they do.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const own = await serve(kernel, { host: '127.0.0.1', port: 0 })
+    try {
+      const { token } = await makeToken([...ROLES.viewer], 60 * 60 * 1000)
+      const stream = await openStream(undefined, token, `http://127.0.0.1:${own.port}`)
+      vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000)
+      vi.advanceTimersByTime(60_000)
+      await stream.ended()
+      expect(await callAs(token, 'session')).toEqual({ status: 401, body: expired })
+    } finally {
+      await own.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['no credentials', {}, 403],
+    ['the launch token', auth, 403],
+    ['a wrong secret', { authorization: 'Admin wrong' }, 403],
+    ['the secret', { authorization: `Admin ${ADMIN}` }, 200],
+  ])('answers the admin channel only with its secret: %s', async (_, headers, status) => {
+    expect((await fetch(`${base}/admin/tokens.list`, { method: 'POST', headers, body: '[]' })).status).toBe(status)
+  })
+
+  it('offers pages no call that makes a token', async () => {
+    const request = { name: '页面', kind: 'person', scopes: ['view'], ttlMs: null }
+    expect((await call('tokens.create', request)).status).toBe(404)
   })
 })
