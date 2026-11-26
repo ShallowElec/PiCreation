@@ -298,11 +298,13 @@ const SECRET_MIN = 4
 
 /**
  * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
- * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. The strings under
- * the keys in `keep` are the user's own words, such as the description, which may well start with a slash.
+ * which is all a page needs to tell the files apart, and every occurrence of one of `secrets` masked. A string equal to
+ * one in `keep` is the user's own words, such as the description, which may well start with a slash; it is kept by
+ * value, as a backend's own form of the request puts those words under keys of its own, such as ComfyUI's `text`.
  */
-function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string> = new Set()): unknown {
+function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>): unknown {
   if (typeof value === 'string') {
+    if (keep.has(value)) return value
     const name = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
     const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
     let shown = ABSOLUTE.test(value) ? name(value) : ABSOLUTE.test(rest) ? `${prefix}${name(rest)}` : value
@@ -311,9 +313,7 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string> =
   }
   if (Array.isArray(value)) return value.map((v) => redacted(v, secrets, keep))
   if (typeof value !== 'object' || value === null) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [k, keep.has(k) && typeof v === 'string' ? v : redacted(v, secrets, keep)]),
-  )
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redacted(v, secrets, keep)]))
 }
 
 /** How long a run waits, in ms, for a backend that is still starting before it gives up. */
@@ -536,7 +536,7 @@ export class Backends {
       ...(description ? { description } : {}),
     }
     // A model's id can hold a path too, such as an imported ComfyUI workflow's.
-    return redacted(info, secrets, new Set(['prompt', 'negative'])) as typeof info
+    return redacted(info, secrets, new Set([request.prompt, request.negative])) as typeof info
   }
 
   /** What is left on the active backend's account; null when it does not tell. */

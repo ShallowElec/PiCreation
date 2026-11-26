@@ -349,7 +349,10 @@ describe('Backends', () => {
     const describe = async (_: string, request: GenerateRequest) => ({
       title: 'ComfyUI 工作流',
       format: 'comfy-api' as const,
-      body: { '1': { inputs: { image: request.init?.path, auth: 'Bearer sk-live-123456', ckpt_name: 'C:\\Models\\x.safetensors' } } },
+      body: {
+        '1': { inputs: { image: request.init?.path, auth: 'Bearer sk-live-123456', ckpt_name: 'C:\\Models\\x.safetensors' } },
+        '2': { inputs: { text: request.prompt } },
+      },
     })
     backends.attach([{ id: 'comfy', name: 'ComfyUI', plugin: 'q', version: '2.3.0' }], { describe } as unknown as BackendCalls)
     backends.catalog('comfy', {
@@ -373,7 +376,10 @@ describe('Backends', () => {
       init: { path: 'a.png' },
       control: { path: 'c.png' },
     })
-    expect(info.description?.body).toEqual({ '1': { inputs: { image: 'a.png', auth: 'Bearer ••••', ckpt_name: 'x.safetensors' } } })
+    expect(info.description?.body).toEqual({
+      '1': { inputs: { image: 'a.png', auth: 'Bearer ••••', ckpt_name: 'x.safetensors' } },
+      '2': { inputs: { text: '/imagine 灯塔' } },
+    })
   })
 
   it('refuses to run until the plugin’s credentials are filled in', async () => {
