@@ -21,6 +21,8 @@ const shell: Shell = {
     ipcRenderer.on(shellChannels.updateState, handler)
     return () => ipcRenderer.removeListener(shellChannels.updateState, handler)
   },
+  openSite: (site) => ipcRenderer.invoke(shellChannels.openSite, site),
+  clearSiteSession: (site) => ipcRenderer.invoke(shellChannels.clearSiteSession, site),
 }
 
 contextBridge.exposeInMainWorld('picreationShell', shell)

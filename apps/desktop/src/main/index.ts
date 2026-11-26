@@ -1,6 +1,7 @@
 /**
  * The Electron shell: starts the kernel as a child process, opens the window on the page the kernel serves, and adds
- * what only a desktop app has: native dialogs, the file manager, the window and menu, and updates.
+ * what only a desktop app has: native dialogs, the file manager, the window and menu, updates, and the model sites'
+ * windows (`browser.ts`).
  */
 import { execFile, fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -11,10 +12,11 @@ import { promisify } from 'node:util'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
-import type { Install } from '@picreation/kernel/shared/api'
+import type { Calls, Install } from '@picreation/kernel/shared/api'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type UpdatePreferences } from '../shared/shell'
+import { siteBrowser } from './browser'
 import { trackSessions } from './proxy'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
@@ -36,6 +38,16 @@ async function callKernel<T>(path: string, authorization: string, args: unknown[
   if (!res.ok) throw new Error((body as { error?: string }).error ?? `内核返回了 ${res.status}`)
   return body as T
 }
+
+/** Calls the kernel with the launch token, as the page does. */
+const rpc = <K extends keyof Calls>(name: K, ...args: Parameters<Calls[K]>) =>
+  callKernel<Awaited<ReturnType<Calls[K]>>>(`rpc/${name}`, `Bearer ${token}`, args)
+
+const sites = siteBrowser({
+  siteRules: () => rpc('siteRules'),
+  siteStep: (...args) => rpc('siteStep', ...args),
+  downloadModel: (request) => rpc('downloadModel', request),
+})
 
 const rollbackKernel: RollbackKernel = {
   previous: () => callKernel<Install | null>('rpc/installs', `Bearer ${token}`, []),
@@ -193,6 +205,8 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.previous, () => updates.previous())
   ipcMain.handle(shellChannels.rollback, () => updates.rollback())
   ipcMain.handle(shellChannels.resumeUpdates, () => updates.resume())
+  ipcMain.handle(shellChannels.openSite, (_event, site: unknown) => sites.open(site))
+  ipcMain.handle(shellChannels.clearSiteSession, (_event, site: unknown) => sites.clear(site))
 }
 
 async function openWindow(port: number, token: string): Promise<void> {
@@ -215,6 +229,7 @@ async function openWindow(port: number, token: string): Promise<void> {
   })
   const opened = window
   opened.once('ready-to-show', () => opened.show())
+  opened.on('closed', () => sites.close())
   // The window only ever shows our own page: no pop-ups, no navigating away. Loading that page again is allowed, since
   // the page reloads itself when another project opens.
   // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.

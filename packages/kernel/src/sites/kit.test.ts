@@ -1,7 +1,7 @@
 import { readSite, type Site } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import type { SiteAnswer } from '../shared/sites'
-import { isDownloadStart, matchPage, shellRule, step, type KitOffer } from './kit'
+import { isDownloadStart, type SiteAnswer } from '../shared/sites'
+import { matchPage, shellRule, step, type KitOffer } from './kit'
 
 const SHA = 'AB'.repeat(32)
 

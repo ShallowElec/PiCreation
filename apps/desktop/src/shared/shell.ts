@@ -1,6 +1,6 @@
 /**
  * What the Electron shell adds to the page, as `window.picreationShell`: native dialogs, the file manager, the system
- * clipboard and dragging files out, its own versions and updates. A browser has no shell, and the page does without it. The shell always runs its own kernel
+ * clipboard and dragging files out, its own versions and updates, and the model sites' windows. A browser has no shell, and the page does without it. The shell always runs its own kernel
  * on the same machine, so the paths it picks are paths the kernel can open.
  */
 import type { Preferences } from '@picreation/kernel/shared/api'
@@ -51,6 +51,13 @@ export interface Shell {
   /** Forgets the pin, or gives up a rollback waiting to restart, and updates again on the user's channel. */
   resumeUpdates(): Promise<void>
   onUpdates(listener: (state: UpdateState) => void): () => void
+  /**
+   * Opens model site `site`, one a plugin turned on describes, in a window of its own, or brings it to the front; a
+   * model's page there offers to download it into the library.
+   */
+  openSite(site: string): Promise<void>
+  /** Signs the app out of model site `site`: forgets its window's cookies, storage and cache. */
+  clearSiteSession(site: string): Promise<void>
 }
 
 export const shellChannels = {
@@ -67,4 +74,6 @@ export const shellChannels = {
   rollback: 'updates:rollback',
   resumeUpdates: 'updates:resume',
   updateState: 'updates:state',
+  openSite: 'site:open',
+  clearSiteSession: 'site:clear',
 } as const

@@ -8,10 +8,14 @@ const kernel = `http://127.0.0.1:${kernelPort}`
 
 export default defineConfig({
   main: {},
-  // A sandboxed preload cannot load ES modules, so it is built as one CommonJS file.
+  // A sandboxed preload cannot load ES modules, so each is built as one CommonJS file: the app window's, and the model
+  // sites' button.
   preload: {
     build: {
-      rollupOptions: { input: { index: 'src/preload/index.ts' }, output: { format: 'cjs', entryFileNames: '[name].cjs' } },
+      rollupOptions: {
+        input: { index: 'src/preload/index.ts', site: 'src/preload/site.ts' },
+        output: { format: 'cjs', entryFileNames: '[name].cjs' },
+      },
     },
   },
   renderer: {

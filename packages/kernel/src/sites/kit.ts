@@ -80,11 +80,6 @@ export function shellRule(rule: Site): SiteShellRule {
   return { id: rule.id, name: rule.name, home: rule.home, hosts: rule.hosts, signIn: rule.signIn ?? [], downloads: rule.downloads ?? [] }
 }
 
-/** Whether `url` is one of the site's download addresses, whose redirect elsewhere leads to the file. */
-export function isDownloadStart(rule: Site, url: string): boolean {
-  return onHosts(url, rule.hosts) && (rule.downloads ?? []).some((pathname) => pattern({ pathname }).test(url))
-}
-
 /** `value` as an https URL on the site's hosts with no user name or password in it, else undefined. */
 function siteUrl(rule: Site, value: unknown): string | undefined {
   const url = typeof value === 'string' ? URL.parse(value) : null
