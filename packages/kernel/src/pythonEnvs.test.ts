@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,11 +39,16 @@ interface Call {
 }
 
 let home: string
+/** The app's Python: an empty file, since only the fake uv is ever run. */
+let python: string
 let children: ChildProcess[]
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'picreation-envs-'))
   children = []
   await cp(join(TEST, 'fixtures/envs'), join(home, 'plugin/python'), { recursive: true })
+  python = join(await realpath(home), 'python/bin/python3.12')
+  await mkdir(dirname(python), { recursive: true })
+  await writeFile(python, '')
 })
 afterEach(async () => {
   for (const child of children) child.kill()
@@ -57,6 +62,8 @@ function make(
     fail?: string[]
     stale?: boolean
     hang?: boolean
+    /** The version of the app's Python, 3.12.7 unless given. */
+    version?: string
     started?: (child: ChildProcess) => void
     changed?: (list: EnvInfo[]) => void
   } = {},
@@ -64,7 +71,7 @@ function make(
   const envs = new PythonEnvs({
     root: join(home, 'envs'),
     cache: join(home, 'uv-cache'),
-    python: async () => '/opt/python3.12/bin/python3',
+    python: async () => ({ path: python, version: options.version ?? '3.12.7' }),
     uv: async () => 'uv',
     net: {
       env: async () => ({ HTTPS_PROXY: 'http://proxy:8080' }),
@@ -109,15 +116,15 @@ it('installs with a venv, a hashed export and one hashed wheels-only pip install
   const { envs, declare } = make()
   await declare()
   await envs.install(PLUGIN, 'diffusers')
-  const python = envs.python(PLUGIN, 'diffusers')!
-  const dir = envDir(python)
+  const own = envs.python(PLUGIN, 'diffusers')!
+  const dir = envDir(own)
   const project = join(home, 'plugin/python/')
   const ran = await calls()
   expect(ran.map((c) => c.args)).toEqual([
-    ['venv', '--python', '/opt/python3.12/bin/python3', dir],
+    ['venv', '--python', python, dir],
     ['export', '--frozen', '--no-dev', '--no-emit-project', '--format', 'requirements-txt', '--extra', 'cu130', '--project', project],
-    ['pip', 'install', '--require-hashes', '--no-build', '--no-deps', '--python', python, '--index-url', PYPI, '-r', expect.any(String)],
-    ['pip', 'install', '--require-hashes', '--no-build', '--no-deps', '--python', python, '--index-url', TORCH, '-r', expect.any(String)],
+    ['pip', 'install', '--require-hashes', '--no-build', '--no-deps', '--python', own, '--index-url', PYPI, '-r', expect.any(String)],
+    ['pip', 'install', '--require-hashes', '--no-build', '--no-deps', '--python', own, '--index-url', TORCH, '-r', expect.any(String)],
     ['cache', 'prune'],
   ])
   const env = { UV_NO_CONFIG: '1', UV_CACHE_DIR: join(home, 'uv-cache'), UV_PYTHON_DOWNLOADS: 'never', HTTPS_PROXY: 'http://proxy:8080' }
@@ -145,15 +152,26 @@ it('tries the next index when a mirror fails, the canonical one last', async () 
   expect(state(envs)).toBe('ready')
 })
 
-it('takes an environment made from an older uv.lock as outdated and gives no python for it', async () => {
+it.each([
+  { change: 'its uv.lock changed', after: () => appendFile(join(home, 'plugin/python/uv.lock'), '\n') },
+  { change: 'the Python it was made from is gone', after: () => rm(python) },
+])('takes an environment as outdated and gives no python for it once $change', async ({ after }) => {
   const first = make()
   await first.declare()
   await first.envs.install(PLUGIN, 'diffusers')
-  await appendFile(join(home, 'plugin/python/uv.lock'), '\n')
+  await after()
   const restarted = make()
   await restarted.declare()
   expect(state(restarted.envs)).toBe('outdated')
   expect(restarted.envs.python(PLUGIN, 'diffusers')).toBeNull()
+})
+
+it('refuses in words to build with a Python of another version than the environment names', async () => {
+  const { envs, declare } = make({ version: '3.11.9' })
+  await declare()
+  await envs.install(PLUGIN, 'diffusers')
+  expect(envs.list()[0]).toMatchObject({ state: 'failed', problem: expect.stringMatching(/需要 Python 3\.12.*Python 3\.11\.9/) })
+  expect(await calls()).toEqual([])
 })
 
 it('repairs by deleting the environment and building it again', async () => {

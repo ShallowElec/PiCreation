@@ -13,7 +13,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -38,7 +38,7 @@ export interface EnvInfo {
   id: string
   name: string
   note?: string
-  /** `outdated`: made from an older lock than the plugin has now. */
+  /** `outdated`: made from an older lock than the plugin has now, or the Python it was made from is gone. */
   state: 'absent' | 'installing' | 'ready' | 'outdated' | 'failed'
   progress?: { fraction: number; phase: string }
   /** Why the last install failed. */
@@ -55,8 +55,8 @@ export interface EnvDeps {
   root: string
   /** uv's cache, shared by every environment and on the same disk as `root`, so uv links files instead of copying. */
   cache: string
-  /** The app's Python (the `python` component). */
-  python(): Promise<string>
+  /** The app's Python (the `python` component) and its version, e.g. '3.12.7'. */
+  python(): Promise<{ path: string; version: string }>
   /** The `uv` component. */
   uv(): Promise<string>
   net: {
@@ -75,7 +75,10 @@ interface Marker {
   /** SHA-256 of the uv.lock it was made from. */
   lock: string
   extra: string | null
+  /** The major and minor version of the Python it was made from, e.g. '3.12'. */
   python: string
+  /** That Python's real path, which the environment cannot run without. */
+  interpreter: string
 }
 
 interface Pointer {
@@ -106,6 +109,8 @@ interface Env {
   pointer: Pointer
   /** The markers of the directories `pointer` names that are complete. */
   markers: Map<string, Marker>
+  /** Those of the directories in `markers` whose Python was gone when they were last looked at. */
+  lost: Set<string>
   job?: Job
   problem?: string
   /** Settles when the last install, repair, remove or rollback asked for has ended: they run one at a time, in order. */
@@ -131,6 +136,16 @@ async function readJson<T>(file: string): Promise<T | null> {
     return JSON.parse(await readFile(file, 'utf8')) as T
   } catch (error) {
     if ((error as { code?: string }).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return false
     throw error
   }
 }
@@ -249,6 +264,7 @@ export class PythonEnvs {
         lock: '',
         pointer: {},
         markers: new Map(),
+        lost: new Set(),
         queue: Promise.resolve(),
         pending: 0,
       }
@@ -265,11 +281,15 @@ export class PythonEnvs {
     env.lock = sha256(await readFile(join(env.project, 'uv.lock')))
     env.pointer = (await readJson<Pointer>(this.#pointerFile(env))) ?? {}
     env.markers.clear()
+    env.lost.clear()
     for (const name of await entries(folder)) {
       if (!isEnvDir(env.spec.id, name) || name === env.job?.dir) continue
       const marker = await readJson<Marker>(join(folder, name, MARKER))
       if (!marker) await rm(join(folder, name), { recursive: true, force: true })
-      else if (name === env.pointer.active || name === env.pointer.previous) env.markers.set(name, marker)
+      else if (name === env.pointer.active || name === env.pointer.previous) {
+        env.markers.set(name, marker)
+        if (!(await exists(marker.interpreter))) env.lost.add(name)
+      }
     }
   }
 
@@ -284,25 +304,31 @@ export class PythonEnvs {
       id: spec.id,
       name: spec.name,
       ...(spec.note ? { note: spec.note } : {}),
-      previous: env.pointer.previous !== undefined && env.markers.has(env.pointer.previous),
+      previous: this.#usable(env, env.pointer.previous),
     }
     if (job) return { ...base, state: 'installing', progress: { fraction: job.fraction, phase: job.phase } }
-    const active = env.pointer.active && env.markers.get(env.pointer.active)
+    const { active } = env.pointer
     const told = problem ? { problem } : {}
-    if (!active) return { ...base, state: problem ? 'failed' : 'absent', ...told }
+    if (!active || !env.markers.has(active)) return { ...base, state: problem ? 'failed' : 'absent', ...told }
     return { ...base, state: this.#current(env, active) ? 'ready' : 'outdated', ...told }
   }
 
-  #current(env: Env, marker: Marker): boolean {
-    return marker.lock === env.lock && marker.python === env.spec.python
+  /** Whether `name` is a complete environment whose Python is still there. */
+  #usable(env: Env, name: string | undefined): name is string {
+    return name !== undefined && env.markers.has(name) && !env.lost.has(name)
+  }
+
+  /** Whether `name` is usable and was made from the plugin's lock for the Python version it names. */
+  #current(env: Env, name: string): boolean {
+    const marker = env.markers.get(name)
+    return !!marker && !env.lost.has(name) && marker.lock === env.lock && marker.python === env.spec.python
   }
 
   /** The active environment's Python, or null without one or when it was made from another lock than the plugin's. */
   python(plugin: string, id: string): string | null {
     const env = this.#env(plugin, id)
     const { active, chosen } = env.pointer
-    const marker = active && env.markers.get(active)
-    if (!marker || !(chosen || this.#current(env, marker))) return null
+    if (!this.#usable(env, active) || !(chosen || this.#current(env, active))) return null
     return pythonIn(join(this.#folder(env), active))
   }
 
@@ -333,6 +359,7 @@ export class PythonEnvs {
       await rm(this.#pointerFile(env), { force: true })
       env.pointer = {}
       env.markers.clear()
+      env.lost.clear()
       delete env.problem
       this.#emit()
     })
@@ -350,7 +377,7 @@ export class PythonEnvs {
       const { active, previous } = env.pointer
       if (active) await rm(join(this.#folder(env), active), { recursive: true, force: true })
       env.markers.delete(active ?? '')
-      env.pointer = previous && env.markers.has(previous) ? { previous } : {}
+      env.pointer = this.#usable(env, previous) ? { previous } : {}
       await mkdir(this.#folder(env), { recursive: true })
       await writeJson(this.#pointerFile(env), env.pointer)
       if ((await this.#start(env, false)) !== 'failed') return
@@ -365,8 +392,8 @@ export class PythonEnvs {
     if (env.pending) throw new Error('运行环境正在安装、修复或删除，完成后才能回退')
     await this.#queue(env, async () => {
       const { active, previous } = env.pointer
-      if (!previous || !env.markers.has(previous)) throw new Error('没有可以回退到的上一个运行环境')
-      env.pointer = { active: previous, ...(active && env.markers.has(active) ? { previous: active } : {}), chosen: true }
+      if (!this.#usable(env, previous)) throw new Error('没有可以回退到的上一个运行环境')
+      env.pointer = { active: previous, ...(this.#usable(env, active) ? { previous: active } : {}), chosen: true }
       await writeJson(this.#pointerFile(env), env.pointer)
       delete env.problem
       this.#emit()
@@ -413,7 +440,14 @@ export class PythonEnvs {
     const lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
     env.lock = sha256(lock)
     const extra = spec.torch ? await this.#torchExtra(env) : null
-    const key = sha256(`${env.lock}\n${extra ?? ''}\n${spec.python}`)
+    const found = await this.#deps.python()
+    const version = /^\d+\.\d+/.exec(found.version)?.[0]
+    if (version !== spec.python)
+      throw new Error(`${spec.name}需要 Python ${spec.python}，应用找到的是 Python ${found.version}（${found.path}）`)
+    // The file itself, not a link such as python3 that an upgrade points at another version: that upgrade removes the
+    // file, which is how an environment made from it is found to be broken.
+    const python = await realpath(found.path)
+    const key = sha256(`${env.lock}\n${extra ?? ''}\n${version}\n${python}`)
     const name = `${spec.id}-${key.slice(0, 12)}`
     const dir = join(this.#folder(env), name)
     const built = await readJson<Marker>(join(dir, MARKER))
@@ -421,7 +455,7 @@ export class PythonEnvs {
     job.dir = name
     await rm(dir, { recursive: true, force: true })
     await mkdir(this.#folder(env), { recursive: true })
-    const [uv, python, proxy] = await Promise.all([this.#deps.uv(), this.#deps.python(), this.#deps.net.env()])
+    const [uv, proxy] = await Promise.all([this.#deps.uv(), this.#deps.net.env()])
     const inherited = Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith('UV_'))
     const vars: Record<string, string> = {
       ...(Object.fromEntries(inherited) as Record<string, string>),
@@ -463,7 +497,7 @@ export class PythonEnvs {
     } finally {
       await rm(temp, { recursive: true, force: true })
     }
-    const marker: Marker = { key, lock: env.lock, extra, python: spec.python }
+    const marker: Marker = { key, lock: env.lock, extra, python: version, interpreter: python }
     await writeJson(join(dir, MARKER), marker)
     // Complete now: whatever fails from here on must not delete it.
     delete job.dir
@@ -498,11 +532,13 @@ export class PythonEnvs {
 
   async #activate(env: Env, name: string, marker: Marker): Promise<void> {
     const { active, previous } = env.pointer
-    const kept = active && active !== name && env.markers.has(active) ? active : previous !== name ? previous : undefined
+    const kept =
+      active !== name && this.#usable(env, active) ? active : previous !== name && this.#usable(env, previous) ? previous : undefined
     env.pointer = { active: name, ...(kept ? { previous: kept } : {}) }
     await writeJson(this.#pointerFile(env), env.pointer)
     for (const old of env.markers.keys()) if (old !== kept) env.markers.delete(old)
     env.markers.set(name, marker)
+    env.lost.delete(name)
     const folder = this.#folder(env)
     for (const other of await readdir(folder))
       if (isEnvDir(env.spec.id, other) && other !== name && other !== kept) await rm(join(folder, other), { recursive: true, force: true })
