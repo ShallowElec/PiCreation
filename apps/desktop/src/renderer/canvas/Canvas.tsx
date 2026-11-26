@@ -7,21 +7,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
-import { api } from '../bridge'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
 import { useKeymap, useWhenContext } from '../registry'
 import { useStore, type Store } from '../store'
-import { toast } from '../toast'
-import { clampZoom, PERSPECTIVE, toScreen, toWorld, zoomAt, type Camera, type Point, type Rect } from './camera'
+import { PERSPECTIVE, toScreen, toWorld, zoomAt } from './camera'
 import { copy } from './clipboard'
-import { besides, cardRect, intersects, nodeRect } from './geometry'
+import { cardRect, intersects, nodeRect } from './geometry'
 import { incoming } from './incoming'
 import { openDelivery } from '../chrome/ExportCard'
-import { settle, type Awaiting } from './awaiting'
 import { editFrame } from './EditLayer'
-import { statusLine, type NodeActions } from './ImageNode'
-import { LAYERS, type Flight } from './Layers'
+import { statusLine } from './ImageNode'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
@@ -30,9 +26,11 @@ import { NodesLayer } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { createIndex } from './spatial'
 import { Mount } from './Mount'
-import { othersOf } from './RecipeBar'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
+import { useDepthCards } from './hooks/useDepthCards'
+import { useDraft } from './hooks/useDraft'
+import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
 import { NOTHING, useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { usePositionGlide } from './hooks/usePositionGlide'
@@ -42,14 +40,6 @@ import { useView, type View } from './view'
 
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
-/** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
-const EDIT_BOTTOM = 150
-const EDIT_SIDE = 380
-
-const draftRect = (d: act.Draft): Rect => {
-  const h = (act.NODE_SIZE * d.recipe.height) / d.recipe.width
-  return { x: d.at.x - act.NODE_SIZE / 2, y: d.at.y - h / 2, w: act.NODE_SIZE, h }
-}
 
 export function Canvas({ store, view }: { store: Store; view: View }) {
   const doc = useStore(store, (s) => s.doc)
@@ -61,21 +51,13 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
   const gestureState = useGesture()
   const { gesture, gestureRef, pointer } = gestureState
-  const [draft, setDraftState] = useState<act.Draft | null>(null)
-  // Detail cards out of the open picture's stack, or on their way back into it.
-  const [pulled, setPulled] = useState<Flight[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
-  // The draft is read right after a field's blur has changed it, before React renders again.
-  const draftRef = useRef<act.Draft | null>(null)
 
-  /**
-   * The picture being edited on its own (the third layer), the step chosen on its timeline, and where the camera was
-   * before it pushed in, to go back to.
-   */
-  const [editing, setEditing] = useState<{ node: string; step: string | null; back: Camera } | null>(null)
+  const editState = useEditing()
+  const { editing, editingRef, setEditing } = editState
   /** The pictures being compared side by side, in canvas order; null when not comparing. */
   const [comparing, setComparing] = useState<string[] | null>(null)
   const comparingRef = useRef(comparing)
@@ -91,8 +73,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     const made = Object.values(store.state.doc.nodes).some((n) => (readImage(n)?.results.length ?? 0) > 0)
     setOnboarding(!made)
   }, [library, onboarding, store])
-  const editingRef = useRef(editing)
-  editingRef.current = editing
 
   const items = useMemo(
     () =>
@@ -174,86 +154,16 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const solo = only && byId.has(only) ? only : null
   const soloFrame = only && frameById.has(only) ? only : null
 
-  const setDraft = useCallback((next: act.Draft | null) => {
-    draftRef.current = next
-    setDraftState(next)
-  }, [])
-  const changeDraft = useCallback(
-    (update: (d: act.Draft) => act.Draft) => {
-      if (draftRef.current) setDraft(update(draftRef.current))
-    },
-    [setDraft],
-  )
-  /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
-  const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
-  /**
-   * The other models picked in a picture's bar to make its recipe with too, by picture; kept here, since the bar goes
-   * away while the picture is dragged or the canvas moves.
-   */
-  const [picks, setPicks] = useState<Record<string, act.ModelPick[]>>({})
-  /**
-   * Makes picture `id` with its own model and with each of `others`, each into a picture of its own, and selects them.
-   * A picture's picks are spent once it runs with them.
-   */
-  const runModels = useCallback(
-    async (id: string, others: act.ModelPick[]) => {
-      const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
-      const ids = await act.runWithModels(store, id, others)
-      if (!ids.length) {
-        // Nothing ran: the picture stays selected with its picks, as a new picture's draft had them, to try again.
-        setPicks((p) => ({ ...p, [id]: others }))
-        setSelection(new Set([id]))
-        return
-      }
-      setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
-      setSelection(new Set(ids))
-      if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })
-    },
-    [store],
-  )
-  /** Runs picture `id` as its run button does: with the other models picked in its bar too, when it has any. */
-  const runPicture = (id: string) => {
-    const recipe = readImage(store.state.doc.nodes[id])?.recipe
-    const others = recipe ? othersOf(picks[id], recipe, store.state.backend) : []
-    if (others.length) void runModels(id, others)
-    else void act.run(store, [id])
-  }
-  // A deleted picture's picks go with it.
-  useEffect(
-    () =>
-      setPicks((p) => {
-        const kept = Object.entries(p).filter(([id]) => byId.has(id))
-        return kept.length === Object.keys(p).length ? p : Object.fromEntries(kept)
-      }),
-    [byId],
-  )
-  /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
-  const finishDraft = useCallback(
-    async (start: boolean, others: act.ModelPick[] = []) => {
-      // Sends what is still being typed into the draft.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      const d = draftRef.current
-      if (!d) return
-      if (!d.recipe.prompt.trim()) {
-        if (start) toast('先写一句描述')
-        else setDraft(null)
-        return
-      }
-      setDraft(null)
-      const several = start && others.length > 0
-      const id = await act.createPicture(store, d, start && !several)
-      if (id && several) await runModels(id, others)
-      else if (id) setSelection(new Set([id]))
-    },
-    [store, setDraft, runModels],
-  )
-  const startDraft = useCallback(
-    (at: Point, inputs: act.Draft['inputs'] = []) => {
-      setSelection(NOTHING)
-      setDraft({ at, recipe: act.newRecipe(store), inputs })
-    },
-    [store, setDraft],
-  )
+  const drafts = useDraft({
+    store,
+    runs,
+    byId,
+    selection,
+    setSelection,
+    elsewhere: !!(openNode || editing || comparing),
+    compare: setComparing,
+  })
+  const { draft, draftRef, ghost, startDraft, finishDraft, cancelDraft, runPicture } = drafts
 
   const placed = usePositionGlide(view, gestureRef, gesture, { byId, frameById, cardById })
   const { rectOf } = placed
@@ -293,163 +203,26 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     projectsRef,
   })
 
-  const actions: NodeActions = useMemo(
-    () => ({
-      run: (id) => void act.run(store, [id]),
-      cancel: (id) => void api.cancel(id),
-    }),
-    [store],
-  )
-  const variant = useCallback(
-    (id: string) => void act.createVariant(store, id).then((created) => created && setSelection(new Set([created]))),
-    [store],
-  )
-  /** With the 3D view off, the detail tab open in a picture's bar; it closes when another picture is selected. */
-  const [details, setDetails] = useState<{ id: string; tab: number | null }>({ id: '', tab: null })
-  const openDepth = useCallback(
-    (id: string) => {
-      if (!readImage(store.state.doc.nodes[id])?.recipe) return
-      if (store.state.preferences.depthView) view.openDepth(id, 1)
-      else setDetails((d) => ({ id, tab: d.id === id ? (d.tab ?? 1) : 1 }))
-    },
-    [store, view],
-  )
-  /** Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline. */
-  const enterEdit = useCallback(
-    (id: string) => {
-      const rect = itemsRef.current.get(id)?.rect
-      if (!rect) return
-      const { w, h } = view.viewport
-      // Centred, with the room the step's settings take on the right kept on the left too, so the picture never moves
-      // when a step is chosen and stays the middle of the window.
-      const area = { x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 }
-      const z = clampZoom(Math.min(area.w / rect.w, area.h / rect.h))
-      setSelection(new Set([id]))
-      setEditing({ node: id, step: null, back: view.camera })
-      view.glide({ x: area.x + area.w / 2 - (rect.x + rect.w / 2) * z, y: area.y + area.h / 2 - (rect.y + rect.h / 2) * z, z }, 420)
-    },
-    [view],
-  )
-  const exitEdit = useCallback(() => {
-    const e = editingRef.current
-    if (!e) return
-    setEditing(null)
-    view.glide(e.back, 420)
-  }, [view])
+  const { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom } = useEditMode({
+    store,
+    view,
+    state: editState,
+    rootRef,
+    itemsRef,
+    items,
+    byId,
+    solo,
+    drafting: draft !== null,
+    still: gesture === null,
+    setSelection,
+    startDraft,
+  })
 
-  /** A new picture beside `id`, with `id` as its reference. */
-  const drawFrom = useCallback(
-    (id: string) => {
-      const item = byId.get(id)
-      if (!item) return
-      const recipe = act.newRecipe(store)
-      const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
-      const at = besides(
-        item.rect,
-        size,
-        items.map((i) => i.rect),
-      )
-      setSelection(NOTHING)
-      setDraft({ at: { x: at.x + size.w / 2, y: at.y + size.h / 2 }, recipe, inputs: [{ from: id, role: 'reference' }] })
-    },
-    [byId, items, store, setDraft],
-  )
-  // A bar that opens partly off screen, or under the corner buttons, brings the camera along until it is all in sight.
-  // Only once per opening, or per detail tab unfolded in it: the bar shows when the press that selected the picture
-  // ends, and later pans are the user's. A bar taller than the window keeps its top in sight.
-  const drafting = draft !== null
-  const still = gesture === null
-  const barChecked = useRef<string | null>(null)
-  useLayoutEffect(() => {
-    const key = drafting ? 'draft' : solo === null ? null : `${solo}:${details.id === solo ? details.tab : null}`
-    if (key === null) barChecked.current = null
-    if (barChecked.current === key) return
-    const bar = rootRef.current?.querySelector('.bar')?.getBoundingClientRect()
-    if (!bar) return
-    barChecked.current = key
-    const { w, h } = view.viewport
-    const margin = { side: 24, bottom: 64 }
-    const dx = Math.max(0, bar.right - (w - margin.side)) || Math.min(0, bar.left - margin.side)
-    // The minimap holds the bottom-right corner: a bar that reaches over it stops above it.
-    const map = rootRef.current?.querySelector('.minimap')?.getBoundingClientRect()
-    const floor = map && bar.right - dx > map.left ? map.top - 12 : h - margin.bottom
-    const dy = Math.min(Math.max(0, bar.bottom - floor), Math.max(0, bar.top - margin.side))
-    if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
-  }, [solo, drafting, still, view, details])
-
-  const focusLayer = useCallback(
-    (i: number) => {
-      view.focusLayer(Math.max(0, Math.min(LAYERS.length - 1, i)))
-    },
-    [view],
-  )
-
-  // The card the camera faces is out of the stack; the others go back. Only once the depth is fully open, so a card
-  // leaves from where it is seen to sit.
-  const settled = useView(view, (v) => (v.open?.depth ?? 0) >= 1)
-  const pulledRef = useRef(pulled)
-  pulledRef.current = pulled
-  const leaving = useRef(false)
-  useEffect(() => {
-    if (layer === null || !settled || leaving.current) return
-    setPulled((ps) => [
-      ...ps.filter((p) => p.layer !== layer).map((p) => ({ ...p, out: false })),
-      ...(layer > 0 ? [{ layer, out: true }] : []),
-    ])
-  }, [layer, settled])
-  useEffect(() => {
-    if (!openNode) {
-      setPulled([])
-      leaving.current = false
-    }
-  }, [openNode])
-  useEffect(() => {
-    view.beforeClose = () => {
-      if (!pulledRef.current.some((p) => p.out)) return false
-      leaving.current = true
-      setPulled((ps) => ps.map((p) => ({ ...p, out: false })))
-      return true
-    }
-    return () => {
-      view.beforeClose = null
-    }
-  }, [view])
-  const back = useCallback(
-    (i: number) => {
-      // Cards that arrive in the same frame each see the list the one before left.
-      setPulled((ps) => {
-        const rest = ps.filter((p) => p.layer !== i || p.out)
-        if (leaving.current && rest.length === 0) {
-          leaving.current = false
-          queueMicrotask(() => view.closeDepth(340, true))
-        }
-        return rest
-      })
-    },
-    [view],
-  )
+  const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer })
 
   useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
 
   const { landing, socketUnder } = useLinking({ view, doc, backend, items, byId, hidden })
-
-  // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
-  // opened, edited or compared or a new one started, and on every run's progress, which is when a panel open over the
-  // canvas is seen; any of these while they wait drops them for good, as does selecting something else.
-  useEffect(() => {
-    if (!awaiting) return
-    const now = settle(awaiting, {
-      selection,
-      runs,
-      results: (id) => byId.get(id)?.p.results.length ?? 0,
-      elsewhere: !!(openNode || editing || comparing || draft) || document.documentElement.dataset['modal'] !== undefined,
-    })
-    if (!now) setAwaiting(null)
-    else if ('compare' in now) {
-      setAwaiting(null)
-      setComparing(now.compare)
-    } else if (now.wait !== awaiting) setAwaiting(now.wait)
-  }, [awaiting, selection, runs, byId, openNode, editing, comparing, draft])
 
   const bring = useBringIn({
     store,
@@ -463,10 +236,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     comparingRef,
     draftRef,
     setSelection,
-    draftWords: (at, text) => {
-      setSelection(NOTHING)
-      setDraft({ at, recipe: act.newRecipe(store, text), inputs: [] })
-    },
+    draftWords: (at, text) => startDraft(at, [], act.newRecipe(store, text)),
     socketUnder,
     local,
   })
@@ -488,7 +258,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       editing: inEdit,
       depth: inDepth,
       library: inLibrary,
-      cancelDraft: () => setDraft(null),
+      cancelDraft,
       exitEdit,
       closeDepth: () => view.closeDepth(),
       leaveLibrary: () => store.set({ library: false }),
@@ -622,7 +392,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     return !!p && statusLine(p, runs.get(id), freshness(doc, id)) !== null
   }
 
-  const ghost = draft ? draftRect(draft) : null
   const edges = lines(doc, hidden, rectOf, draft, ghost)
   const link = gesture?.kind === 'link' ? gesture : null
   const openItem = openNode ? byId.get(openNode) : undefined
@@ -704,9 +473,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 view={view}
                 draft={draft}
                 ghost={ghost}
-                changeDraft={changeDraft}
+                changeDraft={drafts.changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
-                cancelDraft={() => setDraft(null)}
+                cancelDraft={cancelDraft}
                 solo={solo}
                 rectOf={rectOf}
                 depth={!!openNode}
@@ -716,9 +485,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 variant={variant}
                 openDepth={openDepth}
                 drawFrom={drawFrom}
-                picks={picks}
-                setPicks={setPicks}
-                runModels={(id, others) => void runModels(id, others)}
+                picks={drafts.picks}
+                setPicks={drafts.setPicks}
+                runModels={(id, others) => void drafts.runModels(id, others)}
                 editing={editing}
                 byId={byId}
                 guides={gesture?.kind === 'move' ? gesture.guides : null}
@@ -747,7 +516,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         mapFrames={mapFrames}
         mapSelected={mapSelected}
         editing={editing}
-        onStep={(step) => setEditing((e) => (e ? { ...e, step } : e))}
+        onStep={chooseStep}
         exitEdit={exitEdit}
         comparing={comparing}
         closeCompare={() => setComparing(null)}
@@ -759,11 +528,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         back={back}
         onboarding={!projects.shown && onboarding}
         onboardingDone={() => setOnboarding(false)}
-        onFirstPicture={() => {
-          setSelection(NOTHING)
-          const recipe = { ...act.newRecipe(store), prompt: FIRST_PROMPT }
-          setDraft({ at: toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), recipe, inputs: [] })
-        }}
+        onFirstPicture={() =>
+          startDraft(toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 - 40 }), [], {
+            ...act.newRecipe(store),
+            prompt: FIRST_PROMPT,
+          })
+        }
       />
     </div>
   )
