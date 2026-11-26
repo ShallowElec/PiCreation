@@ -104,16 +104,23 @@ function siteUrl(rule: Site, value: unknown): string | undefined {
 const COMPANIONS = new Set(['.json', '.txt', '.model'])
 /** One part of weights split in several: the name, the part, how many there are, and the format. */
 const PART = /^(.+)-(\d{5})-of-(\d{5})\.(safetensors|bin)$/
+/** Pickled weights under the names diffusers and transformers load, as older diffusers folders have only these. */
+const PICKLED_WEIGHTS = /^(diffusion_pytorch_model|pytorch_model)(\.[^.]+)?\.bin$/
+/** What every diffusers component folder holds, and a folder of other files, such as ComfyUI's `text_encoders/`, does not. */
+const COMPONENT_CONFIGS = new Set(['config.json', 'scheduler_config.json', 'tokenizer_config.json', 'preprocessor_config.json'])
 
 const extensionOf = (path: string) => /\.[^./]+$/.exec(path)?.[0].toLowerCase() ?? ''
 const isModelFile = (path: string) => Object.hasOwn(MODEL_FORMATS, extensionOf(path))
 
+/** Weights that come only in a group: parts, and `.bin` weights under a name diffusers loads. */
+const isGroupWeight = (path: string) => PART.test(posix.basename(path)) || PICKLED_WEIGHTS.test(posix.basename(path))
+
 /**
  * Whether a file of this path may be downloaded: a model file, or, as one of a group's files, also a config, a
- * tokenizer file or a part in `.bin`, which are no model on their own.
+ * tokenizer file or weights in `.bin`, which are no model on their own.
  */
 export function mayDownload(path: string, inGroup: boolean): boolean {
-  return isModelFile(path) || (inGroup && (COMPANIONS.has(extensionOf(path)) || PART.test(posix.basename(path))))
+  return isModelFile(path) || (inGroup && (COMPANIONS.has(extensionOf(path)) || isGroupWeight(path)))
 }
 
 /**
@@ -198,7 +205,7 @@ async function offeredFile(rule: Site, spec: FileRule, item: unknown, variables:
 }
 
 const { basename, dirname } = posix
-const isWeight = (file: OfferedFile) => isModelFile(file.path) || PART.test(basename(file.path))
+const isWeight = (file: OfferedFile) => isModelFile(file.path) || isGroupWeight(file.path)
 /** A variant such as `model.fp16.safetensors`, `model.fp16-00001-of-00002.safetensors` or the index `model.safetensors.index.fp16.json`. */
 const isVariant = (file: OfferedFile) =>
   isWeight(file)
@@ -206,7 +213,7 @@ const isVariant = (file: OfferedFile) =>
         .replace(/(-\d{5}-of-\d{5})?\.[^.]+$/, '')
         .includes('.')
     : /\.index\.[^.]+\.json$/.test(file.path)
-/** Pickled parts and their index, which a folder with safetensors weights does not need. */
+/** Pickled weights and their index, which a folder with safetensors weights does not need. */
 const isPickled = (file: OfferedFile) => /\.bin(\.index(\.[^.]+)?\.json)?$/.test(file.path)
 
 /** The files, less those `unwanted` holds for in each folder that has a weight it does not hold for. */
@@ -221,18 +228,19 @@ const sizeOf = (files: OfferedFile[]) => {
 }
 
 /**
- * A group for each folder with a `model_index.json`: it and the files of its component folders, which diffusers
- * loads, but not those of a pipeline inside it. Of a component's weights it takes those diffusers loads by default:
- * without a variant when there are such, and safetensors over pickled parts. The kit sees file names, not the index's
- * contents, so every subfolder counts as a component.
+ * A group for each folder with a `model_index.json` below the site's folder: it and the files of its component
+ * folders, which diffusers loads. Of a component's weights it takes those diffusers loads by default: without a variant
+ * when there are such, and safetensors over pickled ones. The kit sees file names, not the index's contents, so a
+ * component is a subfolder that holds a component's config. A `model_index.json` at the top of the site's folder would
+ * make the whole folder, every model of the site, one model, so it makes no group.
  */
-function diffusersGroups(files: OfferedFile[], card: string): KitGroup[] {
-  const indexes = files.filter((f) => basename(f.path) === 'model_index.json')
-  const pipelines = indexes.map((f) => dirname(f.path))
+function diffusersGroups(rule: Site, files: OfferedFile[], card: string): KitGroup[] {
+  const indexes = files.filter((f) => basename(f.path) === 'model_index.json' && dirname(f.path) !== rule.id)
   return indexes.map((index) => {
     const folder = dirname(index.path)
-    const inner = pipelines.filter((p) => p.startsWith(`${folder}/`))
-    const components = files.filter((f) => dirname(f.path).startsWith(`${folder}/`) && !inner.some((p) => f.path.startsWith(`${p}/`)))
+    const configs = files.filter((f) => COMPONENT_CONFIGS.has(basename(f.path)) && dirname(dirname(f.path)) === folder)
+    const componentFolders = new Set(configs.map((f) => dirname(f.path)))
+    const components = files.filter((f) => componentFolders.has(dirname(f.path)))
     const members = [index, ...prefer(prefer(components, isVariant), isPickled)]
     const name = dirname(index.name)
     return { id: randomUUID(), name: name === '.' ? card : name, files: members, folder, ...sizeOf(members) }
@@ -293,7 +301,7 @@ async function makeOffer(rule: Site, page: SitePage, match: PageMatch, variables
     if (file && !files.some((f) => f.path === file.path)) files.push(file)
   }
   const shards = strategies.includes('shards') ? shardGroups(files) : []
-  const groups = [...(strategies.includes('diffusers') ? diffusersGroups(files, name) : []), ...shards]
+  const groups = [...(strategies.includes('diffusers') ? diffusersGroups(rule, files, name) : []), ...shards]
   // A part is no model on its own, so it comes only with its set.
   const parts = new Set(shards.flatMap((g) => g.files))
   const alone = files.filter((f) => isModelFile(f.path) && !parts.has(f))

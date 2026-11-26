@@ -281,9 +281,12 @@ describe('offers', () => {
 })
 
 describe('groups', () => {
-  /** A rule with these group strategies over a listing of files by name, each also its path. */
+  /** A rule with these group strategies over a listing of files by name, each in the folder `into` of the site's folder. */
   const grouped = (groups: string[]) => oneRequest({ groups })
-  const listing = (names: string[]) => ({ name: 'M', files: names.map((n) => ({ name: n, path: n, url: `https://hub.example/f/${n}` })) })
+  const listing = (names: string[], into = 'r/') => ({
+    name: 'M',
+    files: names.map((n) => ({ name: n, path: `${into}${n}`, url: `https://hub.example/f/${n}` })),
+  })
   const shown = (offer: KitOffer) => ({
     alone: offer.files.map((f) => f.name),
     groups: offer.groups.map((g) => ({ name: g.name, files: g.files.map((f) => f.name), folder: g.folder })),
@@ -304,14 +307,17 @@ describe('groups', () => {
         'unet/openvino_model.bin',
         'text_encoder/config.json',
         'text_encoder/model.fp16.safetensors',
+        'text_encoder_2/config.json',
         'text_encoder_2/model-00001-of-00001.safetensors',
         'text_encoder_2/model.safetensors.index.json',
         'text_encoder_2/model.safetensors.index.fp16.json',
         'text_encoder_2/pytorch_model-00001-of-00001.bin',
         'text_encoder_2/pytorch_model.bin.index.json',
+        'tokenizer/tokenizer_config.json',
         'tokenizer/vocab.txt',
         'tokenizer/spiece.model',
         'refiner/model_index.json',
+        'refiner/unet/config.json',
         'refiner/unet/diffusion_pytorch_model.safetensors',
       ]),
     )
@@ -333,16 +339,46 @@ describe('groups', () => {
             'unet/diffusion_pytorch_model.safetensors',
             'text_encoder/config.json',
             'text_encoder/model.fp16.safetensors',
+            'text_encoder_2/config.json',
             'text_encoder_2/model-00001-of-00001.safetensors',
             'text_encoder_2/model.safetensors.index.json',
+            'tokenizer/tokenizer_config.json',
             'tokenizer/vocab.txt',
             'tokenizer/spiece.model',
           ],
-          folder: 'hub',
+          folder: 'hub/r',
         },
-        { name: 'refiner', files: ['refiner/model_index.json', 'refiner/unet/diffusion_pytorch_model.safetensors'], folder: 'hub/refiner' },
+        {
+          name: 'refiner',
+          files: ['refiner/model_index.json', 'refiner/unet/config.json', 'refiner/unet/diffusion_pytorch_model.safetensors'],
+          folder: 'hub/r/refiner',
+        },
       ],
     })
+  })
+
+  it.each<[string, string[], string, string[] | undefined]>([
+    [
+      'a subfolder with no component config, as SD 3.5 has ComfyUI’s text encoders, is no component',
+      ['model_index.json', 'vae/config.json', 'vae/diffusion_pytorch_model.safetensors', 'text_encoders/clip_g.safetensors'],
+      'r/',
+      ['model_index.json', 'vae/config.json', 'vae/diffusion_pytorch_model.safetensors'],
+    ],
+    [
+      'a component with pickled weights only, as older folders have, takes them',
+      ['model_index.json', 'unet/config.json', 'unet/diffusion_pytorch_model.bin', 'unet/openvino_model.bin'],
+      'r/',
+      ['model_index.json', 'unet/config.json', 'unet/diffusion_pytorch_model.bin'],
+    ],
+    [
+      'an index at the top of the site’s folder, which would make every model of the site one, makes no group',
+      ['model_index.json', 'unet/config.json', 'unet/diffusion_pytorch_model.safetensors'],
+      '',
+      undefined,
+    ],
+  ])('groups a diffusers folder by its components: %s', async (_, names, into, group) => {
+    const offer = await offerOf(grouped(['diffusers']), listing(names, into))
+    expect(shown(offer).groups.map((g) => g.files)).toEqual(group ? [group] : [])
   })
 
   it.each([
