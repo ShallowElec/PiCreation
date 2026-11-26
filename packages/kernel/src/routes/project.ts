@@ -4,7 +4,7 @@ import type { projectCalls } from '../shared/calls/project'
 import type { Handlers } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 
-export function projectRoutes({ current, prefs, workspace, projects, openProject }: KernelParts): Handlers<typeof projectCalls> {
+export function projectRoutes({ version, current, prefs, workspace, projects, openProject }: KernelParts): Handlers<typeof projectCalls> {
   return {
     async newProject() {
       const name = await workspace.freeName(NEW_PROJECT)
@@ -25,6 +25,7 @@ export function projectRoutes({ current, prefs, workspace, projects, openProject
     trashProject: (dir) => projects.trash(dir),
     restoreProject: (batch) => projects.restore(batch),
     forgetProject: (dir) => projects.forget(dir),
+    installs: () => prefs.value.installs?.findLast((i) => i.version !== version) ?? null,
     saveSettings: (next) => prefs.update({ settings: next }),
     savePreferences: (next) => prefs.update({ preferences: next }),
   }

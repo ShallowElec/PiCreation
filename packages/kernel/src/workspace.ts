@@ -5,7 +5,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { Settings } from './shared/api'
+import type { Install, Settings } from './shared/api'
 import { netSchema, preferencesSchema, settingsSchema } from './shared/prefs'
 import { writeAtomic } from './project'
 
@@ -43,10 +43,23 @@ const prefsSchema = z.object({
   plugins: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   /** How downloads reach the network. */
   net: netSchema.optional(),
+  /** The app versions run here and the project format each wrote, the newest last; see `recordInstall`. */
+  installs: z.array(z.object({ version: z.string(), format: z.int().positive(), at: z.number() })).optional(),
 })
 export type Prefs = z.infer<typeof prefsSchema>
 
 export const NEW_PROJECT = '未命名项目'
+
+/** How many app versions `installs` remembers. */
+const INSTALLS_KEPT = 10
+
+/**
+ * `installs` with `install` as the newest, once per version. The update metadata does not say which project format a
+ * version wrote, and going back to one needs it.
+ */
+export function recordInstall(installs: Install[], install: Install): Install[] {
+  return [...installs.filter((i) => i.version !== install.version), install].slice(-INSTALLS_KEPT)
+}
 
 export class Workspace {
   /** Holds the projects made from the app. */

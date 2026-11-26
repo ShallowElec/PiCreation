@@ -1,6 +1,6 @@
-/** Calls that open, name, place, list and trash projects, and save what the user likes. */
+/** Calls that open, name, place, list and trash projects, say which app version ran before, and save what the user likes. */
 import { z } from 'zod'
-import type { ProjectSummary } from '../api'
+import type { Install, ProjectSummary } from '../api'
 import { preferencesSchema, settingsSchema } from '../prefs'
 import { absolutePath, call, type CallTable } from '../rpc'
 
@@ -26,6 +26,8 @@ export const projectCalls = {
   restoreProject: call(z.string().regex(TRASH_BATCH, '回收站里没有这个项目')).returns(),
   /** Leaves a project out of those opened last, without touching its folder. */
   forgetProject: call(absolutePath('项目文件夹')).returns(),
+  /** The app version run before this one, with the project format it wrote; null when no other ran here. */
+  installs: call().returns<Install | null>(),
   saveSettings: call(settingsSchema).returns(),
   savePreferences: call(preferencesSchema).returns(),
 } satisfies CallTable

@@ -79,6 +79,14 @@ describe('Project', () => {
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 3, app: '0.2.0' })
   })
 
+  it('keeps a backup of the newer file when downgrading', async () => {
+    await (await Project.open(dir, '海边', '0.3.0')).save({ nodes: { n: node }, edges: {} })
+    const newer = await readFile(join(dir, 'project.json'), 'utf8')
+    expect(await Project.downgrade(dir, 2)).toEqual([])
+    expect(await readFile(join(dir, 'project.v3.json'), 'utf8')).toBe(newer)
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 2, name: '海边' })
+  })
+
   it('refuses a project saved by a later version of the app, and says to update', async () => {
     await writeFile(join(dir, 'project.json'), JSON.stringify({ version: 99, app: '9.0.0', name: 'x', document: { nodes: {}, edges: {} } }))
     await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow('PiCreation 9.0.0 保存的（格式 99）')

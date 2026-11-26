@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
+import { FORMAT } from './formats'
 import { createKernel } from './kernel'
 import { Session } from './session'
 import type { FoundFolder } from './shared/models'
@@ -115,6 +116,46 @@ it('offers the tool folders an enabled plugin declares', async () => {
   } finally {
     vi.unstubAllEnvs()
     await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('records the app versions it ran as with their project format', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const start = (version: string) =>
+    createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version, backend: 'fake' })
+  try {
+    const first = await start('1.0.0')
+    expect(await first.installs()).toBeNull()
+    await first.close()
+    const second = await start('1.1.0')
+    try {
+      expect(await second.installs()).toMatchObject({ version: '1.0.0', format: FORMAT })
+    } finally {
+      await second.close()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('closes the open project it takes down, so a later change cannot save it in the newer format again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+  try {
+    let taken: { dir: string }[] = []
+    try {
+      await kernel.execute(note)
+      taken = await kernel.downgradeProjects(FORMAT - 1)
+      await expect(kernel.execute(note)).rejects.toThrow('没有打开的项目')
+    } finally {
+      // Closing waits for the last save, so a save that should not have happened has landed by now.
+      await kernel.close()
+    }
+    const file = JSON.parse(await readFile(join(taken[0]?.dir ?? '', 'project.json'), 'utf8')) as { version: number }
+    expect(file.version).toBe(FORMAT - 1)
+  } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })

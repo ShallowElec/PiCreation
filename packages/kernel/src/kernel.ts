@@ -14,6 +14,7 @@ import { Clients } from './clients'
 import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
+import { FORMAT } from './formats'
 import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
@@ -47,7 +48,7 @@ import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, Workspace } from './workspace'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
 export interface KernelOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
@@ -93,6 +94,11 @@ export interface Kernel extends Api {
   thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** A WebP of a picture of the project `key` names in the last `listProjects`, as `thumbnail` makes; null for any other. */
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /**
+   * Takes every library project above format `to` down to it before an older app is installed; see
+   * `Projects.downgrade`. Not a page call: rewriting projects for another app is the shell's to ask for.
+   */
+  downgradeProjects(to: number, force?: boolean): Promise<{ dir: string; name: string; lost: string[] }[]>
   /** Stops the plugins and waits for the last save. */
   close(): Promise<void>
 }
@@ -192,6 +198,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     workspace,
     prefs,
     open: () => session?.project.dir ?? null,
+    async close() {
+      // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
+      const closing = session
+      session = null
+      await closing?.close()
+    },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
 
@@ -283,6 +295,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
+    async downgradeProjects(to, force = false) {
+      // What the open project would lose is read from its file, so a save still on its way must land first.
+      await session?.project.saved()
+      return projects.downgrade(to, force)
+    },
     async close() {
       clearInterval(checking)
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
@@ -303,6 +320,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await mkdir(dataDir, { recursive: true })
   await shares.load()
   await prefs.load()
+  await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
   const { backend, projects: folder, lastProject: last } = prefs.value
   if (!options.backend && backend) backends.use(backend)
