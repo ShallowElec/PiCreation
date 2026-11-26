@@ -347,7 +347,8 @@ process.on('message', (data: KernelMessage) => {
       const asked = requests.get(data.request)
       requests.delete(data.request)
       if (data.ok) asked?.resolve(data.value)
-      else asked?.reject(new Error(data.error))
+      // The code travels with the error so the plugin can tell a refusal of its call from a failure of the work.
+      else asked?.reject(Object.assign(new Error(data.error), data.code ? { code: data.code } : {}))
       break
     }
     case 'event':

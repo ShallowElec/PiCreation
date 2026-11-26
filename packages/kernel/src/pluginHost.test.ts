@@ -211,7 +211,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
   it('answers a failed api request with its error and logs it under the plugin', async () => {
     const lines: string[][] = []
     const source = `export async function activate(context) {
-  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.message))
+  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.code + ' ' + error.message))
 }`
     await start(
       source,
@@ -226,7 +226,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       .poll(() => lines.filter(([from]) => from === 'test.c'), { timeout: 10_000 })
       .toEqual([
         ['test.c', 'error', 'models.register failed: bad path'],
-        ['test.c', 'info', 'answered: bad path'],
+        ['test.c', 'info', 'answered: invalid bad path'],
       ])
   })
 
