@@ -1,0 +1,79 @@
+import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import type { Backends } from './backend'
+import type { Components } from './components'
+import type { Downloads } from './downloads'
+import type { ModelLibrary } from './modelLibrary'
+import { definePluginApi, pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
+
+const caller: PluginCaller = { id: 'test.a', actor: 'plugin:test.a' }
+
+/** A service whose every member fails the test if a call reaches it. */
+const untouched = new Proxy(
+  {},
+  {
+    get: () => () => {
+      throw new Error('a refused call ran')
+    },
+  },
+)
+
+function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices {
+  return {
+    dataDir: '/data',
+    backends: untouched as Backends,
+    components: untouched as Components,
+    library: untouched as ModelLibrary,
+    queue: untouched as Downloads,
+    declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
+    ...overrides,
+  }
+}
+
+const CATALOG = { ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+
+describe('pluginApi', () => {
+  it.each([
+    ['backends.catalog', ['a', 'ready']],
+    ['backends.library', [7, {}]],
+    ['components.need', []],
+    ['downloads.cancel', [42]],
+    ['downloads.enqueue', ['d1', { urls: ['file:///etc/passwd'], file: 'x', into: 'models', name: 'x' }]],
+    ['models.classify', [{ kind: 'nonsense' }]],
+    ['models.register', [{ path: 'relative/model.safetensors' }]],
+  ])('refuses %s with arguments %j that do not fit its schema, before it runs', async (method, args) => {
+    await expect(pluginApi(services()).call(caller, method, args)).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it.each(['models.forget', 'constructor'])('refuses the method %s it does not have, naming it', async (method) => {
+    await expect(pluginApi(services()).call(caller, method, [])).rejects.toMatchObject({
+      code: 'not-found',
+      message: `内核没有提供 ${method}`,
+    })
+  })
+
+  it.each([
+    ['test.a', 'taken', [['a', CATALOG]]],
+    ['test.b', 'refused', []],
+  ])('a catalog for backend a from %s is %s, since a plugin reports only the backends it declares', async (id, outcome, taken) => {
+    const catalog = vi.fn()
+    const api = pluginApi(services({ backends: { catalog } as unknown as Backends }))
+    const settled = await api.call({ id, actor: `plugin:${id}` }, 'backends.catalog', ['a', CATALOG]).then(
+      () => 'taken',
+      (error: PluginApiError) => error.code,
+    )
+    expect(settled).toBe(outcome)
+    expect(catalog.mock.calls).toEqual(taken)
+  })
+})
+
+describe('definePluginApi', () => {
+  it.each([
+    [undefined, 'ran'],
+    ['project', 'capability: 插件未声明能力 project'],
+  ])('runs a method only when the caller has its capability (missing: %s)', async (missing, outcome) => {
+    const api = definePluginApi({ 'document.read': { args: z.tuple([]), capability: () => missing, run: () => 'ran' } })
+    const settled = await api.call(caller, 'document.read', []).catch((error: PluginApiError) => `${error.code}: ${error.message}`)
+    expect(settled).toBe(outcome)
+  })
+})

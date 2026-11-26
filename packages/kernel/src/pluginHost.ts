@@ -1,25 +1,10 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type {
-  BackendCatalog,
-  CheckResult,
-  ClassifierRule,
-  ComponentId,
-  Cost,
-  Credentials,
-  DownloadInfo,
-  DownloadRequest,
-  GenerateRequest,
-  LibraryState,
-  LogLevel,
-  Made,
-  ModelEntry,
-  Progress,
-} from '@picreation/plugin-api'
-import { nothing, type Call } from './backend'
-import type { HostedPlugin, HostMessage, KernelMessage } from './plugin-host/protocol'
-import type { LibraryMethod } from './shared/api'
+import type { BackendCatalog, Credentials, LibraryState, LogLevel } from '@picreation/plugin-api'
+import { nothing } from './backend'
+import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent } from './plugin-host/protocol'
+import { PluginApiError } from './pluginApi'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
 const STRIKE_CRASHES = 3
@@ -86,24 +71,27 @@ function environment(plugin: string): NodeJS.ProcessEnv {
 }
 
 export interface HostEvents {
-  /** A backend registered or changed what it offers; `null` when it is gone because its plugin stopped. */
+  /**
+   * What the kernel says of the plugin's backends itself: not ready when the plugin failed to activate, `null` when
+   * they are gone because its process stopped. The plugin's own reports come through `api`.
+   */
   catalog(backend: string, catalog: BackendCatalog | null): void
-  /** A backend's library changed; `null` when it is gone because its plugin stopped. */
+  /** `null` when a backend's library is gone because its plugin's process stopped. */
   library(backend: string, state: LibraryState | null): void
   /** The plugin started, failed, crashed or was struck; see `status`. */
   status(): void
-  /** The plugin needs a runtime: its path, downloaded first when it is missing. */
-  need(id: ComponentId): Promise<string>
   /** A line for the app's log: from the plugin, under its id, or about its process, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
-  shared(): { dir: string; models: ModelEntry[]; downloads: DownloadInfo[]; proxy: string }
-  /** The plugin tells the model library of a file or folder. */
-  register(plugin: string, entry: Extract<HostMessage, { type: 'register' }>['entry']): Promise<void>
-  classify(plugin: string, rule: ClassifierRule): void
-  /** The plugin queues a download; resolves with its id. */
-  enqueue(plugin: string, id: string, wanted: DownloadRequest): Promise<string>
-  cancelDownload(plugin: string, id: string): void
+  shared(): SharedState
+  /** The plugin calls the kernel's facade (pluginApi.ts). */
+  api(plugin: string, method: string, args: unknown[]): Promise<unknown>
+}
+
+/** How a caller of `invoke` hears of the call while it runs, and calls it off. */
+export interface InvokeOptions {
+  signal?: AbortSignal
+  progress?(kind: ProgressKind, value: unknown): void
 }
 
 /** Where a plugin given to its host stands. */
@@ -119,20 +107,19 @@ export type PluginStatus =
 interface Pending {
   resolve(value: unknown): void
   reject(error: Error): void
-  progress?(progress: Progress): void
-  submitted?: Call['submitted']
+  progress?: InvokeOptions['progress']
 }
 
 /**
- * One plugin's process: starts it, activates the plugin in it, restarts it after a crash, and carries calls to the
- * backends the plugin registers. A process of its own keeps a plugin's crash, or an endless loop, away from the
- * others; it is not a security boundary, since the process has the user's rights.
+ * One plugin's process: starts it, activates the plugin in it, restarts it after a crash, carries the kernel's calls to
+ * the targets the plugin registers, and hands the plugin's calls to the kernel's facade. A process of its own keeps a
+ * plugin's crash, or an endless loop, away from the others; it is not a security boundary, since the process has the
+ * user's rights.
  */
 export class PluginHost {
   readonly #plugin: HostedPlugin
   readonly #events: HostEvents
   readonly #pending = new Map<number, Pending>()
-  readonly #backends = new Set<string>()
   /** When the process crashed, within the last CRASH_WINDOW_MS. */
   #crashes: number[] = []
   #status: PluginStatus = { state: 'starting' }
@@ -170,66 +157,25 @@ export class PluginHost {
     return gone.finally(() => clearTimeout(kill))
   }
 
-  /** Tells the plugin the model library changed. */
-  models(dir: string, models: ModelEntry[]): void {
-    this.#send({ type: 'models', dir, models })
-  }
-
-  /** Tells the plugin how the download queue stands. */
-  downloads(downloads: DownloadInfo[]): void {
-    this.#send({ type: 'downloads', downloads })
-  }
-
-  /** Tells the plugin which proxy to send requests through. */
-  proxy(proxy: string): void {
-    this.#send({ type: 'proxy', proxy })
+  /** Tells the plugin the shared state changed; a restarted process starts with it as it is then. */
+  event<T extends keyof SharedState>(topic: T, payload: SharedState[T]): void {
+    this.#send({ type: 'event', topic, payload } as TopicEvent)
   }
 
   /** Tells the plugin its settings changed; a restarted process starts with them. */
   settings(settings: Record<string, unknown>): void {
     this.#plugin.settings = settings
-    this.#send({ type: 'settings', id: this.#plugin.id, settings })
+    this.#send({ type: 'event', topic: 'settings', payload: settings })
   }
 
   /** Tells the plugin its credentials changed; a restarted process starts with them. */
   credentials(credentials: Credentials): void {
     this.#plugin.credentials = credentials
-    this.#send({ type: 'credentials', id: this.#plugin.id, credentials })
+    this.#send({ type: 'event', topic: 'credentials', payload: credentials })
   }
 
-  check(backend: string, request: GenerateRequest, credentials: Credentials): Promise<CheckResult> {
-    return this.#call({ type: 'call', call: 0, backend, method: 'check', request, credentials }) as Promise<CheckResult>
-  }
-
-  /** A `null` answer is a backend that does not tell. */
-  balance(backend: string, credentials: Credentials): Promise<Cost | null> {
-    return this.#call({ type: 'call', call: 0, backend, method: 'balance', credentials }) as Promise<Cost | null>
-  }
-
-  generate(backend: string, request: GenerateRequest, { credentials, signal, progress, submitted, state }: Call): Promise<Made> {
-    const message = {
-      type: 'call',
-      call: 0,
-      backend,
-      method: 'generate',
-      request,
-      credentials,
-      ...(state === undefined ? {} : { state }),
-    } as const
-    return this.#call(message, signal, progress, submitted) as Promise<Made>
-  }
-
-  async libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void> {
-    await this.#call({ type: 'library-call', call: 0, backend, method, args })
-  }
-
-  /** Sends `message` under a new call number and settles with its result. */
-  #call(
-    message: Extract<KernelMessage, { type: 'call' | 'library-call' }>,
-    signal?: AbortSignal,
-    progress?: (p: Progress) => void,
-    submitted?: Call['submitted'],
-  ) {
+  /** Calls `method` of a target the plugin registered, such as `check` of `backend:moss`, and settles with its result. */
+  invoke(target: string, method: string, args: unknown[], { signal, progress }: InvokeOptions = {}): Promise<unknown> {
     const call = this.#nextCall++
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -248,17 +194,12 @@ export class PluginHost {
         (v: T) => {
           signal?.removeEventListener('abort', abort)
           this.#pending.delete(call)
-          // A cancelled run ends as cancelled, whatever the backend said on its way out.
+          // A cancelled call ends as cancelled, whatever the plugin said on its way out.
           if (signal?.aborted) reject(signal.reason as Error)
           else settle(v)
         }
-      this.#pending.set(call, {
-        resolve: done(resolve),
-        reject: done(reject),
-        ...(progress ? { progress } : {}),
-        ...(submitted ? { submitted } : {}),
-      })
-      this.#send({ ...message, call })
+      this.#pending.set(call, { resolve: done(resolve), reject: done(reject), ...(progress ? { progress } : {}) })
+      this.#send({ type: 'invoke', call, target, method, args })
     })
   }
 
@@ -275,72 +216,35 @@ export class PluginHost {
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
     child.on('error', (error) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${error.message}`))
     child.on('exit', (code, signal) => this.#exited(code ?? signal ?? 'unknown'))
-    const shared = this.#events.shared()
-    this.#send({ type: 'proxy', proxy: shared.proxy })
-    this.#send({ type: 'models', dir: shared.dir, models: shared.models })
-    this.#send({ type: 'downloads', downloads: shared.downloads })
-    this.#send({ type: 'activate', plugin: this.#plugin })
+    this.#send({ type: 'init', plugin: this.#plugin, shared: this.#events.shared() })
   }
 
   #receive(from: ChildProcess, message: HostMessage): void {
     // A process being stopped still runs its deactivate, and its backends are already gone; what it reports now would
     // bring them back, or queue work, for a plugin that is off. Only its log lines still count.
     if ((this.#quitting || from !== this.#child) && message.type !== 'log') return
+    const { id } = this.#plugin
     switch (message.type) {
-      case 'activating':
-        this.#setStatus({ state: 'starting' })
+      case 'status':
+        if (message.state === 'activating') this.#setStatus({ state: 'starting' })
+        else if (message.state === 'activated') {
+          this.#events.log('kernel', 'info', `activated plugin ${id}`)
+          this.#setStatus({ state: 'active' })
+        } else {
+          this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${message.reason}`)
+          // Its backends will not start; saying so ends the wait for them.
+          for (const backend of this.#plugin.backends) this.#events.catalog(backend, nothing('插件启动失败'))
+          this.#setStatus({ state: 'failed', reason: message.reason })
+        }
         break
       case 'log':
-        this.#events.log(message.id, message.level, message.message)
-        break
-      case 'activated':
-        this.#events.log('kernel', 'info', `activated plugin ${message.id}`)
-        this.#setStatus({ state: 'active' })
-        break
-      case 'failed':
-        this.#events.log('kernel', 'error', `plugin ${message.id} failed to activate: ${message.reason}`)
-        // Its backends will not start; saying so ends the wait for them.
-        for (const backend of this.#plugin.backends) {
-          this.#backends.add(backend)
-          this.#events.catalog(backend, nothing('插件启动失败'))
-        }
-        this.#setStatus({ state: 'failed', reason: message.reason })
-        break
-      case 'catalog':
-        this.#backends.add(message.backend)
-        this.#events.catalog(message.backend, message.catalog)
-        break
-      case 'library':
-        this.#events.library(message.backend, message.state)
+        this.#events.log(id, message.level, message.message)
         break
       case 'progress':
-        this.#pending.get(message.call)?.progress?.(message.progress)
+        this.#pending.get(message.call)?.progress?.(message.kind, message.value)
         break
-      case 'submitted':
-        this.#pending.get(message.call)?.submitted?.(message.state)
-        break
-      case 'need': {
-        // A download can outlive the process that asked; a restarted one numbers its requests anew, so it gets no answer.
-        const { request } = message
-        const child = this.#child
-        const answer = (reply: KernelMessage) => this.#child === child && child?.connected && child.send(reply)
-        this.#events.need(message.id).then(
-          (path) => answer({ type: 'needed', request, ok: true, path }),
-          (error: unknown) => answer({ type: 'needed', request, ok: false, error: error instanceof Error ? error.message : String(error) }),
-        )
-        break
-      }
-      case 'register':
-        this.#answer(message.request, this.#events.register(message.id, message.entry))
-        break
-      case 'classify':
-        this.#events.classify(message.id, message.rule)
-        break
-      case 'enqueue':
-        this.#answer(message.request, this.#events.enqueue(message.id, message.download, message.wanted))
-        break
-      case 'cancel-download':
-        this.#events.cancelDownload(message.id, message.download)
+      case 'api':
+        this.#api(from, message)
         break
       case 'result': {
         const pending = this.#pending.get(message.call)
@@ -351,13 +255,21 @@ export class PluginHost {
     }
   }
 
-  /** Answers the process's request when `work` settles, unless the process it came from is gone by then. */
-  #answer(request: number, work: Promise<string | void>): void {
-    const child = this.#child
-    const answer = (reply: KernelMessage) => this.#child === child && child?.connected && child.send(reply)
-    work.then(
-      (value) => answer({ type: 'answered', request, ok: true, ...(typeof value === 'string' ? { value } : {}) }),
-      (error: unknown) => answer({ type: 'answered', request, ok: false, error: error instanceof Error ? error.message : String(error) }),
+  /**
+   * Hands a call of the plugin's to the facade, and answers the process it came from, unless that is gone by then: a
+   * restarted process numbers its requests anew, so the answer would settle another request. A failure is logged under
+   * the plugin as well, since a notification has nobody else to tell.
+   */
+  #api(from: ChildProcess, { request, method, args }: Extract<HostMessage, { type: 'api' }>): void {
+    const answer = (reply: KernelMessage) => from.connected && from.send(reply)
+    this.#events.api(this.#plugin.id, method, args).then(
+      (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
+        if (request === undefined) return
+        answer({ type: 'reply', request, ok: false, error: message, ...(error instanceof PluginApiError ? { code: error.code } : {}) })
+      },
     )
   }
 
@@ -370,11 +282,10 @@ export class PluginHost {
   #drop(error: Error): void {
     for (const pending of this.#pending.values()) pending.reject(error)
     this.#pending.clear()
-    for (const backend of this.#backends) {
+    for (const backend of this.#plugin.backends) {
       this.#events.catalog(backend, null)
       this.#events.library(backend, null)
     }
-    this.#backends.clear()
   }
 
   #exited(code: number | string): void {

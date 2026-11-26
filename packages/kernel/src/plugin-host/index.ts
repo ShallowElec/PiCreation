@@ -1,12 +1,14 @@
-// A plugin's process: activates the plugin's host entry, keeps the backends it registers, and answers the kernel's
-// calls to them. The kernel forks one per plugin with host code, with an IPC channel.
+// A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
+// (`backend:<id>`, `library:<id>`). The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   Backend,
   ComponentId,
   Credentials,
   DownloadInfo,
   DownloadQueue,
+  GenerateRequest,
   JobState,
+  Library,
   ModelEntry,
   ModelLibrary,
   PluginContext,
@@ -19,7 +21,7 @@ import { createProvider } from '@picreation/provider-kit'
 import { download, sourcesOf, useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { activatePlugin } from './activate.ts'
-import type { HostedPlugin, HostMessage, KernelMessage } from './protocol.ts'
+import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, Topics } from './protocol.ts'
 
 /** A plugin whose activation never settles is reported as failed rather than left starting. */
 const ACTIVATE_TIMEOUT_MS = 10_000
@@ -28,15 +30,22 @@ const DEACTIVATE_TIMEOUT_MS = 5_000
 /** A download changes the library many times a second; the kernel and the page need it a few times a second at most. */
 const LIBRARY_EVERY_MS = 250
 
+/** Answers the kernel's `invoke`s of one target. */
+type TargetHandler = (
+  method: string,
+  args: unknown[],
+  job: { signal: AbortSignal; progress(kind: ProgressKind, value: unknown): void },
+) => Promise<unknown>
+
 const send = (message: HostMessage) => process.send?.(message)
-const settings = new Map<string, Record<string, unknown>>()
-const settingsListeners = new Map<string, Set<() => void>>()
-const credentials = new Map<string, Credentials>()
-const credentialListeners = new Map<string, Set<() => void>>()
-const backends = new Map<string, Backend>()
+const targets = new Map<string, TargetHandler>()
 const calls = new Map<number, AbortController>()
-const needs = new Map<number, { resolve(path: string): void; reject(error: Error): void }>()
-let nextNeed = 1
+const requests = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
+let nextRequest = 1
+let settings: Record<string, unknown> = {}
+const settingsListeners = new Set<() => void>()
+let credentials: Credentials = {}
+const credentialListeners = new Set<() => void>()
 /** The kernel's model library and download queue as last sent, and who listens to them. */
 let modelsDir = ''
 let models: ModelEntry[] = []
@@ -44,17 +53,21 @@ const modelListeners = new Set<() => void>()
 let downloads: DownloadInfo[] = []
 const progressListeners = new Map<string, Set<(download: DownloadInfo) => void>>()
 const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
-const asks = new Map<number, { resolve(value: string | undefined): void; reject(error: Error): void }>()
-let nextAsk = 1
 
-/** Sends a message the kernel answers with `answered`. */
-function ask(message: (request: number) => HostMessage): Promise<string | undefined> {
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const unsupported = (target: string, method: string) => new Error(`${target} 不支持 ${method}`)
+
+/** Calls the kernel's facade and settles with its reply. */
+function request(method: string, ...args: unknown[]): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const request = nextAsk++
-    asks.set(request, { resolve, reject })
-    send(message(request))
+    const request = nextRequest++
+    requests.set(request, { resolve, reject })
+    send({ type: 'api', request, method, args })
   })
 }
+
+/** Tells the kernel's facade something that needs no answer; the kernel logs it if it fails. */
+const notify = (method: string, ...args: unknown[]) => send({ type: 'api', method, args })
 
 /** Settles whoever waits for a download that ended. */
 function settle(id: string): void {
@@ -81,7 +94,30 @@ function receiveDownloads(next: DownloadInfo[]): void {
   }
 }
 
-function modelsFor(plugin: string): ModelLibrary {
+/** What each event topic changes. */
+const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
+  models: (library) => {
+    modelsDir = library.dir
+    models = library.models
+    for (const listener of modelListeners) listener()
+  },
+  downloads: receiveDownloads,
+  proxy: useProxy,
+  settings: (next) => {
+    settings = next
+    for (const listener of settingsListeners) listener()
+  },
+  credentials: (next) => {
+    credentials = next
+    for (const listener of credentialListeners) listener()
+  },
+}
+
+function receive<T extends keyof Topics>(topic: T, payload: Topics[T]): void {
+  topics[topic](payload)
+}
+
+function modelsFor(): ModelLibrary {
   return {
     get dir() {
       return modelsDir
@@ -99,9 +135,9 @@ function modelsFor(plugin: string): ModelLibrary {
       return () => modelListeners.delete(listener)
     },
     register: async (entry) => {
-      await ask((request) => ({ type: 'register', request, id: plugin, entry }))
+      await request('models.register', entry)
     },
-    classify: (rule) => send({ type: 'classify', id: plugin, rule }),
+    classify: (rule) => notify('models.classify', rule),
   }
 }
 
@@ -109,10 +145,7 @@ function downloadsFor(plugin: string): DownloadQueue {
   const listeners = new Set<(download: DownloadInfo) => void>()
   progressListeners.set(plugin, listeners)
   return {
-    enqueue: async (wanted) => {
-      const id = await ask((request) => ({ type: 'enqueue', request, id: plugin, download: randomUUID(), wanted }))
-      return id!
-    },
+    enqueue: async (wanted) => (await request('downloads.enqueue', randomUUID(), wanted)) as string,
     finished: (id) =>
       new Promise((resolve, reject) => {
         waiting.set(id, [...(waiting.get(id) ?? []), { resolve, reject }])
@@ -123,17 +156,11 @@ function downloadsFor(plugin: string): DownloadQueue {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    cancel: (download) => send({ type: 'cancel-download', id: plugin, download }),
+    cancel: (download) => notify('downloads.cancel', download),
   }
 }
 
-function need(id: ComponentId): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const request = nextNeed++
-    needs.set(request, { resolve, reject })
-    send({ type: 'need', request, id })
-  })
-}
+const need = async (id: ComponentId) => (await request('components.need', id)) as string
 
 /** See PluginServices.components.env. */
 async function libraryEnv(ids: ComponentId[]): Promise<Record<string, string | undefined>> {
@@ -146,21 +173,51 @@ async function libraryEnv(ids: ComponentId[]): Promise<Record<string, string | u
   return { ...process.env, PATH: [...dirs, process.env['PATH']].filter(Boolean).join(';'), ...(cuda ? { CUDA_PATH: cuda } : {}) }
 }
 
+/**
+ * Target `backend:<id>`: `check(request, credentials)`, `balance(credentials)`, `generate(request, credentials)` and
+ * `resume(request, credentials, state)`.
+ */
+function backendTarget(target: string, backend: Backend): TargetHandler {
+  return async (method, args, { signal, progress }) => {
+    if (method === 'balance') {
+      const [given] = args as [Credentials]
+      return backend.balance ? backend.balance(given) : null
+    }
+    const [request, given, state] = args as [GenerateRequest, Credentials, JobState]
+    if (method === 'check') return backend.check ? backend.check(request, given) : { ok: true }
+    const job = {
+      signal,
+      credentials: given,
+      progress: (value: Progress) => progress('progress', value),
+      submitted: (value: JobState) => progress('submitted', value),
+    }
+    if (method === 'generate') return backend.generate(request, job)
+    // A backend that cannot pick a job up again starts it afresh.
+    if (method === 'resume') return backend.resume ? backend.resume(request, state, job) : backend.generate(request, job)
+    throw unsupported(target, method)
+  }
+}
+
+/** Target `library:<id>`: the backend's Library methods, which answer nothing. */
+function libraryTarget(target: string, library: Library): TargetHandler {
+  return async (method, args) => {
+    const run = (library as unknown as Record<string, unknown>)[method]
+    if (typeof run !== 'function') throw unsupported(target, method)
+    await (run as (...args: unknown[]) => unknown).apply(library, args)
+    return null
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
-  settings.set(plugin.id, plugin.settings)
-  const listeners = new Set<() => void>()
-  settingsListeners.set(plugin.id, listeners)
-  credentials.set(plugin.id, plugin.credentials)
-  const credentialsChanged = new Set<() => void>()
-  credentialListeners.set(plugin.id, credentialsChanged)
+  settings = plugin.settings
+  credentials = plugin.credentials
   return {
     id: plugin.id,
     // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
-    log: (message, level) =>
-      send({ type: 'log', id: plugin.id, message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
+    log: (message, level) => send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
     dataDir: plugin.dataDir,
     components: { need, env: libraryEnv },
-    models: modelsFor(plugin.id),
+    models: modelsFor(),
     downloads: downloadsFor(plugin.id),
     net: {
       download: async (url, file, options = {}) => {
@@ -179,33 +236,35 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     archive: { extract: (archive, into) => extract(archive, into) },
     providers: { define: (definition, hooks) => createProvider(definition, hooks) },
     settings: {
-      get: (key) => settings.get(plugin.id)?.[key],
+      get: (key) => settings[key],
       onChange: (listener) => {
-        listeners.add(listener)
-        return () => listeners.delete(listener)
+        settingsListeners.add(listener)
+        return () => settingsListeners.delete(listener)
       },
     },
     credentials: {
-      get: (key) => credentials.get(plugin.id)?.[key],
+      get: (key) => credentials[key],
       onChange: (listener) => {
-        credentialsChanged.add(listener)
-        return () => credentialsChanged.delete(listener)
+        credentialListeners.add(listener)
+        return () => credentialListeners.delete(listener)
       },
     },
     backends: {
       register: (backend) => {
         if (!plugin.backends.includes(backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)
-        if (backends.has(backend.id)) throw new Error(`backend ${backend.id} is already registered`)
-        backends.set(backend.id, backend)
-        const report = () => send({ type: 'catalog', backend: backend.id, catalog: backend.catalog() })
+        const target = `backend:${backend.id}`
+        if (targets.has(target)) throw new Error(`backend ${backend.id} is already registered`)
+        targets.set(target, backendTarget(target, backend))
+        const report = () => notify('backends.catalog', backend.id, backend.catalog())
         backend.onCatalog(report)
         report()
         const library = backend.library
         if (library) {
+          targets.set(`library:${backend.id}`, libraryTarget(`library:${backend.id}`, library))
           let timer: NodeJS.Timeout | undefined
           const reportLibrary = () => {
             timer = undefined
-            send({ type: 'library', backend: backend.id, state: library.state() })
+            notify('backends.library', backend.id, library.state())
           }
           library.onChange(() => (timer ??= setTimeout(reportLibrary, LIBRARY_EVERY_MS)))
           reportLibrary()
@@ -215,64 +274,29 @@ function contextFor(plugin: HostedPlugin): PluginContext {
   }
 }
 
-async function call(message: Extract<KernelMessage, { type: 'call' }>): Promise<void> {
-  const backend = backends.get(message.backend)
-  if (!backend) {
-    send({ type: 'result', call: message.call, ok: false, error: `没有名为 ${message.backend} 的后端` })
-    return
-  }
+async function invoke({ call, target, method, args }: Extract<KernelMessage, { type: 'invoke' }>): Promise<void> {
+  const abort = new AbortController()
+  calls.set(call, abort)
   try {
-    if (message.method === 'check') {
-      const value = backend.check ? await backend.check(message.request, message.credentials) : { ok: true }
-      send({ type: 'result', call: message.call, ok: true, value })
-      return
-    }
-    if (message.method === 'balance') {
-      const value = backend.balance ? await backend.balance(message.credentials) : null
-      send({ type: 'result', call: message.call, ok: true, value })
-      return
-    }
-    const abort = new AbortController()
-    calls.set(message.call, abort)
-    const job = {
-      signal: abort.signal,
-      credentials: message.credentials,
-      progress: (progress: Progress) => send({ type: 'progress', call: message.call, progress }),
-      submitted: (state: JobState) => send({ type: 'submitted', call: message.call, state }),
-    }
-    const { state } = message
-    const value =
-      state !== undefined && backend.resume
-        ? await backend.resume(message.request, state, job)
-        : await backend.generate(message.request, job)
-    send({ type: 'result', call: message.call, ok: true, value })
+    const handler = targets.get(target)
+    if (!handler) throw new Error(`插件没有提供 ${target}`)
+    const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
+    const value = await handler(method, args, { signal: abort.signal, progress })
+    send({ type: 'result', call, ok: true, value })
   } catch (error) {
-    send({ type: 'result', call: message.call, ok: false, error: error instanceof Error ? error.message : String(error) })
+    send({ type: 'result', call, ok: false, error: messageOf(error) })
   } finally {
-    calls.delete(message.call)
+    calls.delete(call)
   }
 }
 
-async function libraryCall(message: Extract<KernelMessage, { type: 'library-call' }>): Promise<void> {
-  try {
-    const library = backends.get(message.backend)?.library
-    if (!library) throw new Error(`后端 ${message.backend} 没有可管理的引擎和模型`)
-    const method = library[message.method] as ((...args: unknown[]) => unknown) | undefined
-    if (!method) throw new Error(`后端 ${message.backend} 不支持 ${message.method}`)
-    await method.apply(library, message.args)
-    send({ type: 'result', call: message.call, ok: true, value: null })
-  } catch (error) {
-    send({ type: 'result', call: message.call, ok: false, error: error instanceof Error ? error.message : String(error) })
-  }
-}
-
-/** The plugin's module once it activated, and its id for log lines. */
-let activated: { id: string; module: PluginModule } | undefined
+/** The plugin's module once it activated. */
+let activated: PluginModule | undefined
 
 /** Gives the plugin its `deactivate`, at most DEACTIVATE_TIMEOUT_MS, then exits whatever it did. */
 async function deactivate(): Promise<never> {
-  if (activated?.module.deactivate) {
-    const { id, module } = activated
+  if (activated?.deactivate) {
+    const module = activated
     let timer: NodeJS.Timeout | undefined
     try {
       await Promise.race([
@@ -284,12 +308,7 @@ async function deactivate(): Promise<never> {
     } catch (error) {
       // The process exits next either way; the line says why the plugin may have left something behind. It is waited
       // for, since exiting drops what the channel has not written yet.
-      const line: HostMessage = {
-        type: 'log',
-        id,
-        level: 'error',
-        message: `deactivate failed: ${error instanceof Error ? error.message : String(error)}`,
-      }
+      const line: HostMessage = { type: 'log', level: 'error', message: `deactivate failed: ${messageOf(error)}` }
       await new Promise((resolve) => (process.send ? process.send(line, resolve) : resolve(undefined)))
     } finally {
       clearTimeout(timer)
@@ -298,67 +317,45 @@ async function deactivate(): Promise<never> {
   process.exit()
 }
 
+function init(plugin: HostedPlugin, shared: SharedState): void {
+  for (const topic of Object.keys(shared) as (keyof SharedState)[]) receive(topic, shared[topic])
+  send({ type: 'status', state: 'activating' })
+  activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS).then(
+    (module) => {
+      activated = module
+      send({ type: 'status', state: 'activated' })
+    },
+    (error: unknown) => send({ type: 'status', state: 'failed', reason: messageOf(error) }),
+  )
+}
+
 // Without the kernel nobody can use the plugin, and a process left behind would keep its engines running.
 process.on('disconnect', () => process.exit())
 
 process.on('message', (data: KernelMessage) => {
   switch (data.type) {
-    case 'activate': {
-      const { plugin } = data
-      send({ type: 'activating', id: plugin.id })
-      activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS).then(
-        (module) => {
-          activated = { id: plugin.id, module }
-          send({ type: 'activated', id: plugin.id })
-        },
-        (error: unknown) => send({ type: 'failed', id: plugin.id, reason: error instanceof Error ? error.message : String(error) }),
-      )
+    case 'init':
+      init(data.plugin, data.shared)
       break
-    }
-    case 'deactivate':
-      void deactivate()
-      break
-    case 'settings':
-      settings.set(data.id, data.settings)
-      for (const listener of settingsListeners.get(data.id) ?? []) listener()
-      break
-    case 'credentials':
-      credentials.set(data.id, data.credentials)
-      for (const listener of credentialListeners.get(data.id) ?? []) listener()
-      break
-    case 'call':
-      void call(data)
-      break
-    case 'library-call':
-      void libraryCall(data)
+    case 'invoke':
+      void invoke(data)
       break
     case 'cancel':
       calls.get(data.call)?.abort(new Error('cancelled'))
       break
-    case 'answered': {
-      const asked = asks.get(data.request)
-      asks.delete(data.request)
+    case 'reply': {
+      const asked = requests.get(data.request)
+      requests.delete(data.request)
       if (data.ok) asked?.resolve(data.value)
       else asked?.reject(new Error(data.error))
       break
     }
-    case 'models':
-      modelsDir = data.dir
-      models = data.models
-      for (const listener of modelListeners) listener()
+    case 'event':
+      // The union names each topic with its payload, but narrowing on `topic` here would take a case per topic.
+      receive(data.topic, data.payload as never)
       break
-    case 'downloads':
-      receiveDownloads(data.downloads)
+    case 'deactivate':
+      void deactivate()
       break
-    case 'proxy':
-      useProxy(data.proxy)
-      break
-    case 'needed': {
-      const waiting = needs.get(data.request)
-      needs.delete(data.request)
-      if (data.ok) waiting?.resolve(data.path)
-      else waiting?.reject(new Error(data.error))
-      break
-    }
   }
 })

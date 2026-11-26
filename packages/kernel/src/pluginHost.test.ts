@@ -2,7 +2,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BackendCatalog } from '@picreation/plugin-api'
 import type { HostedPlugin } from './plugin-host/protocol'
+import { PluginApiError } from './pluginApi'
 import { PluginHost, type HostEvents } from './pluginHost'
 
 let dir: string
@@ -23,16 +25,19 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     catalog: () => {},
     library: () => {},
     status: () => {},
-    need: async () => '',
     log: () => {},
-    shared: () => ({ dir, models: [], downloads: [], proxy: '' }),
-    register: async () => {},
-    classify: () => {},
-    enqueue: async () => '',
-    cancelDownload: () => {},
+    shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
+    api: async () => undefined,
     ...overrides,
   }
 }
+
+/** A facade that takes the catalogs the plugin reports. */
+const reports =
+  (take: (backend: string, catalog: BackendCatalog) => void): HostEvents['api'] =>
+  async (_, method, args) => {
+    if (method === 'backends.catalog') take(args[0] as string, args[1] as BackendCatalog)
+  }
 
 /** Starts a host for a plugin whose host entry is `source`. */
 async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugin> = {}): Promise<PluginHost> {
@@ -59,7 +64,7 @@ describe('PluginHost', () => {
   it('gives a plugin its saved credentials when it starts, and again when the user changes them', { timeout: 20_000 }, async () => {
     let note: string | undefined
     const noted = () => expect.poll(() => note, { timeout: 10_000 })
-    const host = await start(NOTES, events({ catalog: (_, catalog) => (note = catalog?.note) }), {
+    const host = await start(NOTES, events({ api: reports((_, catalog) => (note = catalog.note)) }), {
       credentials: { url: 'http://a' },
       backends: ['b'],
     })
@@ -129,6 +134,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       source,
       events({
         catalog: (_, catalog) => catalogs.push(catalog),
+        api: reports((_, catalog) => catalogs.push(catalog)),
         log: (from, _, line) => (said ||= from === 'test.c' && line === 'deactivated'),
       }),
       { backends: ['b'] },
@@ -138,6 +144,123 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     // The log line follows the catalog message down the same channel, so by then that message has been handled.
     await expect.poll(() => said, { timeout: 10_000 }).toBe(true)
     expect(catalogs.at(-1)).toBeNull()
+  })
+
+  describe('invoke', () => {
+    /**
+     * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
+     * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was.
+     */
+    const BACKEND = `export function activate(context) {
+  context.backends.register({
+    id: 'b',
+    catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    check: async (request) => ({ ok: true, prompt: request.prompt }),
+    generate: (request, job) => new Promise((resolve) => {
+      job.submitted({ id: 'j1' })
+      job.progress({ fraction: 0.5 })
+      if (request.prompt !== 'wait') resolve({ outputs: [] })
+      else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
+    }),
+  })
+}`
+    async function active(on: HostEvents = events()): Promise<PluginHost> {
+      const host = await start(BACKEND, on, { backends: ['b'] })
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      return host
+    }
+
+    it('routes to a registered target and returns its value', async () => {
+      const host = await active()
+      expect(await host.invoke('backend:b', 'check', [{ prompt: 'a fox' }, {}])).toEqual({ ok: true, prompt: 'a fox' })
+    })
+
+    it.each([
+      ['backend:none', 'check', '插件没有提供 backend:none'],
+      ['library:b', 'download', '插件没有提供 library:b'],
+      ['backend:b', 'paint', 'backend:b 不支持 paint'],
+    ])('answers %s %s with an error naming what is missing', async (target, method, error) => {
+      const host = await active()
+      await expect(host.invoke(target, method, [{}, {}])).rejects.toThrow(error)
+    })
+
+    it('passes progress of kind submitted and progress to the caller', async () => {
+      const host = await active()
+      const seen: unknown[] = []
+      await host.invoke('backend:b', 'generate', [{ prompt: 'a fox' }, {}], { progress: (kind, value) => seen.push([kind, value]) })
+      expect(seen).toEqual([
+        ['submitted', { id: 'j1' }],
+        ['progress', { fraction: 0.5 }],
+      ])
+    })
+
+    it('aborts the target’s signal when the caller cancels', async () => {
+      const said: string[] = []
+      const host = await active(events({ log: (from, _, line) => from === 'test.c' && said.push(line) }))
+      const abort = new AbortController()
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'wait' }, {}], {
+        signal: abort.signal,
+        progress: () => abort.abort(),
+      })
+      await expect(running).rejects.toThrow()
+      await expect.poll(() => said, { timeout: 10_000 }).toEqual(['aborted'])
+    })
+  })
+
+  it('answers a failed api request with its error and logs it under the plugin', async () => {
+    const lines: string[][] = []
+    const source = `export async function activate(context) {
+  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.message))
+}`
+    await start(
+      source,
+      events({
+        api: async () => {
+          throw new PluginApiError('invalid', 'bad path')
+        },
+        log: (from, level, line) => lines.push([from, level, line]),
+      }),
+    )
+    await expect
+      .poll(() => lines.filter(([from]) => from === 'test.c'), { timeout: 10_000 })
+      .toEqual([
+        ['test.c', 'error', 'models.register failed: bad path'],
+        ['test.c', 'info', 'answered: bad path'],
+      ])
+  })
+
+  it('drops the answer to a request of a process that was replaced, which numbers its requests anew', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const first = join(dir, 'first')
+    // The first process asks, then exits when the model library changes; the one restarted after it asks again.
+    const source = `import { existsSync, writeFileSync } from 'node:fs'
+export function activate(context) {
+  if (existsSync(${JSON.stringify(first)})) {
+    context.downloads.enqueue({}).then((id) => context.log('got ' + id))
+    return
+  }
+  writeFileSync(${JSON.stringify(first)}, '')
+  context.models.onChange(() => process.exit(3))
+  void context.downloads.enqueue({})
+}`
+    const answers: ((id: string) => void)[] = []
+    const said: string[] = []
+    const host = await start(
+      source,
+      events({
+        api: (_, method) => new Promise((resolve) => method === 'downloads.enqueue' && answers.push(resolve)),
+        log: (from, _, line) => from === 'test.c' && said.push(line),
+      }),
+    )
+    await expect.poll(() => answers.length, { timeout: 10_000 }).toBe(1)
+    host.event('models', { dir, models: [] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('crashed')
+    vi.advanceTimersByTime(1_000)
+    await expect.poll(() => answers.length, { timeout: 10_000 }).toBe(2)
+    answers[0]!('first')
+    answers[1]!('second')
+    await expect.poll(() => said, { timeout: 10_000 }).toEqual(['got second'])
   })
 
   describe('a plugin process does not inherit kernel secrets', () => {

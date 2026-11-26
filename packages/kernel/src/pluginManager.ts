@@ -4,13 +4,14 @@
  */
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
+import type { CheckResult, Cost, DownloadInfo, JobState, Made, ModelEntry, Progress } from '@picreation/plugin-api'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
-import { requestSchema, within, type Downloads } from './downloads'
+import type { Downloads } from './downloads'
 import type { Logs } from './logs'
-import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
+import type { ModelLibrary } from './modelLibrary'
+import { pluginApi } from './pluginApi'
 import { PluginHost, type HostEvents } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
@@ -18,10 +19,7 @@ import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
 import type { CredentialInfo, PluginInfo, PluginSetting, Plugins } from './shared/api'
 import type { NetSettings } from './shared/models'
-import { absolutePath, KernelError } from './shared/rpc'
-
-/** What a plugin's `register` says of a model file or folder, which it names by its full path. */
-const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') })
+import { KernelError } from './shared/rpc'
 
 export interface PluginManagerOptions {
   /** Plugins' own data goes under plugins/<id> here, and the plugins the user installs beside it. */
@@ -69,31 +67,21 @@ export class PluginManager {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
     const { dataDir, logs, components, backends, library, queue } = options
+    const api = pluginApi({
+      dataDir,
+      backends,
+      components,
+      library,
+      queue,
+      declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
+    })
     this.#events = {
       catalog: (backend, catalog) => backends.catalog(backend, catalog),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
-      need: (id) => components.need(id),
       log: (source, level, message) => logs.add(source, level, message),
-      shared: () => ({ dir: library.dir, models: library.list(), downloads: queue.list(), proxy: options.net().proxy }),
-      register: async (_, entry) => {
-        const { card, ...told } = registeredSchema.parse(entry)
-        await library.register({ ...told, ...(card ? { card } : {}) })
-      },
-      classify: (plugin, rule) => {
-        const parsed = ruleSchema.safeParse(rule)
-        if (parsed.success) library.classify(parsed.data)
-        else logs.add(plugin, 'error', `a model classifier rule was refused: ${parsed.error.message}`)
-      },
-      enqueue: async (plugin, id, wanted) => {
-        const { file, into, ...request } = requestSchema.parse(wanted)
-        const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
-        return queue.add(plugin, { ...request, file: within(root, file) }, id)
-      },
-      cancelDownload: (plugin, id) => {
-        if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
-        queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'error', `could not cancel a download: ${String(error)}`))
-      },
+      shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
+      api: (plugin, method, args) => api.call({ id: plugin, actor: `plugin:${plugin}` }, method, args),
     }
     const hostOf = (backend: string): PluginHost => {
       const plugin = this.#declared.find((d) => d.id === backend)?.plugin
@@ -101,11 +89,23 @@ export class PluginManager {
       if (!host) throw new Error(`后端 ${backend} 的插件没有在运行`)
       return host
     }
+    // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
     this.#calls = {
-      check: async (backend, request, credentials) => hostOf(backend).check(backend, request, credentials),
-      generate: async (backend, request, call) => hostOf(backend).generate(backend, request, call),
-      balance: async (backend, credentials) => hostOf(backend).balance(backend, credentials),
-      libraryCall: async (backend, method, args) => hostOf(backend).libraryCall(backend, method, args),
+      check: async (backend, request, credentials) =>
+        (await hostOf(backend).invoke(`backend:${backend}`, 'check', [request, credentials])) as CheckResult,
+      generate: async (backend, request, { credentials, signal, progress, submitted, state }) => {
+        const [method, args] = state === undefined ? ['generate', [request, credentials]] : ['resume', [request, credentials, state]]
+        const made = await hostOf(backend).invoke(`backend:${backend}`, method, args, {
+          signal,
+          progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
+        })
+        return made as Made
+      },
+      balance: async (backend, credentials) =>
+        (await hostOf(backend).invoke(`backend:${backend}`, 'balance', [credentials])) as Cost | null,
+      libraryCall: async (backend, method, args) => {
+        await hostOf(backend).invoke(`library:${backend}`, method, args)
+      },
     }
   }
 
@@ -272,17 +272,17 @@ export class PluginManager {
 
   /** The proxy changed. */
   proxy(proxy: string): void {
-    for (const host of this.#hosts.values()) host.proxy(proxy)
+    for (const host of this.#hosts.values()) host.event('proxy', proxy)
   }
 
   /** The model library changed. */
   models(dir: string, models: ModelEntry[]): void {
-    for (const host of this.#hosts.values()) host.models(dir, models)
+    for (const host of this.#hosts.values()) host.event('models', { dir, models })
   }
 
   /** The download queue changed. */
   downloads(downloads: DownloadInfo[]): void {
-    for (const host of this.#hosts.values()) host.downloads(downloads)
+    for (const host of this.#hosts.values()) host.event('downloads', downloads)
   }
 
   async saveSetting(plugin: string, key: string, value: unknown): Promise<void> {
