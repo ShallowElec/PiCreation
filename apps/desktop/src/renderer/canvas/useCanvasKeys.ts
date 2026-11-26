@@ -136,6 +136,7 @@ interface KeyTargets {
   variant(id: string): void
   compare(): void
   group(): void
+  tidy(): void
   navigation: Navigation
   center(): Point
   /** Where the pointer is over the canvas, on screen; pasted things land there. */
@@ -191,6 +192,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       nextGroup: () => navigation.group(1),
       previousGroup: () => navigation.group(-1),
       back: () => navigation.back(),
+      tidy: () => t.tidy(),
       forward: () => navigation.forward(),
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
       zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),

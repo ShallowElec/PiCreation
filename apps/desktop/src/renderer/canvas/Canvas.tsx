@@ -206,6 +206,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
   }
 
+  /** Tidies the selection: the one frame selected, or the pictures and frames selected, or else everything. */
+  const tidySelected = () => act.tidy(store.state.doc, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
+
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
   const [inDepth, inLibrary, anySelected, inEdit] = [openNode !== null, projects.shown, selected.size > 0, editing !== null]
   useLayoutEffect(() => {
@@ -239,6 +242,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         variant,
         compare: compareSelected,
         group: groupSelected,
+        tidy: tidySelected,
         navigation,
         center,
         pointer,
@@ -391,6 +395,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 membersOf={membersOfFrame}
                 group={groupSelected}
                 compare={compareSelected}
+                tidy={tidySelected}
               />
             </Mount>
           </>

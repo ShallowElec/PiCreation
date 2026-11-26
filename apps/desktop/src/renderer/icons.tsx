@@ -217,6 +217,16 @@ export const Frame = () => (
   </Icon>
 )
 
+/** Four tiles in a grid: lay things out again in order. */
+export const Tidy = () => (
+  <Icon>
+    <rect x="4" y="4" width="7" height="7" rx="1.6" />
+    <rect x="13" y="4" width="7" height="7" rx="1.6" />
+    <rect x="4" y="13" width="7" height="7" rx="1.6" />
+    <rect x="13" y="13" width="7" height="7" rx="1.6" />
+  </Icon>
+)
+
 /** A heart: liked, filled; not, an outline. */
 export const Heart = ({ filled }: { filled?: boolean }) => (
   <Icon>
