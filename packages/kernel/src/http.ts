@@ -282,14 +282,25 @@ function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: string)
           `could not load the TLS certificate ${tls.cert} with ${tls.key}, still serving the one before: ${error instanceof Error ? error.message : String(error)}`,
         ),
       )
-  const watchers = [...new Set([dirname(tls.cert), dirname(tls.key)])].map((folder) =>
-    watch(folder, (_, name) => {
-      // Some systems do not say which file changed.
-      if (name !== null && !names.has(name)) return
-      clearTimeout(timer)
-      timer = setTimeout(() => void reload(), TLS_SETTLE_MS)
-    }).on('error', (error) => failed(`stopped watching ${folder} for a renewed TLS certificate: ${error.message}`)),
-  )
+  const watchers = [...new Set([dirname(tls.cert), dirname(tls.key)])].flatMap((folder) => {
+    // The pair is loaded already, so a folder that cannot be watched (not listable, or out of inotify watches) costs
+    // only the renewal, and must not fail a listener that is already open.
+    try {
+      return [
+        watch(folder, (_, name) => {
+          // Some systems do not say which file changed.
+          if (name !== null && !names.has(name)) return
+          clearTimeout(timer)
+          timer = setTimeout(() => void reload(), TLS_SETTLE_MS)
+        }).on('error', (error) => failed(`stopped watching ${folder} for a renewed TLS certificate: ${error.message}`)),
+      ]
+    } catch (error) {
+      failed(
+        `cannot watch ${folder}, so a renewed TLS certificate there will not be loaded until restart: ${error instanceof Error ? error.message : String(error)}`,
+      )
+      return []
+    }
+  })
   return () => {
     clearTimeout(timer)
     for (const watcher of watchers) watcher.close()
@@ -571,9 +582,15 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     })
   })
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
+    // A listener that does not open leaves nothing running, as the caller has no handle to stop it with.
+    const failed = (error: Error) => {
+      clearInterval(sweep)
+      stopRevoke()
+      reject(error)
+    }
+    server.once('error', failed)
     server.listen(port, host, () => {
-      server.off('error', reject)
+      server.off('error', failed)
       resolve()
     })
   })

@@ -1,5 +1,5 @@
 import { X509Certificate } from 'node:crypto'
-import { copyFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { get } from 'node:https'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -110,11 +110,17 @@ const hello = (url: string) =>
     }).on('error', reject)
   })
 
-/** A kernel serving the network over HTTPS with copies of the fixture pair, which a test may then replace. */
-async function serveTls(kernel: Awaited<ReturnType<typeof startKernel>>) {
-  const tls = { cert: join(dir, 'cert.pem'), key: join(dir, 'key.pem') }
+/** Copies of the fixture pair in `folder`, which a test may then replace. */
+async function copyPair(folder: string) {
+  const tls = { cert: join(folder, 'cert.pem'), key: join(folder, 'key.pem') }
   await copyFile(fixture('cert.pem'), tls.cert)
   await copyFile(fixture('key.pem'), tls.key)
+  return tls
+}
+
+/** A kernel serving the network over HTTPS with copies of the fixture pair, which a test may then replace. */
+async function serveTls(kernel: Awaited<ReturnType<typeof startKernel>>) {
+  const tls = await copyPair(dir)
   const on = (await kernel.admin('remote.set', [{ enabled: true, host: '127.0.0.1', port: await freePort(), tls }])) as RemoteState
   return { url: on.urls[0]!, tls }
 }
@@ -165,6 +171,30 @@ it('keeps the old certificate when the new one is invalid, and logs why', async 
     )
     expect(await hello(url)).toEqual({ status: 200, served: await fingerprint('cert.pem') })
   } finally {
+    await kernel.close()
+  }
+})
+
+it('serves a certificate in a folder it cannot watch, logging that it will not be renewed', async () => {
+  const kernel = await startKernel()
+  const locked = join(dir, 'locked')
+  await mkdir(locked)
+  const tls = await copyPair(locked)
+  // Its files can be read but it cannot be listed, so it cannot be watched; this needs a user other than root, as on CI.
+  await chmod(locked, 0o311)
+  try {
+    const on = (await kernel.admin('remote.set', [{ enabled: true, host: '127.0.0.1', port: await freePort(), tls }])) as RemoteState
+    expect(on.enabled).toBe(true)
+    expect(await hello(on.urls[0]!)).toEqual({ status: 200, served: await fingerprint('cert.pem') })
+    expect((await kernel.logs()) as LogState).toMatchObject({
+      entries: expect.arrayContaining([
+        expect.objectContaining({ source: 'kernel', level: 'error', message: expect.stringContaining(`cannot watch ${locked}`) }),
+      ]),
+    })
+    await kernel.admin('remote.set', [{ enabled: false }])
+    await expect(hello(on.urls[0]!)).rejects.toThrow()
+  } finally {
+    await chmod(locked, 0o755)
     await kernel.close()
   }
 })
