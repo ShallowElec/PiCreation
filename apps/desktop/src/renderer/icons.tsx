@@ -113,6 +113,15 @@ export const Models = () => (
   </Icon>
 )
 
+/** The model sites: a globe. */
+export const Globe = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17" />
+    <path d="M12 3.5c-2.6 2.4-3.8 5.2-3.8 8.5s1.2 6.1 3.8 8.5c2.6-2.4 3.8-5.2 3.8-8.5S14.6 5.9 12 3.5Z" />
+  </Icon>
+)
+
 export const Settings = () => (
   <Icon>
     <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />

@@ -1,0 +1,95 @@
+import type { SiteOffer, SiteShellRule, SiteStep } from '@picreation/kernel/shared/sites'
+import { KernelError } from '@picreation/kernel/shared/rpc'
+import { isValidElement, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, expect, it, vi } from 'vitest'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { toast } from '../toast'
+import type { Choice } from '../actions/sites'
+import { OfferFiles, SiteIcons } from './SitesFlyout'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+})
+
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+
+beforeEach(() => vi.mocked(toast).mockClear())
+
+const rule = (id: string, name: string, home: string): SiteShellRule => ({
+  id,
+  name,
+  home,
+  hosts: [new URL(home).hostname],
+  signIn: [],
+  downloads: [],
+})
+const SITES = [rule('huggingface', 'Hugging Face', 'https://huggingface.co/'), rule('civitai', 'Civitai', 'https://civitai.com/')]
+
+const OFFER: SiteOffer = {
+  id: 'offer-1',
+  site: 'civitai',
+  page: 'https://civitai.com/models/4201',
+  card: { name: 'Realistic Vision' },
+  files: [
+    { id: 'f1', name: 'realisticVision_v60.safetensors', size: 2_132_000_000 },
+    { id: 'f2', name: 'realisticVision_v60-inpainting.safetensors', size: 2_132_000_000, have: 'model-7' },
+  ],
+  groups: [{ id: 'g1', name: 'realistic-vision', files: ['model_index.json', 'unet/model.safetensors'], size: 3_400_000_000 }],
+}
+
+/** The host elements in `node` that take a click, each with its text, as a user finds them by what they say. */
+function clickable(node: ReactNode): { text: string; click: () => void }[] {
+  const textOf = (n: ReactNode): string =>
+    typeof n === 'string' || typeof n === 'number'
+      ? String(n)
+      : Array.isArray(n)
+        ? n.map(textOf).join('')
+        : isValidElement<{ children?: ReactNode }>(n)
+          ? textOf(n.props.children)
+          : ''
+  if (Array.isArray(node)) return node.flatMap(clickable)
+  if (!isValidElement<{ children?: ReactNode; onClick?: () => void }>(node)) return []
+  const { children, onClick } = node.props
+  return [...(onClick ? [{ text: textOf(children), click: onClick }] : []), ...clickable(children)]
+}
+
+it('lists the enabled sites, in a browser each a link to its home in a new tab', () => {
+  const html = renderToStaticMarkup(<SiteIcons sites={SITES} />)
+  expect(html).toContain('href="https://huggingface.co/"')
+  expect(html).toContain('href="https://civitai.com/"')
+  expect(html.match(/target="_blank"/g)).toHaveLength(2)
+  expect(html).toContain('用扩展把模型发送到 PiCreation')
+  // Nothing to press that would ask a shell to open a window.
+  expect(html).not.toContain('<button')
+})
+
+it('shows the files of a pasted model page and queues the one clicked', async () => {
+  const siteOffer = vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
+  const downloadModel = vi.spyOn(api, 'downloadModel').mockResolvedValue({ queued: ['d1'], already: [] })
+  const found = await act.sites.look('https://civitai.com/models/4201')
+  expect(siteOffer).toHaveBeenCalledWith('https://civitai.com/models/4201')
+  if (!('offer' in found)) throw new Error(found.problem)
+  const onPick = (choice: Choice) => void act.sites.download(found.offer, choice)
+  const html = renderToStaticMarkup(<OfferFiles offer={found.offer} onPick={onPick} />)
+  for (const part of ['Realistic Vision', '整个文件夹 · realistic-vision', '2 个文件 · 3.4 GB', '2.1 GB', '2.1 GB · 已在模型库中'])
+    expect(html).toContain(part)
+  clickable(OfferFiles({ offer: found.offer, onPick }))
+    .find((row) => row.text.includes('realisticVision_v60.safetensors'))
+    ?.click()
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已加入下载队列'))
+  expect(downloadModel).toHaveBeenCalledWith({ offer: 'offer-1', files: ['f1'] })
+})
+
+it.each<[string, () => Promise<SiteStep>, string]>([
+  ['an address of no known site’s model page', () => Promise.resolve({ none: true }), '这个地址不是已知网站的模型页'],
+  ['a page of a site whose files only its own downloads hand over', () => Promise.resolve({ capture: { page: 'p' } }), '在模型页点下载'],
+  ['a site that refused', () => Promise.reject(new KernelError('unavailable', 'Civitai 回答 503')), 'Civitai 回答 503'],
+])('says when a pasted address is not a model page it can list: %s', async (_, answer, said) => {
+  vi.spyOn(api, 'siteOffer').mockImplementation(answer)
+  const found = await act.sites.look('https://example.com/models/1')
+  expect('problem' in found && found.problem).toContain(said)
+})

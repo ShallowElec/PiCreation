@@ -4,8 +4,11 @@
  * tests, a key's or a menu entry's, is tested against the one context `whenContext` makes.
  */
 import { when, type WhenContext } from '@picreation/plugin-api'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
+import type { SiteShellRule } from '@picreation/kernel/shared/sites'
+import { reason } from './actions/commands'
+import { api } from './bridge'
 import { keymapOf, type KeyBinding } from './keymap'
 import { useStore, type Focus, type Store } from './store'
 
@@ -67,4 +70,25 @@ export function useMenu(store: Store, menu: string): Contribution<'commands'>[] 
 export function useKeymap(store: Store): KeyBinding[] {
   const { entries } = useStore(store, (s) => s.contributions)
   return useMemo(() => keymapOf(entries), [entries])
+}
+
+/**
+ * The model sites of the plugins turned on. The index names only each site's rule file, which the kernel reads and
+ * checks, so the rules come from the kernel, read again whenever the index changes. Null until they are in; `problem`
+ * says why they could not be read.
+ */
+export function useSiteRules(store: Store): { rules: SiteShellRule[] | null; problem?: string } {
+  const { entries } = useStore(store, (s) => s.contributions)
+  const [read, setRead] = useState<{ rules: SiteShellRule[] | null; problem?: string }>({ rules: null })
+  useEffect(() => {
+    let current = true
+    api.siteRules().then(
+      (rules) => current && setRead({ rules }),
+      (error: unknown) => current && setRead({ rules: null, problem: reason(error) }),
+    )
+    return () => {
+      current = false
+    }
+  }, [entries])
+  return read
 }

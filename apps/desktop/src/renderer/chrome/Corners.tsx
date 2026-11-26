@@ -2,8 +2,8 @@
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
  * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the queue, models,
- * downloads while there are any, the log and settings, and what plugins place in menu `star.row`; most open a small
- * panel above the row. The row is that menu's entries in the contributions index, the app's first
+ * the model sites, downloads while there are any, the log and settings, and what plugins place in menu `star.row`;
+ * most open a small panel above the row. The row is that menu's entries in the contributions index, the app's first
  * (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the star while
  * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx).
  */
@@ -33,9 +33,10 @@ import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { LogPanel } from './LogPanel'
 import { SettingsCard } from './settings/SettingsCard'
+import { SitesFlyout } from './SitesFlyout'
 
 /** The panels, each by the command of the row item that opens it. */
-type Panel = 'queue' | 'zoomMenu' | 'logs'
+type Panel = 'queue' | 'zoomMenu' | 'logs' | 'sites'
 
 interface RowItem {
   key: string
@@ -160,6 +161,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: card === 'models' || card === 'engine',
       ...(backend.ready ? {} : { mark: '!' }),
     },
+    sites: { label: '模型网站', icon: <icon.Globe />, onClick: () => toggle('sites'), on: panel === 'sites' },
     downloads: {
       label: downloading ? `下载 · ${downloading} 项进行中` : stalled ? '下载 · 有任务失败' : '下载',
       icon: <icon.Download />,
@@ -246,6 +248,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         {/* A question's card takes the place above the row where the panels open. */}
         {!carded && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
         {!carded && panel === 'zoomMenu' && <ViewMenu store={store} view={view} navigation={navigation} close={close} />}
+        {!carded && panel === 'sites' && (
+          <Flyout close={close} size="wide">
+            <SitesFlyout store={store} />
+          </Flyout>
+        )}
         {!carded && panel === 'logs' && (
           <Flyout close={close} size="log">
             <LogPanel store={store} />
