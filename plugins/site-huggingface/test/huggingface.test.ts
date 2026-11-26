@@ -1,6 +1,6 @@
 import { readSite } from '@picreation/plugin-api'
-import { onHosts } from '@picreation/kernel/shared/sites'
-import { isDownloadStart, matchPage, step } from '@picreation/kernel/sites/kit'
+import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
+import { matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
 import json from '../sites/huggingface.json' with { type: 'json' }
 import fluxKoda from './fixtures/huggingface-flux-koda.json' with { type: 'json' }

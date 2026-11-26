@@ -1,0 +1,258 @@
+/**
+ * The in-app browser for model sites. It knows no site: the plugins turned on describe them, and the kernel gives each
+ * one's hosts, sign-in hosts and download paths (`siteRules`). A site opens in a window of its own on a persistent
+ * session of its own (`persist:site-<id>`), so a login stays with its site and survives a restart, and the window goes
+ * only where the site's hosts are; any other address opens in the system browser. On every page the kernel names the
+ * API requests that describe it (`siteStep`), which the window's session fetches, so the site's login and its
+ * Cloudflare clearance go with them, until the kernel answers with an offer. Then the site preload shows its button;
+ * pressing it lists the offer's files, and the one picked goes to the kernel's queue by id (`downloadModel`), with the
+ * site's own cookies. A file the site itself starts downloading goes there the same way when the offer lists it.
+ */
+import { join } from 'node:path'
+import { BrowserWindow, dialog, ipcMain, Menu, session, shell, type Session, type WebContents } from 'electron'
+import type { Calls } from '@picreation/kernel/shared/api'
+import {
+  onHosts,
+  readAnswer,
+  type SiteAnswer,
+  type SiteFileOffer,
+  type SiteOffer,
+  type SiteShellRule,
+} from '@picreation/kernel/shared/sites'
+import { siteChannels } from '../shared/site'
+import { cookieHeader, listedFile, mayNavigate, mayRedirect } from './siteGuard'
+
+/** The kernel calls the browser makes. */
+export type SiteKernel = Pick<Calls, 'siteRules' | 'siteStep' | 'downloadModel'>
+
+/** The rounds of requests a page may take, as many as a site rule may ask for, so a rule cannot keep a window busy. */
+const ROUNDS = 4
+
+const partition = (site: string) => `persist:site-${site}`
+const bytes = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 2 ** 20))} MB`)
+const label = ({ name, size, have }: SiteFileOffer) =>
+  `${size !== undefined ? `${name}（${bytes(size)}）` : name}${have ? ' · 已在模型库中' : ''}`
+
+interface SiteWindow {
+  /** The site's rule as the kernel last gave it, which the window's handlers read each time. */
+  rule: SiteShellRule
+  window: BrowserWindow
+}
+
+/** Says how handing a file over went, on the button, or in a dialog when it failed. */
+function report(contents: WebContents, work: Promise<string>): void {
+  work.then(
+    (note) => {
+      if (!contents.isDestroyed()) contents.send(siteChannels.note, note)
+    },
+    (error: unknown) => {
+      const window = BrowserWindow.fromWebContents(contents)
+      const options = {
+        type: 'error' as const,
+        message: '没能加入下载队列',
+        detail: error instanceof Error ? error.message : String(error),
+      }
+      void (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
+    },
+  )
+}
+
+/** One request of a page, fetched with the site's session: its cookies go only with `credentials: 'include'`. */
+async function fetchAnswer(rule: SiteShellRule, ses: Session, url: string): Promise<SiteAnswer> {
+  // The kit names only the site's own addresses; checked again here, since the site's login goes with the request.
+  if (!onHosts(url, rule.hosts)) throw new Error(`${url} is not on ${rule.id}'s hosts`)
+  const response = await ses.fetch(url, { credentials: 'include', headers: { accept: 'application/json' } })
+  if (response.ok) return { status: response.status, body: await readAnswer(response) }
+  // A failed answer, such as Hugging Face's 401 for a private repo, makes the kit offer nothing; its body is not read.
+  await response.body?.cancel()
+  return { status: response.status, body: null }
+}
+
+/** The model sites' windows, which open, look up their pages and hand files to the kernel through `kernel`. */
+export function siteBrowser(kernel: SiteKernel) {
+  const windows = new Map<string, SiteWindow>()
+  /** Sites whose session is set up; a session outlives its window. */
+  const prepared = new Set<string>()
+  /** The offer on each site window's page, by its web contents. */
+  const shown = new Map<number, SiteOffer>()
+  /** The lookup that counts for each window, by its web contents: one for a page left since is ignored. */
+  const looking = new Map<number, object>()
+
+  /** The rule of the site `id` names; undefined for one no plugin turned on describes, such as a stale or made-up id. */
+  const ruleOf = async (id: unknown) => (await kernel.siteRules()).find((r) => r.id === id)
+  const unknown = (id: unknown) => new Error(`没有模型网站 ${String(id)}，它的插件可能已经关闭`)
+
+  /** Hands file `file` of `offer` to the kernel's queue, with the site's cookies so a download behind a login works. */
+  async function hand(rule: SiteShellRule, ses: Session, offer: SiteOffer, file: string): Promise<string> {
+    const cookie = cookieHeader(rule, await ses.cookies.get({}))
+    const { queued } = await kernel.downloadModel({ offer: offer.id, files: [file], ...(cookie ? { cookie } : {}) })
+    return queued.length ? '已加入下载队列' : '模型库中已有'
+  }
+
+  /**
+   * Runs the kernel's steps for the page now shown and shows the button when it offers files to install. The button
+   * goes first, so none is left from a page before, whatever happens next.
+   */
+  async function look({ rule }: SiteWindow, contents: WebContents): Promise<void> {
+    const page = contents.getURL()
+    const ticket = {}
+    looking.set(contents.id, ticket)
+    shown.delete(contents.id)
+    contents.send(siteChannels.model, false)
+    const current = () => !contents.isDestroyed() && looking.get(contents.id) === ticket
+    let answers: Record<string, SiteAnswer> = {}
+    for (let round = 0; ; round++) {
+      const next = await kernel.siteStep(rule.id, page, answers)
+      if (!current()) return
+      if ('offer' in next) {
+        if (!next.offer.files.length) return
+        shown.set(contents.id, next.offer)
+        contents.send(siteChannels.model, true)
+        return
+      }
+      if (!('fetch' in next) || round === ROUNDS) return
+      const fetched = await Promise.all(
+        next.fetch.map(async ({ name, url }) => [name, await fetchAnswer(rule, contents.session, url)] as const),
+      )
+      if (!current()) return
+      answers = { ...answers, ...Object.fromEntries(fetched) }
+    }
+  }
+
+  /** Prepares a site's session once: nothing it asks for is allowed, and the offered files it downloads go to the queue. */
+  function prepare(id: string, ses: Session): void {
+    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    ses.setPermissionCheckHandler(() => false)
+    ses.on('will-download', (event, item, contents) => {
+      const offer = shown.get(contents.id)
+      const file = listedFile(offer, item.getFilename())
+      const open = windows.get(id)
+      // Only a file of the offer shown. Anything else, such as a picture, is saved where the user says, as in any browser.
+      if (!offer || !file || !open) return
+      event.preventDefault()
+      report(contents, hand(open.rule, ses, offer, file))
+    })
+  }
+
+  /** Shows the site's home in a new window, kept on the site. */
+  function create(rule: SiteShellRule): void {
+    const ses = session.fromPartition(partition(rule.id))
+    if (!prepared.has(rule.id)) prepare(rule.id, ses)
+    prepared.add(rule.id)
+    const window = new BrowserWindow({
+      width: 1400,
+      height: 900,
+      title: rule.name,
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: partition(rule.id),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        preload: join(import.meta.dirname, '../preload/site.cjs'),
+      },
+    })
+    const entry: SiteWindow = { rule, window }
+    windows.set(rule.id, entry)
+    const contents = window.webContents
+    const contentsId = contents.id
+    window.on('closed', () => {
+      shown.delete(contentsId)
+      looking.delete(contentsId)
+      if (windows.get(rule.id) === entry) windows.delete(rule.id)
+    })
+    // There is no address bar: the title says which host the page is on.
+    const title = () => window.setTitle(`${URL.parse(contents.getURL())?.host ?? entry.rule.name} — ${contents.getTitle()}`)
+    window.on('page-title-updated', (event) => {
+      event.preventDefault()
+      title()
+    })
+    // A page that does not load, such as when offline, leaves the window empty; the log says why.
+    const show = (url: string) =>
+      void contents.loadURL(url).catch((error: unknown) => console.error(`[sites] could not open ${url}:`, error))
+    // At most once a second, so a page cannot open the system browser over and over.
+    let left = 0
+    const leave = (url: string) => {
+      if (!url.startsWith('https://') || Date.now() - left < 1000) return
+      left = Date.now()
+      void shell.openExternal(url)
+    }
+    // A link to a new window stays in this one when it is on the site, else it goes to the system browser.
+    contents.setWindowOpenHandler(({ url }) => {
+      if (mayNavigate(entry.rule, url)) show(url)
+      else leave(url)
+      return { action: 'deny' }
+    })
+    contents.on('will-navigate', (event) => {
+      if (mayNavigate(entry.rule, event.url)) return
+      event.preventDefault()
+      leave(event.url)
+    })
+    let started = ''
+    contents.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument) started = event.url
+    })
+    contents.on('will-redirect', (event) => {
+      if (!event.isMainFrame || mayRedirect(entry.rule, event.url, started)) return
+      event.preventDefault()
+      leave(event.url)
+    })
+    const check = () => {
+      title()
+      void look(entry, contents).catch((error: unknown) => console.error(`[sites] could not look up ${contents.getURL()}:`, error))
+    }
+    contents.on('did-navigate', check)
+    // Sites change pages by script too, without loading a new document.
+    contents.on('did-navigate-in-page', (_event, _url, mainFrame) => {
+      if (mainFrame) check()
+    })
+    show(rule.home)
+  }
+
+  // The button on a site's page: lists the offer's files in a menu, and hands the one picked to the queue.
+  ipcMain.on(siteChannels.install, (event) => {
+    const open = [...windows.values()].find((w) => !w.window.isDestroyed() && w.window.webContents === event.sender)
+    const offer = shown.get(event.sender.id)
+    if (!open || !offer) return
+    Menu.buildFromTemplate([
+      { label: offer.card.name, enabled: false },
+      { type: 'separator' },
+      ...offer.files.map((file) => ({
+        label: label(file),
+        click: () => report(event.sender, hand(open.rule, event.sender.session, offer, file.id)),
+      })),
+    ]).popup({ window: open.window })
+  })
+
+  return {
+    /** Opens a site's window, or brings it to the front; a site no plugin turned on describes is refused and closed. */
+    async open(id: unknown): Promise<void> {
+      const rule = await ruleOf(id)
+      const open = typeof id === 'string' ? windows.get(id) : undefined
+      if (!rule) {
+        open?.window.close()
+        throw unknown(id)
+      }
+      if (!open || open.window.isDestroyed()) return create(rule)
+      open.rule = rule
+      open.window.focus()
+    },
+
+    /** Signs the app out of a site: forgets its session's cookies, storage and cache. */
+    async clear(id: unknown): Promise<void> {
+      const rule = await ruleOf(id)
+      if (!rule) throw unknown(id)
+      const ses = session.fromPartition(partition(rule.id))
+      await ses.clearStorageData()
+      await ses.clearCache()
+      // An open window would go on showing the page signed in; loaded again, it shows the site without the login.
+      const open = windows.get(rule.id)
+      if (open && !open.window.isDestroyed()) open.window.webContents.reload()
+    },
+
+    /** Closes the sites' windows, which go with the app's own: they must not keep the app running without it. */
+    close(): void {
+      for (const { window } of windows.values()) if (!window.isDestroyed()) window.close()
+    },
+  }
+}

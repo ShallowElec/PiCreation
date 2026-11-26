@@ -13,36 +13,11 @@ import type { KernelParts } from '../parts'
 import type { sitesCalls } from '../shared/calls/sites'
 import { MODEL_FORMATS } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
-import { onHosts, SITE_ANSWER_LIMIT, type ModelDownloadResult, type SiteAnswer, type SiteStep } from '../shared/sites'
+import { onHosts, readAnswer, type ModelDownloadResult, type SiteAnswer, type SiteStep } from '../shared/sites'
 import { matchPage, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
 import type { SiteEntry } from '../sites/registry'
 
 const NONE = { none: true } as const
-
-const tooLarge = () => new KernelError('refused', '网站返回的模型信息超过 8 MiB，没有读取')
-
-/** An answer's JSON body, read no further than the limit; null for a body that is not JSON, such as a sign-in page. */
-async function bodyOf(response: Response): Promise<unknown> {
-  if (Number(response.headers.get('content-length')) > SITE_ANSWER_LIMIT) {
-    await response.body?.cancel()
-    throw tooLarge()
-  }
-  if (!response.body) return null
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of response.body) {
-    size += chunk.byteLength
-    if (size > SITE_ANSWER_LIMIT) throw tooLarge()
-    chunks.push(chunk)
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
-  } catch (error) {
-    // Names no model, so the kit gives none for it, as for an answer a shell could not read.
-    if (error instanceof SyntaxError) return null
-    throw error
-  }
-}
 
 /** A site's failed answer to a request the kernel made, naming the host, and the token when it may be the cause. */
 function failed({ auth }: Site, url: string, status: number, signedIn: boolean): KernelError {
@@ -90,7 +65,7 @@ export function sitesRoutes({
             // Only a 404 says the page names no model; any other failure is the site's, and the user has to see it.
             if (response.status !== 404) throw failed(rule, url, response.status, Object.keys(headers).length > 0)
           }
-          answers[name] = { status: response.status, body: response.ok ? await bodyOf(response) : null }
+          answers[name] = { status: response.status, body: response.ok ? await readAnswer(response) : null }
         }),
       )
     }
