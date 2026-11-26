@@ -28,6 +28,7 @@ import { editOf } from '../shared/steps'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
+import { MAX_TEXT } from './dispatcher'
 import { handle, type Handles } from './handles'
 import { composeView, downscale, sceneOf, type ScenePicture } from './picture'
 import type { ToolContext, ToolRegistry } from './registry'
@@ -43,21 +44,46 @@ export interface ReadToolsOptions {
 
 /** At most this many pictures in view are listed one by one: more would crowd out the rest of the answer. */
 const MAX_IN_VIEW = 30
+const MAX_SELECTED = 30
 const MAX_CLUSTERS = 10
 const MAX_FRAMES = 20
 const MAX_RESULTS = 16
+const MAX_INPUTS = 3
+const MAX_MODELS = 40
 /** Pictures to a page of `find_items`. */
 const PAGE = 20
+/** The longest line for a picture, so that a page of `find_items` always fits under the dispatcher's cap. */
+const MAX_LINE = 360
+/** Room for an answer under the dispatcher's cap, less a margin for the line or two added after it is filled. */
+const ROOM = MAX_TEXT - 300
 
 const round = Math.round
 const boxText = ({ x, y, w, h }: Box) => `${round(x)},${round(y)} ${round(w)}×${round(h)}`
 const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-const excerpt = (text: string, max: number) => {
-  const flat = text.trim().replace(/\s+/g, ' ')
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat
+/**
+ * `text` from the document or a plugin, made fit for a line of an answer: line breaks, control characters and
+ * direction overrides become one space, so a name cannot forge lines a model would take for the kernel's own, and it
+ * is cut to `max` characters, so a name cannot crowd out the rest.
+ */
+const excerpt = (text: string, max = 60) => {
+  const chars = [...text.replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()]
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
 const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+/** The characters `lines` take, joined one to a line. */
+const size = (lines: string[]) => lines.reduce((n, line) => n + line.length + 1, 0)
+/** As many of `lines`, from the first, as fit in `room` characters. */
+function fit(lines: string[], room: number): string[] {
+  let left = room
+  const kept: string[] = []
+  for (const line of lines) {
+    left -= line.length + 1
+    if (left < 0) break
+    kept.push(line)
+  }
+  return kept
+}
 
 /** The box around two boxes. */
 function union(a: Box, b: Box): Box {
@@ -96,18 +122,23 @@ const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
 function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Map<string, RunState>): string {
   const { p } = s
   const spent = spentOn(p)
-  return [
-    `${handles.of('p', s.id)} 「${p.name}」`,
-    p.recipe ? `${p.recipe.model} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
-    state(doc, s.id, runs.get(s.id)),
-    ...(p.results.some((r) => r.liked) ? ['liked'] : []),
-    plural(p.results.length, 'result'),
-    ...(spent.length ? [`cost ${costText(spent)}`] : []),
-    ...inputsOf(doc, s.id, handles),
-    ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
-    `at ${boxText(s.rect)}`,
-    ...(p.recipe?.prompt ? [`prompt: ${excerpt(p.recipe.prompt, 80)}`] : []),
-  ].join(' · ')
+  const inputs = inputsOf(doc, s.id, handles)
+  return excerpt(
+    [
+      `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
+      p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
+      state(doc, s.id, runs.get(s.id)),
+      ...(p.results.some((r) => r.liked) ? ['liked'] : []),
+      plural(p.results.length, 'result'),
+      ...(spent.length ? [`cost ${excerpt(costText(spent))}`] : []),
+      ...inputs.slice(0, MAX_INPUTS),
+      ...(inputs.length > MAX_INPUTS ? [`${inputs.length - MAX_INPUTS} more inputs`] : []),
+      ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
+      `at ${boxText(s.rect)}`,
+      ...(p.recipe?.prompt ? [`prompt: ${excerpt(p.recipe.prompt, 80)}`] : []),
+    ].join(' · '),
+    MAX_LINE,
+  )
 }
 
 /**
@@ -124,7 +155,7 @@ function clusters(items: ScenePicture[], origin: { x: number; y: number }, cell:
   const lines = sorted.slice(0, MAX_CLUSTERS).map((group) => {
     const names = group
       .slice(0, 3)
-      .map((s) => `「${s.p.name}」`)
+      .map((s) => `「${excerpt(s.p.name, 30)}」`)
       .join('')
     return `${plural(group.length, 'picture')} in ${boxText(group.map((s) => s.rect).reduce(union))}, such as ${names}`
   })
@@ -156,38 +187,48 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
-      const lines: string[] = []
+      const budget = options.budget()
+      const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
+      const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent())}${turn}.`
+      // The view, the selection and the spend come first and the pictures in view are listed in what room the rest
+      // leaves, so the answer fits under the dispatcher's cap whatever the canvas holds and is never cut short.
+      const head: string[] = []
+      const rest: string[] = []
+      let inView: ScenePicture[] = []
       if (!page) {
         const all = shown.length ? shown.map((s) => s.rect).reduce(union) : null
-        lines.push(
+        head.push(
           'No page is showing the canvas, so there is no view and no selection. The whole canvas in summary:',
           `${plural(pictures.length, 'picture')}, ${pictures.filter((s) => s.p.results.some((r) => r.liked)).length} liked, ` +
             `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}` +
             `${all ? `, spread over ${boxText(all)}` : ''}.`,
+          spend,
         )
-        if (all) lines.push('Where they are:', ...clusters(shown, all, Math.max(all.w, all.h) / 3 || 1))
+        if (all) rest.push('Where they are:', ...clusters(shown, all, Math.max(all.w, all.h) / 3 || 1))
       } else {
         const { viewport, selection, open } = page.view
         const v = { x: viewport.x, y: viewport.y, w: viewport.width, h: viewport.height }
         const selected = selection.flatMap((id) => handleOf(doc, id, handles) ?? [])
-        lines.push(`View: ${boxText(v)} at zoom ${Number(viewport.zoom.toFixed(2))}.`)
-        lines.push(selected.length ? `Selected: ${selected.join(' ')}.` : 'Nothing is selected.')
-        if (open !== undefined && readImage(doc.nodes[open])) lines.push(`Open in depth: ${handles.of('p', open)}.`)
-        const inView = shown.filter((s) => intersects(s.rect, v)).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
-        lines.push(inView.length ? `In view (${inView.length}):` : 'No pictures in view.')
-        lines.push(...inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs)))
-        if (inView.length > MAX_IN_VIEW)
-          lines.push(`…and ${inView.length - MAX_IN_VIEW} more in view; zoom in, or read them with find_items.`)
+        head.push(`View: ${boxText(v)} at zoom ${Number(viewport.zoom.toFixed(2))}.`)
+        head.push(
+          selected.length
+            ? `Selected: ${selected.slice(0, MAX_SELECTED).join(' ')}` +
+                `${selected.length > MAX_SELECTED ? ` and ${selected.length - MAX_SELECTED} more` : ''}.`
+            : 'Nothing is selected.',
+        )
+        if (open !== undefined && readImage(doc.nodes[open])) head.push(`Open in depth: ${handles.of('p', open)}.`)
+        head.push(spend)
+        inView = shown.filter((s) => intersects(s.rect, v)).sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x)
         const out = shown.filter((s) => !intersects(s.rect, v))
-        if (out.length) lines.push(`Out of view (${out.length}):`, ...clusters(out, v, Math.max(v.w, v.h) || 1))
+        if (out.length) rest.push(`Out of view (${out.length}):`, ...clusters(out, v, Math.max(v.w, v.h) || 1))
       }
-      lines.push(frames.length ? `Frames (${frames.length}):` : 'No frames.')
+      rest.push(frames.length ? `Frames (${frames.length}):` : 'No frames.')
       for (const f of frames.slice(0, MAX_FRAMES)) {
         const v = page?.view.viewport
         const seen = v && intersects(f.box, { x: v.x, y: v.y, w: v.width, h: v.height })
-        lines.push(
+        rest.push(
           [
-            `${handles.of('f', f.id)} 「${f.f.name}」`,
+            `${handles.of('f', f.id)} 「${excerpt(f.f.name)}」`,
             `at ${boxText(f.box)}`,
             plural(f.members.filter((m) => readImage(doc.nodes[m])).length, 'picture'),
             ...(f.f.collapsed ? ['collapsed'] : []),
@@ -195,10 +236,20 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           ].join(' · '),
         )
       }
-      if (frames.length > MAX_FRAMES) lines.push(`…and ${frames.length - MAX_FRAMES} more frames.`)
-      const budget = options.budget()
-      const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
-      lines.push(`${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent())}${turn}.`)
+      if (frames.length > MAX_FRAMES) rest.push(`…and ${frames.length - MAX_FRAMES} more frames.`)
+      const listed = fit(
+        inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs)),
+        ROOM - size(head) - size(rest),
+      )
+      const lines = [
+        ...head,
+        ...(page ? [inView.length ? `In view (${inView.length}):` : 'No pictures in view.'] : []),
+        ...listed,
+        ...(listed.length < inView.length
+          ? [`…and ${inView.length - listed.length} more in view; zoom in, or read them with find_items.`]
+          : []),
+        ...rest,
+      ]
 
       if (!image) return { text: lines.join('\n') }
       if (!page || page.view.viewport.width <= 0 || page.view.viewport.height <= 0) {
@@ -288,7 +339,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const lines = [
         [
-          `${own} 「${p.name}」`,
+          `${own} 「${excerpt(p.name)}」`,
           `at ${boxText(s.rect)}`,
           state(doc, item, runs.get(item)),
           ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),
@@ -374,28 +425,37 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           (ready === undefined || (b?.ready ?? false) === ready)
         )
       })
-      const lines = found.map((m) => {
+      // Local backends list every checkpoint they find, so the list is bounded, and what is said of the backends whose
+      // models are missing comes first, where it is never left out.
+      const listed = new Set(info.models.map((m) => m.backend))
+      const others = info.backends.filter((b) => !listed.has(b.id))
+      const head =
+        ready !== true && others.length
+          ? [
+              excerpt(
+                `Backends whose models are not listed because they are not ready: ${others
+                  .map((b) => `${excerpt(b.name, 40)}${b.missing ? ` (needs ${excerpt(b.missing, 40)})` : ''}`)
+                  .join(', ')}.`,
+                1000,
+              ),
+            ]
+          : []
+      const models = found.slice(0, MAX_MODELS).map((m) => {
         const b = backends.get(m.backend)
         return [
-          `${m.id} 「${m.name}」`,
-          `${b?.name ?? m.backend} (${b?.cloud ? 'cloud' : 'this machine'})`,
-          b?.ready ? 'ready' : b?.missing ? `needs ${b.missing}` : 'not ready',
-          ...(m.family ? [`base ${m.family}`] : []),
-          `tiers ${m.tiers.join(', ')}`,
-          `can ${m.capabilities.join(', ')}`,
-          m.prices?.length ? m.prices.map(priceText).join(', ') : b?.cloud ? 'price unknown' : 'free',
+          `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
+          `${excerpt(b?.name ?? m.backend, 40)} (${b?.cloud ? 'cloud' : 'this machine'})`,
+          b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
+          ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
+          `tiers ${excerpt(m.tiers.join(', '))}`,
+          `can ${excerpt(m.capabilities.join(', '), 100)}`,
+          m.prices?.length ? excerpt(m.prices.map(priceText).join(', '), 120) : b?.cloud ? 'price unknown' : 'free',
           ...(m.seconds === undefined ? [] : [`about ${round(m.seconds)} s a run`]),
         ].join(' · ')
       })
-      if (!lines.length) lines.push('No model matches.')
-      const listed = new Set(info.models.map((m) => m.backend))
-      const others = info.backends.filter((b) => !listed.has(b.id))
-      if (ready !== true && others.length)
-        lines.push(
-          `Backends whose models are not listed because they are not ready: ${others
-            .map((b) => `${b.name}${b.missing ? ` (needs ${b.missing})` : ''}`)
-            .join(', ')}.`,
-        )
+      const shown = fit(models, ROOM - size(head))
+      const lines = [...head, ...(found.length ? shown : ['No model matches.'])]
+      if (shown.length < found.length) lines.push(`${found.length - shown.length} more; narrow with text or capability.`)
       return { text: lines.join('\n') }
     },
   })
