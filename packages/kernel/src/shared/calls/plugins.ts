@@ -1,4 +1,5 @@
 /** Calls that turn plugins on and off, install and remove them, and fill in what they ask for. */
+import type { Json } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { absolutePath, call, type CallTable } from '../rpc'
 
@@ -17,4 +18,9 @@ export const pluginsCalls = {
    * too.
    */
   runPluginCommand: call('edit', z.string().min(1), z.json().optional()).returns<unknown>(),
+  /**
+   * Calls what plugin `plugin` handles as `method` (`context.handle`) with `args`, and answers what it returns. It needs
+   * `edit`, since nothing holds the plugin's code to what it does.
+   */
+  pluginCall: call('edit', z.string().min(1), z.string().min(1), z.array(z.json())).returns<Json>(),
 } satisfies CallTable

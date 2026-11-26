@@ -15,5 +15,6 @@ export function pluginsRoutes({ plugins }: KernelParts): Handlers<typeof plugins
       requireScope(ctx.principal, EFFECT_SCOPE[command.data.effect])
       return plugins.runCommand(command, args)
     },
+    pluginCall: (plugin, method, args) => plugins.pluginCall(plugin, method, args),
   }
 }

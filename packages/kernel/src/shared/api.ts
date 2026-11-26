@@ -6,6 +6,7 @@ import type {
   ComponentId,
   ContributionData,
   Cost,
+  Json,
   Kind,
   Library,
   LibraryState,
@@ -166,6 +167,13 @@ export interface Plugins {
   plugins: PluginInfo[]
   /** Folders that look like plugins but cannot be used, or declarations of theirs that were left out, and why. */
   problems: { dir: string; reason: string }[]
+}
+
+/** What a plugin emitted for its pages with `context.events.emit(topic, payload)`. */
+export interface PluginEvent {
+  plugin: string
+  topic: string
+  payload: Json
 }
 
 /** One thing the app or a plugin declares under `contributes`, as the kernel indexed it. */
@@ -456,6 +464,11 @@ export const EVENTS = {
   downloads: event<DownloadsState>('manage'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: event<PendingAsk[]>('edit'),
+  /**
+   * The plugins' events for their pages, at most 20 a second per plugin. It needs `edit`, as `pluginCall` does: what a
+   * plugin emits is up to its code.
+   */
+  plugin: event<PluginEvent>('edit'),
 }
 
 export type Events = { [C in keyof typeof EVENTS]: (typeof EVENTS)[C]['payload'] }
