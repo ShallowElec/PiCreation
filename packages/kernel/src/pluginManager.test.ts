@@ -29,12 +29,21 @@ afterEach(async () => {
 
 const CATALOG = '({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] })'
 
-/** Backend `a`'s check makes its process exit. */
+/** Backend `a`'s check makes its process exit; its generate answers with the credentials it was given, and it has no resume. */
 const CRASHES_ON_CHECK = `export function activate(context) {
-  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check: () => process.exit(3), generate: async () => ({}) })
+  context.backends.register({
+    id: 'a',
+    catalog: () => ${CATALOG},
+    onCatalog: () => {},
+    check: () => process.exit(3),
+    generate: async (request, job) => ({ generated: job.credentials }),
+  })
 }`
 
-/** Backend `b`'s check tells its process id, and its generate finishes once the model library changes. */
+/**
+ * Backend `b`'s check tells its process id, its generate finishes once the model library changes, and its resume
+ * answers with the state and credentials it was given.
+ */
 const WAITS_FOR_MODELS = `export function activate(context) {
   context.backends.register({
     id: 'b',
@@ -42,6 +51,7 @@ const WAITS_FOR_MODELS = `export function activate(context) {
     onCatalog: () => {},
     check: () => ({ ok: true, pid: process.pid }),
     generate: () => new Promise((resolve) => context.models.onChange(() => resolve({ pid: process.pid }))),
+    resume: async (request, state, job) => ({ resumed: state, credentials: job.credentials }),
   })
 }`
 
@@ -122,6 +132,21 @@ describe('PluginManager', () => {
     plugins.models(join(dir, 'models'), [])
     expect(await running).toEqual({ pid })
     expect(await pidOf(calls)).toBe(pid)
+  })
+
+  it.each([
+    ['b', 'resume with that state', { resumed: { id: 'j1' }, credentials: { key: 'k' } }],
+    ['a', 'generate, since it has no resume', { generated: { key: 'k' } }],
+  ])('a generate call with the state of a job handed over reaches backend %s’s %s', async (backend, _, made) => {
+    const { calls } = await start()
+    const call: Call = {
+      credentials: { key: 'k' },
+      signal: new AbortController().signal,
+      progress: () => {},
+      submitted: () => {},
+      state: { id: 'j1' },
+    }
+    expect(await calls.generate(backend, REQUEST, call)).toEqual(made)
   })
 
   it('a crash restarts only that plugin, after a backoff', async () => {
