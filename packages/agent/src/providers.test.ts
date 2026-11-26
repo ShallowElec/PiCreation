@@ -89,6 +89,11 @@ describe('createAgentModels', () => {
     expect(models.skipped).toEqual([{ entry: second, reason }])
     expect(await models.status()).toEqual([{ id: 'chatgpt', name: 'ChatGPT', auth: ['oauth'], billing: 'plan', loggedIn: null }])
   })
+
+  it('tells each provider’s billing from its own data', () => {
+    const models = createAgentModels({ providers: [anthropic, chatgpt], secrets: memoryStore() })
+    expect([models.billing('anthropic'), models.billing('chatgpt')]).toEqual(['metered', 'plan'])
+  })
 })
 
 describe('the built-in login providers', () => {
