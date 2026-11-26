@@ -1,0 +1,7 @@
+[
+  {
+    "rule": "undeclared-host",
+    "file": "host/write.ts",
+    "reason": "The URLs are XMP's XML namespace names (w3.org, purl.org, ns.adobe.com): identifiers written into the file, which nothing fetches."
+  }
+]

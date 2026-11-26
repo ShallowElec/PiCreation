@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "id": "picreation.comfyui",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "name": "ComfyUI",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
   "capabilities": {

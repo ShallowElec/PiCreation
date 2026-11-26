@@ -1,0 +1,23 @@
+# Who reviews what. Every folder under plugins/ needs an owner, which the plugin checks enforce
+# (.github/scripts/plugins/check.mjs); the maintainer owns the built-in plugins.
+/plugins/agent-providers/ @xycld
+/plugins/backend-a1111/ @xycld
+/plugins/backend-comfyui/ @xycld
+/plugins/backend-diffusers/ @xycld
+/plugins/backend-moss/ @xycld
+/plugins/fake-backend/ @xycld
+/plugins/formats-basic/ @xycld
+/plugins/mirrors/ @xycld
+/plugins/provider-ark/ @xycld
+/plugins/provider-bfl/ @xycld
+/plugins/provider-fal/ @xycld
+/plugins/provider-google/ @xycld
+/plugins/provider-openai/ @xycld
+/plugins/site-civitai/ @xycld
+/plugins/site-huggingface/ @xycld
+/plugins/site-liblib/ @xycld
+/plugins/site-modelscope/ @xycld
+
+# Waiving a rule of the plugin scan is the maintainer's call, whoever owns the plugin. The last match wins,
+# so this line stays below the plugin folders.
+/plugins/*/scan-waivers.json @xycld

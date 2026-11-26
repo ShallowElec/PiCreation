@@ -23,6 +23,7 @@ const valid = {
   id: 'picreation.nodes',
   version: '0.1.0',
   name: 'Nodes',
+  license: 'Apache-2.0',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
   host: 'host/index.ts',
   contributes: {
@@ -44,6 +45,13 @@ describe('readManifest', () => {
   it('accepts a complete manifest', () => {
     expect(readManifest(valid)).toEqual({ ok: true, manifest: valid })
   })
+
+  it.each(['MIT', 'GPL-2.0+', 'Apache-2.0 WITH LLVM-exception', '(MIT OR Apache-2.0) AND LicenseRef-Own'])(
+    'accepts the SPDX licence expression %s',
+    (license) => {
+      expect(readManifest({ ...valid, license })).toMatchObject({ ok: true })
+    },
+  )
 
   it.each([
     ['an id without a publisher', { ...valid, id: 'nodes' }, 'publisher.name'],
@@ -86,6 +94,8 @@ describe('readManifest', () => {
     ['a net host in upper case', { ...valid, capabilities: { net: { hosts: ['Example.com'], reason: '下载' } } }, 'host name'],
     ['a capability the format does not know', { ...valid, capabilities: { camera: { reason: '拍照' } } }, 'camera'],
     ['an environment variable name with a space', { ...valid, capabilities: { env: { names: ['A B'], reason: '读取' } } }, 'environment'],
+    ['a licence that is not an SPDX expression', { ...valid, license: 'Apache 2' }, 'SPDX'],
+    ['a licence with an operator in lower case', { ...valid, license: 'MIT or Apache-2.0' }, 'SPDX'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
   ])('rejects %s and says why', (_, manifest, reason) => {
     const result = readManifest(manifest)

@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "id": "picreation.site-modelscope",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "name": "ModelScope",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
   "capabilities": { "net": { "hosts": ["*.modelscope.cn"], "reason": "读取 ModelScope 上的模型信息并下载模型" } },

@@ -1,0 +1,12 @@
+[
+  {
+    "rule": "process-or-socket",
+    "file": "host/managed.ts",
+    "reason": "Installs and runs ComfyUI itself (uv, its Python, nvidia-smi) and asks node:net for a free port, until #162 moves it onto the kernel's process service."
+  },
+  {
+    "rule": "unpinned-install",
+    "file": "host/managed.ts",
+    "reason": "A ComfyUI release ships only an unpinned requirements.txt, and PyTorch is installed by name from its index, until #162 installs ComfyUI into a locked environment of the kernel."
+  }
+]
