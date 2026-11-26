@@ -9,7 +9,7 @@ import type { Mirror } from '@picreation/plugin-api'
 import type { NetSettings, UpstreamStatus } from '../shared/models'
 import { DEFAULT_NET } from '../workspace'
 import { Health } from './health'
-import { compile, type MirrorSettings } from './mirrors'
+import { compile, type MirrorRules, type MirrorSettings } from './mirrors'
 import { Net, type NetDeps } from './service'
 
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
@@ -51,6 +51,11 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+/** Fails the run on an error the service can only report. */
+const error = (message: string) => {
+  throw new Error(message)
+}
+
 /** A Net whose rules make the test server's `/mirror/<path>` a mirror, named 镜像, of `<path>`. */
 function net(settings: Partial<MirrorSettings> & { bandwidth?: number } = {}, deps: Partial<NetDeps> = {}) {
   const rules = compile([
@@ -73,7 +78,7 @@ function net(settings: Partial<MirrorSettings> & { bandwidth?: number } = {}, de
       },
     },
   ])
-  const service = new Net({ rules: async () => rules, settings: () => ({ ...DEFAULT_NET, ...settings }), ...deps })
+  const service = new Net({ rules: async () => rules, settings: () => ({ ...DEFAULT_NET, ...settings }), error, ...deps })
   service.apply()
   return service
 }
@@ -175,7 +180,7 @@ function children(
   rules = pypi,
   deps: Partial<NetDeps> = {},
 ): Net {
-  return new Net({ rules: async () => rules, settings: () => ({ ...DEFAULT_NET, ...settings }), health: measured(speeds), ...deps })
+  return new Net({ rules: async () => rules, settings: () => ({ ...DEFAULT_NET, ...settings }), health: measured(speeds), error, ...deps })
 }
 
 const envOf = (id: string) => pypi.mirrors.find((m) => m.id === id)!.env
@@ -216,7 +221,7 @@ describe('Net for the processes the app starts', () => {
         },
       },
     ])
-    const service = new Net({ rules: async () => rules, settings: () => DEFAULT_NET })
+    const service = new Net({ rules: async () => rules, settings: () => DEFAULT_NET, error })
     expect(await service.env(['site'])).toEqual({ HF_ENDPOINT: `${base}/mirror` })
     expect(seen.map((s) => s.url)).toEqual(['/mirror/probe.bin'])
   })
@@ -233,7 +238,7 @@ describe('Net for the processes the app starts', () => {
       },
     ])
     const told: UpstreamStatus[][] = []
-    const service = new Net({ rules: async () => rules, settings: () => DEFAULT_NET, changed: (status) => void told.push(status) })
+    const service = new Net({ rules: async () => rules, settings: () => DEFAULT_NET, changed: (status) => void told.push(status), error })
     await service.resolve(`${base}/a.bin`)
     await service.resolve(`${base}/b.bin`)
     expect(seen).toHaveLength(2)
@@ -259,6 +264,31 @@ describe('Net for the processes the app starts', () => {
         ],
       },
     ])
+  })
+
+  it('tells last the status under the rules read last, when they change while one is being told', async () => {
+    const told: UpstreamStatus[][] = []
+    let first!: (rules: MirrorRules) => void
+    let rules = new Promise<MirrorRules>((resolve) => (first = resolve))
+    const service = children({}, {}, pypi, { rules: () => rules, changed: (status) => void told.push(status) })
+    service.rulesChanged()
+    rules = Promise.resolve(compile([]))
+    service.rulesChanged()
+    first(pypi)
+    await expect.poll(() => told.map((status) => status.length)).toEqual([1, 0])
+  })
+
+  it('reports rules it cannot read, and tells the status once they can be read', async () => {
+    const errors: string[] = []
+    const told: UpstreamStatus[][] = []
+    let read = (): Promise<MirrorRules> => Promise.reject(new Error('EACCES'))
+    const changed = (status: UpstreamStatus[]) => void told.push(status)
+    const service = children({}, {}, pypi, { rules: () => read(), changed, error: (message) => void errors.push(message) })
+    service.rulesChanged()
+    await expect.poll(() => errors).toEqual(['could not tell the mirror status: EACCES'])
+    read = async () => pypi
+    service.rulesChanged()
+    await expect.poll(() => told).toHaveLength(1)
   })
 
   it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string[]]>([

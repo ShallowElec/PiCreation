@@ -165,6 +165,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     rules: () => mirrorRules.rules(),
     settings: net,
     changed: (upstreams) => emit('downloads', { downloads: queue.list(), net: net(), upstreams }),
+    error: (message) => logs.add('kernel', 'error', message),
   })
 
   const library = new ModelLibrary(

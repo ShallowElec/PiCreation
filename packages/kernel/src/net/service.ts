@@ -67,6 +67,8 @@ export interface NetDeps {
   settings(): NetSettings
   /** The status changed other than by a download's progress, which the queue passes on with its own. */
   changed?(status: UpstreamStatus[]): void
+  /** Hears why the status could not be told: the rules could not be read. */
+  error(message: string): void
   health?: Health
   fetch?: typeof fetch
   now?(): number
@@ -107,6 +109,8 @@ export class Net {
   /** The rules last read, for a status that must answer at once. */
   #rules: MirrorRules | undefined
   #announcing = false
+  /** Asked for while a telling was under way, so the rules it reads may already be old. */
+  #again = false
 
   constructor(deps: NetDeps) {
     this.#deps = deps
@@ -460,14 +464,26 @@ export class Net {
     return this.#rules
   }
 
-  /** Tells `changed` the status under the rules of now; calls made while those are read share one telling. */
+  /**
+   * Tells `changed` the status under the rules of now. Calls made while those are read share one more telling after
+   * it, so the last status told follows the last call.
+   */
   #announce(): void {
-    if (this.#announcing) return
+    if (this.#announcing) {
+      this.#again = true
+      return
+    }
     this.#announcing = true
-    void this.#rulesNow().then(() => {
-      this.#announcing = false
-      this.#deps.changed?.(this.status())
-    })
+    this.#again = false
+    void this.#rulesNow()
+      .then(() => this.#deps.changed?.(this.status()))
+      .catch((error: unknown) => {
+        this.#deps.error(`could not tell the mirror status: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      .finally(() => {
+        this.#announcing = false
+        if (this.#again) this.#announce()
+      })
   }
 
   /** Waits off what receiving `bytes` takes at the limit, shared by every transfer under way. */
