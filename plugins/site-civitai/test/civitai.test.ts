@@ -3,7 +3,9 @@ import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
 import { lookupStep, matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
 import json from '../sites/civitai.json' with { type: 'json' }
+import blindboxImages from './fixtures/civitai-blindbox-images.json' with { type: 'json' }
 import blindbox from './fixtures/civitai-blindbox.json' with { type: 'json' }
+import dreamShaperImages from './fixtures/civitai-dreamshaper-images.json' with { type: 'json' }
 import meinaMix from './fixtures/civitai-meinamix.json' with { type: 'json' }
 import realisticVision from './fixtures/civitai-realistic-vision.json' with { type: 'json' }
 
@@ -13,11 +15,11 @@ const rule = read.site
 const BLINDBOX = 'https://civitai.com/models/25995/blindbox'
 const BLINDBOX_SHA = '525491e6289d1912839c0bb5e3c3c390fead13c46cdd435c1b6a6ab3ea9ac14f'
 
-/** The offer the rule makes on `page` when the model API answers `answer`. */
-async function offerOn(page: string, answer: unknown) {
+/** The offer the rule makes on `page` when the model API answers `answer` and the images API `images`. */
+async function offerOn(page: string, answer: unknown, images: unknown = { items: [] }) {
   const match = matchPage([rule], page)
   if (!match) throw new Error(`${page} is no model page`)
-  const next = await step(rule, match, { model: { status: 200, body: answer } })
+  const next = await step(rule, match, { model: { status: 200, body: answer }, images: { status: 200, body: images } })
   if (!('offer' in next)) throw new Error(`no offer on ${page}`)
   return next.offer
 }
@@ -162,69 +164,60 @@ describe('Civitai', () => {
     })
   })
 
-  it('maps example meta: the prompt and settings, the sampler by its ComfyUI name, and the models by version or hash', async () => {
-    const picture = blindbox.modelVersions[0]!.images[0]!
-    const meta = { prompt: 'a chibi cat', negativePrompt: 'blurry', seed: 42, steps: 28, cfgScale: 6.5, Size: '512x768' }
-    const offer = await offerOn(
-      BLINDBOX,
-      blindboxWith({
-        images: [
-          {
-            ...picture,
-            meta: {
-              ...meta,
-              sampler: 'DPM++ 2M Karras',
-              civitaiResources: [
-                { type: 'checkpoint', modelVersionId: 130072, modelVersionName: 'V5.1 (VAE)' },
-                { type: 'lora', weight: 0.65, modelVersionId: 32988 },
-                { type: 'embed', modelVersionId: 9208 },
-              ],
-            },
+  it('asks for the safe pictures of the version the page names, with what made them', async () => {
+    const match = matchPage([rule], 'https://civitai.com/models/4201/realistic-vision-v60-b1?modelVersionId=130072')!
+    expect(await step(rule, match, { model: { status: 200, body: realisticVision } })).toEqual({
+      fetch: [{ name: 'images', url: 'https://civitai.com/api/v1/images?modelVersionId=130072&withMeta=true&nsfw=None&limit=20' }],
+    })
+  })
+
+  const blindboxPicture = blindboxImages.items[1]!
+  const blindboxExample = {
+    index: 0,
+    picture: blindboxPicture.url,
+    fields: {
+      prompt: blindboxPicture.meta.prompt,
+      negative: '(low quality:1.3), (worst quality:1.3)',
+      seed: 941189224,
+      steps: 28,
+      cfg: 7,
+      width: 576,
+      height: 768,
+      sampler: 'euler_ancestral',
+    },
+    resources: [
+      { name: 'blindbox_v1_mix', kind: 'lora', weight: 1, ref: {} },
+      { name: 'revAnimated_v11', kind: 'model', autov2: 'd725be5d18', ref: {} },
+    ],
+  }
+  it.each([
+    ['models named by name and AutoV2, past a picture without a prompt and a video', blindboxImages, [blindboxExample]],
+    [
+      'models named by version id, the sampler by its ComfyUI name and scheduler',
+      dreamShaperImages,
+      [
+        {
+          index: 0,
+          picture: dreamShaperImages.items[0]!.url,
+          fields: {
+            prompt: dreamShaperImages.items[0]!.meta.prompt,
+            negative: 'distortion, score_6_up, score_5_up, score_4_up,',
+            seed: 746810293,
+            steps: 25,
+            cfg: 7,
+            width: 512,
+            height: 768,
+            sampler: 'dpmpp_2m',
+            scheduler: 'karras',
           },
-          {
-            ...picture,
-            meta: { ...meta, sampler: 'Euler a', resources: [{ name: 'blindbox_v1_mix', type: 'lora', weight: 0.8, hash: 'AB12CD34EF' }] },
-          },
-          { ...picture, nsfwLevel: 4, meta },
-        ],
-      }),
-    )
-    expect(offer.examples).toEqual([
-      {
-        index: 0,
-        picture: picture.url,
-        fields: {
-          prompt: 'a chibi cat',
-          negative: 'blurry',
-          seed: 42,
-          steps: 28,
-          cfg: 6.5,
-          width: 512,
-          height: 768,
-          sampler: 'dpmpp_2m',
-          scheduler: 'karras',
+          // The embedding is no kind a recipe takes.
+          resources: [{ name: '8', kind: 'model', ref: { versionId: '128713' } }],
         },
-        resources: [
-          { name: 'V5.1 (VAE)', kind: 'model', ref: { versionId: '130072' } },
-          { name: '32988', kind: 'lora', weight: 0.65, ref: { versionId: '32988' } },
-        ],
-      },
-      {
-        index: 1,
-        picture: picture.url,
-        fields: {
-          prompt: 'a chibi cat',
-          negative: 'blurry',
-          seed: 42,
-          steps: 28,
-          cfg: 6.5,
-          width: 512,
-          height: 768,
-          sampler: 'euler_ancestral',
-        },
-        resources: [{ name: 'blindbox_v1_mix', kind: 'lora', weight: 0.8, autov2: 'ab12cd34ef', ref: {} }],
-      },
-    ])
+      ],
+    ],
+    ['no picture rated above safe', { items: [{ ...blindboxPicture, browsingLevel: 2 }] }, undefined],
+  ])('maps the examples the images API lists: %s', async (_, images, examples) => {
+    expect((await offerOn(BLINDBOX, blindbox, images)).examples).toEqual(examples)
   })
 
   it('finds the page of a model an example names by its version id', async () => {

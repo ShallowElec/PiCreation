@@ -5,8 +5,8 @@
  *
  * Templates are provider-kit's: `{{name}}` with filters such as `{{name|uri}}` (listed at `render` in its
  * template.ts). They see `url` (the page), `params` (the groups the page's `match` captured, decoded), `query` (the
- * page's query parameters), each request's answer by the request's name once it is in, and each `let` binding after
- * it is made. Paths are dotted keys with `[]` for every item of an array. A condition maps paths, read from the item
+ * page's query parameters), each request's answer by the request's name once it is in, and each `let` binding, made
+ * from the answers in before each round of requests, so a later round's request can use one. Paths are dotted keys with `[]` for every item of an array. A condition maps paths, read from the item
  * under test, to what each must be: a value, one of a list, or `{ lte, gte, exists }`. A value may be a template; one
  * that has no value never holds.
  */

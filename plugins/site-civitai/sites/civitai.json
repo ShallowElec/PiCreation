@@ -116,7 +116,11 @@
       "id": "model",
       "match": { "hostname": "civitai.com", "pathname": "/models/:id(\\d+){/*}?" },
       "requests": {
-        "model": { "url": "https://civitai.com/api/v1/models/{{params.id}}" }
+        "model": { "url": "https://civitai.com/api/v1/models/{{params.id}}" },
+        "images": {
+          "url": "https://civitai.com/api/v1/images?modelVersionId={{version.id}}&withMeta=true&nsfw=None&limit=20",
+          "after": ["model"]
+        }
       },
       "let": {
         "version": {
@@ -151,9 +155,9 @@
         }
       },
       "examples": {
-        "each": "version.images[]",
+        "each": "images.items[]",
         "as": "e",
-        "where": { "type": "image", "nsfwLevel": 1 },
+        "where": { "type": "image", "browsingLevel": 1 },
         "picture": "{{e.url}}",
         "fields": {
           "prompt": "{{e.meta.prompt}}",

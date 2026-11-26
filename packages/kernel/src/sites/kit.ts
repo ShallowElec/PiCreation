@@ -508,8 +508,9 @@ export async function lookupStep(
 }
 
 /**
- * Takes the answers so far into `variables` and names the requests to fetch next; once every request is answered, it
- * makes the bindings and gives undefined. None for a failed answer or a request URL off the site.
+ * Takes the answers so far into `variables`, makes the bindings from them, and names the requests to fetch next, whose
+ * URLs may use those bindings; once every request is answered, it gives undefined. None for a failed answer or a
+ * request URL off the site.
  */
 async function advance(
   rule: Site,
@@ -527,16 +528,6 @@ async function advance(
     variables[name] = answer.body
     answered.add(name)
   }
-  const ready = requests.filter(([name, r]) => !answered.has(name) && (r.after ?? []).every((n) => answered.has(n)))
-  if (ready.length) {
-    const fetch = []
-    for (const [name, r] of ready) {
-      const url = siteUrl(rule, await render(r.url, variables))
-      if (!url) return NONE
-      fetch.push({ name, url })
-    }
-    return { fetch }
-  }
   for (const [name, binding] of Object.entries(bindings)) {
     const candidates = select(variables, binding.from)
     const where = binding.where && (await filled(binding.where, variables))
@@ -544,5 +535,13 @@ async function advance(
     const value = chosen ?? (binding.fallback === 'first' ? candidates[0] : undefined)
     if (value !== undefined) variables[name] = value
   }
-  return undefined
+  const ready = requests.filter(([name, r]) => !answered.has(name) && (r.after ?? []).every((n) => answered.has(n)))
+  if (!ready.length) return undefined
+  const fetch = []
+  for (const [name, r] of ready) {
+    const url = siteUrl(rule, await render(r.url, variables))
+    if (!url) return NONE
+    fetch.push({ name, url })
+  }
+  return { fetch }
 }

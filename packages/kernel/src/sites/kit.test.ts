@@ -127,6 +127,34 @@ describe('matchPage and step', () => {
     expect(next).toMatchObject({ offer: { card: { name: 'M v7' } } })
   })
 
+  it("lets a later round's request use a binding made from an earlier answer", async () => {
+    const rule = site({
+      pages: [
+        {
+          id: 'model',
+          match: { hostname: 'hub.example', pathname: '/m/:id' },
+          requests: {
+            model: { url: 'https://hub.example/api/models/{{params.id}}' },
+            images: { url: 'https://hub.example/api/images?version={{version.id}}', after: ['model'] },
+          },
+          let: { version: { from: 'model.versions[]', where: { id: '{{query.v|number}}' }, fallback: 'first' } },
+          offer: { card: { name: '{{model.name}} {{images.title}}' }, files: files({ each: 'version.files[]' }) },
+        },
+      ],
+    })
+    const bodies: Record<string, unknown> = {
+      model: { name: 'M', versions: [{ id: 7 }, { id: 9, files: [] }] },
+      images: { title: 'pictures' },
+    }
+    const fetched: string[] = []
+    const { next } = await drive(rule, 'https://hub.example/m/1?v=9', (name, url) => {
+      fetched.push(url)
+      return { status: 200, body: bodies[name] }
+    })
+    expect(fetched.at(-1)).toBe('https://hub.example/api/images?version=9')
+    expect(next).toMatchObject({ offer: { card: { name: 'M pictures' } } })
+  })
+
   it.each([404, 500, 0])('gives none when a required answer failed with %i', async (status) => {
     const { next } = await drive(oneRequest(), 'https://hub.example/m/1', () => ({ status, body: { name: 'M', files: [] } }))
     expect(next).toEqual({ none: true })
