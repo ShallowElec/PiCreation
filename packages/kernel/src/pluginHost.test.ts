@@ -416,6 +416,14 @@ export function activate(context) {
       await expect(stat(join(dir, 'plugins', 'test.c', 'b.bin'))).rejects.toThrow()
     })
 
+    it('ends only that download with what its onProgress threw, stopping the kernel’s transfer', async () => {
+      const said = await logged(`
+  await context.net.download(origin + '/slow', context.dataDir + '/c.bin', { onProgress: () => { throw new Error('listener broke') } })
+    .catch((error) => context.log(error.message))`)
+      expect(said).toEqual(['listener broke'])
+      await expect.poll(() => slowClosed, { timeout: 10_000 }).toBe(true)
+    })
+
     it('answers fetch with the status, headers and body, readable as text and JSON', async () => {
       const said = await logged(`
   const answer = await context.net.fetch(origin + '/meta.json')

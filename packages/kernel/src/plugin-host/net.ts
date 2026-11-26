@@ -19,6 +19,22 @@ export function netClient(kernel: Kernel): {
   topics: { 'net.progress': (payload: Topics['net.progress']) => void }
 } {
   const progressListeners = new Map<string, (bytes: number, total?: number) => void>()
+  /** What a download's onProgress threw, by handle: that download is called off and ends with it. */
+  const listenerErrors = new Map<string, unknown>()
+
+  // The listener runs in the channel's message handler, where a throw would take the whole process down with every
+  // other transfer it has; caught here, it ends only its own download.
+  function progress({ handle, bytes, total }: Topics['net.progress']) {
+    const listener = progressListeners.get(handle)
+    if (!listener) return
+    try {
+      listener(bytes, total)
+    } catch (error) {
+      progressListeners.delete(handle)
+      listenerErrors.set(handle, error)
+      kernel.notify('net.cancel', handle)
+    }
+  }
 
   /**
    * Asks the kernel for `method` under `handle`, which `signal` calls off; ends as called off when it was, which the
@@ -43,9 +59,12 @@ export function netClient(kernel: Kernel): {
     const handle = randomUUID()
     if (onProgress) progressListeners.set(handle, onProgress)
     try {
-      await cancellable('net.download', handle, signal, { urls: [url].flat(), ...request }, file)
+      await cancellable('net.download', handle, signal, { urls: [url].flat(), ...request }, file).finally(() => {
+        if (listenerErrors.has(handle)) throw listenerErrors.get(handle)
+      })
     } finally {
       progressListeners.delete(handle)
+      listenerErrors.delete(handle)
     }
   }
 
@@ -62,6 +81,6 @@ export function netClient(kernel: Kernel): {
       env: async (upstreams) => (await kernel.request('net.env', upstreams)) as Record<string, string>,
       resolve: async (url, use = 'file') => (await kernel.request('net.resolve', url, use)) as string,
     },
-    topics: { 'net.progress': ({ handle, bytes, total }) => progressListeners.get(handle)?.(bytes, total) },
+    topics: { 'net.progress': progress },
   }
 }
