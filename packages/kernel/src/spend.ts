@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
-import type { RunKind } from './runs'
+import type { RunKind, RunOrigin } from './runs'
 import type { RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { money, pastBudget, projectCost, readImage, sumCosts, type Recipe } from './shared/image'
@@ -20,6 +20,8 @@ interface Planned {
 
 export interface SpendRequest {
   actor: Actor
+  /** The agent turn or task it is part of, which what its runs spend is put down to with `actor`. */
+  turn?: string
   /** The page to ask; any page when left out. */
   client?: string
   kind: RunKind
@@ -33,10 +35,13 @@ export interface SpendRequest {
   grant?: string
 }
 
-/** What an actor other than the person may spend without asking, such as a turn's approved plan or an MCP token's cap. */
+/**
+ * What an actor other than the person may spend without asking, such as a turn's approved plan or an MCP token's cap.
+ * The gate counts the actor's runs still under way against it as spent, at what they will cost.
+ */
 export interface Allowance {
   cap: Cost
-  /** What the actor has spent of it, counting the runs it started that are still under way. */
+  /** What the actor has spent of it, as the ledger has it, including what its runs under way have spent so far. */
   used(): Cost[]
 }
 
@@ -45,9 +50,16 @@ type Verdict = { ok: true; grant?: string } | { ok: false; reason: string }
 /** What the gate reads of the open project, and how it starts runs there; the session is one. */
 export interface Spending {
   readonly bus: { readonly document: ProjectDocument }
-  readonly runs: { states(): RunState[]; start(nodes: string[]): void }
+  readonly runs: {
+    states(): RunState[]
+    start(nodes: string[], kind: 'generate', origin: RunOrigin): void
+    origin(node: string): RunOrigin | undefined
+  }
+  readonly ledger: { llmTotal(): Cost[] }
   estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]>
-  runSteps(node: string): void
+  /** What the run under way for `node` has put down in the ledger so far. */
+  charged(node: string): Cost[]
+  runSteps(node: string, origin: RunOrigin): void
 }
 
 export interface SpendOptions {
@@ -77,6 +89,13 @@ function within(cap: Cost[], costs: Cost[]): boolean {
   const caps = sumCosts(cap)
   return sumCosts(costs).every((c) => c.amount <= (caps.find((k) => k.currency === c.currency)?.amount ?? 0) + 1e-9)
 }
+
+/** What is left of `costs` once `paid` is taken off, per currency, never below nothing. */
+const unpaid = (costs: Cost[], paid: Cost[]): Cost[] =>
+  sumCosts(costs).map((c) => ({
+    ...c,
+    amount: Math.max(0, c.amount - (sumCosts(paid).find((p) => p.currency === c.currency)?.amount ?? 0)),
+  }))
 
 /** What an actor may still spend of its allowance; what it spent in other currencies cannot be weighed against it. */
 const left = ({ cap, used }: Allowance): Cost[] => [
@@ -118,9 +137,13 @@ export class SpendGate {
     return (await this.#estimate(this.#options.session(), request)).flat()
   }
 
-  /** What the project has spent so far. */
+  /**
+   * What the project has spent so far: what its pictures record, and its calls to language models, which no picture
+   * does. What runs spent is in the pictures already, so the ledger's entries for runs are not added again.
+   */
   spent(): Cost[] {
-    return projectCost(this.#options.session().bus.document)
+    const session = this.#options.session()
+    return sumCosts([...projectCost(session.bus.document), ...session.ledger.llmTotal()])
   }
 
   /**
@@ -131,11 +154,12 @@ export class SpendGate {
   async run(request: SpendRequest, allowance?: Allowance): Promise<{ grant?: string }> {
     const session = this.#options.session()
     const verb = VERB[request.kind]
+    const origin: RunOrigin = { actor: request.actor, ...(request.turn === undefined ? {} : { turn: request.turn }) }
     const verdict = await this.#approve(session, request, allowance, () => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `没有${verb}：询问期间打开了另一个项目`)
-      if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node)
-      else session.runs.start(request.nodes)
+      if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node, origin)
+      else session.runs.start(request.nodes, 'generate', origin)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     return verdict.grant === undefined ? {} : { grant: verdict.grant }
@@ -205,12 +229,18 @@ export class SpendGate {
     // approved but not added yet, or waiting on the person. Both are read in one step, before the estimates are awaited:
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
     const goingNow = goingNodes(session)
+    const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held()
-    const going = budget ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate'))) : []
+    const going = budget || allowance ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate'))) : []
     const under = [...going.flat(), ...held.flatMap((h) => h.cost)]
     const spent = this.spent()
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
-    const mine = held.flatMap((h) => (h.actor === request.actor ? h.cost : []))
+    // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
+    // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
+    const mine = [
+      ...goingNow.flatMap((node, i) => (ours[i] ? unpaid(going[i] ?? [], session.charged(node)) : [])),
+      ...held.flatMap((h) => (h.actor === request.actor ? h.cost : [])),
+    ]
     if (!past && (user || (allowance && within(left(allowance), [...mine, ...adds])))) return { ask: null, more }
     const verb = VERB[request.kind]
     const node = request.nodes[0] ?? request.planned?.[0]?.on

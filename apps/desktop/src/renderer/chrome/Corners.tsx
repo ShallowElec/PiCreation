@@ -338,8 +338,9 @@ function Item({
 function QueuePanel({ store, view, close }: { store: Store; view: View; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
+  const llm = useStore(store, (s) => s.llmSpent)
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
-  const spent = projectCost(doc)
+  const spent = sumCosts([...projectCost(doc), ...llm])
   const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
   const totals = [
     coming.length ? `进行中合计约 ${coming.map(money).join(' + ')}` : '',

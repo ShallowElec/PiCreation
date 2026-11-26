@@ -3,7 +3,7 @@
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
 import type { Broadcast, ProjectDocument } from '@picreation/core'
-import type { Json } from '@picreation/plugin-api'
+import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
   AppInfo,
@@ -35,6 +35,8 @@ export interface State {
   history: History
   backend: BackendInfo
   runs: ReadonlyMap<string, RunState>
+  /** What the project's calls to language models have cost, which no picture records. */
+  llmSpent: Cost[]
   settings: Settings
   preferences: Preferences
   app: AppInfo
@@ -84,6 +86,7 @@ const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs
 /** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
 const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
+  llmSpent: (llmSpent) => ({ llmSpent }),
   backend: (backend) => ({ backend }),
   plugins: (plugins) => ({ plugins }),
   contributions: (contributions) => ({ contributions }),

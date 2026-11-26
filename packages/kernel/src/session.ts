@@ -29,9 +29,10 @@ import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import type { KeptRun, KeptRuns } from './keptRuns'
+import type { Ledger } from './ledger'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
-import { RunQueue, type Run, type RunKind } from './runs'
+import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
@@ -68,6 +69,8 @@ export interface SessionBackends {
 export interface SessionEvents {
   update(update: Update): void
   runs(runs: RunState[]): void
+  /** What the project's calls to language models have cost, after the ledger recorded another. */
+  llmSpent(total: Cost[]): void
   /** A save or a subscriber failed; the change itself stands. */
   error(error: unknown): void
 }
@@ -76,9 +79,13 @@ export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
   readonly project: Project
+  /** What actors other than the person spent here, which the document does not record. */
+  readonly ledger: Ledger
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
+  /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
+  readonly #charged = new Map<string, Cost[]>()
   readonly #unsubscribe: () => void
   readonly #backends: SessionBackends
   readonly #runner: Runner
@@ -93,7 +100,7 @@ export class Session {
   /**
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
    * against `nodeTypes`, and as the document opens, a node whose type can raise its params is raised to that type's
-   * version.
+   * version. `ledger` is the project's.
    */
   constructor(
     project: Project,
@@ -103,8 +110,10 @@ export class Session {
     kept: KeptRuns,
     grants: Grants,
     nodeTypes: NodeTypes,
+    ledger: Ledger,
   ) {
     this.project = project
+    this.ledger = ledger
     this.#backends = backends
     this.#kept = kept
     // A closed session's late runs and saves must not reach the pages, which by then show another project.
@@ -125,15 +134,17 @@ export class Session {
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
-      job: (node, kind) => (kind === 'steps' ? this.#stepsRun(node) : this.#generateRun(node)),
+      job: (node, kind, origin) => (kind === 'steps' ? this.#stepsRun(node, origin) : this.#generateRun(node, origin)),
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         this.#kept.forget((node) => live.has(node)).catch(events.error)
+        for (const node of this.#charged.keys()) if (!live.has(node)) this.#charged.delete(node)
         report(runs)
       }),
     })
     this.#keepError = events.error
+    ledger.listen(open((entry) => entry.kind === 'llm' && events.llmSpent(ledger.llmTotal())))
     const update = open(events.update)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
@@ -157,11 +168,11 @@ export class Session {
     return this.bus.execute({ command, args, actor: 'user', ...(baseRev === undefined ? {} : { baseRev }) })
   }
 
-  /** Runs picture `node`'s edit steps that are out of date; when none is, there is nothing to do. */
-  runSteps(node: string): void {
+  /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
+  runSteps(node: string, origin?: RunOrigin): void {
     const p = readImage(this.bus.document.nodes[node])
     if (p && staleSteps(stepChain(p)).length === 0) return
-    this.runs.start([node], 'steps')
+    this.runs.start([node], 'steps', origin)
   }
 
   /** Whether `node` would run as it is now, or with `recipe` instead of its own, by the backend's own check. */
@@ -237,9 +248,17 @@ export class Session {
     return (await Promise.all(costs)).flatMap((c) => c ?? [])
   }
 
+  /**
+   * What the run under way for `node` has put down in the ledger so far, per currency: the part of its estimate that is
+   * spent already.
+   */
+  charged(node: string): Cost[] {
+    return sumCosts(this.#charged.get(node) ?? [])
+  }
+
   /** Waits for every save asked for so far, e.g. before the app quits or another project opens. */
   flush(): Promise<void> {
-    return Promise.all([this.project.saved(), this.#kept.saved()]).then(() => undefined)
+    return Promise.all([this.project.saved(), this.#kept.saved(), this.ledger.saved()]).then(() => undefined)
   }
 
   /**
@@ -256,23 +275,30 @@ export class Session {
   /** Queues the runs kept from before, to finish what they started. */
   resume(): void {
     for (const kept of this.#kept.list()) {
+      // What it made before the restart was charged as it was stored.
+      this.#charged.set(
+        kept.job.node,
+        kept.results.flatMap((r) => r.made?.cost ?? []),
+      )
       const run = this.#generate(kept)
-      this.runs.add(kept.job.node, run)
+      this.runs.add(kept.job.node, run, kept.origin)
       this.#price(kept, run)
     }
   }
 
   /**
-   * Stops the runs and stops telling the pages anything, then waits for the last save. With `keepRuns`, for when the
-   * app quits, the runs stay kept for the next start; the plugins must be stopped first, so no backend hears a cancel.
+   * Stops the runs and stops telling the pages anything, then waits for the run under way to end and for the last
+   * save: what it stores and spends while it stops, such as an engine call that came back as it was cancelled, is on
+   * disk before the project is opened again or moved. With `keepRuns`, for when the app quits, the runs stay kept for
+   * the next start; the plugins must be stopped first, so no backend hears a cancel.
    */
-  close(keepRuns = false): Promise<void> {
+  async close(keepRuns = false): Promise<void> {
     this.#closed = true
     this.#keeping = keepRuns
     this.#unsubscribe()
     for (const run of this.runs.states()) this.runs.cancel(run.node)
-    const forgotten = keepRuns ? Promise.resolve() : this.#kept.forget(() => false)
-    return Promise.all([forgotten, this.flush()]).then(() => undefined)
+    await this.runs.settled()
+    await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
   }
 
   #job(node: string): Job | string {
@@ -284,10 +310,10 @@ export class Session {
     return { node, recipe: p.recipe, inputs }
   }
 
-  #generateRun(node: string): Run | string {
+  #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
     const job = this.#job(node)
     if (typeof job === 'string') return job
-    const kept: KeptRun = { job, results: [], index: 0 }
+    const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
     this.#keep(kept)
     const run = this.#generate(kept)
     this.#price(kept, run)
@@ -328,8 +354,11 @@ export class Session {
         made: async (index, made) => {
           const results = await this.#store(kept.job, made, Date.now(), Math.round(performance.now() - since))
           since = performance.now()
-          kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
+          const { job, origin } = kept
+          kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}) }
           this.#keep(kept)
+          // Charged as it is kept, so a restart that picks the run up neither charges these results again nor misses them.
+          this.#charge(origin, '生成', job.node, made.cost ? [made.cost] : [])
           const spent = spentOn(kept.results)
           if (spent) this.runs.spent(run, spent)
         },
@@ -395,7 +424,7 @@ export class Session {
    * Runs the steps that are out of date, each reading the output of the one before, and stores each output as it is
    * made, so a later step that fails or is cancelled keeps the earlier ones. The steps are taken as they are now.
    */
-  #stepsRun(node: string): Run | string {
+  #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return '这不是一张图'
     const links = stepChain(p)
@@ -414,6 +443,8 @@ export class Session {
         const made = await this.#runner.edit({ recipe, step, input }, signal, (s) =>
           progress({ ...s, phase, fraction: (i + Math.max(0, Math.min(1, s.fraction))) / steps.length }),
         )
+        // A step the engine made spent its cost, even one whose output comes too late to be kept.
+        this.#charge(origin, stepName[step.kind], node, made.cost ? [made.cost] : [])
         const output: Output = {
           asset: await this.project.putAsset(made.bytes),
           width: made.width,
@@ -432,6 +463,20 @@ export class Session {
         input = output
       }
     }
+  }
+
+  /**
+   * Puts what a run of `node` just spent down to `origin` in the ledger when that is an actor other than the person,
+   * whose spend the document records in the results.
+   */
+  #charge(origin: RunOrigin | undefined, verb: string, node: string, cost: Cost[]): void {
+    if (!origin || origin.actor === 'user' || !cost.length) return
+    this.#charged.set(node, [...(this.#charged.get(node) ?? []), ...cost])
+    const name = readImage(this.bus.document.nodes[node])?.name
+    const title = name ? `${verb}「${name}」` : verb
+    this.ledger
+      .add({ at: Date.now(), ...origin, kind: 'run', title, targets: [node], cost: sumCosts(cost), estimated: false })
+      .catch(this.#keepError)
   }
 
   /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */

@@ -1,7 +1,7 @@
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import type { RunKind } from './runs'
+import type { RunKind, RunOrigin } from './runs'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
 import { SpendGate, type Allowance, type SpendRequest, type Spending } from './spend'
@@ -32,22 +32,33 @@ function picture(id: string, spent?: number) {
 
 /**
  * A project of pictures a, b and s, where making a or b costs ¥1, running a's edit steps ¥0.3, a planned picture ¥1
- * for each it makes, and s has spent `spent`; `going` are queued.
+ * for each it makes, and s has spent `spent`; `going` are queued, calls to language models cost `llm`, and the runs under
+ * way have put `charged` down in the ledger, by node.
  */
-function project(going: string[] = [], spent = 0) {
+function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Record<string, Cost[]> = {}) {
   const document: ProjectDocument = {
     nodes: { a: picture('a'), b: picture('b'), s: picture('s', spent) },
     edges: {},
   }
   const queued = [...going]
+  /** Who started each run queued here. */
+  const origins = new Map<string, RunOrigin>()
   const costs: Record<string, Cost[]> = { 'generate:a': [yuan(1)], 'generate:b': [yuan(1)], 'steps:a': [yuan(0.3)] }
   const session: Spending = {
     bus: { document },
     runs: {
       states: () => queued.map((node) => ({ node, state: 'queued' as const })),
-      start: (nodes) => queued.push(...nodes.filter((n) => !queued.includes(n))),
+      start: (nodes, _kind, origin) => {
+        for (const node of nodes.filter((n) => !queued.includes(n))) {
+          queued.push(node)
+          origins.set(node, origin)
+        }
+      },
+      origin: (node) => origins.get(node),
     },
+    ledger: { llmTotal: () => llm },
     estimate: async (node: string, kind: RunKind, planned?: Recipe) => (planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? [])),
+    charged: (node) => charged[node] ?? [],
     runSteps: (node) => queued.push(`steps:${node}`),
   }
   return { session, queued }
@@ -181,6 +192,31 @@ describe('SpendGate', () => {
     expect(asked).toEqual([expect.objectContaining({ message, accept: '允许生成', origin: { kind: 'agent', label: 'Agent', node: 'a' } })])
   })
 
+  it.each([
+    ['its own run under way', agent, 'rejected'],
+    ["not the person's run under way", user, 'fulfilled'],
+  ])('weighs what an agent was allowed with %s', async (_, by, status) => {
+    const { session } = project()
+    const { spend } = gate(session, null, 'decline')
+    await spend.run(by(['b']), allowance(5))
+    const [second] = await Promise.allSettled([spend.run(agent(['a']), allowance(1.5))])
+    expect(second.status).toBe(status)
+  })
+
+  it('adds to what an agent has spent only the part of its run under way that the ledger does not have yet', async () => {
+    const { session } = project([], 0, [], { b: [yuan(0.6)] })
+    const { spend } = gate(session, null, 'decline')
+    await spend.run(agent(['b']), allowance(5))
+    await expect(spend.run(agent(['a']), allowance(2, 0.6))).resolves.toEqual({})
+  })
+
+  it('counts what calls to language models cost as spent against the budget', async () => {
+    const { session } = project([], 0.5, [yuan(0.6)])
+    const { spend, asked } = gate(session, 2)
+    await spend.run(user(['a']))
+    expect(asked).toEqual([expect.objectContaining({ message: '生成后，本项目的花费预计达到 ¥2.10，超出预算 ¥2.00。' })])
+  })
+
   it('starts the planned pictures of an approved run once added with its grant, without asking again, and only once', async () => {
     const { session, queued } = project()
     const { spend, asked } = gate(session, 0.5)
@@ -194,15 +230,15 @@ describe('SpendGate', () => {
   })
 
   it.each([
-    ['the budget', user, 1.5, () => undefined],
-    ['what an agent was allowed', agent, null, (queued: string[]) => ({ cap: yuan(1.5), used: () => queued.map(() => yuan(1)) })],
+    ['the budget', user, 1.5, (): Allowance | undefined => undefined],
+    ['what an agent was allowed', agent, null, (): Allowance | undefined => allowance(1.5)],
   ])('asks about the second of two runs weighed at once when only one fits in %s', async (_, by, budget, allowed) => {
     const { session, queued } = project()
     let release = () => {}
     const checked = new Promise<void>((resolve) => (release = resolve))
     const slow: Spending = { ...session, estimate: async (...args) => checked.then(() => session.estimate(...args)) }
     const { spend, asked } = gate(slow, budget, 'decline')
-    const runs = Promise.allSettled([spend.run(by(['a']), allowed(queued)), spend.run(by(['b']), allowed(queued))])
+    const runs = Promise.allSettled([spend.run(by(['a']), allowed()), spend.run(by(['b']), allowed())])
     release()
     expect((await runs).map((r) => r.status)).toEqual(['fulfilled', 'rejected'])
     expect(asked).toHaveLength(1)

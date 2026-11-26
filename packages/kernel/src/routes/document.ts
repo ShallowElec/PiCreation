@@ -1,6 +1,7 @@
 import type { Actor } from '@picreation/core'
 import { EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
+import type { Allowance } from '../spend'
 import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { Principal } from '../shared/auth'
 import type { documentCalls } from '../shared/calls/document'
@@ -10,8 +11,7 @@ import { DEFAULT_NET } from '../workspace'
 
 /**
  * Who a run is started for: an agent's token runs as that agent, never as the person, so the gate holds it to an
- * outside agent's rules. No allowance goes with it, since nothing here counts what the token has spent, so each priced
- * run it starts asks the person.
+ * outside agent's rules.
  */
 const actorOf = (principal: Principal | undefined): Actor => (principal?.kind === 'agent' ? `external:${principal.id}` : 'user')
 
@@ -19,6 +19,14 @@ const actorOf = (principal: Principal | undefined): Actor => (principal?.kind ==
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
   const { current, backends, plugins, contributions, components, library, queue, asks, logs, workspace, version, principals, spend } = parts
   const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
+  /**
+   * What an agent's token may spend without asking, of which it has spent what the open project's ledger puts down to
+   * it; none for a token made without an allowance, and for the person, whom only the budget holds.
+   */
+  const allowanceOf = (principal: Principal | undefined): Allowance | undefined => {
+    const cap = principal?.kind === 'agent' ? principal.limits?.allowance : undefined
+    return cap && { cap, used: () => current().ledger.spent(actorOf(principal)) }
+  }
   return {
     async session(ctx): Promise<Session> {
       const s = current()
@@ -33,6 +41,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         history: s.history(),
         backend: backends.info(),
         runs: s.runs.states(),
+        llmSpent: s.ledger.llmTotal(),
         settings: parts.settings(),
         preferences: parts.preferences(),
         plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [] },
@@ -58,10 +67,11 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     redo: (baseRev) => current().bus.redo({ actor: 'user', baseRev }),
     undoTurn: (turn, ctx) => undoAsking(undoing, ctx.client, turn),
     // A run past the budget asks the page that started it.
-    run: (nodes, options, ctx) => spend.run({ ...options, actor: actorOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
+    run: (nodes, options, ctx) =>
+      spend.run({ ...options, actor: actorOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }, allowanceOf(ctx.principal)),
     cancel: (node) => current().runs.cancel(node),
     runSteps: async (node, ctx) => {
-      await spend.run({ actor: actorOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client })
+      await spend.run({ actor: actorOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client }, allowanceOf(ctx.principal))
     },
     check: (node, recipe) => current().check(node, recipe),
     pipeline: (node) => current().pipeline(node),
