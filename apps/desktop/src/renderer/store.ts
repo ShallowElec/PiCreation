@@ -21,6 +21,7 @@ import type {
   Update,
 } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
+import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, onConnection, start } from './bridge'
@@ -50,6 +51,8 @@ export interface State {
   asks: PendingAsk[]
   /** Warnings and errors in the log the user has not seen. */
   unseenLogs: number
+  /** Whose token the page holds, and what it may do. */
+  principal: PrincipalInfo
   /** False while the connection to the kernel is lost and the page tries again. */
   online: boolean
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
