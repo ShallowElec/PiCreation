@@ -1,0 +1,41 @@
+import type { AskDetail } from '@picreation/kernel/shared/ask'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it } from 'vitest'
+import { Details } from './Details'
+
+const render = (details: AskDetail[]) => renderToStaticMarkup(<Details details={details} />)
+
+it.each<[string, AskDetail, string[]]>([
+  [
+    'a plan, each step with what it does and costs',
+    { type: 'steps', steps: [{ text: '换成夜景', effect: 'run', cost: [{ amount: 0.5, currency: 'CNY' }] }] },
+    ['换成夜景', 'aria-label="生成或运行"', '¥0.50'],
+  ],
+  [
+    'a cost table with its total',
+    { type: 'costs', rows: [{ label: '四张图', cost: [{ amount: 2, currency: 'CNY' }] }], total: [{ amount: 2, currency: 'CNY' }] },
+    ['四张图', '合计', '¥2.00'],
+  ],
+  [
+    'a step whose effect this page does not know as the strongest one',
+    { type: 'steps', steps: [{ text: '发布', effect: 'publish' as never }] },
+    ['发布', 'aria-label="删除，或覆盖已有的"'],
+  ],
+  ['capabilities with their reasons', { type: 'capabilities', items: [{ label: '联网', reason: '下载模型' }] }, ['联网', '下载模型']],
+  ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, ['src="/thumbs/256/abc.png"']],
+  ['a change side by side', { type: 'diff', before: '白天', after: '夜晚' }, ['之前', '白天', '之后', '夜晚']],
+])('shows %s', (_, detail, parts) => {
+  const html = render([detail])
+  for (const part of parts) expect(html).toContain(part)
+})
+
+it('shows what an asker writes as words, never as markup', () => {
+  const html = render([{ type: 'text', text: '<img src=x onerror=alert(1)>' }])
+  expect(html).not.toContain('<img')
+  expect(html).toContain('&lt;img')
+})
+
+it('shows a link that would run script as words, not as a link', () => {
+  const html = render([{ type: 'link', url: 'javascript:alert(1)', label: '文档' }])
+  expect(html).not.toContain('href')
+})

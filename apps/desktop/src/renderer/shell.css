@@ -1598,6 +1598,143 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* A question from the kernel (ask/AskCard.tsx): out of the star like a panel, over settings and every other card,
+   since it may hold up what the user asked for. */
+.flyout.ask {
+  position: fixed;
+  left: 24px;
+  bottom: 76px;
+  z-index: 55;
+  width: min(380px, calc(100vw - 48px));
+  max-height: calc(100vh - 112px);
+  padding: 14px 16px;
+  gap: 10px;
+  user-select: text;
+}
+
+.flyout.ask h3 {
+  margin: 0;
+  color: var(--sr-t1);
+  font-size: 14.5px;
+}
+
+.ask-head,
+.ask-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.flyout .ask-text {
+  margin: 0;
+  color: var(--sr-t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-steps,
+.ask-capabilities {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-steps li {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.ask-effect {
+  position: relative;
+  color: var(--sr-t3);
+}
+
+.ask-effect svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ask-capabilities li,
+.ask-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ask-capabilities small,
+.ask-field small {
+  color: var(--sr-t4);
+}
+
+.ask-costs {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.ask-costs th {
+  padding: 3px 0;
+  color: var(--sr-t3);
+  font-weight: normal;
+  text-align: left;
+}
+
+.ask-costs td {
+  text-align: right;
+}
+
+.ask-costs tfoot th,
+.ask-costs tfoot td {
+  padding-top: 6px;
+  color: var(--sr-t1);
+}
+
+.ask-image {
+  max-width: 100%;
+  max-height: 200px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.ask-diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ask-diff h4 {
+  margin: 0 0 4px;
+  color: var(--sr-t4);
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.ask-field input {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: oklch(0.975 0.014 85 / 0.06);
+  outline: none;
+}
+
+.ask-field input:focus {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+.ask-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.pill.danger {
+  color: var(--sr-err);
+}
+
 /* The log needs room for long lines: a larger panel, as tall as its lines up to a limit, whose list scrolls. */
 .flyout.log {
   width: min(760px, calc(100vw - 48px));
