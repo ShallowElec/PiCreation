@@ -30,11 +30,12 @@ import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
 import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { usePositionGlide } from './hooks/usePositionGlide'
-import { NOTHING, useScene } from './hooks/useScene'
+import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import type { Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
+import { useViewChannel } from './viewReport'
 
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
@@ -181,6 +182,18 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       groups: () => frames.map((f) => f.box),
     }
   }, [navigation, byId, cardById, frameById, frames, selected])
+  useViewChannel({
+    store,
+    view,
+    navigation,
+    selected,
+    rectOf,
+    compare: (ids) => {
+      const shown = comparableOf(ids, itemsRef.current)
+      // The library's sky has none of the project's pictures to line up.
+      if (shown.length >= 2 && !projectsRef.current.shown) setComparing(shown)
+    },
+  })
   const pulsed = useView(view, (v) => v.pulsed)
 
   const compareSelected = () => {

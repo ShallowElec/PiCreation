@@ -12,6 +12,16 @@ import { useView, type View } from '../view'
 
 export const NOTHING: ReadonlySet<string> = new Set()
 
+/** Of `ids`, the pictures that have something to show, left to right and top to bottom as they lie on the canvas. */
+export function comparableOf(ids: Iterable<string>, byId: ReadonlyMap<string, Picture>): string[] {
+  return [...ids]
+    .filter((i) => byId.get(i)?.p.results.length)
+    .sort((a, b) => {
+      const [ra, rb] = [byId.get(a)!.rect, byId.get(b)!.rect]
+      return Math.abs(ra.y - rb.y) > Math.min(ra.h, rb.h) / 2 ? ra.y - rb.y : ra.x - rb.x
+    })
+}
+
 /** A node drawn as neither a picture nor a frame, such as one whose plugin is missing: a card that says why. */
 interface Card {
   node: NodeRecord
@@ -117,16 +127,7 @@ export function useScene(
     [selected, byId, cardById, hidden],
   )
   const only = selected.size === 1 ? [...selected][0] : undefined
-  const comparable = useMemo(
-    () =>
-      [...selected]
-        .filter((i) => byId.get(i)?.p.results.length)
-        .sort((a, b) => {
-          const [ra, rb] = [byId.get(a)!.rect, byId.get(b)!.rect]
-          return Math.abs(ra.y - rb.y) > Math.min(ra.h, rb.h) / 2 ? ra.y - rb.y : ra.x - rb.x
-        }),
-    [selected, byId],
-  )
+  const comparable = useMemo(() => comparableOf(selected, byId), [selected, byId])
 
   return {
     items,

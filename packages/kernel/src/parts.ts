@@ -22,6 +22,7 @@ import type { SpendGate } from './spend'
 import type { SiteUpdates } from './sites/updates'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
 import type { NetSettings } from './shared/models'
+import type { Views } from './views'
 import type { Workspace } from './workspace'
 
 export interface KernelParts {
@@ -58,6 +59,8 @@ export interface KernelParts {
   remote: Remote
   /** Questions to the person at a page. */
   asks: Ask
+  /** What each page looks at, and the commands that make a page show something. */
+  views: Views
   /** Single-use approvals for commands that actors other than the person may not run on their own. */
   grants: Grants
   /** The budget gate every run starts through. */
