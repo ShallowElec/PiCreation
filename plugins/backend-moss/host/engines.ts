@@ -7,13 +7,10 @@
  * - CUDA 12 needs driver ≥ 525.60.13 on Linux, ≥ 527.41 on Windows; CUDA 13 ≥ 580.65.06 and ≥ 580.88;
  * - `-system-cuda` builds load cuBLASLt from the computer instead of shipping it (the rest of CUDA is linked in).
  */
-import { execFile } from 'node:child_process'
 import { access, chmod, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import type { PluginServices } from '@picreation/plugin-api'
+import type { GpuDevice, PluginServices } from '@picreation/plugin-api'
 
-const run = promisify(execFile)
 const RELEASES = 'https://api.github.com/repos/mossimage-cpp/mossimage.cpp/releases/latest'
 
 export type Os = 'linux' | 'windows'
@@ -85,20 +82,12 @@ export function recommend(machine: Machine): string | null {
   return base && `${base}-system-cuda`
 }
 
-/** Looks for an NVIDIA GPU with nvidia-smi; without one (or without the tool) there is no GPU to name. */
-export async function probeMachine(): Promise<Machine> {
-  const os: Os = process.platform === 'win32' ? 'windows' : 'linux'
-  const smi = await run('nvidia-smi', ['--query-gpu=name,compute_cap,driver_version', '--format=csv,noheader'], { timeout: 6000 }).catch(
-    () => null,
-  )
-  const [name, cap, driver] =
-    smi?.stdout
-      .split(/\r?\n/)[0]
-      ?.split(',')
-      .map((s) => s.trim()) ?? []
-  const [major, minor] = (cap ?? '').split('.').map(Number)
-  return name && driver && Number.isInteger(major) && Number.isInteger(minor)
-    ? { os, gpu: { name, major: major!, minor: minor!, driver } }
+/** The machine as `recommend` needs it, from the GPUs the kernel found (`context.gpu`). */
+export function machineOf(os: Os, devices: GpuDevice[]): Machine {
+  const nvidia = devices.find((d) => d.vendor === 'nvidia')
+  const [major, minor] = (nvidia?.computeCapability ?? '').split('.').map(Number)
+  return nvidia?.driver && Number.isInteger(major) && Number.isInteger(minor)
+    ? { os, gpu: { name: nvidia.name, major: major!, minor: minor!, driver: nvidia.driver } }
     : { os }
 }
 

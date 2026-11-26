@@ -1,18 +1,10 @@
 /**
  * One moss-server process and its line protocol (MossInfer's docs/server-protocol.md): requests out on stdin, one JSON
  * object per line back on stdout, answers matched by id, and the events of a running generation passed to whoever
- * started it. The server watches our process and exits with it.
+ * started it. The kernel runs it through `context.process`: it logs its stderr under the plugin, stops it with the
+ * plugin, and closes its stdin when the kernel itself goes, at which the server exits.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createInterface } from 'node:readline'
-import type { LogLevel } from '@picreation/plugin-api'
-
-/** How much a line the server writes to stderr matters; it says `warning:` or names an error in words. */
-export function stderrLevel(line: string): LogLevel {
-  if (/\bwarn(ing)?\b/i.test(line)) return 'warn'
-  if (/\b(error|fatal|failed|cannot|could not)\b/i.test(line)) return 'error'
-  return 'info'
-}
+import type { ComponentId, JsonEvent, LogLevel, ProcessService, Supervised } from '@picreation/plugin-api'
 
 export class EngineError extends Error {
   readonly code: string
@@ -24,45 +16,68 @@ export class EngineError extends Error {
 
 export type EngineEvent = { event: string; id: number } & Record<string, unknown>
 
-interface Waiting {
-  resolve(result: unknown): void
-  reject(error: Error): void
+/**
+ * What the kernel writes to stop the server, which then cancels a running generation and exits. Its id is a string,
+ * which no request of ours has, so its answer is matched to none.
+ */
+const SHUTDOWN = JSON.stringify({ id: 'shutdown', method: 'shutdown' })
+
+/** An error the server answered with keeps its code, which says what went wrong; others, such as its exit, pass as they are. */
+function engineError(error: unknown): unknown {
+  const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
+  return typeof code === 'string' ? new EngineError(code, (error as Error).message) : error
 }
 
 export class Engine {
   readonly path: string
-  readonly #child: ChildProcess
-  readonly #waiting = new Map<number, Waiting>()
+  readonly #program: Supervised
   readonly #listeners = new Map<number, (event: EngineEvent) => void>()
   /** What each request with events is for, in words, to name it in the log beside the warnings its `done` reports. */
   readonly #about = new Map<number, string>()
-  #next = 1
+  readonly #log: (line: string, level: LogLevel) => void
   #exited: Error | null = null
   /** Called once when the process is gone, whatever the reason. */
   onExit: (error: Error) => void = () => {}
 
-  readonly #log: (line: string, level: LogLevel) => void
+  /** Starts the moss-server at `path`, with the shared libraries `components` where its loader looks. */
+  static async start(
+    processes: ProcessService,
+    path: string,
+    log: (line: string, level: LogLevel) => void,
+    components: ComponentId[] = [],
+  ): Promise<Engine> {
+    const engine = new Engine(processes, path, log, components)
+    try {
+      await engine.#program.ready()
+    } catch (error) {
+      await engine.#program.dispose()
+      throw error
+    }
+    return engine
+  }
 
-  constructor(path: string, log: (line: string, level: LogLevel) => void, env?: NodeJS.ProcessEnv) {
+  private constructor(processes: ProcessService, path: string, log: (line: string, level: LogLevel) => void, components: ComponentId[]) {
     this.path = path
     this.#log = log
-    this.#child = spawn(path, ['--parent-pid', String(process.pid)], { stdio: ['pipe', 'pipe', 'pipe'], ...(env ? { env } : {}) })
-    createInterface({ input: this.#child.stdout! }).on('line', (line) => this.#line(line))
-    // The server logs to stderr; its last lines say why it died, so they go to the app's log.
-    createInterface({ input: this.#child.stderr! }).on('line', (line) => log(`moss-server: ${line}`, stderrLevel(line)))
-    const gone = (error: Error) => {
+    this.#program = processes.supervise({
+      name: 'moss-server',
+      command: path,
+      args: [],
+      ...(components.length ? { components } : {}),
+      stop: { line: SHUTDOWN },
+    })
+    // Events go to the client's onEvent, not to a request's own listener, which hears them only until the request is
+    // answered: a generation is answered as soon as it is accepted, and its progress and `done` come after.
+    this.#program.jsonLines().onEvent((event) => this.#event(event))
+    this.#program.onExit((error) => {
       if (this.#exited) return
       this.#exited = error
-      for (const w of this.#waiting.values()) w.reject(error)
-      this.#waiting.clear()
       for (const [id, listener] of this.#listeners)
         listener({ event: 'done', id, status: 'error', error: { code: 'exited', message: error.message } })
       this.#listeners.clear()
       this.#about.clear()
       this.onExit(error)
-    }
-    this.#child.on('error', (error) => gone(new EngineError('spawn', `引擎无法启动：${error.message}`)))
-    this.#child.on('exit', (code, signal) => gone(new EngineError('exited', `引擎已退出（${signal ?? `代码 ${code}`}）`)))
+    })
   }
 
   get alive(): boolean {
@@ -79,18 +94,13 @@ export class Engine {
     events?: (event: EngineEvent) => void,
     about?: string,
   ): Promise<T> & { id: number } {
-    const id = this.#next++
-    if (events) this.#listeners.set(id, events)
-    if (events && about) this.#about.set(id, about)
-    const answer = new Promise<T>((resolve, reject) => {
-      if (this.#exited) {
-        reject(this.#exited)
-        return
-      }
-      this.#waiting.set(id, { resolve: resolve as (r: unknown) => void, reject })
-      this.#child.stdin!.write(`${JSON.stringify({ id, method, params })}\n`)
+    const sent = this.#program.jsonLines().request<T>(method, params)
+    if (events && this.alive) this.#listeners.set(sent.id, events)
+    if (events && about && this.alive) this.#about.set(sent.id, about)
+    const answer = sent.catch((error: unknown) => {
+      throw engineError(error)
     })
-    return Object.assign(answer, { id })
+    return Object.assign(answer, { id: sent.id })
   }
 
   stopListening(id: number): void {
@@ -98,44 +108,24 @@ export class Engine {
     this.#about.delete(id)
   }
 
-  /** Asks the server to finish and leave; kills it if it does not within a few seconds. */
-  async stop(): Promise<void> {
-    if (!this.alive) return
-    const killer = setTimeout(() => this.#child.kill(), 5000)
-    await this.request('shutdown').catch(() => undefined)
-    clearTimeout(killer)
+  /** Asks the server to finish and leave, as the kernel does: it is killed if it does not within a few seconds. */
+  stop(): Promise<void> {
+    return this.#program.dispose()
   }
 
-  #line(line: string): void {
-    let message: Record<string, unknown>
-    try {
-      message = JSON.parse(line) as Record<string, unknown>
-    } catch {
-      return // stdout carries only protocol lines; a broken one is the server's bug and cannot be matched to anything
-    }
-    const id = message['id']
+  #event(event: JsonEvent): void {
     // A `log` event may belong to a request or to none; either way it is for the app's log.
-    if (message['event'] === 'log' && typeof message['message'] === 'string') {
-      this.#log(`moss-server: ${message['message']}`, message['level'] === 'warning' ? 'warn' : 'info')
+    if (event.event === 'log' && typeof event['message'] === 'string') {
+      this.#log(`moss-server: ${event['message']}`, event['level'] === 'warning' ? 'warn' : 'info')
     }
-    if (typeof message['event'] === 'string') {
-      if (typeof id !== 'number') return
-      const listener = this.#listeners.get(id)
-      listener?.(message as EngineEvent)
-      if (message['event'] === 'done') {
-        const warnings = Array.isArray(message['warnings']) ? message['warnings'] : []
-        const about = this.#about.get(id)
-        for (const warning of warnings) this.#log(about ? `${about}: ${String(warning)}` : String(warning), 'warn')
-        this.stopListening(id)
-      }
-      return
-    }
+    const id = event.id
     if (typeof id !== 'number') return
-    const waiting = this.#waiting.get(id)
-    if (!waiting) return
-    this.#waiting.delete(id)
-    const error = message['error'] as { code?: string; message?: string } | undefined
-    if (error) waiting.reject(new EngineError(error.code ?? 'error', error.message ?? 'unknown error'))
-    else waiting.resolve(message['result'])
+    this.#listeners.get(id)?.(event as EngineEvent)
+    if (event.event === 'done') {
+      const warnings = Array.isArray(event['warnings']) ? event['warnings'] : []
+      const about = this.#about.get(id)
+      for (const warning of warnings) this.#log(about ? `${about}: ${String(warning)}` : String(warning), 'warn')
+      this.stopListening(id)
+    }
   }
 }

@@ -12,22 +12,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DownloadInfo, Library, LibraryItem, LibraryState, LogLevel, PluginServices } from '@picreation/plugin-api'
 import { CATALOG_URL, newest, probeSources, readCatalog, urlOf, type Catalog, type CatalogItem, type Source } from './catalog.ts'
-import {
-  install,
-  latestRelease,
-  newer,
-  probeMachine,
-  recommend,
-  serverIn,
-  variantName,
-  variantOf,
-  type Os,
-  type Release,
-} from './engines.ts'
+import { install, latestRelease, newer, machineOf, recommend, serverIn, variantName, variantOf, type Os, type Release } from './engines.ts'
 
 const RELEASE_CHECK_MS = 6 * 3600_000
 
-export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models' | 'archive'> {
+export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models' | 'archive' | 'gpu'> {
   /** Starts a newly unpacked moss-server and asks it what it is; rejects when it does not answer as one. */
   test(server: string): Promise<void>
   /** The engine to use changed; resolves once the old one is stopped. */
@@ -102,10 +91,14 @@ export class MossLibrary implements Library {
     await this.#check()
     this.#hooks.downloads.onProgress(() => this.#changed())
     this.#hooks.models.onChange(() => void this.#check().then(() => this.#changed()))
-    void probeMachine().then((machine) => {
-      this.#recommended = recommend(machine)
-      this.#changed()
-    })
+    void this.#hooks.gpu.devices().then(
+      (devices) => {
+        this.#recommended = recommend(machineOf(this.#os, devices))
+        this.#changed()
+      },
+      // Without an answer from the driver no build is marked as recommended; every build is still listed.
+      (error: unknown) => this.#hooks.log(`could not look at the GPUs: ${String(error)}`, 'warn'),
+    )
     void this.refresh()
     setInterval(() => void this.#checkRelease(), RELEASE_CHECK_MS).unref()
   }
