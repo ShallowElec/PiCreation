@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Offering, Recipe } from './image'
-import { parseNumbers, parseWords, sweep, type Axis } from './sweep'
+import { estimateSweep, parseNumbers, parseWords, sweep, type Axis, type PickCheck } from './sweep'
 
 const recipe: Recipe = {
   output: 'image',
@@ -49,7 +49,13 @@ const catalog: Offering = {
   backends: [
     {
       id: 'cloud',
-      offers: { vaes: [], loras: [], samplers: ['euler'], schedulers: ['normal'], controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }] },
+      offers: {
+        vaes: [],
+        loras: [],
+        samplers: ['euler'],
+        schedulers: ['normal'],
+        controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }],
+      },
     },
   ],
 }
@@ -198,6 +204,43 @@ describe('sweep', () => {
     ],
   ])('refuses %s', (_, axes, reason, base = {}) => {
     expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })
+  })
+})
+
+describe('estimateSweep', () => {
+  const modelAxis: Axis = {
+    kind: 'model',
+    values: [
+      { model: 'xl', tier: 'high', name: 'XL' },
+      { model: 'turbo', tier: 'high', name: 'Turbo' },
+    ],
+  }
+  const grid = cells([modelAxis, { kind: 'cfg', values: [3, 5] }], { ...recipe, count: 2 }).map(({ r, name, row, col }) => ({
+    recipe: r,
+    name,
+    row,
+    col,
+  }))
+  const local: PickCheck = { pick: { model: 'xl', tier: 'high' }, result: { ok: true, seconds: 4 } }
+  const cloud: PickCheck = {
+    pick: { model: 'turbo', tier: 'high' },
+    result: { ok: true, seconds: 10, cost: { amount: 0.5, currency: 'CNY' } },
+  }
+
+  it.each<[string, PickCheck[] | null, ReturnType<typeof estimateSweep>]>([
+    [
+      "sums each cell's own model's check, times the count for its cost",
+      [local, cloud],
+      { seconds: 28, costs: [{ amount: 2, currency: 'CNY' }], refused: [] },
+    ],
+    ["knows no cost while a model's check has not come", [local], { seconds: null, costs: null, refused: [] }],
+    [
+      'lists a model whose check refuses once',
+      [local, { pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }],
+      { seconds: null, costs: [], refused: [{ pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }] },
+    ],
+  ])('%s', (_, checks, expected) => {
+    expect(estimateSweep(grid, checks, 2)).toEqual(expected)
   })
 })
 

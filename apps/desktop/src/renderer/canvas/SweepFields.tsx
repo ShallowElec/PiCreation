@@ -2,13 +2,24 @@
  * The sweep fields inside a picture's recipe bar: one or two axes, each a kind and its values, how many pictures the
  * grid makes with about how long and what it would take, and 生成网格. The grid itself is `sweep` (shared/sweep.ts).
  */
-import type { CheckResult } from '@picreation/plugin-api'
 import { useState } from 'react'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { canMake, money, offersFor, type Recipe, type Role } from '@picreation/kernel/shared/image'
-import { axisName, parseNumbers, parseWords, sweep, type Axis, type AxisKind, type Cell } from '@picreation/kernel/shared/sweep'
+import {
+  axisName,
+  estimateSweep,
+  parseNumbers,
+  parseWords,
+  sweep,
+  type Axis,
+  type AxisKind,
+  type Cell,
+} from '@picreation/kernel/shared/sweep'
+import type * as act from '../actions'
 import { loraName, modelName } from '../labels'
+import type { Store } from '../store'
 import { Chip, MenuItem } from './controls'
+import { useCheck, type ModelCheck } from './hooks/useCheck'
 
 const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'lora', 'prompt', 'sampler']
 
@@ -36,7 +47,10 @@ const empty = (kind: AxisKind | null): Draft => ({ kind, text: '', search: '', l
 
 const pickKey = (model: string, tier: string) => `${model}\n${tier}`
 
-/** What a model or sampler axis can pick from, and what it starts with: every model that can make the output, and the recipe's sampler. */
+/**
+ * What a model or sampler axis can pick from, and what it starts with: the recipe's own model or sampler, so a model
+ * axis adds another model, perhaps a paid one, only when it is picked.
+ */
 function options(kind: 'model' | 'sampler', recipe: Recipe, backend: BackendInfo) {
   if (kind === 'sampler') {
     const all = offersFor(backend, recipe.model).samplers.map((s) => ({ key: s, label: s }))
@@ -44,11 +58,7 @@ function options(kind: 'model' | 'sampler', recipe: Recipe, backend: BackendInfo
   }
   const models = backend.models.filter((m) => canMake(backend, m.id, recipe.output))
   const all = models.flatMap((m) => m.tiers.map((tier) => ({ key: pickKey(m.id, tier), label: modelName(backend, m.id, tier) })))
-  const picked = models.flatMap((m) => {
-    const tier = m.tiers.includes(recipe.tier) ? recipe.tier : m.tiers[0]
-    return tier === undefined ? [] : [pickKey(m.id, tier)]
-  })
-  return { all, picked }
+  return { all, picked: [pickKey(recipe.model, recipe.tier)] }
 }
 
 /** The axis a draft says, or why it says none. */
@@ -181,20 +191,22 @@ function AxisFields({
 }
 
 /**
- * The sweep fields of a picture's bar. `check` is the picture's own check, which the estimate takes once per cell; its
- * pictures each make `recipe.count`, so a priced check counts that many times too.
+ * The sweep fields of picture `id`'s bar. The estimate takes each cell's model's check, of the picture's recipe fitted
+ * to that model; its pictures each make `recipe.count`, so a priced check counts that many times too.
  */
 export function SweepFields({
+  store,
+  id,
   recipe,
   backend,
   roles,
-  check,
   create,
 }: {
+  store: Store
+  id: string
   recipe: Recipe
   backend: BackendInfo
   roles: readonly Role[]
-  check: CheckResult | undefined
   create(cells: Cell[], title: string): void
 }) {
   const [drafts, setDrafts] = useState<[Draft, Draft]>([empty('cfg'), empty(null)])
@@ -204,7 +216,8 @@ export function SweepFields({
   const random = () => ((salt + ++draws * 0x9e3779b9) >>> 0) / 2 ** 32
   const plan = planOf(drafts, recipe, backend, roles, random)
   const change = (i: 0 | 1) => (draft: Draft) => setDrafts((d) => (i === 0 ? [draft, d[1]] : [d[0], draft]))
-  const status = 'refused' in plan ? { text: plan.refused, bad: true } : { text: summary(plan, recipe.count, check), bad: false }
+  const checks = useCheck(store, id, 'cells' in plan ? othersIn(plan.cells, recipe) : [])
+  const status = 'refused' in plan ? { text: plan.refused, bad: true } : summary(plan, recipe.count, checks)
   return (
     <div className="sweep">
       <AxisFields label="横轴" draft={drafts[0]} optional={false} recipe={recipe} backend={backend} change={change(0)} />
@@ -234,19 +247,31 @@ function planOf(drafts: Draft[], recipe: Recipe, backend: BackendInfo, roles: re
   return 'refused' in made ? made : { ...made, title: `扫描：${axes.map((a) => axisName[a.kind]).join(' × ')}` }
 }
 
-/** How many pictures a grid makes, in what shape, about how long and what they take, and which models it leaves out. */
-function summary({ cells, skipped }: { cells: Cell[]; skipped: string[] }, count: number, check: CheckResult | undefined): string {
+const samePick = (a: act.ModelPick, b: act.ModelPick) => a.model === b.model && a.tier === b.tier
+
+/** The models other than the recipe's own that `cells` are made with, each once. */
+const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
+  cells
+    .map(({ recipe: { model, tier } }) => ({ model, tier }))
+    .filter((pick, i, picks) => !samePick(pick, recipe) && picks.findIndex((p) => samePick(p, pick)) === i)
+
+/**
+ * How many pictures a grid makes, in what shape, about how long and what they take (花费未知 until each cell's model
+ * has its check, rather than a figure that leaves some out), why a model's check refuses, and which models it leaves out.
+ */
+function summary({ cells, skipped }: { cells: Cell[]; skipped: string[] }, count: number, checks: ModelCheck[] | null) {
   const n = cells.length
   const cols = Math.max(...cells.map((c) => c.col)) + 1
   const rows = Math.max(...cells.map((c) => c.row)) + 1
-  const ok = check?.ok ? check : undefined
-  const cost = ok?.cost ? `预计花费 ${money({ ...ok.cost, amount: ok.cost.amount * count * n })}` : ''
-  return [
+  const { seconds, costs, refused } = estimateSweep(cells, checks, count)
+  const text = [
     rows > 1 ? `${cols} × ${rows} = ${n} 张` : `${n} 张`,
-    ok?.seconds !== undefined ? `约 ${Math.max(1, Math.round(ok.seconds * n))} 秒` : '',
-    cost,
+    seconds !== null ? `约 ${Math.max(1, Math.round(seconds))} 秒` : '',
+    !costs ? '花费未知' : costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
+    ...refused.map((c) => `${c.model}：${c.result.reason ?? '后端说这样跑不了'}`),
     skipped.length ? `跳过 ${skipped.join('；')}` : '',
   ]
     .filter(Boolean)
     .join(' · ')
+  return { text, bad: refused.length > 0 }
 }

@@ -3,7 +3,8 @@
  * axis across and the second down, each cell a recipe of its own named by its values. Everything but the axes stays as
  * it is, the seed included, so the grid shows what the axes change and nothing else.
  */
-import { canMake, fitRecipe, modelBlocker, recipeSchema, type Offering, type Recipe, type Role } from './image'
+import type { CheckResult, Cost } from '@picreation/plugin-api'
+import { canMake, fitRecipe, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
 
 /** What an axis changes from cell to cell. */
 export type Axis =
@@ -211,4 +212,32 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
     }
   }
   return { cells, skipped }
+}
+
+/** What a backend says about running the source picture's recipe with one model, fitted to it. */
+export interface PickCheck {
+  pick: { model: string; tier: string }
+  result: CheckResult
+}
+
+/**
+ * About how long `cells` take and what they cost, each reckoned by the check of its own model among `checks`, its
+ * pictures making `count` each: `seconds` is null unless every cell's check says, and `costs` null until every cell's
+ * model has a check, since a model axis can hold paid models beside a free one. `refused` holds the checks that refuse.
+ */
+export function estimateSweep<C extends PickCheck>(
+  cells: Cell[],
+  checks: readonly C[] | null,
+  count: number,
+): { seconds: number | null; costs: Cost[] | null; refused: C[] } {
+  const of = cells.map(({ recipe: { model, tier } }) => checks?.find(({ pick }) => pick.model === model && pick.tier === tier))
+  const fine = of.flatMap((c) => (c?.result.ok ? [c.result] : []))
+  const timed = fine.flatMap((r) => r.seconds ?? [])
+  return {
+    seconds: timed.length === cells.length ? timed.reduce((a, b) => a + b, 0) : null,
+    costs: of.every((c) => c !== undefined)
+      ? sumCosts(fine.flatMap(({ cost }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
+      : null,
+    refused: [...new Set(of.flatMap((c) => (c && !c.result.ok ? [c] : [])))],
+  }
 }

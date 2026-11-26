@@ -6,8 +6,8 @@
  * Details that are rarely touched live in the picture's depth layers instead.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { CheckResult, ModelEntry } from '@picreation/plugin-api'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -37,6 +37,7 @@ import { costText, MOD, modelName, modelTags, needsText, priceText } from '../la
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
+import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
 import { SweepFields } from './SweepFields'
 
@@ -540,60 +541,12 @@ export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof fre
   return null
 }
 
-/** How long a check waits after the last change, so typing or dragging a slider asks once. */
-const CHECK_AFTER_MS = 400
-
-/**
- * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
- * would not run, or about how long it would take and what it would cost.
- */
-function useCheck(store: Store, id: string, others: act.ModelPick[]): { model: string; result: CheckResult }[] | null {
-  const doc = useStore(store, (s) => s.doc)
-  const backend = useStore(store, (s) => s.backend)
-  const recipe = readImage(doc.nodes[id])?.recipe
-  const key = recipe
-    ? JSON.stringify([recipe, others, inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]), backend.id, backend.ready])
-    : ''
-  const [result, setResult] = useState<{ model: string; result: CheckResult }[] | null>(null)
-  useEffect(() => {
-    if (!key || !recipe) return
-    let live = true
-    const timer = setTimeout(() => {
-      const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitRecipe({ ...recipe, ...pick }, backend) : undefined))).then(
-        (settled) => {
-          // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
-          // alone says nothing, and the run itself reports what goes wrong.
-          const checks = settled.flatMap((s, i) => {
-            const model = modelName(backend, picks[i]?.model ?? '', picks[i]?.tier ?? '')
-            if (s.status === 'fulfilled') return [{ model, result: s.value }]
-            const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
-            return picks.length > 1 ? [{ model, result: { ok: false, reason } }] : []
-          })
-          if (live) setResult(checks.length ? checks : null)
-        },
-      )
-    }, CHECK_AFTER_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
-  }, [key, id])
-  return result
-}
-
 /**
  * The status with the backends' checks added, one per model the run makes the recipe with: refusals always show,
  * naming their models when there are several; how long and what a run would cost, summed over the models that would
  * run, only while nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
  */
-function withCheck(
-  status: { text: string; bad: boolean } | null,
-  checks: { model: string; result: CheckResult }[] | null,
-  busy: boolean,
-  count: number,
-) {
+function withCheck(status: { text: string; bad: boolean } | null, checks: ModelCheck[] | null, busy: boolean, count: number) {
   if (!checks || busy) return status
   const refusals = checks
     .filter((c) => !c.result.ok)
@@ -785,7 +738,7 @@ export function NodeBar({
       sweep={{
         on: sweeping,
         toggle: () => setSweeping(!sweeping),
-        fields: <SweepFields recipe={p.recipe} backend={backend} roles={roles} check={check?.[0]?.result} create={onSweep} />,
+        fields: <SweepFields store={store} id={id} recipe={p.recipe} backend={backend} roles={roles} create={onSweep} />,
       }}
       details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={
