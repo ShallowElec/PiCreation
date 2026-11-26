@@ -170,9 +170,10 @@ test.describe('on a touch screen', () => {
     const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: Finger[]) =>
       cdp.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp: (seconds += 0.016) })
     return {
-      /** The fingers now on the screen: one missing from the last call is lifted, one new is put down. */
+      /** Puts the fingers down, or moves them; a finger left out stays where it is. */
       on: (type: 'touchStart' | 'touchMove', touchPoints: Finger[]) => send(type, touchPoints),
-      lift: () => send('touchEnd', []),
+      /** Lifts the fingers given, or every finger when none is. */
+      lift: (touchPoints: Finger[] = []) => send('touchEnd', touchPoints),
     }
   }
   /** The one finger on the screen, at `from`, moved on by `by` in steps and left on the screen. */
@@ -278,7 +279,7 @@ test.describe('on a touch screen', () => {
         { x: 1200, y: 500, id: 1 },
       ])
       // Finger 1 is lifted; the canvas has not moved yet, as neither finger has.
-      await screen.on('touchMove', [{ x: 1000, y: 500, id: 0 }])
+      await screen.lift([{ x: 1200, y: 500, id: 1 }])
       await slide(screen, { x: 1000, y: 500 }, { x: 120, y: 60 })
       await expect.poll(() => offBy(picture, before, { x: 120, y: 60 })).toBeLessThan(1)
       await screen.lift()
