@@ -61,6 +61,7 @@ const backends: SessionBackends = {
     return { ok: true, cost: yuan(0.5) }
   },
   newRecipe: () => params().recipe!,
+  provenance: () => undefined,
 }
 
 let dir: string
@@ -377,6 +378,44 @@ describe('Session', () => {
     await closed
   })
 
+  it('records on each result when it was stored, how long its request took and what made it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1000)
+    const provenance = {
+      app: '0.1.0',
+      backend: { id: 'moss', plugin: 'picreation.moss', version: '1.2.0' },
+      models: [{ kind: 'model' as const, id: 'moss-image-sft', name: 'MOSS-Image', sha256: 'ab'.repeat(32) }],
+    }
+    const made = vi.fn(() => provenance)
+    const runner = backends.runner(() => null)
+    // The first request takes 600 ms from the start, the second 400 ms from the first one stored.
+    const ends = [1600, 2000]
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      runner: () => ({
+        ...runner,
+        generate: (job, hooks) =>
+          runner.generate(job, {
+            ...hooks,
+            made: (index, m) => {
+              vi.setSystemTime(ends[index]!)
+              return hooks.made(index, m)
+            },
+          }),
+      }),
+      provenance: made,
+    })
+    const id = create(params())
+    session.runs.start([id])
+    await idle()
+    const results = readImage(session.bus.document.nodes[id])?.results ?? []
+    expect(results.map((r) => [r.made?.at, r.made?.ms, r.made?.provenance])).toEqual([
+      [1600, 600, provenance],
+      [2000, 400, provenance],
+    ])
+    expect(made).toHaveBeenCalledWith(expect.objectContaining({ node: id, recipe: params().recipe }))
+  })
+
   it('reports a run the backend refuses as failed with its reason', async () => {
     const { session, create, idle, runs } = await open()
     const id = create(params({ width: 4096, height: 4096 }))
@@ -427,6 +466,14 @@ describe('Session', () => {
       await run()
       expect(edits.slice(2)).toEqual([`b<${a}`])
       expect(shownResult(image()!)?.asset).toBe(image()?.outputs['b']?.asset)
+    })
+
+    it('records on each output when it was stored', async () => {
+      const { run, image } = await edited([adjust('a')])
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(5000)
+      await run()
+      expect(image()?.outputs['a']?.made.at).toBe(5000)
     })
 
     it('makes a picture fed by this one out of date when a step makes a new output', async () => {

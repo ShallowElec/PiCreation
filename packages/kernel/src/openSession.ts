@@ -26,7 +26,7 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
 }
 
 function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
-  const { backends, logs, emit } = parts
+  const { backends, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
   const session: Session = new Session(
@@ -37,6 +37,10 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
       priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
       checkEdit: (recipe, step, size) => backends.checkEdit(recipe, step, size),
       newRecipe: () => defaultRecipe(parts.settings(), backends.info()),
+      provenance: (job) => {
+        const made = backends.provenance(job)
+        return made && { app: version, ...made }
+      },
     },
     {
       update: (update) => emit('update', update),

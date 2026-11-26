@@ -15,6 +15,7 @@ import {
   stepChain,
   sumCosts,
   type Input,
+  type Provenance,
   type Recipe,
   type Result,
 } from './shared/image'
@@ -45,8 +46,8 @@ function spentOn(results: Result[]): Cost | undefined {
 
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
- * step before it runs, whether a model has a price, and the recipe a new picture would get, which edits of an imported
- * picture draw with.
+ * step before it runs, whether a model has a price, the recipe a new picture would get, which edits of an imported
+ * picture draw with, and what a job's results record as made by, if that is still known.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
@@ -54,6 +55,7 @@ export interface SessionBackends {
   priced(model: string): boolean
   checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult>
   newRecipe(): Recipe
+  provenance(job: Job): Provenance | undefined
 }
 
 export interface SessionEvents {
@@ -270,6 +272,8 @@ export class Session {
   #generate(start: KeptRun): Run {
     let kept = start
     const run: Run = async (signal, progress, preview) => {
+      // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
+      let since = Date.now()
       await this.#runner.generate(kept.job, {
         signal,
         progress,
@@ -280,7 +284,9 @@ export class Session {
           this.#keep(kept)
         },
         made: async (index, made) => {
-          const results = await this.#store(kept.job, made)
+          const at = Date.now()
+          const results = await this.#store(kept.job, made, at, at - since)
+          since = Date.now()
           kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
           this.#keep(kept)
           const spent = spentOn(kept.results)
@@ -298,9 +304,13 @@ export class Session {
     this.#kept.set(kept).catch(this.#keepError)
   }
 
-  /** Stores the files one request made as results, with what they were made from; a cost is shared among them. */
-  async #store(job: Job, made: Made & { seed: number }): Promise<Result[]> {
+  /**
+   * Stores the files one request made as results, with what they were made from, when, in how many ms and by what; a
+   * cost is shared among them.
+   */
+  async #store(job: Job, made: Made & { seed: number }, at: number, ms: number): Promise<Result[]> {
     const share = made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
+    const provenance = this.#backends.provenance(job)
     const results: Result[] = []
     for (const output of made.outputs) {
       const asset = await this.project.putFile(output.file)
@@ -315,7 +325,15 @@ export class Session {
         ...(output.kind === 'image' ? {} : { duration: output.duration }),
         ...(output.kind === 'video' ? { fps: output.fps } : {}),
         ...(poster ? { poster } : {}),
-        made: { recipe: job.recipe, inputs: job.inputs, seed: made.seed, ...(share ? { cost: share } : {}) },
+        made: {
+          recipe: job.recipe,
+          inputs: job.inputs,
+          seed: made.seed,
+          ...(share ? { cost: share } : {}),
+          at,
+          ms,
+          ...(provenance ? { provenance } : {}),
+        },
       })
     }
     return results
@@ -353,6 +371,7 @@ export class Session {
             edit: editOf(step),
             ...(made.seed === undefined ? {} : { seed: made.seed }),
             ...(made.cost ? { cost: made.cost } : {}),
+            at: Date.now(),
           },
         }
         const now = readImage(this.bus.document.nodes[node])
