@@ -2,10 +2,12 @@
  * The site kit: interprets site rules (`readSite`, plugin-api's contributions/sites.ts) with no I/O. It recognises a
  * site's model pages, names the requests a page needs round by round, and maps their answers to an offer. A rule is
  * data from a plugin and an answer comes from the network, so what they make is checked here in code whatever the rule
- * says: requests and files are https on the site's hosts, files stay inside the site's folder and are model files,
- * and hashes, sizes and kinds that are not well formed are left out.
+ * says: requests and files are https on the site's hosts, files stay inside the site's folder and are model files
+ * (or, in a group of files that are one model, the configs and parts it needs), and hashes, sizes and kinds that are
+ * not well formed are left out.
  */
 import { randomUUID } from 'node:crypto'
+import { posix } from 'node:path'
 import type { Json, Site, SiteCondition, SitePage } from '@picreation/plugin-api'
 import { first, render, select, TABLES } from '@picreation/provider-kit/template'
 import { kindSchema } from '../modelLibrary'
@@ -15,6 +17,7 @@ import {
   onHosts,
   SITE_ANSWER_LIMIT,
   type SiteAnswer,
+  type SiteFileGroup,
   type SiteFileOffer,
   type SiteOffer,
   type SiteShellRule,
@@ -40,8 +43,19 @@ interface OfferedFile extends SiteFileOffer {
   ref: Record<string, string>
 }
 
-export interface KitOffer extends SiteOffer {
+/** Files an offer has to be downloaded together. */
+interface KitGroup extends Omit<SiteFileGroup, 'files'> {
   files: OfferedFile[]
+  /** For a model folder, the folder its files make, relative to the library's folder as their paths are. */
+  folder?: string
+}
+
+export interface KitOffer extends Omit<SiteOffer, 'files' | 'groups'> {
+  /** The files that can be downloaded alone. */
+  files: OfferedFile[]
+  groups: KitGroup[]
+  /** The offer's own `ref`, without a file's: what a folder of its files keeps. */
+  ref: Record<string, string>
 }
 
 type Variables = Record<string, unknown>
@@ -86,16 +100,38 @@ function siteUrl(rule: Site, value: unknown): string | undefined {
   return url && !url.username && !url.password && onHosts(url.href, rule.hosts) ? url.href : undefined
 }
 
+/** What a model folder or a set of parts needs beside its weights: configs and tokenizer files. */
+const COMPANIONS = new Set(['.json', '.txt', '.model'])
+/** One part of weights split in several: the name, the part, how many there are, and the format. */
+const PART = /^(.+)-(\d{5})-of-(\d{5})\.(safetensors|bin)$/
+/** Pickled weights under the names diffusers and transformers load, as older diffusers folders have only these. */
+const PICKLED_WEIGHTS = /^(diffusion_pytorch_model|pytorch_model)(\.[^.]+)?\.bin$/
+/** What every diffusers component folder holds, and a folder of other files, such as ComfyUI's `text_encoders/`, does not. */
+const COMPONENT_CONFIGS = new Set(['config.json', 'scheduler_config.json', 'tokenizer_config.json', 'preprocessor_config.json'])
+
+const extensionOf = (path: string) => /\.[^./]+$/.exec(path)?.[0].toLowerCase() ?? ''
+const isModelFile = (path: string) => Object.hasOwn(MODEL_FORMATS, extensionOf(path))
+
+/** Weights that come only in a group: parts, and `.bin` weights under a name diffusers loads. */
+const isGroupWeight = (path: string) => PART.test(posix.basename(path)) || PICKLED_WEIGHTS.test(posix.basename(path))
+
+/**
+ * Whether a file of this path may be downloaded: a model file, or, as one of a group's files, also a config, a
+ * tokenizer file or weights in `.bin`, which are no model on their own.
+ */
+export function mayDownload(path: string, inGroup: boolean): boolean {
+  return isModelFile(path) || (inGroup && (COMPANIONS.has(extensionOf(path)) || isGroupWeight(path)))
+}
+
 /**
  * `path` inside the site's folder of the library, or undefined when it could leave that folder (absolute, `..`, a
- * drive or a backslash), has an empty or control-character segment, or is not a model file. A segment may not end in
- * a dot or a space, since Windows drops those, which makes `.. ` a `..`.
+ * drive or a backslash), has an empty or control-character segment, or is no file the offer can have. A segment may
+ * not end in a dot or a space, since Windows drops those, which makes `.. ` a `..`.
  */
-function libraryPath(rule: Site, path: string | undefined): string | undefined {
+function libraryPath(rule: Site, path: string | undefined, grouped: boolean): string | undefined {
   const segments = path?.split('/') ?? []
   if (!segments.length || segments.some((s) => s === '' || /[. ]$|[\\:]|\p{Cc}/u.test(s))) return undefined
-  const extension = /\.[^.]+$/.exec(segments.at(-1) ?? '')?.[0].toLowerCase() ?? ''
-  return Object.hasOwn(MODEL_FORMATS, extension) ? `${rule.id}/${path}` : undefined
+  return path && mayDownload(path, grouped) ? `${rule.id}/${path}` : undefined
 }
 
 /** A template's value as trimmed, non-empty text; undefined when it has none or it is a list or an object. */
@@ -147,10 +183,10 @@ const holdsFor = async (condition: SiteCondition | undefined, item: unknown, var
 
 type FileRule = SitePage['offer']['files']
 
-async function offeredFile(rule: Site, spec: FileRule, item: unknown, variables: Variables, ref: Record<string, string>) {
+async function offeredFile(rule: Site, spec: FileRule, item: unknown, variables: Variables, ref: Record<string, string>, grouped: boolean) {
   const name = await text(spec.name, variables)
   const url = siteUrl(rule, await render(spec.url, variables))
-  const path = libraryPath(rule, await text(spec.path, variables))
+  const path = libraryPath(rule, await text(spec.path, variables), grouped)
   if (!name || !url || !path) return undefined
   const size = spec.size === undefined ? undefined : await render(spec.size, variables)
   const sha256 = (await text(spec.sha256, variables))?.toLowerCase()
@@ -166,6 +202,72 @@ async function offeredFile(rule: Site, spec: FileRule, item: unknown, variables:
   if (sha256 && /^[0-9a-f]{64}$/.test(sha256)) file.sha256 = sha256
   if (known.success) file.kind = known.data
   return file
+}
+
+const { basename, dirname } = posix
+const isWeight = (file: OfferedFile) => isModelFile(file.path) || isGroupWeight(file.path)
+/** A variant such as `model.fp16.safetensors`, `model.fp16-00001-of-00002.safetensors` or the index `model.safetensors.index.fp16.json`. */
+const isVariant = (file: OfferedFile) =>
+  isWeight(file)
+    ? basename(file.path)
+        .replace(/(-\d{5}-of-\d{5})?\.[^.]+$/, '')
+        .includes('.')
+    : /\.index\.[^.]+\.json$/.test(file.path)
+/** Pickled weights and their index, which a folder with safetensors weights does not need. */
+const isPickled = (file: OfferedFile) => /\.bin(\.index(\.[^.]+)?\.json)?$/.test(file.path)
+
+/** The files, less those `unwanted` holds for in each folder that has a weight it does not hold for. */
+function prefer(files: OfferedFile[], unwanted: (file: OfferedFile) => boolean): OfferedFile[] {
+  const covered = new Set(files.filter((f) => isWeight(f) && !unwanted(f)).map((f) => dirname(f.path)))
+  return files.filter((f) => !unwanted(f) || !covered.has(dirname(f.path)))
+}
+
+const sizeOf = (files: OfferedFile[]) => {
+  const sizes = files.map((f) => f.size)
+  return sizes.every((s) => s !== undefined) ? { size: sizes.reduce((sum, s) => sum + s, 0) } : {}
+}
+
+/**
+ * A group for each folder with a `model_index.json` below the site's folder: it and the files of its component
+ * folders, which diffusers loads. Of a component's weights it takes those diffusers loads by default: without a variant
+ * when there are such, and safetensors over pickled ones. The kit sees file names, not the index's contents, so a
+ * component is a subfolder that holds a component's config. A `model_index.json` at the top of the site's folder would
+ * make the whole folder, every model of the site, one model, so it makes no group.
+ */
+function diffusersGroups(rule: Site, files: OfferedFile[], card: string): KitGroup[] {
+  const indexes = files.filter((f) => basename(f.path) === 'model_index.json' && dirname(f.path) !== rule.id)
+  return indexes.map((index) => {
+    const folder = dirname(index.path)
+    const configs = files.filter((f) => COMPONENT_CONFIGS.has(basename(f.path)) && dirname(dirname(f.path)) === folder)
+    const componentFolders = new Set(configs.map((f) => dirname(f.path)))
+    const components = files.filter((f) => componentFolders.has(dirname(f.path)))
+    const members = [index, ...prefer(prefer(components, isVariant), isPickled)]
+    const name = dirname(index.name)
+    return { id: randomUUID(), name: name === '.' ? card : name, files: members, folder, ...sizeOf(members) }
+  })
+}
+
+/** A group for each set of parts that has every part, with its index when the offer has it. */
+function shardGroups(files: OfferedFile[]): KitGroup[] {
+  const sets = new Map<string, OfferedFile[]>()
+  for (const file of files) {
+    const [, stem, , count, format] = PART.exec(basename(file.path)) ?? []
+    if (!stem) continue
+    const key = `${dirname(file.path)}/${stem}.${format}\n${count}`
+    sets.set(key, [...(sets.get(key) ?? []), file])
+  }
+  return [...sets].flatMap(([key, parts]) => {
+    const [whole = '', count] = key.split('\n')
+    const numbers = new Set(parts.map((p) => Number(PART.exec(basename(p.path))?.[2])))
+    if (numbers.size !== Number(count) || [...numbers].some((n) => n < 1 || n > Number(count))) return []
+    // A variant's index puts the variant last: `model.fp16-00001-of-00002.safetensors` goes with `model.safetensors.index.fp16.json`.
+    const variant = /^(.+)\.([^./]+)\.([^.]+)$/.exec(whole)
+    const names = [`${whole}.index.json`, ...(variant ? [`${variant[1]}.${variant[3]}.index.${variant[2]}.json`] : [])]
+    const index = files.filter((f) => names.includes(f.path))
+    const members = [...parts, ...index]
+    const name = parts[0]!.name.replace(/-\d{5}-of-\d{5}(\.[^.]+)$/, '$1')
+    return [{ id: randomUUID(), name, files: members, ...sizeOf(members) }]
+  })
 }
 
 /** The offer the page's answers make; undefined when they do not name a model or its page is off the site. */
@@ -189,15 +291,21 @@ async function makeOffer(rule: Site, page: SitePage, match: PageMatch, variables
 
   const ref = await texts(offer.ref, variables)
   const spec = offer.files
+  const strategies = offer.groups ?? []
   const files: OfferedFile[] = []
   for (const item of select(variables, spec.each)) {
     const scope = { ...variables, [spec.as]: item }
     if (!(await holdsFor(spec.where, item, scope))) continue
-    const file = await offeredFile(rule, spec, item, scope, ref)
+    const file = await offeredFile(rule, spec, item, scope, ref, strategies.length > 0)
     // Two files bound for one path would overwrite each other; the first keeps it.
     if (file && !files.some((f) => f.path === file.path)) files.push(file)
   }
-  const made: KitOffer = { id: randomUUID(), site: rule.id, page: at, card, files }
+  const shards = strategies.includes('shards') ? shardGroups(files) : []
+  const groups = [...(strategies.includes('diffusers') ? diffusersGroups(rule, files, name) : []), ...shards]
+  // A part is no model on its own, so it comes only with its set.
+  const parts = new Set(shards.flatMap((g) => g.files))
+  const alone = files.filter((f) => isModelFile(f.path) && !parts.has(f))
+  const made: KitOffer = { id: randomUUID(), site: rule.id, page: at, card, files: alone, groups, ref }
   const architecture = await text(offer.architecture, variables)
   if (architecture) made.architecture = architecture
   const version = await text(offer.version, variables)

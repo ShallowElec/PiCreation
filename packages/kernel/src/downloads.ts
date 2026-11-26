@@ -58,6 +58,8 @@ export function within(root: string, file: string): string {
 export interface Wanted extends Omit<DownloadRequest, 'file' | 'into'> {
   /** Absolute. */
   file: string
+  /** The model folder, absolute, this file is one of the files of, such as a diffusers pipeline (see `pending`). */
+  folder?: string
 }
 
 interface Item extends Wanted {
@@ -69,6 +71,8 @@ interface Item extends Wanted {
   problem?: string
   /** Counts up, so equal priorities keep the order they were asked in. */
   order: number
+  /** The file was there whole already, so cancelling its folder's download leaves it. */
+  found?: true
 }
 
 export interface QueueEvents {
@@ -86,13 +90,16 @@ const EVERY_MS = 250
 /** Why a running download was stopped, which decides what it becomes. */
 type Stop = 'pause' | 'cancel' | 'close'
 
+const active = (item: Item) => item.state === 'queued' || item.state === 'running' || item.state === 'paused'
+
 export class Downloads {
   readonly #file: string
   readonly #events: QueueEvents
   readonly #net: Pick<Net, 'download'>
   readonly #chunk: number | undefined
   #items: Item[] = []
-  readonly #running = new Map<string, { abort: AbortController; progress?: Progress }>()
+  /** `fetched` once the file is whole, while `finished` hears of it. */
+  readonly #running = new Map<string, { abort: AbortController; progress?: Progress; fetched?: true }>()
   readonly #waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
   #parallel = 2
   #timer: NodeJS.Timeout | undefined
@@ -149,11 +156,17 @@ export class Downloads {
 
   /**
    * Queues a download for `owner` and returns its id. A file already queued, paused or under way is that download,
-   * resumed if it was paused; one that finished, failed or was cancelled is asked for anew.
+   * resumed if it was paused, and becomes one of the files of the model folder `wanted` names; one that finished, failed
+   * or was cancelled is asked for anew.
    */
   add(owner: string, wanted: Wanted, id: string = randomUUID()): string {
     const same = this.#items.find((i) => i.file === wanted.file)
-    if (same && (same.state === 'queued' || same.state === 'running' || same.state === 'paused')) {
+    if (same && active(same)) {
+      // Else the folder would count as there while this file of it is still downloading.
+      if (wanted.folder !== undefined && same.folder === undefined) {
+        Object.assign(same, { folder: wanted.folder, name: wanted.name }, wanted.model ? { model: wanted.model } : {})
+        this.#changed(true)
+      }
       if (same.state === 'paused') this.resume(same.id)
       return same.id
     }
@@ -163,6 +176,15 @@ export class Downloads {
     this.#changed(true)
     this.#pump()
     return id
+  }
+
+  /**
+   * Whether a file of the model folder `folder` is not there, so the folder is not yet the model: still to come, failed
+   * or cancelled, until the list is cleared of it. One whose file is whole counts as there while `finished` hears of
+   * it, so the library, told there, lists the folder.
+   */
+  pending(folder: string): boolean {
+    return this.#items.some((i) => i.folder === folder && i.state !== 'done' && !this.#running.get(i.id)?.fetched)
   }
 
   /** Resolves once the download is done; rejects when it fails or is cancelled. */
@@ -190,21 +212,35 @@ export class Downloads {
     this.#pump()
   }
 
-  /** Stops a download for good and deletes what it had. */
+  /**
+   * Stops a download for good and deletes what it had. A model folder's files are one model, which some of them are not
+   * without the others, so for one of them the folder's download stops: each of its files is cancelled, and those it
+   * downloaded are deleted, those it found there are left.
+   */
   async cancel(id: string): Promise<void> {
     const item = this.#find(id)
-    if (item.state === 'running') {
-      this.#running.get(id)?.abort.abort('cancel' satisfies Stop)
-      return
-    }
     if (item.state === 'done' || item.state === 'cancelled') return
-    // Held for close(), or a cancel that ends while closing would be saved after the queue's last save.
-    await this.#hold(this.#discard(item).then(() => this.#end(item, 'cancelled')))
+    const items = item.folder === undefined ? [item] : this.#items.filter((i) => i.folder === item.folder)
+    await Promise.all(items.map((i) => this.#cancel(i)))
   }
 
-  /** Drops finished, failed and cancelled downloads from the list. */
+  async #cancel(item: Item): Promise<void> {
+    if (item.state === 'running') {
+      this.#running.get(item.id)?.abort.abort('cancel' satisfies Stop)
+      return
+    }
+    if (item.state === 'cancelled' || (item.state === 'done' && item.found)) return
+    // Held for close(), or a cancel that ends while closing would be saved after the queue's last save.
+    await this.#hold(this.#discard(item, item.state === 'done').then(() => this.#end(item, 'cancelled')))
+  }
+
+  /**
+   * Drops finished, failed and cancelled downloads from the list. A model folder's go only all at once, when none is
+   * still to finish or failed: until then they say the folder is not whole, and its done ones are what a cancel deletes.
+   */
   clear(): void {
-    this.#items = this.#items.filter((i) => i.state === 'queued' || i.state === 'running' || i.state === 'paused')
+    const open = new Set(this.#items.filter((i) => active(i) || i.state === 'failed').map((i) => i.folder))
+    this.#items = this.#items.filter((i) => active(i) || (i.folder !== undefined && open.has(i.folder)))
     this.#changed(true)
   }
 
@@ -249,8 +285,10 @@ export class Downloads {
     }
   }
 
-  async #discard(item: Item): Promise<void> {
-    for (const path of [`${item.file}.part`, `${item.file}.part.json`]) await rm(path, { force: true })
+  /** Deletes a download's part file and, with `whole`, the file it made, unless it found that there. */
+  async #discard(item: Item, whole = false): Promise<void> {
+    const made = whole && !item.found ? [item.file] : []
+    for (const path of [`${item.file}.part`, `${item.file}.part.json`, ...made]) await rm(path, { force: true })
   }
 
   #pump(): void {
@@ -266,7 +304,7 @@ export class Downloads {
 
   async #run(item: Item): Promise<void> {
     const abort = new AbortController()
-    const running: { abort: AbortController; progress?: Progress } = { abort }
+    const running: { abort: AbortController; progress?: Progress; fetched?: true } = { abort }
     this.#running.set(item.id, running)
     this.#set(item, 'running')
     const progress = (p: Progress) => {
@@ -277,7 +315,8 @@ export class Downloads {
     }
     try {
       let served: Served | undefined
-      if (!(await this.#there(item))) {
+      if (await this.#there(item)) item.found = true
+      else {
         const { urls, headers, size, sha256 } = item
         const request = {
           urls,
@@ -289,14 +328,17 @@ export class Downloads {
         served = await this.#net.download(request, abort.signal, progress, this.#chunk ? { chunk: this.#chunk } : {})
       }
       if (item.size !== undefined) item.bytes = item.size
+      running.fetched = true
       await this.#events.finished(item, served)
+      // Its folder's download was cancelled while the library heard of it; the file goes with the folder's others.
+      if (item.folder !== undefined && abort.signal.reason === ('cancel' satisfies Stop)) throw new Error('下载已取消')
       this.#end(item, 'done')
     } catch (error) {
       const stop = abort.signal.aborted ? (abort.signal.reason as Stop) : null
       if (stop === 'pause') this.#set(item, 'paused')
       else if (stop === 'close') item.state = 'queued'
       else if (stop === 'cancel') {
-        await this.#discard(item)
+        await this.#discard(item, running.fetched)
         this.#end(item, 'cancelled')
       } else this.#end(item, 'failed', error instanceof Error ? error.message : String(error))
     } finally {

@@ -97,7 +97,10 @@ export class ModelLibrary {
   #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
   readonly #contributions: Pick<Contributions, 'list'>
+  readonly #pending: (folder: string) => boolean
   #loaded = false
+  /** Settles once what is kept was read, which a download finished before must not be saved over. */
+  readonly #read = Promise.withResolvers<void>()
   /** What the index listed of families and tool folders when last read. */
   #families
   #declared
@@ -124,8 +127,11 @@ export class ModelLibrary {
     changed: (state: ModelsState) => void,
     log: (message: string) => void,
     contributions: Pick<Contributions, 'list'>,
+    /** Whether files of a model folder are still downloading; such a folder is left out until they are all there. */
+    pending: (folder: string) => boolean = () => false,
   ) {
     this.#contributions = contributions
+    this.#pending = pending
     this.#families = this.#familyOrder()
     this.#declared = this.#toolFolders()
     this.#file = file
@@ -142,6 +148,7 @@ export class ModelLibrary {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
     this.#loaded = true
+    this.#read.resolve()
     void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
   }
 
@@ -308,24 +315,34 @@ export class ModelLibrary {
     }
   }
 
-  /** A download into the app's folder is done: what its asker said of it, and the hash the queue checked. */
+  /**
+   * A download into the app's folder is done: what its asker said of it, and the hash the queue checked. What is said
+   * of a file of a model `folder` is said of the folder, whose source is the page rather than any one file's address.
+   */
   async downloaded(
     file: string,
-    meta: { sha256?: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard> } & Omit<ModelSource, 'tool'>,
+    meta: { sha256?: string; kind?: ModelKind; architecture?: string; card?: Partial<ModelCard>; folder?: string } & Omit<
+      ModelSource,
+      'tool'
+    >,
   ): Promise<void> {
-    const { url, servedFrom, mirror, sha256, kind, architecture, card, site, page, siteId, ref, version } = meta
-    this.#saved.sources[file] = {
-      ...(url ? { url } : {}),
-      ...(servedFrom ? { servedFrom } : {}),
-      ...(mirror ? { mirror } : {}),
+    const { url, servedFrom, mirror, sha256, kind, architecture, card, site, page, siteId, ref, version, folder } = meta
+    await this.#read.promise
+    const at = folder ?? file
+    this.#saved.sources[at] = {
+      ...(url && !folder ? { url } : {}),
+      ...(servedFrom && !folder ? { servedFrom } : {}),
+      ...(mirror && !folder ? { mirror } : {}),
       ...(site ? { site } : {}),
       ...(page ? { page } : {}),
       ...(siteId ? { siteId } : {}),
       ...(ref ? { ref } : {}),
       ...(version ? { version } : {}),
     }
-    if (kind || architecture) this.#saved.told[file] = { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) }
-    if (card) this.#saved.cards[sha256 ?? file] = { ...this.#saved.cards[sha256 ?? file], ...card }
+    if (kind || architecture) this.#saved.told[at] = { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) }
+    // A folder has no hash of its own to keep its card by.
+    const key = folder ?? sha256 ?? file
+    if (card) this.#saved.cards[key] = { ...this.#saved.cards[key], ...card }
     if (sha256) this.#hashes.set(file, sha256)
     await this.#save()
     await this.rescan()
@@ -401,6 +418,8 @@ export class ModelLibrary {
 
   /** Adds the model files under `dir`, or `dir` itself when it is one model of several files. */
   async #visit(dir: string, depth: number, tool: string | undefined, seen: Seen[], families: Family[]): Promise<void> {
+    // Half a model folder would be listed as a model that does not load, or as its parts.
+    if (this.#pending(dir)) return
     let entries
     try {
       entries = await readdir(dir, { withFileTypes: true })
