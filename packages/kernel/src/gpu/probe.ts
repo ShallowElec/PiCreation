@@ -1,7 +1,7 @@
 /**
  * The kernel's one look at the machine's GPUs: which there are, their driver, compute capability and memory, and which
- * programs hold memory on them. The runtimes and every plugin ask here (plugins through `context.gpu`), so the driver
- * is asked in one place and a hung driver is told apart from a missing one the same way everywhere.
+ * programs hold memory on them. The CUDA libraries' check asks here, and plugins can through `context.gpu`, so each
+ * tells a hung driver apart from a missing one the same way.
  */
 import { totalmem } from 'node:os'
 import type { GpuDevice } from '@picreation/plugin-api'
