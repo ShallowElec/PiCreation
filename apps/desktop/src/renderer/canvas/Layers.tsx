@@ -12,6 +12,7 @@ import {
   currentResult,
   fitRecipe,
   inputEdges,
+  offersFor,
   readImage,
   roleName,
   stillOf,
@@ -51,13 +52,14 @@ export function useSummaries(store: Store, id: string): string[][] {
   const r = readImage(doc.nodes[id])?.recipe
   if (!r) return []
   const inputs = inputEdges(doc, id).map(({ edge, role }) => `${roleName[role]} ${readImage(doc.nodes[edge.from.node])?.name ?? '未命名'}`)
+  const offers = offersFor(backend, r.model)
   return [
     [],
     [`${r.sampler} · ${r.scheduler}`, `${r.steps} 步 · CFG ${r.cfg} · shift ${r.shift}`],
-    r.loras.length ? r.loras.map((l) => `${loraName(backend, l.id)} · ${l.strength.toFixed(2)}`) : ['无'],
+    r.loras.length ? r.loras.map((l) => `${loraName(offers, l.id)} · ${l.strength.toFixed(2)}`) : ['无'],
     [
       backend.models.find((m) => m.id === r.model)?.name ?? '模型不可用',
-      `档位：${tierName(r.tier)} · VAE：${r.vae ? (backend.vaes.find((v) => v.id === r.vae)?.name ?? '不可用') : '默认'}`,
+      `档位：${tierName(r.tier)} · VAE：${r.vae ? (offers.vaes.find((v) => v.id === r.vae)?.name ?? '不可用') : '默认'}`,
     ],
     inputs.length ? inputs : ['无'],
   ]
@@ -303,7 +305,9 @@ export function useCardContent(
   const recipe = p.recipe
   const set = (patch: Parameters<typeof act.setRecipe>[2]) => void act.setRecipe(store, id, patch)
   const inputs = inputEdges(doc, id)
-  const unused = backend.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id))
+  // The pickers list what the backend that runs the recipe's model offers, which need not be the active one.
+  const offers = offersFor(backend, recipe.model)
+  const unused = offers.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id))
   const busy = run?.state === 'running' || run?.state === 'queued'
   const status = statusOf(run, freshness)
   const limits = backend.models.find((m) => m.id === recipe.model)?.limits
@@ -314,14 +318,14 @@ export function useCardContent(
       <Field label="采样器">
         <Choice
           value={recipe.sampler}
-          options={backend.samplers.map((s) => ({ value: s, label: s }))}
+          options={offers.samplers.map((s) => ({ value: s, label: s }))}
           onChange={(sampler) => set({ sampler })}
         />
       </Field>
       <Field label="调度器">
         <Choice
           value={recipe.scheduler}
-          options={backend.schedulers.map((s) => ({ value: s, label: s }))}
+          options={offers.schedulers.map((s) => ({ value: s, label: s }))}
           onChange={(scheduler) => set({ scheduler })}
         />
       </Field>
@@ -345,7 +349,7 @@ export function useCardContent(
       {recipe.loras.length === 0 && <p className="quiet">没有用 LoRA。</p>}
       {recipe.loras.map((lora, i) => (
         <div key={lora.id} className="lora-row">
-          <span>{loraName(backend, lora.id)}</span>
+          <span>{loraName(offers, lora.id)}</span>
           <Slider
             value={lora.strength}
             min={0}
@@ -394,7 +398,7 @@ export function useCardContent(
       <Field label="VAE">
         <Choice
           value={recipe.vae}
-          options={[{ value: '', label: '模型自带' }, ...backend.vaes.map((v) => ({ value: v.id, label: v.name }))]}
+          options={[{ value: '', label: '模型自带' }, ...offers.vaes.map((v) => ({ value: v.id, label: v.name }))]}
           onChange={(vae) => set({ vae })}
         />
       </Field>
@@ -420,7 +424,7 @@ export function useCardContent(
           <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
         </Field>
       )}
-      {inputs.some((i) => i.role === 'control') && <ControlFields recipe={recipe} controls={backend.controls} set={set} />}
+      {inputs.some((i) => i.role === 'control') && <ControlFields recipe={recipe} controls={offers.controls} set={set} />}
     </>,
   ]
 
