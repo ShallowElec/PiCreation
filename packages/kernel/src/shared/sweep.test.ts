@@ -1,0 +1,265 @@
+import { describe, expect, it } from 'vitest'
+import type { Offering, Recipe } from './image'
+import { estimateSweep, parseNumbers, parseWords, sweep, type Axis, type PickCheck } from './sweep'
+
+const recipe: Recipe = {
+  output: 'image',
+  prompt: '红色的灯塔',
+  negative: '',
+  model: 'xl',
+  tier: 'high',
+  loras: [],
+  sampler: 'euler',
+  scheduler: 'normal',
+  vae: '',
+  shift: 5,
+  steps: 28,
+  cfg: 4.5,
+  seed: 7,
+  width: 1024,
+  height: 1024,
+  count: 1,
+  duration: 5,
+  fps: 24,
+  strength: 0.6,
+  control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+  refs: [],
+}
+
+const catalog: Offering = {
+  capabilities: ['text-to-image'],
+  models: [
+    { id: 'xl', name: 'XL', tiers: ['high'], family: 'sdxl', capabilities: ['text-to-image', 'control'] },
+    { id: 'flux', name: 'Flux', tiers: ['high'], family: 'flux', capabilities: ['text-to-image'] },
+    {
+      id: 'turbo',
+      name: 'Turbo',
+      tiers: ['high'],
+      family: 'sdxl',
+      capabilities: ['text-to-image', 'control'],
+      limits: { steps: { min: 1, max: 30 } },
+      backend: 'cloud',
+    },
+  ],
+  vaes: [],
+  loras: [{ id: 'detail', name: 'Detail', family: 'sdxl' }],
+  samplers: ['euler', 'dpmpp_2m'],
+  schedulers: ['normal'],
+  controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }],
+  backends: [
+    {
+      id: 'cloud',
+      offers: {
+        vaes: [],
+        loras: [],
+        samplers: ['euler'],
+        schedulers: ['normal'],
+        controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }],
+      },
+    },
+  ],
+}
+
+const cells = (axes: Axis[], base = recipe) => {
+  const result = sweep(base, axes, catalog, [], () => 0.5)
+  if ('refused' in result) throw new Error(result.refused)
+  return result.cells.map(({ recipe: r, name, row, col }) => ({ name, row, col, r }))
+}
+
+describe('sweep', () => {
+  it.each<[string, Axis[], { name: string; row: number; col: number; has: Partial<Recipe> }[]]>([
+    [
+      'one axis lays its values out in a row',
+      [{ kind: 'cfg', values: [3, 5] }],
+      [
+        { name: 'CFG 3', row: 0, col: 0, has: { cfg: 3, seed: 7 } },
+        { name: 'CFG 5', row: 0, col: 1, has: { cfg: 5, seed: 7 } },
+      ],
+    ],
+    [
+      'two axes make every pair, the first across and the second down',
+      [
+        { kind: 'cfg', values: [3, 5] },
+        { kind: 'seed', values: [1, 2] },
+      ],
+      [
+        { name: 'CFG 3 · 种子 1', row: 0, col: 0, has: { cfg: 3, seed: 1 } },
+        { name: 'CFG 5 · 种子 1', row: 0, col: 1, has: { cfg: 5, seed: 1 } },
+        { name: 'CFG 3 · 种子 2', row: 1, col: 0, has: { cfg: 3, seed: 2 } },
+        { name: 'CFG 5 · 种子 2', row: 1, col: 1, has: { cfg: 5, seed: 2 } },
+      ],
+    ],
+    [
+      'a prompt axis replaces every match of its search word',
+      [{ kind: 'prompt', search: '红', values: ['红', '蓝'] }],
+      [
+        { name: '红', row: 0, col: 0, has: { prompt: '红色的灯塔' } },
+        { name: '蓝', row: 0, col: 1, has: { prompt: '蓝色的灯塔' } },
+      ],
+    ],
+    [
+      'a LoRA axis adds the LoRA at each weight',
+      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [0, 0.8] }],
+      [
+        { name: 'Detail 0', row: 0, col: 0, has: { loras: [{ id: 'detail', strength: 0 }] } },
+        { name: 'Detail 0.8', row: 0, col: 1, has: { loras: [{ id: 'detail', strength: 0.8 }] } },
+      ],
+    ],
+    [
+      'a model axis fits each cell to its model',
+      [
+        {
+          kind: 'model',
+          values: [
+            { model: 'xl', tier: 'high', name: 'XL' },
+            { model: 'flux', tier: 'high', name: 'Flux' },
+          ],
+        },
+      ],
+      [
+        { name: 'XL', row: 0, col: 0, has: { model: 'xl', loras: [{ id: 'detail', strength: 1 }] } },
+        { name: 'Flux', row: 0, col: 1, has: { model: 'flux', loras: [] } },
+      ],
+    ],
+  ])('%s', (_, axes, expected) => {
+    const base = axes[0]?.kind === 'model' ? { ...recipe, loras: [{ id: 'detail', strength: 1 }] } : recipe
+    const got = cells(axes, base)
+    expect(got.map(({ name, row, col }) => ({ name, row, col }))).toEqual(expected.map(({ name, row, col }) => ({ name, row, col })))
+    got.forEach(({ r }, i) => expect(r).toMatchObject(expected[i]?.has ?? {}))
+  })
+
+  it('gives a recipe that draws a new seed each run one seed for every cell', () => {
+    const seeds = cells([{ kind: 'cfg', values: [3, 5, 7] }], { ...recipe, seed: null }).map(({ r }) => r.seed)
+    expect(new Set(seeds).size).toBe(1)
+    expect(seeds[0]).not.toBeNull()
+  })
+
+  it('leaves out the models that cannot take the inputs and says which', () => {
+    const axis: Axis = {
+      kind: 'model',
+      values: [
+        { model: 'xl', tier: 'high', name: 'XL' },
+        { model: 'flux', tier: 'high', name: 'Flux' },
+      ],
+    }
+    const result = sweep(recipe, [axis], catalog, ['control'])
+    expect(result).toMatchObject({ skipped: ['Flux：当前模型没有构图用的控制适配器'] })
+    expect('cells' in result && result.cells.map((c) => c.name)).toEqual(['XL'])
+  })
+
+  it.each<[string, Axis[], string, Partial<Recipe>?]>([
+    ['no axis', [], '先选一个轴'],
+    [
+      'three axes',
+      [
+        { kind: 'cfg', values: [3] },
+        { kind: 'steps', values: [20] },
+        { kind: 'seed', values: [1] },
+      ],
+      '最多扫描 2 个轴',
+    ],
+    [
+      'more than 36 cells',
+      [
+        { kind: 'cfg', values: [1, 2, 3, 4, 5, 6, 7] },
+        { kind: 'seed', values: [1, 2, 3, 4, 5, 6] },
+      ],
+      '最多 36 张，这样有 42 张',
+    ],
+    [
+      'two axes of one kind',
+      [
+        { kind: 'cfg', values: [3] },
+        { kind: 'cfg', values: [5] },
+      ],
+      '两个轴不能扫描同一项',
+    ],
+    ['an axis with no values', [{ kind: 'sampler', values: [] }], '采样器还没有值'],
+    ['a search word the description does not have', [{ kind: 'prompt', search: '绿', values: ['蓝'] }], '描述里没有「绿」'],
+    [
+      'a LoRA its model does not take',
+      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [1] }],
+      'Detail 不适用于这个模型',
+      { model: 'flux' },
+    ],
+    [
+      'a model axis with no model left',
+      [{ kind: 'model', values: [{ model: 'flux', tier: 'high', name: 'Flux' }] }],
+      '没有能用的模型：Flux：当前模型没有构图用的控制适配器',
+    ],
+    ['steps past what its model takes', [{ kind: 'steps', values: [20, 40] }], '「40 步」超出 Turbo 的上限 30', { model: 'turbo' }],
+    [
+      "a sampler one model's backend does not offer",
+      [
+        {
+          kind: 'model',
+          values: [
+            { model: 'xl', tier: 'high', name: 'XL' },
+            { model: 'turbo', tier: 'high', name: 'Turbo' },
+          ],
+        },
+        { kind: 'sampler', values: ['euler', 'dpmpp_2m'] },
+      ],
+      'Turbo 没有采样器「dpmpp_2m」',
+    ],
+  ])('refuses %s', (_, axes, reason, base = {}) => {
+    expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })
+  })
+})
+
+describe('estimateSweep', () => {
+  const modelAxis: Axis = {
+    kind: 'model',
+    values: [
+      { model: 'xl', tier: 'high', name: 'XL' },
+      { model: 'turbo', tier: 'high', name: 'Turbo' },
+    ],
+  }
+  const grid = cells([modelAxis, { kind: 'cfg', values: [3, 5] }], { ...recipe, count: 2 }).map(({ r, name, row, col }) => ({
+    recipe: r,
+    name,
+    row,
+    col,
+  }))
+  const local: PickCheck = { pick: { model: 'xl', tier: 'high' }, result: { ok: true, seconds: 4 } }
+  const cloud: PickCheck = {
+    pick: { model: 'turbo', tier: 'high' },
+    result: { ok: true, seconds: 10, cost: { amount: 0.5, currency: 'CNY' } },
+  }
+
+  it.each<[string, PickCheck[] | null, ReturnType<typeof estimateSweep>]>([
+    [
+      "sums each cell's own model's check, times the count for its cost",
+      [local, cloud],
+      { seconds: 28, costs: [{ amount: 2, currency: 'CNY' }], refused: [] },
+    ],
+    ["knows no cost while a model's check has not come", [local], { seconds: null, costs: null, refused: [] }],
+    [
+      'lists a model whose check refuses once',
+      [local, { pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }],
+      { seconds: null, costs: [], refused: [{ pick: cloud.pick, result: { ok: false, reason: '缺少 API 密钥' } }] },
+    ],
+  ])('%s', (_, checks, expected) => {
+    expect(estimateSweep(grid, checks, 2)).toEqual(expected)
+  })
+})
+
+describe('parseNumbers', () => {
+  it.each<[Parameters<typeof parseNumbers>[0], string, number[] | string]>([
+    ['cfg', '3, 5，7.5', [3, 5, 7.5]],
+    ['steps', '20、30', [20, 30]],
+    ['seed', '随机 2', [2 ** 31, 2 ** 31]],
+    ['seed', '随机 40', '最多 36 张，这样有 40 张'],
+    ['steps', '20, 2.5', '「2.5」不是可用的步数值'],
+    ['cfg', '3, 高', '「高」不是可用的CFG值'],
+    ['cfg', '31', '「31」不是可用的CFG值'],
+  ])('reads %s from 「%s」', (kind, text, expected) => {
+    expect(parseNumbers(kind, text, () => 0.5)).toEqual(expected)
+  })
+})
+
+describe('parseWords', () => {
+  it('splits on commas of either width and 、, keeping spaces inside a value', () => {
+    expect(parseWords('red hat, 蓝，绿、 ')).toEqual(['red hat', '蓝', '绿'])
+  })
+})

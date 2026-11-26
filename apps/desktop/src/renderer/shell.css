@@ -869,6 +869,64 @@ button:disabled {
   color: var(--sr-t2);
 }
 
+.chip.quiet[aria-pressed='true'] {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+
+/* The sweep fields under the chips: a row per axis, then how many pictures and 生成网格. */
+.sweep {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sweep-axis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sweep-label {
+  font-size: 12px;
+  color: var(--sr-t4);
+}
+
+.sweep-values {
+  flex: 1;
+  min-width: 120px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 13px;
+  color: var(--sr-t2);
+}
+
+.sweep-values::placeholder {
+  color: var(--sr-t4);
+}
+
+.sweep-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sweep-foot .bar-status {
+  color: var(--sr-t3);
+}
+
+.sweep-foot .bar-status.bad {
+  color: var(--sr-err);
+}
+
+.chip:disabled {
+  opacity: 0.45;
+}
+
 .menu {
   position: absolute;
   left: 0;
