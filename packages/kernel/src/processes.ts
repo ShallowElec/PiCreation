@@ -187,15 +187,18 @@ async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
   }
 }
 
-const regexSource = z.string().refine((source) => {
-  try {
-    new RegExp(source)
-    return true
-  } catch {
-    // Not a pattern, which is the answer.
-    return false
-  }
-}, 'not a RegExp source')
+/**
+ * Text a line must contain, or one of several, compared as it is: a plugin's RegExp would run on the kernel's thread,
+ * where one that backtracks without end (ReDoS) stalls the whole kernel. An empty text would match every line, and the
+ * caps keep the check of a line as long as reading it.
+ */
+const needle = z.string().min(1).max(256)
+const needles = z.union([needle, z.array(needle).min(1).max(16)])
+
+function containsAny(wanted: string | string[]): (line: string) => boolean {
+  const list = typeof wanted === 'string' ? [wanted] : wanted
+  return (line) => list.some((text) => line.includes(text))
+}
 
 const baseSpec = {
   name: z.string().trim().min(1).max(100),
@@ -206,7 +209,7 @@ const baseSpec = {
   net: z.array(z.string().min(1)).optional(),
   components: z.array(z.string().min(1)).optional(),
   stop: z.strictObject({ line: z.string().optional(), graceMs: z.int().min(0).optional() }).optional(),
-  log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: regexSource.optional() }).optional(),
+  log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: needles.optional() }).optional(),
 }
 const timeoutMs = z.int().positive().optional()
 
@@ -218,7 +221,7 @@ export const processSpecSchema = z
     ready: z
       .union([
         z.strictObject({ http: z.string().startsWith('/', 'a path on the port, such as /health'), timeoutMs }),
-        z.strictObject({ line: regexSource, timeoutMs }),
+        z.strictObject({ line: needles, timeoutMs }),
       ])
       .optional(),
     restart: z
@@ -349,7 +352,7 @@ class Launcher {
   launch(spec: z.infer<typeof runSpecSchema>, args: string[], env: Env, line: (stream: Stream, line: string) => void): Launched {
     const { name, command, cwd, log: options } = spec
     if (unlockedInstall(command, args)) this.log('warn', `未锁定的运行时安装：${[command, ...args].join(' ')}`)
-    const skip = options?.skip === undefined ? null : new RegExp(options.skip)
+    const skip = options?.skip === undefined ? null : containsAny(options.skip)
     const child = spawn(command, args, { ...(cwd ? { cwd } : {}), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const ended = new Promise<Outcome>((resolve) => {
       // After the exit, once its output is read to the end, so the tail holds its last words.
@@ -372,7 +375,7 @@ class Launcher {
     readLines(child.stdout, (text) => line('stdout', text))
     readLines(child.stderr, (text) => {
       line('stderr', text)
-      if (!text.trim() || skip?.test(text)) return
+      if (!text.trim() || skip?.(text)) return
       const kept = text.slice(0, KEPT_LINE)
       l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()
@@ -548,9 +551,9 @@ export class SupervisedProcess {
     const up =
       'line' in ready
         ? new Promise<void>((resolve) => {
-            const pattern = new RegExp(ready.line)
+            const wanted = containsAny(ready.line)
             const off = this.onLine((stream, line) => {
-              if (stream !== 'stdout' || !pattern.test(line)) return
+              if (stream !== 'stdout' || !wanted(line)) return
               off()
               resolve()
             })
