@@ -16,6 +16,8 @@ import { Contributions } from './contributions'
 import { Downloads } from './downloads'
 import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
+import { RuleFiles } from './net/rules'
+import { Net } from './net/service'
 import { openSession } from './openSession'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
@@ -117,9 +119,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
+  const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const contributions = new Contributions(APP_MANIFEST, (state) => {
     emit('contributions', state)
     library.declarationsChanged()
+    mirrorRules.read(contributions)
   })
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
@@ -132,6 +136,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   )
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(backends.info().models)
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
+  const network = new Net({ rules: () => mirrorRules.rules(), settings: net })
 
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
@@ -143,16 +148,23 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (message) => logs.add('kernel', 'warn', message),
     contributions,
   )
-  const queue = new Downloads(join(dataDir, 'downloads.json'), {
-    changed: (downloads) => {
-      emit('downloads', { downloads, net: net() })
-      plugins.downloads(downloads)
+  const queue = new Downloads(
+    join(dataDir, 'downloads.json'),
+    {
+      changed: (downloads) => {
+        emit('downloads', { downloads, net: net() })
+        plugins.downloads(downloads)
+      },
+      finished: async ({ file, urls, sha256, model }, served) => {
+        if (!file.startsWith(library.dir + sep)) return
+        const from = served && served.url !== urls[0] ? { servedFrom: served.url } : {}
+        const mirror = served?.mirror ? { mirror: served.mirror.name } : {}
+        await library.downloaded(file, { url: urls[0], ...from, ...mirror, ...(sha256 ? { sha256 } : {}), ...model })
+      },
+      error: (message) => logs.add('kernel', 'error', message),
     },
-    finished: async ({ file, urls, sha256, model }) => {
-      if (file.startsWith(library.dir + sep)) await library.downloaded(file, { url: urls[0], ...(sha256 ? { sha256 } : {}), ...model })
-    },
-    error: (message) => logs.add('kernel', 'error', message),
-  })
+    network,
+  )
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
@@ -219,6 +231,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     grants,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
+    network,
     settings,
     preferences,
   }

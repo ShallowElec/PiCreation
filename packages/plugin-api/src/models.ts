@@ -29,8 +29,12 @@ export interface ModelCard {
 
 /** Where a model came from. */
 export interface ModelSource {
-  /** The address it was downloaded from. */
+  /** The address it was downloaded from: the canonical one, which names the file whichever copy served it. */
   url?: string
+  /** The address that delivered the file, when it was not `url`: another copy, or a mirror of one. */
+  servedFrom?: string
+  /** The name of the mirror that delivered it, e.g. hf-mirror. */
+  mirror?: string
   /** The site it was found on, e.g. Hugging Face, and its page there. */
   site?: string
   page?: string
@@ -98,7 +102,7 @@ export interface ModelLibrary {
 export type DownloadState = 'queued' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
 
 export interface DownloadRequest {
-  /** Mirrors of the same file, tried in turn when one fails. */
+  /** Canonical addresses of the same file, tried in turn when one fails; the app adds the mirrors it knows. */
   urls: string[]
   /** Where it goes, as a relative path: in the library's folder (`models.dir`) for `models`, else the plugin's data folder. */
   file: string
@@ -111,8 +115,11 @@ export interface DownloadRequest {
   sha256?: string
   /** Higher goes first; 0 when left out. */
   priority?: number
-  /** Sent with every request for it, e.g. Authorization or Cookie. Kept with the queue, never logged or shown. */
-  headers?: Record<string, string>
+  /**
+   * By origin (`https://huggingface.co`), each the origin of one of `urls`: sent only to that origin, never to a mirror,
+   * and no more once a redirect leaves it, e.g. Authorization or Cookie. Kept with the queue, never logged or shown.
+   */
+  headers?: Record<string, Record<string, string>>
   /** For a download `into` the models: what the library should know of it once it is there. */
   model?: { kind?: ModelKind; architecture?: string; card?: Partial<ModelCard>; site?: string; page?: string }
 }
@@ -131,6 +138,8 @@ export interface DownloadInfo {
   size?: number
   bytesPerSecond?: number
   etaSeconds?: number
+  /** The name of the mirror delivering most of it now; absent while the canonical address does. */
+  via?: string
   problem?: string
 }
 
