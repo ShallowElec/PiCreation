@@ -5,7 +5,8 @@
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Invocation, Outcome } from '@picreation/core'
-import type { CheckResult, Cost, DownloadInfo, JobState, Made, ModelEntry, Progress } from '@picreation/plugin-api'
+import type { CheckResult, Cost, DownloadInfo, JobState, Json, Made, ModelEntry, Progress } from '@picreation/plugin-api'
+import { z } from 'zod'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
 import type { Gpu } from './gpu/probe'
@@ -20,11 +21,41 @@ import { installPlugin } from './pluginInstall'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
-import type { Contribution, CredentialInfo, PluginInfo, PluginSetting, Plugins } from './shared/api'
+import type { Contribution, CredentialInfo, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
 import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
+
+/** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
+const MAX_EVENT_BYTES = 256 * 1024
+/** The least time between two of one plugin's events, so a plugin emitting in a loop cannot flood the pages: 20 a second. */
+const EVENT_GAP_MS = 50
+
+const JSON_VALUE = z.json()
+
+/**
+ * The size of `value` as JSON in bytes, or undefined when it is not JSON. A plugin's process can send what JSON would
+ * change or drop on the way to the page, such as a Map, a Date, undefined or a cycle, which the page would then not
+ * see as the plugin sent it.
+ */
+function jsonBytes(value: unknown): number | undefined {
+  let text: string | undefined
+  try {
+    text = JSON.stringify(value)
+  } catch {
+    // A cycle or a BigInt: not JSON, which is the answer.
+    return undefined
+  }
+  return text !== undefined && JSON_VALUE.safeParse(value).success ? Buffer.byteLength(text) : undefined
+}
+
+/** One plugin's events on their way to the pages: when the last went, and the newest payload of each topic waiting. */
+interface EventGate {
+  last: number
+  waiting: Map<string, Json>
+  timer?: NodeJS.Timeout
+}
 
 export interface PluginManagerOptions {
   /** Plugins' own data goes under plugins/<id> here, and the plugins the user installs beside it. */
@@ -51,6 +82,8 @@ export interface PluginManagerOptions {
   execute(invocation: Invocation): Outcome
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
+  /** A plugin's event for its pages, checked and throttled. */
+  event(event: PluginEvent): void
 }
 
 export class PluginManager {
@@ -72,6 +105,7 @@ export class PluginManager {
   /** Plugin folders that could not be used, and declarations the index left out, from the last look. */
   #problems: PluginProblem[] = []
   #secrets: Secrets = {}
+  readonly #gates = new Map<string, EventGate>()
 
   constructor(options: PluginManagerOptions) {
     this.#o = options
@@ -95,6 +129,7 @@ export class PluginManager {
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args) => api.call(this.#caller(plugin), method, args),
+      emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
     }
     const hostOf = (backend: string): PluginHost => {
       const plugin = this.#declared.find((d) => d.id === backend)?.plugin
@@ -349,6 +384,66 @@ export class PluginManager {
       if (error instanceof NoTarget) throw new KernelError('unavailable', `插件「${name}」没有处理「${entry.data.title}」的代码`)
       throw error
     }
+  }
+
+  /**
+   * Calls what plugin `plugin` handles as `method` (`context.handle`), for a page, and answers what it returns. A
+   * plugin that is not running answers nothing, so the call is refused, as is one the plugin does not handle.
+   */
+  async pluginCall(plugin: string, method: string, args: Json[]): Promise<Json> {
+    const found = this.#found.find((p) => p.manifest.id === plugin)
+    if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
+    const { name } = found.manifest
+    if (this.#o.prefs.value.disabledPlugins?.includes(plugin)) throw new KernelError('refused', `插件「${name}」已停用`)
+    const host = this.#hosts.get(plugin)
+    const state = host?.status().state
+    if (state === 'struck') throw new KernelError('refused', `插件「${name}」多次崩溃，已停用`)
+    // A plugin still activating has not handled its methods yet; it would answer that it has none.
+    if (!host || state !== 'active') throw new KernelError('unavailable', `插件「${name}」没有在运行`)
+    let value: unknown
+    try {
+      value = await host.invoke(`ui:${method}`, 'call', args)
+    } catch (error) {
+      if (error instanceof NoTarget) throw new KernelError('not-found', `插件「${name}」没有提供 ${method}`)
+      throw error
+    }
+    if (jsonBytes(value) === undefined) throw new Error(`插件「${name}」的 ${method} 返回的不是 JSON`)
+    return value as Json
+  }
+
+  /** Checks an event a plugin's process sent, and passes it on, at most one every EVENT_GAP_MS per plugin. */
+  #emit(plugin: string, topic: unknown, payload: unknown): void {
+    const refuse = (why: string) => this.#o.logs.add(plugin, 'error', `event ${String(topic)} dropped: ${why}`)
+    if (typeof topic !== 'string' || !topic) return refuse('it has no topic')
+    const bytes = jsonBytes(payload)
+    if (bytes === undefined) return refuse('its payload is not JSON')
+    if (bytes > MAX_EVENT_BYTES)
+      return refuse(`its payload is ${Math.ceil(bytes / 1024)} KB as JSON, over the ${MAX_EVENT_BYTES / 1024} KB limit`)
+    const gate = this.#gates.get(plugin) ?? { last: -Infinity, waiting: new Map() }
+    this.#gates.set(plugin, gate)
+    // A topic already waiting keeps its place in line with the newer payload: pages want where it stands, not each step.
+    gate.waiting.set(topic, payload as Json)
+    this.#release(plugin, gate)
+  }
+
+  /** Passes on the gate's first waiting event if the last went EVENT_GAP_MS ago, and otherwise waits until then. */
+  #release(plugin: string, gate: EventGate): void {
+    if (gate.timer || !gate.waiting.size) return
+    const wait = gate.last + EVENT_GAP_MS - performance.now()
+    if (wait > 0) {
+      gate.timer = setTimeout(() => {
+        gate.timer = undefined
+        this.#release(plugin, gate)
+      }, wait)
+      // Events still waiting need not keep the kernel's process from exiting.
+      gate.timer.unref()
+      return
+    }
+    const [topic, payload] = gate.waiting.entries().next().value!
+    gate.waiting.delete(topic)
+    gate.last = performance.now()
+    this.#o.event({ plugin, topic, payload })
+    this.#release(plugin, gate)
   }
 
   async saveSetting(plugin: string, key: string, value: unknown): Promise<void> {

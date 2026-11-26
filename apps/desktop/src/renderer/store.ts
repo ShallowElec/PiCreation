@@ -3,6 +3,7 @@
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
 import type { Broadcast, ProjectDocument } from '@picreation/core'
+import type { Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
   AppInfo,
@@ -228,6 +229,16 @@ export async function connect(): Promise<Store> {
   )
   store = ready
   return ready
+}
+
+/**
+ * Listens to the events plugin `plugin` emits under `topic` (`context.events.emit`), and to no other plugin's; returns
+ * a function that stops listening. Events are not kept: a listener hears those that arrive while it listens.
+ */
+export function onPluginEvent(plugin: string, topic: string, listener: (payload: Json) => void): () => void {
+  return api.on('plugin', (event) => {
+    if (event.plugin === plugin && event.topic === topic) listener(event.payload)
+  })
 }
 
 export function useStore<T>(store: Store, select: (state: State) => T): T {

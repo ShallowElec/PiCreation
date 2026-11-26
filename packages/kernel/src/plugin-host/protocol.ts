@@ -88,3 +88,5 @@ export type HostMessage =
    * notification, which gets no answer; the kernel logs it under the plugin if it fails.
    */
   | { type: 'api'; request?: number; method: string; args: unknown[] }
+  /** Something for the plugin's pages under `topic`, which the kernel checks, throttles and puts on the `plugin` channel. */
+  | { type: 'emit'; topic: string; payload: unknown }

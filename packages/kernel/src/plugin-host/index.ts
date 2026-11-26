@@ -1,6 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
-// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `command:<id>`). The kernel forks one per plugin
-// with host code, with an IPC channel; see protocol.ts.
+// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `command:<id>`, `ui:<method>`). The kernel forks
+// one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   Backend,
   ComponentId,
@@ -14,6 +14,7 @@ import type {
   GenerateRequest,
   GpuDevice,
   JobState,
+  Json,
   Library,
   ModelEntry,
   Made,
@@ -309,6 +310,17 @@ function contextFor(plugin: HostedPlugin): PluginContext {
       },
     },
     document: { execute: (command, args) => request('document.execute', command, args) },
+    handle: (method, fn) => {
+      const target = `ui:${method}`
+      if (targets.has(target)) throw new Error(`${method} is already handled`)
+      const handler: TargetHandler = async (_, args) => (await fn(...(args as Json[]))) ?? null
+      targets.set(target, handler)
+      // Called late, after the method was handled anew, it leaves the new handler in place.
+      return () => {
+        if (targets.get(target) === handler) targets.delete(target)
+      }
+    },
+    events: { emit: (topic, payload) => send({ type: 'emit', topic, payload }) },
     backends: {
       register: (backend) => {
         if (!plugin.backends.includes(backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)

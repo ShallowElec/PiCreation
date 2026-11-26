@@ -15,6 +15,7 @@ import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
+import type { PluginEvent } from './shared/api'
 import { DEFAULT_NET, Workspace } from './workspace'
 
 let dir: string
@@ -57,12 +58,30 @@ const WAITS_FOR_MODELS = `export function activate(context) {
   })
 }`
 
-/** A manager over plugins `test.a` and `test.b`, with backends `a` and `b`; resolves once both are active. */
-async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }> {
-  for (const [name, source] of [
-    ['a', CRASHES_ON_CHECK],
-    ['b', WAITS_FOR_MODELS],
-  ] as const) {
+const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
+
+/**
+ * Handles `add`, `send` and `burst` for the page, and handled `gone` only until it stopped. `send(kind)` emits topic
+ * `t` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more.
+ */
+const UI = `const PAYLOADS = { fits: 'x'.repeat(${256 * 1024 - 2}), over: 'x'.repeat(${256 * 1024 - 1}), map: new Map([[1, 2]]), none: undefined }
+export function activate(context) {
+  context.handle('add', (a, b) => a + b)
+  context.handle('gone', () => 'still here')()
+  context.handle('map', () => new Map())
+  context.handle('send', (kind) => context.events.emit('t', PAYLOADS[kind]))
+  context.handle('burst', () => {
+    for (let i = 0; i < 100; i++) context.events.emit('a', i)
+    context.events.emit('b', 'last')
+  })
+}`
+
+/**
+ * A manager over a plugin `test.<name>` with each of `sources` as its host code, where `a` and `b` declare backends of
+ * those names; resolves once all are active.
+ */
+async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[] }> {
+  for (const [name, source] of Object.entries(sources)) {
     await mkdir(join(dir, 'plugins', name), { recursive: true })
     const manifest = {
       schemaVersion: 2,
@@ -71,7 +90,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
       name: `test.${name}`,
       engines: { '@picreation/plugin-api': '^0.5.0' },
       host: 'host.mjs',
-      contributes: { backends: [{ id: name, name }] },
+      contributes: name in BACKENDS ? { backends: [{ id: name, name }] } : {},
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -86,6 +105,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
   )
   const attach = vi.spyOn(backends, 'attach')
   const logs = new Logs(() => {})
+  const events: PluginEvent[] = []
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const net = new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} })
   plugins = new PluginManager({
@@ -112,10 +132,12 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
       throw new Error('no plugin here edits a document')
     },
     changed: () => {},
+    event: (event) => events.push(event),
   })
   await plugins.load()
-  await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
-  return { plugins, calls: attach.mock.lastCall![1] }
+  const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
+  await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
+  return { plugins, calls: attach.mock.lastCall![1], logs, events }
 }
 
 function states(): Record<string, string> {
@@ -162,5 +184,64 @@ describe('PluginManager', () => {
     vi.advanceTimersByTime(1_000)
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     expect(await pidOf(calls)).toBe(pid)
+  })
+
+  describe('the page’s calls and events', () => {
+    it('pluginCall answers what the plugin’s handler returns', async () => {
+      const { plugins } = await start({ ui: UI })
+      expect(await plugins.pluginCall('test.ui', 'add', [2, 3])).toBe(5)
+    })
+
+    it.each(['nope', 'gone'])('pluginCall of %s, which the plugin does not handle, is refused', async (method) => {
+      const { plugins } = await start({ ui: UI })
+      await expect(plugins.pluginCall('test.ui', method, [])).rejects.toThrow(`插件「test.ui」没有提供 ${method}`)
+    })
+
+    it('pluginCall of a plugin that is off is refused', async () => {
+      const { plugins } = await start({ ui: UI })
+      await plugins.enable('test.ui', false)
+      await expect(plugins.pluginCall('test.ui', 'add', [2, 3])).rejects.toThrow('插件「test.ui」已停用')
+    })
+
+    it('pluginCall fails when the handler returns what is not JSON', async () => {
+      const { plugins } = await start({ ui: UI })
+      await expect(plugins.pluginCall('test.ui', 'map', [])).rejects.toThrow('插件「test.ui」的 map 返回的不是 JSON')
+    })
+
+    it.each([
+      ['fits', ['t'], []],
+      ['over', [], ['event t dropped: its payload is 257 KB as JSON, over the 256 KB limit']],
+      ['map', [], ['event t dropped: its payload is not JSON']],
+      ['none', [], ['event t dropped: its payload is not JSON']],
+    ])('an event whose payload is %s reaches the pages only when it is JSON of at most 256 KB', async (kind, heard, logged) => {
+      const { plugins, logs, events } = await start({ ui: UI })
+      const add = vi.spyOn(logs, 'add')
+      await plugins.pluginCall('test.ui', 'send', [kind])
+      expect(events.map((e) => e.topic)).toEqual(heard)
+      expect(add.mock.calls.filter(([source, level]) => source === 'test.ui' && level === 'error').map(([, , line]) => line)).toEqual(
+        logged,
+      )
+    })
+
+    it('a burst reaches the pages one event per 50 ms, each topic with its newest payload', async () => {
+      const { plugins, events } = await start({ ui: UI })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      await plugins.pluginCall('test.ui', 'burst', [])
+      const heard = () => events.map(({ plugin, topic, payload }) => [plugin, topic, payload])
+      expect(heard()).toEqual([['test.ui', 'a', 0]])
+      vi.advanceTimersByTime(49)
+      expect(heard()).toHaveLength(1)
+      vi.advanceTimersByTime(1)
+      expect(heard()).toEqual([
+        ['test.ui', 'a', 0],
+        ['test.ui', 'a', 99],
+      ])
+      vi.advanceTimersByTime(1_000)
+      expect(heard()).toEqual([
+        ['test.ui', 'a', 0],
+        ['test.ui', 'a', 99],
+        ['test.ui', 'b', 'last'],
+      ])
+    })
   })
 })

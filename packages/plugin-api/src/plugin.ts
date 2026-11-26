@@ -1,7 +1,7 @@
 import type { Backend } from './backend'
 import type { Exporter } from './contributions/exporters'
 import type { EditStepRunner } from './editSteps'
-import type { ProviderHooks } from './provider'
+import type { Json, ProviderHooks } from './provider'
 import type { PluginServices } from './services'
 
 /** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
@@ -59,6 +59,20 @@ export interface PluginContext extends PluginServices {
      * or to spend, and it is refused when no project is open.
      */
     execute(command: string, args: unknown): Promise<unknown>
+  }
+  /**
+   * Answers the page's `pluginCall(plugin, method, args)` for `method`: `fn` gets the page's arguments, and what it
+   * returns or resolves with, which must be JSON, goes back to the page (undefined as null). Throws when `method` is
+   * already handled; returns how to stop handling it.
+   */
+  handle(method: string, fn: (...args: Json[]) => Json | void | Promise<Json | void>): () => void
+  readonly events: {
+    /**
+     * Tells the plugin's pages that listen to `topic`. The payload must be JSON of at most 256 KB, or the kernel drops
+     * it and logs why. Pages hear at most 20 of the plugin's events a second; a topic waiting its turn keeps only its
+     * newest payload.
+     */
+    emit(topic: string, payload: Json): void
   }
   readonly providers: {
     /**

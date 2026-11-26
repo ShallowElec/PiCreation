@@ -28,6 +28,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     log: () => {},
     shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
     api: async () => undefined,
+    emit: () => {},
     ...overrides,
   }
 }
