@@ -6,6 +6,7 @@ import { credentials } from './credentials'
 import { depthCards } from './depthCards'
 import { detailSections } from './detailSections'
 import { editSteps } from './editSteps'
+import { exporters } from './exporters'
 import { keybindings } from './keybindings'
 import { menus } from './menus'
 import { mirrors } from './mirrors'
@@ -26,6 +27,7 @@ export const KINDS = {
   depthCards,
   detailSections,
   editSteps,
+  exporters,
   keybindings,
   menus,
   mirrors,

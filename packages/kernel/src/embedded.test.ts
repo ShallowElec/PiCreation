@@ -1,6 +1,7 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -179,7 +180,18 @@ describe('importing a picture that carries its recipe', () => {
 
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'picreation-embedded-'))
-    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.0.0' })
+    // The built-in formats write the recipe into exported files.
+    await mkdir(join(dir, 'plugins'))
+    await symlink(fileURLToPath(new URL('../../../plugins/formats-basic', import.meta.url)), join(dir, 'plugins', 'formats-basic'))
+    kernel = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      pluginDirs: [join(dir, 'plugins')],
+      version: '1.0.0',
+    })
+    await new Promise<void>((resolve) =>
+      kernel.on('plugins', ({ plugins }) => plugins.some((p) => p.id === 'picreation.formats-basic' && p.state === 'active') && resolve()),
+    )
   })
 
   afterAll(async () => {
@@ -203,7 +215,7 @@ describe('importing a picture that carries its recipe', () => {
     const created = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     const node = (created.ok && (created.result as { id: string }).id) || ''
     const out = join(dir, 'out')
-    for (const format of ['png', 'webp'] as const) {
+    for (const format of ['png', 'jpeg', 'webp'] as const) {
       const options = {
         pictures: [{ node }],
         format,
@@ -213,7 +225,7 @@ describe('importing a picture that carries its recipe', () => {
         metadata: true,
       }
       await kernel.exportPictures(options, out, 'job')
-      const exported = await readFile(join(out, `灯塔-${format}.${format}`))
+      const exported = await readFile(join(out, `灯塔-${format}.${format === 'jpeg' ? 'jpg' : format}`))
       const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(exported)))
       expect(info).toEqual({ width: 96, height: 64, source: 'PiCreation', name: '灯塔', recipe: { ...recipe, seed: 99 } })
     }

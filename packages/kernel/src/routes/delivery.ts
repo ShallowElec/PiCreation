@@ -38,7 +38,8 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
-  const { current, backends, shares, emit } = parts
+  const { current, backends, shares, emit, formats } = parts
+  const embed = formats.embed.bind(formats)
 
   /** The pictures picked, resolved in the open project. */
   async function picturesOf(picks: PicturePick[]): Promise<Picture[]> {
@@ -52,7 +53,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
     async exportPictures(options, folder, job) {
       const pictures = await picturesOf(options.pictures)
       const total = pictures.length
-      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }))
+      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), embed)
     },
     async saveSheet(options, dir) {
       const sheet = await contactSheet(await picturesOf(options.pictures), options)
@@ -70,7 +71,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
         download = {
           name: `${current().project.name} ${stamp}.zip`,
           type: 'application/zip',
-          send: (write) => exportZip(pictures, options, write),
+          send: (write) => exportZip(pictures, options, write, embed),
         }
       } else if (kind === 'sheet' && 'columns' in options) {
         const pictures = await picturesOf(options.pictures)

@@ -1,21 +1,39 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
+import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
-import { defaultRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
+import { defaultRecipe, fitRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
 import { importRecipes, recipeFile } from './shared/recipe'
 import { newEdit } from './shared/steps'
 
 let dir = ''
 let kernel: Kernel
+let backend: BackendInfo
 
+/** The built-in formats, which write the recipe into files, and the fake backend, which makes pictures to store. */
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-delivery-'))
-  kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.0.0' })
+  await mkdir(join(dir, 'plugins'))
+  for (const plugin of ['formats-basic', 'fake-backend'])
+    await symlink(fileURLToPath(new URL(`../../../plugins/${plugin}`, import.meta.url)), join(dir, 'plugins', plugin))
+  kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.0.0',
+    backend: 'fake',
+  })
+  const formats = new Promise<void>((resolve) =>
+    kernel.on('plugins', ({ plugins }) => plugins.some((p) => p.id === 'picreation.formats-basic' && p.state === 'active') && resolve()),
+  )
+  const ready = new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.ready && resolve(b)))
+  ;[backend] = await Promise.all([ready, formats])
 })
 
 afterAll(async () => {
@@ -132,6 +150,31 @@ describe('exporting pictures', () => {
     expect(execFileSync('unzip', ['-tq', zip]).toString()).toContain('No errors detected')
     expect(execFileSync('unzip', ['-Z1', zip]).toString().trim().split('\n')).toEqual(['灯塔.jpg', '海.jpg'])
     expect(download?.name).toMatch(/\.zip$/)
+  })
+})
+
+describe('made pictures', () => {
+  it('carry their recipe and seed in the file, which importing it reads back', async () => {
+    const made = fitRecipe(
+      { ...defaultRecipe({ model: '', tier: '', width: 128, height: 96, count: 1 }, backend, '雾中灯塔'), seed: 42 },
+      backend,
+    )
+    const params: ImageParams = { name: '塔', recipe: made, results: [], current: 0, size: 260, steps: [], outputs: {} }
+    const created = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 2000 }, params } })
+    if (!created.ok) throw new Error(created.message)
+    const id = (created.result as { id: string }).id
+    let seen = false
+    const done = new Promise<RunState[]>((resolve) =>
+      kernel.on('runs', (runs) => {
+        if (runs.some((r) => r.node === id)) seen = true
+        else if (seen) resolve(runs)
+      }),
+    )
+    await kernel.run([id])
+    await done
+    const result = readImage((await kernel.session()).document.nodes[id])?.results[0]
+    const info = await kernel.pictureInfo(result?.asset ?? '')
+    expect(info).toMatchObject({ source: 'PiCreation', recipe: { ...made, seed: 42 } })
   })
 })
 

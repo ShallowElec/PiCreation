@@ -44,7 +44,18 @@ async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugi
   const entry = join(dir, 'plugin.mjs')
   await writeFile(entry, source)
   host = new PluginHost(
-    { id: 'test.c', entry, dataDir: dir, settings: {}, credentials: {}, backends: [], editSteps: [], commands: [], ...plugin },
+    {
+      id: 'test.c',
+      entry,
+      dataDir: dir,
+      settings: {},
+      credentials: {},
+      backends: [],
+      editSteps: [],
+      exporters: [],
+      commands: [],
+      ...plugin,
+    },
     on,
   )
   return host

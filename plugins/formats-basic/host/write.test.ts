@@ -1,0 +1,109 @@
+import type { ExportMeta, ExportProvenance } from '@picreation/plugin-api'
+import sharp from 'sharp'
+import { describe, expect, it } from 'vitest'
+import { jpegXmp, parameters, pngText, webpXmp } from './write.ts'
+
+const recipe = {
+  output: 'image',
+  prompt: '雾中灯塔',
+  negative: '模糊',
+  model: 'sdxl-base',
+  tier: '',
+  loras: [{ id: 'ink', strength: 0.8 }],
+  sampler: 'euler',
+  scheduler: 'karras',
+  vae: 'sdxl-vae',
+  steps: 30,
+  cfg: 6,
+  shift: 0,
+  seed: null,
+  width: 96,
+  height: 64,
+}
+
+const provenance = (models: ExportProvenance['models']): ExportProvenance => ({
+  app: '1.4.0',
+  backend: { id: 'diffusers', plugin: 'picreation.backend-diffusers', version: '0.2.0' },
+  models,
+})
+
+const meta = (extra: Partial<ExportMeta> = {}): ExportMeta => ({
+  name: '灯塔',
+  recipe,
+  seed: 11,
+  modelName: 'SDXL Base',
+  edits: [],
+  ...extra,
+})
+
+const picture = () => sharp({ create: { width: 96, height: 64, channels: 3, background: '#c0603a' } })
+
+/** What another tool reads back: the PNG text chunks, or the XMP description and the app's JSON in it. */
+async function readBack(file: Buffer) {
+  const m = await sharp(file).metadata()
+  const text = Object.fromEntries((m.comments ?? []).map((c) => [c.keyword, c.text]))
+  const xmp = m.xmp?.toString() ?? ''
+  const unxml = (s: string) =>
+    s
+      .replace(/&quot;/g, '"')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&')
+  const own = text['picreation'] ?? unxml(xmp.match(/<picreation:recipe>(.*)<\/picreation:recipe>/s)?.[1] ?? '{}')
+  const description = text['parameters'] ?? unxml(xmp.match(/<dc:description>.*?<rdf:li[^>]*>(.*?)<\/rdf:li>/s)?.[1] ?? '')
+  return { own: JSON.parse(own) as Record<string, unknown>, description }
+}
+
+describe('writing the recipe into a picture', () => {
+  it.each([
+    ['PNG', () => picture().png().toBuffer(), pngText],
+    ['JPEG', () => picture().jpeg().toBuffer(), jpegXmp],
+    ['WebP', () => picture().webp().toBuffer(), webpXmp],
+    ['lossless WebP with alpha', () => picture().ensureAlpha(0.5).webp({ lossless: true }).toBuffer(), webpXmp],
+  ])('a %s carries the recipe and seed that a reader takes back', async (_, make, write) => {
+    const before = await make()
+    const after = write(before, meta({ provenance: provenance([]) }))
+    const { own, description } = await readBack(after)
+    expect(own).toMatchObject({ app: 'PiCreation', name: '灯塔', recipe, seed: 11, provenance: { app: '1.4.0' } })
+    expect(description).toMatch(/^雾中灯塔\nNegative prompt: 模糊\nSteps: 30, .*Seed: 11, Size: 96x64/)
+    expect(await sharp(after).metadata()).toMatchObject({ width: 96, height: 64 })
+  })
+
+  const model = { kind: 'model' as const, id: 'sdxl-base', name: 'SDXL Base', sha256: 'A1B2C3D4E5F6'.padEnd(64, '0') }
+  const lora = { kind: 'lora' as const, id: 'ink', name: 'Ink Wash', sha256: 'fe'.repeat(32) }
+  const vae = { kind: 'vae' as const, id: 'sdxl-vae', name: 'SDXL VAE', sha256: '0123456789'.padEnd(64, 'f') }
+  it.each([
+    ['none of the files hashed', [], {}],
+    ['only the model hashed', [model], { 'Model hash': 'a1b2c3d4e5' }],
+    [
+      'the model, LoRA and VAE hashed',
+      [model, lora, vae],
+      { 'Model hash': 'a1b2c3d4e5', 'VAE hash': '0123456789', 'Lora hashes': '"Ink Wash: fefefefefe"' },
+    ],
+  ])('the parameters line with %s names those hashes, in AutoV2, and the version', (_, models, hashes) => {
+    const line = parameters(meta({ provenance: provenance(models) }))?.split('\n')[2] ?? ''
+    // A field starts at ", Key: " outside the quotes that hold a list.
+    const fields = Object.fromEntries(line.split(/, (?=[A-Z][A-Za-z ]*: )/).map((f) => f.split(/: (.*)/s)))
+    expect(Object.fromEntries(Object.entries(fields).filter(([key]) => key.includes(' hash')))).toEqual(hashes)
+    expect(fields['Version']).toBe('PiCreation 1.4.0')
+  })
+
+  it('splices XMP into a JPEG without changing a pixel', async () => {
+    const noise = Buffer.from(Array.from({ length: 96 * 64 * 3 }, (_, i) => (i * 7919) % 251))
+    const jpeg = await sharp(noise, { raw: { width: 96, height: 64, channels: 3 } })
+      .jpeg({ quality: 80 })
+      .toBuffer()
+    const pixels = (file: Buffer) => sharp(file).raw().toBuffer()
+    expect((await pixels(jpegXmp(jpeg, meta()))).equals(await pixels(jpeg))).toBe(true)
+  })
+
+  it.each([
+    ['PNG', () => picture().png().toBuffer(), pngText],
+    ['JPEG', () => picture().jpeg().toBuffer(), jpegXmp],
+    ['WebP', () => picture().webp().toBuffer(), webpXmp],
+  ])('a %s written twice carries only the newer recipe', async (_, make, write) => {
+    const twice = write(write(await make(), meta({ name: '旧灯塔' })), meta({ name: '新灯塔' }))
+    expect((await readBack(twice)).own['name']).toBe('新灯塔')
+    expect(twice.includes(Buffer.from('旧灯塔'))).toBe(false)
+  })
+})

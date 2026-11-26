@@ -32,6 +32,7 @@ export {
   type EditStepContribution,
   type StepField,
 } from './contributions/editSteps'
+export type { Exporter, ExportMeta, ExportProvenance, ExportRecipe } from './contributions/exporters'
 export { fieldSchema, type Field } from './contributions/fields'
 export { defineKind, type KindDef } from './contributions/kind'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'

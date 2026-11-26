@@ -1,4 +1,5 @@
 import type { Backend } from './backend'
+import type { Exporter } from './contributions/exporters'
 import type { EditStepRunner } from './editSteps'
 import type { ProviderHooks } from './provider'
 import type { PluginServices } from './services'
@@ -69,5 +70,9 @@ export interface PluginContext extends PluginServices {
   readonly editSteps: {
     /** Runs the edit step the manifest declares under `contributes.editSteps` with this id; throws for any other id. */
     register(id: string, runner: EditStepRunner): void
+  }
+  readonly exporters: {
+    /** Writes recipes for the exporter the manifest declares under `contributes.exporters` with this id; throws for any other id. */
+    register(id: string, exporter: Exporter): void
   }
 }
