@@ -1,84 +1,90 @@
 import { describe, expect, it } from 'vitest'
 import { contributesSchema, KINDS, type Kind } from '.'
+import pluginApiIndex from '../index.ts?raw'
+import kindsIndex from './index.ts?raw'
+
+const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
+  ['agentProviders', ['providers/anthropic.json'], [{ id: 'providers/anthropic.json', data: { file: 'providers/anthropic.json' } }]],
+  [
+    'backends',
+    [
+      { id: 'fal', name: 'fal.ai' },
+      { id: 'fal-queue', name: 'fal.ai 队列' },
+    ],
+    [
+      { id: 'fal', data: { name: 'fal.ai' } },
+      { id: 'fal-queue', data: { name: 'fal.ai 队列' } },
+    ],
+  ],
+  [
+    'commands',
+    [{ id: 'addNote', title: '添加便签', effect: 'edit', when: 'canvas' }],
+    [{ id: 'addNote', data: { title: '添加便签', effect: 'edit', when: 'canvas' } }],
+  ],
+  [
+    'credentials',
+    { apiKey: { type: 'secret', title: 'API 密钥' }, region: { type: 'text', title: '区域', optional: true } },
+    [
+      { id: 'apiKey', data: { type: 'secret', title: 'API 密钥' } },
+      { id: 'region', data: { type: 'text', title: '区域', optional: true } },
+    ],
+  ],
+  ['depthCards', [{ id: 'notes', title: '便签', order: 4 }], [{ id: 'notes', data: { title: '便签', order: 4 } }]],
+  ['detailSections', [{ id: 'flow', title: '流程', when: 'edit' }], [{ id: 'flow', data: { title: '流程', when: 'edit' } }]],
+  [
+    'editSteps',
+    [{ id: 'flip', name: '翻转', hue: 22, version: 1, media: ['image'], settings: {}, defaults: {} }],
+    [{ id: 'flip', data: { name: '翻转', hue: 22, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} } }],
+  ],
+  [
+    'keybindings',
+    [{ command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' }],
+    [{ id: '0', data: { command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' } }],
+  ],
+  [
+    'menus',
+    [
+      { menu: 'star.row', command: 'addNote', order: 2 },
+      { menu: 'node.bar', command: 'addNote', when: '!library' },
+    ],
+    [
+      { id: '0', data: { menu: 'star.row', command: 'addNote', order: 2 } },
+      { id: '1', data: { menu: 'node.bar', command: 'addNote', when: '!library' } },
+    ],
+  ],
+  ['mirrors', ['mirrors/huggingface.json'], [{ id: 'mirrors/huggingface.json', data: { file: 'mirrors/huggingface.json' } }]],
+  [
+    'modelFamilies',
+    [{ id: 'ltx2', name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] }],
+    [{ id: 'ltx2', data: { name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] } }],
+  ],
+  ['nodeTypes', [{ id: 'sticky-note', name: '便签', version: 2 }], [{ id: 'sticky-note', data: { name: '便签', version: 2 } }]],
+  [
+    'recipeFields',
+    [{ id: 'style', title: '风格', field: { type: 'text', title: '风格' } }],
+    [{ id: 'style', data: { title: '风格', field: { type: 'text', title: '风格' } } }],
+  ],
+  [
+    'settings',
+    { workflows: { type: 'folders', title: '工作流文件夹' } },
+    [{ id: 'workflows', data: { type: 'folders', title: '工作流文件夹' } }],
+  ],
+  [
+    'settingsSections',
+    [{ id: 'notes', name: '便签', group: '扩展', intro: '便签的默认样式。', fields: ['folder'] }],
+    [{ id: 'notes', data: { name: '便签', group: '扩展', intro: '便签的默认样式。', fields: ['folder'] } }],
+  ],
+  [
+    'toolFolders',
+    [{ id: 'invoke', name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] }],
+    [{ id: 'invoke', data: { name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] } }],
+  ],
+]
+
+const captured = (source: string, line: RegExp) => [...source.matchAll(line)].map((m) => m[1] ?? '')
 
 describe('KINDS', () => {
-  it.each<[Kind, unknown, { id: string; data: unknown }[]]>([
-    [
-      'backends',
-      [
-        { id: 'fal', name: 'fal.ai' },
-        { id: 'fal-queue', name: 'fal.ai 队列' },
-      ],
-      [
-        { id: 'fal', data: { name: 'fal.ai' } },
-        { id: 'fal-queue', data: { name: 'fal.ai 队列' } },
-      ],
-    ],
-    [
-      'settings',
-      { workflows: { type: 'folders', title: '工作流文件夹' } },
-      [{ id: 'workflows', data: { type: 'folders', title: '工作流文件夹' } }],
-    ],
-    [
-      'credentials',
-      { apiKey: { type: 'secret', title: 'API 密钥' }, region: { type: 'text', title: '区域', optional: true } },
-      [
-        { id: 'apiKey', data: { type: 'secret', title: 'API 密钥' } },
-        { id: 'region', data: { type: 'text', title: '区域', optional: true } },
-      ],
-    ],
-    ['mirrors', ['mirrors/huggingface.json'], [{ id: 'mirrors/huggingface.json', data: { file: 'mirrors/huggingface.json' } }]],
-    [
-      'editSteps',
-      [{ id: 'flip', name: '翻转', hue: 22, version: 1, media: ['image'], settings: {}, defaults: {} }],
-      [{ id: 'flip', data: { name: '翻转', hue: 22, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} } }],
-    ],
-    [
-      'modelFamilies',
-      [{ id: 'ltx2', name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] }],
-      [{ id: 'ltx2', data: { name: 'LTX-2', kind: 'video', diffusersClass: 'LTX2', before: 'ltx', signature: ['audio_patchify_proj'] } }],
-    ],
-    [
-      'toolFolders',
-      [{ id: 'invoke', name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] }],
-      [{ id: 'invoke', data: { name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] } }],
-    ],
-    ['agentProviders', ['providers/anthropic.json'], [{ id: 'providers/anthropic.json', data: { file: 'providers/anthropic.json' } }]],
-    ['nodeTypes', [{ id: 'sticky-note', name: '便签', version: 2 }], [{ id: 'sticky-note', data: { name: '便签', version: 2 } }]],
-    [
-      'commands',
-      [{ id: 'addNote', title: '添加便签', effect: 'edit', when: 'canvas' }],
-      [{ id: 'addNote', data: { title: '添加便签', effect: 'edit', when: 'canvas' } }],
-    ],
-    [
-      'menus',
-      [
-        { menu: 'star.row', command: 'addNote', order: 2 },
-        { menu: 'node.bar', command: 'addNote', when: '!library' },
-      ],
-      [
-        { id: '0', data: { menu: 'star.row', command: 'addNote', order: 2 } },
-        { id: '1', data: { menu: 'node.bar', command: 'addNote', when: '!library' } },
-      ],
-    ],
-    [
-      'keybindings',
-      [{ command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' }],
-      [{ id: '0', data: { command: 'addNote', keys: ['Mod+Shift+K'], when: 'canvas' } }],
-    ],
-    ['depthCards', [{ id: 'notes', title: '便签', order: 4 }], [{ id: 'notes', data: { title: '便签', order: 4 } }]],
-    [
-      'recipeFields',
-      [{ id: 'style', title: '风格', field: { type: 'text', title: '风格' } }],
-      [{ id: 'style', data: { title: '风格', field: { type: 'text', title: '风格' } } }],
-    ],
-    ['detailSections', [{ id: 'flow', title: '流程', when: 'edit' }], [{ id: 'flow', data: { title: '流程', when: 'edit' } }]],
-    [
-      'settingsSections',
-      [{ id: 'notes', name: '便签', group: '扩展', intro: '便签的默认样式。', fields: ['folder'] }],
-      [{ id: 'notes', data: { name: '便签', group: '扩展', intro: '便签的默认样式。', fields: ['folder'] } }],
-    ],
-  ])('%s entries are keyed by what each declares', (kind, value, expected) => {
+  it.each(entryRows)('%s entries are keyed by what each declares', (kind, value, expected) => {
     const def = KINDS[kind]
     // Each kind's entries take its own schema's value; the table mixes kinds, so parse and flatten per kind.
     const entries = (def.entries as (v: unknown) => { id: string; data: unknown }[])(def.schema.parse(value))
@@ -106,5 +112,16 @@ describe('KINDS', () => {
     const issues =
       contributesSchema.safeParse({ commands: [{ id: 'x', title: '某', effect: 'read', when: 'canvas &&' }] }).error?.issues ?? []
     expect(issues.map((i) => i.path.join('.'))).toEqual(['commands.0.when'])
+  })
+
+  // Every new kind adds a line to each of these lists; kept sorted, two PRs that add kinds touch different lines and merge.
+  it.each<[string, string[]]>([
+    ['the kinds in KINDS', Object.keys(KINDS)],
+    ['the kind imports of contributions/index.ts', captured(kindsIndex, /^import \{ \w+ \} from '\.\/(\w+)'$/gm)],
+    ['the re-exports of plugin-api/src/index.ts', captured(pluginApiIndex, /^export (?:type )?\{[^}]*\} from '([^']+)'$/gm)],
+    ['the rows of the entries table', entryRows.map(([kind]) => kind)],
+  ])('%s stay in alphabetical order', (_, list) => {
+    expect(list.length).toBeGreaterThan(1)
+    expect(list).toEqual([...list].sort())
   })
 })
