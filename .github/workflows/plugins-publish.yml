@@ -10,7 +10,13 @@ name: Publish plugins
 on:
   push:
     branches: [main]
-    paths: ['plugins/**']
+    # Also what packs and signs them, so that a change to how archives are written fails on its own merge, not on the
+    # next plugin's.
+    paths:
+      - 'plugins/**'
+      - '.github/scripts/plugins/**'
+      - 'packages/kernel/src/catalog-public-key.pem'
+      - 'packages/kernel/src/zip.ts'
   workflow_dispatch:
 
 # Two runs at once could each miss the other's archives in the catalog they read, so they queue.

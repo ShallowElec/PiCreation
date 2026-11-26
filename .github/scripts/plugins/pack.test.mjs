@@ -50,6 +50,14 @@ it('archives are deterministic', async () => {
   expect(await readFile(join(dir, 'b/acme.tool-1.0.0.zip'))).toEqual(await readFile(join(dir, 'a/acme.tool-1.0.0.zip')))
 })
 
+it('the way archives are written has not changed', async () => {
+  // A published version's bytes never change, so a change to this hash changes every plugin's archive: each plugin's
+  // version must then be bumped, or the next publish refuses them all.
+  await packInto('out')
+  const zip = await readFile(join(dir, 'out/acme.tool-1.0.0.zip'))
+  expect(createHash('sha256').update(zip).digest('hex')).toBe('1ee2d663248636a4c14200930208ba0317ebf445a6f698fb61ae6c5b380001c7')
+})
+
 it('tests and node_modules are left out', async () => {
   await write({
     'tool/node_modules/zod/index.js': '',
