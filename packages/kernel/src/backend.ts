@@ -10,6 +10,7 @@ import type {
   BackendCatalog,
   Capability,
   CheckResult,
+  Choice,
   Cost,
   Credentials,
   GenerateRequest,
@@ -24,7 +25,7 @@ import type {
 } from '@picreation/plugin-api'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
-import { capabilitiesOf, sumCosts, type Input, type Recipe } from './shared/image'
+import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { entryFor, familyOf } from './shared/models'
 import { outputSize, type Size, type Step } from './shared/steps'
 import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
@@ -127,6 +128,8 @@ export interface DeclaredBackend {
   id: string
   name: string
   plugin: string
+  /** The version of the plugin, which each result it makes records. */
+  version: string
 }
 
 /** The active backend, ready to take a request. */
@@ -448,6 +451,36 @@ export class Backends {
       settings: declared ? this.#settings(declared.plugin) : [],
       credentials: declared ? this.#credentials(declared.plugin).fields : [],
       ...(library ? { library } : {}),
+    }
+  }
+
+  /**
+   * What `job` is run by: the backend that owns its model, its plugin and engine, and the files of the backend's catalog
+   * its recipe uses, hashed when the library has them. Undefined when no ready backend offers the model any more.
+   */
+  provenance(job: Job): Omit<Provenance, 'app'> | undefined {
+    const backend = this.#ownerOf(job.recipe.model)
+    const declared = this.#declared.find((d) => d.id === backend)
+    const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
+    if (!declared || !catalog) return undefined
+    const used = (kind: Provenance['models'][number]['kind'], choices: Choice[], id: string): Provenance['models'] => {
+      const choice = choices.find((c) => c.id === id)
+      if (!choice) return []
+      const sha256 = choice.file === undefined ? undefined : entryFor(this.#files, choice.file)?.sha256
+      return [{ kind, id, name: choice.name, ...(sha256 ? { sha256 } : {}) }]
+    }
+    const r = job.recipe
+    // The adapter a request gets, as requestFor picks it: only a run with a layout input uses one.
+    const adapter = job.inputs.some((i) => i.role === 'control') ? r.control.adapter || catalog.controls[0]?.id : undefined
+    return {
+      backend: { id: declared.id, plugin: declared.plugin, version: declared.version },
+      ...(catalog.engine ? { engine: { name: catalog.engine.name, version: catalog.engine.version } } : {}),
+      models: [
+        ...used('model', catalog.models, r.model),
+        ...r.loras.flatMap((l) => used('lora', catalog.loras, l.id)),
+        ...used('vae', catalog.vaes, r.vae),
+        ...(adapter === undefined ? [] : used('control', catalog.controls, adapter)),
+      ],
     }
   }
 

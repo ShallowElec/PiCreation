@@ -109,8 +109,8 @@ describe('Backends', () => {
     )
     backends.attach(
       [
-        { id: 'moss', name: 'MOSS', plugin: 'p' },
-        { id: 'fake', name: 'Fake', plugin: 'q' },
+        { id: 'moss', name: 'MOSS', plugin: 'p', version: '1.0.0' },
+        { id: 'fake', name: 'Fake', plugin: 'q', version: '1.0.0' },
       ],
       { libraryCall } as unknown as BackendCalls,
     )
@@ -134,9 +134,9 @@ describe('Backends', () => {
     )
     backends.attach(
       [
-        { id: 'local', name: '本地', plugin: 'p' },
-        { id: 'cloud', name: '云端', plugin: 'q' },
-        { id: 'off', name: '未就绪', plugin: 'q' },
+        { id: 'local', name: '本地', plugin: 'p', version: '1.0.0' },
+        { id: 'cloud', name: '云端', plugin: 'q', version: '1.0.0' },
+        { id: 'off', name: '未就绪', plugin: 'q', version: '1.0.0' },
       ],
       { check } as unknown as BackendCalls,
     )
@@ -180,8 +180,8 @@ describe('Backends', () => {
       controls: [],
     })
     const declared = [
-      { id: 'local', name: '本地', plugin: 'p' },
-      { id: 'cloud', name: '云端', plugin: 'q' },
+      { id: 'local', name: '本地', plugin: 'p', version: '1.0.0' },
+      { id: 'cloud', name: '云端', plugin: 'q', version: '1.0.0' },
     ]
     const make = () =>
       new Backends(
@@ -228,8 +228,8 @@ describe('Backends', () => {
     )
     backends.attach(
       [
-        { id: 'local', name: '本地', plugin: 'p' },
-        { id: 'cloud', name: '云端', plugin: 'q' },
+        { id: 'local', name: '本地', plugin: 'p', version: '1.0.0' },
+        { id: 'cloud', name: '云端', plugin: 'q', version: '1.0.0' },
       ],
       {} as BackendCalls,
     )
@@ -281,6 +281,62 @@ describe('Backends', () => {
     ])
   })
 
+  it('says a job is made by the backend owning its model, with its plugin’s version, its engine and the hashes of the files it uses', () => {
+    const backends = new Backends(
+      'local',
+      () => [],
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+    )
+    backends.attach(
+      [
+        { id: 'local', name: '本地', plugin: 'p', version: '1.0.0' },
+        { id: 'comfy', name: 'ComfyUI', plugin: 'q', version: '2.3.0' },
+      ],
+      {} as BackendCalls,
+    )
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    backends.catalog('local', { ready: true, models: [{ id: 'other', name: 'o', tiers: [] }], ...empty })
+    backends.catalog('comfy', {
+      ...empty,
+      ready: true,
+      engine: { name: 'ComfyUI', version: '0.45.0' },
+      models: [{ id: 'sdxl', name: 'SDXL', tiers: [], file: '/m/sdxl.safetensors' }],
+      loras: [{ id: 'detail', name: '细节', file: '/m/detail.safetensors' }],
+      vaes: [{ id: 'fix', name: 'VAE fix' }],
+      controls: [{ id: 'depth', name: '深度', kinds: ['depth'] }],
+    })
+    backends.libraryModels(
+      ['/m/sdxl.safetensors', '/m/detail.safetensors'].map((path, i): ModelEntry => ({
+        id: `sha256:${i}`,
+        sha256: `${i}`.repeat(64),
+        path,
+        copies: [],
+        kind: 'model',
+        format: 'safetensors',
+        size: 1,
+        modified: 0,
+        downloaded: false,
+        source: {},
+        card: { name: path },
+      })),
+    )
+    const loras = [
+      { id: 'detail', strength: 1 },
+      { id: 'unlisted', strength: 1 },
+    ]
+    expect(backends.provenance(job([input('control', 'c.png')], { model: 'sdxl', loras, vae: 'fix' }))).toEqual({
+      backend: { id: 'comfy', plugin: 'q', version: '2.3.0' },
+      engine: { name: 'ComfyUI', version: '0.45.0' },
+      models: [
+        { kind: 'model', id: 'sdxl', name: 'SDXL', sha256: '0'.repeat(64) },
+        { kind: 'lora', id: 'detail', name: '细节', sha256: '1'.repeat(64) },
+        { kind: 'vae', id: 'fix', name: 'VAE fix' },
+        { kind: 'control', id: 'depth', name: '深度' },
+      ],
+    })
+  })
+
   it('refuses to run until the plugin’s credentials are filled in', async () => {
     const backends = new Backends(
       'cloud',
@@ -288,7 +344,7 @@ describe('Backends', () => {
       () => ({ fields: [], values: {}, missing: 'API 密钥' }),
       () => undefined,
     )
-    backends.attach([{ id: 'cloud', name: '云端', plugin: 'p' }], { check: vi.fn() } as unknown as BackendCalls)
+    backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], { check: vi.fn() } as unknown as BackendCalls)
     backends.catalog('cloud', {
       ready: true,
       models: [],
@@ -332,9 +388,9 @@ describe('Backends', () => {
       )
       backends.attach(
         [
-          { id: 'cloud', name: '云端', plugin: 'c' },
-          { id: 'active', name: '当前', plugin: 'a' },
-          { id: 'local', name: '本机', plugin: 'l' },
+          { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
+          { id: 'active', name: '当前', plugin: 'a', version: '1.0.0' },
+          { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
         ],
         calls as BackendCalls,
       )
@@ -419,7 +475,7 @@ describe('Backends', () => {
         () => ({ fields: [], values: { apiKey: 'k' } }),
         () => undefined,
       )
-      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p' }], calls as BackendCalls)
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], calls as BackendCalls)
       backends.catalog('cloud', {
         ready: true,
         models: [{ id: 'm', name: 'm', tiers: ['high'], ...model }],

@@ -72,7 +72,14 @@ export const outputSchema = z.object({
   asset,
   width: z.int().positive(),
   height: z.int().positive(),
-  made: z.object({ input: asset, edit: editSchema, seed: z.int().optional(), cost: costSchema.optional() }),
+  /** `at` is when it was stored, in ms since the epoch; outputs from before the app kept it have none. */
+  made: z.object({
+    input: asset,
+    edit: editSchema,
+    seed: z.int().optional(),
+    cost: costSchema.optional(),
+    at: z.int().nonnegative().optional(),
+  }),
 })
 export type Output = z.infer<typeof outputSchema>
 

@@ -13,6 +13,7 @@ import {
   OUT,
   pastBudget,
   projectCost,
+  resultSchema,
   runBlocker,
   type ImageParams,
   type Recipe,
@@ -289,6 +290,13 @@ describe('offersFor', () => {
     ['the active backend’s for a model no backend offers', 'gone', 'euler'],
   ])('are %s', (_, model, sampler) => {
     expect(offersFor(info, model).samplers).toEqual([sampler])
+  })
+})
+
+describe('resultSchema', () => {
+  it('reads a result stored before results recorded when, how fast and by what they were made', () => {
+    const old = { asset: `${'0'.repeat(64)}.png`, width: 1024, height: 768, made: { recipe, inputs: [], seed: 7 } }
+    expect(resultSchema.parse(old)).toEqual(old)
   })
 })
 

@@ -243,7 +243,9 @@ export class PluginManager {
   async #start(restart?: string): Promise<void> {
     const { dataDir, prefs, backends, contributions } = this.#o
     const off = new Set(prefs.value.disabledPlugins)
-    this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin }) => ({ id, name: data.name, plugin }))
+    this.#declared = contributions
+      .list('backends', { enabled: true })
+      .map(({ id, data, plugin, version }) => ({ id, name: data.name, plugin, version }))
     const wanted = new Map(
       this.#found.flatMap(({ manifest, entry }) => (entry && !off.has(manifest.id) ? [[manifest.id, entry] as const] : [])),
     )

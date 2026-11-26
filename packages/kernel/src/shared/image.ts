@@ -118,6 +118,20 @@ const asset = z.string().regex(ASSET_ID)
 export const inputSchema = z.object({ role: z.enum(roles), node: z.string(), asset })
 export type Input = z.infer<typeof inputSchema>
 
+/** What made a result: the app, the backend and the plugin it comes from, the engine it ran on, and the files it used. */
+const provenanceSchema = z.object({
+  /** The app's version. */
+  app: z.string(),
+  backend: z.object({ id: z.string(), plugin: z.string(), version: z.string() }),
+  /** The program that ran the models, when the backend tells it. */
+  engine: z.object({ name: z.string(), version: z.string() }).optional(),
+  /** The model and the LoRAs, VAE and control adapter it used that the backend lists, with each file's hash when the library knows it. */
+  models: z.array(
+    z.object({ kind: z.enum(['model', 'lora', 'vae', 'control']), id: z.string(), name: z.string(), sha256: z.string().optional() }),
+  ),
+})
+export type Provenance = z.infer<typeof provenanceSchema>
+
 export const resultSchema = z.object({
   /** Absent for a picture. */
   kind: z.enum(mediaKinds).optional(),
@@ -130,8 +144,21 @@ export const resultSchema = z.object({
   fps: z.number().positive().optional(),
   /** For video: the picture it shows when it is not playing, and in small. */
   poster: asset.optional(),
-  /** How it was made, and what that cost; an imported picture has none. */
-  made: z.object({ recipe: recipeSchema, inputs: z.array(inputSchema), seed: z.int(), cost: costSchema.optional() }).optional(),
+  /**
+   * How it was made, and what that cost; an imported picture has none. Results from before the app kept them have no
+   * `at` (when it was stored, in ms since the epoch), `ms` (how long its request took) or `provenance`.
+   */
+  made: z
+    .object({
+      recipe: recipeSchema,
+      inputs: z.array(inputSchema),
+      seed: z.int(),
+      cost: costSchema.optional(),
+      at: z.int().nonnegative().optional(),
+      ms: z.number().nonnegative().optional(),
+      provenance: provenanceSchema.optional(),
+    })
+    .optional(),
   /** Marked as liked while picking: what comparing, filtering and exporting keep to. */
   liked: z.boolean().optional(),
 })
