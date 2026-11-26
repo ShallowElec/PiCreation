@@ -24,8 +24,8 @@ export async function undoAsking(parts: UndoParts, client: string | undefined, t
   // A page behind the document would be asked about a step it has not seen; the bus refuses that as stale instead.
   if (baseRev !== undefined && baseRev !== bus.rev) return undo(given)
   const preview = bus.undoPreview(turn === undefined ? undefined : { turn })
-  // Only a turn asks. A plain step is the person's own, and what its undo deletes was written since by runs storing
-  // their results, which is nobody's work to lose.
+  // Only a turn asks, and the question speaks of one. A plain step is the newest that still does something: any
+  // step after it has been overwritten in full, so nothing written there is left to lose.
   const removed = preview?.turn === undefined ? [] : preview.conflicts.filter((c) => c.kind === 'removes-edited')
   if (!preview || removed.length === 0) return undo(given)
   const seen = bus.rev

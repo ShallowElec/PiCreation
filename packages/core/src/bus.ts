@@ -1,5 +1,5 @@
 import type { Actor, CommandDef } from './commands'
-import { deepFreeze, emptyDocument, type Change, type ProjectDocument } from './document'
+import { deepFreeze, emptyDocument, type Change, type ProjectDocument, type Table } from './document'
 import { rebase, revert, type Conflict, type HistoryEntry, type Write } from './history'
 import { CommandError, Transaction } from './transaction'
 
@@ -203,7 +203,7 @@ export class CommandBus {
   undoPreview(target?: UndoTarget): UndoPreview | null {
     for (const entry of this.#undo.toReversed()) {
       if (!matches(entry, target)) continue
-      const { applied, conflicts } = revert(this.#doc, entry.changes)
+      const { applied, conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
       if (applied.length > 0) return { label: entry.label, conflicts, ...turnOf(entry) }
     }
     return null
@@ -225,7 +225,7 @@ export class CommandBus {
       // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
       from.splice(i, 1)
       this.#open.delete(entry)
-      const { doc, applied, conflicts } = revert(this.#doc, entry.changes)
+      const { doc, applied, conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
       // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
       // way, undoing those steps later must put back what was there before this one, not this one's values.
       if (command === 'undo') rebase(from, entry.changes)
@@ -239,6 +239,15 @@ export class CommandBus {
       return { ok: true, result, rev: this.#rev }
     }
     return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
+  }
+
+  /**
+   * Whether a step other than `entry` wrote a record after a revision. Commands from `system` (a run storing its results)
+   * are no step, so a record only they changed since is no one's edit.
+   */
+  #editedSince(entry: HistoryEntry): (table: Table, id: string, rev: number) => boolean {
+    return (table, id, rev) =>
+      this.#undo.some((other) => other !== entry && other.changes.some((w) => w.table === table && w.id === id && w.rev > rev))
   }
 
   #record(entry: HistoryEntry): void {

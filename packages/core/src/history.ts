@@ -26,7 +26,8 @@ export interface Write extends Change {
 
 /**
  * A record whose undo meets someone else's later write. `kept`: a value the step wrote now holds a later one, which
- * stays. `removes-edited`: the undo deletes a record that changed after the step made it, or that someone else made.
+ * stays. `removes-edited`: the undo deletes a record that another step changed after the step made it, or that another
+ * step made.
  */
 export interface Conflict {
   table: Table
@@ -59,8 +60,14 @@ function revertValue(current: unknown, before: unknown, after: unknown, kept: ()
  * Reverts `changes` against the current document. A record another actor deleted meanwhile stays deleted, an edge
  * whose node is gone is not brought back, and removing a node removes the edges others connected to it since.
  * Returns the document, the changes actually made and the conflicts with later writes, each one per record.
+ * `editedSince` tells whether another step wrote a record after a revision: a record the undo deletes counts as
+ * `removes-edited` only then, since writes outside history (a run storing its results) are nobody's work to lose.
  */
-export function revert(doc: ProjectDocument, changes: Change[]): { doc: ProjectDocument; applied: Change[]; conflicts: Conflict[] } {
+export function revert(
+  doc: ProjectDocument,
+  changes: Write[],
+  editedSince: (table: Table, id: string, rev: number) => boolean,
+): { doc: ProjectDocument; applied: Change[]; conflicts: Conflict[] } {
   const applied: Change[] = []
   const conflicts = new Map<string, Conflict>()
   // Nothing of a record the undo deletes is kept, so `removes-edited` wins over `kept`.
@@ -68,14 +75,14 @@ export function revert(doc: ProjectDocument, changes: Change[]): { doc: ProjectD
     const key = `${table}:${id}`
     if (kind === 'removes-edited' || !conflicts.has(key)) conflicts.set(key, { table, id, kind })
   }
-  for (const { table, id, before, after } of [...changes].reverse()) {
+  for (const { table, id, before, after, rev } of [...changes].reverse()) {
     const current = doc[table][id]
     let next: AnyRecord | undefined
     if (!after) next = current ?? before
     else if (!before) {
       next = undefined
       // Changes go back newest first, so `current` no longer holds the step's own later edits to this record.
-      if (current && !equal(current, after)) conflict(table, id, 'removes-edited')
+      if (current && !equal(current, after) && editedSince(table, id, rev)) conflict(table, id, 'removes-edited')
       // A record the step made and someone else deleted ends up as the undo would leave it: no conflict.
       if (!current) conflicts.delete(`${table}:${id}`)
     } else if (!current) {
@@ -92,7 +99,7 @@ export function revert(doc: ProjectDocument, changes: Change[]): { doc: ProjectD
         if (edge.from.node !== id && edge.to.node !== id) continue
         doc = withRecord(doc, 'edges', edge.id, undefined)
         applied.push({ table: 'edges', id: edge.id, before: edge })
-        conflict('edges', edge.id, 'removes-edited')
+        if (editedSince('edges', edge.id, rev)) conflict('edges', edge.id, 'removes-edited')
       }
     }
     doc = withRecord(doc, table, id, next ? deepFreeze(next) : undefined)

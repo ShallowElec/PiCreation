@@ -120,4 +120,15 @@ describe('undoAsking', () => {
     expect(asked).toEqual([])
     expect(bus().document.nodes).toEqual({})
   })
+
+  it('undoes a turn without asking when only a run wrote results into its picture since', async () => {
+    const { bus, parts, asked, run, create } = setup()
+    const tower = create('灯塔', agent)
+    // The turn writes the picture again after making it, so the turn's own writes do not count as someone else's either.
+    run('node.setParams', { id: tower, params: { prompt: 'night' } }, agent)
+    run('node.setParams', { id: tower, params: { results: ['a'] } }, { actor: 'system' })
+    expect(await undoAsking(parts, 'tab-1', 't1')).toMatchObject({ ok: true, result: { label: 'Agent：换成夜景', kept: 0 } })
+    expect(asked).toEqual([])
+    expect(bus().document.nodes).toEqual({})
+  })
 })
