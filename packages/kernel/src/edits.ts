@@ -1,10 +1,10 @@
 /**
- * Running one edit step on a picture: the pixel work (crop, turn, tone, padding, masks, blending) is done here on raw
- * bitmaps, and the redrawing by the engine. Decoding, encoding and resizing are passed in as a codec (sharp's, in
- * codec.ts), so the pixel work is tested on plain arrays.
+ * Running one edit step on a picture, and the pixel work on raw bitmaps: crop, turn, tone, padding, masks, blending.
+ * What the engine draws goes through the redraw service (redraw.ts), which composites with the helpers here. Decoding,
+ * encoding and resizing are passed in as a codec (sharp's, in codec.ts), so the pixel work is tested on plain arrays.
  */
-import type { Cost } from '@picreation/plugin-api'
-import { cropBox, engineSize, upscaled, type Edit, type Size } from './shared/steps'
+import type { Redrawn, RedrawSpec } from './redraw'
+import { cropBox, outputSize, type Box, type Edit, type Size } from './shared/steps'
 
 /** Raw pixels, four bytes each in R, G, B, A order. */
 export interface Bitmap {
@@ -22,23 +22,12 @@ export interface Codec {
   resize(bitmap: Bitmap, width: number, height: number): Promise<Bitmap>
 }
 
-/**
- * One engine call: `init` drawn again where `mask` is white (all of it with no mask), at `init`'s size, `strength`
- * (0–1) away from it. Returns the picture, the seed used and what it cost.
- */
-export type Engine = (init: Bitmap, mask: Bitmap | null, o: { prompt: string; strength: number; seed: number | null }) => Promise<Drawn>
-
-interface Drawn {
-  bitmap: Bitmap
-  seed?: number
-  cost?: Cost
-}
-
 interface EditTools {
   codec: Codec
   /** Decodes one of the project's assets, such as an inpaint mask. */
   asset(id: string): Promise<Bitmap>
-  engine: Engine
+  /** The redraw service, drawing with the model of the step's picture. */
+  redraw(spec: RedrawSpec): Promise<Redrawn[]>
   /** What to draw when the step does not say: the picture's own description. */
   prompt: string
 }
@@ -57,7 +46,7 @@ export type Redraw = Exclude<Edit, { kind: 'adjust' }>
  * What the engine call of `step` asks for, `prompt` being the picture's own description, and whether a mask limits it:
  * an upscale redraws all of its picture, the others only what their mask lets through.
  */
-export function engineAsk(step: Redraw, prompt: string): Parameters<Engine>[2] & { masked: boolean } {
+export function engineAsk(step: Redraw, prompt: string): { prompt: string; strength: number; seed: number | null; masked: boolean } {
   switch (step.kind) {
     case 'upscale':
       return { prompt: prompt || DETAIL, strength: step.strength, seed: step.seed, masked: false }
@@ -68,36 +57,35 @@ export function engineAsk(step: Redraw, prompt: string): Parameters<Engine>[2] &
   }
 }
 
-/** Runs one step on `input`. */
-export async function runEdit(step: Edit, input: Bitmap, tools: EditTools): Promise<Drawn> {
-  const { codec, engine } = tools
-  const size = engineSize(step, input)
+/** Whether a step has the engine draw: an upscale that adds no detail only resizes. */
+export const draws = (step: Redraw): boolean => step.kind !== 'upscale' || step.strength > 0
+
+/**
+ * Where a step that draws has the engine draw on its output-sized picture, white over black: the painted area of an
+ * inpaint, the new border of an extension, or null for all of an upscale.
+ */
+export async function stepMask(step: Redraw, input: Size, tools: Pick<EditTools, 'codec' | 'asset'>): Promise<Bitmap | null> {
   switch (step.kind) {
-    case 'adjust':
-      return { bitmap: adjust(input, step) }
-    case 'upscale': {
-      const big = await sized(codec, input, upscaled(step.factor, input))
-      if (step.strength === 0 || !size) return { bitmap: big }
-      const drawn = await engine(padded(big, size), null, engineAsk(step, tools.prompt))
-      return { ...drawn, bitmap: cut(drawn.bitmap, big) }
-    }
-    case 'inpaint': {
+    case 'upscale':
+      return null
+    case 'inpaint':
       if (!step.mask) throw new Error('尚未涂抹需要重绘的区域')
-      // Padded out to the engine's grid and cut back after, so the picture is never resampled.
-      const grid = size ?? input
-      const init = padded(input, grid)
-      const mask = padded(await sized(codec, gray(await tools.asset(step.mask)), input), grid)
-      const drawn = await engine(init, mask, engineAsk(step, tools.prompt))
-      return { ...drawn, bitmap: cut(blend(init, matchTone(init, drawn.bitmap, mask), mask), input) }
-    }
-    case 'outpaint': {
-      const canvas = size ?? input
-      const init = extend(input, step.pad, canvas)
-      const mask = seam(input, step.pad, canvas, feather(input))
-      const drawn = await engine(init, mask, engineAsk(step, tools.prompt))
-      return { ...drawn, bitmap: blend(init, matchTone(init, drawn.bitmap, mask), mask) }
-    }
+      return sized(tools.codec, gray(await tools.asset(step.mask)), input)
+    case 'outpaint':
+      return seam(input, step.pad, outputSize(step, input), feather(input))
   }
+}
+
+/** Runs one step on `input`. */
+export async function runEdit(step: Edit, input: Bitmap, tools: EditTools): Promise<Redrawn> {
+  if (step.kind === 'adjust') return { bitmap: adjust(input, step) }
+  const canvas = outputSize(step, input)
+  const picture = step.kind === 'outpaint' ? extend(input, step.pad, canvas) : await sized(tools.codec, input, canvas)
+  if (!draws(step)) return { bitmap: picture }
+  const { masked: _, ...ask } = engineAsk(step, tools.prompt)
+  const [drawn] = await tools.redraw({ input: picture, mask: await stepMask(step, input, tools), ...ask })
+  if (!drawn) throw new Error('重绘没有画出图片')
+  return drawn
 }
 
 /**
@@ -155,7 +143,7 @@ export function blend(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
  * picture leaves a step at the seam that a feather cannot hide. The offset is measured on a coarse grid where the mask
  * keeps the picture, spread smoothly over the cells it redraws, and added to all of the redraw.
  */
-function matchTone(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
+export function matchTone(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
   const { width: w, height: h } = kept
   const cell = Math.max(8, Math.round(Math.min(w, h) / 24))
   const [gw, gh] = [Math.ceil(w / cell), Math.ceil(h / cell)]
@@ -270,7 +258,7 @@ type Adjust = Extract<Edit, { kind: 'adjust' }>
 
 /** Crops, turns, mirrors and tones, in that order. */
 export function adjust(input: Bitmap, e: Omit<Adjust, 'kind'>): Bitmap {
-  let b = e.crop ? crop(input, e.crop) : input
+  let b = e.crop ? crop(input, cropBox(e.crop, input)) : input
   if (e.rotate) b = turn(b, e.rotate)
   if (e.flip) b = mirror(b)
   return e.brightness || e.contrast || e.saturation ? tone(b, e) : b
@@ -289,9 +277,104 @@ function remap(b: Bitmap, width: number, height: number, at: (x: number, y: numb
   return { width, height, data }
 }
 
-function crop(b: Bitmap, c: NonNullable<Adjust['crop']>): Bitmap {
-  const box = cropBox(c, b)
-  return remap(b, box.width, box.height, (x, y) => [box.x + x, box.y + y])
+/** The pixels of `b` inside `box`. */
+export function crop(b: Bitmap, box: Box): Bitmap {
+  const data = new Uint8Array(box.width * box.height * 4)
+  for (let y = 0; y < box.height; y++) {
+    const from = ((box.y + y) * b.width + box.x) * 4
+    data.set(b.data.subarray(from, from + box.width * 4), y * box.width * 4)
+  }
+  return { width: box.width, height: box.height, data }
+}
+
+/**
+ * Puts `b` into `into` at `at`, in place. Its first `fade.left` columns and `fade.top` rows fade in linearly over what
+ * is there, so a tile drawn over the edge of its neighbours leaves no seam.
+ */
+export function paste(into: Bitmap, b: Bitmap, at: { x: number; y: number }, fade: { left: number; top: number }): void {
+  const ramp = (i: number, over: number) => (i < over ? (i + 0.5) / over : 1)
+  for (let y = 0; y < b.height; y++) {
+    const row = ((at.y + y) * into.width + at.x) * 4
+    const wy = ramp(y, fade.top)
+    // Mixed pixel by pixel only where it fades in; the rest of the row is copied whole.
+    const mixed = wy < 1 ? b.width : Math.min(b.width, fade.left)
+    for (let x = 0; x < mixed; x++) {
+      const w = Math.min(wy, ramp(x, fade.left))
+      for (let c = 0; c < 4; c++) {
+        const [i, j] = [row + x * 4 + c, (y * b.width + x) * 4 + c]
+        into.data[i] = clamp((into.data[i] ?? 0) * (1 - w) + (b.data[j] ?? 0) * w)
+      }
+    }
+    into.data.set(b.data.subarray((y * b.width + mixed) * 4, (y + 1) * b.width * 4), row + mixed * 4)
+  }
+}
+
+/** A mask's red channel as numbers, and back to an opaque gray mask. */
+const values = (mask: Bitmap) => Float32Array.from({ length: mask.width * mask.height }, (_, i) => mask.data[i * 4] ?? 0)
+function grayOf(v: Float32Array, size: Size): Bitmap {
+  const data = new Uint8Array(v.length * 4)
+  for (let i = 0; i < v.length; i++) {
+    data.fill(clamp(v[i] ?? 0), i * 4, i * 4 + 3)
+    data[i * 4 + 3] = 255
+  }
+  return { width: size.width, height: size.height, data }
+}
+
+/** Runs `filter` over each row of a `size` grid of values, then over each column. */
+function separable(v: Float32Array, size: Size, filter: (line: Float32Array) => Float32Array): Float32Array {
+  const { width: w, height: h } = size
+  for (let y = 0; y < h; y++) v.set(filter(v.subarray(y * w, (y + 1) * w)), y * w)
+  const column = new Float32Array(h)
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) column[y] = v[y * w + x] ?? 0
+    filter(column).forEach((value, y) => (v[y * w + x] = value))
+  }
+  return v
+}
+
+/** `mask` with its white grown by `r` pixels each way: the most within a square of 2r + 1 around each pixel. */
+export function grown(mask: Bitmap, r: number): Bitmap {
+  // A sliding window's maximum, kept as a queue of the positions that may still become it: linear in the line's length
+  // whatever `r` is.
+  const most = (line: Float32Array) => {
+    const out = new Float32Array(line.length)
+    const queue = new Int32Array(line.length)
+    let [head, tail] = [0, 0]
+    for (let i = 0; i < line.length + r; i++) {
+      if (i < line.length) {
+        while (tail > head && (line[queue[tail - 1] ?? 0] ?? 0) <= (line[i] ?? 0)) tail--
+        queue[tail++] = i
+      }
+      const at = i - r
+      if (at < 0) continue
+      while ((queue[head] ?? 0) < at - r) head++
+      out[at] = line[queue[head] ?? 0] ?? 0
+    }
+    return out
+  }
+  return grayOf(separable(values(mask), mask, most), mask)
+}
+
+/** `mask` blurred over about `r` pixels each way: a box of half that, twice, which is a smooth tent. */
+export function blurred(mask: Bitmap, r: number): Bitmap {
+  const half = Math.ceil(r / 2)
+  if (half === 0) return mask
+  const mean = (line: Float32Array) => {
+    const out = new Float32Array(line.length)
+    // Past its ends a line goes on as its end pixel, so a mask that reaches the edge stays white up to it.
+    const at = (i: number) => line[Math.max(0, Math.min(line.length - 1, i))] ?? 0
+    let sum = 0
+    for (let i = -half; i <= half; i++) sum += at(i)
+    for (let i = 0; i < line.length; i++) {
+      out[i] = sum / (2 * half + 1)
+      sum += at(i + half + 1) - at(i - half)
+    }
+    return out
+  }
+  return grayOf(
+    separable(values(mask), mask, (line) => mean(mean(line))),
+    mask,
+  )
 }
 
 /** Turns clockwise. */

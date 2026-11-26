@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Capability, GenerateRequest, LibraryState, ModelChoice } from '@picreation/plugin-api'
+import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
@@ -341,8 +341,16 @@ describe('Backends', () => {
   })
 
   describe('edit steps', () => {
-    /** Backends whose only one is ready, offers model `m` for redrawing as `can` says, and is reached through `calls`. */
-    function editing(calls: Partial<BackendCalls>, can: Capability[] = ['image-to-image', 'inpaint']) {
+    /**
+     * Backends whose only one is ready, offers model `m` (with `model`'s fields) for redrawing as `can` says, and the
+     * control adapters `controls`, and is reached through `calls`.
+     */
+    function editing(
+      calls: Partial<BackendCalls>,
+      can: Capability[] = ['image-to-image', 'inpaint'],
+      model: Partial<ModelChoice> = {},
+      controls: ControlChoice[] = [],
+    ) {
       const backends = new Backends(
         'cloud',
         () => [],
@@ -352,16 +360,78 @@ describe('Backends', () => {
       backends.attach([{ id: 'cloud', name: '云端', plugin: 'p' }], calls as BackendCalls)
       backends.catalog('cloud', {
         ready: true,
-        models: [{ id: 'm', name: 'm', tiers: ['high'] }],
+        models: [{ id: 'm', name: 'm', tiers: ['high'], ...model }],
         capabilities: can,
         vaes: [],
         loras: [],
         samplers: [],
         schedulers: [],
-        controls: [],
+        controls,
       })
       return backends
     }
+
+    /**
+     * Running `step` on a picture `side` pixels square, on a model that draws at most 64×64 in one call and a backend
+     * with the control adapters `controls`: the engine calls the runner plans for it, and the requests running it makes.
+     * The mask asset `paint.png` is white in an 8-pixel square in the middle.
+     */
+    async function edited(step: Step, side: number, controls: ControlChoice[] = []) {
+      const drawn = new Map<string, number>()
+      const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
+        const file = join(r.dir, 'picture.png')
+        drawn.set(file, r.width)
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }] }
+      })
+      const bitmap = (n: number) => ({ width: n, height: n, data: new Uint8Array(n * n * 4) })
+      const painted = () => {
+        const b = bitmap(side)
+        const from = side / 2 - 4
+        for (let y = from; y < from + 8; y++) b.data.fill(255, (y * side + from) * 4, (y * side + from + 8) * 4)
+        return b
+      }
+      const codec: Codec = {
+        read: async (path) => (path === files('paint.png') ? painted() : bitmap(drawn.get(path) ?? side)),
+        encode: async () => Uint8Array.of(1),
+        resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
+      }
+      const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
+      const runner = editing({ generate }, undefined, { limits }, controls).runner(files, codec)
+      const job = { recipe: { ...recipe, model: 'm' }, step }
+      const passes = await runner.passes({ ...job, input: { width: side, height: side } })
+      await runner.edit({ ...job, input: { asset: 'a.png', width: side, height: side } }, new AbortController().signal, () => {})
+      return { passes, requests: generate.mock.calls.map((c) => c[1]) }
+    }
+
+    const upscale = { id: 's', on: true, ...newEdit('upscale'), factor: 4 } as Step
+
+    it('draws a step in tiles past the limits its model declares', async () => {
+      // An upscale ×4 of 32 makes 128×128, in tiles of 64 that overlap by half: 3 by 3.
+      const { requests } = await edited(upscale, 32)
+      expect(requests.map((r) => `${r.width}×${r.height}`)).toEqual(Array(9).fill('64×64'))
+    })
+
+    it.each([
+      ['an upscale past the limits', upscale, 32, 9],
+      [
+        'an inpaint of a small area in a picture past the limits',
+        { id: 's', on: true, ...newEdit('inpaint'), mask: 'paint.png' } as Step,
+        512,
+        1,
+      ],
+    ])('plans exactly the engine calls running the step makes: %s', async (_, step, side, calls) => {
+      const { passes, requests } = await edited(step, side)
+      expect(requests).toHaveLength(calls)
+      expect(passes).toHaveLength(calls)
+    })
+
+    it.each([
+      ['with', [{ id: 'tile.safetensors', name: 't', kinds: ['tile'] }], { adapter: 'tile.safetensors', kind: 'tile', strength: 0.5 }],
+      ['without', [{ id: 'depth.safetensors', name: 'd', kinds: ['depth'] }], undefined],
+    ])('gives each tile its own pixels as control on a backend %s a tile adapter', async (_, controls, control) => {
+      const [first] = (await edited(upscale, 32, controls)).requests
+      expect(first?.control).toEqual(control && { ...control, path: first?.init?.path, start: 0, end: 1 })
+    })
 
     // The picture's description is 灯塔; a step's own prompt replaces it.
     it.each([
