@@ -23,6 +23,7 @@ import {
   type Freshness,
   type Recipe,
 } from '@picreation/kernel/shared/image'
+import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, RunButton } from '../icons'
@@ -346,6 +347,7 @@ export function useCardContent(
 ): { body: ReactNode; foot: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
   const section = useDetailLayers(store)[layer]?.section
   const Section = section === undefined ? undefined : SECTION_VIEWS[section]?.Body
   // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
@@ -364,6 +366,19 @@ export function useCardContent(
     all,
   )
   const vaes = byFamily(offers.vaes, family, all, recipe.vae)
+  // A LoRA's trigger words come and go with it in the same change, so one undo takes back both. The description goes
+  // along only when the words change it, built on the latest text, so typing sent a moment before is not undone.
+  const setLoras = (loras: Recipe['loras'], rewrite: (prompt: string) => string) => {
+    const before = act.latestPrompt(store, id)
+    const prompt = rewrite(before)
+    set(prompt === before ? { loras } : { loras, prompt })
+  }
+  const addLora = (lora: string) =>
+    setLoras([...recipe.loras, { id: lora, strength: 0.8 }], (prompt) => addTriggers(prompt, loraTriggers(offers.loras, library, lora)))
+  const removeLora = (i: number) => {
+    const loras = recipe.loras.filter((_, j) => j !== i)
+    setLoras(loras, (prompt) => dropTriggers(prompt, droppedTriggers(offers.loras, library, recipe.loras, loras)))
+  }
   const busy = run?.state === 'running' || run?.state === 'queued'
   const status = statusOf(run, freshness)
   const limits = backend.models.find((m) => m.id === recipe.model)?.limits
@@ -414,7 +429,7 @@ export function useCardContent(
             format={fixed(2)}
             onCommit={(strength) => set({ loras: recipe.loras.map((l, j) => (j === i ? { ...l, strength } : l)) })}
           />
-          <CancelButton small label="去掉这个 LoRA" onClick={() => set({ loras: recipe.loras.filter((_, j) => j !== i) })} />
+          <CancelButton small label="去掉这个 LoRA" onClick={() => removeLora(i)} />
         </div>
       ))}
       {(unused.shown.length > 0 || unused.others > 0) && (
@@ -427,7 +442,7 @@ export function useCardContent(
                     key={l.id}
                     picked={false}
                     onPick={() => {
-                      set({ loras: [...recipe.loras, { id: l.id, strength: 0.8 }] })
+                      addLora(l.id)
                       close()
                     }}
                   >
