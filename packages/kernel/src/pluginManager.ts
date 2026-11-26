@@ -3,12 +3,12 @@
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
 import { mkdir, rm } from 'node:fs/promises'
-import { join, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 import type { DownloadInfo, ModelEntry } from '@picreation/plugin-api'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
-import { requestSchema, type Downloads } from './downloads'
+import { requestSchema, within, type Downloads } from './downloads'
 import type { Logs } from './logs'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import { PluginHost, type HostEvents } from './pluginHost'
@@ -88,9 +88,7 @@ export class PluginManager {
       enqueue: async (plugin, id, wanted) => {
         const { file, into, ...request } = requestSchema.parse(wanted)
         const root = into === 'models' ? library.dir : join(dataDir, 'plugins', plugin)
-        const target = resolve(root, file)
-        if (!target.startsWith(root + sep)) throw new Error(`a download cannot go outside its folder: ${file}`)
-        return queue.add(plugin, { ...request, file: target }, id)
+        return queue.add(plugin, { ...request, file: within(root, file) }, id)
       },
       cancelDownload: (plugin, id) => {
         if (!queue.list().some((d) => d.id === id && d.owner === plugin)) return
@@ -329,7 +327,7 @@ export class PluginManager {
   /** Installs the plugin folder or archive at `source`; returns its name. */
   async install(source: string): Promise<string> {
     const taken = new Set(this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id))
-    const manifest = await installPlugin(source, this.#installed, taken)
+    const manifest = await installPlugin(source, this.#installed, taken, { models: this.#o.library.dir })
     // A new version of an installed plugin replaced the files its process runs.
     await this.load(manifest.id)
     return manifest.name

@@ -2,9 +2,9 @@
  * Plugins the user installs: copied into the app's own plugins folder, one folder per plugin id, from a plugin folder
  * or an archive of one. What is copied is checked first, so a broken plugin never replaces a working one.
  */
-import { cp, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { readManifest, type Manifest } from '@picreation/plugin-api'
 import { extract } from './extract'
 
@@ -17,11 +17,29 @@ async function pluginRoot(dir: string): Promise<string> {
   throw new Error('里面没有找到 manifest.json')
 }
 
+/** Whether `path` is `dir` or inside it, through any symlinks; nothing is inside a folder that is not there. */
+async function isInside(path: string, dir: string): Promise<boolean> {
+  const real = await realpath(path)
+  const folder = await realpath(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  return folder !== null && (real === folder || real.startsWith(folder + sep))
+}
+
 /**
  * Installs the plugin at `source` (a folder or an archive) into `into`, replacing an earlier install of the same id.
- * `taken` are ids it may not use, such as the built-in plugins'. Returns its manifest.
+ * `taken` are ids it may not use, such as the built-in plugins'. Nothing is installed from inside `models`, the models
+ * folder: model sites download into it, so a plugin there is one a page fetched, not one the user picked, and
+ * installing it would let a page run code. Returns its manifest.
  */
-export async function installPlugin(source: string, into: string, taken: ReadonlySet<string>): Promise<Manifest> {
+export async function installPlugin(
+  source: string,
+  into: string,
+  taken: ReadonlySet<string>,
+  options: { models?: string } = {},
+): Promise<Manifest> {
+  if (options.models !== undefined && (await isInside(source, options.models))) throw new Error('不能从模型库文件夹安装插件')
   const staging = await mkdtemp(join(tmpdir(), 'picreation-plugin-'))
   try {
     let root = source

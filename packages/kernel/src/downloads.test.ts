@@ -193,6 +193,24 @@ describe('Downloads', () => {
     expect(JSON.stringify(queue.list())).not.toContain('secret')
   })
 
+  it.each<[string, string, boolean]>([
+    ['done', sha256, false],
+    ['cancelled', sha256, false],
+    ['failed', 'f'.repeat(64), true],
+  ])('drops a download’s headers once it is done or cancelled and keeps them when it failed (%s)', async (state, checksum, kept) => {
+    hold = state === 'cancelled'
+    const { queue, until } = await open()
+    const id = queue.add('test', request('private', { sha256: checksum, headers: { [base]: { cookie: 'session=secret' } } }))
+    if (state === 'cancelled') {
+      await until((list) => list[0]!.bytes >= CHUNK)
+      await queue.cancel(id)
+    }
+    await queue.finished(id).catch(() => undefined)
+    expect(queue.list()[0]!.state).toBe(state)
+    await queue.close()
+    expect((await readFile(join(dir, 'downloads.json'), 'utf8')).includes('session=secret')).toBe(kept)
+  })
+
   it('keeps only canonical URLs, so a download resumed after a restart takes the mirrors of then', async () => {
     hold = true
     const first = await open(viaMirror)

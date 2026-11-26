@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { API_VERSION } from '@picreation/plugin-api'
@@ -46,5 +46,25 @@ describe('installPlugin', () => {
     await plugin(join(dir, 'src'), id)
     await expect(installPlugin(join(dir, 'src'), join(dir, 'installed'), taken)).rejects.toThrow(message)
     await expect(readFile(join(dir, 'installed', id, 'manifest.json'))).rejects.toThrow()
+  })
+
+  it.each([
+    ['a folder in it', () => join(dir, 'models', 'site', 'tool')],
+    ['an archive in it', () => join(dir, 'models', 'site', 'tool.tar.gz')],
+    ['a symlink elsewhere to a folder in it', () => join(dir, 'link')],
+  ])('refuses to install a plugin from inside the models folder: %s', async (_, source) => {
+    await plugin(join(dir, 'models', 'site', 'tool'), 'someone.tool')
+    execFileSync('tar', ['-czf', join(dir, 'models', 'site', 'tool.tar.gz'), '-C', join(dir, 'models', 'site'), 'tool'])
+    await symlink(join(dir, 'models', 'site', 'tool'), join(dir, 'link'), 'junction') // junctions need no extra rights on Windows
+    await expect(installPlugin(source(), join(dir, 'installed'), new Set(), { models: join(dir, 'models') })).rejects.toThrow(
+      '不能从模型库文件夹安装插件',
+    )
+    await expect(readFile(join(dir, 'installed', 'someone.tool', 'manifest.json'))).rejects.toThrow()
+  })
+
+  it('installs from beside the models folder when that folder is not there yet', async () => {
+    await plugin(join(dir, 'src'), 'someone.tool')
+    await installPlugin(join(dir, 'src'), join(dir, 'installed'), new Set(), { models: join(dir, 'models') })
+    expect(await readFile(join(dir, 'installed', 'someone.tool', 'marker.txt'), 'utf8')).toBe('1.0.0')
   })
 })

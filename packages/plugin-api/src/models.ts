@@ -117,7 +117,8 @@ export interface DownloadRequest {
   priority?: number
   /**
    * By origin (`https://huggingface.co`), each the origin of one of `urls`: sent only to that origin, never to a mirror,
-   * and no more once a redirect leaves it, e.g. Authorization or Cookie. Kept with the queue, never logged or shown.
+   * and no more once a redirect leaves it, e.g. Authorization or Cookie. Kept with the queue until the download is
+   * done or cancelled (a failed one keeps them to be resumed), never logged or shown.
    */
   headers?: Record<string, Record<string, string>>
   /** For a download `into` the models: what the library should know of it once it is there. */

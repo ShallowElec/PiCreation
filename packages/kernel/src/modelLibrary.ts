@@ -12,9 +12,9 @@ import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
-import { classifyFile, classifyFolder, familyOrder, FORMATS, type Family } from './classify'
+import { classifyFile, classifyFolder, familyOrder, type Family } from './classify'
 import { writeAtomic } from './project'
-import { cardSchema, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
+import { cardSchema, MODEL_FORMATS, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
 import { findToolFolders, usualPlaces } from './toolFolders'
 
 const kindSchema = z.enum([
@@ -358,7 +358,7 @@ export class ModelLibrary {
         if (!info) {
           if (root.path !== this.dir) this.#missing.add(root.path)
         } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen, order)
-        else if (FORMATS[extname(root.path).toLowerCase()])
+        else if (MODEL_FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
       // A family added or gone, with a new version of the app or a plugin turned on or off, may name them otherwise.
@@ -431,7 +431,7 @@ export class ModelLibrary {
       if (entry.name.startsWith('.')) continue
       const path = join(dir, entry.name)
       if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen, families)
-      else if (entry.isFile() && FORMATS[extname(entry.name).toLowerCase()]) {
+      else if (entry.isFile() && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
         const info = await stat(path).catch(() => null)
         if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
       }
