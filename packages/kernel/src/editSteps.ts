@@ -1,8 +1,9 @@
 /**
  * The edit steps plugins contribute, as the kernel checks and runs them. A stored step's kind names its plugin and the
  * step (`<plugin>:<step>`). The plugin's process plans and runs it (target `editStep:<step>`) and asks the kernel for
- * the redraws and engine calls a run makes, under the run's id, so they end with the run and are cancelled with it.
- * Files pass by path, and everything a run writes lies in a folder of its own, which goes once its outputs are stored.
+ * the redraws and engine calls a run makes, under the run's id, so they end with the run and are cancelled with it, and
+ * what they cost is what the run is charged. Files pass by path, and everything a run writes lies in a folder of its
+ * own, which goes once its outputs are stored.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -83,9 +84,11 @@ export interface StepHooks {
   progress(progress: RunProgress): void
   /**
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
-   * `step` has the settings and version that ran, which differ from the saved ones when those were migrated.
+   * `step` has the settings and version that ran, which differ from the saved ones when those were migrated. `spent`
+   * is what the step cost, by currency, the figure to record rather than the outputs' own `cost`: what the kernel paid
+   * for its engine calls, or what the plugin says its outputs cost where that is more.
    */
-  store(step: ContributedStep, made: StepMade, input: string): Promise<StepInput>
+  store(step: ContributedStep, made: StepMade, input: string, spent: Cost[]): Promise<StepInput>
 }
 
 /** Calls `method` of edit step `step` in plugin `plugin`'s process. */
@@ -108,7 +111,7 @@ export interface StepRuns {
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
-  backends: Pick<Backends, 'checkTask' | 'task' | 'redraw'>
+  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'task' | 'redraw'>
   codec: Codec
   /** The file of a project asset; null when the project has none of that id. */
   assetPath(asset: string): string | null
@@ -117,6 +120,8 @@ export interface EditStepsDeps {
 /** A plan or a migration is quick work; a plugin that takes longer is stuck, and its card says so. */
 const ASK_TIMEOUT_MS = 3_000
 const UNRESPONSIVE = '插件无响应'
+/** The tasks `ctx.redraw` runs, which a plan's calls for them are checked as: on the model that runs them, tile by tile. */
+const REDRAWS = new Set(['image-to-image', 'inpaint'])
 
 const size = { width: z.int().positive(), height: z.int().positive(), duration: z.number().positive().optional() }
 /** A runner's plan, as the plugin's process answers it; that process is not trusted to keep to the types. */
@@ -129,6 +134,7 @@ const planSchema = z.object({
       ...size,
       count: z.int().min(1).max(8).optional(),
       masked: z.boolean().optional(),
+      mask: z.string().min(1).optional(),
       model: z.string().min(1).optional(),
     }),
   ),
@@ -176,8 +182,11 @@ interface RunScope {
   input: StepMedia
   assets: string[]
   recipe: Recipe
+  /** Aborts when the run is cancelled or ends, so no engine call outlives it. */
   signal: AbortSignal
   progress(progress: Progress): void
+  /** What its engine calls cost so far. */
+  spent: Cost[]
 }
 
 export class EditSteps implements StepRuns {
@@ -229,16 +238,29 @@ export class EditSteps implements StepRuns {
       const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
       const dir = await mkdtemp(join(tmpdir(), 'picreation-step-'))
       const run = randomUUID()
-      const assets = Object.values(prepared.call.assets)
-      this.#runs.set(run, { plugin: prepared.plugin, dir, input: media, assets, recipe: job.recipe, signal: hooks.signal, progress })
+      const ended = new AbortController()
+      const scope: RunScope = {
+        plugin: prepared.plugin,
+        dir,
+        input: media,
+        assets: Object.values(prepared.call.assets),
+        recipe: job.recipe,
+        signal: AbortSignal.any([hooks.signal, ended.signal]),
+        progress,
+        spent: [],
+      }
+      this.#runs.set(run, scope)
       try {
         const made = await this.#d.invoke(prepared.plugin, prepared.step, 'run', [prepared.call, { run, dir } satisfies StepRunScope], {
           signal: hooks.signal,
           progress: (kind, value) => kind === 'progress' && progress(value as Progress),
         })
+        const valid = validMade(made, dir)
         const ran = { ...step, version: prepared.version, settings: prepared.settings }
-        input = await hooks.store(ran, validMade(made, dir), input.asset)
+        input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid))
       } finally {
+        // A call the plugin left running would go on spending, and writing into a folder that is about to go.
+        ended.abort(new Error('这次编辑已经结束'))
         this.#runs.delete(run)
         await rm(dir, { recursive: true, force: true })
       }
@@ -253,10 +275,13 @@ export class EditSteps implements StepRuns {
   async redraw(plugin: string, run: string, r: RedrawRequest): Promise<Drawn[]> {
     const scope = this.#scope(plugin, run)
     const { codec } = this.#d
-    const [input, mask] = await Promise.all([codec.read(readable(scope, r.input)), r.mask ? codec.read(readable(scope, r.mask)) : null])
+    const files = runFiles(scope)
+    const [input, mask] = await Promise.all([codec.read(readable(files, r.input)), r.mask ? codec.read(readable(files, r.mask)) : null])
     const recipe = r.model ? { ...scope.recipe, model: r.model } : scope.recipe
     const spec = { input, mask, prompt: r.prompt, strength: r.strength, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
     const drawn = await this.#d.backends.redraw(recipe, spec, codec, scope.signal, scope.progress)
+    scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
+    scope.signal.throwIfAborted()
     return Promise.all(
       drawn.map(async ({ bitmap, seed, cost }) => {
         const file = join(scope.dir, `drawn-${randomUUID()}.png`)
@@ -269,7 +294,8 @@ export class EditSteps implements StepRuns {
   /** Any other engine task for a run, through the backends; it writes into a folder inside the run's. */
   async engine(plugin: string, run: string, task: string, r: TaskRequest): Promise<Made> {
     const scope = this.#scope(plugin, run)
-    for (const file of r.media ?? []) readable(scope, file)
+    const files = runFiles(scope)
+    for (const file of r.media ?? []) readable(files, file)
     const dir = await mkdtemp(join(scope.dir, 'engine-'))
     const call = {
       task,
@@ -284,7 +310,9 @@ export class EditSteps implements StepRuns {
       ...((r.duration ?? scope.input.duration) === undefined ? {} : { duration: r.duration ?? scope.input.duration }),
       ...(r.seed === undefined ? {} : { seed: r.seed }),
     }
-    return this.#d.backends.task(call, dir, scope.signal, scope.progress)
+    const made = await this.#d.backends.task(call, dir, scope.signal, scope.progress)
+    if (made.cost) scope.spent.push(made.cost)
+    return made
   }
 
   #scope(plugin: string, run: string): RunScope {
@@ -329,10 +357,18 @@ export class EditSteps implements StepRuns {
     const base = { id: step.id, output: plan.output, ...shown }
     const blocker = plan.blocker ?? sizeBlocker(plan.output)
     if (blocker) return { check: { ...base, blocker, costs: [] }, output }
+    // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
+    const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
       const results = await Promise.all(
-        plan.calls.map((c) =>
-          this.#d.backends.checkTask({
+        plan.calls.map(async (c) => {
+          if (REDRAWS.has(c.task)) {
+            // As `redraw` runs it: on the call's model or else the recipe's, with the tiles it would draw.
+            const recipe = c.model ? { ...job.recipe, model: c.model } : job.recipe
+            const mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
+            return this.#d.backends.checkRedraw(recipe, c, mask, !!mask || !!c.masked || c.task === 'inpaint')
+          }
+          return this.#d.backends.checkTask({
             task: c.task,
             recipe: job.recipe,
             kind,
@@ -340,8 +376,8 @@ export class EditSteps implements StepRuns {
             height: c.height,
             ...(c.model ? { model: c.model } : {}),
             ...(c.duration === undefined ? {} : { duration: c.duration }),
-          }),
-        ),
+          })
+        }),
       )
       const refused = results.find((r) => !r.ok)
       // A call that makes several variants at once is charged for each of them.
@@ -430,11 +466,25 @@ function splitKind(kind: string): [string, string] {
   return at < 0 ? [kind, ''] : [kind.slice(0, at), kind.slice(at + 1)]
 }
 
-/** `file` when the run may hand it to an engine: its input, a file its settings name, or one in its folder. */
-function readable(scope: RunScope, file: string): string {
-  const same = (other: string) => resolve(other) === resolve(file)
-  if (same(scope.input.path) || scope.assets.some(same) || inside(scope.dir, file)) return file
+/** The files a run may hand to an engine: its input, the files its settings name, and any in its folder. */
+const runFiles = (scope: RunScope) => ({ paths: [scope.input.path, ...scope.assets], dir: scope.dir })
+
+/** `file` when it is one of `files`, or inside their folder. */
+function readable(files: { paths: string[]; dir?: string }, file: string): string {
+  if (files.paths.some((p) => resolve(p) === resolve(file)) || (files.dir !== undefined && inside(files.dir, file))) return file
   throw new Error('编辑步骤只能使用它的输入、它设置里的文件和它自己文件夹里的文件')
+}
+
+/**
+ * What a run is charged, by currency: what the kernel paid for its engine calls, or what the plugin says its outputs
+ * cost where that is more. A plugin can add what it spent elsewhere, but never take off what the kernel saw it spend.
+ */
+function charged(spent: Cost[], made: StepMade): Cost[] {
+  const amounts = new Map(sumCosts(spent).map((c) => [c.currency, c.amount]))
+  for (const c of sumCosts(made.outputs.flatMap((o) => (o.cost ? [o.cost] : [])))) {
+    amounts.set(c.currency, Math.max(amounts.get(c.currency) ?? 0, c.amount))
+  }
+  return [...amounts].map(([currency, amount]) => ({ amount, currency }))
 }
 
 /** What a run made, refused when it is not what a runner answers or names a file outside the run's folder. */

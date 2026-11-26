@@ -1,21 +1,32 @@
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { EditStepContribution, Made, StepCall } from '@picreation/plugin-api'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
-import { codec } from './codec'
+import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { defaultRecipe } from './shared/image'
 
+const PLUGIN = 'acme.steps'
+/** The project's assets: the picture edited, a mask and another picture, 8×6 each. */
+const ROOT = mkdtempSync(join(tmpdir(), 'picreation-steps-test-'))
+const MASK = `${'a'.repeat(64)}.png`
+const picture = { width: 8, height: 6, data: new Uint8Array(8 * 6 * 4).fill(255) }
+
+beforeAll(async () => {
+  await Promise.all(['base.png', MASK, 'other.png'].map((name) => writePicture(picture, join(ROOT, name))))
+})
+
 afterEach(() => {
   vi.useRealTimers()
 })
 
-const PLUGIN = 'acme.steps'
-const ROOT = '/project/assets'
-const MASK = `${'a'.repeat(64)}.png`
+afterAll(() => rm(ROOT, { recursive: true, force: true }))
 const recipe = defaultRecipe(
   { model: 'm', tier: 'high', width: 1024, height: 768, count: 1 },
   { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
@@ -94,7 +105,7 @@ const doubles: Handler = ([call, scope]) => {
 }
 /** Stores each step's output as the asset `<step id>.png`. */
 const storing = () =>
-  vi.fn(async (s: ContributedStep, made: { outputs: { width: number; height: number }[] }, _input: string) => ({
+  vi.fn(async (s: ContributedStep, made: { outputs: { width: number; height: number }[] }, _input: string, _spent: Cost[]) => ({
     asset: `${s.id}.png`,
     kind: 'image' as const,
     width: made.outputs[0]?.width ?? 0,
@@ -146,6 +157,30 @@ describe('EditSteps.check', () => {
     expect(check).toMatchObject({ costs: [{ amount: 0.75, currency: 'USD' }], runs: 'fal · BiRefNet' })
     expect(check?.blocker).toBeUndefined()
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
+  })
+
+  it.each([
+    ['on the recipe’s model, all of the picture', { task: 'image-to-image' }, 'm', null, false],
+    ['on the model the call names', { task: 'image-to-image', model: 'x' }, 'x', null, false],
+    ['through the mask it names', { task: 'inpaint', mask: join(ROOT, MASK) }, 'm', 8, true],
+    ['through a mask not known yet', { task: 'inpaint' }, 'm', null, true],
+  ])('checks a plan’s redraw as a run draws it: %s', async (_, call, model, maskWidth, masked) => {
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
+    const plan = () => ({ output: { width: 8, height: 6 }, calls: [{ ...call, width: 8, height: 6 }] })
+    await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
+    const [recipeUsed, size, mask, maskedUsed] = checkRedraw.mock.calls[0] ?? []
+    expect([recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
+  })
+
+  it('blocks a plan’s redraw through a file the step may not read', async () => {
+    const checkRedraw = vi.fn(async () => ({ ok: true }))
+    const plan = () => ({
+      output: { width: 8, height: 6 },
+      calls: [{ task: 'inpaint', mask: join(ROOT, 'other.png'), width: 8, height: 6 }],
+    })
+    const [check] = await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
+    expect(check?.blocker).toMatch(/^编辑步骤只能使用/)
+    expect(checkRedraw).not.toHaveBeenCalled()
   })
 
   it('checks a step saved at an older version with its settings migrated, and shows those', async () => {
@@ -237,6 +272,111 @@ describe('EditSteps.run', () => {
     abort.abort(new Error('已取消'))
     await expect(running).rejects.toThrow('已取消')
     expect(engineSignal?.aborted).toBe(true)
+  })
+
+  it('stops an engine call still running when its run ends', async () => {
+    let engineSignal: AbortSignal | undefined
+    const task = vi.fn(
+      (_call: unknown, _dir: string, signal: AbortSignal) =>
+        new Promise<Made>((_, reject) => {
+          engineSignal = signal
+          signal.addEventListener('abort', () => reject(signal.reason as Error))
+        }),
+    )
+    const steps: EditSteps = editSteps(
+      {
+        // The plugin starts a call and answers without waiting for it.
+        'cut.run': async (args) => {
+          steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await vi.waitFor(() => expect(task).toHaveBeenCalled())
+          return doubles(args)
+        },
+      },
+      { task },
+    )
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing() })
+    expect(engineSignal?.aborted).toBe(true)
+  })
+
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  it.each([
+    ['no cost', undefined, 0.25],
+    ['less than they cost', usd(0.1), 0.25],
+    ['more than they cost', usd(1), 1],
+  ])('charges a run at least what its engine calls cost, when its plugin reports %s', async (_, claimed, amount) => {
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [], cost: usd(0.25) }))
+    const store = storing()
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          const made = doubles(args) as StepMade
+          return { outputs: made.outputs.map((o) => ({ ...o, ...(claimed ? { cost: claimed } : {}) })) }
+        },
+      },
+      { task },
+    )
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store })
+    expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
+  })
+
+  it.each([
+    ['its input', () => join(ROOT, 'base.png'), true],
+    ['a file its settings name', () => join(ROOT, MASK), true],
+    ['a file in its own folder', (dir: string) => join(dir, 'drawn.png'), true],
+    ['another asset of the project', () => join(ROOT, 'other.png'), false],
+    ['a file elsewhere', () => '/etc/hosts', false],
+  ])('a run’s engine calls take only its own files: %s', async (_, file, allowed) => {
+    const redraw = vi.fn(async () => [])
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
+    const outcomes: string[] = []
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const { run, dir } = args[1] as StepRunScope
+          const path = file(dir)
+          if (path.startsWith(dir)) await writePicture(picture, path)
+          const asks = [
+            steps.redraw(PLUGIN, run, { input: path, prompt: '', strength: 0.5, seed: null }),
+            steps.engine(PLUGIN, run, 'segment', { media: [path] }),
+          ]
+          for (const ask of asks)
+            outcomes.push(
+              await ask.then(
+                () => 'taken',
+                (error: Error) => error.message,
+              ),
+            )
+          return doubles(args)
+        },
+      },
+      { redraw, task },
+    )
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing() })
+    const refused = '编辑步骤只能使用它的输入、它设置里的文件和它自己文件夹里的文件'
+    expect(outcomes).toEqual(Array(2).fill(allowed ? 'taken' : refused))
+    expect([redraw.mock.calls.length, task.mock.calls.length]).toEqual(allowed ? [1, 1] : [0, 0])
+  })
+
+  it('reads the files a redraw names, draws on the model it asks for, and leaves what it draws in the run’s folder', async () => {
+    const redraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['redraw']>) => [{ bitmap: picture, seed: 7 }])
+    let found: { inFolder: boolean; width: number; read: number } | undefined
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const [call, { run, dir }] = args as [StepCall, StepRunScope]
+          const request = { input: call.input.path, mask: call.assets.mask ?? '', prompt: '海', strength: 0.5, seed: 3, model: 'x' }
+          const [drawn] = await steps.redraw(PLUGIN, run, request)
+          if (drawn) found = { inFolder: drawn.file.startsWith(`${dir}/`), width: drawn.width, read: (await codec.read(drawn.file)).width }
+          return doubles(args)
+        },
+      },
+      { redraw },
+    )
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing() })
+    const [recipeUsed, spec] = redraw.mock.calls[0] ?? []
+    expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
+    expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
   })
 
   it('refuses an output outside the run’s folder', async () => {

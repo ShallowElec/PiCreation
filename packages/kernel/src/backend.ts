@@ -24,7 +24,7 @@ import type {
 } from '@picreation/plugin-api'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
-import { capabilitiesOf, type Input, type Recipe } from './shared/image'
+import { capabilitiesOf, sumCosts, type Input, type Recipe } from './shared/image'
 import { entryFor, familyOf } from './shared/models'
 import { outputSize, type Size, type Step } from './shared/steps'
 import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
@@ -32,6 +32,7 @@ import {
   engineLimits,
   redraw,
   redrawPasses,
+  redrawPlan,
   type Engine,
   type EngineAsk,
   type EngineLimits,
@@ -525,6 +526,48 @@ export class Backends {
   }
 
   /**
+   * Whether `redraw` would draw a picture of `size` again on `recipe`'s model, through `mask` when it is given, what all
+   * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `masked` with no mask is a
+   * redraw through a mask not known yet, so all of the picture counts as its region.
+   */
+  async checkRedraw(recipe: Recipe, size: Size, mask: Bitmap | null, masked = mask !== null): Promise<CheckResult & { runs?: string }> {
+    const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
+    const blocker = redrawBlocker(catalog, recipe.model, masked)
+    if (blocker) return { ok: false, reason: blocker }
+    if (mask && (mask.width !== size.width || mask.height !== size.height)) {
+      return { ok: false, reason: `遮罩是 ${mask.width}×${mask.height}，图片是 ${size.width}×${size.height}` }
+    }
+    const limits = this.#limits(recipe.model)
+    const plan = mask ? redrawPasses(size, mask, limits) : redrawPlan(size, masked ? { x: 0, y: 0, ...size } : null, limits)
+    if (typeof plan === 'string') return { ok: false, reason: plan }
+    // Calls of one size cost the same, so each size is asked once: an upscale may draw hundreds of tiles.
+    const sizes = new Map<string, { size: Size; calls: number }>()
+    for (const pass of plan) {
+      const key = `${pass.size.width}×${pass.size.height}`
+      sizes.set(key, { size: pass.size, calls: (sizes.get(key)?.calls ?? 0) + 1 })
+    }
+    const ask = { prompt: recipe.prompt, strength: 1, seed: null }
+    const dir = join(tmpdir(), 'picreation-check')
+    const results = await Promise.all(
+      [...sizes.values()].map(async ({ size: s, calls: n }) => ({
+        result: await calls.check(backend, editRequest(recipe, ask, s, masked, dir), credentials),
+        n,
+      })),
+    )
+    const runs = this.#runs(backend, catalog.models.find((m) => m.id === recipe.model)?.name ?? recipe.model)
+    const refused = results.find(({ result }) => !result.ok)
+    if (refused) return { ...refused.result, runs }
+    // One redraw's calls all go to one model, which charges in one currency.
+    const [cost] = sumCosts(results.flatMap(({ result, n }) => (result.cost ? [{ ...result.cost, amount: result.cost.amount * n }] : [])))
+    return { ok: true, ...(cost ? { cost } : {}), runs }
+  }
+
+  /** Who runs a call, as the user reads it: 「后端 · 模型」. */
+  #runs(backend: string, model: string): string {
+    return `${this.#declared.find((d) => d.id === backend)?.name ?? backend} · ${model}`
+  }
+
+  /**
    * Whether a task would run, what it would cost, and who would run it (`runs`, as 「后端 · 模型」); a task no backend
    * can do now is refused with the reason.
    */
@@ -533,8 +576,7 @@ export class Backends {
     if (typeof chosen === 'string') return { ok: false, reason: chosen }
     const { ready, model } = chosen
     const request = taskRequest(call, ready.catalog, model, join(tmpdir(), 'picreation-check'))
-    const runs = `${this.#declared.find((d) => d.id === ready.backend)?.name ?? ready.backend} · ${model.name}`
-    return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs }
+    return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
   }
 
   /** Runs a task on the model `checkTask` names, into `dir`, an empty folder the caller owns and later removes. */
