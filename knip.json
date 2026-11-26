@@ -8,6 +8,9 @@
     "packages/agent": {
       "entry": ["**/*.test.ts"]
     },
+    "packages/kernel": {
+      "entry": ["test/*.mjs"]
+    },
     "plugins/*": {
       "entry": ["host/index.ts", "test/*.mjs"]
     }
