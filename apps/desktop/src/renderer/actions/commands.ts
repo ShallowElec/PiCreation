@@ -1,9 +1,10 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Outcome, Undone } from '@picreation/core'
+import type { Outcome, ProjectDocument, Undone } from '@picreation/core'
 import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { api } from '../bridge'
 import { assetsOf, placed, type Copied } from '../canvas/clipboard'
+import { tidyMoves, type TidyTarget } from '../canvas/tidy'
 import { noteSent, type Store } from '../store'
 import { toast } from '../toast'
 
@@ -139,6 +140,13 @@ export const setCurrent = (id: string, index: number) => send('node.setParams', 
 export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
+
+/** Tidies `target` (canvas/tidy.ts) as one undoable step, or says why it cannot. */
+export function tidy(doc: ProjectDocument, target: TidyTarget): void {
+  const moves = tidyMoves(doc, target)
+  if (!moves) toast('分组放不下整理后的图片，先把分组拉大一些')
+  else if (moves.length) void move(moves)
+}
 
 /**
  * Undoes the newest step and tells what it left alone: the person's later edits it kept, or why it did not happen.

@@ -42,6 +42,7 @@ export function BarsLayer({
   membersOf,
   group,
   compare,
+  tidy,
 }: {
   store: Store
   view: View
@@ -78,6 +79,7 @@ export function BarsLayer({
   membersOf(id: string): string[]
   group(): void
   compare(): void
+  tidy(): void
 }) {
   const soloRect = solo && !depth && !draft ? rectOf(solo) : null
   const edited = editing ? byId.get(editing.node) : undefined
@@ -116,7 +118,7 @@ export function BarsLayer({
       {guides && <Guides guides={guides} />}
       {quiet && multiple.length >= 2 && multipleBox && (
         <ClearOfStatus view={view} box={multipleBox} members={multiple}>
-          <SelectionBar store={store} items={multiple} onGroup={group} onCompare={compare} />
+          <SelectionBar store={store} items={multiple} onGroup={group} onCompare={compare} onTidy={tidy} />
         </ClearOfStatus>
       )}
       {/* The bar counts and runs the pictures inside; a card there is neither. */}

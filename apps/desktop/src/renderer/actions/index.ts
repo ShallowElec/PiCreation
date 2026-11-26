@@ -18,6 +18,7 @@ export {
   setCurrent,
   setRecipe,
   setSteps,
+  tidy,
   undo,
 } from './commands'
 export { components, downloads, library, models } from './library'
