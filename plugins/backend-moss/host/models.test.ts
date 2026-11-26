@@ -88,6 +88,19 @@ describe('choicesFrom', () => {
     expect(found.skipped[0]).toContain('文本编码器')
   })
 
+  it('names the file of each choice, and MOSS-Image as the family of its models', () => {
+    const found = choicesFrom(bundles, [
+      file('/m/moss_image_sft_int8.safetensors', { kind: 'dit', tiers: ['high'] }),
+      file('/m/detail.safetensors', { kind: 'lora' }),
+    ])
+    expect(found.models.map((m) => [m.file, m.family])).toEqual([
+      ['/m/MOSS-Image/base', 'moss-image'],
+      ['/m/MOSS-Image/sft', 'moss-image'],
+      ['/m/moss_image_sft_int8.safetensors', 'moss-image'],
+    ])
+    expect(found.loras.map((l) => l.file)).toEqual(['/m/detail.safetensors'])
+  })
+
   it('names a LoRA with a generic file name after its folder, and keeps edit adapters for references', () => {
     const found = choicesFrom(bundles, [
       file('/m/beauty-lora/pytorch_lora_weights.safetensors', { kind: 'lora' }),

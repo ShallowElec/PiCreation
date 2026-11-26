@@ -18,12 +18,14 @@ import type {
   Made,
   MediaKind,
   ModelChoice,
+  ModelEntry,
   Output,
   Progress,
 } from '@picreation/plugin-api'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PluginSetting } from './shared/api'
 import { capabilitiesOf, type Input, type Recipe } from './shared/image'
+import { entryFor, familyOf } from './shared/models'
 import { outputSize, type Size, type Step } from './shared/steps'
 import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
 import { engineLimits, redraw, redrawPasses, type Engine, type EngineAsk, type EngineLimits, type Pass, type Redrawn } from './redraw'
@@ -304,6 +306,8 @@ export class Backends {
   /** The backends that have reported at least once; one that later drops out is not starting again. */
   readonly #reported = new Set<string>()
   readonly #libraries = new Map<string, LibraryState>()
+  /** The app's model library, which tells the hash and family of a model whose file a backend names. */
+  #files: ModelEntry[] = []
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
@@ -349,6 +353,12 @@ export class Backends {
     if (backend === this.#active) this.#emit()
   }
 
+  /** The app's model library changed. */
+  libraryModels(models: ModelEntry[]): void {
+    this.#files = models
+    this.#emit()
+  }
+
   /** Acts on the active backend's library. */
   libraryCall(method: LibraryMethod, args: unknown[]): Promise<void> {
     if (!this.#calls || !this.#libraries.has(this.#active)) throw new Error('这个后端没有可管理的引擎和模型')
@@ -392,7 +402,18 @@ export class Backends {
     const starting = declared !== undefined && !this.#reported.has(this.#active)
     const others = !starting ? this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready) : []
     const models = [{ id: this.#active, catalog }, ...others.map((d) => ({ id: d.id, catalog: this.#catalogOf(d.id) }))].flatMap(
-      ({ id, catalog: c }) => c.models.map((m) => ({ ...m, capabilities: m.capabilities ?? c.capabilities, backend: id })),
+      ({ id, catalog: c }) =>
+        c.models.map((m) => {
+          const sha256 = m.file === undefined ? undefined : entryFor(this.#files, m.file)?.sha256
+          const family = familyOf(m, this.#files)
+          return {
+            ...m,
+            capabilities: m.capabilities ?? c.capabilities,
+            backend: id,
+            ...(sha256 ? { sha256 } : {}),
+            ...(family ? { family } : {}),
+          }
+        }),
     )
     return {
       ...catalog,
@@ -401,6 +422,7 @@ export class Backends {
       name: declared?.name ?? this.#active,
       backends: this.#declared.map((d) => {
         const c = this.#catalogs.get(d.id)
+        const { vaes, loras, samplers, schedulers, controls } = this.#catalogOf(d.id)
         const missing = this.#credentials(d.plugin).missing
         return {
           id: d.id,
@@ -409,6 +431,7 @@ export class Backends {
           ready: c?.ready ?? false,
           ...(c?.cloud ? { cloud: true } : {}),
           ...(missing ? { missing } : {}),
+          offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),
       settings: declared ? this.#settings(declared.plugin) : [],

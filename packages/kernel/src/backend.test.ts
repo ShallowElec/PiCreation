@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice } from '@picreation/plugin-api'
+import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import { newEdit, type Step } from './shared/steps'
@@ -217,6 +217,68 @@ describe('Backends', () => {
       backends.catalog('cloud', offering('c'))
       expect(listed(backends)).toEqual(['c'])
     })
+  })
+
+  it('gives each model the hash and family the library knows for its file, and each backend its own offers', () => {
+    const backends = new Backends(
+      'local',
+      () => [],
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+    )
+    backends.attach(
+      [
+        { id: 'local', name: '本地', plugin: 'p' },
+        { id: 'cloud', name: '云端', plugin: 'q' },
+      ],
+      {} as BackendCalls,
+    )
+    const offers = { vaes: [], controls: [], schedulers: [] }
+    backends.catalog('local', {
+      ready: true,
+      models: [
+        { id: 'hashed', name: 'a', tiers: [], file: '/copy/a.safetensors' },
+        { id: 'unhashed', name: 'b', tiers: [], file: '/m/b.safetensors', family: 'sdxl' },
+        { id: 'named', name: 'c', tiers: [] },
+      ],
+      capabilities: ['text-to-image'],
+      loras: [{ id: 'detail', name: 'detail' }],
+      samplers: ['euler'],
+      ...offers,
+    })
+    backends.catalog('cloud', {
+      ready: true,
+      models: [{ id: 'flux', name: 'Flux', tiers: [], family: 'flux' }],
+      capabilities: ['text-to-image'],
+      loras: [],
+      samplers: [],
+      ...offers,
+    })
+    const library = [
+      { id: 'sha256:ab', sha256: 'ab', path: '/m/a.safetensors', copies: ['/copy/a.safetensors'], architecture: 'sd1' },
+      { id: 'path:/m/b.safetensors', path: '/m/b.safetensors', copies: [] },
+    ].map((e): ModelEntry => ({
+      kind: 'model',
+      format: 'safetensors',
+      size: 1,
+      modified: 0,
+      downloaded: false,
+      source: {},
+      card: { name: e.id },
+      ...e,
+    }))
+    backends.libraryModels(library)
+    const info = backends.info()
+    expect(info.models.map((m) => [m.id, m.sha256, m.family])).toEqual([
+      ['hashed', 'ab', 'sd1'],
+      ['unhashed', undefined, 'sdxl'],
+      ['named', undefined, undefined],
+      ['flux', undefined, 'flux'],
+    ])
+    expect(info.backends.map((b) => [b.id, b.offers.samplers, b.offers.loras.map((l) => l.id)])).toEqual([
+      ['local', ['euler'], ['detail']],
+      ['cloud', [], []],
+    ])
   })
 
   it('refuses to run until the plugin’s credentials are filled in', async () => {

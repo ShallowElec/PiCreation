@@ -56,8 +56,13 @@ type Kept = Queued & { server: string; managed: boolean; seed: number }
 /**
  * A ComfyUI the plugin installs and runs, as its library shows it, with the address it answers at once started; null
  * when none is installed. `idle` says no run uses it but the one asking, so it may be started again (see managed.ts).
+ * `file` is the model library's file it loads for a name in one of its model folders, since it is given the library's
+ * folders as its own.
  */
-export type Runner = Library & { url(idle: boolean): Promise<string | null> }
+export type Runner = Library & {
+  url(idle: boolean): Promise<string | null>
+  file(folder: string, name: string): string | undefined
+}
 
 /** What the backend needs of its plugin's context. */
 export type Host = Pick<PluginContext, 'credentials' | 'settings'> & { log(message: string, level: LogLevel): void }
@@ -80,6 +85,8 @@ export class ComfyBackend implements Backend {
   readonly #host: Host
   readonly #listeners = new Set<() => void>()
   #offers: Offers | null = null
+  /** The offers are the plugin's own ComfyUI's, whose model folders are the library's. */
+  #managed = false
   #workflows: Workflow[] = []
   #problem: string | undefined = '正在连接 ComfyUI'
   #base = DEFAULT_URL
@@ -97,8 +104,18 @@ export class ComfyBackend implements Backend {
 
   catalog(): BackendCatalog {
     const offers = this.#offers
+    // Another ComfyUI's folders cannot be told from here, so its files stay unnamed.
+    const file = (folder: string, name: string) => {
+      const path = this.#managed ? this.library?.file(folder, name) : undefined
+      return path === undefined ? {} : { file: path }
+    }
     const models: ModelChoice[] = [
-      ...(offers?.checkpoints ?? []).map((name) => ({ id: name, name: name.replace(/\.[^.]+$/, ''), tiers: [] })),
+      ...(offers?.checkpoints ?? []).map((name) => ({
+        id: name,
+        name: name.replace(/\.[^.]+$/, ''),
+        tiers: [],
+        ...file('checkpoints', name),
+      })),
       ...(offers ? this.#workflows : []).map((w) => ({
         id: `${WORKFLOW}${w.path}`,
         name: w.name,
@@ -115,7 +132,7 @@ export class ComfyBackend implements Backend {
       models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
       vaes: (offers?.vaes ?? []).map((id) => ({ id, name: id })),
-      loras: (offers?.loras ?? []).map((id) => ({ id, name: id.replace(/\.[^.]+$/, '') })),
+      loras: (offers?.loras ?? []).map((id) => ({ id, name: id.replace(/\.[^.]+$/, ''), ...file('loras', id) })),
       samplers: offers?.samplers ?? [],
       schedulers: offers?.schedulers ?? [],
       controls: [],
@@ -145,8 +162,11 @@ export class ComfyBackend implements Backend {
     let comfy = this.#comfy(saved || DEFAULT_URL)
     let offers: Offers | null = null
     let problem: string | undefined
+    let managed = false
     try {
-      comfy = this.#comfy((await this.#address(saved, this.#runs === 0)).url)
+      const address = await this.#address(saved, this.#runs === 0)
+      managed = address.managed
+      comfy = this.#comfy(address.url)
       const signal = AbortSignal.timeout(LIST_TIMEOUT_MS)
       const [[checkpoints], [samplers, schedulers], [loras], [vaes]] = await Promise.all([
         comfy.options('CheckpointLoaderSimple', ['ckpt_name'], signal),
@@ -165,6 +185,7 @@ export class ComfyBackend implements Backend {
     const before = JSON.stringify(this.catalog())
     this.#base = comfy.base
     this.#offers = offers
+    this.#managed = managed
     this.#problem = problem
     this.#workflows = workflows
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()

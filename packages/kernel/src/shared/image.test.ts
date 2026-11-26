@@ -1,12 +1,14 @@
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
+import type { BackendInfo } from './api'
 import {
   connectBlocker,
   fitRecipe,
   freshness,
   IMAGE,
   nameFromPrompt,
+  offersFor,
   OUT,
   pastBudget,
   projectCost,
@@ -182,6 +184,31 @@ describe('fitRecipe', () => {
 
   it('leaves a picture’s size alone when its model makes any size', () => {
     expect(fitRecipe({ ...recipe, model: 'v', width: 768, height: 1024 }, catalog)).toMatchObject({ model: 'm', width: 768, height: 1024 })
+  })
+})
+
+describe('offersFor', () => {
+  const offers = (sampler: string) => ({ vaes: [], loras: [], samplers: [sampler], schedulers: [], controls: [] })
+  const info = {
+    id: 'local',
+    ...offers('active'),
+    models: [
+      { id: 'both', backend: 'local' },
+      { id: 'cloud-only', backend: 'cloud' },
+      { id: 'both', backend: 'cloud' },
+    ],
+    backends: [
+      { id: 'local', offers: offers('euler') },
+      { id: 'cloud', offers: offers('cloud-sampler') },
+    ],
+  } as unknown as BackendInfo
+
+  it.each([
+    ['the active backend’s for a model it runs', 'both', 'euler'],
+    ['another backend’s for a model only it runs', 'cloud-only', 'cloud-sampler'],
+    ['the active backend’s for a model no backend offers', 'gone', 'euler'],
+  ])('are %s', (_, model, sampler) => {
+    expect(offersFor(info, model).samplers).toEqual([sampler])
   })
 })
 

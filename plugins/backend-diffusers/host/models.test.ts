@@ -39,6 +39,14 @@ describe('the models the server can load', () => {
     expect(choicesFrom([entry(rest)]).loras.length).toBe(offered ? 1 : 0)
   })
 
+  it('names the file and family of each model and LoRA, so the app can tell their hashes', () => {
+    const found = choicesFrom([entry({ architecture: 'sdxl' }), entry({ path: '/l', architecture: 'sd1', kind: 'lora' })])
+    expect([...found.models, ...found.loras].map((c) => [c.file, c.family])).toEqual([
+      ['/m', 'sdxl'],
+      ['/l', 'sd1'],
+    ])
+  })
+
   it('names a model by its card and says its family and size', () => {
     const [model] = choicesFrom([entry({ architecture: 'sdxl', card: { name: 'SDXL Turbo' } })]).models
     expect(model).toMatchObject({ id: '/m', name: 'SDXL Turbo', note: 'SDXL · 2.0 GB' })
