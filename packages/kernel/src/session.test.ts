@@ -379,8 +379,8 @@ describe('Session', () => {
   })
 
   it('records on each result when it was stored, how long its request took and what made it', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(1000)
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    vi.setSystemTime(10_000)
     const provenance = {
       app: '0.1.0',
       backend: { id: 'moss', plugin: 'picreation.moss', version: '1.2.0' },
@@ -388,8 +388,11 @@ describe('Session', () => {
     }
     const made = vi.fn(() => provenance)
     const runner = backends.runner(() => null)
-    // The first request takes 600 ms from the start, the second 400 ms from the first one stored.
-    const ends = [1600, 2000]
+    // The first request takes 600 ms from the start, during which the wall clock steps back 5 s; the second takes 400 ms.
+    const steps = [
+      { ms: 600, at: 5600 },
+      { ms: 400, at: 6000 },
+    ]
     const { session, create, idle } = await open(APP_NODE_TYPES, {
       ...backends,
       runner: () => ({
@@ -398,7 +401,8 @@ describe('Session', () => {
           runner.generate(job, {
             ...hooks,
             made: (index, m) => {
-              vi.setSystemTime(ends[index]!)
+              vi.advanceTimersByTime(steps[index]!.ms)
+              vi.setSystemTime(steps[index]!.at)
               return hooks.made(index, m)
             },
           }),
@@ -410,8 +414,8 @@ describe('Session', () => {
     await idle()
     const results = readImage(session.bus.document.nodes[id])?.results ?? []
     expect(results.map((r) => [r.made?.at, r.made?.ms, r.made?.provenance])).toEqual([
-      [1600, 600, provenance],
-      [2000, 400, provenance],
+      [5600, 600, provenance],
+      [6000, 400, provenance],
     ])
     expect(made).toHaveBeenCalledWith(expect.objectContaining({ node: id, recipe: params().recipe }))
   })

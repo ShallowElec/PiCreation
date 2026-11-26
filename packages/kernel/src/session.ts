@@ -273,7 +273,8 @@ export class Session {
     let kept = start
     const run: Run = async (signal, progress, preview) => {
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
-      let since = Date.now()
+      // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
+      let since = performance.now()
       await this.#runner.generate(kept.job, {
         signal,
         progress,
@@ -284,9 +285,8 @@ export class Session {
           this.#keep(kept)
         },
         made: async (index, made) => {
-          const at = Date.now()
-          const results = await this.#store(kept.job, made, at, at - since)
-          since = Date.now()
+          const results = await this.#store(kept.job, made, Date.now(), Math.round(performance.now() - since))
+          since = performance.now()
           kept = { job: kept.job, results: [...kept.results, ...results], index: index + 1 }
           this.#keep(kept)
           const spent = spentOn(kept.results)
