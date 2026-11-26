@@ -3,6 +3,7 @@ export { contributesSchema, KINDS, type ContributionData, type Contributes, type
 export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'
 export { fieldSchema, type Field } from './contributions/fields'
 export { defineKind, type KindDef } from './contributions/kind'
+export { readSite, type Site, type SiteCondition, type SitePage } from './contributions/sites'
 export { mirrorsFileSchema, urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from './contributions/mirrors'
 export {
   assetFields,

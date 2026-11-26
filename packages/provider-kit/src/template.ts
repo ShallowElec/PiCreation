@@ -1,5 +1,6 @@
-/** Reading answers by path, and writing requests from templates; see the format in plugin-api's provider.ts. */
+/** Reading answers by path, and writing requests from templates; see the format in definition.ts. */
 import type { Json } from '@picreation/plugin-api'
+import { TEMPLATE_EXPRESSION, TEMPLATE_FILTER, TEMPLATE_FILTERS } from '@picreation/plugin-api/template'
 
 /** The values at a dotted path, `[]` fanning out over an array's items; null counts as no value. */
 export function select(value: unknown, path: string): unknown[] {
@@ -37,21 +38,79 @@ async function lookup(variables: Record<string, unknown>, name: string): Promise
   return value
 }
 
-const WHOLE = /^\{\{\s*([\w.]+)\s*(\|\s*string\s*)?\}\}$/
-const PART = /\{\{\s*([\w.]+)\s*\}\}/g
+/** The variable holding the tables `table:<name>` looks values up in; no template can name it, as `$` is not in a name. */
+export const TABLES = '$tables'
 
-/** A template filled in; undefined when it is left out because a variable it needs has no value. */
+const FILTERS = new Set(TEMPLATE_FILTERS)
+const WHOLE = new RegExp(`^${TEMPLATE_EXPRESSION}$`)
+const PART = new RegExp(TEMPLATE_EXPRESSION, 'g')
+const FILTER = new RegExp(TEMPLATE_FILTER, 'g')
+
+/** A filter applied to a value; only `default` and `prefix` make a value of none, the others pass none on. */
+async function filter(value: unknown, name: string, argument: string, variables: Record<string, unknown>): Promise<unknown> {
+  if (!FILTERS.has(name)) throw new Error(`unknown template filter ${name}`)
+  if (name === 'default') return value === undefined ? lookup(variables, argument) : value
+  if (name === 'prefix') return value === undefined ? '' : argument + String(value)
+  if (value === undefined) return undefined
+  const text = String(value)
+  switch (name) {
+    case 'string':
+      return text
+    case 'uri':
+      return encodeURIComponent(text)
+    case 'segments':
+      return text.split('/').map(encodeURIComponent).join('/')
+    case 'lower':
+      return text.toLowerCase()
+    case 'trim': {
+      // A loop, not /[\s,]+$/: that regular expression takes quadratic time on a long run of spaces inside an answer.
+      const edge = (at: number) => text[at] === ',' || text[at]?.trim() === ''
+      let start = 0
+      let end = text.length
+      while (start < end && edge(start)) start++
+      while (end > start && edge(end - 1)) end--
+      return text.slice(start, end)
+    }
+    case 'number': {
+      const n = typeof value === 'number' ? value : text.trim() === '' ? NaN : Number(text)
+      return Number.isFinite(n) ? n : undefined
+    }
+    case 'first':
+      return Array.isArray(value) ? (value[0] ?? undefined) : value
+    default: {
+      // The key often comes from an answer, so only a table's own keys count, never what every object inherits.
+      const table = (variables[TABLES] as Record<string, Record<string, unknown>> | undefined)?.[argument]
+      const mapped = table && Object.hasOwn(table, text) ? table[text] : undefined
+      return typeof mapped === 'string' ? mapped : undefined
+    }
+  }
+}
+
+/** A variable's value with each of its filters applied in turn. */
+async function evaluate(name: string, filters: string, variables: Record<string, unknown>): Promise<unknown> {
+  let value = await lookup(variables, name)
+  for (const [, filterName = '', argument = ''] of filters.matchAll(FILTER))
+    value = await filter(value, filterName, argument.trim(), variables)
+  return value
+}
+
+/**
+ * A template filled in; undefined when it is left out because a variable it needs has no value.
+ *
+ * Filters, applied left to right: `string` (as text), `uri` (encoded as one URL component), `segments` (a path, each
+ * segment encoded), `lower`, `trim` (spaces and commas at either end), `number` (no value when it is not a number),
+ * `first` (an array's first item), `default:<name>` (that variable when there is no value), `prefix:<text>` (the text
+ * before the value, and empty text, not no value, when there is none) and `table:<name>` (the value looked up in that
+ * table under `TABLES`; no value when the table lacks it).
+ */
 export async function render(template: Json, variables: Record<string, unknown>): Promise<unknown> {
   if (typeof template === 'string') {
     const whole = WHOLE.exec(template)
-    if (whole) {
-      const value = await lookup(variables, whole[1] ?? '')
-      return value !== undefined && whole[2] ? String(value) : value
-    }
+    if (whole) return evaluate(whole[1] ?? '', whole[2] ?? '', variables)
     let missing = false
     const values = await Promise.all(
       [...template.matchAll(PART)].map(async (m) => {
-        const value = await lookup(variables, m[1] ?? '')
+        const value = await evaluate(m[1] ?? '', m[2] ?? '', variables)
         if (value === undefined) missing = true
         return String(value)
       }),
