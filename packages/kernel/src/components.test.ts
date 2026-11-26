@@ -147,6 +147,16 @@ describe('Components', () => {
     expect(await components.need('uv')).toBe('/usr/bin/uv')
   })
 
+  it('asks the driver again when it looks again, so an updated driver counts', async () => {
+    const answers: Record<string, string> = driver('570.86.10')
+    const components = new Components(root, fakeNet(), () => {}, machine([], answers))
+    await components.detect()
+    expect(components.list().find((c) => c.id === 'cuda-13')?.state).toBe('unavailable')
+    Object.assign(answers, driver('580.95.05'))
+    await components.detect()
+    expect(components.list().find((c) => c.id === 'cuda-13')?.state).toBe('missing')
+  })
+
   it('removes only what it downloaded', async () => {
     await mkdir(join(root, 'uv', '0.13.9'), { recursive: true })
     await writeFile(join(root, 'uv', '0.13.9', 'uv'), '')

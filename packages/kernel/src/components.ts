@@ -22,6 +22,7 @@ interface Status {
 
 export class Components {
   readonly #runtimes: Runtime[]
+  readonly #gpu: Pick<Gpu, 'forget'>
   readonly #status = new Map<ComponentId, Status>()
   readonly #changed: (list: ComponentInfo[]) => void
   /** The last look on the machine; `need` waits for it so it never downloads what is there. */
@@ -32,8 +33,9 @@ export class Components {
     net: RuntimeNet,
     changed: (list: ComponentInfo[]) => void,
     machine: Machine = thisMachine,
-    gpu: Pick<Gpu, 'devices'> = new Gpu(machine),
+    gpu: Pick<Gpu, 'devices' | 'forget'> = new Gpu(machine),
   ) {
+    this.#gpu = gpu
     this.#runtimes = runtimes(machine, root, net, gpu)
     this.#changed = changed
     for (const r of this.#runtimes) this.#status.set(r.id, { system: null, ours: null })
@@ -73,8 +75,9 @@ export class Components {
     this.#changed(this.list())
   }
 
-  /** Looks on the machine and in the app's own folder again. */
+  /** Looks on the machine and in the app's own folder again, asking the GPU driver again too. */
   detect(): Promise<void> {
+    this.#gpu.forget()
     this.#detected = Promise.all(
       this.#runtimes.map(async (r) => {
         const s = this.#status.get(r.id)!

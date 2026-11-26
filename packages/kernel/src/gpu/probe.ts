@@ -82,8 +82,8 @@ export async function probeProcesses(m: Machine): Promise<GpuProcess[]> {
 }
 
 /**
- * The machine's GPUs for the kernel's life: what does not change (names, driver, compute capability, total memory) is
- * asked once, the memory in use at every call. A probe that timed out is asked again next time.
+ * The machine's GPUs: what rarely changes (names, driver, compute capability, total memory) is asked once, until
+ * `forget`, the memory in use at every call. A probe that timed out is asked again next time.
  */
 export class Gpu {
   readonly #m: Machine
@@ -91,6 +91,11 @@ export class Gpu {
 
   constructor(m: Machine) {
     this.#m = m
+  }
+
+  /** Asks the driver everything again next time, as after the user updated it. */
+  forget(): void {
+    this.#known = undefined
   }
 
   async devices(): Promise<GpuDevice[]> {
