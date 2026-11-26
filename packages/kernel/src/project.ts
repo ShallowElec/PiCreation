@@ -41,6 +41,9 @@ const fileSchema = z.object({
   }),
 })
 
+/** A project file brought up to the current format and checked; throws for a damaged one or one of a newer format. */
+export const parseProjectFile = (raw: RawProject) => fileSchema.parse(migrate(raw))
+
 /** The image format from the file's first bytes; anything else is not accepted as a picture. */
 function extension(bytes: Uint8Array): string | null {
   const starts = (...sig: number[]) => sig.every((b, i) => bytes[i] === b)
@@ -142,7 +145,7 @@ export class Project {
       return project
     }
     const raw = JSON.parse(text) as RawProject
-    const file = fileSchema.parse(migrate(raw))
+    const file = parseProjectFile(raw)
     const project = new Project(dir, file.name, file.document, app)
     if (raw.version !== FORMAT) {
       await copyFile(join(dir, FILE), join(dir, `project.v${raw.version}.json`))

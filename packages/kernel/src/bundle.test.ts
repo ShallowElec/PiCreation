@@ -1,0 +1,281 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { hasModel, neededModels } from './bundle'
+import { FORMAT } from './formats'
+import { serve } from './http'
+import { createKernel, type Kernel } from './kernel'
+import type { BackendInfo } from './shared/api'
+import type { Principal } from './shared/auth'
+import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
+import { newEdit } from './shared/steps'
+import { ZipWriter } from './zip'
+
+const TOKEN = 'test-token'
+let dir = ''
+let kernel: Kernel
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-bundle-'))
+  kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    backend: 'fake',
+    token: TOKEN,
+  })
+})
+afterEach(async () => {
+  await kernel.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+/** Bytes the project takes for a PNG, told apart by `shade`. */
+const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
+const recipe = (prompt: string): Recipe => ({
+  ...defaultRecipe(
+    { model: 'moss-image', tier: 'high', width: 128, height: 96, count: 1 },
+    { models: [], samplers: [], schedulers: [], capabilities: [], controls: [] },
+  ),
+  prompt,
+  seed: 7,
+})
+
+async function picture(params: Pick<ImageParams, 'results'> & Partial<ImageParams>, x = 0): Promise<string> {
+  const all: ImageParams = { name: '图', recipe: recipe('灯塔'), current: 0, size: 200, steps: [], outputs: {}, ...params }
+  const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x, y: 0 }, params: all } })
+  if (!outcome.ok) throw new Error(outcome.message)
+  return (outcome.result as { id: string }).id
+}
+
+const projects = () => join(dir, 'projects')
+const openDir = async () => (await kernel.session()).project.dir
+const savedDocument = async (project: string) =>
+  (JSON.parse(await readFile(join(project, 'project.json'), 'utf8')) as { document: unknown }).document
+
+/** Exports the open project into a folder of its own and returns the bundle's path. */
+async function exported(): Promise<string> {
+  const out = join(dir, 'out')
+  await mkdir(out, { recursive: true })
+  const { path } = await kernel.exportProject({ folder: out })
+  if (!path) throw new Error('no bundle written')
+  return path
+}
+
+/** Writes a zip of `entries` as a bundle file and returns its path. */
+async function bundleOf(entries: { name: string; data: Uint8Array | string }[]): Promise<string> {
+  const pieces: Uint8Array[] = []
+  const zip = new ZipWriter(async (piece) => void pieces.push(Buffer.from(piece)))
+  for (const { name, data } of entries) await zip.add(name, typeof data === 'string' ? Buffer.from(data) : data)
+  await zip.finish()
+  const path = join(dir, `${randomBytes(4).toString('hex')}.picreation`)
+  await writeFile(path, Buffer.concat(pieces))
+  return path
+}
+
+/** The entries of a small, valid bundle of one picture, with `change` applied. */
+function entries(change: { manifest?: object; project?: object; asset?: Uint8Array; bytes?: number; extra?: string } = {}) {
+  const bytes = png(1)
+  const asset = `${sha(bytes)}.png`
+  const document = { nodes: {}, edges: {} }
+  const manifest = {
+    bundle: 1,
+    app: '1.0.0',
+    format: FORMAT,
+    name: '带来的',
+    exportedAt: 0,
+    assets: [{ id: asset, bytes: change.bytes ?? bytes.length }],
+    models: [],
+    plugins: [],
+  }
+  return [
+    { name: 'picreation-project.json', data: JSON.stringify({ ...manifest, ...change.manifest }) },
+    { name: 'project.json', data: JSON.stringify({ version: FORMAT, app: '1.0.0', name: '带来的', document, ...change.project }) },
+    { name: `assets/${asset}`, data: change.asset ?? bytes },
+    ...(change.extra ? [{ name: change.extra, data: 'x' }] : []),
+  ]
+}
+
+describe('a project bundle', () => {
+  it('round-trips a project through a bundle', async () => {
+    const [first, edited] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
+    const project = await openDir()
+    // A video is put in place as a run puts its output there; pages cannot upload one.
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), randomBytes(5000)])
+    const video = `${sha(mp4)}.mp4`
+    await writeFile(join(project, 'assets', video), mp4)
+    const adjust = { id: 's1', on: true, ...newEdit('adjust') }
+    const output = { asset: edited!, width: 1, height: 1, made: { input: first!, edit: newEdit('adjust') } }
+    const a = await picture({ results: [{ asset: first!, width: 1, height: 1 }], steps: [adjust], outputs: { s1: output } })
+    const videoRecipe = { ...recipe('海浪'), output: 'video' as const }
+    const b = await picture(
+      { recipe: videoRecipe, results: [{ kind: 'video', asset: video, width: 1, height: 1, duration: 1, poster: first! }] },
+      400,
+    )
+    const linked = await kernel.execute({
+      command: 'edge.connect',
+      args: { from: { node: a, port: 'image' }, to: { node: b, port: 'first' } },
+    })
+    if (!linked.ok) throw new Error(linked.message)
+    const ledger = '{"kind":"llm","cost":{"amount":0.01,"currency":"USD"}}\n{"kind":"tool"}\n'
+    await mkdir(join(project, 'agent'))
+    await writeFile(join(project, 'agent', 'ledger.jsonl'), ledger)
+
+    const report = await kernel.importProject({ path: await exported() })
+    expect(report.dir).not.toBe(project)
+    expect(await openDir()).toBe(report.dir)
+    expect(await savedDocument(report.dir)).toEqual(await savedDocument(project))
+    for (const asset of [first!, edited!, video]) {
+      expect(await readFile(join(report.dir, 'assets', asset))).toEqual(await readFile(join(project, 'assets', asset)))
+    }
+    expect(await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).toBe(ledger)
+    expect(report.pictures).toBe(2)
+  })
+
+  it('leaves unused files out of a bundle', async () => {
+    const [used] = await Promise.all([kernel.importImage(png(1)), kernel.importImage(png(2))])
+    await picture({ results: [{ asset: used!, width: 1, height: 1 }] })
+    const { dir: imported } = await kernel.importProject({ path: await exported() })
+    expect(await readdir(join(imported, 'assets'))).toEqual([used])
+  })
+
+  it.each([
+    ['an entry the manifest does not list', () => bundleOf(entries({ extra: 'notes.txt' })), /清单上没有/],
+    ['a path that leaves the folder', () => bundleOf(entries({ extra: '../evil.png' })), /跳出目录/],
+    ['an asset whose bytes are not the hash of its name', () => bundleOf(entries({ asset: png(2) })), /内容和名字对不上/],
+    ['an asset whose size is not the one listed', () => bundleOf(entries({ bytes: 1 })), /大小和清单上的不一样/],
+    ['a project of a newer format', () => bundleOf(entries({ project: { version: FORMAT + 1 } })), /请先更新 PiCreation/],
+    [
+      'bytes that are no zip',
+      async () => {
+        const path = join(dir, 'picture.picreation')
+        await writeFile(path, png(1))
+        return path
+      },
+      /不认识这种压缩包/,
+    ],
+  ])('refuses a bundle with %s and leaves no folder behind', async (_, bundle, why) => {
+    const before = await readdir(projects())
+    await expect(kernel.importProject({ path: await bundle() })).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringMatching(why),
+    })
+    expect(await readdir(projects())).toEqual(before)
+  })
+
+  it('imports the same bundle twice into two folders', async () => {
+    const path = await bundleOf(entries())
+    const one = await kernel.importProject({ path })
+    const two = await kernel.importProject({ path })
+    expect([one.dir, two.dir]).toEqual([join(projects(), '带来的'), join(projects(), '带来的 2')])
+  })
+
+  it('reports models the library lacks with their sources', async () => {
+    const missing = { ref: 'flux-dev', name: 'Flux', sha256: 'a'.repeat(64), sources: ['https://huggingface.co/acme/flux'], present: true }
+    const report = await kernel.importProject({ path: await bundleOf(entries({ manifest: { models: [missing] } })) })
+    expect(report.models).toEqual([{ ...missing, present: false }])
+  })
+
+  it('round-trips a project downloaded from the kernel and uploaded back, as a page does', async () => {
+    const asset = await kernel.importImage(png(1))
+    await picture({ results: [{ asset: asset!, width: 1, height: 1 }] })
+    const server = await serve(kernel, { host: '127.0.0.1', port: 0 })
+    try {
+      const authorization = `Bearer ${TOKEN}`
+      const { download } = await kernel.exportProject({})
+      const got = await fetch(new URL(download!, server.url), { headers: { authorization } })
+      expect(got.status).toBe(200)
+      const sent = await fetch(`${server.url}projects/import`, {
+        method: 'POST',
+        headers: { authorization },
+        body: await got.arrayBuffer(),
+      })
+      const { upload } = (await sent.json()) as { upload: string }
+      const project = await openDir()
+      const report = await kernel.importProject({ upload })
+      expect(await savedDocument(report.dir)).toEqual(await savedDocument(project))
+      expect(await readFile(join(report.dir, 'assets', asset!))).toEqual(await readFile(join(project, 'assets', asset!)))
+    } finally {
+      await server.close()
+    }
+  })
+
+  it.each([
+    [[], 200],
+    [['view', 'edit'], 403],
+  ])('answers an upload to /projects/import from a token with scopes %j with %i', async (scopes, status) => {
+    const server = await serve(kernel, { host: '127.0.0.1', port: 0 })
+    try {
+      const token = scopes.length
+        ? (
+            (await kernel.admin('tokens.create', [{ name: '测试', kind: 'person', scopes, ttlMs: null }])) as {
+              token: string
+              principal: Principal
+            }
+          ).token
+        : TOKEN
+      const body = await readFile(await bundleOf(entries()))
+      const res = await fetch(`${server.url}projects/import`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body })
+      expect(res.status).toBe(status)
+      if (status !== 200) return
+      const { upload } = (await res.json()) as { upload: string }
+      expect((await kernel.importProject({ upload })).dir).toBe(join(projects(), '带来的'))
+      // The upload is gone once imported.
+      expect(await readdir(join(dir, 'data', 'uploads'))).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
+})
+
+describe('the models a bundle names', () => {
+  const file = '/models/flux.safetensors'
+  const entry: ModelEntry = {
+    id: `sha256:${'b'.repeat(64)}`,
+    sha256: 'b'.repeat(64),
+    path: file,
+    copies: [],
+    kind: 'model',
+    format: 'safetensors',
+    size: 1,
+    modified: 0,
+    downloaded: true,
+    source: { url: 'https://huggingface.co/acme/flux/resolve/main/flux.safetensors', page: 'https://huggingface.co/acme/flux' },
+    card: { name: 'Flux Dev' },
+  }
+  const offers = { vaes: [], loras: [{ id: 'ink', name: '水墨' }], samplers: [], schedulers: [], controls: [] }
+  const info: BackendInfo = {
+    ready: true,
+    capabilities: [],
+    ...offers,
+    id: 'comfy',
+    name: 'ComfyUI',
+    models: [{ id: 'flux', name: 'flux', file, tiers: ['high'], backend: 'comfy', capabilities: [] }],
+    backends: [{ id: 'comfy', name: 'ComfyUI', plugin: 'acme.comfy', ready: true, offers }],
+    settings: [],
+    credentials: [],
+  }
+
+  it('records the hash, name and sources the library has for each model and LoRA a recipe names', async () => {
+    const r = { ...recipe('灯塔'), model: 'flux', loras: [{ id: 'ink', strength: 1 }] }
+    await picture({ recipe: r, results: [] })
+    const needed = neededModels((await kernel.session()).document, info, [entry])
+    expect(needed).toEqual([
+      {
+        ref: 'flux',
+        name: 'Flux Dev',
+        sha256: entry.sha256,
+        autov2: 'bbbbbbbbbb',
+        kind: 'model',
+        sources: [entry.source.url, entry.source.page],
+        present: true,
+      },
+      { ref: 'ink', name: '水墨', kind: 'lora', sources: [], present: true },
+    ])
+    // On a machine whose library lacks the file, a model known by its hash is missing even where a backend names it.
+    expect(needed.map((m) => hasModel(m, info, []))).toEqual([false, true])
+  })
+})

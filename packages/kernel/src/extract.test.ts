@@ -13,8 +13,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** A zip of `files`, each stored or deflated. */
-function zip(files: { name: string; data: string; deflate?: boolean }[]): Buffer {
+/** A zip of `files`, each stored or deflated; `says` is the unpacked size the headers give instead of the true one. */
+function zip(files: { name: string; data: string; deflate?: boolean; says?: number }[]): Buffer {
   const locals: Buffer[] = []
   const central: Buffer[] = []
   let offset = 0
@@ -26,7 +26,7 @@ function zip(files: { name: string; data: string; deflate?: boolean }[]): Buffer
       b.writeUInt16LE(f.deflate ? 8 : 0, at)
       b.writeUInt32LE(crc32(raw), at + 6)
       b.writeUInt32LE(body.length, at + 10)
-      b.writeUInt32LE(raw.length, at + 14)
+      b.writeUInt32LE(f.says ?? raw.length, at + 14)
       b.writeUInt16LE(name.length, at + 18)
     }
     const local = Buffer.alloc(30)
@@ -138,6 +138,18 @@ describe('extract', () => {
     await extract(join(dir, 'w.zip'), join(dir, 'out'), { only: (p) => p.endsWith('libcublasLt.so.13') })
     expect(await readFile(join(dir, 'out/nvidia/lib/libcublasLt.so.13'), 'utf8')).toBe('lt')
     await expect(stat(join(dir, 'out/nvidia/lib/libcublas.so.13'))).rejects.toThrow()
+  })
+
+  it('stops a zip entry as soon as it unpacks to more than its header says', async () => {
+    await writeFile(join(dir, 'bomb.zip'), zip([{ name: 'big', data: '\0'.repeat(1 << 20), deflate: true, says: 10 }]))
+    await expect(extract(join(dir, 'bomb.zip'), join(dir, 'out'))).rejects.toThrow(/大小不对/)
+    // Stopped before its file opened, an entry leaves none.
+    expect(
+      await stat(join(dir, 'out/big')).then(
+        (s) => s.size,
+        () => 0,
+      ),
+    ).toBeLessThanOrEqual(10)
   })
 
   it.each([

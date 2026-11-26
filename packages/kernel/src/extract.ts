@@ -12,8 +12,12 @@ import { pipeline } from 'node:stream/promises'
 import { createGunzip, createInflateRaw } from 'node:zlib'
 
 export interface ExtractOptions {
-  /** Only entries whose path (with `/` separators) this accepts are unpacked. */
-  only?: (path: string) => boolean
+  /**
+   * Only entries whose path (with `/` separators) this accepts are unpacked. `size` is the bytes the archive says the
+   * entry unpacks to; a zip entry that would unpack to more stops there, so a caller can refuse a size before any of it
+   * is written.
+   */
+  only?: (path: string, size: number) => boolean
 }
 
 const inside = (root: string, path: string) => {
@@ -42,34 +46,39 @@ class Unpacker {
     this.#real = mkdir(this.root, { recursive: true }).then(() => realpath(this.root))
   }
 
-  /** Where entry `name` goes, or null when it is skipped; its folder exists and really lies inside the root. */
-  async place(name: string, folder = false): Promise<string | null> {
+  /** Whether the entry of `size` bytes at `path` is unpacked. */
+  #keeps(path: string, size: number): boolean {
+    return !this.#only || this.#only(relative(this.root, path).split('\\').join('/'), size)
+  }
+
+  /** Where entry `name` of `size` bytes goes, or null when it is skipped; its folder exists and really lies inside the root. */
+  async place(name: string, size: number, folder = false): Promise<string | null> {
     const path = placeOf(this.root, name)
     // With a filter, folders come only with the files that are kept.
-    if (!path || (this.#only && (folder || !this.#only(relative(this.root, path).split('\\').join('/'))))) return null
+    if (!path || (this.#only && (folder || !this.#keeps(path, size)))) return null
     await mkdir(folder ? path : dirname(path), { recursive: true })
     if (!inside(await this.#real, await realpath(folder ? path : dirname(path)))) throw new Error(`压缩包里的路径经链接跳出了目录：${name}`)
     return folder ? null : path
   }
 
-  async file(name: string, mode: number | null, data: (into: NodeJS.WritableStream) => Promise<void>): Promise<void> {
-    const path = await this.place(name)
+  async file(name: string, size: number, mode: number | null, data: (into: NodeJS.WritableStream) => Promise<void>): Promise<void> {
+    const path = await this.place(name, size)
     if (!path) return
     await rm(path, { force: true })
     await data(createWriteStream(path))
     if (mode !== null && process.platform !== 'win32') await chmod(path, (mode & 0o777) | 0o600)
   }
 
-  async link(name: string, target: string): Promise<void> {
+  async link(name: string, size: number, target: string): Promise<void> {
     const path = placeOf(this.root, name)
-    if (!path || (this.#only && !this.#only(relative(this.root, path).split('\\').join('/')))) return
+    if (!path || !this.#keeps(path, size)) return
     if (isAbsolute(target) || !inside(this.root, resolve(dirname(path), target))) throw new Error(`压缩包里的链接指向目录外：${name}`)
     this.#links.push({ path, target })
   }
 
-  async copyOf(name: string, existing: string): Promise<void> {
+  async copyOf(name: string, size: number, existing: string): Promise<void> {
     const from = placeOf(this.root, existing)
-    const path = await this.place(name)
+    const path = await this.place(name, size)
     if (from && path) await copyFile(from, path)
   }
 
@@ -109,6 +118,25 @@ export async function extract(archive: string, into: string, options: ExtractOpt
   await unpacker.finish()
 }
 
+/**
+ * Passes an entry's bytes on, failing as soon as they are more than `size`, the size its header gives, and at the end
+ * when they are fewer: a deflated entry can unpack to far more than it says, and nothing past its size is written.
+ */
+function sized(name: string, size: number): Transform {
+  let seen = 0
+  const wrong = () => new Error(`ZIP 里的 ${name} 解出来大小不对`)
+  return new Transform({
+    transform(chunk: Buffer, _, done) {
+      seen += chunk.length
+      if (seen > size) done(wrong())
+      else done(null, chunk)
+    },
+    flush(done) {
+      done(seen === size ? null : wrong())
+    },
+  })
+}
+
 async function unzip(archive: string, unpacker: Unpacker): Promise<void> {
   const handle = await open(archive, 'r')
   try {
@@ -138,32 +166,27 @@ async function unzip(archive: string, unpacker: Unpacker): Promise<void> {
       at += 46 + skip
       if (flags & 1) throw new Error(`不支持加密的 ZIP：${name}`)
       if (name.endsWith('/')) {
-        await unpacker.place(name, true)
+        await unpacker.place(name, 0, true)
         continue
       }
       const header = Buffer.alloc(30)
       await handle.read(header, 0, 30, local)
       const start = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28)
-      const raw = () => createReadStream(archive, { start, end: start + packed - 1 })
+      // An empty entry has no byte range to read: `end` would come before `start`.
+      const raw = () => (packed === 0 ? Readable.from([]) : createReadStream(archive, { start, end: start + packed - 1 }))
       if (method !== 0 && method !== 8) throw new Error(`不支持的 ZIP 压缩方式 ${method}：${name}`)
       const body = () => (method === 8 ? raw().pipe(createInflateRaw()) : raw())
       if (mode !== null && (mode & 0o170000) === 0o120000) {
+        // A link's target is a path, which no system takes longer than this; reading a longer one only fills memory.
+        if (unpacked > 4096) throw new Error(`ZIP 里的链接太长：${name}`)
         const chunks: Buffer[] = []
-        for await (const chunk of body()) chunks.push(chunk as Buffer)
-        await unpacker.link(name, Buffer.concat(chunks).toString('utf8'))
+        await pipeline(body(), sized(name, unpacked), async (source: AsyncIterable<Buffer>) => {
+          for await (const chunk of source) chunks.push(chunk)
+        })
+        await unpacker.link(name, unpacked, Buffer.concat(chunks).toString('utf8'))
         continue
       }
-      await unpacker.file(name, mode, async (into) => {
-        let written = 0
-        const counter = new Transform({
-          transform(chunk: Buffer, _, done) {
-            written += chunk.length
-            done(null, chunk)
-          },
-        })
-        await pipeline(body(), counter, into)
-        if (written !== unpacked) throw new Error(`ZIP 里的 ${name} 解出来大小不对`)
-      })
+      await unpacker.file(name, unpacked, mode, (into) => pipeline(body(), sized(name, unpacked), into))
     }
   } finally {
     await handle.close()
@@ -245,6 +268,8 @@ async function untar(stream: Readable, unpacker: Unpacker): Promise<void> {
     const name = extended['path'] ?? (prefix ? `${prefix}/${text(header, 0, 100)}` : text(header, 0, 100))
     const link = extended['linkpath'] ?? text(header, 157, 100)
     if (type === 'x' || type === 'L' || type === 'K') {
+      // Held in memory whole; a path takes far less, and a gzip that says more could fill memory.
+      if (size > 1024 * 1024) throw new Error('压缩包里的扩展头太大')
       const data = (await reader.take(size + padding))?.subarray(0, size) ?? Buffer.alloc(0)
       if (type === 'x') extended = pax(data)
       else extended = { ...extended, [type === 'L' ? 'path' : 'linkpath']: text(data, 0, size) }
@@ -253,16 +278,17 @@ async function untar(stream: Readable, unpacker: Unpacker): Promise<void> {
     extended = {}
     if (type === '0' || type === '\0' || type === '7') {
       let consumed = false
-      await unpacker.file(name, number(header, 100, 8), async (into) => {
+      await unpacker.file(name, size, number(header, 100, 8), async (into) => {
         consumed = true
         await pipeline(reader.pass(size), into)
       })
       if (!consumed) for await (const _ of reader.pass(size));
     } else {
-      if (type === '5') await unpacker.place(name, true)
-      else if (type === '2') await unpacker.link(name, link)
-      else if (type === '1') await unpacker.copyOf(name, link)
-      await reader.take(size)
+      if (type === '5') await unpacker.place(name, 0, true)
+      else if (type === '2') await unpacker.link(name, size, link)
+      else if (type === '1') await unpacker.copyOf(name, size, link)
+      // Passed over, not taken: taking holds it all in memory.
+      for await (const _ of reader.pass(size));
     }
     await reader.take(padding)
   }
