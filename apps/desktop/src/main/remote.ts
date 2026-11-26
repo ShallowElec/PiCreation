@@ -1,0 +1,121 @@
+/**
+ * The shell's `security` calls: remote access, pairing and agent tokens, each answered through the kernel's admin
+ * channel. The page asks for them, and plugin code runs in the page, so every call that lets more in first asks the
+ * user in a native dialog, which no script can answer. Turning remote access off, which only takes access away, asks
+ * nothing. Each request is checked as the kernel checks it before anything is asked, so the user never allows one the
+ * kernel then refuses.
+ */
+import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
+import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings } from '@picreation/kernel/shared/admin'
+import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
+import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
+import type { PairRequest, Shell } from '../shared/shell'
+
+export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
+
+/** Calls the admin channel of the kernel this shell started. */
+type Admin = <N extends keyof AdminCalls>(name: N, ...args: Parameters<AdminCalls[N]>) => ReturnType<AdminCalls[N]>
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** The longest agent name put in a dialog; a longer one could push what is granted out of sight. */
+const NAME_MAX = 64
+
+/** Control, format and line-separator characters, which could break the dialog's lines or reorder its text. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
+const SCOPE_WORDS: Record<Scope, string> = {
+  view: '查看画布',
+  edit: '修改画布',
+  run: '生成图片（可能产生费用）',
+  manage: '管理应用、插件和这台电脑上的文件',
+  sites: '从模型网站发送下载',
+}
+
+const ROLE_WORDS = { editor: '可编辑', viewer: '只读' } as const
+
+/** Remote access settings in full, as the kernel checks them. */
+const SETTINGS = call('manage', remoteSettingsSchema).returns()
+
+/** The days a token works, as ms; a count that is not a whole number of days is refused before anything is asked. */
+function ttlMs(days: number | null): number | null {
+  if (days === null) return null
+  if (!Number.isInteger(days) || days <= 0) throw new Error('有效期需为正整数天，或永久')
+  return days * DAY_MS
+}
+
+const lasting = (days: number | null) => (days === null ? '永久有效，直到撤销' : `${days} 天内有效`)
+
+const allowed = (scopes: readonly Scope[]) => scopes.map((s) => SCOPE_WORDS[s]).join('、')
+
+/** Whether `next` lets more in than `now`: turning remote access on, or moving it or changing its certificate while on. */
+function widens(now: RemoteSettings, next: RemoteSettings): boolean {
+  if (!next.enabled) return false
+  return (
+    !now.enabled || next.host !== now.host || next.port !== now.port || next.tls?.cert !== now.tls?.cert || next.tls?.key !== now.tls?.key
+  )
+}
+
+/** Where the network is served, in words. */
+const where = ({ host, port }: RemoteSettings) =>
+  host === '0.0.0.0' || host === '::' ? `这台电脑所有网络地址的 ${port} 端口` : `${host} 的 ${port} 端口`
+
+/** The shell's `security` calls, answered through `admin`; the native dialogs belong to `window` while it is open. */
+export function security(admin: Admin, window: () => BrowserWindow | null): Shell['security'] {
+  const confirm = async (message: string, detail: string) => {
+    const box: MessageBoxOptions = { type: 'warning', message, detail, buttons: ['允许', '取消'], defaultId: 1, cancelId: 1, noLink: true }
+    const parent = window()
+    const { response } = parent ? await dialog.showMessageBox(parent, box) : await dialog.showMessageBox(box)
+    return response === 0
+  }
+
+  const setRemote = async (change: Partial<RemoteSettings>) => {
+    const now = await admin('remote.get')
+    const [next] = parseArgs(SETTINGS, [{ enabled: now.enabled, host: now.host, port: now.port, tls: now.tls, ...change }])
+    if (widens(now, next)) {
+      const detail = [
+        `将在${where(next)}上提供访问${next.tls ? '（HTTPS）' : ''}。其他设备需要输入在这里生成的配对码才能进入。`,
+        ...(next.tls ? [] : ['连接未加密，同一网络中的其他人可能看到传输的内容。可以添加证书，或通过 Tailscale 访问。']),
+      ].join('\n\n')
+      if (!(await confirm('允许其他设备访问 PiCreation？', detail))) return now
+    }
+    // All of `next` goes, not only the change: the kernel merges onto its settings as they are when this arrives, and
+    // what it applies must be what the dialog described. That includes `enabled`: a listener that failed to open
+    // shows as off, and the kernel would open it again on any other change without the user having been asked.
+    return admin('remote.set', next)
+  }
+  // One change at a time, so none lands while a confirmation is open and the one confirmed is applied as described.
+  let changing: Promise<unknown> = Promise.resolve()
+
+  return {
+    remote: () => admin('remote.get'),
+    setRemote(change) {
+      const changed = changing.then(() => setRemote(change))
+      // The queue only waits for the change before; that change's failure goes to its own caller.
+      changing = changed.catch(() => undefined)
+      return changed
+    },
+    async pair({ ttlDays, ...who }: PairRequest) {
+      const [request] = parseArgs(ADMIN_CALLS['pair.start'], [{ ...who, ttlMs: ttlMs(ttlDays) }])
+      const what = 'role' in request ? `${ROLE_WORDS[request.role]}，可以${allowed(ROLES[request.role])}` : `可以${allowed(request.scopes)}`
+      const detail = `配对码五分钟内有效，只能使用一次。用它连接的设备${what}，${lasting(ttlDays)}。`
+      if (!(await confirm('允许一台新设备连接？', detail))) return null
+      return admin('pair.start', request)
+    },
+    async createToken({ ttlDays, ...rest }) {
+      const [request] = parseArgs(ADMIN_CALLS['tokens.create'], [{ ...rest, kind: 'agent', ttlMs: ttlMs(ttlDays) }])
+      if (request.name.length > NAME_MAX || UNPRINTABLE.test(request.name)) {
+        throw new Error(`令牌的名字最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
+      }
+      const allowance = request.limits?.allowance
+      const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '没有花费上限。'
+      const detail = [
+        `名字：${request.name}`,
+        `持有令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}令牌只显示这一次。`,
+      ].join('\n\n')
+      if (!(await confirm('创建 Agent 令牌？', detail))) return null
+      const { token } = await admin('tokens.create', request)
+      return { token }
+    },
+  }
+}

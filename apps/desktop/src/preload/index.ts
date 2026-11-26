@@ -23,6 +23,12 @@ const shell: Shell = {
   },
   openSite: (site) => ipcRenderer.invoke(shellChannels.openSite, site),
   clearSiteSession: (site) => ipcRenderer.invoke(shellChannels.clearSiteSession, site),
+  security: {
+    remote: () => ipcRenderer.invoke(shellChannels.remote),
+    setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),
+    pair: (request) => ipcRenderer.invoke(shellChannels.pair, request),
+    createToken: (request) => ipcRenderer.invoke(shellChannels.createToken, request),
+  },
 }
 
 contextBridge.exposeInMainWorld('picreationShell', shell)

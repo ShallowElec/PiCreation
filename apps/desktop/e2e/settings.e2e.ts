@@ -2,7 +2,21 @@ import { expect, test } from '@playwright/test'
 import { launch } from './app'
 
 /** Every section of the settings card, in the order its side list shows them. */
-const SECTIONS = ['通用', '外观与动画', '新建图片', '快捷键', '引擎', '模型', '下载', '运行环境', '插件', '存储', '分享', '关于与更新']
+const SECTIONS = [
+  '通用',
+  '外观与动画',
+  '新建图片',
+  '快捷键',
+  '引擎',
+  '模型',
+  '下载',
+  '运行环境',
+  '插件',
+  '存储',
+  '分享',
+  '远程访问',
+  '关于与更新',
+]
 
 test('every settings section opens from its entry and shows its heading', async () => {
   const app = await launch()
