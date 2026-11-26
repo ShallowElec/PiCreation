@@ -6,7 +6,7 @@
  */
 
 /** Elements whose content is never text to read; those with raw content are cut out before the markup is read. */
-const RAW = /<(script|style|noscript|template|textarea)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi
+const RAW = /<(script|style|noscript|template|textarea)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi
 const SKIPPED = new Set(['svg', 'nav', 'select', 'button'])
 const BLOCKS = new Set([
   'address',
@@ -112,40 +112,61 @@ function linkTo(href: string | undefined, base: string): string | undefined {
   }
 }
 
-const TOKEN = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<\?[^>]*>|<(\/?)([a-zA-Z][\w:-]*)([^>]*)>|([^<]+|<)/g
+/**
+ * A page's comments, declarations, tags and text. A tag that fails to match gives up at the next `<`, and its attributes
+ * start with a character a name cannot have, so the two never trade characters: a page of tags that never close takes
+ * time in proportion to its length. This runs on the kernel's one thread, where a slow page would stall every project.
+ * RAW's opening tag stops at the next `<` for the same reason.
+ */
+const TOKEN = /<!--[\s\S]*?(?:-->|$)|<![^<>]*>|<\?[^<>]*>|<(\/?)([a-zA-Z][\w:-]*)((?:[^\w:<>-][^<>]*)?)>|([^<]+|<)/g
 
 /** `html`, a page at `base` that its relative links are resolved against, as text. */
 export function htmlToText(html: string, base: string): string {
   const out: string[] = []
   const code: string[] = []
-  const links: { at: number; url: string | undefined }[] = []
+  // Each link knows how many words or code blocks had been written when it opened, to tell whether it holds any.
+  const links: { at: number; url: string | undefined; written: number }[] = []
+  let written = 0
   const skipping: string[] = []
+  const skipped = new Map<string, number>()
   let pre: string[] | undefined
   let cells = 0
+  const endCode = (): void => {
+    if (!pre) return
+    out.push(`\n\ue000${code.length}\ue000\n`)
+    code.push(pre.join('').replace(/^\n+/, '').trimEnd())
+    written++
+    pre = undefined
+  }
   // Code blocks keep their spaces and lines, so they wait as numbered marks until the rest is tidied.
   const source = html.replaceAll('\ue000', '').replace(RAW, ' ')
   for (const [, closing, tagName, attributes = '', text] of source.matchAll(TOKEN)) {
     if (text !== undefined) {
       if (skipping.length) continue
       if (pre) pre.push(decode(text))
-      else out.push(decode(text).replace(/\s+/g, ' '))
+      else {
+        const words = decode(text).replace(/\s+/g, ' ')
+        out.push(words)
+        if (words.trim()) written++
+      }
       continue
     }
     if (tagName === undefined) continue
     const tag = tagName.toLowerCase()
     const open = closing !== '/'
     if (SKIPPED.has(tag)) {
-      if (!open && skipping.includes(tag)) skipping.length = skipping.lastIndexOf(tag)
-      else if (open && !attributes.endsWith('/')) skipping.push(tag)
+      if (!open && skipped.get(tag)) {
+        for (const left of skipping.splice(skipping.lastIndexOf(tag))) skipped.set(left, (skipped.get(left) ?? 1) - 1)
+      } else if (open && !attributes.endsWith('/')) {
+        skipping.push(tag)
+        skipped.set(tag, (skipped.get(tag) ?? 0) + 1)
+      }
       continue
     }
     if (skipping.length) continue
     if (pre) {
-      if (tag === 'pre' && !open) {
-        out.push(`\n\ue000${code.length}\ue000\n`)
-        code.push(pre.join('').replace(/^\n+|\s+$/g, ''))
-        pre = undefined
-      } else if (tag === 'br') pre.push('\n')
+      if (tag === 'pre' && !open) endCode()
+      else if (tag === 'br') pre.push('\n')
       continue
     }
     const heading = /^h([1-6])$/.exec(tag)
@@ -160,26 +181,17 @@ export function htmlToText(html: string, base: string): string {
     else if (tag === 'code') out.push('`')
     else if (tag === 'a' && open) {
       const url = linkTo(attribute(attributes, 'href'), base)
-      links.push({ at: out.length, url })
+      links.push({ at: out.length, url, written })
       if (url) out.push('[')
     } else if (tag === 'a') {
       const link = links.pop()
       if (link?.url) {
-        if (
-          out
-            .slice(link.at + 1)
-            .join('')
-            .trim() === ''
-        )
-          out[link.at] = ''
+        if (written === link.written) out[link.at] = ''
         else out.push(`](${link.url})`)
       }
     } else if (BLOCKS.has(tag)) out.push('\n')
   }
-  if (pre) {
-    out.push(`\n\ue000${code.length}\ue000\n`)
-    code.push(pre.join('').replace(/^\n+|\s+$/g, ''))
-  }
+  endCode()
   const lines = out
     .join('')
     .split('\n')

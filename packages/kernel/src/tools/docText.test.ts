@@ -50,4 +50,20 @@ describe('htmlToText', () => {
   ])('reads %s without leaking markup or code', (_, html, text) => {
     expect(htmlToText(html, 'https://docs.example.com/')).toBe(text)
   })
+
+  // When a failed tag scanned to the end of the page, each of these took seconds to minutes on the kernel's one thread.
+  // Read in time that grows with the length, each takes milliseconds; the bound sits far from both.
+  it.each([
+    ['tags that never close', '<a'.repeat(100_000)],
+    ['declarations that never close', '<!'.repeat(100_000)],
+    ['links closed only at the end', '<a href=x>'.repeat(40_000) + '</a>'.repeat(40_000)],
+    ['one tag name as long as the page', '<' + 'a'.repeat(200_000)],
+    ['a code block of spaces', '<pre>' + ' '.repeat(200_000) + 'x'],
+    ['skipped elements closed by others', '<nav>'.repeat(40_000) + '</svg>'.repeat(40_000)],
+    ['scripts whose tags never end', '<script'.repeat(40_000)],
+  ])('reads %s in time that grows with its length', (_, html) => {
+    const started = performance.now()
+    htmlToText(html, 'https://docs.example.com/')
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
 })
