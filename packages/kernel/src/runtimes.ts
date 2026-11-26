@@ -1,7 +1,7 @@
 /**
  * The runtimes the app provides to plugins, each looked for on the machine first: uv (the Python package manager),
  * Python itself (installed through uv), and NVIDIA's CUDA libraries from their PyPI wheels: cuBLAS (what the engines'
- * `-system-cuda` builds load) and cuDNN, per CUDA major. The CUDA ones apply only with an NVIDIA driver new enough for
+ * `-system-cuda` builds load) and cuDNN, per CUDA major, and the CUDA 12 runtime (cudart), for an engine built without it. The CUDA ones apply only with an NVIDIA driver new enough for
  * that major, which the kernel's GPU probe tells. Each says where it is found, where its own download goes, and
  * how to fetch it. Everything that touches the machine goes through `Machine`, and everything that touches the network
  * through `Net`, so detection and installs can be tested.
@@ -275,6 +275,14 @@ const CUDA_LIBRARIES: {
     major: 13,
     pypi: 'nvidia-cublas',
     file: { linux: 'libcublasLt.so.13', win32: 'cublasLt64_13.dll' },
+  },
+  {
+    id: 'cudart-12',
+    name: 'CUDA 12 · cudart',
+    purpose: 'CUDA 运行库，不自带 CUDA 运行库的引擎需要此组件。',
+    major: 12,
+    pypi: 'nvidia-cuda-runtime-cu12',
+    file: { linux: 'libcudart.so.12', win32: 'cudart64_12.dll' },
   },
   {
     id: 'cudnn-12',

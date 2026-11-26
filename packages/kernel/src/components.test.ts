@@ -138,6 +138,12 @@ describe('Components', () => {
       'cuda-12',
       { state: 'system', path: 'C:\\cuda/bin' },
     ],
+    [
+      'the CUDA runtime under CUDA_PATH on Windows',
+      machine(['C:\\cuda/bin/cudart64_12.dll'], driver('560.94'), { CUDA_PATH: 'C:\\cuda' }, 'win32'),
+      'cudart-12',
+      { state: 'system', path: 'C:\\cuda/bin' },
+    ],
   ])('finds %s', async (_, m, id, expected) => {
     expect((await states(m))[id]).toEqual(expected)
   })

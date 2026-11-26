@@ -9,10 +9,10 @@ import type { DownloadQueue, ModelLibrary } from './models'
 
 /**
  * Runtimes the app provides. `need` resolves to a path: `uv` and `python` to the program; the CUDA libraries to the
- * folder holding them: `cuda-<major>` cuBLAS (`libcublasLt.so.<major>` / `cublasLt64_<major>.dll`), `cudnn-<major>`
- * cuDNN 9 built for that CUDA major.
+ * folder holding them: `cuda-<major>` cuBLAS (`libcublasLt.so.<major>` / `cublasLt64_<major>.dll`), `cudart-12` the
+ * CUDA 12 runtime (`libcudart.so.12` / `cudart64_12.dll`), `cudnn-<major>` cuDNN 9 built for that CUDA major.
  */
-export type ComponentId = 'uv' | 'python' | 'cuda-12' | 'cuda-13' | 'cudnn-12' | 'cudnn-13'
+export type ComponentId = 'uv' | 'python' | 'cuda-12' | 'cuda-13' | 'cudart-12' | 'cudnn-12' | 'cudnn-13'
 
 /** A GPU of the machine, as the kernel's one probe of the driver sees it. */
 export interface GpuDevice {
