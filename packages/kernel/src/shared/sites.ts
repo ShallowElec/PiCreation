@@ -105,6 +105,17 @@ export interface SiteFileOffer {
   have?: string
 }
 
+/** Files that are one model together, downloaded as one: a diffusers folder, or weights split in parts with their index. */
+export interface SiteFileGroup {
+  /** What a download names the group by. */
+  id: string
+  name: string
+  /** Its files, as the site names them; configs and parts among them are not offered alone. */
+  files: string[]
+  /** Bytes of all its files, when the site gives each one's. */
+  size?: number
+}
+
 /** The model a page shows, as files to pick from. */
 export interface SiteOffer {
   id: string
@@ -114,10 +125,11 @@ export interface SiteOffer {
   architecture?: string
   version?: string
   files: SiteFileOffer[]
+  groups: SiteFileGroup[]
 }
 
 /** The next step on a page: requests to fetch and answer, the offer, or nothing to offer. */
-export type SiteStep<Offer extends SiteOffer = SiteOffer> = { fetch: SiteRequest[] } | { offer: Offer } | { none: true }
+export type SiteStep<Offer = SiteOffer> = { fetch: SiteRequest[] } | { offer: Offer } | { none: true }
 
 /** What `downloadModel` did with the files asked for. */
 export interface ModelDownloadResult {

@@ -5,13 +5,20 @@
  * only where the site's hosts are; any other address opens in the system browser. On every page the kernel names the
  * API requests that describe it (`siteStep`), which the window's session fetches, so the site's login and its
  * Cloudflare clearance go with them, until the kernel answers with an offer. Then the site preload shows its button;
- * pressing it lists the offer's files, and the one picked goes to the kernel's queue by id (`downloadModel`), with the
- * site's own cookies. A file the site itself starts downloading goes there the same way when the offer lists it.
+ * pressing it lists the offer's groups (a model folder or a set of parts, downloaded whole) and files, and the one picked
+ * goes to the kernel's queue by id (`downloadModel`), with the site's own cookies. A file the site itself starts downloading goes there the same way when the offer lists it.
  */
 import { join } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, Menu, session, shell, type Session, type WebContents } from 'electron'
 import type { Calls } from '@picreation/kernel/shared/api'
-import { onHosts, type SiteAnswer, type SiteFileOffer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
+import {
+  onHosts,
+  type SiteAnswer,
+  type SiteFileGroup,
+  type SiteFileOffer,
+  type SiteOffer,
+  type SiteShellRule,
+} from '@picreation/kernel/shared/sites'
 import { siteChannels } from '../shared/site'
 import { cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
@@ -25,6 +32,8 @@ const partition = (site: string) => `persist:site-${site}`
 const bytes = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 2 ** 20))} MB`)
 const label = ({ name, size, have }: SiteFileOffer) =>
   `${size !== undefined ? `${name}（${bytes(size)}）` : name}${have ? ' · 已在模型库中' : ''}`
+const groupLabel = ({ name, files, size }: SiteFileGroup) =>
+  `${name}（${files.length} 个文件${size !== undefined ? `，${bytes(size)}` : ''}）`
 
 interface SiteWindow {
   /** The site's rule as the kernel last gave it, which the window's handlers read each time. */
@@ -71,10 +80,11 @@ export function siteBrowser(kernel: SiteKernel) {
   const ruleOf = async (id: unknown) => (await kernel.siteRules()).find((r) => r.id === id)
   const unknown = (id: unknown) => new Error(`没有模型网站 ${String(id)}，它的插件可能已经关闭`)
 
-  /** Hands file `file` of `offer` to the kernel's queue, with the site's cookies so a download behind a login works. */
-  async function hand(rule: SiteShellRule, ses: Session, offer: SiteOffer, file: string): Promise<string> {
+  /** Hands one file or one group of `offer` to the kernel's queue, with the site's cookies so a download behind a login works. */
+  async function hand(rule: SiteShellRule, ses: Session, offer: SiteOffer, pick: { file: string } | { group: string }): Promise<string> {
     const cookie = cookieHeader(rule, await ses.cookies.get({}))
-    const { queued } = await kernel.downloadModel({ offer: offer.id, files: [file], ...(cookie ? { cookie } : {}) })
+    const chosen = 'group' in pick ? { group: pick.group } : { files: [pick.file] }
+    const { queued } = await kernel.downloadModel({ offer: offer.id, ...chosen, ...(cookie ? { cookie } : {}) })
     return queued.length ? '已加入下载队列' : '模型库中已有'
   }
 
@@ -97,7 +107,7 @@ export function siteBrowser(kernel: SiteKernel) {
         const next = await kernel.siteStep(rule.id, page, answers)
         if (!current()) return
         if ('offer' in next) {
-          if (!next.offer.files.length) return
+          if (!next.offer.files.length && !next.offer.groups.length) return
           shown.set(contents.id, next.offer)
           contents.send(siteChannels.model, true)
           return
@@ -125,7 +135,7 @@ export function siteBrowser(kernel: SiteKernel) {
       // Only a file of the offer shown. Anything else, such as a picture, is saved where the user says, as in any browser.
       if (!offer || !file || !open) return
       event.preventDefault()
-      report(contents, hand(open.rule, ses, offer, file))
+      report(contents, hand(open.rule, ses, offer, { file }))
     })
   }
 
@@ -224,7 +234,7 @@ export function siteBrowser(kernel: SiteKernel) {
     show(rule.home)
   }
 
-  // The button on a site's page: lists the offer's files in a menu, and hands the one picked to the queue.
+  // The button on a site's page: lists the offer's groups, then its files, in a menu, and hands the one picked to the queue.
   ipcMain.on(siteChannels.install, (event) => {
     const open = [...windows.values()].find((w) => !w.window.isDestroyed() && w.window.webContents === event.sender)
     const offer = shown.get(event.sender.id)
@@ -232,9 +242,14 @@ export function siteBrowser(kernel: SiteKernel) {
     Menu.buildFromTemplate([
       { label: offer.card.name, enabled: false },
       { type: 'separator' },
+      ...offer.groups.map((group) => ({
+        label: groupLabel(group),
+        click: () => report(event.sender, hand(open.rule, event.sender.session, offer, { group: group.id })),
+      })),
+      ...(offer.groups.length && offer.files.length ? [{ type: 'separator' as const }] : []),
       ...offer.files.map((file) => ({
         label: label(file),
-        click: () => report(event.sender, hand(open.rule, event.sender.session, offer, file.id)),
+        click: () => report(event.sender, hand(open.rule, event.sender.session, offer, { file: file.id })),
       })),
     ]).popup({ window: open.window })
   })

@@ -148,6 +148,13 @@ describe('classifyFolder', () => {
     expect(await classifyFolder(await diffusers(pipeline), ['model_index.json'], [], APP)).toEqual({ kind, architecture })
   })
 
+  it('reads a model_index.json no further than its first 64 KiB', async () => {
+    const folder = join(dir, 'huge')
+    await mkdir(folder)
+    await writeFile(join(folder, 'model_index.json'), `{${' '.repeat(64 * 2 ** 10)}"_class_name": "StableDiffusionXLPipeline"}`)
+    expect(await classifyFolder(folder, ['model_index.json'], [], APP)).toEqual({ kind: 'model' })
+  })
+
   it('tries a family from a plugin after the built-ins and before the family it names', async () => {
     const families = familyOrder([
       ...(APP_MANIFEST.contributes?.modelFamilies ?? []),

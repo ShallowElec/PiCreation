@@ -87,7 +87,15 @@ describe('SiteRegistry', () => {
       () => undefined,
       () => now,
     )
-    const offer = (id: string): KitOffer => ({ id, site: 'hub', page: 'https://hub.example/m/1', card: { name: id }, files: [] })
+    const offer = (id: string): KitOffer => ({
+      id,
+      site: 'hub',
+      page: 'https://hub.example/m/1',
+      card: { name: id },
+      files: [],
+      groups: [],
+      ref: {},
+    })
     registry.keep(offer('old'))
     now = 60 * 60 * 1000 - 1
     expect(registry.offer('old')?.id).toBe('old')

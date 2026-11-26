@@ -19,18 +19,21 @@ export const sitesCalls = {
   /** What the page `url` offers, the kernel fetching the site's API itself, as for a pasted link. */
   siteOffer: call('manage', z.string()).returns<SiteStep>(),
   /**
-   * Downloads files of an offer into the library, by their ids: never an address or a path a caller names. `cookie` is
-   * the site's session cookies, sent only to the site when no token is saved for it.
+   * Downloads files of an offer into the library, by their ids, or one of its groups whole: never an address or a path
+   * a caller names. `cookie` is the site's session cookies, sent only to the site when no token is saved for it.
    */
   downloadModel: call(
     'manage',
-    z.strictObject({
-      offer: z.string(),
-      files: z.array(z.string()).min(1),
-      cookie: z
-        .string()
-        .regex(/^[^\r\n\0]+$/, 'a cookie header is one line')
-        .optional(),
-    }),
+    z
+      .strictObject({
+        offer: z.string(),
+        files: z.array(z.string()).min(1).optional(),
+        group: z.string().optional(),
+        cookie: z
+          .string()
+          .regex(/^[^\r\n\0]+$/, 'a cookie header is one line')
+          .optional(),
+      })
+      .refine((r) => (r.files === undefined) !== (r.group === undefined), 'name either files or a group'),
   ).returns<ModelDownloadResult>(),
 } satisfies CallTable
