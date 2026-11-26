@@ -89,7 +89,6 @@ async function hello(engine: Engine): Promise<Hello> {
 export function activate(context: PluginContext): void {
   const backend = new MossBackend(context)
   context.backends.register(backend)
-  // Only the engine file needs a restart; the download source is read when a download starts.
   let enginePath = context.settings.get('enginePath')
   context.settings.onChange(() => {
     if (context.settings.get('enginePath') === enginePath) return
@@ -138,6 +137,7 @@ class MossBackend implements Backend {
       models: context.models,
       archive: context.archive,
       gpu: context.gpu,
+      net: context.net,
       test: async (server) => {
         const engine = await startEngine(context, server)
         try {
@@ -147,7 +147,6 @@ class MossBackend implements Backend {
         }
       },
       engineChanged: () => this.restart(),
-      source: () => context.settings.get('source'),
       log: (message, level) => context.log(message, level),
     })
   }
