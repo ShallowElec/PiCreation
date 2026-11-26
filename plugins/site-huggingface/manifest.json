@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.site-huggingface",
+  "version": "0.1.0",
+  "name": "Hugging Face",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "contributes": {
+    "sites": ["sites/huggingface.json"],
+    "credentials": {
+      "token": {
+        "type": "secret",
+        "title": "API 令牌",
+        "description": "下载受限或私有的模型时才需要。在 https://huggingface.co/settings/tokens 创建，只读权限即可。",
+        "optional": true
+      }
+    }
+  }
+}

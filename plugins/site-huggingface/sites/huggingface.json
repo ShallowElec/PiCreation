@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "id": "huggingface",
+  "name": "Hugging Face",
+  "home": "https://huggingface.co/models?pipeline_tag=text-to-image",
+  "hosts": ["huggingface.co", "hf.co"],
+  "downloads": ["/:owner/:name/resolve/*"],
+  "auth": {
+    "credential": "token",
+    "header": "Authorization",
+    "value": "Bearer {{token}}",
+    "help": "https://huggingface.co/settings/tokens"
+  },
+  "tables": {
+    "baseModels": {
+      "compvis/stable-diffusion-v1-4": "sd1",
+      "runwayml/stable-diffusion-v1-5": "sd1",
+      "stable-diffusion-v1-5/stable-diffusion-v1-5": "sd1",
+      "stabilityai/stable-diffusion-2-1": "sd2",
+      "stabilityai/stable-diffusion-2-1-base": "sd2",
+      "stabilityai/stable-diffusion-xl-base-1.0": "sdxl",
+      "stabilityai/stable-diffusion-xl-refiner-1.0": "sdxl",
+      "stabilityai/sdxl-turbo": "sdxl",
+      "stabilityai/stable-diffusion-3-medium": "sd3",
+      "stabilityai/stable-diffusion-3-medium-diffusers": "sd3",
+      "stabilityai/stable-diffusion-3.5-medium": "sd3",
+      "stabilityai/stable-diffusion-3.5-large": "sd3",
+      "stabilityai/stable-diffusion-3.5-large-turbo": "sd3",
+      "black-forest-labs/flux.1-dev": "flux",
+      "black-forest-labs/flux.1-schnell": "flux",
+      "black-forest-labs/flux.1-kontext-dev": "flux",
+      "black-forest-labs/flux.1-krea-dev": "flux",
+      "wan-ai/wan2.1-t2v-1.3b": "wan",
+      "wan-ai/wan2.1-t2v-14b": "wan",
+      "wan-ai/wan2.1-i2v-14b-480p": "wan",
+      "wan-ai/wan2.1-i2v-14b-720p": "wan",
+      "wan-ai/wan2.2-t2v-a14b": "wan",
+      "wan-ai/wan2.2-i2v-a14b": "wan",
+      "wan-ai/wan2.2-ti2v-5b": "wan",
+      "tencent/hunyuanvideo": "hunyuan-video",
+      "lightricks/ltx-video": "ltx"
+    }
+  },
+  "pages": [
+    {
+      "id": "model",
+      "match": { "hostname": "huggingface.co", "pathname": "/:owner/:name{/tree/:tree}?{/blob/:blob}?{/*}?" },
+      "except": {
+        "owner": [
+          "api",
+          "blog",
+          "collections",
+          "datasets",
+          "docs",
+          "learn",
+          "models",
+          "organizations",
+          "papers",
+          "posts",
+          "settings",
+          "spaces",
+          "tasks"
+        ]
+      },
+      "requests": {
+        "model": {
+          "url": "https://huggingface.co/api/models/{{params.owner|uri}}/{{params.name|uri}}{{params.tree|default:params.blob|uri|prefix:/revision/}}?blobs=true"
+        }
+      },
+      "let": {
+        "example": { "from": "model.cardData.widget[]", "where": { "output.url": { "exists": true } } }
+      },
+      "offer": {
+        "page": "https://huggingface.co/{{model.id|segments}}",
+        "version": "{{model.sha}}",
+        "ref": { "repo": "{{model.id}}", "revision": "{{model.sha}}" },
+        "card": {
+          "name": "{{model.id}}",
+          "cover": "{{example.output.url}}",
+          "coverBase": "https://huggingface.co/{{model.id|segments}}/resolve/{{model.sha|uri}}/",
+          "triggerWords": ["{{model.cardData.instance_prompt}}"],
+          "licence": "{{model.cardData.license}}",
+          "notes": "基础模型：{{model.cardData.base_model|first}}"
+        },
+        "architecture": "{{model.cardData.base_model|first|lower|table:baseModels}}",
+        "files": {
+          "each": "model.siblings[]",
+          "as": "s",
+          "name": "{{s.rfilename}}",
+          "path": "{{model.id}}/{{s.rfilename}}",
+          "url": "https://huggingface.co/{{model.id|segments}}/resolve/{{model.sha|uri}}/{{s.rfilename|segments}}",
+          "size": "{{s.lfs.size|default:s.size}}",
+          "sha256": "{{s.lfs.sha256}}",
+          "ref": { "path": "{{s.rfilename}}" }
+        }
+      }
+    }
+  ]
+}

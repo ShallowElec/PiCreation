@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-site-huggingface",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hugging Face as a model site, as data: which pages show a model, the API that describes it, and the files it offers.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
