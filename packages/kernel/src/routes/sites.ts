@@ -1,6 +1,6 @@
 /**
  * Model sites: what a page of one offers, and downloading it into the library; which model a file's hash is, which
- * downloaded models have a newer version (`sites/updates.ts`), and recording the site of a model the user identified.
+ * downloaded models have a newer version (`sites/updates.ts`), and adopting the card and site of a model the user identified.
  * A shell or the browser extension fetches a site's requests with the user's session and hands the answers over; the
  * kernel fetches them itself, through Net, for a pasted link and for a site whose token is saved. A download takes only
  * files of an offer the kernel made, by id, so no caller can name an address or a place in the library. A site with no
@@ -153,7 +153,8 @@ export function sitesRoutes({
       if (!model) throw new KernelError('not-found', '模型库中没有这个模型')
       // The offer's file with the model's bytes names it on the site as a download of that file would have.
       const file = model.sha256 ? offer.files.find((f) => f.sha256 === model.sha256) : undefined
-      await library.register({ path: model.path, source: sourceOf(entry.rule, offer, file?.ref ?? offer.ref) })
+      // Card and source in one write, from the kept offer: adopting is all or nothing, and the card is the site's.
+      await library.register({ path: model.path, card: offer.card, source: sourceOf(entry.rule, offer, file?.ref ?? offer.ref) })
     },
 
     checkModelUpdates: () => updates.check(),

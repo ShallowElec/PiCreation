@@ -101,7 +101,6 @@ it.each<[string, SiteOffer['files'], 'queued' | string[], string[][]]>([
 it('adopts an identified card only after confirming', async () => {
   const mine = model('/home/me/loras/blindbox.safetensors')
   const identifyModel = vi.spyOn(api, 'identifyModel').mockResolvedValue(OFFER)
-  const setModelCard = vi.spyOn(api, 'setModelCard').mockResolvedValue(undefined)
   const adoptSiteSource = vi.spyOn(api, 'adoptSiteSource').mockResolvedValue(undefined)
   expect(renderToStaticMarkup(<ModelSiteInfo model={mine} />)).toContain('从网站识别')
 
@@ -114,13 +113,12 @@ it('adopts an identified card only after confirming', async () => {
   const html = renderToStaticMarkup(shown)
   for (const part of ['Blindbox v2', '触发词：full body、chibi', 'href="https://image.civitai.com/cover.jpeg"'])
     expect(html).toContain(part)
-  expect([setModelCard, adoptSiteSource].map((spy) => spy.mock.calls.length)).toEqual([0, 0])
+  expect(adoptSiteSource).not.toHaveBeenCalled()
 
   buttons(shown)['不是这个']?.()
   expect(onReject).toHaveBeenCalled()
-  expect([setModelCard, adoptSiteSource].map((spy) => spy.mock.calls.length)).toEqual([0, 0])
+  expect(adoptSiteSource).not.toHaveBeenCalled()
 
   buttons(shown)['采用']?.()
   await vi.waitFor(() => expect(adoptSiteSource).toHaveBeenCalledWith(mine.id, 'offer-1'))
-  expect(setModelCard).toHaveBeenCalledWith(mine.id, OFFER.card)
 })

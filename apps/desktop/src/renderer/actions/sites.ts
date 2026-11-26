@@ -98,12 +98,11 @@ export const sites = {
   },
 
   /**
-   * Takes what a site says `model` is: the found card merged into the model's, and the site as where it is from. The
-   * reason when the kernel refused, for the model's row to show.
+   * Takes what a site says `model` is: the found card merged into the model's, and the site as where it is from, in
+   * one call so a refused adoption changes nothing. The reason when the kernel refused, for the model's row to show.
    */
-  adopt: async (model: Pick<ModelEntry, 'id'>, offer: Pick<SiteOffer, 'id' | 'card'>): Promise<string | undefined> => {
+  adopt: async (model: Pick<ModelEntry, 'id'>, offer: Pick<SiteOffer, 'id'>): Promise<string | undefined> => {
     try {
-      await api.setModelCard(model.id, offer.card)
       await api.adoptSiteSource(model.id, offer.id)
       return undefined
     } catch (error) {
