@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-backend-sdcpp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs stable-diffusion.cpp's sd-server on the local GPU, with the engine build the plugin installs for it.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
