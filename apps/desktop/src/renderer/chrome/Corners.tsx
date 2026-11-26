@@ -23,8 +23,11 @@ import { SettingsCard } from './settings/SettingsCard'
 
 type Panel = 'queue' | 'zoom' | 'logs'
 
-/** What only makes sense inside a project, and so leaves the row while the library shows. */
-const PROJECT_ONLY = new Set(['undo', 'redo', 'zoom', 'liked', 'import-recipes', 'export-liked'])
+/**
+ * What only makes sense inside a project, and so leaves the row while the library shows. The queue is the open
+ * project's runs, framed in its camera; while it is busy or has failed, the star still says so.
+ */
+const PROJECT_ONLY = new Set<string>(['undo', 'redo', 'zoom', 'liked', 'queue', 'import-recipes', 'export-liked'])
 
 export function Corners({ store, view }: { store: Store; view: View }) {
   const [unfolded, setUnfolded] = useState(false)
@@ -54,6 +57,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     setPanel(null)
     setCard(settingsAt.section)
   }, [settingsAt])
+  // A panel of the project, opened before ⇧P, would frame its pictures in the library's camera.
+  useEffect(() => {
+    if (library) setPanel((current) => (current && PROJECT_ONLY.has(current) ? null : current))
+  }, [library])
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
