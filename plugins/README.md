@@ -12,7 +12,7 @@ Each folder here is one plugin, built in with the app. A new plugin is a pull re
 - `README.md` when what it does is not plain from its manifest.
 - A line in [.github/CODEOWNERS](../.github/CODEOWNERS) naming the plugin's owner, who reviews its changes.
 
-Bump `version` with every change to a plugin that has shipped.
+Merging to `main` publishes each plugin's archive and the signed catalog the app installs from (`.github/workflows/plugins-publish.yml`). A published version never changes, so bump `version` with every change to what the archive holds (all but tests, `node_modules`, `package.json` and `tsconfig.json`), or publishing fails. [blocked.json](blocked.json) lists the versions the app stops, each `{ "id", "versions", "reason" }`: `versions` is `*`, one version or a caret range, and `reason` is in Chinese, for the user.
 
 ## Capabilities
 

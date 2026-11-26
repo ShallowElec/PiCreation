@@ -1,0 +1,89 @@
+name: Publish plugins
+
+# Publishes the plugin catalog the app installs from (.github/scripts/plugins/pack.mjs) to the release `plugins`: an
+# archive per plugin version, catalog.json and its signature catalog.json.sig. Archives are uploaded before the catalog
+# that names them, and never replaced: a version the catalog lists with other bytes fails pack.mjs, and an archive the
+# release has under the same name with another sha256 fails the upload. One the release has with the same sha256, left
+# by a run that failed before its catalog or by a version reverted to, is not uploaded again, so such a run can be run
+# again. Only the catalog and its signature are replaced. Run by hand for the first publish, or to sign the catalog
+# again; only main publishes.
+on:
+  push:
+    branches: [main]
+    # Also what packs and signs them, so that a change to how archives are written fails on its own merge, not on the
+    # next plugin's.
+    paths:
+      - 'plugins/**'
+      - '.github/scripts/plugins/**'
+      - 'packages/kernel/src/catalog-public-key.pem'
+      - 'packages/kernel/src/zip.ts'
+  workflow_dispatch:
+
+# Two runs at once could each miss the other's archives in the catalog they read, so they queue.
+concurrency:
+  group: plugins-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+# Bash with pipefail rather than the default sh, so a command failing in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish plugins
+    # A run started by hand gets PLUGIN_CATALOG_KEY whatever its ref, and would sign that ref's unmerged plugins.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      # pack.mjs reads manifests with @picreation/plugin-api's own source, which needs its dependencies.
+      - run: pnpm install --frozen-lockfile
+      # Not the latest release, which is the app's: the app's updater reads that one.
+      - name: Make the release on its first run
+        run: gh release view plugins > /dev/null 2>&1 || gh release create plugins --target "$GITHUB_SHA" --latest=false --title 'Plugins' --notes 'The plugin catalog the app installs from.'
+      # The release's assets, a name and a sha256:<hex> digest per line, which the upload compares the new archives with.
+      - name: Read the published catalog
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/plugins" --jq '.assets[] | "\(.name) \(.digest)"' > assets.txt
+          if grep -q '^catalog\.json ' assets.txt; then
+            gh release download plugins --pattern catalog.json --dir published
+          fi
+      # What is signed is what main holds, which Plugin checks on pull requests do not guarantee: a merge can skip them,
+      # and they check only the folders a pull request changes. So the scan runs on every plugin before the signing.
+      - name: Scan every plugin
+        run: node .github/scripts/plugins/scan.mjs plugins/*/
+      - name: Pack
+        env:
+          PLUGIN_CATALOG_KEY: ${{ secrets.PLUGIN_CATALOG_KEY }}
+        run: |
+          if [ -f published/catalog.json ]; then set -- published/catalog.json; fi
+          node .github/scripts/plugins/pack.mjs dist "$@" > fresh.txt
+          echo "New archives: $(tr '\n' ' ' < fresh.txt)" >> "$GITHUB_STEP_SUMMARY"
+      # The archive paths are dist/<id>-<version>.zip, whose ids and versions the manifest schema keeps free of spaces.
+      - name: Upload
+        run: |
+          upload=()
+          for archive in $(cat fresh.txt); do
+            have=$(awk -v name="$(basename "$archive")" '$1 == name { print $2 }' assets.txt)
+            if [ -z "$have" ]; then
+              upload+=("$archive")
+            elif [ "$have" != "sha256:$(sha256sum "$archive" | cut -d' ' -f1)" ]; then
+              echo "::error::$(basename "$archive") is in the release with other contents ($have): bump its version in manifest.json"
+              exit 1
+            fi
+          done
+          if [ ${#upload[@]} -gt 0 ]; then gh release upload plugins "${upload[@]}"; fi
+          gh release upload plugins dist/catalog.json dist/catalog.json.sig --clobber

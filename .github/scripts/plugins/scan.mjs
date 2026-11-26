@@ -15,10 +15,10 @@ const WAIVERS = 'scan-waivers.json'
 /**
  * Whether a file of a plugin folder (its path relative to the folder, with `/`) is test code, which a plugin's archive
  * leaves out: a `test/` folder or a `*.test.*` file. The rules on what a plugin does when it runs skip only these; the
- * rules on hidden code do not. Packing must leave out these files and no others (by this predicate, not a copy of it),
- * or the archive ships code the scan let through.
+ * rules on hidden code do not. Packing (pack.mjs) leaves out these files by this predicate, not a copy of it, so an
+ * archive never ships code the scan let through.
  */
-const isTest = (file) => /(^|\/)test\/|\.test\.[^./]+$/.test(file)
+export const isTest = (file) => /(^|\/)test\/|\.test\.[^./]+$/.test(file)
 /** Whether `bytes` holds `text` (one byte per character) at `offset`. */
 const at = (bytes, offset, text) => bytes.subarray(offset, offset + text.length).equals(Buffer.from(text, 'latin1'))
 const sfnt = (b) => at(b, 0, '\0\x01\0\0') || at(b, 0, 'OTTO') || at(b, 0, 'true')
