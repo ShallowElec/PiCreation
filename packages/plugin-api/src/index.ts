@@ -74,5 +74,5 @@ export type {
 export type { LogLevel, PluginContext, PluginModule } from './plugin'
 export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, Supervised } from './process'
 export type { Json, ProviderHooks } from './provider'
-export type { ComponentId, DownloadOptions, GpuDevice, PluginServices } from './services'
+export type { ComponentId, DownloadOptions, FetchAnswer, FetchInit, GpuDevice, NetDownloadOptions, PluginServices } from './services'
 export { when, type When, type WhenContext } from './when'

@@ -1,11 +1,17 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
+import type { ModelLibrary } from './modelLibrary'
+import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
-import { PluginApiError } from './pluginApi'
+import { pluginApi, PluginApiError, type PluginApiServices } from './pluginApi'
 import { PluginHost, type HostEvents } from './pluginHost'
+import { DEFAULT_NET } from './workspace'
 
 let dir: string
 let host: PluginHost | undefined
@@ -333,6 +339,104 @@ export function activate(context) {
     answers[0]!('first')
     answers[1]!('second')
     await expect.poll(() => said, { timeout: 10_000 }).toEqual(['got second'])
+  })
+
+  describe('context.net', () => {
+    const CONTENT = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
+    const SHA256 = createHash('sha256').update(CONTENT).digest('hex')
+    let server: Server
+    let origin: string
+    /** Set once the kernel let go of a `/slow` transfer. */
+    let slowClosed = false
+    beforeEach(async () => {
+      slowClosed = false
+      server = createServer((request, response) => {
+        // No size: the file comes in one piece, as from a server that does not say.
+        if (request.method === 'HEAD') return response.writeHead(405).end()
+        if (request.url === '/file') return response.end(CONTENT)
+        if (request.url === '/meta.json') return response.writeHead(200, { 'content-type': 'application/json' }).end('{"name":"fox"}')
+        // Sends a first piece, then nothing until the kernel lets go.
+        response.writeHead(200).write(CONTENT)
+        response.on('close', () => (slowClosed = true))
+      })
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    })
+    afterEach(async () => {
+      server.closeAllConnections()
+      await new Promise((resolve) => server.close(resolve))
+    })
+
+    /** The kernel's Net service and facade for plugin `test.c`, which declares this machine, with its data in `<dir>/plugins/test.c`. */
+    function kernel(proxy = '') {
+      const net = new Net({
+        rules: async () => ({ upstreams: [], mirrors: [], problems: [] }),
+        settings: () => ({ ...DEFAULT_NET, proxy }),
+        error: () => {},
+      })
+      const services: Partial<PluginApiServices> = {
+        dataDir: dir,
+        library: { dir: join(dir, 'models') } as ModelLibrary,
+        net,
+        tell: (_, topic, payload) => host?.event(topic, payload),
+      }
+      const api = pluginApi(services as PluginApiServices)
+      const caller = { id: 'test.c', actor: 'plugin:test.c' as const, dir, capabilities: { net: { hosts: ['loopback'], reason: '下载' } } }
+      return { net, api: (async (_, method, args) => api.call(caller, method, args)) satisfies HostEvents['api'] }
+    }
+
+    /** Runs `body` in the activate of a plugin whose data folder is `<dir>/plugins/test.c`, and gives what it logged. */
+    async function logged(body: string, api: HostEvents['api'] = kernel().api): Promise<string[]> {
+      const said: string[] = []
+      const source = `export async function activate(context) { const origin = ${JSON.stringify(origin)}; ${body} }`
+      await start(source, events({ api, log: (from, _, line) => from === 'test.c' && said.push(line) }), {
+        dataDir: join(dir, 'plugins', 'test.c'),
+      })
+      await expect.poll(() => host?.status().state, { timeout: 10_000 }).toBe('active')
+      return said
+    }
+
+    it('downloads into its data folder through the kernel, telling onProgress how far it got', async () => {
+      const said = await logged(`
+  const seen = []
+  await context.net.download(origin + '/file', context.dataDir + '/a.bin', { sha256: ${JSON.stringify(SHA256)}, onProgress: (bytes) => seen.push(bytes) })
+  context.log(seen.join(','))`)
+      expect(said).toEqual([String(CONTENT.length)])
+      expect(await readFile(join(dir, 'plugins', 'test.c', 'a.bin'))).toEqual(CONTENT)
+    })
+
+    it('stops the kernel’s transfer when the plugin aborts its signal, and keeps the part file to resume', async () => {
+      const said = await logged(`
+  const abort = new AbortController()
+  await context.net.download(origin + '/slow', context.dataDir + '/b.bin', { signal: abort.signal, onProgress: () => abort.abort(new Error('called off')) })
+    .catch((error) => context.log(error.message))`)
+      expect(said).toEqual(['called off'])
+      await expect.poll(() => slowClosed, { timeout: 10_000 }).toBe(true)
+      expect((await stat(join(dir, 'plugins', 'test.c', 'b.bin.part'))).size).toBe(CONTENT.length)
+      await expect(stat(join(dir, 'plugins', 'test.c', 'b.bin'))).rejects.toThrow()
+    })
+
+    it('ends only that download with what its onProgress threw, stopping the kernel’s transfer', async () => {
+      const said = await logged(`
+  await context.net.download(origin + '/slow', context.dataDir + '/c.bin', { onProgress: () => { throw new Error('listener broke') } })
+    .catch((error) => context.log(error.message))`)
+      expect(said).toEqual(['listener broke'])
+      await expect.poll(() => slowClosed, { timeout: 10_000 }).toBe(true)
+    })
+
+    it('answers fetch with the status, headers and body, readable as text and JSON', async () => {
+      const said = await logged(`
+  const answer = await context.net.fetch(origin + '/meta.json')
+  context.log([answer.status, answer.headers['content-type'], answer.text(), answer.json().name].join(' '))`)
+      expect(said).toEqual(['200 application/json {"name":"fox"} fox'])
+    })
+
+    it('gives the plugin the variables the kernel’s env gives for the upstreams it names', async () => {
+      const { net, api } = kernel('http://127.0.0.1:7890')
+      const said = await logged(`context.log(JSON.stringify(await context.net.env(['huggingface'])))`, api)
+      expect(JSON.parse(said[0]!)).toEqual(await net.env(['huggingface']))
+      expect(JSON.parse(said[0]!)).toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:7890' })
+    })
   })
 
   describe('a plugin process does not inherit kernel secrets', () => {

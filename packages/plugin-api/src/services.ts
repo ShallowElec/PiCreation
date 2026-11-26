@@ -41,6 +41,33 @@ export interface DownloadOptions {
   onProgress?(bytes: number, total?: number): void
 }
 
+export interface NetDownloadOptions extends DownloadOptions {
+  /**
+   * By origin (`https://huggingface.co`), each the origin of one of the URLs: sent only to that origin, never to a
+   * mirror, and no more once a redirect leaves it.
+   */
+  headers?: Record<string, Record<string, string>>
+}
+
+export interface FetchInit {
+  method?: string
+  /** Sent only to the URL's own origin. */
+  headers?: Record<string, string>
+  body?: string | Uint8Array
+  signal?: CancelSignal
+  /** Off by default: metadata such as hashes and versions must come from the origin, or a mirror could vouch for itself. */
+  mirrors?: boolean
+}
+
+export interface FetchAnswer {
+  status: number
+  headers: Record<string, string>
+  body: Uint8Array
+  /** The body as UTF-8. */
+  text(): string
+  json<T = unknown>(): T
+}
+
 export interface PluginServices {
   readonly components: {
     /** The runtime's path: found on the machine, downloaded earlier, or downloaded now (progress shows in settings). */
@@ -59,12 +86,24 @@ export interface PluginServices {
   readonly models: ModelLibrary
   /** Big downloads, which the user sees in the queue and can pause; `net.download` is for small ones the plugin waits on. */
   readonly downloads: DownloadQueue
+  /**
+   * The internet through the kernel, which applies the proxy, the mirrors and the bandwidth limit it applies to its own
+   * downloads. Each URL's host must be one the manifest declares under `capabilities.net`; a mirror needs none.
+   */
   readonly net: {
     /**
-     * Downloads to `file` at once, outside the queue. Several URLs are mirrors of the same file, used in turn when one fails. The file appears
-     * only once it is complete (and checked, with `sha256`); an interrupted download resumes from `<file>.part`.
+     * Downloads to `file`, a full path in the plugin's data folder or the library's folder, at once, outside the queue.
+     * Several URLs are canonical copies of the same file, used in turn when one fails, besides the mirrors the kernel
+     * knows. The file appears only once it is complete (and checked, with `sha256`); a download called off or broken
+     * resumes from `<file>.part`.
      */
-    download(url: string | string[], file: string, options?: DownloadOptions): Promise<void>
+    download(url: string | string[], file: string, options?: NetDownloadOptions): Promise<void>
+    /** One HTTP request, to the URL's origin unless `mirrors` is on; an answer whose body passes 32 MiB fails. */
+    fetch(url: string, init?: FetchInit): Promise<FetchAnswer>
+    /** Variables for a program that reaches these upstreams (`pypi`, `huggingface`…): the proxy, and the chosen mirrors'. */
+    env(upstreams: string[]): Promise<Record<string, string>>
+    /** The URL to hand a program for the canonical `url`: as the mirror chosen for it serves it, else `url` itself. */
+    resolve(url: string, use?: 'file' | 'index'): Promise<string>
   }
   readonly archive: {
     /** Unpacks a .zip, .tar, .tar.gz or .tgz into `into`; entries that would land outside it are refused. */

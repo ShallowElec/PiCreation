@@ -40,6 +40,7 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     queue: untouched as Downloads,
     steps: untouched as StepRuns,
     processes: untouched as ProcessSupervisor,
+    net: untouched as PluginApiServices['net'],
     tell: () => {},
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
     execute: () => {
@@ -162,6 +163,113 @@ describe('pluginApi', () => {
       { index: 0, name: 'NVIDIA GeForce RTX 4090 Laptop GPU', vendor: 'nvidia' as const, driver: '580.95.05', totalBytes: 2 ** 34 },
     ]
     expect(await pluginApi(services({ gpu: { devices: async () => devices } })).call(caller, 'gpu.devices', [])).toEqual(devices)
+  })
+})
+
+describe('context.net at the facade', () => {
+  const R = '理由'
+  const library = { dir: '/models' } as ModelLibrary
+  const FILE = { urls: ['https://hub.example/a.bin'] }
+
+  it.each([
+    ['its data folder', '/data/plugins/test.a/cache/a.bin', 'done'],
+    ['the library’s folder', '/models/hub/a.bin', 'done'],
+    ['its own folder', '/plugins/test.a/a.bin', 'refused'],
+    ['another plugin’s data folder', '/data/plugins/test.b/a.bin', 'refused'],
+    ['a path that climbs out of its data folder', '/data/plugins/test.a/../test.b/a.bin', 'refused'],
+    ['a folder beside its data folder', '/data/plugins/test.a-x/a.bin', 'refused'],
+    ['the data folder itself', '/data/plugins/test.a', 'refused'],
+    ['a relative path', 'a.bin', 'invalid'],
+  ])('a download into %s is %s', async (_, file, outcome) => {
+    const download = vi.fn(async (_request: { target: string }) => ({ url: FILE.urls[0]! }))
+    const api = pluginApi(services({ library, net: { download } as unknown as PluginApiServices['net'] }))
+    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const settled = await api.call(hub, 'net.download', ['h', FILE, file]).then(
+      () => 'done',
+      (error: PluginApiError) => error.code,
+    )
+    expect(settled).toBe(outcome)
+    expect(download.mock.calls.map(([request]) => request.target)).toEqual(outcome === 'done' ? [file] : [])
+  })
+
+  it('refuses a second download into a file that is downloading, since both would write its part file', async () => {
+    let finish = () => {}
+    const download = vi.fn(async () => {})
+    download.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
+    const api = pluginApi(services({ library, net: { download } as unknown as PluginApiServices['net'] }))
+    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const first = api.call(hub, 'net.download', ['h1', FILE, '/models/a.bin'])
+    await expect(api.call(hub, 'net.download', ['h2', FILE, '/models/a.bin'])).rejects.toMatchObject({ code: 'refused' })
+    finish()
+    await first
+    // Once the first is done, the file is free again.
+    await api.call(hub, 'net.download', ['h3', FILE, '/models/a.bin'])
+    expect(download).toHaveBeenCalledTimes(2)
+  })
+
+  it('calls off the downloads of a plugin whose process is gone, and only of that plugin', async () => {
+    const signals: AbortSignal[] = []
+    const download = vi.fn((_request: unknown, signal: AbortSignal) => {
+      signals.push(signal)
+      return new Promise<void>(() => {})
+    })
+    const api = pluginApi(services({ library, net: { download } as unknown as PluginApiServices['net'] }))
+    const hosts = { net: { hosts: ['hub.example'], reason: R } }
+    void api.call(from('test.a', hosts), 'net.download', ['h', FILE, '/models/a.bin'])
+    void api.call(from('test.b', hosts), 'net.download', ['h', FILE, '/models/b.bin'])
+    api.exited('test.a')
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
+  })
+
+  it.each<[string, unknown[], string[], string]>([
+    ['net.download', ['h', FILE, '/models/a.bin'], ['hub.example'], 'ran'],
+    ['net.download', ['h', FILE, '/models/a.bin'], ['other.example'], 'net: hub.example'],
+    [
+      'net.download',
+      ['h', { urls: ['https://other.example/a', 'https://hub.example/a'] }, '/models/a.bin'],
+      ['*.hub.example'],
+      'net: other.example',
+    ],
+    ['net.fetch', ['h', 'https://cdn.hub.example/a.json', {}], ['*.hub.example'], 'ran'],
+    ['net.fetch', ['h', 'https://hub.example.evil/a.json', {}], ['*.hub.example'], 'net: hub.example.evil'],
+    ['net.fetch', ['h', 'http://127.0.0.1:8188/object_info', {}], ['loopback'], 'ran'],
+    ['net.resolve', ['https://hub.example/a.bin', 'file'], ['hub.example'], 'ran'],
+    ['net.resolve', ['https://pypi.org/simple', 'index'], ['hub.example'], 'net: pypi.org'],
+  ])('%s %j with net hosts %j runs only for hosts the plugin declares', async (method, args, hosts, outcome) => {
+    const ran = vi.fn(async () => new Response('{}'))
+    const net = { download: ran, fetch: ran, resolve: ran } as unknown as PluginApiServices['net']
+    const api = pluginApi(services({ library, net }))
+    const settled = await api.call(from('test.a', { net: { hosts, reason: R } }), method, args).then(
+      () => 'ran',
+      (error: PluginApiError) => `${error.code}: ${error.message}`,
+    )
+    expect(settled).toBe(outcome === 'ran' ? 'ran' : `capability: 插件未声明能力「${outcome}」`)
+    expect(ran).toHaveBeenCalledTimes(outcome === 'ran' ? 1 : 0)
+  })
+
+  it.each([
+    [32 * 1024 * 1024, 'answered'],
+    [32 * 1024 * 1024 + 1, 'refused'],
+  ])('answers net.fetch with a body of %i bytes: %s, since the body is capped at 32 MiB', async (bytes, outcome) => {
+    const piece = new Uint8Array(1024 * 1024)
+    let left = bytes
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (left === 0) return controller.close()
+        const next = Math.min(left, piece.byteLength)
+        left -= next
+        controller.enqueue(piece.subarray(0, next))
+      },
+    })
+    const net = { fetch: async () => new Response(body) } as unknown as PluginApiServices['net']
+    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const settled = await pluginApi(services({ net }))
+      .call(hub, 'net.fetch', ['h', 'https://hub.example/big', {}])
+      .then(
+        (answer) => ((answer as { body: Uint8Array }).body.byteLength === bytes ? 'answered' : 'cut'),
+        (error: PluginApiError) => error.code,
+      )
+    expect(settled).toBe(outcome)
   })
 })
 
