@@ -1,0 +1,141 @@
+/**
+ * Who holds a token, and what it lets them do. The launch token, the one the kernel was started with, is the owner's:
+ * it opens everything and never expires. Every other token is made through the admin channel for a person, a device or
+ * an agent, with scopes and an expiry, and is kept as a hash only, so the file of tokens opens nothing.
+ *
+ * A token is `pc_<id>_<secret>`: the id finds its entry without comparing against every hash, and the secret, 32
+ * random bytes, is what is checked.
+ */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import type { Effect } from '@picreation/core'
+import { writeAtomic } from './project'
+import type { TokenRequest } from './shared/admin'
+import { ROLES, type Principal, type Scope } from './shared/auth'
+import { KernelError } from './shared/rpc'
+
+/** How often a token's last use is written down at most: a page makes many calls a second. */
+const TOUCH_MS = 60_000
+
+const TOKEN = /^pc_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
+
+interface Stored extends Principal {
+  /** The sha256 of the token's secret, in hex. */
+  hash: string
+}
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest()
+const shown = ({ hash: _, ...principal }: Stored): Principal => principal
+
+/** What each effect of a command needs on top of `execute`'s own scope. */
+export const EFFECT_SCOPE: Record<Effect, Scope> = { read: 'view', edit: 'edit', destructive: 'edit', run: 'run' }
+
+/** Why a call is refused, by the scope it needed, in words for the person at the page. */
+const MISSING: Record<Scope, string> = {
+  view: '这个访问链接不能查看项目。',
+  edit: '只读访问，不能修改项目。',
+  run: '这个访问链接不能生成图片。',
+  manage: '只有项目所有者能管理插件、设置、模型和本机文件。',
+  sites: '这个访问链接不能把网站上的模型交给应用。',
+}
+
+/** Why `principal` may not do what needs `scope`, or null when it may; an in-process caller, with none, may do anything. */
+export const refusal = (principal: Principal | undefined, scope: Scope): string | null =>
+  principal && !principal.scopes.includes(scope) ? MISSING[scope] : null
+
+/** Refuses with `forbidden` when `principal` lacks `scope`. */
+export function requireScope(principal: Principal | undefined, scope: Scope): void {
+  const why = refusal(principal, scope)
+  if (why) throw new KernelError('forbidden', why)
+}
+
+export class Principals {
+  readonly #file: string
+  readonly #launch: Buffer
+  readonly #warn: (message: string) => void
+  readonly #owner: Principal
+  readonly #stored = new Map<string, Stored>()
+  readonly #revoked = new Set<(id: string) => void>()
+  #saving = Promise.resolve()
+
+  /** `file` keeps the tokens made; `warn` hears a failed write of when one was last used, which costs nothing else. */
+  constructor(file: string, launchToken: string, warn: (message: string) => void) {
+    this.#file = file
+    this.#launch = Buffer.from(launchToken)
+    this.#warn = warn
+    this.#owner = { id: 'owner', name: '所有者', kind: 'owner', scopes: [...ROLES.owner], createdAt: Date.now(), expiresAt: null }
+  }
+
+  /** The launch token's holder. */
+  get owner(): Principal {
+    return this.#owner
+  }
+
+  async load(): Promise<void> {
+    const text = await readFile(this.#file, 'utf8').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
+    if (text === null) return
+    for (const stored of (JSON.parse(text) as { principals: Stored[] }).principals) this.#stored.set(stored.id, stored)
+  }
+
+  /** Who holds `token`; null for one that is unknown, revoked or expired. */
+  verify(token: string): Principal | null {
+    const given = Buffer.from(token)
+    if (given.length === this.#launch.length && timingSafeEqual(given, this.#launch)) return this.#owner
+    const [, id, secret] = TOKEN.exec(token) ?? []
+    const stored = id === undefined ? undefined : this.#stored.get(id)
+    if (!stored || secret === undefined || !timingSafeEqual(sha256(secret), Buffer.from(stored.hash, 'hex'))) return null
+    const now = Date.now()
+    if (stored.expiresAt !== null && now >= stored.expiresAt) return null
+    if (stored.lastUsedAt === undefined || now - stored.lastUsedAt >= TOUCH_MS) {
+      stored.lastUsedAt = now
+      this.#save().catch((error: unknown) => this.#warn(`could not note when a token was last used: ${String(error)}`))
+    }
+    return shown(stored)
+  }
+
+  /** Makes a token and keeps its hash; the token itself is in this answer only. */
+  async create({ name, kind, scopes, ttlMs, limits }: TokenRequest): Promise<{ principal: Principal; token: string }> {
+    const id = randomBytes(8).toString('hex')
+    const secret = randomBytes(32).toString('base64url')
+    const now = Date.now()
+    const principal: Principal = {
+      id,
+      name,
+      kind,
+      scopes: [...new Set(scopes)],
+      ...(limits ? { limits } : {}),
+      createdAt: now,
+      expiresAt: ttlMs === null ? null : now + ttlMs,
+    }
+    this.#stored.set(id, { ...principal, hash: sha256(secret).toString('hex') })
+    await this.#save()
+    return { principal, token: `pc_${id}_${secret}` }
+  }
+
+  /** Revokes a token; whoever listens with `onRevoke` hears it at once, before it is saved. */
+  async revoke(id: string): Promise<void> {
+    if (!this.#stored.delete(id)) throw new KernelError('not-found', '没有这个令牌')
+    for (const listener of this.#revoked) listener(id)
+    await this.#save()
+  }
+
+  /** Every token made, newest first, expired ones too: the person sees them and revokes them. */
+  list(): Principal[] {
+    return [...this.#stored.values()].map(shown).sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  onRevoke(listener: (id: string) => void): () => void {
+    this.#revoked.add(listener)
+    return () => this.#revoked.delete(listener)
+  }
+
+  #save(): Promise<void> {
+    const write = () => writeAtomic(this.#file, JSON.stringify({ principals: [...this.#stored.values()] }, null, 2), 0o600)
+    // Saves run one after another; one that failed was reported and does not stop the next.
+    this.#saving = this.#saving.then(write, write)
+    return this.#saving
+  }
+}

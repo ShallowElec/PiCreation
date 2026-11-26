@@ -147,7 +147,7 @@ it('closes the open project it takes down, so a later change cannot save it in t
     let taken: { dir: string }[] = []
     try {
       await kernel.execute(note)
-      taken = await kernel.downgradeProjects(FORMAT - 1)
+      taken = (await kernel.admin('projects.downgrade', [{ to: FORMAT - 1 }])) as { dir: string }[]
       await expect(kernel.execute(note)).rejects.toThrow('没有打开的项目')
     } finally {
       // Closing waits for the last save, so a save that should not have happened has landed by now.

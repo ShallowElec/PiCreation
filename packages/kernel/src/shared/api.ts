@@ -13,6 +13,8 @@ import type {
   ModelChoice,
 } from '@picreation/plugin-api'
 import type { PendingAsk } from './ask'
+import type { PrincipalInfo, Scope } from './auth'
+import { accessCalls } from './calls/access'
 import { askCalls } from './calls/ask'
 import { assetsCalls } from './calls/assets'
 import { backendsCalls } from './calls/backends'
@@ -288,6 +290,10 @@ export interface History {
   redo?: string
 }
 
+/**
+ * Everything a page starts from. What a channel carries is empty for a principal that may not hear that channel, as are
+ * `project.dir` without `edit` and `app.projects` without `manage`: paths on the kernel's machine.
+ */
 export interface Session {
   project: { name: string; dir: string }
   document: ProjectDocument
@@ -307,6 +313,8 @@ export interface Session {
   asks: PendingAsk[]
   /** How many warnings and errors in the log the user has not seen. */
   unseenLogs: number
+  /** Whose token the page holds, and what it may do. */
+  principal: PrincipalInfo
   /** Something to tell the user once, when the page loads. */
   notice?: string
 }
@@ -372,6 +380,7 @@ export const CALLS = {
   ...deliveryCalls,
   ...logsCalls,
   ...askCalls,
+  ...accessCalls,
 } satisfies CallTable
 
 export type Calls = ClientCalls<typeof CALLS> & {
@@ -379,33 +388,36 @@ export type Calls = ClientCalls<typeof CALLS> & {
   importImage(bytes: Uint8Array): Promise<string>
 }
 
-/** A channel's payload type; the value is never read, it only lets the channel names be listed from the same table. */
-const event = <T>() => ({}) as { payload: T }
+/**
+ * A channel, with the scope a stream needs to hear it, as its calls need: what is on it is what those calls answer.
+ * The payload type is never read; it only lets the channel names be listed from the same table.
+ */
+const event = <T>(scope: Scope) => ({ scope }) as { scope: Scope; payload: T }
 
 /** What the kernel pushes, by channel. A new channel is one line here. */
 export const EVENTS = {
-  update: event<Update>(),
-  runs: event<RunState[]>(),
+  update: event<Update>('view'),
+  runs: event<RunState[]>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
-  error: event<string>(),
-  backend: event<BackendInfo>(),
-  plugins: event<Plugins>(),
+  error: event<string>('view'),
+  backend: event<BackendInfo>('view'),
+  plugins: event<Plugins>('manage'),
   /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
-  contributions: event<ContributionsState>(),
-  components: event<ComponentInfo[]>(),
+  contributions: event<ContributionsState>('view'),
+  components: event<ComponentInfo[]>('view'),
   /** Another project was opened; the session is a new one. */
-  project: event<null>(),
+  project: event<null>('view'),
   /** How far an export to a folder is. */
-  export: event<ExportProgress>(),
+  export: event<ExportProgress>('manage'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
-  shares: event<ShareInfo[]>(),
+  shares: event<ShareInfo[]>('manage'),
   /** New log lines, a few times a second at most. */
-  log: event<LogBatch>(),
-  models: event<ModelsState>(),
+  log: event<LogBatch>('manage'),
+  models: event<ModelsState>('view'),
   /** The queue, a few times a second at most while something downloads. */
-  downloads: event<DownloadsState>(),
+  downloads: event<DownloadsState>('manage'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
-  asks: event<PendingAsk[]>(),
+  asks: event<PendingAsk[]>('edit'),
 }
 
 export type Events = { [C in keyof typeof EVENTS]: (typeof EVENTS)[C]['payload'] }

@@ -17,7 +17,7 @@ let shown = ''
 let other = ''
 let share: ShareInfo
 
-const options = (dataDir: string) => ({ dataDir, projectsDir: join(dir, 'projects'), version: '1.0.0' })
+const options = (dataDir: string) => ({ dataDir, projectsDir: join(dir, 'projects'), version: '1.0.0', token: TOKEN })
 
 /** Adds an imported picture; returns its node id and asset. */
 async function picture(name: string, background: string): Promise<{ id: string; asset: string }> {
@@ -50,7 +50,7 @@ beforeAll(async () => {
   await writeFile(join(dir, 'web', 'static', 'share-1.js'), 'console.log(1)')
   await writeFile(join(dir, 'web', 'static', 'main-1.js'), 'console.log(2)')
   kernel = await createKernel(options(join(dir, 'data')))
-  server = await serve(kernel, { host: '127.0.0.1', port: 0, token: TOKEN, webRoot: join(dir, 'web') })
+  server = await serve(kernel, { host: '127.0.0.1', port: 0, webRoot: join(dir, 'web') })
   base = `http://127.0.0.1:${server.port}`
   const a = await picture('灯塔', '#c0603a')
   const b = await picture('海', '#3a7ac0')

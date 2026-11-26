@@ -16,23 +16,26 @@ export type UndoOutcome = Outcome | { ok: false; code: 'declined'; message: stri
 const baseRev = z.int().nonnegative().optional()
 
 export const documentCalls = {
-  session: call().returns<Session>(),
-  /** Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. */
-  execute: call(z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })).returns<Outcome>(),
+  session: call('view').returns<Session>(),
+  /**
+   * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
+   * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`.
+   */
+  execute: call('view', z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })).returns<Outcome>(),
   /** Takes back the newest step; when that is a turn whose undo deletes what the person edited since, it asks them first. */
-  undo: call(baseRev).returns<UndoOutcome>(),
-  redo: call(baseRev).returns<Outcome>(),
+  undo: call('edit', baseRev).returns<UndoOutcome>(),
+  redo: call('edit', baseRev).returns<Outcome>(),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
-  undoTurn: call(z.string().min(1)).returns<UndoOutcome>(),
-  run: call(nodeIds).returns(),
-  cancel: call(nodeId).returns(),
+  undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>(),
+  run: call('run', nodeIds).returns(),
+  cancel: call('run', nodeId).returns(),
   /** Runs a picture's edit steps that are out of date, in order, as one run of that picture; `cancel` stops it. */
-  runSteps: call(nodeId).returns(),
+  runSteps: call('run', nodeId).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.
    */
-  check: call(nodeId, recipeSchema.optional()).returns<CheckResult>(),
+  check: call('view', nodeId, recipeSchema.optional()).returns<CheckResult>(),
   /** About what running a picture's edit steps that are out of date would cost: one cost per priced engine call. */
-  stepsCost: call(nodeId).returns<Cost[]>(),
+  stepsCost: call('view', nodeId).returns<Cost[]>(),
 } satisfies CallTable
