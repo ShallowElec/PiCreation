@@ -54,6 +54,14 @@ describe('redraw', () => {
     expect(calls.map((c) => [c.init.width, c.init.height, !!c.mask])).toEqual([[1024, 1024, true]])
   })
 
+  it.each([
+    ['an outpaint of 1600×1200 by 200 on every side', 2000, 1600, { x: 0, y: 0, width: 2000, height: 1600 }, { width: 2000, height: 1600 }],
+    ['a large inpaint', 2048, 2048, { x: 300, y: 300, width: 1448, height: 1448 }, { width: 2048, height: 2048 }],
+    ['a region off the grid', 1100, 1000, { x: 0, y: 0, width: 1100, height: 1000 }, { width: 1104, height: 1008 }],
+  ])('a masked region larger than native is drawn pixel for pixel within the limits: %s', (_, width, height, painted, size) => {
+    expect(redrawPlan({ width, height }, painted, engineLimits())).toEqual([{ box: { x: 0, y: 0, width, height }, size }])
+  })
+
   it('pixels outside the mask are kept exactly', async () => {
     const input = picture(512, 384)
     const m = mask(512, 384, { x: 180, y: 120, width: 90, height: 70 })

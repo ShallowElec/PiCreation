@@ -3,8 +3,9 @@
  * back into the picture so that whatever the mask keeps stays exactly as it was. Every step that redraws uses it, so
  * each gets the same handling of the engine's limits:
  *
- * - A masked redraw draws only the mask's surroundings, scaled toward the size the model draws best at: a small region
- *   gains detail, and a large picture never goes to the engine whole.
+ * - A masked redraw draws only the mask's surroundings: a region smaller than the size the model draws best at is drawn
+ *   larger, to gain detail, and a larger one at its own size while the model can draw it in one call, so a large picture
+ *   never goes to the engine whole and a large region loses no detail.
  * - A picture past the most the model draws in one call goes in overlapping tiles, each starting from the tiles already
  *   put back and faded into them, so no seam shows.
  *
@@ -43,8 +44,10 @@ export interface Pass {
 }
 
 /**
- * How far a region is scaled toward the model's native size at most: drawn 4× larger a small region gets about all the
- * detail the model has, and drawn 4× smaller a large one would lose more than it gains; past that it goes in tiles.
+ * How far a region is scaled at most. A region smaller than the model's native size is drawn larger, toward it: 4×
+ * larger gets about all the detail the model has. A larger one is drawn at its own size, pixel for pixel, as long as the
+ * model can draw it in one call; past that it is drawn as large as the model can, but 4× smaller would lose more than it
+ * gains, so past that it goes in tiles.
  */
 const MIN_SCALE = 0.25
 const MAX_SCALE = 4
@@ -76,11 +79,13 @@ export function redrawPlan(input: Size, mask: Box | null, limits: EngineLimits):
   }
   const area = box.width * box.height
   const scale = Math.min(
-    Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.sqrt(limits.native / area))),
+    Math.max(1, Math.min(MAX_SCALE, Math.sqrt(limits.native / area))),
     limits.maxSide / Math.max(box.width, box.height),
     Math.sqrt(limits.maxPixels / area),
   )
   if (scale < MIN_SCALE) return tiles(box, limits)
+  const whole = { width: onGrid(box.width), height: onGrid(box.height) }
+  if (scale === 1 && fits(whole)) return [{ box, size: whole }]
   const round = (n: number) => Math.max(limits.grid, Math.round((n * scale) / limits.grid) * limits.grid)
   const floor = (n: number) => Math.max(limits.grid, Math.floor((n * scale) / limits.grid) * limits.grid)
   const size = { width: round(box.width), height: round(box.height) }
