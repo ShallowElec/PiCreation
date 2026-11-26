@@ -11,24 +11,31 @@
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open.
  *
- * Everything but `GET /hello` and share links needs the token: as `Authorization: Bearer <token>` from programs, or as
- * the cookie a page gets by opening `/?token=<token>` once, so `<img>` and EventSource, which send no headers, carry it
- * too. The cookie is HttpOnly and SameSite=Strict: no script can read it and no other site can send it. There is no
- * TLS; remote use goes through an SSH tunnel or a private network such as Tailscale.
+ * Everything but `GET /hello` and share links needs a token, the launch token or one made through the admin channel
+ * (see `Principals`): as `Authorization: Bearer <token>` from programs, or as the cookie a page gets by opening
+ * `/?token=<token>` once, so `<img>` and EventSource, which send no headers, carry it too. The cookie is HttpOnly and
+ * SameSite=Strict: no script can read it and no other site can send it. What a token may do is its scopes: each call
+ * and channel names the one it needs, pictures and events need `view`, uploads `edit`. A stream ends when its token is
+ * revoked or expires. There is no TLS; remote use goes through an SSH tunnel or a private network such as Tailscale.
+ *
+ * The admin channel, `POST /admin/<name>`, takes no token but the admin secret, and only from this machine (see
+ * `admin.ts`).
  *
  * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
  * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
  */
-import { timingSafeEqual } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
+import { acceptsAdmin } from './admin'
+import { refusal } from './auth'
 import type { Kernel } from './kernel'
-import { CHANNELS, PROTOCOL, type Hello } from './shared/api'
+import { CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
+import type { Principal, Scope } from './shared/auth'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
 
@@ -37,14 +44,15 @@ export interface ServeOptions {
   host: string
   /** 0 picks a free port. */
   port: number
-  token: string
+  /** The secret the admin channel takes; without it there is no admin channel. */
+  adminSecret?: string
   /** The built web UI; without it only the API is served. */
   webRoot?: string
 }
 
 export interface Server {
   port: number
-  /** The address to open, token included. */
+  /** The address to open, without a token. */
   url: string
   close(): Promise<void>
 }
@@ -55,6 +63,11 @@ const IMMUTABLE = 'private, max-age=31536000, immutable'
 export const RPC_BODY_LIMIT = 32 * 1024 * 1024
 /** A stream with nothing to say is still written to now and then, so a tunnel or proxy that drops idle connections keeps it. */
 const KEEPALIVE_MS = 25_000
+/** How often open streams are looked at for a token that expired since; a call checks its token as it comes. */
+const EXPIRY_SWEEP_MS = 60_000
+
+const NO_TOKEN = '需要令牌。请使用内核启动时给出的完整地址。'
+const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新获取。'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -163,24 +176,40 @@ const NOT_SHARED = '此分享链接无效或已被撤销。'
 
 const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
-export async function serve(kernel: Kernel, { host, port, token, webRoot }: ServeOptions): Promise<Server> {
-  const secret = Buffer.from(token)
-  const matches = (given: string | undefined) => {
-    const bytes = Buffer.from(given ?? '')
-    return bytes.length === secret.length && timingSafeEqual(bytes, secret)
-  }
+export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot }: ServeOptions): Promise<Server> {
   // Cookies are not kept apart by port, so two kernels on one host need a cookie each.
   let cookie = ''
-  const authorized = (req: IncomingMessage) => {
+  /** The token a request carries, from its header or else its cookie; undefined when it carries none. */
+  const credential = (req: IncomingMessage) => {
     const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+    if (bearer !== undefined) return bearer
     const sent = req.headers.cookie
       ?.split(/;\s*/)
       .find((c) => c.startsWith(`${cookie}=`))
       ?.slice(cookie.length + 1)
-    return matches(bearer) || (sent !== undefined && matches(decodeURIComponent(sent)))
+    return sent === undefined ? undefined : decodeURIComponent(sent)
   }
 
-  async function rpc(name: string, req: IncomingMessage, res: ServerResponse) {
+  /** The open event streams by principal id, so a revoked or expired token's end; each removes itself as it closes. */
+  const streams = new Map<string, Set<{ principal: Principal; end(): void }>>()
+  const stopRevoke = kernel.onRevoke((id) => {
+    for (const stream of streams.get(id) ?? []) stream.end()
+  })
+  const sweep = setInterval(() => {
+    const now = Date.now()
+    for (const set of streams.values())
+      for (const stream of set) if (stream.principal.expiresAt !== null && now >= stream.principal.expiresAt) stream.end()
+  }, EXPIRY_SWEEP_MS)
+  sweep.unref()
+
+  /** Answers 403 with why, unless `principal` has `scope`. */
+  const allowed = (res: ServerResponse, principal: Principal, scope: Scope) => {
+    const why = refusal(principal, scope)
+    if (why) failCall(res, STATUS.forbidden, 'forbidden', why)
+    return !why
+  }
+
+  async function rpc(name: string, req: IncomingMessage, res: ServerResponse, principal: Principal) {
     let args: unknown
     try {
       args = JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')
@@ -190,7 +219,7 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     }
     const client = req.headers[CLIENT_HEADER]
     try {
-      json(res, 200, await kernel.dispatch(name, args, typeof client === 'string' ? { client } : {}))
+      json(res, 200, await kernel.dispatch(name, args, { principal, ...(typeof client === 'string' ? { client } : {}) }))
     } catch (error) {
       if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
       console.error('[rpc]', name, error)
@@ -198,20 +227,41 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     }
   }
 
-  /** The event stream; a page names its tab in `?client=`, and is there for the kernel while the stream is open. */
-  function events(req: IncomingMessage, res: ServerResponse, client: string | null) {
+  /** A call of the admin channel; the caller was let in by its peer address and the secret. */
+  async function admin(name: string, req: IncomingMessage, res: ServerResponse) {
+    try {
+      json(res, 200, await kernel.admin(name, JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')))
+    } catch (error) {
+      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+      if (error instanceof SyntaxError || error instanceof TooLarge) return failCall(res, 400, 'invalid', error.message)
+      console.error('[admin]', name, error)
+      failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  /**
+   * The event stream, with the channels `principal` may hear; a page names its tab in `?client=`, and is there for the
+   * kernel while the stream is open.
+   */
+  function events(req: IncomingMessage, res: ServerResponse, client: string | null, principal: Principal) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
-    const stops = CHANNELS.map((channel) =>
+    const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
       kernel.on(channel, (payload) => res.write(`event: ${channel}\ndata: ${JSON.stringify(payload)}\n\n`)),
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
     const disconnect = client ? kernel.connect(client) : null
+    const open = streams.get(principal.id) ?? new Set()
+    streams.set(principal.id, open)
+    const stream = { principal, end: () => res.destroy() }
+    open.add(stream)
     req.on('close', () => {
       clearInterval(beat)
       for (const stop of stops) stop()
       disconnect?.()
+      open.delete(stream)
+      if (!open.size) streams.delete(principal.id)
     })
   }
 
@@ -309,24 +359,38 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
     const get = req.method === 'GET'
     if (get && pathname === '/hello')
       return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
+    const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
+    if (first === 'admin') {
+      if (!adminSecret || req.method !== 'POST' || !rest) return fail(res, 404, 'not found')
+      if (!acceptsAdmin(req.socket.remoteAddress, req.headers.authorization, adminSecret))
+        return failCall(res, 403, 'forbidden', '管理通道只接受本机带管理密钥的请求')
+      return admin(rest, req, res)
+    }
     const given = url.searchParams.get('token')
     if (get && pathname === '/' && given !== null) {
-      if (!matches(given)) return refuse(req, res, '地址中的令牌不正确。请使用内核启动时给出的完整地址。')
-      res.writeHead(302, { location: '/', 'set-cookie': `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/` }).end()
+      if (!kernel.authenticate(given)) return refuse(req, res, BAD_TOKEN)
+      res.writeHead(302, { location: '/', 'set-cookie': `${cookie}=${encodeURIComponent(given)}; HttpOnly; SameSite=Strict; Path=/` }).end()
       return
     }
     const share = pathname.match(/^\/s\/([A-Za-z0-9_-]+)(?:\/(data|like|p|t)(?:\/(\d+))?)?$/)
     if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
-    if (!authorized(req)) {
+    const token = credential(req)
+    const principal = token === undefined ? null : kernel.authenticate(token)
+    if (!principal) {
       if (get && pathname.startsWith('/static/') && (await sharePageFile(pathname))) return page(pathname, res)
-      return refuse(req, res, '需要令牌。请使用内核启动时给出的完整地址。')
+      return refuse(req, res, token === undefined ? NO_TOKEN : BAD_TOKEN)
     }
-    const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
-    if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res)
-    if (req.method === 'POST' && pathname === '/assets')
+    if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
+    if (req.method === 'POST' && pathname === '/assets') {
+      if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
+    }
     if (!get) return fail(res, 405, 'not allowed')
-    if (pathname === '/events') return events(req, res, url.searchParams.get('client'))
+    // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
+    const scope =
+      first === 'library' ? 'manage' : ['events', 'assets', 'thumbs', 'export', 'previews'].includes(first ?? '') ? 'view' : null
+    if (scope && !allowed(res, principal, scope)) return
+    if (pathname === '/events') return events(req, res, url.searchParams.get('client'), principal)
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')
@@ -372,9 +436,11 @@ export async function serve(kernel: Kernel, { host, port, token, webRoot }: Serv
   const shown = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
   return {
     port: bound,
-    url: `http://${shown}:${bound}/?token=${encodeURIComponent(token)}`,
+    url: `http://${shown}:${bound}/`,
     close: () =>
       new Promise<void>((resolve, reject) => {
+        clearInterval(sweep)
+        stopRevoke()
         server.close((error) => (error ? reject(error) : resolve()))
         // The event streams never end on their own.
         server.closeAllConnections()

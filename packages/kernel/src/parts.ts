@@ -1,5 +1,6 @@
 /** What the kernel's route modules share: its parts, built once by `createKernel`. */
 import type { Ask } from './ask'
+import type { Principals } from './auth'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
@@ -37,6 +38,8 @@ export interface KernelParts {
   shares: Shares
   plugins: PluginManager
   contributions: Contributions
+  /** Who holds a token, and what it may do. */
+  principals: Principals
   /** Questions to the person at a page. */
   asks: Ask
   /** Single-use approvals for commands that actors other than the person may not run on their own. */

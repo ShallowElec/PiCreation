@@ -1,7 +1,8 @@
 /**
- * Serves a table of calls: every call checks its arguments against its schemas before its handler runs, whether it
- * came over HTTP or in-process, so tests get the same checks as pages.
+ * Serves a table of calls: every call checks its caller's scope and its arguments against its schemas before its
+ * handler runs, whether it came over HTTP or in-process, so tests get the same checks as pages.
  */
+import { requireScope } from '../auth'
 import { KernelError, parseArgs, type CallContext, type CallTable, type ClientCalls, type Handlers } from '../shared/rpc'
 
 export interface Bound<T extends CallTable> {
@@ -16,6 +17,7 @@ export function bindCalls<T extends CallTable>(table: T, handlers: Handlers<T>):
     // Own keys only: a name such as `constructor` is no call.
     const def = Object.hasOwn(table, name) ? table[name] : undefined
     if (!def) throw new KernelError('not-found', `no call ${name}`)
+    requireScope(ctx.principal, def.scope)
     const given = parseArgs(def, args)
     // A left-out optional argument is still a place, so `ctx` always comes right after the arguments a call declares.
     const all = Array.from({ length: def.args.def.items.length }, (_, i) => given[i])

@@ -1,0 +1,119 @@
+/**
+ * Both ends of the admin channel. The kernel answers `POST /admin/<name>` (`ADMIN_CALLS`) only from this machine and
+ * only with `Authorization: Admin <secret>`, the secret being made new at each start and kept in `<data>/admin.secret`,
+ * readable by this user alone, beside `<data>/kernel.json` with the port. Holding the launch token is not enough: a
+ * page and a plugin's page code have it, and neither may make tokens. The CLI's `tokens` subcommands are the other end.
+ */
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { writeAtomic } from './project'
+import type { ADMIN_CALLS } from './shared/admin'
+import { ROLES, type Principal } from './shared/auth'
+import type { ClientCalls } from './shared/rpc'
+
+const SECRET_FILE = 'admin.secret'
+const KERNEL_FILE = 'kernel.json'
+
+/** A loopback peer, IPv4 (also as an IPv4-mapped IPv6 address) or IPv6. */
+const LOOPBACK = /^(?:(?:::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1)$/
+
+export const adminSecret = () => randomBytes(32).toString('base64url')
+
+/** Whether a request from `peer` with the header `authorization` may use the admin channel whose secret is `secret`. */
+export function acceptsAdmin(peer: string | undefined, authorization: string | undefined, secret: string): boolean {
+  if (!peer || !LOOPBACK.test(peer)) return false
+  const given = Buffer.from(authorization?.match(/^Admin (.+)$/)?.[1] ?? '')
+  const expected = Buffer.from(secret)
+  return given.length === expected.length && timingSafeEqual(given, expected)
+}
+
+/** Writes where the CLI finds the running kernel; the function returned removes both files again, at a clean exit. */
+export async function publishAdmin(dataDir: string, port: number, secret: string): Promise<() => Promise<void>> {
+  await writeAtomic(join(dataDir, SECRET_FILE), secret, 0o600)
+  await writeAtomic(join(dataDir, KERNEL_FILE), JSON.stringify({ port, pid: process.pid }), 0o600)
+  return async () => {
+    await rm(join(dataDir, SECRET_FILE), { force: true })
+    await rm(join(dataDir, KERNEL_FILE), { force: true })
+  }
+}
+
+type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
+
+/** Calls the admin channel of the kernel running on `dataDir`. */
+async function adminCall<N extends keyof AdminCalls>(
+  dataDir: string,
+  name: N,
+  ...args: Parameters<AdminCalls[N]>
+): Promise<Awaited<ReturnType<AdminCalls[N]>>> {
+  const read = (file: string) =>
+    readFile(join(dataDir, file), 'utf8').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`no kernel is running on ${dataDir}`)
+      throw error
+    })
+  const { port } = JSON.parse(await read(KERNEL_FILE)) as { port: number }
+  const res = await fetch(`http://127.0.0.1:${port}/admin/${name}`, {
+    method: 'POST',
+    headers: { authorization: `Admin ${await read(SECRET_FILE)}` },
+    body: JSON.stringify(args),
+  })
+  const body = (await res.json()) as unknown
+  if (!res.ok) throw new Error((body as { error?: string }).error ?? `the kernel answered ${res.status}`)
+  return body as Awaited<ReturnType<AdminCalls[N]>>
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** `7d`, `12h` or `never`, as ms or null. */
+function expiry(text: string): number | null {
+  if (text === 'never') return null
+  const [, n, unit] = /^(\d+)([hd])$/.exec(text) ?? []
+  if (!n || Number(n) === 0) throw new Error(`--expires takes a count of hours or days, such as 12h or 7d, or never; not ${text}`)
+  return Number(n) * (unit === 'h' ? DAY_MS / 24 : DAY_MS)
+}
+
+const line = (p: Principal) =>
+  [
+    p.id,
+    p.name,
+    p.kind,
+    p.scopes.join(','),
+    p.expiresAt === null ? 'never expires' : `expires ${new Date(p.expiresAt).toISOString()}`,
+    p.lastUsedAt === undefined ? 'never used' : `last used ${new Date(p.lastUsedAt).toISOString()}`,
+  ].join('\t')
+
+const TOKENS_USAGE = `picreation-kernel tokens create --data <dir> --name <name> --role editor|viewer --expires <n>d|<n>h|never
+picreation-kernel tokens list --data <dir>
+picreation-kernel tokens revoke --data <dir> <id>`
+
+/**
+ * `picreation-kernel tokens …` against the kernel running on `--data`; `print` gets each line of output. `create`
+ * prints the token, which is shown this once.
+ */
+export async function tokensCommand(argv: string[], print: (line: string) => void): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { data: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' }, expires: { type: 'string' } },
+  })
+  const [command, id, ...extra] = positionals
+  const { data, name, role, expires } = values
+  if (!data || extra.length) throw new Error(TOKENS_USAGE)
+  if (command === 'create') {
+    if (!name || (role !== 'editor' && role !== 'viewer') || !expires || id !== undefined) throw new Error(TOKENS_USAGE)
+    const { token } = await adminCall(data, 'tokens.create', {
+      name,
+      kind: 'person',
+      scopes: [...ROLES[role]],
+      ttlMs: expiry(expires),
+    })
+    return print(token)
+  }
+  if (command === 'list' && id === undefined) {
+    for (const principal of await adminCall(data, 'tokens.list')) print(line(principal))
+    return
+  }
+  if (command !== 'revoke' || id === undefined) throw new Error(TOKENS_USAGE)
+  await adminCall(data, 'tokens.revoke', { id })
+}
