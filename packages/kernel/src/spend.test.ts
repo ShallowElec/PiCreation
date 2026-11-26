@@ -234,6 +234,49 @@ describe('SpendGate', () => {
     expect(queued).toEqual(['a'])
   })
 
+  it('counts a run approved while a run weighed meanwhile is checking what is under way', async () => {
+    const { session, queued } = project(['b'])
+    let answer = (_: AskAnswer) => {}
+    let opened = () => {}
+    const open = new Promise<void>((resolve) => (opened = resolve))
+    let reached = () => {}
+    const checking = new Promise<void>((resolve) => (reached = resolve))
+    let release = () => {}
+    const checked = new Promise<void>((resolve) => (release = resolve))
+    let held = false
+    const slow: Spending = {
+      ...session,
+      estimate: async (node, kind) => {
+        if (held && node === 'b') {
+          reached()
+          await checked
+        }
+        return session.estimate(node, kind)
+      },
+    }
+    const asked: AskRequest[] = []
+    const spend = new SpendGate({
+      session: () => slow,
+      budget: () => yuan(2),
+      ask: (request) => {
+        asked.push(request)
+        if (asked.length > 1) return Promise.resolve({ action: 'decline' })
+        opened()
+        return new Promise((resolve) => (answer = resolve))
+      },
+    })
+    const first = spend.run(agent(['a']))
+    await open
+    held = true
+    const second = spend.run(user(['a'], { kind: 'steps' }))
+    await checking
+    answer({ action: 'accept', values: {} })
+    await first
+    release()
+    await expect(second).rejects.toMatchObject({ code: 'refused' })
+    expect(queued).toEqual(['b', 'a'])
+  })
+
   it('asks again for a run with a grant when it would cost more than was approved', async () => {
     const { session } = project()
     const { spend, asked } = gate(session, 0.5)

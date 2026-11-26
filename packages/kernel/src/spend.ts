@@ -202,9 +202,11 @@ export class SpendGate {
     if (!adds.length) return { ask: null, more: [] }
     if (request.grant !== undefined && this.#use(request.grant, request.actor, adds)) return { ask: null, more: [] }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
-    // approved but not added yet, or waiting on the person.
-    const going = budget ? await Promise.all(goingNodes(session).map((node) => session.estimate(node, 'generate'))) : []
+    // approved but not added yet, or waiting on the person. Both are read in one step, before the estimates are awaited:
+    // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
+    const goingNow = goingNodes(session)
     const held = this.#held()
+    const going = budget ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate'))) : []
     const under = [...going.flat(), ...held.flatMap((h) => h.cost)]
     const spent = this.spent()
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
