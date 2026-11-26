@@ -25,7 +25,7 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
-import { pluginApi, type PluginCaller } from './pluginApi'
+import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
 import { NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import type { ProcessSupervisor } from './processes'
@@ -98,6 +98,8 @@ export interface PluginManagerOptions {
   steps: StepRuns
   /** The programs run for plugins, which stop with their plugin's process. */
   processes: ProcessSupervisor
+  /** Where the plugins' `context.net` downloads and requests go. */
+  network: PluginApiServices['net']
   net(): NetSettings
   /** Runs a command a plugin sends on the open project's document. */
   execute(invocation: Invocation): Outcome
@@ -131,7 +133,7 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, logs, components, gpu, backends, library, queue, steps, execute, processes } = options
+    const { dataDir, logs, components, gpu, backends, library, queue, steps, execute, processes, network } = options
     const api = pluginApi({
       dataDir,
       backends,
@@ -142,6 +144,7 @@ export class PluginManager {
       steps,
       execute,
       processes,
+      net: network,
       tell: (plugin, topic, payload) => this.#hosts.get(plugin)?.event(topic, payload),
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
@@ -153,8 +156,11 @@ export class PluginManager {
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
       api: async (plugin, method, args) => api.call(this.#caller(plugin), method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
-      // A crash too: the programs of a process that is gone are nobody's, and a restarted one starts its own.
-      exited: (plugin) => void processes.stopOwner(plugin),
+      // A crash too: the programs and transfers of a process that is gone are nobody's, and a restarted one starts its own.
+      exited: (plugin) => {
+        api.exited(plugin)
+        void processes.stopOwner(plugin)
+      },
     }
     const hostOf = (backend: string): PluginHost => {
       const plugin = this.#declared.find((d) => d.id === backend)?.plugin

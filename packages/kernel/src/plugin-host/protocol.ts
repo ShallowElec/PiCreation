@@ -47,7 +47,8 @@ export interface SharedState {
 
 /**
  * The `event` topics: the shared state after every change, the plugin's settings and credentials when the user changes
- * them, and what its programs (`context.process`) write and where they stand, by the handle the process gave each.
+ * them, what its programs (`context.process`) write and where they stand, and how far its downloads (`context.net`)
+ * got, by the handle the process gave each.
  */
 export interface Topics extends SharedState {
   settings: Record<string, unknown>
@@ -56,6 +57,8 @@ export interface Topics extends SharedState {
   'process.line': { handle: string; stream: 'stdout' | 'stderr'; line: string }
   /** `ended` says why, when the program just ended. */
   'process.state': { handle: string; state: ProcessState; ended?: string }
+  /** How far one of its `net.download`s got, by the handle it gave the download; a few times a second at most. */
+  'net.progress': { handle: string; bytes: number; total?: number }
 }
 
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]

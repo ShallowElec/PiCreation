@@ -3,9 +3,8 @@
  * chunks, a few at a time, into `<target>.part`, and the chunks already written are listed in `<target>.part.json`, so
  * a new attempt fetches only what is missing. Every source must serve the same bytes (mirrors of one file); a route
  * picks the source of each request and learns from how it went, and a request that fails is tried again from the
- * source it picks next. The finished file is checked against its SHA-256 before it takes its name. Shared by the
- * kernel, whose download queue runs it, and the plugin host, where plugins reach it through their context's
- * `net.download`.
+ * source it picks next. The finished file is checked against its SHA-256 before it takes its name. Run by
+ * the kernel's Net service, for the download queue and for plugins' `context.net.download`.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'

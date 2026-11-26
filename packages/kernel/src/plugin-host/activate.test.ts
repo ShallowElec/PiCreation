@@ -31,7 +31,12 @@ const context = (log: (line: string) => void): PluginContext => ({
   gpu: { devices: async () => [] },
   models: { dir, list: () => [], find: () => [], onChange: () => () => {}, register: async () => {}, classify: () => {} },
   downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
-  net: { download: async () => {} },
+  net: {
+    download: async () => {},
+    fetch: async () => ({ status: 200, headers: {}, body: new Uint8Array(), text: () => '', json: () => null as never }),
+    env: async () => ({}),
+    resolve: async (url) => url,
+  },
   archive: { extract: async () => {} },
   process: {
     supervise: () => {

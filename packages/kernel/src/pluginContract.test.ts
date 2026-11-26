@@ -14,6 +14,7 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
 import { activatePlugin } from './plugin-host/activate'
+import { netClient } from './plugin-host/net'
 import { processClient } from './plugin-host/process'
 import { pluginApi } from './pluginApi'
 import { discoverPlugins, type FoundPlugin } from './plugins'
@@ -32,6 +33,10 @@ vi.stubGlobal(
     throw new TypeError('the plugin contract test reaches no host')
   }),
 )
+
+const offline = async (): Promise<never> => {
+  throw new TypeError('the plugin contract test reaches no host')
+}
 
 interface Contract {
   /** What it registered that its manifest does not declare, as `<kind> <id>`. */
@@ -83,6 +88,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     declares: (_, backend) => declared.backend.includes(backend),
     execute: () => ({ ok: true, result: null, rev: 0 }),
     processes: supervisor,
+    net: { download: offline, fetch: offline, env: offline, resolve: offline },
     tell: () => {},
   })
   const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const, dir: plugin.dir, capabilities: manifest.capabilities ?? {} }
@@ -110,6 +116,8 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     },
     notify,
   })
+  // `context.net` as a plugin's process has it, so the facade checks the hosts it asks for.
+  const net = netClient({ request, notify })
   const none = () => () => {}
   const context: PluginContext = {
     id: manifest.id,
@@ -159,11 +167,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
       onProgress: none,
       cancel: (id) => notify('downloads.cancel', id),
     },
-    net: {
-      download: async () => {
-        throw new TypeError('the plugin contract test reaches no host')
-      },
-    },
+    net: net.service,
     archive: {
       extract: async () => {
         throw new Error('the plugin contract test unpacks nothing')
@@ -200,6 +204,11 @@ it.each([
     'supervises a program without the process capability',
     "export function activate(c) { c.process.supervise({ name: 'x', command: 'x', args: [] }) }",
     { undeclared: [], refused: ['process.supervise: 插件未声明能力「process」'] },
+  ],
+  [
+    'fetches from a host it does not declare',
+    "export async function activate(c) { await c.net.fetch('https://example.com/a.json').catch(() => {}) }",
+    { undeclared: [], refused: ['net.fetch: 插件未声明能力「net: example.com」'] },
   ],
 ])('the contract catches a plugin that %s', async (_, source, broken) => {
   // A folder of its own each time, since a module once imported stays loaded.

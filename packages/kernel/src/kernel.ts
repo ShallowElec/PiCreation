@@ -274,6 +274,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     steps,
     processes,
+    network,
     net,
     execute: (invocation) => current().bus.execute(invocation),
     changed: (info) => emit('plugins', info),

@@ -4,16 +4,17 @@
  * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
  * the plugin the kernel started the process for, never what the process says it is.
  */
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import type { Invocation, Outcome } from '@picreation/core'
-import type { BackendCatalog, Capabilities, ComponentId, LibraryState } from '@picreation/plugin-api'
+import { allowsHost, type BackendCatalog, type Capabilities, type ComponentId, type LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
-import { requestSchema, within, type Downloads } from './downloads'
+import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
 import type { Gpu } from './gpu/probe'
 import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
+import type { Net } from './net/service'
 import type { Topics } from './plugin-host/protocol'
 import { processSpecSchema, runSpecSchema, type ProcessOwner, type ProcessSupervisor } from './processes'
 import { absolutePath } from './shared/rpc'
@@ -85,8 +86,10 @@ export interface PluginApiServices {
   execute(invocation: Invocation): Outcome
   /** The programs run for plugins (`context.process`). */
   processes: ProcessSupervisor
-  /** Tells `plugin`'s process what one of its programs did. */
-  tell<T extends 'process.line' | 'process.state'>(plugin: string, topic: T, payload: Topics[T]): void
+  /** Where plugins' downloads and requests (`context.net`) go, with the kernel's own. */
+  net: Pick<Net, 'download' | 'fetch' | 'env' | 'resolve'>
+  /** Tells `plugin`'s process what one of its programs did, or how far one of its downloads got. */
+  tell<T extends 'process.line' | 'process.state' | 'net.progress'>(plugin: string, topic: T, payload: Topics[T]): void
 }
 
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
@@ -134,6 +137,42 @@ const handleSchema = z.string().min(1).max(100)
 const ownerOf = ({ id, capabilities }: PluginCaller): ProcessOwner => ({ id, env: capabilities.env?.names ?? [] })
 const needsProcess = ({ capabilities }: PluginCaller) => (capabilities.process ? undefined : 'process')
 
+/** The most of a `net.fetch` answer's body the kernel reads and sends to the plugin: metadata, not files. */
+const MAX_FETCH_BYTES = 32 * 1024 * 1024
+/** How often a download tells its plugin how far it got: a few times a second, not with every piece. */
+const NET_PROGRESS_MS = 250
+
+/** The id a plugin's process gives a download or request of `context.net`, to call it off by and hear of it. */
+const transferSchema = z.string().min(1).max(100)
+const webUrl = z.url({ protocol: /^https?$/ })
+const fetchInitSchema = z.strictObject({
+  method: z.string().min(1).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  body: z.union([z.string(), z.instanceof(Uint8Array)]).optional(),
+  mirrors: z.boolean().optional(),
+})
+
+/** The first host of `urls` that `caller` does not declare under `net`, as the capability it lacks. */
+function undeclaredHost({ capabilities }: PluginCaller, urls: string[]): string | undefined {
+  const host = urls.map((url) => new URL(url).hostname).find((h) => !allowsHost(capabilities.net?.hosts ?? [], h))
+  return host === undefined ? undefined : `net: ${host}`
+}
+
+/** An answer's body, refused once it passes `MAX_FETCH_BYTES`, so a plugin cannot fill the kernel's memory. */
+async function cappedBody(response: Response): Promise<Uint8Array> {
+  const pieces: Uint8Array[] = []
+  let bytes = 0
+  for await (const piece of response.body ?? []) {
+    bytes += piece.byteLength
+    // Leaving the loop cancels the rest of the body.
+    if (bytes > MAX_FETCH_BYTES) {
+      throw new PluginApiError('refused', `回答超过 ${MAX_FETCH_BYTES / 1024 / 1024} MiB，大文件请用 net.download`)
+    }
+    pieces.push(piece)
+  }
+  return Buffer.concat(pieces)
+}
+
 /** Whether `path`, absolute, is inside `dir`. */
 function inside(dir: string, path: string): boolean {
   const rest = relative(dir, path)
@@ -141,7 +180,10 @@ function inside(dir: string, path: string): boolean {
 }
 
 /** The methods every plugin process can call, over the kernel's services. */
-export function pluginApi(s: PluginApiServices): PluginApi {
+export function pluginApi(s: PluginApiServices): PluginApi & {
+  /** The plugin's process is gone: its downloads and requests under way are called off, as nobody waits for them. */
+  exited(plugin: string): void
+} {
   const declared = (plugin: string, backend: string) => {
     if (!s.declares(plugin, backend)) throw new PluginApiError('refused', `插件没有声明后端 ${backend}`)
   }
@@ -154,7 +196,40 @@ export function pluginApi(s: PluginApiServices): PluginApi {
     if (!program) throw new PluginApiError('not-found', `插件没有进程 ${handle}`)
     return program
   }
-  return definePluginApi({
+  /** Each plugin's `context.net` transfers under way, by handle, and the files being downloaded. */
+  const transfers = new Map<string, Map<string, AbortController>>()
+  const downloading = new Set<string>()
+  /**
+   * Runs `work` under `handle` of `plugin`, which `net.cancel` and the end of the plugin's process call off. Called off,
+   * it answers nothing rather than fail: the plugin ends it as called off itself, and no failure goes to its log.
+   */
+  const transfer = async <T>(plugin: string, handle: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> => {
+    const own = transfers.get(plugin) ?? new Map<string, AbortController>()
+    if (own.has(handle)) throw new PluginApiError('invalid', `传输 ${handle} 已经存在`)
+    const abort = new AbortController()
+    // Taken before the first await, so a `net.cancel` sent right after the request finds it.
+    transfers.set(plugin, own.set(handle, abort))
+    try {
+      return await work(abort.signal)
+    } catch (error) {
+      if (abort.signal.aborted) return undefined
+      throw error
+    } finally {
+      own.delete(handle)
+      if (own.size === 0 && transfers.get(plugin) === own) transfers.delete(plugin)
+    }
+  }
+  /** `file` as a download target: in the plugin's data folder or the library's folder, and not downloading already. */
+  const target = (plugin: string, file: string) => {
+    if (!inside(join(s.dataDir, 'plugins', plugin), file) && !inside(s.library.dir, file)) {
+      throw new PluginApiError('refused', `插件只能下载到它的数据文件夹或模型库文件夹：${file}`)
+    }
+    // Two transfers into one part file would write over each other's chunks; the path is compared as written out.
+    const into = resolve(file)
+    if (downloading.has(into)) throw new PluginApiError('refused', `这个文件正在下载：${file}`)
+    return into
+  }
+  const api = definePluginApi({
     'backends.catalog': {
       args: z.tuple([z.string(), report<BackendCatalog>()]),
       run: ({ id }, [backend, catalog]) => {
@@ -215,6 +290,44 @@ export function pluginApi(s: PluginApiServices): PluginApi {
       },
     },
     'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
+    'net.cancel': { args: z.tuple([transferSchema]), run: ({ id }, [handle]) => transfers.get(id)?.get(handle)?.abort() },
+    'net.download': {
+      capability: (caller, [, { urls }]) => undeclaredHost(caller, urls),
+      args: z.tuple([transferSchema, netFileSchema, absolutePath('下载位置')]),
+      run: ({ id }, [handle, request, file]) => {
+        const into = target(id, file)
+        downloading.add(into)
+        let told = -Infinity
+        return transfer(id, handle, async (signal) => {
+          await s.net.download({ ...request, target: into }, signal, ({ bytes, total }) => {
+            const now = Date.now()
+            // The last piece is told whatever the time, so a plugin showing it sees the whole file arrive.
+            if (now - told < NET_PROGRESS_MS && bytes !== total) return
+            told = now
+            s.tell(id, 'net.progress', { handle, bytes, ...(total !== undefined ? { total } : {}) })
+          })
+        }).finally(() => downloading.delete(into))
+      },
+    },
+    'net.env': { args: z.tuple([z.array(z.string())]), run: (_, [upstreams]) => s.net.env(upstreams) },
+    'net.fetch': {
+      capability: (caller, [, url]) => undeclaredHost(caller, [url]),
+      args: z.tuple([transferSchema, webUrl, fetchInitSchema]),
+      run: ({ id }, [handle, url, { body, ...init }]) =>
+        transfer(id, handle, async (signal) => {
+          const response = await s.net.fetch(url, {
+            ...init,
+            ...(body !== undefined ? { body: body as Uint8Array<ArrayBuffer> | string } : {}),
+            signal,
+          })
+          return { status: response.status, headers: Object.fromEntries(response.headers), body: await cappedBody(response) }
+        }),
+    },
+    'net.resolve': {
+      capability: (caller, [url]) => undeclaredHost(caller, [url]),
+      args: z.tuple([webUrl, z.enum(['file', 'index'])]),
+      run: (_, [url, use]) => s.net.resolve(url, use),
+    },
     'process.dispose': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => s.processes.dispose(id, handle) },
     'process.ready': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => supervised(id, handle).ready() },
     // The run's own lines go back to the process that asked, which hears them while it waits for the answer.
@@ -252,4 +365,10 @@ export function pluginApi(s: PluginApiServices): PluginApi {
       },
     },
   })
+  return {
+    call: (caller, method, args) => api.call(caller, method, args),
+    exited: (plugin) => {
+      for (const abort of transfers.get(plugin)?.values() ?? []) abort.abort()
+    },
+  }
 }
