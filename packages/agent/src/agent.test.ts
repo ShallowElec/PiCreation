@@ -1,0 +1,243 @@
+import { createModels, type Message, type TextContent } from '@earendil-works/pi-ai'
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, type FauxResponseStep } from '@earendil-works/pi-ai/providers/faux'
+import type { LoginProvider } from '@picreation/plugin-api'
+import { describe, expect, it } from 'vitest'
+import { BuiltInAgent, type AgentRunEvent, type ToolHost, type TurnOptions } from './agent'
+import type { AgentModels } from './providers'
+
+const text = (value: string): TextContent => ({ type: 'text', text: value })
+
+const tools = [
+  { name: 'find', label: '查找图片', description: 'Find pictures', parameters: { type: 'object', properties: {} } },
+  { name: 'arrange', label: '排列', description: 'Arrange pictures', parameters: { type: 'object', properties: {} } },
+]
+
+const turn = (n: number, over: Partial<TurnOptions> = {}): TurnOptions => ({
+  turn: `turn-${n}`,
+  client: 'page-1',
+  provider: 'anthropic',
+  effort: 'medium',
+  viewNote: '',
+  ...over,
+})
+
+/** A conversation on pi's faux provider, with the responses scripted in order. */
+function setup(responses: FauxResponseStep[], o: { call?: ToolHost['call']; billing?: LoginProvider['billing']; cost?: number } = {}) {
+  const faux = fauxProvider({ models: [{ id: 'faux-opus', reasoning: true }] })
+  const pi = createModels()
+  pi.setProvider(faux.provider)
+  faux.setResponses(responses)
+  const calls: { name: string; args: unknown; turn: unknown }[] = []
+  const events: AgentRunEvent[] = []
+  const usage: unknown[] = []
+  const models: Pick<AgentModels, 'resolve' | 'billing' | 'stream'> = {
+    resolve: async () => faux.getModel(),
+    billing: () => o.billing ?? 'metered',
+    stream: (model, context, options) => {
+      const stream = pi.streamSimple(model, context, options)
+      if (o.cost === undefined) return stream
+      // The faux provider reports no cost; this stands in for a provider that does.
+      const result = stream.result.bind(stream)
+      stream.result = async () => {
+        const message = await result()
+        message.usage.cost.total = o.cost ?? 0
+        return message
+      }
+      return stream
+    },
+  }
+  const agent: BuiltInAgent = new BuiltInAgent({
+    models,
+    host: {
+      tools: () => tools,
+      call: async (name, args, ctx, signal) => {
+        calls.push({ name, args, turn: ctx })
+        return o.call ? o.call(name, args, ctx, signal) : { content: [text(`${name} ok`)] }
+      },
+    },
+    systemPrompt: 'You arrange pictures on a canvas.',
+    onEvent: (event) => events.push(event),
+    onUsage: (u) => usage.push(u),
+  })
+  return { agent, faux, calls, events, usage }
+}
+
+/** Records each request's messages and answers with `reply`. */
+function recording(requests: Message[][], reply = 'ok'): FauxResponseStep {
+  return (context) => {
+    requests.push(structuredClone(context.messages))
+    return fauxAssistantMessage(reply)
+  }
+}
+
+describe('BuiltInAgent', () => {
+  it('runs the tools the model calls through the host one after another and lists them in the summary', async () => {
+    const order: string[] = []
+    const { agent, calls, events } = setup(
+      [
+        fauxAssistantMessage([fauxToolCall('find', { liked: false }), fauxToolCall('arrange', { as: 'grid' })], { stopReason: 'toolUse' }),
+        fauxAssistantMessage('排好了。'),
+      ],
+      {
+        call: async (name) => {
+          order.push(`${name} start`)
+          await Promise.resolve()
+          order.push(`${name} end`)
+          return { content: [text(`${name} ok`)] }
+        },
+      },
+    )
+
+    const summary = await agent.prompt('把没喜欢的排成一排', turn(1))
+
+    expect(order).toEqual(['find start', 'find end', 'arrange start', 'arrange end'])
+    expect(calls).toEqual([
+      { name: 'find', args: { liked: false }, turn: { turn: 'turn-1', client: 'page-1' } },
+      { name: 'arrange', args: { as: 'grid' }, turn: { turn: 'turn-1', client: 'page-1' } },
+    ])
+    expect(summary).toEqual({
+      turn: 'turn-1',
+      text: '排好了。',
+      tools: [
+        { name: 'find', label: '查找图片', isError: false },
+        { name: 'arrange', label: '排列', isError: false },
+      ],
+      aborted: false,
+    })
+    expect(events.map((e) => e.type)).toEqual(['started', 'tool_start', 'tool_end', 'tool_start', 'tool_end', 'text', 'done'])
+    expect(events[2]).toMatchObject({ type: 'tool_end', label: '查找图片', summary: 'find ok' })
+  })
+
+  it.each(['metered', 'plan'] as const)('reports the cost of each response with %s billing', async (billing) => {
+    const { agent, usage } = setup(
+      [fauxAssistantMessage(fauxToolCall('find', {}), { stopReason: 'toolUse' }), fauxAssistantMessage('找到了。')],
+      { billing, cost: 0.0042 },
+    )
+
+    await agent.prompt('找出夜景', turn(1))
+
+    expect(usage).toEqual([
+      { cost: { amount: 0.0042, currency: 'USD' }, billing },
+      { cost: { amount: 0.0042, currency: 'USD' }, billing },
+    ])
+  })
+
+  it('stops a turn aborted during a tool, passing the abort to the tool and not asking the model again', async () => {
+    let seen: AbortSignal | undefined
+    const { agent, faux, events } = setup(
+      [fauxAssistantMessage(fauxToolCall('find', {}), { stopReason: 'toolUse' }), fauxAssistantMessage('never read')],
+      {
+        call: (_name, _args, _turn, signal) => {
+          seen = signal
+          const stopped = new Promise<{ content: TextContent[]; isError: boolean }>((resolve) => {
+            signal.addEventListener('abort', () => resolve({ content: [text('stopped')], isError: true }))
+          })
+          agent.abort()
+          return stopped
+        },
+      },
+    )
+
+    const summary = await agent.prompt('找出夜景', turn(1))
+
+    expect(seen?.aborted).toBe(true)
+    expect(summary.aborted).toBe(true)
+    expect(summary.error).toBeUndefined()
+    expect(faux.getPendingResponseCount()).toBe(1)
+    expect(events.at(-1)).toEqual({ type: 'aborted', turn: 'turn-1' })
+  })
+
+  it('sends nothing when aborted before the turn reaches the model', async () => {
+    const { agent, faux } = setup([fauxAssistantMessage('never read')])
+
+    const running = agent.prompt('找出夜景', turn(1))
+    agent.abort()
+
+    expect((await running).aborted).toBe(true)
+    expect(faux.state.callCount).toBe(0)
+  })
+
+  it('puts a message steered in during a tool into the next request', async () => {
+    const requests: Message[][] = []
+    const { agent } = setup([fauxAssistantMessage(fauxToolCall('find', {}), { stopReason: 'toolUse' }), recording(requests)], {
+      call: async () => {
+        agent.steer('只要横图')
+        return { content: [text('found 3')] }
+      },
+    })
+
+    await agent.prompt('找出夜景', turn(1))
+
+    expect(requests[0]?.at(-1)).toMatchObject({ role: 'user', content: '只要横图' })
+  })
+
+  it.each<[string, ToolHost['call']]>([
+    ['throws', () => Promise.reject(new Error('there is no picture p9'))],
+    ['returns an error', async () => ({ content: [text('there is no picture p9')], isError: true })],
+  ])('hands the model an error result when a tool %s and goes on', async (_, call) => {
+    const requests: Message[][] = []
+    const { agent } = setup(
+      [fauxAssistantMessage(fauxToolCall('find', { id: 'p9' }), { stopReason: 'toolUse' }), recording(requests, '没有 p9。')],
+      { call },
+    )
+
+    const summary = await agent.prompt('删掉 p9', turn(1))
+
+    expect(requests[0]?.at(-1)).toMatchObject({ role: 'toolResult', isError: true, content: [text('there is no picture p9')] })
+    expect(summary).toMatchObject({ text: '没有 p9。', tools: [{ name: 'find', isError: true }], aborted: false })
+    expect(summary.error).toBeUndefined()
+  })
+
+  it('reports a failed model request as the error of the turn', async () => {
+    const { agent, events } = setup([fauxAssistantMessage([fauxText('')], { stopReason: 'error', errorMessage: 'overloaded' })])
+
+    const summary = await agent.prompt('找出夜景', turn(1))
+
+    expect(summary).toMatchObject({ error: 'overloaded', aborted: false })
+    expect(events.at(-1)).toEqual({ type: 'error', turn: 'turn-1', message: 'overloaded' })
+  })
+
+  it('leaves a message steered into a failed turn out of the next turn', async () => {
+    const requests: Message[][] = []
+    const failing: FauxResponseStep = () => {
+      agent.steer('只要横图')
+      return fauxAssistantMessage([fauxText('')], { stopReason: 'error', errorMessage: 'overloaded' })
+    }
+    const { agent } = setup([failing, recording(requests)])
+
+    await agent.prompt('找出夜景', turn(1))
+    await agent.prompt('再试一次', turn(2))
+
+    expect(requests[0]?.at(-1)).toMatchObject({ role: 'user', content: '再试一次' })
+  })
+
+  it('adds each turn its canvas note as a system message after the conversation so far', async () => {
+    const requests: Message[][] = []
+    const { agent } = setup([recording(requests), recording(requests)])
+
+    await agent.prompt('第一句', turn(1, { viewNote: '画布：3 张图' }))
+    await agent.prompt('第二句', turn(2, { viewNote: '画布：5 张图' }))
+
+    const [first = [], second = []] = requests
+    // The first request is kept as it was sent, so the provider's prompt cache holds.
+    expect(second.slice(0, first.length)).toEqual(first)
+    expect(second.slice(-2)).toMatchObject([
+      { role: 'system', content: '画布：5 张图' },
+      { role: 'user', content: '第二句' },
+    ])
+  })
+
+  it('asks the model with the effort of each turn', async () => {
+    const efforts: unknown[] = []
+    const reply: FauxResponseStep = (_context, options) => {
+      efforts.push(options?.reasoning)
+      return fauxAssistantMessage('ok')
+    }
+    const { agent } = setup([reply, reply])
+
+    await agent.prompt('第一句', turn(1, { effort: 'low' }))
+    await agent.prompt('第二句', turn(2, { effort: 'high' }))
+
+    expect(efforts).toEqual(['low', 'high'])
+  })
+})

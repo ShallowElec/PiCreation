@@ -8,15 +8,15 @@
 
 一个 pnpm 工作区，包分三类：`apps/*`、`packages/*` 和 `plugins/*`。
 
-| 路径                    | 包名                       | 内容                                                                                                                                                                                            |
-| ----------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/desktop`          | `@picreation/desktop`      | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。 |
-| `packages/kernel`       | `@picreation/kernel`       | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，为每个带 host 代码的插件启动一个进程，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                            |
-| `packages/agent`        | `@picreation/agent`        | 内置 Agent，运行在内核里：pi 的模型（`@earendil-works/pi-ai`），加上插件声明的登录方式，凭据存在内核的密钥库。内核还没有用到它。                                                                |
-| `packages/core`         | `@picreation/core`         | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                     |
-| `packages/plugin-api`   | `@picreation/plugin-api`   | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文，以及插件注册的后端。                                                                                      |
-| `packages/provider-kit` | `@picreation/provider-kit` | 服务商定义格式（用 JSON 描述的云端 API）、把定义变成后端的实现，以及供测试用的假服务商。由插件进程运行。                                                                                        |
-| `packages/starry`       | `@picreation/starry`       | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。                                                                                                                      |
+| 路径                    | 包名                       | 内容                                                                                                                                                                                                 |
+| ----------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/desktop`          | `@picreation/desktop`      | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。      |
+| `packages/kernel`       | `@picreation/kernel`       | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，为每个带 host 代码的插件启动一个进程，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                                 |
+| `packages/agent`        | `@picreation/agent`        | 内置 Agent，运行在内核里：pi 的模型（`@earendil-works/pi-ai`），加上插件声明的登录方式，凭据存在内核的密钥库；它的对话跑在 pi 的 Agent 循环（`@earendil-works/pi-agent-core`）上。内核还没有用到它。 |
+| `packages/core`         | `@picreation/core`         | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                          |
+| `packages/plugin-api`   | `@picreation/plugin-api`   | 插件契约：manifest 格式及其校验、plugin-api 的版本号、插件的 `activate` 收到的上下文，以及插件注册的后端。                                                                                           |
+| `packages/provider-kit` | `@picreation/provider-kit` | 服务商定义格式（用 JSON 描述的云端 API）、把定义变成后端的实现，以及供测试用的假服务商。由插件进程运行。                                                                                             |
+| `packages/starry`       | `@picreation/starry`       | UI 库：设计 token、动效、星空背景、噪点浮现效果。不依赖框架的 TypeScript。                                                                                                                           |
 
 ## 进程
 
@@ -98,6 +98,8 @@ diffusers 后端（`plugins/backend-diffusers`）在本机显卡上用 Python �
 插件连接服务商需要的东西，比如 API 密钥、令牌、区域或地址，在清单的 `contributes.credentials` 下声明，类型为 `secret` 或 `text`，并注明是否选填。内核把它们放在项目和偏好设置之外，存在 `SecretStore` 里（`packages/kernel/src/secrets.ts`）：默认是数据文件夹里一个 AES-256-GCM 加密文件，只有当前用户可读，密钥由本机和当前账户派生，复制到别处无法打开；有系统钥匙串的外壳可以通过 `KernelOptions.secrets` 传入自己的实现。每次调用都会把它们交给后端，插件在运行之外需要它们时（比如列出某台服务器上的模型要用它的地址）通过 `context.credentials` 读取；缺少非选填的凭据时拒绝运行。页面用 `saveCredential` 设置凭据，在设置里当前后端和每个插件下都能填写；保存后，密钥只显示为已保存，不会把值发回页面。
 
 内置 Agent 的登录方式也是数据：`contributes.agentProviders` 列出 JSON 文件（`contributions/agentProviders.ts`），每种登录方式一个，写明用哪个 pi 提供方（应用自带的 `anthropic`、`openai` 或 `openrouter`）、有哪些登录方法（`api_key`、`oauth`）、请求按量计费还是由用户的订阅支付，以及一个用捕获组表示模型版本的模式。`latestModel`（`packages/agent/src/latest.ts`）在提供方的模型列表里挑模式匹配的最高版本，所以默认模型会跟上新发布；只有列表为空时才用文件里的备用模型。`plugins/agent-providers` 提供用 API 密钥登录的 Anthropic、用 ChatGPT 登录和 OpenRouter，每种一个文件，可以单独去掉。`createAgentModels`（`packages/agent/src/providers.ts`）只把文件列出的登录方法交给 pi，Anthropic 永远不提供 Claude.ai 登录（Anthropic 的条款禁止其他应用提供）。要求这种登录的文件，或者和前面的文件 id 相同、用同一个 pi 提供方的文件（pi 每个提供方只存一份凭据），会被略过，连同原因放进 `skipped`，由内核记进日志、列进插件问题；前面那个文件照常可用。凭据以 JSON 存在内核密钥库的 `picreation.agent.credentials` 下，从不写进 pi 的 `~/.pi`，写入按提供方排队，不同提供方之间也排队；Agent 通过 `AgentSecrets` 按命名空间读写密钥库，内核要在所有写入方共用的那份内存副本上实现它，因为自己读写文件的视图会被下一次保存的插件凭据覆盖；环境变量里的密钥（比如 `ANTHROPIC_API_KEY`）不算数。内核还没有读取这些文件。
+
+`BuiltInAgent`（`packages/agent/src/agent.ts`）是内置 Agent 的一段对话，跑在 pi 的 Agent 循环（`@earendil-works/pi-agent-core`）上，对应一个项目和一个页面；内核要为每一对保留一个，「新对话」时换一个新的。一轮就是一次 `prompt(text, options)`：先解析 options 指定的提供方的模型，在已有对话之后发一条系统消息作为画布说明（之前的消息保持发出时的样子，提供方的提示缓存因此仍然有效），再发用户的话，然后通过 `ToolHost` 依次执行模型调用的工具。`ToolHost` 每次调用都拿到轮次 id 和页面，所有策略都在它那里：Agent 包不决定一次调用能做什么。轮次进行中用 `steer` 发的消息会进入模型的下一次请求；发进一个失败或被停止的轮次的消息会被丢掉。`abort` 把停止信号传给正在运行的工具，之后不再请求模型，在第一次请求之前停止也一样。`onUsage` 收到每次回复的费用（美元）和提供方的计费方式，内核据此对照本轮上限并决定是否停止；`onEvent` 收到轮次开始、每个工具的开始（标签和参数）和结束（标签和结果的第一行）、模型的回复，以及完成、出错、已停止三者之一。工具失败时，错误结果交给模型，轮次继续；轮次的 `error` 指模型请求失败。请求不带指向 pi 的来源标识。内核还没有用到它。
 
 每个插件的 host 入口在它自己的进程里运行，由内核 fork 出来（`packages/kernel/src/pluginHost.ts`，运行 `src/plugin-host/`）；没有 host 入口的插件没有进程。进程 import 入口并调用 `activate(context)`；抛错，或加载加 `activate` 超过 10 秒没完成的入口会被报告为启动失败。host 入口是 TypeScript，由 Node 的类型剥离直接运行，所以只能用可擦除的语法（`tsconfig.base.json` 里的 `erasableSyntaxOnly`）。插件进程只拿到程序运行所需的环境变量（路径、主目录和临时文件夹、语言区域、XDG 文件夹、代理、GPU 选择、共享库路径、额外的 TLS 根证书和 Windows 系统文件夹），以及个别插件按名字读取的几个，绝不会拿到内核的令牌。启用或停用、安装或卸载一个插件，只启动或停止这个插件的进程，其他插件照常运行，进行中的调用也不受影响。停止插件时，内核请它的进程退出：进程调用模块可选的 `deactivate()`，最多等 5 秒，然后退出；请求发出 10 秒后还没退出的，内核直接结束它。进程意外退出时，它进行中的调用失败，内核在 1 秒后重启它，10 分钟内每多一次崩溃，等待时间翻倍；10 分钟内第三次崩溃后，插件停用（`struck`），直到用户重新启用。崩溃或同步的死循环只影响它自己的插件，窗口始终正常工作。分开进程是为了隔离崩溃，而不是安全边界：每个插件进程都有用户的全部权限。
 
