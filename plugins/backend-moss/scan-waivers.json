@@ -2,11 +2,11 @@
   {
     "rule": "process-or-socket",
     "file": "host/engine.ts",
-    "reason": "Runs moss-server itself, because the kernel does not run programs for plugins yet."
+    "reason": "Runs moss-server itself, until #162 moves it onto the kernel's process service."
   },
   {
     "rule": "process-or-socket",
     "file": "host/engines.ts",
-    "reason": "Runs nvidia-smi to pick the engine build that fits the GPU, because the kernel does not run programs for plugins yet."
+    "reason": "Runs nvidia-smi to pick the engine build that fits the GPU, until #162 moves it onto the kernel's process service."
   }
 ]
