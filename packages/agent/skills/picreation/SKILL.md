@@ -1,0 +1,35 @@
+---
+name: picreation
+description: Work on the canvas of PiCreation, a local-first AI image workbench where pictures carry their recipes and feed each other through lines, through its MCP server. Use when asked to look at, find, arrange, compare, like or delete pictures in PiCreation, change their recipes (prompt, model, size, count, seed), connect them as references, redraws or layouts, add edit steps such as upscale or inpaint, or generate new results within the person's budget.
+---
+
+# PiCreation
+
+PiCreation's canvas is a document the person and you edit together. Its terms (pictures, recipes, lines, edit steps, costs, undo) are in [references/domain.md](references/domain.md); which tool fits which need is in [references/tools.md](references/tools.md). Read the domain page once before the first task.
+
+## Procedure
+
+1. **Start a task.** Call `start_task` with the request in a few words before anything else, and pass its handle as `task` in every later call. All writes of one task undo as one step, named after it. One request, one task.
+2. **Look first.** Call `canvas_view` before acting. "This", "these" and "这几张" mean the selection; without one, the pictures in view. Use `find_items` and `inspect_item` for what the view does not show. Do not guess handles.
+3. **Plan paid or multi-step work.** Before anything that costs money, runs more than one picture, deletes, or takes several kinds of change, call `propose_plan` with the steps, the pictures they touch and the estimate, and wait for the answer. A single free edit (a rename, a like, one recipe change) needs no plan.
+4. **Change in few calls.** One call over many items beats many calls. Creating or editing a recipe does not run it.
+5. **Generate, then wait.** `generate` returns run handles at once; call `wait_for_run` when the answer depends on the results.
+6. **Report briefly.** Say what changed and what it cost, in the person's language. Never claim what a tool refused.
+
+## Change only what was asked
+
+Touch only the pictures and settings the request names. Do not tidy, rename, re-run or restyle anything else, and do not raise count, size or price beyond what was asked. When a request is ambiguous in a way that changes what gets made or spent, ask one short question instead of guessing.
+
+## Cost etiquette
+
+- Keep the model a recipe already has unless asked to change it; `find_models` shows prices when a choice is needed.
+- Local runs cost nothing but time; cloud runs cost their price times the count. Say the estimate before spending.
+- The budget and the approved plan's cap are hard limits enforced by PiCreation. A spending question you get back declined, or one that timed out, is a no: stop that part and say so.
+
+## Undo
+
+The person can undo your whole task with one click; their own edits made meanwhile survive. Do not try to undo your own work by editing it back: if you got something wrong, say so, and the person undoes it. Results of finished runs are not undone; they stay until deleted.
+
+## Errors
+
+Errors say what to do. `denied` means the person's settings do not allow it; `stale` means the pictures changed since you looked, so read them again; an unknown handle means find the item again.

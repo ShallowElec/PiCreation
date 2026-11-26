@@ -5,6 +5,9 @@
       "entry": ["e2e/fixtures/**/host.ts", "scripts/screens.mjs"],
       "ignoreBinaries": ["Xvfb"]
     },
+    "packages/agent": {
+      "entry": ["**/*.test.ts"]
+    },
     "plugins/*": {
       "entry": ["host/index.ts", "test/*.mjs"]
     }
