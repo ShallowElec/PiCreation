@@ -147,6 +147,25 @@ describe('Session', () => {
     expect(remove(grants.issue('agent:a', 'node.delete'))).toMatchObject({ ok: true, rev: 2 })
   })
 
+  it("keeps an agent's grant unused when its write is refused for a revision the document never reached", async () => {
+    const { session, create, grants } = await open()
+    const id = create(params())
+    const grant = grants.issue('agent:a', 'node.delete')
+    const remove = (baseRev: number) =>
+      session.bus.execute({ command: 'node.delete', args: { ids: [id] }, actor: 'agent:a', grant, baseRev })
+    expect(remove(9)).toMatchObject({ ok: false, code: 'stale' })
+    expect(remove(1)).toMatchObject({ ok: true })
+  })
+
+  it('lets an agent undo, which can delete what someone made, only with a grant the kernel issued for it', async () => {
+    const { session, create, grants } = await open()
+    const id = create(params())
+    const undo = (grant?: string) => session.bus.undo({ actor: 'agent:a', ...(grant ? { grant } : {}) })
+    expect(undo()).toMatchObject({ ok: false, code: 'denied', rev: 1 })
+    expect(undo(grants.issue('agent:a', 'undo'))).toMatchObject({ ok: true, rev: 2 })
+    expect(session.bus.document.nodes[id]).toBeUndefined()
+  })
+
   it('adds a finished run as the current results of the picture, made from the recipe it ran with', async () => {
     const { session, create, idle } = await open()
     const id = create(params())
