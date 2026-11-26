@@ -122,7 +122,10 @@ export interface StepMade {
 
 /** What a plugin registers for each edit step it declares. */
 export interface EditStepRunner {
-  /** Fast, no engine: output size, blocker, and the engine calls a run would make (for cost and availability). */
+  /**
+   * Fast, no engine: output size, blocker, and the engine calls a run would make (for cost and availability). The app
+   * waits 3 s at most. `call.input.path` is '' while the step before has not run yet; the sizes are always there.
+   */
   plan(call: StepCall): StepPlan | Promise<StepPlan>
   run(call: StepCall, ctx: StepRunContext): Promise<StepMade>
   /** Brings settings stored at version `from` to the contribution's current version. */

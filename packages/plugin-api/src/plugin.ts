@@ -1,4 +1,5 @@
 import type { Backend } from './backend'
+import type { EditStepRunner } from './editSteps'
 import type { ProviderHooks } from './provider'
 import type { PluginServices } from './services'
 
@@ -49,5 +50,9 @@ export interface PluginContext extends PluginServices {
      * `hooks` for what it cannot say; throws when the definition is not valid. Register it like any other.
      */
     define(definition: unknown, hooks?: ProviderHooks): Backend
+  }
+  readonly editSteps: {
+    /** Runs the edit step the manifest declares under `contributes.editSteps` with this id; throws for any other id. */
+    register(id: string, runner: EditStepRunner): void
   }
 }

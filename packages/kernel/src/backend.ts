@@ -28,7 +28,17 @@ import { capabilitiesOf, type Input, type Recipe } from './shared/image'
 import { entryFor, familyOf } from './shared/models'
 import { outputSize, type Size, type Step } from './shared/steps'
 import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
-import { engineLimits, redraw, redrawPasses, type Engine, type EngineAsk, type EngineLimits, type Pass, type Redrawn } from './redraw'
+import {
+  engineLimits,
+  redraw,
+  redrawPasses,
+  type Engine,
+  type EngineAsk,
+  type EngineLimits,
+  type Pass,
+  type Redrawn,
+  type RedrawSpec,
+} from './redraw'
 
 /** One run: a node's recipe and inputs as they were when the run was asked for. */
 export interface Job {
@@ -456,16 +466,10 @@ export class Backends {
     return {
       generate: (job, hooks) => this.#generate(job, assetPath, hooks),
       edit: async (job, signal, progress) => {
-        const { model } = job.recipe
-        const engine: Engine = (init, mask, o, report) => this.#draw(job.recipe, codec, init, mask, o, signal, report)
         const { bitmap, seed, cost } = await runEdit(job.step, await read(job.input.asset), {
           codec,
           asset: read,
-          redraw: async (spec): Promise<Redrawn[]> => {
-            // The limits are the model's, known once its backend has started.
-            await this.#started(signal, model)
-            return redraw(spec, { codec, engine, limits: this.#limits(model), progress })
-          },
+          redraw: (spec) => this.redraw(job.recipe, spec, codec, signal, progress),
           prompt: job.recipe.prompt,
         })
         return {
@@ -484,6 +488,20 @@ export class Backends {
         return plan
       },
     }
+  }
+
+  /** `spec` drawn again by `recipe`'s model, within the limits its catalog declares; see redraw.ts. */
+  async redraw(
+    recipe: Recipe,
+    spec: RedrawSpec,
+    codec: Codec,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+  ): Promise<Redrawn[]> {
+    // The limits are the model's, known once its backend has started.
+    await this.#started(signal, recipe.model)
+    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, codec, init, mask, o, signal, report)
+    return redraw(spec, { codec, engine, limits: this.#limits(recipe.model), progress })
   }
 
   /** What `model` draws well and at most, as its catalog says. */

@@ -14,6 +14,17 @@ export interface HostedPlugin {
   credentials: Credentials
   /** The backend ids its manifest declares; it may register only these. */
   backends: string[]
+  /** The edit step ids its manifest declares; it may register only these. */
+  editSteps: string[]
+}
+
+/**
+ * What `run` of a target `editStep:<id>` gets after the call: the run's id, which the plugin's `edit.redraw` and
+ * `edit.engine` calls carry so the kernel knows the run they belong to, and the empty folder the run writes into.
+ */
+export interface StepRunScope {
+  run: string
+  dir: string
 }
 
 /** What the kernel keeps that every plugin process has a copy of, by event topic; `init` carries all of it. */
@@ -43,8 +54,8 @@ export type KernelMessage =
   /** Activates the process's plugin, with the shared state as it is now. */
   | { type: 'init'; plugin: HostedPlugin; shared: SharedState }
   /**
-   * Calls `method` of a target the plugin registered, `<kind>:<id>` such as `backend:moss`; answered by a `result`
-   * with the same `call`, after any number of `progress`.
+   * Calls `method` of a target the plugin registered, `<kind>:<id>` such as `backend:moss` or `editStep:inpaint`;
+   * answered by a `result` with the same `call`, after any number of `progress`.
    */
   | { type: 'invoke'; call: number; target: string; method: string; args: unknown[] }
   /** Aborts the signal of the `invoke` with the same `call`. */

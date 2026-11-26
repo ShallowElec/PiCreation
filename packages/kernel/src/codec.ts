@@ -17,6 +17,11 @@ export const codec: Codec = {
   resize: (bitmap, width, height) => pixels(raw(bitmap).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
 }
 
+/** Writes `bitmap` to `path`, in the format its extension names, such as .png or .webp. */
+export async function writePicture(bitmap: Bitmap, path: string): Promise<void> {
+  await raw(bitmap).toFile(path)
+}
+
 /**
  * A WebP of a picture file `width` pixels wide, or as wide as the picture when it is narrower; WebP keeps the alpha of a
  * cut-out, which a JPEG would fill.

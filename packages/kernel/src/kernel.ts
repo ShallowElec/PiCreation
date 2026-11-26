@@ -14,9 +14,11 @@ import { Ask } from './ask'
 import { Principals } from './auth'
 import { Backends } from './backend'
 import { Clients } from './clients'
+import { codec } from './codec'
 import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
+import { EditSteps } from './editSteps'
 import { FORMAT } from './formats'
 import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
@@ -213,6 +215,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     network,
   )
+  // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
+  const steps = new EditSteps({
+    contributions,
+    invoke: (plugin, step, method, args, options) => plugins.invoke(plugin, `editStep:${step}`, method, args, options),
+    backends,
+    codec,
+    assetPath: (asset) => session?.project.assetPath(asset) ?? null,
+  })
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
@@ -225,6 +235,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     library,
     queue,
     contributions,
+    steps,
     net,
     changed: (info) => emit('plugins', info),
   })

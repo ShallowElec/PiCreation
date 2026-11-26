@@ -10,6 +10,7 @@ import type { BackendCatalog, ComponentId, LibraryState } from '@picreation/plug
 import type { Backends } from './backend'
 import type { Components } from './components'
 import { requestSchema, within, type Downloads } from './downloads'
+import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import { absolutePath } from './shared/rpc'
 
@@ -67,6 +68,8 @@ export interface PluginApiServices {
   components: Components
   library: ModelLibrary
   queue: Downloads
+  /** The edit-step runs under way; a plugin's redraws and engine calls go to the run they name. */
+  steps: StepRuns
   /** Whether `plugin`'s manifest declares `backend`; a plugin reports for those only. */
   declares(plugin: string, backend: string): boolean
 }
@@ -76,10 +79,42 @@ const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') 
 /** A backend's report, whose shape is the plugin's word, as it was before the facade checked anything. */
 const report = <T>() => z.custom<T>((value) => typeof value === 'object' && value !== null && !Array.isArray(value))
 
+const seed = z
+  .int()
+  .min(0)
+  .max(2 ** 32 - 1)
+  .nullable()
+/** A redraw an edit step asks for (`RedrawRequest`); the mode that draws from an instruction is not offered yet. */
+const redrawSchema = z.strictObject({
+  input: z.string().min(1),
+  mask: z.string().min(1).optional(),
+  prompt: z.string(),
+  strength: z.number().min(0).max(1),
+  seed,
+  mode: z.literal('redraw').optional(),
+  model: z.string().min(1).optional(),
+  count: z.int().min(1).max(8).optional(),
+})
+/** Another engine task an edit step asks for (`TaskRequest`). */
+const taskSchema = z.strictObject({
+  media: z.array(z.string().min(1)).optional(),
+  prompt: z.string().optional(),
+  params: z.record(z.string(), z.json()).optional(),
+  model: z.string().min(1).optional(),
+  width: z.int().positive().optional(),
+  height: z.int().positive().optional(),
+  duration: z.number().positive().optional(),
+  seed: seed.optional(),
+})
+
 /** The methods every plugin process can call, over the kernel's services. */
 export function pluginApi(s: PluginApiServices): PluginApi {
   const declared = (plugin: string, backend: string) => {
     if (!s.declares(plugin, backend)) throw new PluginApiError('refused', `插件没有声明后端 ${backend}`)
+  }
+  // A plugin draws only for a run of its own steps that is under way, so it cannot spend on engines outside one.
+  const running = (plugin: string, run: string) => {
+    if (!s.steps.running(plugin, run)) throw new PluginApiError('refused', '这次编辑已经结束，或者不属于这个插件')
   }
   return definePluginApi({
     'backends.catalog': {
@@ -110,6 +145,20 @@ export function pluginApi(s: PluginApiServices): PluginApi {
       run: ({ id }, [download, { file, into, ...request }]) => {
         const root = into === 'models' ? s.library.dir : join(s.dataDir, 'plugins', id)
         return s.queue.add(id, { ...request, file: within(root, file) }, download)
+      },
+    },
+    'edit.engine': {
+      args: z.tuple([z.string(), z.string().min(1), taskSchema]),
+      run: ({ id }, [run, task, request]) => {
+        running(id, run)
+        return s.steps.engine(id, run, task, request)
+      },
+    },
+    'edit.redraw': {
+      args: z.tuple([z.string(), redrawSchema]),
+      run: ({ id }, [run, request]) => {
+        running(id, run)
+        return s.steps.redraw(id, run, request)
       },
     },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
