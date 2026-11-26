@@ -287,6 +287,63 @@ describe('offers', () => {
     })
     expect(offer.card).not.toHaveProperty('licence')
   })
+
+  it('lists only safe examples with their fields', async () => {
+    const examples = {
+      each: 'model.images[]',
+      as: 'e',
+      where: { level: 1 },
+      picture: '{{e.url}}',
+      fields: { prompt: '{{e.prompt}}', seed: '{{e.seed}}', cfg: '{{e.cfg}}', size: '{{e.size}}', height: '{{e.height}}' },
+      resources: [
+        { each: 'e.made[]', as: 'r', name: '{{r.name}}', kind: '{{r.kind}}', ref: { version: '{{r.version}}' } },
+        {
+          each: 'e.hashes[]',
+          as: 'r',
+          name: '{{r.name}}',
+          kind: '{{r.kind}}',
+          weight: '{{r.weight}}',
+          sha256: '{{r.sha}}',
+          autov2: '{{r.short}}',
+        },
+      ],
+    }
+    const rule = oneRequest({}, { examples })
+    const picture = (n: number, more: object) => ({ url: `https://img.example/${n}.png`, level: 1, prompt: `cat ${n}`, ...more })
+    const offer = await offerOf(rule, {
+      name: 'M',
+      files: [file({})],
+      images: [
+        picture(1, {
+          seed: '42',
+          cfg: 6.5,
+          size: '512x768',
+          made: [
+            { name: 'Base', kind: 'model', version: 7 },
+            { name: 'Emb', kind: 'embedding' },
+          ],
+        }),
+        picture(2, { level: 4 }),
+        picture(3, { prompt: ' ' }),
+        picture(4, { url: 'http://img.example/4.png' }),
+        picture(5, { size: '512x768', height: 640, hashes: [{ name: 'Ink', kind: 'lora', weight: '0.6', sha: SHA, short: 'not hex' }] }),
+      ],
+    })
+    expect(offer.examples).toEqual([
+      {
+        index: 0,
+        picture: 'https://img.example/1.png',
+        fields: { prompt: 'cat 1', seed: 42, cfg: 6.5, width: 512, height: 768 },
+        resources: [{ name: 'Base', kind: 'model', ref: { version: '7' } }],
+      },
+      {
+        index: 1,
+        picture: 'https://img.example/5.png',
+        fields: { prompt: 'cat 5', width: 512, height: 640 },
+        resources: [{ name: 'Ink', kind: 'lora', weight: 0.6, sha256: SHA.toLowerCase(), ref: {} }],
+      },
+    ])
+  })
 })
 
 describe('groups', () => {

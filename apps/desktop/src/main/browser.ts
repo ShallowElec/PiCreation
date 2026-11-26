@@ -7,6 +7,7 @@
  * Cloudflare clearance go with them, until the kernel answers with an offer. Then the site preload shows its button;
  * pressing it lists the offer's groups (a model folder or a set of parts, downloaded whole) and files, and the one picked
  * goes to the kernel's queue by id (`downloadModel`), with the site's own cookies. A file the site itself starts downloading goes there the same way when the offer lists it.
+ * The menu also lists the offer's example pictures, one of which the kernel makes again on the canvas (`reproduceExample`).
  * A site with no API has capture pages instead, which show no button: there a model file the site itself starts
  * downloading from one of its download paths goes to the queue by its address (`captureDownload`).
  */
@@ -16,6 +17,7 @@ import type { Calls } from '@picreation/kernel/shared/api'
 import {
   onHosts,
   type SiteAnswer,
+  type SiteExample,
   type SiteFileGroup,
   type SiteFileOffer,
   type SiteOffer,
@@ -25,7 +27,7 @@ import { siteChannels } from '../shared/site'
 import { capturedDownload, cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
 /** The kernel calls the browser makes. */
-export type SiteKernel = Pick<Calls, 'siteRules' | 'siteStep' | 'downloadModel' | 'captureDownload'>
+export type SiteKernel = Pick<Calls, 'siteRules' | 'siteStep' | 'downloadModel' | 'captureDownload' | 'reproduceExample'>
 
 /** The rounds of requests a page may take, as many as a site rule may ask for, so a rule cannot keep a window busy. */
 const ROUNDS = 4
@@ -36,6 +38,12 @@ const label = ({ name, size, have }: SiteFileOffer) =>
   `${size !== undefined ? `${name}（${bytes(size)}）` : name}${have ? ' · 已在模型库中' : ''}`
 const groupLabel = ({ name, files, size }: SiteFileGroup) =>
   `${name}（${files.length} 个文件${size !== undefined ? `，${bytes(size)}` : ''}）`
+/** The most example pictures the menu lists, so it stays short enough to read. */
+const EXAMPLES = 6
+const exampleLabel = ({ fields }: SiteExample) => {
+  const prompt = fields.prompt.replace(/\s+/g, ' ').trim()
+  return `复现：${prompt.length > 40 ? `${prompt.slice(0, 40)}…` : prompt}`
+}
 
 interface SiteWindow {
   /** The site's rule as the kernel last gave it, which the window's handlers read each time. */
@@ -43,8 +51,8 @@ interface SiteWindow {
   window: BrowserWindow
 }
 
-/** Says how handing a file over went, on the button, or in a dialog when it failed. */
-function report(contents: WebContents, work: Promise<string>): void {
+/** Says how handing a file over went, on the button, or in a dialog that says `failure` when it failed. */
+function report(contents: WebContents, work: Promise<string>, failure = '没能加入下载队列'): void {
   work.then(
     (note) => {
       if (!contents.isDestroyed()) contents.send(siteChannels.note, note)
@@ -53,7 +61,7 @@ function report(contents: WebContents, work: Promise<string>): void {
       const window = BrowserWindow.fromWebContents(contents)
       const options = {
         type: 'error' as const,
-        message: '没能加入下载队列',
+        message: failure,
         detail: error instanceof Error ? error.message : String(error),
       }
       void (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
@@ -90,6 +98,12 @@ export function siteBrowser(kernel: SiteKernel) {
     const chosen = 'group' in pick ? { group: pick.group } : { files: [pick.file] }
     const { queued } = await kernel.downloadModel({ offer: offer.id, ...chosen, ...(cookie ? { cookie } : {}) })
     return queued.length ? '已加入下载队列' : '模型库中已有'
+  }
+
+  /** Makes example `index` of `offer` again on the canvas, which queues the models it needs that the library lacks. */
+  async function reproduce(offer: SiteOffer, index: number): Promise<string> {
+    const { queued } = await kernel.reproduceExample(offer.id, index)
+    return queued.length ? '已在画布上新建，缺的模型正在下载' : '已在画布上新建'
   }
 
   /** Hands a download the site started on the capture page `page` to the kernel's queue, with the site's cookies. */
@@ -262,11 +276,13 @@ export function siteBrowser(kernel: SiteKernel) {
     show(rule.home)
   }
 
-  // The button on a site's page: lists the offer's groups, then its files, in a menu, and hands the one picked to the queue.
+  // The button on a site's page: lists the offer's groups, then its files, in a menu, and hands the one picked to the queue;
+  // below them, its example pictures, one of which the canvas makes again.
   ipcMain.on(siteChannels.install, (event) => {
     const open = [...windows.values()].find((w) => !w.window.isDestroyed() && w.window.webContents === event.sender)
     const offer = shown.get(event.sender.id)
     if (!open || !offer) return
+    const examples = (offer.examples ?? []).slice(0, EXAMPLES)
     Menu.buildFromTemplate([
       { label: offer.card.name, enabled: false },
       { type: 'separator' },
@@ -278,6 +294,11 @@ export function siteBrowser(kernel: SiteKernel) {
       ...offer.files.map((file) => ({
         label: label(file),
         click: () => report(event.sender, hand(open.rule, event.sender.session, offer, { file: file.id })),
+      })),
+      ...(examples.length ? [{ type: 'separator' as const }, { label: '示例图', enabled: false }] : []),
+      ...examples.map((example) => ({
+        label: exampleLabel(example),
+        click: () => report(event.sender, reproduce(offer, example.index), '没能复现这张示例图'),
       })),
     ]).popup({ window: open.window })
   })

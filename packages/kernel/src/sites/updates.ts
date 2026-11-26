@@ -1,6 +1,6 @@
 /**
- * What the model sites say of the library's models: which model a file is, by its hash, and which downloaded models
- * have a newer version there. A hash leaves the machine only when the user asks which model a file is (`lookup`,
+ * What the model sites say of the library's models: which model a file is, by its hash, which downloaded models
+ * have a newer version there, and which model an example picture was made with. A hash leaves the machine only when the user asks which model a file is (`lookup`,
  * `identify`); the daily check sends what each model's site names it by, its `ref`, and nothing for a model that did
  * not come from a site. The newer versions found are kept in `site-updates.json` by model id.
  */
@@ -107,6 +107,16 @@ export class SiteUpdates {
       if (found) return found.page
     }
     return null
+  }
+
+  /**
+   * The page of the model an example picture of site `site` was made with, by what the example names it by there;
+   * null when the site has no `resolve` lookup or finds none.
+   */
+  async resolve(site: string, ref: Record<string, string>): Promise<string | null> {
+    const entry = (await this.#options.sites.sites()).find((s) => s.rule.id === site)
+    const found = entry?.rule.resolve && (await this.#find(entry, entry.rule.resolve, { ref }))
+    return found ? found.page : null
   }
 
   /** `lookup` of the library's model `id`, by its hash. */

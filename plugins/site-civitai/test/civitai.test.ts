@@ -162,6 +162,82 @@ describe('Civitai', () => {
     })
   })
 
+  it('maps example meta: the prompt and settings, the sampler by its ComfyUI name, and the models by version or hash', async () => {
+    const picture = blindbox.modelVersions[0]!.images[0]!
+    const meta = { prompt: 'a chibi cat', negativePrompt: 'blurry', seed: 42, steps: 28, cfgScale: 6.5, Size: '512x768' }
+    const offer = await offerOn(
+      BLINDBOX,
+      blindboxWith({
+        images: [
+          {
+            ...picture,
+            meta: {
+              ...meta,
+              sampler: 'DPM++ 2M Karras',
+              civitaiResources: [
+                { type: 'checkpoint', modelVersionId: 130072, modelVersionName: 'V5.1 (VAE)' },
+                { type: 'lora', weight: 0.65, modelVersionId: 32988 },
+                { type: 'embed', modelVersionId: 9208 },
+              ],
+            },
+          },
+          {
+            ...picture,
+            meta: { ...meta, sampler: 'Euler a', resources: [{ name: 'blindbox_v1_mix', type: 'lora', weight: 0.8, hash: 'AB12CD34EF' }] },
+          },
+          { ...picture, nsfwLevel: 4, meta },
+        ],
+      }),
+    )
+    expect(offer.examples).toEqual([
+      {
+        index: 0,
+        picture: picture.url,
+        fields: {
+          prompt: 'a chibi cat',
+          negative: 'blurry',
+          seed: 42,
+          steps: 28,
+          cfg: 6.5,
+          width: 512,
+          height: 768,
+          sampler: 'dpmpp_2m',
+          scheduler: 'karras',
+        },
+        resources: [
+          { name: 'V5.1 (VAE)', kind: 'model', ref: { versionId: '130072' } },
+          { name: '32988', kind: 'lora', weight: 0.65, ref: { versionId: '32988' } },
+        ],
+      },
+      {
+        index: 1,
+        picture: picture.url,
+        fields: {
+          prompt: 'a chibi cat',
+          negative: 'blurry',
+          seed: 42,
+          steps: 28,
+          cfg: 6.5,
+          width: 512,
+          height: 768,
+          sampler: 'euler_ancestral',
+        },
+        resources: [{ name: 'blindbox_v1_mix', kind: 'lora', weight: 0.8, autov2: 'ab12cd34ef', ref: {} }],
+      },
+    ])
+  })
+
+  it('finds the page of a model an example names by its version id', async () => {
+    const resolve = rule.resolve!
+    const given = { ref: { versionId: '32988' } }
+    expect(await lookupStep(rule, resolve, given, {})).toEqual({
+      fetch: [{ name: 'v', url: 'https://civitai.com/api/v1/model-versions/32988' }],
+    })
+    expect(await lookupStep(rule, resolve, given, { v: { status: 200, body: { id: 32988, modelId: 25995 } } })).toEqual({
+      found: { page: 'https://civitai.com/models/25995?modelVersionId=32988' },
+    })
+  })
+
   it.each(['..\\escape.safetensors', 'C:\\escape.safetensors', '../escape.safetensors'])(
     'offers no file whose name leads out of its folder: %s',
     async (name) => {

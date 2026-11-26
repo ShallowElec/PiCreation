@@ -8,6 +8,8 @@ The window may also go to the sign-in providers Civitai uses (Google, GitHub, Di
 
 Asked which model a file is, the kernel looks its SHA-256 (or, from a picture's infotext, its AutoV2) up with `GET https://civitai.com/api/v1/model-versions/by-hash/<hash>`, whose `modelId` and `id` give the version's page; a hash Civitai does not know answers 404. The newest version of a model downloaded from Civitai is the first version `GET https://civitai.com/api/v1/models/<model id>` lists.
 
+The examples are the version's pictures rated safe (`nsfwLevel` 1) whose `meta` has a prompt. Their sampler names are A1111's, which the `samplers` and `schedulers` tables turn into the ComfyUI ids backends list (`DPM++ 2M Karras` is `dpmpp_2m` with `karras`); a name the tables lack keeps the backend's. The models they were made with come from `meta.civitaiResources` (a version id, which `GET https://civitai.com/api/v1/model-versions/<id>` turns into the version's page), else from `meta.resources` (a name and an AutoV2 hash); their types map to the library's kinds through `resourceKinds`.
+
 The optional token is sent as `Authorization: Bearer <token>`, for models whose creator requires a login to download.
 
 Read on 2026-11-25:

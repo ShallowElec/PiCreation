@@ -2,7 +2,7 @@
  * Model sites as shells, pages and the browser extension see them. A shell fetches the requests the kernel names with
  * the site's own session and hands back the answers; the kernel turns them into an offer of files to download.
  */
-import type { ModelCard, ModelKind } from '@picreation/plugin-api'
+import type { ImportedSettings, ModelCard, ModelKind, ModelRef } from '@picreation/plugin-api'
 import { KernelError } from './rpc'
 
 /** Whether `url` is an https address on one of `hosts` or a subdomain of one. */
@@ -124,6 +124,17 @@ export interface SiteFileGroup {
   size?: number
 }
 
+/** A picture made with the model of an offer, which `reproduceExample` makes again. */
+export interface SiteExample {
+  /** What `reproduceExample` names it by within its offer. */
+  index: number
+  /** The picture's address on the site. */
+  picture: string
+  fields: ImportedSettings
+  /** The models it was made with; `have` is the library entry's id when the library has the file by its hash. */
+  resources: { name: string; kind: ModelRef['kind']; have?: string }[]
+}
+
 /** The model a page shows, as files to pick from. */
 export interface SiteOffer {
   id: string
@@ -134,6 +145,8 @@ export interface SiteOffer {
   version?: string
   files: SiteFileOffer[]
   groups: SiteFileGroup[]
+  /** Pictures the site rates safe that were made with the model, when the rule lists such. */
+  examples?: SiteExample[]
 }
 
 /**
