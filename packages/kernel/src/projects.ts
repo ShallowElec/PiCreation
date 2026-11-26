@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
 import { migrate, type RawProject } from './formats'
 import type { PrefsStore } from './prefs'
+import { Project } from './project'
 import { LAYOUT_LIMIT, type ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, IMAGE, isPictureAsset, nodeRect, readImage, shownResult, stillOf } from './shared/image'
@@ -87,6 +88,8 @@ export interface ProjectsOptions {
   prefs: PrefsStore
   /** The open project's folder, if one is open. */
   open(): string | null
+  /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
+  close(): Promise<void>
   warn(message: string): void
 }
 
@@ -206,6 +209,22 @@ export class Projects {
       format: typeof file?.version === 'number' ? file.version : 0,
       ...(typeof file?.app === 'string' ? { app: file.app } : {}),
     }
+  }
+
+  /**
+   * Takes every project of the library above format `to` down to it, for an older app to open them, and says what each
+   * drops. While any would drop something, none is touched unless `force`: the caller shows the list and asks, and a no
+   * leaves every project as it was. A project this app cannot read is left as it is. The open project is closed first
+   * when it is taken down: its next save, an edit or a run that finishes, would write the newer format again.
+   */
+  async downgrade(to: number, force: boolean): Promise<{ dir: string; name: string; lost: string[] }[]> {
+    const above = (await this.list()).filter((s) => !s.missing && s.problem === undefined && s.format > to)
+    const plan = await Promise.all(above.map(async ({ dir, name }) => ({ dir, name, lost: await Project.downgradeLoss(dir, to) })))
+    if (!force && plan.some((p) => p.lost.length > 0)) return plan
+    const open = this.#open()
+    if (plan.some((p) => resolve(p.dir) === open)) await this.#o.close()
+    for (const { dir } of plan) await Project.downgrade(dir, to)
+    return plan
   }
 
   /** The file of an asset of a project the last listing had, when it is a picture; null otherwise. */

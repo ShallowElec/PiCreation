@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { ASSET_ID } from './shared/image'
-import { FORMAT, migrate, type RawProject } from './formats'
+import { downgrade, FORMAT, migrate, type RawProject } from './formats'
 
 const FILE = 'project.json'
 const ASSETS = 'assets'
@@ -55,6 +55,12 @@ export async function writeAtomic(path: string, data: string | Uint8Array, mode?
   const temp = `${path}.${randomUUID()}.tmp`
   await writeFile(temp, data, mode === undefined ? {} : { mode })
   await rename(temp, path)
+}
+
+async function readDown(dir: string, to: number): Promise<{ text: string; from: number; file: RawProject; lost: string[] }> {
+  const text = await readFile(join(dir, FILE), 'utf8')
+  const raw = JSON.parse(text) as RawProject
+  return { text, from: raw.version, ...downgrade(raw, to) }
 }
 
 const exists = (path: string) =>
@@ -103,6 +109,23 @@ export class Project {
       await project.save(project.document)
     }
     return project
+  }
+
+  /** What taking the project in `dir` down to format `to` would drop, in words for the user; nothing is written. */
+  static async downgradeLoss(dir: string, to: number): Promise<string[]> {
+    return (await readDown(dir, to)).lost
+  }
+
+  /**
+   * Takes the project in `dir` down to format `to` for an older app, keeping the newer file beside it as
+   * project.v<format>.json; returns what it dropped.
+   */
+  static async downgrade(dir: string, to: number): Promise<string[]> {
+    const { text, from, file, lost } = await readDown(dir, to)
+    if (from <= to) return lost
+    await writeAtomic(join(dir, `project.v${from}.json`), text)
+    await writeAtomic(join(dir, FILE), JSON.stringify(file, null, 2))
+    return lost
   }
 
   /**
