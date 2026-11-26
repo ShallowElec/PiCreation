@@ -217,9 +217,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const envs = new PythonEnvs({
     root: join(dataDir, 'envs'),
     cache: join(dataDir, 'components', 'uv-cache'),
-    python: async () => {
-      const path = await components.need('python')
-      const version = components.list().find((c) => c.id === 'python')?.version
+    // A system Python of another version than the lock is made for cannot build it, so the app's own is used then.
+    python: async (minor) => {
+      const { path, version } = await components.found('python', (found) => !!found.version?.startsWith(`${minor}.`))
       if (!version) throw new Error(`无法确认 Python 的版本（${path}）`)
       return { path, version }
     },

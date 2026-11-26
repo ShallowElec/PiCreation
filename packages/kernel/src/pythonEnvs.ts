@@ -43,8 +43,8 @@ export interface EnvDeps {
   root: string
   /** uv's cache, shared by every environment and on the same disk as `root`, so uv links files instead of copying. */
   cache: string
-  /** The app's Python (the `python` component) and its version, e.g. '3.12.7'. */
-  python(): Promise<{ path: string; version: string }>
+  /** The app's Python (the `python` component) for a major and minor version such as '3.12', and its full version. */
+  python(minor: string): Promise<{ path: string; version: string }>
   /** The `uv` component. */
   uv(): Promise<string>
   net: {
@@ -480,7 +480,7 @@ export class PythonEnvs {
     const lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
     env.lock = sha256(lock)
     const extra = spec.torch ? await this.#torchExtra(env) : null
-    const found = await this.#deps.python()
+    const found = await this.#deps.python(spec.python)
     const version = /^\d+\.\d+/.exec(found.version)?.[0]
     if (version !== spec.python)
       throw new Error(`${spec.name}需要 Python ${spec.python}，应用找到的是 Python ${found.version}（${found.path}）`)
