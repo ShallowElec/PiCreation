@@ -437,10 +437,15 @@ export class Net {
     const probes = chain.flatMap((upstream) => {
       const { probe } = upstream
       if (!probe) return []
-      const mirrors = eligible.filter((m) => m.upstream === upstream.id).map((m) => ({ via: m.id, url: rewriteWith(m, probe) }))
+      const mirrors = eligible
+        .filter((m) => m.upstream === upstream.id)
+        .flatMap((m) => {
+          const url = rewriteWith(m, probe)
+          return url === undefined ? [] : [{ via: m.id, url }]
+        })
       return [{ via: originOf(upstream), url: probe }, ...mirrors]
     })
-    const probed = await Promise.all(probes.map(({ via, url }) => url !== undefined && this.#health.measure(via, url, again)))
+    const probed = await Promise.all(probes.map(({ via, url }) => this.#health.measure(via, url, again)))
     return probed.some(Boolean)
   }
 
