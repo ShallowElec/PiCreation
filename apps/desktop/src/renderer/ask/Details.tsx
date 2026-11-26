@@ -1,0 +1,103 @@
+/** What a question shows besides its message (`AskDetail`), each kind as the card draws it. */
+import type { ComponentType } from 'react'
+import type { Cost } from '@picreation/plugin-api'
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import type { AskDetail } from '@picreation/kernel/shared/ask'
+import * as icon from '../icons'
+import { money } from '../labels'
+import { safeLink } from './asks'
+
+const EFFECT: Record<'read' | 'edit' | 'run' | 'destructive', { label: string; icon: ComponentType }> = {
+  read: { label: '只看不改', icon: icon.Eye },
+  edit: { label: '修改画布', icon: icon.Pencil },
+  run: { label: '生成或运行', icon: icon.Generate },
+  destructive: { label: '删除，或覆盖已有的', icon: icon.Trash },
+}
+
+const costs = (cost: readonly Cost[]): string => (cost.length ? cost.map(money).join(' + ') : '不花钱')
+
+/** What a question shows besides its message, all as plain text: whoever asks writes it, and it is never markup. */
+export function Details({ details }: { details: readonly AskDetail[] }) {
+  return details.map((detail, i) => <Detail key={i} detail={detail} />)
+}
+
+function Detail({ detail }: { detail: AskDetail }) {
+  switch (detail.type) {
+    case 'text':
+      return <p className="ask-text">{detail.text}</p>
+    case 'link': {
+      const href = safeLink(detail.url)
+      return href ? (
+        <a className="link" href={href} target="_blank" rel="noreferrer">
+          {detail.label}
+        </a>
+      ) : (
+        <p className="ask-text">
+          {detail.label}：{detail.url}
+        </p>
+      )
+    }
+    case 'steps':
+      return (
+        <ol className="ask-steps">
+          {detail.steps.map((step, i) => {
+            const effect = EFFECT[step.effect]
+            return (
+              <li key={i}>
+                <span className="ask-effect" aria-label={effect.label} data-tip={effect.label}>
+                  <effect.icon />
+                </span>
+                <span>{step.text}</span>
+                {step.cost && <span className="quiet">{costs(step.cost)}</span>}
+              </li>
+            )
+          })}
+        </ol>
+      )
+    case 'costs':
+      return (
+        <table className="ask-costs">
+          <tbody>
+            {detail.rows.map((row, i) => (
+              <tr key={i}>
+                <th scope="row">{row.label}</th>
+                <td>{costs(row.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">合计</th>
+              <td>{costs(detail.total)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )
+    case 'capabilities':
+      return (
+        <ul className="ask-capabilities">
+          {detail.items.map((item, i) => (
+            <li key={i}>
+              <span>{item.label}</span>
+              {item.reason && <small>{item.reason}</small>}
+            </li>
+          ))}
+        </ul>
+      )
+    case 'image':
+      return <img className="ask-image" src={thumbUrl(detail.asset)} alt="" />
+    case 'diff':
+      return (
+        <div className="ask-diff">
+          <div>
+            <h4>之前</h4>
+            <p className="ask-text">{detail.before}</p>
+          </div>
+          <div>
+            <h4>之后</h4>
+            <p className="ask-text">{detail.after}</p>
+          </div>
+        </div>
+      )
+  }
+}

@@ -4,7 +4,7 @@
  * queue, models, downloads while there are any, the log and settings, and what plugins place in menu `star.row`; most
  * open a small panel above the row. The row is that menu's entries in the contributions index, the app's first
  * (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the star while
- * pictures are being made or have failed.
+ * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx).
  */
 import { motion } from '@picreation/starry'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
@@ -12,8 +12,10 @@ import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { api } from '../bridge'
+import { api, client } from '../bridge'
 import * as act from '../actions'
+import { visibleAsks } from '../ask/asks'
+import { AskCard } from '../ask/AskCard'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
 import { bounds, nodeRect } from '../canvas/geometry'
 import { useView, type View } from '../canvas/view'
@@ -54,6 +56,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
   const failed = shown.filter((r) => r.state === 'failed').length
+  const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   const [card, setCard] = useState<string | null>(null)
   const backend = useStore(store, (s) => s.backend)
@@ -193,10 +196,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
     <>
       <div className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active ? ' busy' : ''}${updates.state === 'ready' ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active ? ' busy' : ''}${updates.state === 'ready' || asking ? ' marked' : ''}`}
           aria-expanded={unfolded}
-          aria-label="菜单"
-          data-tip={unfolded ? undefined : '菜单'}
+          aria-label={asking ? '菜单 · 有询问等待回答' : '菜单'}
+          data-tip={unfolded ? undefined : asking ? '菜单 · 有询问等待回答' : '菜单'}
           onClick={() => {
             setUnfolded(!unfolded)
             setPanel(null)
@@ -227,9 +230,10 @@ export function Corners({ store, view }: { store: Store; view: View }) {
             </button>
           ))}
         </div>
-        {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-        {panel === 'zoomMenu' && <ZoomMenu store={store} view={view} close={close} />}
-        {panel === 'logs' && (
+        {/* A question takes the place above the row where the panels open. */}
+        {!asking && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
+        {!asking && panel === 'zoomMenu' && <ZoomMenu store={store} view={view} close={close} />}
+        {!asking && panel === 'logs' && (
           <Flyout close={close} size="log">
             <LogPanel store={store} />
           </Flyout>
@@ -247,6 +251,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
         />
       )}
       <DeliveryHost store={store} />
+      <AskCard store={store} />
       <Toasts />
     </>
   )
