@@ -2,10 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Camera, Rect } from './camera'
 import { HISTORY_LIMIT, Navigation, orderGroups, SETTLE_MS, type NavigableView } from './navigation'
 
-/** A view whose glides land at once, which records what it was asked to do. */
-function fakeView() {
+/**
+ * A view which records what it was asked to do. Its glides land at once, or with `later` stop halfway until `land()`,
+ * a new glide ending the one before as the real view's do.
+ */
+function fakeView({ later = false } = {}) {
   const listeners = new Set<() => void>()
   const emit = () => listeners.forEach((l) => l())
+  let landing: ((arrived: boolean) => void) | null = null
   const view = {
     camera: { x: 0, y: 0, z: 1 } as Camera,
     viewport: { w: 1000, h: 800 },
@@ -15,16 +19,36 @@ function fakeView() {
       return () => listeners.delete(listener)
     },
     fly(target: Camera) {
-      view.camera = target
+      if (!later) {
+        view.camera = target
+        emit()
+        return Promise.resolve(true)
+      }
+      landing?.(false)
+      const from = view.camera
+      view.camera = { x: (from.x + target.x) / 2, y: (from.y + target.y) / 2, z: (from.z + target.z) / 2 }
       emit()
-      return Promise.resolve(true)
+      return new Promise<boolean>((resolve) => {
+        landing = (arrived) => {
+          landing = null
+          if (arrived) {
+            view.camera = target
+            emit()
+          }
+          resolve(arrived)
+        }
+      })
+    },
+    land() {
+      landing?.(true)
     },
     pulse(id: string) {
       view.pulses.push(id)
       emit()
     },
-    /** The user moving the camera. */
+    /** The user moving the camera, which takes over from a glide. */
     move(camera: Camera) {
+      landing?.(false)
       view.camera = camera
       emit()
     },
@@ -40,8 +64,8 @@ const middle = (view: ReturnType<typeof fakeView>) => ({
 
 const inside = (r: Rect, p: { x: number; y: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
 
-function setup() {
-  const view = fakeView()
+function setup(o: { later?: boolean } = {}) {
+  const view = fakeView(o)
   const nav = new Navigation(view)
   nav.setScope('project')
   return { view, nav }
@@ -59,7 +83,7 @@ afterEach(() => {
 })
 
 describe('camera history', () => {
-  type Step = 'jumpB' | 'jumpC' | 'pan' | 'nudge' | 'zoom' | 'back' | 'forward' | 'settle'
+  type Step = 'jumpB' | 'jumpC' | 'pan' | 'nudge' | 'zoom' | 'back' | 'forward' | 'settle' | 'land'
   // A pan moves the camera 700 px right of A, which brings the window's middle round here.
   const places = { A, B, C, panned: { x: 850, y: 100, w: 100, h: 100 } }
   it.each<[string, Step[], keyof typeof places, boolean, boolean]>([
@@ -88,6 +112,30 @@ describe('camera history', () => {
       if (step === 'settle') vi.advanceTimersByTime(SETTLE_MS)
       await Promise.resolve()
     }
+    expect(inside(places[where], middle(view))).toBe(true)
+    expect(nav.canBack).toBe(canBack)
+    expect(nav.canForward).toBe(canForward)
+  })
+
+  it.each<[string, Step[], keyof typeof places, boolean, boolean]>([
+    ['Back during the glide goes to the stop before', ['jumpB', 'back'], 'A', false, true],
+    ['two Backs during glides go back two stops and keep Forward', ['jumpB', 'land', 'jumpC', 'land', 'back', 'back'], 'A', false, true],
+    ['a jump during the glide goes on from where the glide was going', ['jumpB', 'jumpC', 'land', 'back'], 'B', true, true],
+    ['a pan that takes over from the glide counts for Back', ['jumpB', 'pan', 'back'], 'B', true, true],
+  ])('%s', async (_, steps, where, canBack, canForward) => {
+    const { view, nav } = setup({ later: true })
+    nav.goTo(A)
+    view.land()
+    await Promise.resolve()
+    for (const step of steps) {
+      if (step === 'jumpB') nav.goTo(B)
+      if (step === 'jumpC') nav.goTo(C)
+      if (step === 'pan') view.move({ x: -4000, y: -4000, z: 1 })
+      if (step === 'back') nav.back()
+      if (step === 'land') view.land()
+      await Promise.resolve()
+    }
+    view.land()
     expect(inside(places[where], middle(view))).toBe(true)
     expect(nav.canBack).toBe(canBack)
     expect(nav.canForward).toBe(canForward)

@@ -74,6 +74,12 @@ export class Navigation {
   /** The project whose camera this is; null while the library shows, whose camera is not the project's. */
   #scope: string | null = null
   #project: string | null = null
+  /**
+   * The camera is on a glide this sent it on: it counts as at the stop the glide is going to, not where it is on the
+   * way, so Back pressed again before it lands goes on from that stop.
+   */
+  #flying = false
+  #flights = 0
   readonly #listeners = new Set<() => void>()
 
   constructor(view: NavigableView) {
@@ -149,7 +155,7 @@ export class Navigation {
   back(): void {
     if (this.#scope === null) return
     // A move that has not settled yet is where Back comes back from, so it counts now.
-    this.#record()
+    if (!this.#flying) this.#record()
     this.#step(this.#at - 1)
   }
 
@@ -162,17 +168,27 @@ export class Navigation {
     if (!stop) return
     this.#at = to
     this.#changed()
-    void this.#view.fly(stop, JUMP_MS)
+    this.#fly(stop)
   }
 
   #jump(target: Camera, then?: () => void): void {
     if (this.#scope === null) return
-    this.#record()
+    if (!this.#flying) this.#record()
     const top = this.#stops[this.#at]
     // Already there, as after pressing the same fit twice: one stop, not two.
     if (top && !apart(top, target, this.#view.viewport)) this.#stops[this.#at] = target
     else this.#push(target)
-    void this.#view.fly(target, JUMP_MS).then((arrived) => arrived && then?.())
+    this.#fly(target, then)
+  }
+
+  #fly(target: Camera, then?: () => void): void {
+    const flight = ++this.#flights
+    this.#flying = true
+    void this.#view.fly(target, JUMP_MS).then((arrived) => {
+      // A later flight, which ended this one, is still on its way.
+      if (flight === this.#flights) this.#flying = false
+      if (arrived) then?.()
+    })
   }
 
   /** Makes where the camera is a stop, if it is far enough from the last one. */
