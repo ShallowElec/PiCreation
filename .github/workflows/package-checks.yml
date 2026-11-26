@@ -1,0 +1,27 @@
+name: Package checks
+
+# Builds and smoke-tests the installers on every OS for a pull request that changes how the app is packaged or what it
+# packs. Not a required check: a required check that a path filter skips blocks the merge.
+on:
+  pull_request:
+    paths:
+      - apps/desktop/electron-builder.yml
+      - apps/desktop/scripts/**
+      - apps/desktop/build/**
+      - packages/kernel/package.json
+      - pnpm-lock.yaml
+      - .nvmrc
+      - .github/workflows/build.yml
+      - .github/workflows/package-checks.yml
+
+concurrency:
+  group: package-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Installers
+    uses: ./.github/workflows/build.yml

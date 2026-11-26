@@ -1,0 +1,58 @@
+name: Build
+
+# The one job that builds the installers: on Linux, Windows and macOS, each natively, since sharp's platform package
+# comes only for the machine that installs it. Each OS's packaged app is smoke-tested (apps/desktop/scripts/smoke.mjs)
+# before its installers and update files are uploaded as the artifact dist-<os>. Release, Nightly and Package checks
+# call it; run it by hand to try the installers of a branch.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version to build as, in place of apps/desktop/package.json's
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      # One OS failing says nothing about the others; their results are worth having.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Set the version
+        if: inputs.version != ''
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm pkg set "version=$VERSION"
+      - run: pnpm --filter @picreation/desktop dist
+      - name: Smoke-test the packaged app
+        run: pnpm --filter @picreation/desktop smoke
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.os }}
+          path: |
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
+            apps/desktop/dist/*.blockmap
+            apps/desktop/dist/*.yml
+            !apps/desktop/dist/builder-debug.yml
+          if-no-files-found: error
