@@ -1,7 +1,8 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
-// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `importer:<id>`, `command:<id>`, `ui:<method>`). The
-// kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
+// (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `importer:<id>`, `command:<id>`, `agentTool:<name>`,
+// `ui:<method>`). The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
+  AgentToolHandler,
   Backend,
   ComponentId,
   Credentials,
@@ -268,6 +269,22 @@ function importerTarget(target: string, importer: Importer): TargetHandler {
   }
 }
 
+/**
+ * Target `agentTool:<name>`: `run(args, call)`. The tool's document writes go to the kernel under the call's id, which
+ * puts them in the turn of the agent that called it and holds them to what that call was approved for.
+ */
+function agentToolTarget(target: string, handler: AgentToolHandler): TargetHandler {
+  return async (method, args, { signal, progress }) => {
+    if (method !== 'run') throw unsupported(target, method)
+    const [given, call] = args as [Json, string]
+    return handler(given, {
+      signal,
+      progress: (text) => progress('progress', text),
+      document: { execute: (command, a) => request('agentTools.execute', call, command, a) },
+    })
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
@@ -365,6 +382,14 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         const target = `importer:${id}`
         if (targets.has(target)) throw new Error(`importer ${id} is already registered`)
         targets.set(target, importerTarget(target, importer))
+      },
+    },
+    agentTools: {
+      register: (name, handler) => {
+        if (!plugin.agentTools.includes(name)) throw new Error(`agent tool ${name} is not declared in the manifest`)
+        const target = `agentTool:${name}`
+        if (targets.has(target)) throw new Error(`agent tool ${name} is already registered`)
+        targets.set(target, agentToolTarget(target, handler))
       },
     },
   }

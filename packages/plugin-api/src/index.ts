@@ -24,6 +24,7 @@ export type {
 export { addedCapabilities, allowsHost, capabilityLines, type Capabilities, type CapabilityLine } from './capabilities'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
 export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'
+export type { AgentToolContext, AgentToolHandler, AgentToolResult } from './contributions/agentTools'
 export {
   assetFields,
   editStepContributionSchema,

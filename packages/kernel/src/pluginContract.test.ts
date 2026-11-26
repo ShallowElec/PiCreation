@@ -1,5 +1,5 @@
 // The contract between a plugin's manifest and its host code: activated, a plugin registers only the backends, edit
-// steps, exporters, importers and commands its manifest declares, and asks the kernel's facade only for what its
+// steps, exporters, importers, commands and agent tools its manifest declares, and asks the kernel's facade only for what its
 // capabilities allow. Each plugin is activated here in this process, against a context that records instead of serving.
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -65,6 +65,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     exporter: ids(manifest.contributes?.exporters),
     importer: ids(manifest.contributes?.importers),
     command: ids(manifest.contributes?.commands),
+    'agent tool': manifest.contributes?.agentTools?.map((t) => t.name) ?? [],
   }
   const register = (kind: keyof typeof declared, id: string) => {
     if (!declared[kind].includes(id)) contract.undeclared.push(`${kind} ${id}`)
@@ -87,6 +88,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     steps: { running: () => false } as unknown as StepRuns,
     declares: (_, backend) => declared.backend.includes(backend),
     execute: () => ({ ok: true, result: null, rev: 0 }),
+    agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
     processes: supervisor,
     net: { download: offline, fetch: offline, env: offline, resolve: offline },
     tell: () => {},
@@ -136,6 +138,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     exporters: { register: (id) => register('exporter', id) },
     importers: { register: (id) => register('importer', id) },
     commands: { register: (id) => register('command', id) },
+    agentTools: { register: (name) => register('agent tool', name) },
     document: { execute: (command, args) => request('document.execute', command, args) },
     // Page methods are the plugin's own to name; the manifest declares none.
     handle: none,

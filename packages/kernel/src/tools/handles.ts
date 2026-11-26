@@ -110,6 +110,16 @@ export function resolveHandles(schema: Schema, value: unknown, handles: Handles)
   return box.input
 }
 
+/**
+ * The strings `value` holds where `schema` marks a handle of `kind`: once `resolveHandles` has run, the ids the call
+ * names, each once.
+ */
+export function markedIds(schema: Schema, value: unknown, kind: HandleKind): string[] {
+  const found: Found[] = []
+  visit(schema, schema, value, ['input'], found)
+  return [...new Set(found.filter((f) => f.kind === kind).map((f) => f.handle))]
+}
+
 function visit(root: Schema, schema: Sub, value: unknown, path: Path, found: Found[]): void {
   if (typeof schema === 'boolean') return
   const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)

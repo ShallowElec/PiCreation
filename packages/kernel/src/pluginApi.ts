@@ -73,6 +73,11 @@ export function definePluginApi<M extends Record<string, unknown[]>>(methods: { 
 export interface PluginApiServices {
   /** Plugins' own data goes under plugins/<id> here. */
   dataDir: string
+  /**
+   * The agent tool calls under way: runs a command as part of plugin `plugin`'s call `call`, in its caller's turn;
+   * undefined when that call is over or not the plugin's.
+   */
+  agentTools: { execute(plugin: string, call: string, command: string, args: unknown): Outcome | undefined }
   backends: Backends
   components: Components
   gpu: Pick<Gpu, 'devices'>
@@ -229,7 +234,22 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     if (downloading.has(into)) throw new PluginApiError('refused', `这个文件正在下载：${file}`)
     return into
   }
+  const needsWrite = ({ capabilities }: PluginCaller) => (capabilities.project?.access === 'write' ? undefined : 'project.access: write')
+  /** Tells the plugin how a command the bus would not run went wrong. */
+  const result = (outcome: Outcome) => {
+    if (outcome.ok) return outcome.result
+    throw new PluginApiError(OUTCOME_CODE[outcome.code] ?? 'refused', outcome.message)
+  }
   const api = definePluginApi({
+    'agentTools.execute': {
+      capability: needsWrite,
+      args: z.tuple([z.string(), z.string().min(1), z.unknown()]),
+      run: ({ id }, [call, command, args]) => {
+        const outcome = s.agentTools.execute(id, call, command, args)
+        if (!outcome) throw new PluginApiError('refused', '这次工具调用已经结束，或者不属于这个插件')
+        return result(outcome)
+      },
+    },
     'backends.catalog': {
       args: z.tuple([z.string(), report<BackendCatalog>()]),
       run: ({ id }, [backend, catalog]) => {
@@ -252,14 +272,10 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       run: (_, [id]) => s.components.need(id as ComponentId),
     },
     'document.execute': {
-      capability: ({ capabilities }) => (capabilities.project?.access === 'write' ? undefined : 'project.access: write'),
+      capability: needsWrite,
       args: z.tuple([z.string().min(1), z.unknown()]),
-      run: ({ actor }, [command, args]) => {
-        // The actor is the facade's, never the process's word, so the history names the plugin for what it changes.
-        const outcome = s.execute({ command, args, actor })
-        if (outcome.ok) return outcome.result
-        throw new PluginApiError(OUTCOME_CODE[outcome.code] ?? 'refused', outcome.message)
-      },
+      // The actor is the facade's, never the process's word, so the history names the plugin for what it changes.
+      run: ({ actor }, [command, args]) => result(s.execute({ command, args, actor })),
     },
     'downloads.cancel': {
       args: z.tuple([z.string()]),

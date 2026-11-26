@@ -109,6 +109,8 @@ export interface PluginManagerOptions {
   net(): NetSettings
   /** Runs a command a plugin sends on the open project's document. */
   execute(invocation: Invocation): Outcome
+  /** The agent tool calls under way, whose commands a plugin sends as part of the call. */
+  agentTools: PluginApiServices['agentTools']
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
@@ -139,9 +141,10 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, logs, components, gpu, backends, library, queue, steps, execute, processes, network } = options
+    const { dataDir, agentTools, logs, components, gpu, backends, library, queue, steps, execute, processes, network } = options
     const api = pluginApi({
       dataDir,
+      agentTools,
       backends,
       components,
       gpu,
@@ -364,6 +367,10 @@ export class PluginManager {
           .list('commands')
           .filter((c) => c.plugin === id)
           .map((c) => c.id),
+        agentTools: contributions
+          .list('agentTools', { enabled: true })
+          .filter((t) => t.plugin === id)
+          .map((t) => t.id),
         env: contributions.capabilitiesOf(id).env?.names ?? [],
       }
       this.#hosts.set(id, new PluginHost(plugin, this.#events))
@@ -400,6 +407,11 @@ export class PluginManager {
     const folder = found && this.#uiFolder(found)
     const file = folder && (await fileInside(folder, path))
     return file && UI_FILES.has(extname(file)) ? file : null
+  }
+
+  /** Whether plugin `plugin`'s process is up and activated, so the targets it registered can be called. */
+  running(plugin: string): boolean {
+    return this.#hosts.get(plugin)?.status().state === 'active'
   }
 
   /** Calls `method` of a target that plugin `plugin` registered in its process, such as `plan` of `editStep:inpaint`. */

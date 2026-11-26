@@ -5,9 +5,28 @@
   "license": "Apache-2.0",
   "name": "演示后端",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
-  "capabilities": { "env": { "names": ["PICREATION_MOCK_STEP_MS"], "reason": "测试时设定每一步的耗时" } },
+  "capabilities": {
+    "env": { "names": ["PICREATION_MOCK_STEP_MS"], "reason": "测试时设定每一步的耗时" },
+    "project": { "access": "write", "reason": "Agent 用它的工具给图片命名" }
+  },
   "host": "host/index.ts",
   "contributes": {
+    "agentTools": [
+      {
+        "name": "name_pictures",
+        "title": "给图片命名",
+        "description": "Gives the pictures the same name.",
+        "effect": "edit",
+        "input": {
+          "type": "object",
+          "properties": {
+            "items": { "type": "array", "items": { "type": "string", "x-picreation-handle": "p" }, "minItems": 1 },
+            "name": { "type": "string", "minLength": 1 }
+          },
+          "required": ["items", "name"]
+        }
+      }
+    ],
     "backends": [{ "id": "fake", "name": "演示后端" }],
     "credentials": {
       "apiKey": { "type": "secret", "title": "API 密钥", "description": "演示用，可填任意内容；填写后可查看余额。", "optional": true }
