@@ -1,0 +1,377 @@
+/**
+ * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved, the agent's ledger when there
+ * is one, and the assets the document uses, stored. Nothing else of the project goes in, neither its shares, kept runs,
+ * trash nor older project files, and nothing of the app's (preferences, plugin settings, credentials), so opening a
+ * bundle can never set a path, a program to run or a secret. Unpacking checks every entry against the manifest and
+ * every asset against its hash before the project appears, and never lands on a folder that is there.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import type { ProjectDocument } from '@picreation/core'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { z } from 'zod'
+import { referencedAssets } from './assetUsage'
+import { extract } from './extract'
+import { FORMAT, type RawProject } from './formats'
+import { parseProjectFile } from './project'
+import type { BackendInfo, Contribution, NeededModel } from './shared/api'
+import { cleanName } from './shared/delivery'
+import { ASSET_ID, offersFor, readImage } from './shared/image'
+import { autoV2, entryFor } from './shared/models'
+import { APP, pluginOf } from './shared/nodeTypes'
+import { KernelError } from './shared/rpc'
+import { ZipWriter } from './zip'
+
+export const BUNDLE_EXTENSION = 'picreation'
+/** The largest bundle: what a zip without zip64 holds. */
+export const BUNDLE_LIMIT = 0xffffffff
+
+const MANIFEST = 'picreation-project.json'
+const PROJECT = 'project.json'
+/** What the agent spent is kept beside the document, not in it, and has to travel with it. */
+const LEDGER = 'agent/ledger.jsonl'
+const LEDGER_LIMIT = 16 * 1024 * 1024
+/** The largest manifest or project.json a bundle may hold: as large as a call's body, which carries a whole document. */
+const DOCUMENT_LIMIT = 32 * 1024 * 1024
+/** How long an upload is kept when it is never imported, such as when its page closed first. */
+const UPLOAD_KEPT_MS = 24 * 60 * 60 * 1000
+
+const neededSchema = z.object({
+  ref: z.string(),
+  name: z.string(),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  autov2: z.string().optional(),
+  kind: z.string().optional(),
+  // Only web addresses: the report offers them for downloading.
+  sources: z.array(z.url({ protocol: /^https?$/ })),
+  present: z.boolean(),
+}) satisfies z.ZodType<NeededModel>
+
+const manifestSchema = z.object({
+  bundle: z.literal(1),
+  /** The app version and the project format that wrote it. */
+  app: z.string(),
+  format: z.int().positive(),
+  name: z.string(),
+  /** In ms since the epoch. */
+  exportedAt: z.number(),
+  assets: z.array(z.object({ id: z.string().regex(ASSET_ID), bytes: z.int().min(0) })),
+  models: z.array(neededSchema),
+  plugins: z.array(z.object({ id: z.string(), version: z.string() })),
+})
+export type BundleManifest = z.infer<typeof manifestSchema>
+
+const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
+const refused = (message: string) => new KernelError('refused', message)
+
+type RefKind = 'model' | 'lora' | 'vae'
+interface Ref {
+  ref: string
+  kind: RefKind
+  /** The model of the recipe that names it, whose backend offers its LoRAs and VAEs. */
+  model: string
+}
+
+/** The models, LoRAs and VAEs named by the pictures' recipes and the recipes their results were made from, once each. */
+function refsOf(document: ProjectDocument): Ref[] {
+  const refs = new Map<string, Ref>()
+  for (const node of Object.values(document.nodes)) {
+    const p = readImage(node)
+    for (const recipe of p ? [p.recipe, ...p.results.map((r) => r.made?.recipe)] : []) {
+      if (!recipe) continue
+      const add = (ref: string, kind: RefKind) => {
+        // '' is the model's own VAE.
+        if (ref && !refs.has(ref)) refs.set(ref, { ref, kind, model: recipe.model })
+      }
+      add(recipe.model, 'model')
+      for (const lora of recipe.loras) add(lora.id, 'lora')
+      add(recipe.vae, 'vae')
+    }
+  }
+  return [...refs.values()]
+}
+
+/** Whether this machine has `model`: a file of its hash in the library, or, when its hash is not known, a backend offering it. */
+export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256'>, info: BackendInfo, library: ModelEntry[]): boolean {
+  if (model.sha256) return library.some((e) => e.sha256 === model.sha256)
+  const offers = [info, ...info.backends.map((b) => b.offers)]
+  return info.models.some((m) => m.id === model.ref) || offers.some((o) => [...o.loras, ...o.vaes].some((c) => c.id === model.ref))
+}
+
+/** What the document's recipes need, told from the backends' choices and the model library's entries for their files. */
+export function neededModels(document: ProjectDocument, info: BackendInfo, library: ModelEntry[]): NeededModel[] {
+  return refsOf(document).map(({ ref, kind, model }) => {
+    const offers = offersFor(info, model)
+    const choice =
+      kind === 'model' ? info.models.find((m) => m.id === ref) : (kind === 'lora' ? offers.loras : offers.vaes).find((c) => c.id === ref)
+    const entry = choice?.file === undefined ? undefined : entryFor(library, choice.file)
+    const sources = [entry?.source.url, entry?.source.page].filter((u): u is string => u !== undefined && /^https?:\/\//.test(u))
+    const needed = {
+      ref,
+      name: entry?.card.name ?? choice?.name ?? ref,
+      ...(entry?.sha256 ? { sha256: entry.sha256, autov2: autoV2(entry.sha256) } : {}),
+      kind: entry?.kind ?? kind,
+      sources: [...new Set(sources)],
+    }
+    return { ...needed, present: hasModel(needed, info, library) }
+  })
+}
+
+type Declared = Pick<Contribution, 'plugin' | 'version' | 'id'>
+
+/** The plugins whose node types the document holds or whose backends run its recipes' models; the app is none. */
+export function usedPlugins(
+  document: ProjectDocument,
+  info: BackendInfo,
+  declared: { nodeTypes: Declared[]; backends: Declared[] },
+): { id: string; version: string }[] {
+  const used = new Map<string, string>()
+  const note = (entry: Declared | undefined) => {
+    if (entry && entry.plugin !== APP) used.set(entry.plugin, entry.version)
+  }
+  for (const node of Object.values(document.nodes)) note(declared.nodeTypes.find((e) => e.plugin === pluginOf(node.type)))
+  for (const { ref, kind } of refsOf(document)) {
+    const backend = kind === 'model' ? info.models.find((m) => m.id === ref)?.backend : undefined
+    note(declared.backends.find((e) => e.id === backend))
+  }
+  return [...used].map(([id, version]) => ({ id, version }))
+}
+
+/** A bundle's contents, read when it is asked for: the files it copies from are read as it is written. */
+export interface Bundle {
+  manifest: BundleManifest
+  project: Uint8Array
+  ledger: Uint8Array | null
+  assets: { id: string; path: string }[]
+}
+
+/** The size of the file at `path`; null when there is none. */
+const sizeOf = (path: string) =>
+  stat(path).then(
+    (s) => s.size,
+    (error: unknown) => {
+      if (gone(error)) return null
+      throw error
+    },
+  )
+
+/** The ledger of the project in `dir`, whole lines only; null when it has none. */
+async function readLedger(dir: string): Promise<Uint8Array | null> {
+  const size = await sizeOf(join(dir, LEDGER))
+  if (size === null) return null
+  if (size > LEDGER_LIMIT) throw refused('Agent 的花费记录超过 16 MB，项目包装不下')
+  const bytes = await readFile(join(dir, LEDGER))
+  // The agent appends as it works, so the last line may be half written; it goes in the next export.
+  return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
+}
+
+/**
+ * What a bundle of the project in `dir` holds, read now from its saved project.json, so that must be saved first.
+ * `assetPath` finds each asset, as every reader of an asset does.
+ */
+export async function bundleOf(o: {
+  dir: string
+  app: string
+  assetPath(id: string): string | null
+  models: NeededModel[]
+  plugins: { id: string; version: string }[]
+}): Promise<Bundle> {
+  const project = await readFile(join(o.dir, PROJECT))
+  const file = JSON.parse(project.toString('utf8')) as { name: string; document: unknown }
+  const assets: { id: string; path: string; bytes: number }[] = []
+  for (const id of [...referencedAssets([file.document])].sort()) {
+    const path = o.assetPath(id)
+    const bytes = path === null ? null : await sizeOf(path)
+    // A file the document names but the project has lost stays lost in the bundle: the bundle is the project as it is.
+    if (path !== null && bytes !== null) assets.push({ id, path, bytes })
+  }
+  const manifest: BundleManifest = {
+    bundle: 1,
+    app: o.app,
+    format: FORMAT,
+    name: file.name,
+    exportedAt: Date.now(),
+    assets: assets.map(({ id, bytes }) => ({ id, bytes })),
+    models: o.models,
+    plugins: o.plugins,
+  }
+  return { manifest, project, ledger: await readLedger(o.dir), assets: assets.map(({ id, path }) => ({ id, path })) }
+}
+
+/** Writes `bundle` as a zip, piece by piece; `write` resolves when it can take the next piece. */
+export async function writeBundle(bundle: Bundle, write: (chunk: Uint8Array) => Promise<void>): Promise<void> {
+  const zip = new ZipWriter(write)
+  await zip.add(MANIFEST, Buffer.from(JSON.stringify(bundle.manifest, null, 2)), true)
+  await zip.add(PROJECT, bundle.project, true)
+  if (bundle.ledger) await zip.add(LEDGER, bundle.ledger, true)
+  for (const { id, path } of bundle.assets) await zip.addFile(`assets/${id}`, path)
+  await zip.finish()
+}
+
+/** Writes `bundle` as the new file `path`, never over one; a write cut short leaves no file. */
+export async function saveBundle(bundle: Bundle, path: string): Promise<void> {
+  const handle = await open(path, 'wx')
+  let written = false
+  try {
+    // writeFile, unlike write, goes on until the whole piece is written.
+    await writeBundle(bundle, (chunk) => handle.writeFile(chunk))
+    written = true
+  } finally {
+    await handle.close()
+    if (!written) await rm(path, { force: true })
+  }
+}
+
+/** The size of entry `name` unpacked at `path`, which must be a plain file: a link could lead anywhere. Null when absent. */
+async function entrySize(path: string, name: string): Promise<number | null> {
+  const info = await lstat(path).catch((error: unknown) => {
+    if (gone(error)) return null
+    throw error
+  })
+  if (info && !info.isFile()) throw refused(`项目包里的 ${name} 不是普通文件`)
+  return info?.size ?? null
+}
+
+async function readManifest(path: string): Promise<BundleManifest> {
+  if ((await entrySize(path, MANIFEST)) === null) throw refused(`这不是 PiCreation 项目包：里面没有 ${MANIFEST}`)
+  let json: unknown
+  try {
+    json = JSON.parse(await readFile(path, 'utf8'))
+  } catch {
+    throw refused(`项目包的 ${MANIFEST} 不是 JSON`)
+  }
+  const parsed = manifestSchema.safeParse(json)
+  if (!parsed.success) throw refused(`项目包的 ${MANIFEST} 不对：${parsed.error.issues[0]?.message ?? ''}`)
+  return parsed.data
+}
+
+/** Refuses an asset that is missing or whose bytes are not those its name is the hash of. */
+async function checkAsset(path: string, id: string): Promise<void> {
+  if ((await entrySize(path, `assets/${id}`)) === null) throw refused(`项目包里缺少 assets/${id}`)
+  const hash = createHash('sha256')
+  for await (const piece of createReadStream(path)) hash.update(piece as Buffer)
+  if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目包里的 assets/${id} 已损坏：内容和名字对不上`)
+}
+
+/** Refuses a ledger with a line that is not JSON. */
+async function checkLedger(path: string): Promise<void> {
+  if ((await entrySize(path, LEDGER)) === null) return
+  const lines = (await readFile(path, 'utf8')).split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  lines.forEach((line, i) => {
+    try {
+      JSON.parse(line)
+    } catch {
+      throw refused(`项目包里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
+    }
+  })
+}
+
+/** Checks of an entry's size, made before any of it is written: a few deflated megabytes can unpack to gigabytes. */
+type SizeCheck = (size: number) => true
+const atMost =
+  (path: string, limit: number): SizeCheck =>
+  (size) => {
+    if (size > limit) throw refused(`项目包里的 ${path} 超过 ${limit / 1024 / 1024} MB`)
+    return true
+  }
+const exactly =
+  (path: string, bytes: number): SizeCheck =>
+  (size) => {
+    if (size !== bytes) throw refused(`项目包里 ${path} 的大小和清单上的不一样`)
+    return true
+  }
+
+/** Unpacks `archive` into `into`; what is wrong with the archive is refused, while a fault of the disk is the kernel's. */
+async function unpackChecked(archive: string, into: string, only: (path: string, size: number) => boolean): Promise<void> {
+  try {
+    await extract(archive, into, { only })
+  } catch (error) {
+    // A system call's error, such as a full disk, is not the bundle's.
+    if (error instanceof KernelError || (error instanceof Error && 'syscall' in error)) throw error
+    throw refused(error instanceof Error ? error.message : String(error))
+  }
+}
+
+/**
+ * Unpacks the bundle `archive` into a new folder of `projects`, named by `freeName` after the project, and returns it
+ * with the project's name, document and the bundle's manifest. Everything is checked in a hidden folder beside it,
+ * which is removed when anything fails, so a refused bundle leaves nothing behind.
+ */
+export async function unpackBundle(
+  archive: string,
+  projects: string,
+  freeName: (base: string) => Promise<string>,
+): Promise<{ dir: string; name: string; document: ProjectDocument; manifest: BundleManifest }> {
+  // In the projects folder, so the checked project is one rename from its place; the dot keeps it out of the library.
+  const temp = join(projects, `.import-${randomUUID()}`)
+  try {
+    const manifestFits = atMost(MANIFEST, DOCUMENT_LIMIT)
+    await unpackChecked(archive, temp, (path, size) => path === MANIFEST && manifestFits(size))
+    const manifest = await readManifest(join(temp, MANIFEST))
+    const listed = new Map<string, SizeCheck>([
+      [MANIFEST, manifestFits],
+      [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
+      [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
+      ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
+    ])
+    await unpackChecked(archive, temp, (path, size) => {
+      const fits = listed.get(path)
+      if (!fits) throw refused(`项目包里有清单上没有的文件：${path}`)
+      return fits(size)
+    })
+    for (const { id } of manifest.assets) await checkAsset(join(temp, 'assets', id), id)
+    await checkLedger(join(temp, LEDGER))
+    if ((await entrySize(join(temp, PROJECT), PROJECT)) === null) throw refused(`项目包里缺少 ${PROJECT}`)
+    const text = await readFile(join(temp, PROJECT), 'utf8')
+    let file: ReturnType<typeof parseProjectFile>
+    try {
+      file = parseProjectFile(JSON.parse(text) as RawProject)
+    } catch (error) {
+      // Nothing but the bundle's contents can make these fail, a newer format among them.
+      throw refused(error instanceof Error ? error.message : String(error))
+    }
+    await rm(join(temp, MANIFEST))
+    const dir = join(projects, await freeName(cleanName(manifest.name)))
+    await rename(temp, dir)
+    return { dir, name: file.name, document: file.document, manifest }
+  } catch (error) {
+    await rm(temp, { recursive: true, force: true })
+    throw error
+  }
+}
+
+/** Where upload `id` is kept in `folder`. */
+export const uploadPath = (folder: string, id: string): string => join(folder, `${id}.${BUNDLE_EXTENSION}`)
+
+/** Keeps an uploaded bundle in `folder` and returns its id. Uploads left there for a day are removed first. */
+export async function receiveUpload(folder: string, body: AsyncIterable<Uint8Array>): Promise<string> {
+  await mkdir(folder, { recursive: true })
+  const now = Date.now()
+  for (const name of await readdir(folder)) {
+    const old = await stat(join(folder, name)).then(
+      (s) => now - s.mtimeMs > UPLOAD_KEPT_MS,
+      // Imported, and so removed, since it was listed.
+      (error: unknown) => {
+        if (gone(error)) return false
+        throw error
+      },
+    )
+    if (old) await rm(join(folder, name), { force: true })
+  }
+  const id = randomUUID()
+  const path = uploadPath(folder, id)
+  try {
+    await pipeline(body, createWriteStream(path, { flags: 'wx' }))
+  } catch (error) {
+    await rm(path, { force: true })
+    throw error
+  }
+  return id
+}

@@ -18,6 +18,7 @@ import { accessCalls } from './calls/access'
 import { askCalls } from './calls/ask'
 import { assetsCalls } from './calls/assets'
 import { backendsCalls } from './calls/backends'
+import { bundleCalls } from './calls/bundle'
 import { componentsCalls } from './calls/components'
 import { deliveryCalls } from './calls/delivery'
 import { documentCalls } from './calls/document'
@@ -260,6 +261,30 @@ export interface ProjectSummary {
   layout: IslandItem[]
 }
 
+/** A model, LoRA or VAE a project's recipes name, as a project bundle records it for the machine it is opened on. */
+export interface NeededModel {
+  /** The id the recipes name it by. */
+  ref: string
+  name: string
+  sha256?: string
+  /** The short hash A1111 and Civitai show (`autoV2`). */
+  autov2?: string
+  kind?: string
+  /** Where it was downloaded from or found, as the model library recorded it. */
+  sources: string[]
+  /** Whether this machine has it: its library holds a file of that hash, or, with no hash known, a backend offers it. */
+  present: boolean
+}
+
+/** A project imported from a bundle, and what it needs that this machine lacks. */
+export interface ImportReport {
+  dir: string
+  name: string
+  pictures: number
+  models: NeededModel[]
+  plugins: { id: string; version: string; installed: boolean }[]
+}
+
 /** An app version run on this machine, the project format it wrote, and when it last started, in ms since the epoch. */
 export interface Install {
   version: string
@@ -382,6 +407,7 @@ export const CALLS = {
   ...documentCalls,
   ...assetsCalls,
   ...projectCalls,
+  ...bundleCalls,
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,

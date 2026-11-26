@@ -3,7 +3,8 @@
  * arguments, pushed events as one Server-Sent Events stream at `GET /events` (event name = channel), pictures, videos
  * and sound at `GET /assets/<id>` (with byte ranges, so a video can be sought without loading it all) and small
  * pictures at `GET /thumbs/<width>/<id>` in the widths of `THUMB_WIDTHS`, a running picture's newest preview at
- * `GET /previews/<node>`, imports as `POST /assets`, and the web UI itself from `webRoot`.
+ * `GET /previews/<node>`, imports as `POST /assets`, and the web UI itself from `webRoot`. A project bundle for
+ * `importProject` is posted to `POST /projects/import`, which answers `{ upload }`.
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
  * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it.
@@ -40,6 +41,7 @@ import { createServer as createSecureServer, type Server as SecureServer } from 
 import type { AddressInfo } from 'node:net'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
+import { BUNDLE_LIMIT } from './bundle'
 import { refusal } from './auth'
 import type { Kernel } from './kernel'
 import type { TlsFiles } from './shared/admin'
@@ -92,6 +94,7 @@ const NO_TOKEN = '需要令牌。请使用内核启动时给出的完整地址�
 const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新获取。'
 const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 的电脑上重新生成。'
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
+const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -208,6 +211,16 @@ async function body(req: IncomingMessage, limit = Infinity): Promise<Buffer> {
   }
   if (size > limit) throw new TooLarge(`the body is larger than ${limit} bytes`)
   return Buffer.concat(chunks)
+}
+
+/** The request's body as it comes, ending in an error once it passes `limit` bytes. */
+async function* limited(req: IncomingMessage, limit: number): AsyncGenerator<Uint8Array> {
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > limit) throw new TooLarge(TOO_LARGE_BUNDLE)
+    yield chunk as Buffer
+  }
 }
 
 /** Writes to a response, waiting while its buffer is full, so a large download is not held in memory all at once. */
@@ -541,6 +554,13 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
+    }
+    if (req.method === 'POST' && pathname === '/projects/import') {
+      if (!allowed(res, principal, 'manage')) return
+      // Refused before it is sent when the sender says how large it is. One that turns out larger is cut off at the
+      // limit, which drops the connection: reading gigabytes more only to say no is worse.
+      if (Number(req.headers['content-length']) > BUNDLE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_BUNDLE)
+      return json(res, 200, { upload: await kernel.uploadProject(limited(req, BUNDLE_LIMIT)) })
     }
     if (!get) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
