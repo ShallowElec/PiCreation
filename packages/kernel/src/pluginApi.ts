@@ -1,0 +1,123 @@
+/**
+ * The kernel's facade for plugin processes: each method a plugin's process can call with an `api` message, with the
+ * schema of its arguments, the capability it needs and what it does. A new method is one entry here; the protocol
+ * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
+ * the plugin the kernel started the process for, never what the process says it is.
+ */
+import { join } from 'node:path'
+import { z } from 'zod'
+import type { BackendCatalog, ComponentId, LibraryState } from '@picreation/plugin-api'
+import type { Backends } from './backend'
+import type { Components } from './components'
+import { requestSchema, within, type Downloads } from './downloads'
+import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
+import { absolutePath } from './shared/rpc'
+
+export interface PluginCaller {
+  id: string
+  /** Who the document's history names for what the plugin changes. */
+  actor: `plugin:${string}`
+}
+
+/** Why the facade refused a call, so the plugin can tell a mistake of its own from a failure of the work. */
+export type RefusalCode = 'invalid' | 'not-found' | 'capability' | 'refused'
+
+export class PluginApiError extends Error {
+  readonly code: RefusalCode
+
+  constructor(code: RefusalCode, message: string) {
+    super(message)
+    this.name = 'PluginApiError'
+    this.code = code
+  }
+}
+
+export interface ApiMethod<A extends unknown[]> {
+  /** The capability the call needs and the caller has not declared, if any; checked after the arguments. */
+  capability?(caller: PluginCaller, args: A): string | undefined
+  args: z.ZodType<A>
+  run(caller: PluginCaller, args: A): unknown
+}
+
+export interface PluginApi {
+  /** Runs `method` for `caller` with the arguments as they arrived. */
+  call(caller: PluginCaller, method: string, args: unknown[]): Promise<unknown>
+}
+
+export function definePluginApi<M extends Record<string, unknown[]>>(methods: { [K in keyof M]: ApiMethod<M[K]> }): PluginApi {
+  const table = methods as Record<string, ApiMethod<unknown[]>>
+  return {
+    async call(caller, method, args) {
+      // Own keys only: a name such as `constructor` is no method.
+      const entry = Object.hasOwn(table, method) ? table[method] : undefined
+      if (!entry) throw new PluginApiError('not-found', `内核没有提供 ${method}`)
+      const parsed = entry.args.safeParse(args)
+      if (!parsed.success) throw new PluginApiError('invalid', `${method} 的参数不对：${z.prettifyError(parsed.error)}`)
+      const missing = entry.capability?.(caller, parsed.data)
+      if (missing) throw new PluginApiError('capability', `插件未声明能力 ${missing}`)
+      return await entry.run(caller, parsed.data)
+    },
+  }
+}
+
+export interface PluginApiServices {
+  /** Plugins' own data goes under plugins/<id> here. */
+  dataDir: string
+  backends: Backends
+  components: Components
+  library: ModelLibrary
+  queue: Downloads
+  /** Whether `plugin`'s manifest declares `backend`; a plugin reports for those only. */
+  declares(plugin: string, backend: string): boolean
+}
+
+/** What a plugin's `register` says of a model file or folder, which it names by its full path. */
+const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') })
+/** A backend's report, whose shape is the plugin's word, as it was before the facade checked anything. */
+const report = <T>() => z.custom<T>((value) => typeof value === 'object' && value !== null && !Array.isArray(value))
+
+/** The methods every plugin process can call, over the kernel's services. */
+export function pluginApi(s: PluginApiServices): PluginApi {
+  const declared = (plugin: string, backend: string) => {
+    if (!s.declares(plugin, backend)) throw new PluginApiError('refused', `插件没有声明后端 ${backend}`)
+  }
+  return definePluginApi({
+    'backends.catalog': {
+      args: z.tuple([z.string(), report<BackendCatalog>()]),
+      run: ({ id }, [backend, catalog]) => {
+        declared(id, backend)
+        s.backends.catalog(backend, catalog)
+      },
+    },
+    'backends.library': {
+      args: z.tuple([z.string(), report<LibraryState>()]),
+      run: ({ id }, [backend, state]) => {
+        declared(id, backend)
+        s.backends.library(backend, state)
+      },
+    },
+    // Any name: the kernel answers one it does not have with an error.
+    'components.need': { args: z.tuple([z.string()]), run: (_, [id]) => s.components.need(id as ComponentId) },
+    'downloads.cancel': {
+      args: z.tuple([z.string()]),
+      run: async ({ id }, [download]) => {
+        if (s.queue.list().some((d) => d.id === download && d.owner === id)) await s.queue.cancel(download)
+      },
+    },
+    /** Queues a download under the id given, unless the file is downloading already; answers the download's id. */
+    'downloads.enqueue': {
+      args: z.tuple([z.string().min(1), requestSchema]),
+      run: ({ id }, [download, { file, into, ...request }]) => {
+        const root = into === 'models' ? s.library.dir : join(s.dataDir, 'plugins', id)
+        return s.queue.add(id, { ...request, file: within(root, file) }, download)
+      },
+    },
+    'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
+    'models.register': {
+      args: z.tuple([registeredSchema]),
+      run: async (_, [{ card, ...told }]) => {
+        await s.library.register({ ...told, ...(card ? { card } : {}) })
+      },
+    },
+  })
+}
