@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { SiteOffer } from '../shared/sites'
-import type { CallerContext, ToolContext, ToolDef } from '../tools/registry'
+import type { ToolContext, ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 import { siteTools, type SiteToolParts } from './tools'
 
@@ -38,8 +37,7 @@ const shown: SiteOffer = {
   groups: [],
 }
 
-function setup(answer: AskAnswer) {
-  const asked: AskRequest[] = []
+function setup() {
   const downloads: unknown[] = []
   const parts: SiteToolParts = {
     offerAt: async (url) => (url === PAGE ? { offer: shown } : { none: true }),
@@ -49,26 +47,28 @@ function setup(answer: AskAnswer) {
       downloads.push(request)
       return { queued: ['d1'], already: [] }
     },
-    async ask(request) {
-      asked.push(request)
-      return answer
-    },
   }
   const tools = siteTools(parts)
-  // The tools read only who calls them, so the rest of a dispatcher's context is left out.
-  const caller: CallerContext = { actor: 'agent:a', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
+  // The tools read nothing of the dispatcher's context.
+  const ctx = {} as ToolContext
+  const def = (name: string) => tools.find((t) => t.name === name) as ToolDef
   /** Calls the tool `name` with `args` checked as the dispatcher checks them. */
-  const call = (name: string, args: unknown) => {
-    const def = tools.find((t) => t.name === name) as ToolDef
-    return def.run(def.input.parse(args), caller as ToolContext)
-  }
-  return { call, asked, downloads }
+  const call = (name: string, args: unknown) => def(name).run(def(name).input.parse(args), ctx)
+  /** What the dispatcher asks the person before the call runs. */
+  const confirm = (name: string, args: unknown) => def(name).confirm?.(def(name).input.parse(args), ctx)
+  return { tools, call, confirm, downloads }
 }
+
+it('lets only a caller that holds manage use either tool, as their calls need manage', () => {
+  expect(setup().tools.map((t) => [t.name, t.manage])).toEqual([
+    ['find_model_on_site', true],
+    ['download_model', true],
+  ])
+})
 
 describe('find_model_on_site', () => {
   it.each([{ url: PAGE }, { sha256: HASH.toUpperCase() }])('returns the offer of a page (%o)', async (args) => {
-    const { call } = setup({ action: 'cancel' })
-    const result = await call('find_model_on_site', args)
+    const result = await setup().call('find_model_on_site', args)
     expect(JSON.parse(result.text)).toEqual({
       offer: 'o1',
       name: 'Pixel',
@@ -83,19 +83,23 @@ describe('find_model_on_site', () => {
 })
 
 describe('download_model', () => {
-  it('asks the calling page with the name and size before queuing', async () => {
-    const { call, asked, downloads } = setup({ action: 'accept', values: {} })
-    const result = await call('download_model', { offer: 'o1', files: ['fp32'] })
-    expect(asked).toMatchObject([{ title: '下载 Pixel（4.0 GB）到模型库？', client: 'tab', origin: { kind: 'agent' } }])
-    expect(downloads).toEqual([{ offer: 'o1', files: ['fp32'] }])
-    expect(JSON.parse(result.text)).toEqual({ queued: ['d1'], already: [] })
+  it('asks with the name, total size and file names, and queues those files once let through', async () => {
+    const { call, confirm, downloads } = setup()
+    const args = { offer: 'o1', files: ['fp16', 'fp32'] }
+    expect(confirm('download_model', args)).toMatchObject({
+      title: '下载 Pixel（6.0 GB）到模型库？',
+      details: [{ text: 'fp16.safetensors' }, { text: 'fp32.safetensors' }],
+    })
+    expect(downloads).toEqual([])
+    expect(JSON.parse((await call('download_model', args)).text)).toEqual({ queued: ['d1'], already: [] })
+    expect(downloads).toEqual([args])
   })
 
-  it.each(['decline', 'cancel', 'timeout', 'unavailable'] as const)('is denied without a yes (%s)', async (action) => {
-    const { call, asked, downloads } = setup({ action })
-    const result = await call('download_model', { offer: 'o1', files: ['fp16', 'fp32'] })
-    expect(asked).toHaveLength(1)
-    expect(downloads).toEqual([])
-    expect(result.isError).toBe(true)
+  it.each([
+    ['an offer the kernel no longer keeps', { offer: 'o9', files: ['fp16'] }, 'not-found'],
+    ['a file the offer does not have', { offer: 'o1', files: ['fp8'] }, 'invalid'],
+    ['a group the offer does not have', { offer: 'o1', group: 'all' }, 'invalid'],
+  ])('refuses %s before asking', (_, args, code) => {
+    expect(() => setup().confirm('download_model', args)).toThrow(expect.objectContaining({ code }))
   })
 })

@@ -47,7 +47,7 @@ import { askRoutes } from './routes/ask'
 import { accessRoutes } from './routes/access'
 import { adminRoutes } from './routes/admin'
 import { ADMIN_CALLS, type TlsFiles } from './shared/admin'
-import type { Principal } from './shared/auth'
+import type { Principal, Scope } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { logsRoutes } from './routes/logs'
@@ -120,9 +120,9 @@ export interface Kernel extends Api {
   uploadProject(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
    * Counts the page `client` as there while its event stream is open; returns what to call when the stream closes.
-   * A page's last stream closing ends the questions put to it.
+   * A page's last stream closing ends the questions put to it. `scopes` are those of the token it opened the stream with.
    */
-  connect(client: string): () => void
+  connect(client: string, scopes: readonly Scope[]): () => void
   /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** A WebP of an asset `width` pixels wide at most, made on first use and kept; null when the project has no such asset. */
@@ -322,7 +322,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
-  const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
+  const asks = new Ask({ present: (client, scope) => clients.present(client, scope), emit: (list) => emit('asks', list) })
   const views = new Views({ present: (client) => clients.present(client), emit: (command) => emit('view', command) })
   const clients = new Clients((client) => {
     asks.cancel((ask) => ask.client === client)
@@ -481,7 +481,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatch,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
-    connect: (client) => clients.connect(client),
+    connect: (client, scopes) => clients.connect(client, scopes),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,

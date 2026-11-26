@@ -102,7 +102,8 @@ const left = ({ cap, used }: Allowance): Cost[] => [
   { ...cap, amount: cap.amount - used().reduce((sum, c) => sum + (c.currency === cap.currency ? c.amount : 0), 0) },
 ]
 
-function origin(actor: Actor, node: string | undefined): AskOrigin {
+/** Who asks, in words for the person, when `actor` needs their yes, about the picture `node`. */
+export function origin(actor: Actor, node: string | undefined): AskOrigin {
   const at = node === undefined ? {} : { node }
   if (actor === 'user') return { kind: 'budget', label: '预算', ...at }
   if (actor.startsWith('external:')) return { kind: 'external', label: '外部 Agent', ...at }

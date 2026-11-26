@@ -9,12 +9,12 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Grants } from '../permissions'
 import type { Session } from '../session'
-import type { Allowance, SpendGate } from '../spend'
+import { origin, type Allowance, type SpendGate } from '../spend'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { readImage } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { Handles, resolveHandles } from './handles'
-import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
+import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
 export type Tier = 'read' | 'edit' | 'run'
@@ -24,6 +24,8 @@ export interface Scope {
   tier: Tier
   /** What the caller may spend on runs without asking. */
   allowance?: Allowance
+  /** Whether the caller's token holds `manage`, which a tool that reaches the owner's machine or app needs. */
+  manage?: boolean
 }
 
 /** What the person approved for a turn: what it may spend, and the pictures it may delete without asking again. */
@@ -56,13 +58,16 @@ const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
 /** The tier a call of `effect` needs; a delete is an edit that the person or the plan must also approve. */
 const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: 'edit', run: 'run' }
 
-/** Why a destructive call did not run, by how its question ended, for the model. */
+/** Why a call the person was asked about did not run, by how its question ended, for the model. */
 const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
   decline: 'The person declined. Do not try again unless they ask for it.',
   cancel: 'The question was cancelled.',
   timeout: 'Nobody answered in time.',
-  unavailable: 'No page is open to ask the person; include these in a plan they approve first.',
+  unavailable: 'No page is open to ask the person.',
 }
+
+/** What a model can do about a delete no page could be asked about. */
+const PLAN_FIRST = ' Include these pictures in a plan the person approves first.'
 
 export class Dispatcher {
   readonly #options: DispatcherOptions
@@ -100,6 +105,8 @@ export class Dispatcher {
     // Checked before the arguments, so a model is never asked to fix a call it may not make at all.
     if (RANK[scope.tier] < RANK[NEEDS[def.effect]])
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
+    if (def.manage && !scope.manage)
+      throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
     const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles))
@@ -139,10 +146,20 @@ export class Dispatcher {
       const planned =
         plan !== undefined && plan.turn === caller.turn && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
       if (!planned) {
-        const answer = await this.#options.ask(question(def, targets, caller, session), caller.signal)
-        if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
+        const answer = await this.#ask(def, question(def, targets, caller.actor, session), targets, caller)
+        if (answer.action !== 'accept')
+          return {
+            text: `${name} did not run. ${UNANSWERED[answer.action]}${answer.action === 'unavailable' ? PLAN_FIRST : ''}`,
+            isError: true,
+          }
       }
       approved = true
+    } else {
+      const confirm = def.confirm?.(args, ctx)
+      if (confirm) {
+        const answer = await this.#ask(def, confirm, targets, caller)
+        if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
+      }
     }
     const result = await def.run(args, ctx)
     // Every call goes in the turn's receipt. It costs nothing of its own here: what its runs spend is in their entries.
@@ -159,6 +176,17 @@ export class Dispatcher {
       })
       .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
     return cap(def, registry.schema(def), args, result)
+  }
+
+  /** Asks the caller's page about a call of `def`; for a `manage` tool, only a page that holds `manage` may answer. */
+  #ask(def: ToolDef, confirm: Confirm, targets: string[], { actor, client, signal }: CallerContext): Promise<AskAnswer> {
+    const request: AskRequest = {
+      ...confirm,
+      origin: origin(actor, targets[0]),
+      ...(client === undefined ? {} : { client }),
+      ...(def.manage ? { scope: 'manage' as const } : {}),
+    }
+    return this.#options.ask(request, signal)
   }
 
   #handlesOf(session: Session, actor: Actor): Handles {
@@ -200,22 +228,18 @@ export const startTask: ToolDef<{ title: string }> = {
 const agentLabel = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
 
 /** The question a destructive call puts to the person: what the agent wants to do, to which pictures. */
-function question(def: ToolDef, targets: string[], { actor, client }: CallerContext, session: Session): AskRequest {
-  const external = actor.startsWith('external:')
-  const label = agentLabel(actor)
+function question(def: ToolDef, targets: string[], actor: Actor, session: Session): Confirm {
   const names = targets.map((id) => {
     const node = session.bus.document.nodes[id]
     const name = node && (readImage(node)?.name ?? node.params.name)
     return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名的图'
   })
   return {
-    title: `${label}想${def.title}`,
+    title: `${origin(actor, undefined).label}想${def.title}`,
     ...(names.length ? { details: names.map((text) => ({ type: 'text' as const, text })) } : {}),
     accept: '允许',
     decline: '不允许',
     danger: true,
-    origin: { kind: external ? 'external' : 'agent', label, ...(targets[0] === undefined ? {} : { node: targets[0] }) },
-    ...(client === undefined ? {} : { client }),
   }
 }
 

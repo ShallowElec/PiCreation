@@ -1,13 +1,13 @@
 /**
  * Agent tools for model sites: what a site offers for a page or a model file's hash, and downloading files of such an
  * offer into the library. They are workflow steps over the sites routes' own lookups and `downloadModel`, so an agent
- * downloads only what the kernel offered, by id, as the person does in a site window.
+ * downloads only what the kernel offered, by id, as the person does in a site window. Both reach the owner's library
+ * and saved site tokens, as those calls do, so they are `manage` tools.
  */
 import { z } from 'zod'
-import type { AskAnswer, AskRequest } from '../shared/ask'
 import { KernelError } from '../shared/rpc'
 import type { ModelDownloadResult, SiteStep } from '../shared/sites'
-import type { CallerContext, ToolDef } from '../tools/registry'
+import type { ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 
 export interface SiteToolParts {
@@ -19,19 +19,10 @@ export interface SiteToolParts {
   offer(id: string): KitOffer | undefined
   /** `downloadModel` of files of the kept offer `offer`, by id, or of one of its groups. */
   download(request: { offer: string; files?: string[]; group?: string }): Promise<ModelDownloadResult>
-  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
 }
 
 /** Sizes as the site window's file menu shows them. */
 const bytes = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 2 ** 20))} MB`)
-
-/** Why a download did not start, by how its question ended, for the model. */
-const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
-  decline: 'The person declined. Do not try again unless they ask for it.',
-  cancel: 'The question was cancelled.',
-  timeout: 'Nobody answered in time.',
-  unavailable: 'No page is open to ask the person.',
-}
 
 const findInput = z
   .object({
@@ -63,6 +54,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
         'when the library has that file already) and groups of files that make one model. Pass the offer id and file or ' +
         'group ids to download_model.',
       effect: 'read',
+      manage: true,
       input: findInput,
       source: 'builtin',
       async run({ url, sha256 }) {
@@ -96,9 +88,11 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
         'Give either file ids or one group id. Returns the ids of the queued downloads and, for files the library has ' +
         'already, the library model ids.',
       effect: 'run',
+      manage: true,
       input: downloadInput,
       source: 'builtin',
-      async run({ offer: offerId, files: fileIds, group: groupId }, caller: CallerContext) {
+      // A download fills the disk and may take hours, so the person agrees to each one an agent starts.
+      confirm({ offer: offerId, files: fileIds, group: groupId }) {
         const offer = parts.offer(offerId)
         if (!offer) throw new KernelError('not-found', 'This offer has expired. Call find_model_on_site again.')
         const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
@@ -112,22 +106,15 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
           })
         const sizes = chosen.map((f) => f.size)
         const total = sizes.every((s) => s !== undefined) ? sizes.reduce((a, b) => a + b, 0) : undefined
-        const external = caller.actor.startsWith('external:')
-        const label = external ? '外部 Agent' : 'Agent'
-        // A download fills the disk and may take hours, so the person agrees to each one an agent starts.
-        const answer = await parts.ask(
-          {
-            title: `下载 ${offer.card.name}${total === undefined ? '' : `（${bytes(total)}）`}到模型库？`,
-            details: chosen.map((f) => ({ type: 'text' as const, text: f.name })),
-            accept: '下载',
-            decline: '不下载',
-            origin: { kind: external ? 'external' : 'agent', label },
-            ...(caller.client === undefined ? {} : { client: caller.client }),
-          },
-          caller.signal,
-        )
-        if (answer.action !== 'accept') return { text: `Nothing was downloaded. ${UNANSWERED[answer.action]}`, isError: true }
-        const result = await parts.download(group ? { offer: offer.id, group: group.id } : { offer: offer.id, files: fileIds ?? [] })
+        return {
+          title: `下载 ${offer.card.name}${total === undefined ? '' : `（${bytes(total)}）`}到模型库？`,
+          details: chosen.map((f) => ({ type: 'text' as const, text: f.name })),
+          accept: '下载',
+          decline: '不下载',
+        }
+      },
+      async run({ offer, files, group }) {
+        const result = await parts.download(group === undefined ? { offer, files: files ?? [] } : { offer, group })
         return { text: JSON.stringify(result) }
       },
     },

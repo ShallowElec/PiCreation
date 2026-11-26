@@ -45,10 +45,9 @@ export function sitesRoutes({
   settings,
   current,
   tools,
-  asks,
 }: Pick<
   KernelParts,
-  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'tools' | 'asks'
+  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'tools'
 >): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
@@ -283,9 +282,9 @@ export function sitesRoutes({
     offerAt,
     pageOf: (sha256: string) => updates.lookup({ sha256 }),
     offer: (id: string) => sites.offer(id),
-    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any.
+    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
+    // goes as the kernel's own, as the dispatcher lets only a caller that holds `manage` reach a `manage` tool.
     download: async (request: Parameters<typeof handlers.downloadModel>[0]) => handlers.downloadModel(request, {}),
-    ask: asks.ask.bind(asks),
   }
   for (const tool of siteTools(toolParts)) tools.register(tool)
 

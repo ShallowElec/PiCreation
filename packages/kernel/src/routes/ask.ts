@@ -4,6 +4,6 @@ import type { Handlers } from '../shared/rpc'
 
 export function askRoutes({ asks }: KernelParts): Handlers<typeof askCalls> {
   return {
-    answerAsk: (id, reply, ctx) => asks.answer(id, reply, ctx.client),
+    answerAsk: (id, reply, ctx) => asks.answer(id, reply, ctx.client, ctx.principal),
   }
 }
