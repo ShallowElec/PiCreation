@@ -304,4 +304,34 @@ describe('Net for the processes the app starts', () => {
     ])
     expect(await children(settings, speeds, rules).resolve(`${torch}${path}`, use)).toBe(served ? `${base}${served}` : `${torch}${path}`)
   })
+
+  const GH = 'https://github.com/'
+  const PBS = `${GH}astral-sh/python-build-standalone/releases/`
+  const release = `${PBS}download/cpython.tar.gz`
+  const ghfast = `https://ghfast.example/${release}`
+  it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string, string]>([
+    ['the pick on the enclosing upstream alone', { picks: { github: 'ghfast' } }, { 'github.com': 1, npm: 100 }, ghfast, 'ghfast'],
+    ['the inner upstream’s pick over the enclosing one', { picks: { github: 'ghfast', pbs: 'origin' } }, { npm: 100 }, release, 'origin'],
+    ['in auto, the enclosing upstream’s mirrors too', {}, { 'github.com': 1, ghfast: 10 }, ghfast, 'ghfast'],
+  ])('chooses for an upstream inside another as downloads do: %s', async (_, settings, speeds, resolved, current) => {
+    const rules = compile([
+      {
+        plugin: 'test',
+        file: {
+          schemaVersion: 1,
+          upstreams: [
+            { id: 'github', name: 'GitHub', match: [`${GH}{path*}`] },
+            { id: 'pbs', name: 'python-build-standalone', match: [`${PBS}{path*}`] },
+          ],
+          mirrors: [
+            mirror('ghfast', 'github', [prefix(GH, `https://ghfast.example/${GH}`)]),
+            mirror('npm', 'pbs', [prefix(PBS, 'https://npm.example/pbs/')]),
+          ],
+        },
+      },
+    ])
+    const service = children(settings, speeds, rules)
+    expect(await service.resolve(release)).toBe(resolved)
+    expect(service.status().find((u) => u.id === 'pbs')?.current).toBe(current)
+  })
 })

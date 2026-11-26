@@ -9,7 +9,9 @@ import { download, NO_PROXY, scopedFetch, useProxy, type Route, type Source } fr
 import type { NetSettings, UpstreamStatus } from '../shared/models'
 import { Health } from './health'
 import {
+  enclosing,
   expand,
+  pickFor,
   rewriteWith,
   upstreamsOf,
   type Candidate,
@@ -277,7 +279,7 @@ export class Net {
     const chosen = await Promise.all(
       upstreams.map(async (id) => {
         const upstream = rules.upstreams.find((u) => u.id === id)
-        return upstream && this.#choose(upstream, rules, 'env')
+        return upstream && this.#choose(enclosing(upstream, rules), rules, 'env')
       }),
     )
     for (const mirror of chosen) Object.assign(env, mirror?.env)
@@ -285,14 +287,14 @@ export class Net {
   }
 
   /**
-   * The URL to hand a process for the canonical `url`: as the mirror chosen for its most specific upstream serves it,
-   * or `url` itself when that is the origin, no rule of the mirror covers it, or a partial mirror lacks it.
+   * The URL to hand a process for the canonical `url`: as the mirror chosen for the upstreams that own it serves it, or
+   * `url` itself when that is the origin, no rule of the mirror covers it, or a partial mirror lacks it.
    */
   async resolve(url: string, use: 'file' | 'index' = 'file'): Promise<string> {
     const rules = await this.#rulesNow()
     const { match, back } = folder(url, use)
-    const upstream = upstreamsOf(match, rules)[0]
-    const mirror = upstream && (await this.#choose(upstream, rules, use))
+    const chain = upstreamsOf(match, rules)
+    const mirror = chain.length > 0 ? await this.#choose(chain, rules, use) : undefined
     const rewritten = mirror && (await this.#serves(mirror, match, use))
     return rewritten ? back(rewritten) : url
   }
@@ -306,15 +308,15 @@ export class Net {
   async mirrors(canonicalIndex: string): Promise<string[]> {
     const rules = await this.#rulesNow()
     const { match, back } = folder(canonicalIndex, 'index')
-    const upstream = upstreamsOf(match, rules)[0]
-    if (!upstream) return [canonicalIndex]
-    const setting = this.#setting(upstream, rules, 'index')
+    const chain = upstreamsOf(match, rules)
+    if (chain.length === 0) return [canonicalIndex]
+    const setting = this.#setting(chain, rules, 'index')
     let order: (RuleMirror | 'origin')[]
     if (setting === 'origin') order = ['origin']
     else if (setting !== 'auto') order = [setting, 'origin']
     else {
-      const chosen = await this.#choose(upstream, rules, 'index')
-      const others = this.#ranked(upstream, rules, 'index').filter((m) => m !== chosen)
+      const chosen = await this.#choose(chain, rules, 'index')
+      const others = this.#ranked(chain, rules, 'index').filter((m) => m !== chosen)
       order = chosen ? [chosen, ...others, 'origin'] : ['origin', ...others]
     }
     const urls = await Promise.all(order.map(async (m) => (m === 'origin' ? match : this.#serves(m, match, 'index'))))
@@ -325,21 +327,24 @@ export class Net {
   status(): UpstreamStatus[] {
     const rules = this.#rules
     if (!rules) return []
-    return rules.upstreams.map((upstream) => ({
-      id: upstream.id,
-      name: upstream.name,
-      current: this.#decide(upstream, rules, 'file')?.id ?? ORIGIN.id,
-      sources: [
-        { ...ORIGIN, ...this.#reading(originOf(upstream)) },
-        ...this.#eligible(upstream, rules, 'file').map((m) => ({ id: m.id, name: m.name, ...this.#reading(m.id) })),
-      ],
-    }))
+    return rules.upstreams.map((upstream) => {
+      const chain = enclosing(upstream, rules)
+      return {
+        id: upstream.id,
+        name: upstream.name,
+        current: this.#decide(chain, rules, 'file')?.id ?? ORIGIN.id,
+        sources: [
+          { ...ORIGIN, ...this.#reading(originOf(upstream)) },
+          ...this.#eligible(chain, rules, 'file').map((m) => ({ id: m.id, name: m.name, ...this.#reading(m.id) })),
+        ],
+      }
+    })
   }
 
   /** Measures every upstream's origin and mirrors on its probe file again, as the user asks, then tells the status. */
   async probe(): Promise<void> {
     const rules = await this.#rulesNow()
-    await Promise.all(rules.upstreams.map((upstream) => this.#measure(upstream, rules, 'file', true)))
+    await Promise.all(rules.upstreams.map((upstream) => this.#measure([upstream], rules, 'file', true)))
     this.#announce()
   }
 
@@ -348,53 +353,60 @@ export class Net {
     this.#announce()
   }
 
-  /** The mirror a process should use for `upstream`, measuring the sources first when the choice is up to them. */
-  async #choose(upstream: RuleUpstream, rules: MirrorRules, use: Use): Promise<RuleMirror | undefined> {
-    if (this.#setting(upstream, rules, use) === 'auto' && (await this.#measure(upstream, rules, use, false))) this.#announce()
-    return this.#decide(upstream, rules, use)
+  /**
+   * The mirror a process should use for an upstream `chain` (the upstream, then those around it, as `upstreamsOf` gives
+   * them), measuring the sources first when the choice is up to them.
+   */
+  async #choose(chain: RuleUpstream[], rules: MirrorRules, use: Use): Promise<RuleMirror | undefined> {
+    if (this.#setting(chain, rules, use) === 'auto' && (await this.#measure(chain, rules, use, false))) this.#announce()
+    return this.#decide(chain, rules, use)
   }
 
   /**
-   * The mirror for `upstream` on what is known now; undefined for the origin. In auto a mirror wins only over an origin
+   * The mirror for `chain` on what is known now; undefined for the origin. In auto a mirror wins only over an origin
    * that is down, or by the margin over the origin's measured speed: an origin not measured yet has not failed.
    */
-  #decide(upstream: RuleUpstream, rules: MirrorRules, use: Use): RuleMirror | undefined {
-    const setting = this.#setting(upstream, rules, use)
+  #decide(chain: RuleUpstream[], rules: MirrorRules, use: Use): RuleMirror | undefined {
+    const setting = this.#setting(chain, rules, use)
     if (setting !== 'auto') return setting === 'origin' ? undefined : setting
-    const best = this.#ranked(upstream, rules, use)[0]
+    const best = this.#ranked(chain, rules, use)[0]
     const fastest = best ? this.#speedOf(best.id) : 0
     if (!fastest) return undefined
-    const origin = this.#health.speed(originOf(upstream))
+    const origin = this.#health.speed(originOf(chain[0]!))
     if (origin.down) return best
     return origin.bytesPerSecond !== undefined && fastest >= MARGIN * origin.bytesPerSecond ? best : undefined
   }
 
-  /** What the settings decide alone: the origin, the mirror the user picked, or `auto` when the speeds decide. */
-  #setting(upstream: RuleUpstream, rules: MirrorRules, use: Use): RuleMirror | 'origin' | 'auto' {
+  /**
+   * What the settings decide alone: the origin, the mirror the user picked, or `auto` when the speeds decide. The pick
+   * is the one downloads take; one that is gone, or cannot serve this use, leaves the choice to the speeds.
+   */
+  #setting(chain: RuleUpstream[], rules: MirrorRules, use: Use): RuleMirror | 'origin' | 'auto' {
     const { mirrors, picks } = this.#deps.settings()
-    const pick = picks[upstream.id]
-    if (mirrors === 'off' || pick === 'origin') return 'origin'
-    // A pick that is gone, or that cannot serve this use, leaves the choice to the speeds.
-    return this.#eligible(upstream, rules, use).find((m) => m.id === pick) ?? 'auto'
+    if (mirrors === 'off') return 'origin'
+    return pickFor(chain, this.#eligible(chain, rules, use), picks) ?? 'auto'
   }
 
   /**
-   * The mirrors of `upstream` a process may be sent to for `use`. Never a loose one, whose other bytes a process cannot
-   * tell. For variables only one that sets some and is not partial, since a variable sends every URL there unconfirmed.
+   * The mirrors of the upstreams in `chain` a process may be sent to for `use`, the most specific upstream's first.
+   * Never a loose one, whose other bytes a process cannot tell. For variables only one that sets some and is not
+   * partial, since a variable sends every URL there unconfirmed.
    */
-  #eligible(upstream: RuleUpstream, rules: MirrorRules, use: Use): RuleMirror[] {
-    return rules.mirrors.filter(
-      (m) =>
-        m.upstream === upstream.id &&
-        m.exact &&
-        (use !== 'index' || m.index) &&
-        (use !== 'env' || (!m.partial && Object.keys(m.env ?? {}).length > 0)),
+  #eligible(chain: RuleUpstream[], rules: MirrorRules, use: Use): RuleMirror[] {
+    return chain.flatMap((upstream) =>
+      rules.mirrors.filter(
+        (m) =>
+          m.upstream === upstream.id &&
+          m.exact &&
+          (use !== 'index' || m.index) &&
+          (use !== 'env' || (!m.partial && Object.keys(m.env ?? {}).length > 0)),
+      ),
     )
   }
 
-  /** The eligible mirrors, fastest first; those not measured or cooling down last, in the rules' order. */
-  #ranked(upstream: RuleUpstream, rules: MirrorRules, use: Use): RuleMirror[] {
-    return this.#eligible(upstream, rules, use).sort((a, b) => this.#speedOf(b.id) - this.#speedOf(a.id))
+  /** The eligible mirrors, fastest first; those not measured or cooling down last, in the order `#eligible` gives. */
+  #ranked(chain: RuleUpstream[], rules: MirrorRules, use: Use): RuleMirror[] {
+    return this.#eligible(chain, rules, use).sort((a, b) => this.#speedOf(b.id) - this.#speedOf(a.id))
   }
 
   /** Bytes per second, or 0 when not measured or cooling down. */
@@ -412,17 +424,19 @@ export class Net {
     }
   }
 
-  /** Probes the origin and the eligible mirrors on the upstream's probe file: those not measured lately, or all `again`. */
-  async #measure(upstream: RuleUpstream, rules: MirrorRules, use: Use, again: boolean): Promise<boolean> {
-    const { probe } = upstream
-    if (!probe) return false
-    const probed = await Promise.all([
-      this.#health.measure(originOf(upstream), probe, again),
-      ...this.#eligible(upstream, rules, use).map((m) => {
-        const url = rewriteWith(m, probe)
-        return url ? this.#health.measure(m.id, url, again) : false
-      }),
-    ])
+  /**
+   * Probes each upstream of `chain` that has a probe file, its origin and its eligible mirrors on it: those not measured
+   * lately, or all `again`. True when what is known of some source changed.
+   */
+  async #measure(chain: RuleUpstream[], rules: MirrorRules, use: Use, again: boolean): Promise<boolean> {
+    const eligible = this.#eligible(chain, rules, use)
+    const probes = chain.flatMap((upstream) => {
+      const { probe } = upstream
+      if (!probe) return []
+      const mirrors = eligible.filter((m) => m.upstream === upstream.id).map((m) => ({ via: m.id, url: rewriteWith(m, probe) }))
+      return [{ via: originOf(upstream), url: probe }, ...mirrors]
+    })
+    const probed = await Promise.all(probes.map(({ via, url }) => url !== undefined && this.#health.measure(via, url, again)))
     return probed.some(Boolean)
   }
 

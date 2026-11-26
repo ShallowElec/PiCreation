@@ -86,6 +86,18 @@ export function upstreamsOf(url: string, rules: MirrorRules): RuleUpstream[] {
     .map(({ upstream }) => upstream)
 }
 
+/**
+ * The upstreams that own every URL of `upstream`: itself first, then those around it, most specific first. It is the
+ * chain `upstreamsOf` gives a URL of `upstream` that no other upstream inside it owns.
+ */
+export function enclosing(upstream: RuleUpstream, rules: MirrorRules): RuleUpstream[] {
+  const specificity = (u: RuleUpstream) => Math.max(...u.match.map((t) => t.prefix.length))
+  const around = rules.upstreams.filter(
+    (u) => u !== upstream && upstream.match.every((inner) => u.match.some((outer) => outer.covers(inner))),
+  )
+  return [upstream, ...around.sort((a, b) => specificity(b) - specificity(a))]
+}
+
 /** `url` as `mirror` serves it, or undefined when none of its rules covers it. */
 export function rewriteWith(mirror: RuleMirror, url: string): string | undefined {
   for (const { from, to } of mirror.rewrite) {
@@ -102,14 +114,19 @@ function through(mirror: RuleMirror, url: string, origin: string): Candidate | u
 }
 
 /**
- * The user's choice for the most specific upstream that has one. A pick names `origin` or an exact mirror of that
- * upstream; a loose mirror cannot be picked, since only a SHA-256 makes its bytes safe, and an unknown pick is ignored.
+ * The user's choice for the most specific of `upstreams` (a chain, most specific first) that has one among `mirrors`;
+ * downloads and processes both choose by it. A pick names `origin` or an exact mirror of that upstream; a loose mirror
+ * cannot be picked, since only a SHA-256 makes its bytes safe, and a pick not among `mirrors` is ignored.
  */
-function pickFor(upstreams: RuleUpstream[], rules: MirrorRules, picks: Record<string, string>): RuleMirror | 'origin' | undefined {
+export function pickFor(
+  upstreams: RuleUpstream[],
+  mirrors: RuleMirror[],
+  picks: Record<string, string>,
+): RuleMirror | 'origin' | undefined {
   for (const upstream of upstreams) {
     const pick = picks[upstream.id]
     if (pick === 'origin') return pick
-    const mirror = rules.mirrors.find((m) => m.id === pick && m.upstream === upstream.id && m.exact)
+    const mirror = mirrors.find((m) => m.id === pick && m.upstream === upstream.id && m.exact)
     if (mirror) return mirror
   }
   return undefined
@@ -136,7 +153,7 @@ export function expand(
     canonical.push({ url, via: host, exact: true, origin })
     if (settings.mirrors === 'off') continue
     const upstreams = upstreamsOf(url, rules)
-    const pick = pickFor(upstreams, rules, settings.picks)
+    const pick = pickFor(upstreams, rules.mirrors, settings.picks)
     if (pick === 'origin') continue
     if (pick) {
       const candidate = through(pick, url, origin)
