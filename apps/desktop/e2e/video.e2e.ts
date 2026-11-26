@@ -38,6 +38,9 @@ test('makes a short video from a picture connected as its first frame, plays and
     await clip.hover()
     await expect(clip.locator('.socket.on')).toHaveText('首帧')
     await window.mouse.up()
+    // The line is made, as the first frame, before the status is read, so a failure tells a lost drop from a status that
+    // did not follow.
+    await expect(window.locator('.edge-chip')).toHaveText('首帧')
     await expect(bar.locator('.bar-status')).toHaveText(/^已过期：输入图片已更改/)
     await bar.getByRole('button', { name: '重新生成' }).click()
     await expect(bar.locator('.bar-results button')).toHaveCount(2)
