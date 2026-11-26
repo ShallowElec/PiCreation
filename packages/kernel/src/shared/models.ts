@@ -47,11 +47,34 @@ export interface NetSettings {
   bandwidth: number
   /** How many downloads run at once. */
   parallel: number
+  /** `auto` lets mirrors serve where they prove better; `off` keeps every request on the canonical URLs. */
+  mirrors: 'auto' | 'off'
+  /** By upstream id: `origin`, or the id of the mirror the user chose for it. */
+  picks: Record<string, string>
+}
+
+/** How one upstream's sources are doing, and which of them a tool the app starts would be sent to now. */
+export interface UpstreamStatus {
+  id: string
+  name: string
+  /** `origin` or a mirror's id. */
+  current: string
+  /** The origin first, then the mirrors that may serve a tool. */
+  sources: {
+    /** `origin` or a mirror's id. */
+    id: string
+    name: string
+    bytesPerSecond?: number
+    measuredAt?: number
+    /** Why it is cooling down after a failure, as UI text. */
+    down?: string
+  }[]
 }
 
 export interface DownloadsState {
   downloads: DownloadInfo[]
   net: NetSettings
+  upstreams: UpstreamStatus[]
 }
 
 /** What a model's card says, as a page edits it and a plugin tells it. */

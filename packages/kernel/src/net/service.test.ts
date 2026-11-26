@@ -5,6 +5,10 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Mirror } from '@picreation/plugin-api'
+import type { NetSettings, UpstreamStatus } from '../shared/models'
+import { DEFAULT_NET } from '../workspace'
+import { Health } from './health'
 import { compile, type MirrorSettings } from './mirrors'
 import { Net, type NetDeps } from './service'
 
@@ -19,13 +23,19 @@ let seen: { url: string; auth?: string }[] = []
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-net-'))
   seen = []
-  // `<path>` is the origin, `/mirror/<path>` its mirror; the origin's metadata is down, the mirror's answers.
+  // `<path>` is the origin, `/mirror/<path>` its mirror; the origin's metadata is down, the mirror's answers. A request
+  // without a range asks whether a file is there: all are but those named missing.
   server = createServer((request, response) => {
     const url = request.url ?? ''
     seen.push({ url, ...(request.headers.authorization ? { auth: request.headers.authorization } : {}) })
     if (url.endsWith('/meta')) {
       response.writeHead(url.startsWith('/mirror/') ? 200 : 503)
       response.end('{"version":"1"}')
+      return
+    }
+    if (!request.headers.range) {
+      response.writeHead(url.includes('missing') ? 404 : 200)
+      response.end()
       return
     }
     const [, start, end] = /bytes=(\d+)-(\d+)/.exec(request.headers.range ?? '')!.map(Number) as [number, number, number]
@@ -63,7 +73,7 @@ function net(settings: Partial<MirrorSettings> & { bandwidth?: number } = {}, de
       },
     },
   ])
-  const service = new Net({ rules: async () => rules, settings: () => ({ proxy: '', bandwidth: 0, parallel: 2, ...settings }), ...deps })
+  const service = new Net({ rules: async () => rules, settings: () => ({ ...DEFAULT_NET, ...settings }), ...deps })
   service.apply()
   return service
 }
@@ -107,5 +117,191 @@ describe('Net', () => {
     await fetchTo(service, 'a')
     await fetchTo(service, 'b')
     expect(Math.max(...waits)).toBe(2000)
+  })
+})
+
+const MiB = 2 ** 20
+const prefix = (from: string, to: string) => ({ from: `${from}{path*}`, to: `${to}{path*}`, example: { from: '', to: '' } })
+const mirror = (id: string, upstream: string, rewrite: Mirror['rewrite'], more: Partial<Mirror> = {}): Mirror => ({
+  id,
+  name: id,
+  upstream,
+  rewrite,
+  exact: true,
+  partial: false,
+  index: true,
+  ...more,
+})
+const PYPI = 'files.pythonhosted.org'
+const INDEX = 'https://pypi.org/simple'
+/** A PyPI mirror at `at`, which sets the index variables to its own index. */
+const pypiMirror = (id: string, at: string, more: Partial<Mirror> = {}) =>
+  mirror(id, 'pypi', [prefix(`https://${PYPI}/packages/`, `${at}/packages/`), prefix(`${INDEX}/`, `${at}/simple/`)], {
+    env: { UV_DEFAULT_INDEX: `${at}/simple`, PIP_INDEX_URL: `${at}/simple` },
+    ...more,
+  })
+/** PyPI with two mirrors, one that serves files but no index, and a loose copy; no probe file, so nothing is measured. */
+const pypi = compile([
+  {
+    plugin: 'test',
+    file: {
+      schemaVersion: 1,
+      upstreams: [{ id: 'pypi', name: 'PyPI', match: [`https://${PYPI}/packages/{path*}`, `${INDEX}/{path*}`] }],
+      mirrors: [
+        pypiMirror('tuna', 'https://pypi.tuna.tsinghua.edu.cn'),
+        pypiMirror('aliyun', 'https://mirrors.aliyun.com/pypi'),
+        pypiMirror('files', 'https://files.example', { index: false, env: {} }),
+        pypiMirror('copy', 'https://copy.example', { exact: false }),
+      ],
+    },
+  },
+])
+
+/** A health record that knows these speeds in MiB/s, by source; `down` cools a source down. */
+function measured(speeds: Record<string, number | 'down'>): Health {
+  const health = new Health({ now: () => 0 })
+  for (const [via, speed] of Object.entries(speeds)) {
+    const source = { url: `https://${via}/`, via }
+    health.report(
+      speed === 'down' ? { source, ok: false, bytes: 0, ms: 0, status: 503 } : { source, ok: true, bytes: speed * MiB, ms: 1000 },
+    )
+  }
+  return health
+}
+
+function children(
+  settings: Partial<NetSettings>,
+  speeds: Record<string, number | 'down'> = {},
+  rules = pypi,
+  deps: Partial<NetDeps> = {},
+): Net {
+  return new Net({ rules: async () => rules, settings: () => ({ ...DEFAULT_NET, ...settings }), health: measured(speeds), ...deps })
+}
+
+const envOf = (id: string) => pypi.mirrors.find((m) => m.id === id)!.env
+
+describe('Net for the processes the app starts', () => {
+  it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string | undefined]>([
+    ['mirrors off keep the origin, past a pick', { mirrors: 'off', picks: { pypi: 'tuna' } }, { [PYPI]: 1, tuna: 10 }, undefined],
+    ['a picked mirror serves although the origin is faster', { picks: { pypi: 'tuna' } }, { [PYPI]: 10, tuna: 1 }, 'tuna'],
+    ['a picked origin serves although it is down', { picks: { pypi: 'origin' } }, { [PYPI]: 'down', tuna: 10 }, undefined],
+    ['an unknown pick leaves it to the speeds', { picks: { pypi: 'gone' } }, { [PYPI]: 1, tuna: 2.5 }, 'tuna'],
+    ['auto keeps an origin a mirror beats by 1.5×', {}, { [PYPI]: 10, tuna: 15, aliyun: 1 }, undefined],
+    ['auto takes a mirror 2.5× faster', {}, { [PYPI]: 10, tuna: 25, aliyun: 1 }, 'tuna'],
+    ['auto takes the fastest mirror when the origin is down', {}, { [PYPI]: 'down', tuna: 2, aliyun: 3 }, 'aliyun'],
+    ['auto never takes a loose mirror', {}, { [PYPI]: 1, copy: 100 }, undefined],
+    ['a loose mirror cannot be picked', { picks: { pypi: 'copy' } }, { [PYPI]: 1, copy: 100 }, undefined],
+  ])('chooses a source: %s', async (_, settings, speeds, chosen) => {
+    expect(await children(settings, speeds).env(['pypi'])).toEqual(chosen ? envOf(chosen) : {})
+  })
+
+  it('gives a process the proxy in both cases, this machine left out, besides the chosen mirror’s variables', async () => {
+    const proxy = 'http://127.0.0.1:7890'
+    const loopback = 'localhost,127.0.0.1,::1'
+    const vars = { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, http_proxy: proxy, https_proxy: proxy, NO_PROXY: loopback, no_proxy: loopback }
+    expect(await children({ proxy, picks: { pypi: 'tuna' } }).env(['pypi', 'unknown'])).toEqual({ ...vars, ...envOf('tuna') })
+    expect(await children({ proxy, mirrors: 'off', picks: { pypi: 'tuna' } }).env(['pypi'])).toEqual(vars)
+  })
+
+  it('measures an upstream on its probe file before choosing, and leaves an unreachable origin for the mirror', async () => {
+    // Nothing listens on port 1, so the origin refuses at once.
+    const origin = 'http://127.0.0.1:1/'
+    const rules = compile([
+      {
+        plugin: 'test',
+        file: {
+          schemaVersion: 1,
+          upstreams: [{ id: 'site', name: 'Site', match: [`${origin}{path*}`], probe: `${origin}probe.bin` }],
+          mirrors: [mirror('m', 'site', [prefix(origin, `${base}/mirror/`)], { env: { HF_ENDPOINT: `${base}/mirror` } })],
+        },
+      },
+    ])
+    const service = new Net({ rules: async () => rules, settings: () => DEFAULT_NET })
+    expect(await service.env(['site'])).toEqual({ HF_ENDPOINT: `${base}/mirror` })
+    expect(seen.map((s) => s.url)).toEqual(['/mirror/probe.bin'])
+  })
+
+  it('measures each source once while the measurement is fresh, and again when asked', async () => {
+    const rules = compile([
+      {
+        plugin: 'test',
+        file: {
+          schemaVersion: 1,
+          upstreams: [{ id: 'site', name: 'Site', match: [`${base}/{path*}`], probe: `${base}/probe.bin` }],
+          mirrors: [mirror('m', 'site', [prefix(`${base}/`, `${base}/mirror/`)])],
+        },
+      },
+    ])
+    const told: UpstreamStatus[][] = []
+    const service = new Net({ rules: async () => rules, settings: () => DEFAULT_NET, changed: (status) => void told.push(status) })
+    await service.resolve(`${base}/a.bin`)
+    await service.resolve(`${base}/b.bin`)
+    expect(seen).toHaveLength(2)
+    await service.probe()
+    expect(seen.map((s) => s.url).sort()).toEqual(['/mirror/probe.bin', '/mirror/probe.bin', '/probe.bin', '/probe.bin'])
+    await expect.poll(() => told.at(-1)?.[0]?.sources.every((s) => s.bytesPerSecond)).toBe(true)
+  })
+
+  it('tells the status of each upstream: the source a process gets, and how each source is doing', async () => {
+    const status = await new Promise<UpstreamStatus[]>((resolve) => {
+      children({}, { [PYPI]: 'down', tuna: 2 }, pypi, { changed: resolve }).rulesChanged()
+    })
+    expect(status).toEqual([
+      {
+        id: 'pypi',
+        name: 'PyPI',
+        current: 'tuna',
+        sources: [
+          { id: 'origin', name: '官方', down: '服务器出错（HTTP 503）' },
+          { id: 'tuna', name: 'tuna', bytesPerSecond: 2 * MiB, measuredAt: 0 },
+          { id: 'aliyun', name: 'aliyun' },
+          { id: 'files', name: 'files' },
+        ],
+      },
+    ])
+  })
+
+  it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string[]]>([
+    ['mirrors off', { mirrors: 'off', picks: { pypi: 'tuna' } }, { tuna: 10 }, [INDEX]],
+    ['the origin picked', { picks: { pypi: 'origin' } }, { [PYPI]: 'down', tuna: 10 }, [INDEX]],
+    ['a mirror picked', { picks: { pypi: 'aliyun' } }, { tuna: 10 }, ['https://mirrors.aliyun.com/pypi/simple', INDEX]],
+    [
+      'auto choosing a mirror',
+      {},
+      { [PYPI]: 1, tuna: 3, aliyun: 5, files: 100, copy: 100 },
+      ['https://mirrors.aliyun.com/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple', INDEX],
+    ],
+    [
+      'auto keeping the origin',
+      {},
+      { [PYPI]: 10, tuna: 3, aliyun: 5 },
+      [INDEX, 'https://mirrors.aliyun.com/pypi/simple', 'https://pypi.tuna.tsinghua.edu.cn/simple'],
+    ],
+  ])('lists the indexes to try in order with %s', async (_, settings, speeds, indexes) => {
+    expect(await children(settings, speeds).mirrors(INDEX)).toEqual(indexes)
+  })
+
+  it.each<[string, Partial<NetSettings>, Record<string, number | 'down'>, string, 'file' | 'index', string]>([
+    ['a file a partial mirror has', { picks: { torch: 'files' } }, {}, 'cu128/torch.whl', 'file', '/files/cu128/torch.whl'],
+    ['a file a partial mirror lacks', { picks: { torch: 'files' } }, {}, 'cu128/missing.whl', 'file', ''],
+    ['an index from a picked mirror that serves no indexes', { picks: { torch: 'files' } }, {}, 'cu128', 'index', ''],
+    ['an index in auto, past a faster mirror that serves none', {}, { 'download.pytorch.org': 1, files: 100 }, 'cu128', 'index', ''],
+    ['an index from a picked partial mirror that has it', { picks: { torch: 'index' } }, {}, 'cu128', 'index', '/index/cu128'],
+  ])('hands a process %s', async (_, settings, speeds, path, use, served) => {
+    const torch = 'https://download.pytorch.org/whl/'
+    const rules = compile([
+      {
+        plugin: 'test',
+        file: {
+          schemaVersion: 1,
+          upstreams: [{ id: 'torch', name: 'PyTorch', match: [`${torch}{path*}`] }],
+          mirrors: [
+            mirror('files', 'torch', [prefix(torch, `${base}/files/`)], { partial: true, index: false }),
+            mirror('index', 'torch', [prefix(torch, `${base}/index/`)], { partial: true }),
+          ],
+        },
+      },
+    ])
+    expect(await children(settings, speeds, rules).resolve(`${torch}${path}`, use)).toBe(served ? `${base}${served}` : `${torch}${path}`)
   })
 })

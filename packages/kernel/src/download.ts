@@ -211,13 +211,16 @@ async function sizeOf(route: Route, signal: AbortSignal): Promise<number | null>
 
 let unsetProxy: (() => void) | undefined
 
+/** This machine's own addresses, which a proxy must not carry: the kernel and the processes it starts talk there. */
+export const NO_PROXY = 'localhost,127.0.0.1,::1'
+
 /**
  * Sends every request this process makes through `proxy` (an http or https address), or straight out when it is
  * empty. Requests to this machine never go through it.
  */
 export function useProxy(proxy: string): void {
   unsetProxy?.()
-  unsetProxy = proxy ? setGlobalProxyFromEnv({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: 'localhost,127.0.0.1,::1' }) : undefined
+  unsetProxy = proxy ? setGlobalProxyFromEnv({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY }) : undefined
 }
 
 /**

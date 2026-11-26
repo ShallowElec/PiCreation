@@ -3,12 +3,13 @@
  * Pure: choosing among the sources by speed and failing over belong to the transport and its health record.
  */
 import { urlTemplate, type Mirror, type MirrorsFile, type Upstream, type UrlTemplate } from '@picreation/plugin-api'
+import type { NetSettings } from '../shared/models'
 
 export interface RuleUpstream extends Omit<Upstream, 'match'> {
   match: UrlTemplate[]
 }
 
-interface RuleMirror extends Omit<Mirror, 'rewrite'> {
+export interface RuleMirror extends Omit<Mirror, 'rewrite'> {
   rewrite: { from: UrlTemplate; to: UrlTemplate }[]
 }
 
@@ -20,11 +21,7 @@ export interface MirrorRules {
   problems: string[]
 }
 
-export interface MirrorSettings {
-  mirrors: 'auto' | 'off'
-  /** By upstream id: `origin`, or the id of the mirror the user chose. */
-  picks: Record<string, string>
-}
+export type MirrorSettings = Pick<NetSettings, 'mirrors' | 'picks'>
 
 export interface Candidate {
   url: string
@@ -89,12 +86,19 @@ export function upstreamsOf(url: string, rules: MirrorRules): RuleUpstream[] {
     .map(({ upstream }) => upstream)
 }
 
-function through(mirror: RuleMirror, url: string, origin: string): Candidate | undefined {
+/** `url` as `mirror` serves it, or undefined when none of its rules covers it. */
+export function rewriteWith(mirror: RuleMirror, url: string): string | undefined {
   for (const { from, to } of mirror.rewrite) {
     const values = from.match(url)
-    if (values) return { url: to.fill(values), via: mirror.id, mirror: { id: mirror.id, name: mirror.name }, exact: mirror.exact, origin }
+    if (values) return to.fill(values)
   }
   return undefined
+}
+
+function through(mirror: RuleMirror, url: string, origin: string): Candidate | undefined {
+  const rewritten = rewriteWith(mirror, url)
+  if (rewritten === undefined) return undefined
+  return { url: rewritten, via: mirror.id, mirror: { id: mirror.id, name: mirror.name }, exact: mirror.exact, origin }
 }
 
 /**

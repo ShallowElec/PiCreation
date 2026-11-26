@@ -20,6 +20,17 @@ describe('Workspace.prefs', () => {
       backend: 'moss',
     })
   })
+
+  it('gives network settings saved before the mirror settings existed the defaults: auto, nothing picked', async () => {
+    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ net: { proxy: '', bandwidth: 0, parallel: 3 } }))
+    expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).net).toEqual({
+      proxy: '',
+      bandwidth: 0,
+      parallel: 3,
+      mirrors: 'auto',
+      picks: {},
+    })
+  })
 })
 
 describe('recordInstall', () => {

@@ -9,7 +9,7 @@ import type { Install, Settings } from './shared/api'
 import { netSchema, preferencesSchema, settingsSchema } from './shared/prefs'
 import { writeAtomic } from './project'
 
-export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2 }
+export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2, mirrors: 'auto', picks: {} }
 
 /** Defaults; a nightly build keeps following nightly builds until the user says otherwise. */
 export function defaultPreferences(version: string): z.infer<typeof preferencesSchema> {
