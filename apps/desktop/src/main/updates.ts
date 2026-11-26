@@ -3,10 +3,11 @@
  * build CI makes from main every night, a pre-release). A found update downloads in the background and waits; the user
  * restarts into it when they choose, or it installs when the app quits.
  *
- * Rolling back installs the version run before this one from its own release, after taking the library's projects down
- * to the format it reads, and pins the app there (`userData/update-pin.json`) until the user resumes updates.
+ * Rolling back downloads the version run before this one from its own release. Only restarting into it installs it,
+ * never quitting: that restart first takes the library's projects down to the format it reads and pins the app there
+ * (`userData/update-pin.json`) until the user resumes updates.
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
@@ -45,7 +46,7 @@ export class Updates {
   readonly #window: () => BrowserWindow | null
   readonly #pinFile = join(app.getPath('userData'), 'update-pin.json')
   #pin: string | null = null
-  /** The version this session is rolling back to, until it installs. */
+  /** The version this session is rolling back to, from the user's confirmation until it installs or is given up. */
   #rollback: Install | null = null
   // Until the page passes the user's preferences, the app does not look by itself.
   #preferences: UpdatePreferences = { updateChannel: 'stable', autoUpdate: false }
@@ -60,18 +61,31 @@ export class Updates {
       this.#state = { state: 'unsupported' }
       return
     }
-    this.#pin = readPin(this.#pinFile)
+    const pin = readPin(this.#pinFile)
+    // A pin naming another version is a rollback whose install did not happen: this is still the newer app.
+    if (pin !== null && pin !== app.getVersion()) rmSync(this.#pinFile, { force: true })
+    else this.#pin = pin
     this.#state = this.#resting()
     autoUpdater.autoDownload = true
     autoUpdater.autoInstallOnAppQuit = true
     autoUpdater.on('checking-for-update', () => this.#set({ state: 'checking' }))
-    autoUpdater.on('update-not-available', () => this.#set(this.#pin ? this.#resting() : { state: 'latest', checkedAt: Date.now() }))
+    autoUpdater.on('update-not-available', () => {
+      if (this.#rollback) this.#giveUpRollback(`找不到 ${this.#rollback.version} 的安装文件。`)
+      else this.#set(this.#pin ? this.#resting() : { state: 'latest', checkedAt: Date.now() })
+    })
     autoUpdater.on('update-available', (info) => this.#set({ state: 'downloading', version: info.version, percent: 0 }))
     autoUpdater.on('download-progress', (p) =>
       this.#set({ state: 'downloading', version: this.#state.state === 'downloading' ? this.#state.version : '', percent: p.percent }),
     )
-    autoUpdater.on('update-downloaded', (info) => this.#set({ state: 'ready', version: info.version }))
-    autoUpdater.on('error', (error) => this.#set({ state: 'error', message: error.message }))
+    autoUpdater.on('update-downloaded', (info) => {
+      // Once a newer version is the one waiting, quitting may install it again.
+      if (!this.#rollback) autoUpdater.autoInstallOnAppQuit = true
+      this.#set({ state: 'ready', version: info.version, rollback: this.#rollback !== null })
+    })
+    autoUpdater.on('error', (error) => {
+      if (this.#rollback && this.#state.state !== 'ready') this.#giveUpRollback(error.message)
+      else this.#set({ state: 'error', message: error.message })
+    })
   }
 
   get state(): UpdateState {
@@ -90,10 +104,17 @@ export class Updates {
     await this.#look()
   }
 
+  /** Restarts into the downloaded version; into an older one only once the projects are in its format and the pin is written. */
   async install(): Promise<void> {
     if (this.#state.state !== 'ready') return
-    // A project opened since the rollback began was written in the newer format again, which the older app refuses.
-    if (this.#rollback && !(await this.#takeProjectsDown(this.#rollback))) return
+    const rollback = this.#rollback
+    if (rollback) {
+      if (!(await this.#takeProjectsDown(rollback))) return
+      const written = `${this.#pinFile}.${process.pid}`
+      await writeFile(written, JSON.stringify({ version: rollback.version }))
+      await rename(written, this.#pinFile)
+      this.#pin = rollback.version
+    }
     autoUpdater.quitAndInstall()
   }
 
@@ -105,8 +126,9 @@ export class Updates {
   }
 
   /**
-   * Goes back to the version run before this one: asks the user natively, since the page and plugin code in it can call
-   * this, takes the projects down to its format, pins the app to it and downloads it, ready to restart into.
+   * Starts going back to the version run before this one: asks the user natively, since the page and plugin code in it
+   * can call this, and downloads it, ready to restart into. Nothing is changed before that restart, so a download that
+   * fails leaves the projects and the app as they were.
    */
   async rollback(): Promise<void> {
     if (this.#state.state === 'unsupported') return
@@ -116,21 +138,24 @@ export class Updates {
     const asked = await this.#ask(
       'question',
       `回退到 PiCreation ${previous.version}？`,
-      '项目会转换成这个版本能打开的格式。回退后不再自动更新，直到在设置里恢复自动更新。',
+      '先下载这个版本。重新启动安装时，项目会转换成它能打开的格式。回退后不再自动更新，直到在设置里恢复自动更新。',
     )
-    if (!asked || !(await this.#takeProjectsDown(previous))) return
-    const written = `${this.#pinFile}.${process.pid}`
-    await writeFile(written, JSON.stringify({ version: previous.version }))
-    await rename(written, this.#pinFile)
-    this.#pin = previous.version
+    if (!asked) return
     this.#rollback = previous
+    // Quitting would install the older version without taking the projects down; only install() may.
+    autoUpdater.autoInstallOnAppQuit = false
     this.#follow()
     await this.#look()
   }
 
-  /** Forgets the pin and follows the user's channel again. */
+  /**
+   * Forgets the pin, or the rollback still waiting to restart, and follows the user's channel again. A downloaded older
+   * version stays where electron-updater keeps it, so quitting still installs nothing until a newer one is downloaded.
+   */
   async resume(): Promise<void> {
     if (this.#state.state === 'unsupported') return
+    // A download under way would still finish and wait as if it were a newer version.
+    if (this.#state.state === 'checking' || this.#state.state === 'downloading') throw new Error('正在检查或下载更新，请等它结束后再试。')
     await rm(this.#pinFile, { force: true })
     this.#pin = null
     this.#rollback = null
@@ -138,9 +163,13 @@ export class Updates {
     this.#follow()
   }
 
-  /** Points electron-updater at the feed for the channel or the pin, and looks by itself only when not pinned. */
-  #follow(): void {
-    const feed = feedFor({ channel: this.#preferences.updateChannel, current: app.getVersion(), pin: this.#pin })
+  /**
+   * Points electron-updater at the feed for the channel, the pin or the rollback under way, and looks by itself, now
+   * unless `lookNow` is false and then every few hours, only when it is on the channel.
+   */
+  #follow(lookNow = true): void {
+    const pin = this.#pin ?? this.#rollback?.version ?? null
+    const feed = feedFor({ channel: this.#preferences.updateChannel, current: app.getVersion(), pin })
     autoUpdater.setFeedURL(feed.feed === 'github' ? { provider: 'github', ...REPOSITORY } : { provider: 'generic', url: feed.feed.generic })
     autoUpdater.channel = feed.channel
     autoUpdater.allowPrerelease = feed.allowPrerelease
@@ -148,8 +177,8 @@ export class Updates {
     autoUpdater.allowDowngrade = feed.allowDowngrade
     clearInterval(this.#timer)
     this.#timer = undefined
-    if (this.#preferences.autoUpdate && this.#pin === null) {
-      void this.check()
+    if (this.#preferences.autoUpdate && pin === null) {
+      if (lookNow) void this.check()
       this.#timer = setInterval(() => void this.check(), EVERY_MS)
     }
   }
@@ -176,6 +205,14 @@ export class Updates {
     const window = this.#window()
     const { response } = window ? await dialog.showMessageBox(window, box) : await dialog.showMessageBox(box)
     return response === 0
+  }
+
+  /** Ends a rollback whose release could not be found or downloaded, back on the user's channel with `message` shown. */
+  #giveUpRollback(message: string): void {
+    this.#rollback = null
+    // Looking now would replace the failure before the user has seen it.
+    this.#follow(false)
+    this.#set({ state: 'error', message })
   }
 
   async #look(): Promise<void> {

@@ -184,7 +184,7 @@ export function Corners({ store, view }: { store: Store; view: View }) {
   if (updates.state === 'ready' && shell) {
     row.unshift({
       key: 'update',
-      label: `重启并更新到 ${updates.version}`,
+      label: `${updates.rollback ? '重启并回退到' : '重启并更新到'} ${updates.version}`,
       icon: <icon.Again />,
       onClick: () => void shell?.installUpdate().catch(act.failed),
       mark: '新',
