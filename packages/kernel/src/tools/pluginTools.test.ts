@@ -120,6 +120,7 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
       return action === 'accept' ? { action, values: {} } : { action }
     },
     error: () => undefined,
+    newId: unused,
   })
   const caller = { actor: 'agent:a' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
   const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) =>
