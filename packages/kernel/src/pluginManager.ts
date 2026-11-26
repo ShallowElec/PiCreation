@@ -184,6 +184,8 @@ export class PluginManager {
       generate: async (backend, request, { credentials, signal, progress, submitted, state }) => {
         const [method, args] = state === undefined ? ['generate', [request, credentials]] : ['resume', [request, credentials, state]]
         const made = await hostOf(backend).invoke(`backend:${backend}`, method, args, {
+          // A run may take as long as it takes; the user sees its progress and can cancel it.
+          timeoutMs: null,
           signal,
           progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
         })
@@ -330,7 +332,9 @@ export class PluginManager {
       .list('backends', { enabled: true })
       .map(({ id, data, plugin, version }) => ({ id, name: data.name, plugin, version }))
     const wanted = new Map(
-      this.#found.flatMap(({ manifest, entry }) => (entry && !off.has(manifest.id) ? [[manifest.id, entry] as const] : [])),
+      this.#found.flatMap(({ manifest, entry }) =>
+        entry && !off.has(manifest.id) ? [[manifest.id, { entry, name: manifest.name }] as const] : [],
+      ),
     )
     await Promise.all(
       [...this.#hosts].flatMap(([id, host]) => {
@@ -343,7 +347,7 @@ export class PluginManager {
     const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
     await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
     if (this.#stopped) return
-    for (const [id, entry] of starting) {
+    for (const [id, { entry, name }] of starting) {
       const plugin = {
         id,
         entry,
@@ -373,7 +377,7 @@ export class PluginManager {
           .map((t) => t.id),
         env: contributions.capabilitiesOf(id).env?.names ?? [],
       }
-      this.#hosts.set(id, new PluginHost(plugin, this.#events))
+      this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
     }
     backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())

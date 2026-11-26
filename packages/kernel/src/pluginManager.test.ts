@@ -195,6 +195,17 @@ describe('PluginManager', () => {
     expect(await pidOf(calls)).toBe(pid)
   })
 
+  it('a generate call is never given up for taking long', async () => {
+    const { plugins, calls } = await start()
+    const pid = await pidOf(calls)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const call: Call = { credentials: {}, signal: new AbortController().signal, progress: () => {}, submitted: () => {} }
+    const running = calls.generate('b', REQUEST, call)
+    vi.advanceTimersByTime(60 * 60_000)
+    plugins.models(join(dir, 'models'), [])
+    expect(await running).toEqual({ pid })
+  })
+
   it.each([
     ['b', 'resume with that state', { resumed: { id: 'j1' }, credentials: { key: 'k' } }],
     ['a', 'generate, since it has no resume', { generated: { key: 'k' } }],

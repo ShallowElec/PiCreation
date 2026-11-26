@@ -6,6 +6,7 @@ import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError } from './pluginApi'
 import { pluginEnvironment } from './processes'
+import { KernelError } from './shared/rpc'
 
 /** This many crashes within CRASH_WINDOW_MS leave a plugin struck, so a broken plugin cannot restart forever. */
 const STRIKE_CRASHES = 3
@@ -15,6 +16,8 @@ const BACKOFF_MS = 1_000
 const MAX_BACKOFF_MS = 60_000
 /** A stopping plugin's `deactivate` gets 5 s in its process; this leaves as long again for the process to exit. */
 const STOP_GRACE_MS = 10_000
+/** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
+const INVOKE_TIMEOUT_MS = 60_000
 /**
  * The process's entry beside this module: the built `plugin-host/index.js` in the bundle, the TypeScript source when
  * the kernel runs from source in tests, which Node runs by stripping its types.
@@ -52,6 +55,8 @@ export class NoTarget extends Error {
 export interface InvokeOptions {
   signal?: AbortSignal
   progress?(kind: ProgressKind, value: unknown): void
+  /** How long the plugin has to answer before the call is cancelled and rejected: 60 s when left out, never when null. */
+  timeoutMs?: number | null
 }
 
 /** Where a plugin given to its host stands. */
@@ -78,6 +83,8 @@ interface Pending {
  */
 export class PluginHost {
   readonly #plugin: HostedPlugin
+  /** The plugin's name, for what the user is told. */
+  readonly #name: string
   readonly #events: HostEvents
   readonly #pending = new Map<number, Pending>()
   /** When the process crashed, within the last CRASH_WINDOW_MS. */
@@ -88,8 +95,9 @@ export class PluginHost {
   #quitting = false
   #nextCall = 1
 
-  constructor(plugin: HostedPlugin, events: HostEvents) {
+  constructor(plugin: HostedPlugin, name: string, events: HostEvents) {
     this.#plugin = plugin
+    this.#name = name
     this.#events = events
     this.#start()
   }
@@ -138,7 +146,12 @@ export class PluginHost {
   }
 
   /** Calls `method` of a target the plugin registered, such as `check` of `backend:moss`, and settles with its result. */
-  invoke(target: string, method: string, args: unknown[], { signal, progress }: InvokeOptions = {}): Promise<unknown> {
+  invoke(
+    target: string,
+    method: string,
+    args: unknown[],
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS }: InvokeOptions = {},
+  ): Promise<unknown> {
     const call = this.#nextCall++
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
@@ -152,9 +165,19 @@ export class PluginHost {
       }
       const abort = () => this.#send({ type: 'cancel', call })
       signal?.addEventListener('abort', abort, { once: true })
+      const late =
+        timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              abort()
+              const seconds = timeoutMs / 1000
+              this.#events.log(this.#plugin.id, 'error', `${target} ${method} did not answer within ${seconds} s, so it was cancelled`)
+              this.#pending.get(call)?.reject(new KernelError('unavailable', `插件「${this.#name}」没有在 ${seconds} 秒内回应`))
+            }, timeoutMs)
       const done =
         <T>(settle: (v: T) => void) =>
         (v: T) => {
+          clearTimeout(late)
           signal?.removeEventListener('abort', abort)
           this.#pending.delete(call)
           // A cancelled call ends as cancelled, whatever the plugin said on its way out.

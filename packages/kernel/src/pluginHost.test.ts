@@ -67,6 +67,7 @@ async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugi
       env: [],
       ...plugin,
     },
+    'Test',
     on,
   )
   return host
@@ -235,6 +236,21 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       })
       await expect(running).rejects.toThrow()
       await expect.poll(() => said, { timeout: 10_000 }).toEqual(['aborted'])
+    })
+
+    it('cancels a call the plugin leaves unanswered for 60 s, rejects it as unavailable and logs it under the plugin', async () => {
+      const said: string[] = []
+      const host = await active(events({ log: (from, _, line) => from === 'test.c' && said.push(line) }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'wait' }, {}])
+      const failed = expect(running).rejects.toMatchObject({ code: 'unavailable', message: '插件「Test」没有在 60 秒内回应' })
+      vi.advanceTimersByTime(59_999)
+      expect(said).toEqual([])
+      vi.advanceTimersByTime(1)
+      await failed
+      await expect
+        .poll(() => said, { timeout: 10_000 })
+        .toEqual(['backend:b generate did not answer within 60 s, so it was cancelled', 'aborted'])
     })
   })
 
