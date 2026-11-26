@@ -3,7 +3,8 @@ name: Build
 # The one job that builds the installers: on Linux, Windows and macOS, each natively, since sharp's platform package
 # comes only for the machine that installs it. Each OS's packaged app is smoke-tested (apps/desktop/scripts/smoke.mjs)
 # before its installers and update files are uploaded as the artifact dist-<os>. Release, Nightly and Package checks
-# call it; run it by hand to try the installers of a branch.
+# call it; run it by hand to try the installers of a branch. Only main and release tags (v*) are signed: a run on any
+# other branch builds unsigned, since it would sign code nobody has merged, and a signature cannot be taken back.
 on:
   workflow_call:
     inputs:
@@ -27,6 +28,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      # A run started by hand gets the secrets whatever its ref, so the ref decides whether they reach the build.
+      SIGNING_REF: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -41,7 +45,56 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: npm pkg set "version=$VERSION"
-      - run: pnpm --filter @picreation/desktop dist
+      # Signs on main and release tags when the signing secrets are set, and otherwise builds unsigned with a warning.
+      # Each secret reaches only the OS that uses it, since electron-builder on Windows would also sign with CSC_LINK,
+      # which holds the macOS Developer ID.
+      - name: Build the installers
+        shell: bash
+        env:
+          CSC_LINK: ${{ env.SIGNING_REF == 'true' && runner.os == 'macOS' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ env.SIGNING_REF == 'true' && runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ env.SIGNING_REF == 'true' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ env.SIGNING_REF == 'true' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ env.SIGNING_REF == 'true' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          # Azure Trusted Signing: the service principal electron-builder's TrustedSigning module signs in as, the
+          # account and certificate profile it signs with, and the certificate's subject name, which electron-updater
+          # then requires of every update it installs.
+          AZURE_TENANT_ID: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_SIGNING_ENDPOINT: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_SIGNING_ENDPOINT || '' }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_CODE_SIGNING_ACCOUNT || '' }}
+          AZURE_CERTIFICATE_PROFILE: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_CERTIFICATE_PROFILE || '' }}
+          AZURE_PUBLISHER_NAME: ${{ env.SIGNING_REF == 'true' && runner.os == 'Windows' && secrets.AZURE_PUBLISHER_NAME || '' }}
+        run: |
+          # pnpm appends these to the dist script, whose last command is electron-builder. forceCodeSigning makes a
+          # certificate that is set but unusable fail the build, rather than ship it unsigned.
+          args=()
+          if [ "$SIGNING_REF" != true ]; then unsigned="$GITHUB_REF signs only on main and release tags"; fi
+          # A secret that is not set arrives as an empty string, which electron-builder on macOS takes for a
+          # certificate to import.
+          [ -n "$CSC_LINK" ] || unset CSC_LINK
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ -n "$CSC_LINK" ]; then
+              args+=(-c.forceCodeSigning=true)
+              [ -n "$APPLE_ID" ] || echo "::warning::signed but not notarized: APPLE_ID is not set"
+            else
+              echo "::warning::unsigned build: ${unsigned:-CSC_LINK is not set}"
+              # Else electron-builder would look for a Developer ID in the runner's keychains.
+              export CSC_IDENTITY_AUTO_DISCOVERY=false
+            fi
+          elif [ "$RUNNER_OS" = Windows ]; then
+            if [ -n "$AZURE_CLIENT_ID" ]; then
+              args+=(-c.forceCodeSigning=true
+                "-c.win.azureSignOptions.endpoint=$AZURE_SIGNING_ENDPOINT"
+                "-c.win.azureSignOptions.codeSigningAccountName=$AZURE_CODE_SIGNING_ACCOUNT"
+                "-c.win.azureSignOptions.certificateProfileName=$AZURE_CERTIFICATE_PROFILE"
+                "-c.win.azureSignOptions.publisherName=$AZURE_PUBLISHER_NAME")
+            else
+              echo "::warning::unsigned build: ${unsigned:-AZURE_CLIENT_ID is not set}"
+            fi
+          fi
+          pnpm --filter @picreation/desktop dist "${args[@]}"
       - name: Smoke-test the packaged app
         run: pnpm --filter @picreation/desktop smoke
       - uses: actions/upload-artifact@v7

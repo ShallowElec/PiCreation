@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- What the hardened runtime must still allow, for the app and every executable inside it: Electron and its
+         helpers, and the Node in Resources/node that runs the kernel and the plugin processes. -->
+    <!-- V8 compiles JavaScript to machine code at run time, in Electron and in the bundled Node alike. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <!-- The kernel's Node loads sharp's libvips dylib, and plugins may bring native addons signed by others or
+         not at all; library validation would let the process load only code signed by our team. -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>
