@@ -3,7 +3,9 @@
  * which downloaded models have a newer version (`sites/updates.ts`). A shell or the browser extension fetches
  * a site's requests with the user's session and hands the answers over; the kernel fetches them itself, through Net,
  * for a pasted link and for a site whose token is saved. A download takes only files of an offer the kernel made, by
- * id, so no caller can name an address or a place in the library.
+ * id, so no caller can name an address or a place in the library. A site with no API to describe its models has
+ * capture pages instead: a download the site itself starts there is handed over (`captureDownload`) and taken only from
+ * the site's download paths, as a model file, into a folder the kernel picks.
  */
 import { stat } from 'node:fs/promises'
 import { within, type Wanted } from '../downloads'
@@ -11,7 +13,8 @@ import type { KernelParts } from '../parts'
 import type { sitesCalls } from '../shared/calls/sites'
 import { KernelError, type Handlers } from '../shared/rpc'
 import { onHosts, type ModelDownloadResult, type SiteOffer, type SiteStep } from '../shared/sites'
-import { matchPage, mayDownload, shellRule, step, type KitOffer } from '../sites/kit'
+import { captured, matchPage, mayDownload, shellRule, step, type KitOffer } from '../sites/kit'
+import type { SiteEntry } from '../sites/registry'
 import { siteReader } from '../sites/reader'
 
 const NONE = { none: true } as const
@@ -62,6 +65,15 @@ export function sitesRoutes({
     return shown(await drive(entry.rule, (answers) => step(entry.rule, match, answers), (await signIn(entry)) ?? {}))
   }
 
+  /**
+   * The headers a download of `url` from the site signs in with, for that URL's origin only: the token wins, as it
+   * signs in without handing the site's session cookies to the queue.
+   */
+  async function signedIn(entry: SiteEntry, url: string, cookie: string | undefined): Promise<Pick<Wanted, 'headers'>> {
+    const credential = (await signIn(entry)) ?? (cookie ? { Cookie: cookie } : undefined)
+    return credential ? { headers: { [new URL(url).origin]: credential } } : {}
+  }
+
   /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
   async function foundOffer(page: string | null): Promise<SiteOffer | null> {
     const next = page === null ? NONE : await offerAt(page)
@@ -105,8 +117,6 @@ export function sitesRoutes({
         })
       // A model folder's files make one model, so the library keeps the offer's card and source for the folder.
       const folder = group?.folder === undefined ? undefined : within(library.dir, group.folder)
-      // The token wins: it signs in without handing the site's session cookies to the queue.
-      const credential = (await signIn(entry)) ?? (cookie ? { Cookie: cookie } : undefined)
       const models = library.list()
       // Every file is checked before any is queued, so a refused one leaves nothing half done.
       const plan = await Promise.all(
@@ -147,7 +157,7 @@ export function sitesRoutes({
           name: group ? `${offer.card.name} · ${file.name}` : offer.card.name,
           ...(file.size !== undefined ? { size: file.size } : {}),
           ...(file.sha256 ? { sha256: file.sha256 } : {}),
-          ...(credential ? { headers: { [new URL(file.url).origin]: credential } } : {}),
+          ...(await signedIn(entry, file.url, cookie)),
           ...(folder ? { folder } : {}),
           model: {
             // A file's kind says what it is within the folder; the library works out what the folder is.
@@ -160,6 +170,27 @@ export function sitesRoutes({
         result.queued.push(queue.add(`site:${rule.id}`, wanted))
       }
       return result
+    },
+
+    async captureDownload({ site, page, url, filename, cookie }) {
+      const entry = (await sites.sites()).find((s) => s.rule.id === site)
+      if (!entry) throw new KernelError('not-found', `没有网站 ${site}`)
+      const { rule } = entry
+      const match = matchPage([rule], page)
+      const file = match && captured(rule, match, url, filename)
+      if (!file) throw new KernelError('refused', '只能从模型网站的下载地址下载模型文件')
+      const target = within(library.dir, file.path)
+      // The site gives no hash to tell the same bytes by, so a file already there is never replaced.
+      if (await exists(target)) throw new KernelError('conflict', '模型库中已有同名文件，没有覆盖')
+      const card = { name: file.name, notes: `来源页面：${page}` }
+      const wanted: Wanted = {
+        urls: [file.url],
+        file: target,
+        name: file.name,
+        ...(await signedIn(entry, file.url, cookie)),
+        model: { card, site: rule.name, page, siteId: rule.id },
+      }
+      return { queued: [queue.add(`site:${rule.id}`, wanted)], already: [] }
     },
   }
 }

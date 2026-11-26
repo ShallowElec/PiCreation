@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.site-liblib",
+  "version": "0.1.0",
+  "name": "LiblibAI",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "contributes": {
+    "sites": ["sites/liblib.json"]
+  }
+}

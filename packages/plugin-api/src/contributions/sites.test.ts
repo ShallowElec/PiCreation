@@ -77,6 +77,17 @@ describe('readSite', () => {
       'match is not a URL pattern',
     ],
     ['two pages with one id', site({ pages: [page(), page()] }), 'each page has an id of its own'],
+    ['a page with neither an offer nor capture', site({ pages: [page({ offer: undefined })] }), 'a page has an offer, or capture'],
+    [
+      'a capture page with requests',
+      site({ downloads: ['/dl/*'], pages: [page({ offer: undefined, capture: true })] }),
+      'a page has an offer, or capture',
+    ],
+    [
+      'a capture page on a site without downloads',
+      site({ pages: [{ id: 'model', match: page().match, capture: true }] }),
+      'a site with a capture page names its downloads',
+    ],
     [
       'a lookup request named like a variable its templates see',
       site({ identify: { requests: { sha256: { url: 'https://hub.example/x' } }, page: 'https://hub.example/m/1' } }),

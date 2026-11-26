@@ -5,6 +5,11 @@ import type { ModelDownloadResult, SiteOffer, SiteShellRule, SiteStep } from '..
 
 /** A site's answers by request name, as the shell or extension fetched them with the site's session. */
 const answersSchema = z.record(z.string(), z.strictObject({ status: z.int(), body: z.unknown() }))
+/** A site's session cookies as one Cookie header. */
+const cookieSchema = z
+  .string()
+  .regex(/^[^\r\n\0]+$/, 'a cookie header is one line')
+  .optional()
 
 export const sitesCalls = {
   /** The sites of the plugins turned on, as a shell needs them to keep a site's window on the site. */
@@ -29,12 +34,18 @@ export const sitesCalls = {
         offer: z.string(),
         files: z.array(z.string()).min(1).optional(),
         group: z.string().optional(),
-        cookie: z
-          .string()
-          .regex(/^[^\r\n\0]+$/, 'a cookie header is one line')
-          .optional(),
+        cookie: cookieSchema,
       })
       .refine((r) => (r.files === undefined) !== (r.group === undefined), 'name either files or a group'),
+  ).returns<ModelDownloadResult>(),
+  /**
+   * Downloads into the library the file the site `site` itself started downloading from `url` on its capture page
+   * `page`, which the site names `filename`: only from one of the site's download paths, only a model file, into the
+   * page's model's folder under the site's, and never over a file already there. `cookie` as for `downloadModel`.
+   */
+  captureDownload: call(
+    'manage',
+    z.strictObject({ site: z.string(), page: z.string(), url: z.string(), filename: z.string(), cookie: cookieSchema }),
   ).returns<ModelDownloadResult>(),
   /**
    * The offer of the model a file with these hashes is, as the first site that knows it describes it; null when none

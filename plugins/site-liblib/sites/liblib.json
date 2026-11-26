@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "liblib",
+  "name": "LiblibAI",
+  "home": "https://www.liblib.art/",
+  "hosts": ["liblib.art", "liblib.ai", "liblib.cloud"],
+  "downloads": ["/web/model/*"],
+  "pages": [
+    {
+      "id": "model",
+      "match": { "hostname": "www.liblib.art", "pathname": "/modelinfo/:id([0-9a-f]{32}){/*}?" },
+      "capture": true
+    }
+  ]
+}

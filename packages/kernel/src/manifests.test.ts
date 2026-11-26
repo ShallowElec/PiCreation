@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { readManifest } from '@picreation/plugin-api'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readManifest, readSite } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 
@@ -13,6 +13,16 @@ describe('built-in plugin manifests', () => {
   it.each(folders)('every built-in plugin manifest is valid for this plugin-api: %s', (folder) => {
     const json: unknown = JSON.parse(readFileSync(new URL(`${folder}/manifest.json`, pluginsDir), 'utf8'))
     expect(readManifest(json)).toMatchObject({ ok: true })
+  })
+
+  // A plugin with no tests of its own, such as a capture-only site, is checked here, as every other one is.
+  const siteRules = folders.flatMap((folder) => {
+    const sites = new URL(`${folder}/sites/`, pluginsDir)
+    return existsSync(sites) ? readdirSync(sites).map((file) => `${folder}/sites/${file}`) : []
+  })
+
+  it.each(siteRules)('every built-in site rule is valid: %s', (file) => {
+    expect(readSite(JSON.parse(readFileSync(new URL(file, pluginsDir), 'utf8')))).toMatchObject({ ok: true })
   })
 
   it('the app’s own manifest is valid for this plugin-api', () => {

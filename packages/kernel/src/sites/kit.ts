@@ -15,6 +15,7 @@ import { kindSchema } from '../modelLibrary'
 import { MODEL_FORMATS } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import {
+  isDownloadStart,
   onHosts,
   SITE_ANSWER_LIMIT,
   type SiteAnswer,
@@ -183,7 +184,8 @@ function holds(condition: [string, Test | undefined][], item: unknown): boolean 
 const holdsFor = async (condition: SiteCondition | undefined, item: unknown, variables: Variables) =>
   !condition || holds(await filled(condition, variables), item)
 
-type FileRule = SitePage['offer']['files']
+type OfferRule = NonNullable<SitePage['offer']>
+type FileRule = OfferRule['files']
 
 async function offeredFile(rule: Site, spec: FileRule, item: unknown, variables: Variables, ref: Record<string, string>, grouped: boolean) {
   const name = await text(spec.name, variables)
@@ -273,8 +275,7 @@ function shardGroups(files: OfferedFile[]): KitGroup[] {
 }
 
 /** The offer the page's answers make; undefined when they do not name a model or its page is off the site. */
-async function makeOffer(rule: Site, page: SitePage, match: PageMatch, variables: Variables): Promise<KitOffer | undefined> {
-  const { offer } = page
+async function makeOffer(rule: Site, offer: OfferRule, match: PageMatch, variables: Variables): Promise<KitOffer | undefined> {
   const name = await text(offer.card.name, variables)
   const at = offer.page === undefined ? match.url : siteUrl(rule, await render(offer.page, variables))
   if (!name || !at) return undefined
@@ -320,11 +321,13 @@ const tooLarge = (body: unknown) => Buffer.byteLength(JSON.stringify(body) ?? ''
 /**
  * The next step on a matched page, from the answers so far (none at first): the requests whose `after` are all
  * answered, and once every request is, the offer. A failed answer, a request URL off the site, or answers that name
- * no model give none.
+ * no model give none. A capture page gives capture at once: what it offers is what the site itself downloads there.
  */
 export async function step(rule: Site, match: PageMatch, answers: Readonly<Record<string, SiteAnswer>>): Promise<SiteStep<KitOffer>> {
   const page = rule.pages.find((p) => p.id === match.page)
   if (match.site !== rule.id || !page) throw new Error(`${match.site} ${match.page} is not a page of site ${rule.id}`)
+  // The rule's schema gives a page without an offer `capture` and no requests.
+  if (!page.offer) return { capture: { page: match.url } }
   const variables: Variables = {
     url: match.url,
     params: match.params,
@@ -333,8 +336,42 @@ export async function step(rule: Site, match: PageMatch, answers: Readonly<Recor
   }
   const next = await advance(rule, page, variables, answers)
   if (next) return next
-  const offer = await makeOffer(rule, page, match, variables)
+  const offer = await makeOffer(rule, page.offer, match, variables)
   return offer ? { offer } : NONE
+}
+
+/** A download a site started on one of its capture pages, as the library takes it. */
+export interface Captured {
+  /** Where the site started it: https on the site's hosts, one of its download paths. */
+  url: string
+  /** Relative to the library's folder, starting with the site's id. */
+  path: string
+  /** The file's name less its extension. */
+  name: string
+}
+
+/**
+ * The download the site started from `url` on the capture page `match`, which the site names `filename`; undefined
+ * unless the page is a capture page, the URL one of the site's download paths, and the file a model file. The site
+ * names the file, so only the last segment of its name counts. It goes in a folder of the page's model inside the
+ * site's folder: the named groups the page's pattern captured, such as the model's id, not a wildcard's text such as
+ * a title in the address, else the page's id.
+ */
+export function captured(rule: Site, match: PageMatch, url: string, filename: string): Captured | undefined {
+  const page = rule.pages.find((p) => p.id === match.page)
+  const at = siteUrl(rule, url)
+  if (match.site !== rule.id || !page?.capture || !at || !isDownloadStart(rule, at)) return undefined
+  const file = filename.split(/[\\/]/).pop() ?? ''
+  const folder =
+    Object.entries(match.params)
+      .flatMap(([group, value]) => (/^\d+$/.test(group) ? [] : [value]))
+      .join('-')
+      .replace(/[^\w.-]+/g, '-')
+      .slice(0, 80)
+      .replace(/^[.-]+|[.-]+$/g, '') || page.id
+  const path = libraryPath(rule, `${folder}/${file}`, false)
+  const name = file.replace(/\.[^.]+$/, '').trim()
+  return path && name ? { url: at, path, name } : undefined
 }
 
 /** What a lookup found: the model's page on the site, and the version it is at there when the lookup says. */
