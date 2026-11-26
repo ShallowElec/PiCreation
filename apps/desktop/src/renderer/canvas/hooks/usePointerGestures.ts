@@ -1,18 +1,16 @@
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import type { ProjectDocument } from '@picreation/core'
 import { kindOf, readImage, roles, shownResult, type Role } from '@picreation/kernel/shared/image'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import type { Store } from '../../store'
 import { toWorld, type Point, type Rect } from '../camera'
 import { bounds, snap, spanned, type Guide } from '../geometry'
-import type { FramePiece } from '../layers/FramesLayer'
-import type { Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
-import type { SpatialIndex } from '../spatial'
 import type { View } from '../view'
 import type { BringIn } from './useBringIn'
 import type { Sockets } from './useLinking'
 import type { PositionGlide } from './usePositionGlide'
+import { NOTHING, type Scene } from './useScene'
 
 type Gesture =
   | { kind: 'pan'; last: Point; trail: { t: number; at: Point }[] }
@@ -22,7 +20,6 @@ type Gesture =
   /** A line being drawn from picture `from`; with `rewire`, an existing line whose end was picked up. */
   | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Role; rewire?: string }
 
-export const NOTHING: ReadonlySet<string> = new Set()
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
   'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .edit-bar, .edit-tool, .compare, .scrub'
@@ -74,19 +71,9 @@ interface Gestures {
   startDraft(at: Point, inputs?: act.Draft['inputs']): void
   enterEdit(id: string): void
   focusLayer(i: number): void
-  selected: ReadonlySet<string>
+  scene: Scene
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
-  items: readonly Picture[]
-  cards: readonly { node: NodeRecord; rect: Rect }[]
-  frames: readonly FramePiece[]
-  byId: ReadonlyMap<string, Picture>
-  cardById: ReadonlyMap<string, { rect: Rect }>
-  frameById: ReadonlyMap<string, FramePiece>
-  membersOfFrame(id: string): string[]
-  /** Pictures and cards inside a folded frame, by the frame. */
-  hidden: ReadonlyMap<string, string>
-  index: SpatialIndex
   landing: Sockets['landing']
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
 }
@@ -95,10 +82,10 @@ interface Gestures {
  * The pointer on the canvas: a press pans, moves (snapping to the others' edges), resizes a frame, draws or rewires a
  * line, or selects with a box; a double-click edits a picture or starts a new one. The handlers go on the canvas.
  */
-export function usePointerGestures(g: Gestures) {
-  const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = g
-  const { finishDraft, startDraft, enterEdit, focusLayer, selected, setSelection, setEdgeSelected } = g
-  const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, landing, dragOut } = g
+export function usePointerGestures(input: Gestures) {
+  const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
+  const { finishDraft, startDraft, enterEdit, focusLayer, scene, setSelection, setEdgeSelected, landing, dragOut } = input
+  const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, pointer } = state
 
   const onPointerDown = (e: React.PointerEvent) => {

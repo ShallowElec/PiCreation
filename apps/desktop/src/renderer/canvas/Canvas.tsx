@@ -3,20 +3,15 @@
  * Ctrl/⌘ + wheel zooms, dragging empty space selects, Space + drag or the middle button pans. Every gesture has a key or
  * a visible control too.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
 import { useKeymap, useWhenContext } from '../registry'
 import { useStore, type Store } from '../store'
-import { PERSPECTIVE, toScreen, toWorld, zoomAt } from './camera'
-import { copy } from './clipboard'
-import { cardRect, intersects, nodeRect } from './geometry'
-import { incoming } from './incoming'
-import { openDelivery } from '../chrome/ExportCard'
-import { editFrame } from './EditLayer'
+import { PERSPECTIVE, toWorld } from './camera'
+import { intersects } from './geometry'
 import { statusLine } from './ImageNode'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
@@ -24,7 +19,6 @@ import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
-import { createIndex } from './spatial'
 import { Mount } from './Mount'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
@@ -32,10 +26,11 @@ import { useDepthCards } from './hooks/useDepthCards'
 import { useDraft } from './hooks/useDraft'
 import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
-import { NOTHING, useGesture, usePointerGestures } from './hooks/usePointerGestures'
+import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { usePositionGlide } from './hooks/usePositionGlide'
+import { NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
-import { useCanvasKeys } from './useCanvasKeys'
+import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 
 /** What the first picture is suggested to be, ready to send with Enter or change. */
@@ -74,87 +69,20 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     setOnboarding(!made)
   }, [library, onboarding, store])
 
-  const items = useMemo(
-    () =>
-      Object.values(doc.nodes).flatMap((node) => {
-        const p = readImage(node)
-        if (!p) return []
-        // The picture being edited takes the shape of the state its timeline shows.
-        const frame = editing?.node === node.id ? editFrame(p, editing.step) : undefined
-        const rect = nodeRect(node, p)
-        return [{ node, p, rect: frame ? { ...rect, h: (rect.w * frame.height) / frame.width } : rect, frame }]
-      }),
-    [doc, editing],
-  )
-  const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
-  /** Nodes drawn as neither a picture nor a frame, such as one whose plugin is missing: each is a card that says why. */
-  const cards = useMemo(
-    () => Object.values(doc.nodes).flatMap((node) => (byId.has(node.id) || readFrame(node) ? [] : [{ node, rect: cardRect(node) }])),
-    [doc, byId],
-  )
-  const cardById = useMemo(() => new Map(cards.map((c) => [c.node.id, c])), [cards])
-  const index = useMemo(() => createIndex([...items, ...cards].map((i) => ({ id: i.node.id, rect: i.rect }))), [items, cards])
+  const scene = useScene(doc, editing, selection, view)
+  const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
   // The open picture was deleted, by undo for instance: there is nothing left to look into.
   useEffect(() => {
     if (openNode && !byId.has(openNode)) view.setOpen(null)
   }, [openNode, byId, view])
-  const frames = useMemo(
-    () =>
-      Object.values(doc.nodes).flatMap((node) => {
-        const f = readFrame(node)
-        return f ? [{ node, f, box: frameBox(node, f) }] : []
-      }),
-    [doc],
-  )
-  const frameById = useMemo(() => new Map(frames.map((f) => [f.node.id, f])), [frames])
-  const membersOfFrame = useCallback(
-    (id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? cardById.get(n.id)?.rect ?? null),
-    [doc, byId, cardById],
-  )
-  /** Pictures and cards inside a folded frame, with the frame: they are not shown, and lines to them end at the frame. */
-  const hidden = useMemo(() => {
-    const inside = new Map<string, string>()
-    for (const { node, f } of frames) if (f.collapsed) for (const id of membersOfFrame(node.id)) inside.set(id, node.id)
-    return inside
-  }, [frames, membersOfFrame])
-  const selected = useMemo(
-    () => new Set([...selection].filter((id) => byId.has(id) || frameById.has(id) || cardById.has(id))),
-    [selection, byId, frameById, cardById],
-  )
-
-  // The part of the world in view, coarsely: the key changes only when the view moves by half of itself or the zoom
-  // changes by half a step, so pictures far out of view are dropped without re-rendering on every frame of a pan.
-  const region = useView(view, (v) => {
-    const cell = Math.max(v.viewport.w, v.viewport.h) / v.camera.z / 2
-    return `${Math.floor(-v.camera.x / v.camera.z / cell)},${Math.floor(-v.camera.y / v.camera.z / cell)},${Math.round(Math.log2(v.camera.z) * 2)}`
-  })
   /** The zoom in half steps, for choosing the width of a picture's thumbnail, or its full file. */
   const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.camera.z) * 2) / 2))
-  const near = useMemo(() => {
-    void region
-    const z = view.camera.z
-    const reach = Math.max(view.viewport.w, view.viewport.h) / z
-    const x = -view.camera.x / z - reach / 2
-    const y = -view.camera.y / z - reach / 2
-    return { x, y, w: view.viewport.w / z + reach, h: view.viewport.h / z + reach }
-  }, [region, view])
   const showMinimap = useStore(store, (s) => s.preferences.minimap)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
-  const mapPictures = useMemo(() => [...items, ...cards].filter((i) => !hidden.has(i.node.id)).map((i) => i.rect), [items, cards, hidden])
-  const mapFrames = useMemo(() => frames.map((f) => f.box), [frames])
-  // Selected pictures stand out on the map; a selected frame would cover its pictures, so it does not.
-  const mapSelected = useMemo(
-    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? cardById.get(id)?.rect ?? []))),
-    [selected, byId, cardById, hidden],
-  )
-  const only = selected.size === 1 ? [...selected][0] : undefined
-  /** The one selected picture, if what is selected is one picture. */
-  const solo = only && byId.has(only) ? only : null
-  const soloFrame = only && frameById.has(only) ? only : null
 
-  const drafts = useDraft({
+  const { draft, draftRef, ghost, changeDraft, cancelDraft, startDraft, finishDraft, picks, setPicks, runModels, runPicture } = useDraft({
     store,
     runs,
     byId,
@@ -163,7 +91,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     elsewhere: !!(openNode || editing || comparing),
     compare: setComparing,
   })
-  const { draft, draftRef, ghost, startDraft, finishDraft, cancelDraft, runPicture } = drafts
 
   const placed = usePositionGlide(view, gestureRef, gesture, { byId, frameById, cardById })
   const { rectOf } = placed
@@ -241,6 +168,16 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     local,
   })
 
+  const compareSelected = () => {
+    if (scene.comparable.length >= 2) setComparing(scene.comparable)
+  }
+
+  /** Puts the selected pictures in a new frame around them, and selects it. */
+  const groupSelected = () => {
+    const rects = [...selected].flatMap((i) => byId.get(i)?.rect ?? [])
+    if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
+  }
+
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
   const [inDepth, inLibrary, anySelected, inEdit] = [openNode !== null, projects.shown, selected.size > 0, editing !== null]
   useLayoutEffect(() => {
@@ -252,7 +189,6 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     {
       keymap,
       context,
-      runCommand: act.runPluginCommand,
       comparing: comparing !== null,
       drafting: draft !== null,
       editing: inEdit,
@@ -260,80 +196,26 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       library: inLibrary,
       cancelDraft,
       exitEdit,
-      closeDepth: () => view.closeDepth(),
-      leaveLibrary: () => store.set({ library: false }),
-      deselect: () => {
-        setSelection(NOTHING)
-        setEdgeSelected(null)
-      },
-      handlers: {
-        undo: () => void act.undo(),
-        redo: () => void act.redo(),
-        // The digit's place on the keyboard: that is what the binding matched.
-        layer: (e) => focusLayer(Number(e.code.at(-1)) - 1),
-        layerDown: () => view.open && focusLayer(view.open.layer + 1),
-        layerUp: () => view.open && focusLayer(view.open.layer - 1),
-        runOpen: () => view.open && runPicture(view.open.node),
-        remove: () => {
-          if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
-          else if (selected.size) void act.remove([...selected])
-        },
-        run: () => {
-          if (solo) runPicture(solo)
-          else void act.run(store, [...selected])
-        },
-        openDepth: () => solo && openDepth(solo),
-        compare: () => compareSelected(),
-        onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
-        like: () => {
-          // Liked if any was not: one key both marks a selection and, pressed again, clears it.
-          const ids = [...selected].filter((i) => byId.has(i))
-          const all = ids.every((i) => {
-            const p = byId.get(i)?.p
-            return p?.results[p.current]?.liked
-          })
-          void act.like(store, ids, !all)
-        },
-        export: () => openDelivery(store, 'export', [...selected]),
-        variant: () => solo && variant(solo),
-        group: () => groupSelected(),
-        ungroup: () => {
-          const ungroup = [...selected].filter((i) => frameById.has(i))
-          if (ungroup.length) void act.remove(ungroup)
-        },
-        selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
-        fitAll: () => fitTo(null),
-        fitSelection: () => fitTo(selected.size ? selected : null),
-        zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
-        zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
-        zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
-        library: () => store.set({ library: !store.state.library }),
-        openIsland: () => {
-          const island = projects.islands.find((i) => i.project.dir === projects.selected)
-          if (island) projects.open(island)
-        },
-      },
-      // Pictures go to the clipboard as text, so a copy can be pasted into another project.
-      copy: (e, cut) => {
-        if (view.open || projects.shown) return
-        const copied = copy(doc, selected, store.state.project.dir)
-        if (!copied || !e.clipboardData) return
-        e.preventDefault()
-        const text = JSON.stringify(copied)
-        e.clipboardData.setData('text/plain', text)
-        // One picture also goes as an image, for chat apps and image editors; pasting here still takes the pictures.
-        const [only] = copied.nodes
-        if (only && copied.nodes.length === 1) void act.copyImage(store, only.key, text).catch(act.failed)
-        if (cut) void act.remove(copied.nodes.map((n) => n.key))
-      },
-      paste: (e) => {
-        const data = e.clipboardData
-        if (bring.busyElsewhere() || !data) return
-        const what = incoming([...data.files], (type) => data.getData(type))
-        if (!what) return
-        e.preventDefault()
-        bring.bringIn(what, pointer.current ? toWorld(view.camera, pointer.current) : center())
-      },
+      ...keyHandlers({
+        store,
+        view,
+        doc,
+        scene,
+        projects,
+        edgeSelected,
+        setEdgeSelected,
+        setSelection,
+        focusLayer,
+        runPicture,
+        openDepth,
+        variant,
+        compare: compareSelected,
+        group: groupSelected,
+        fitTo,
+        center,
+        pointer,
+        bring,
+      }),
     },
     rootRef,
   )
@@ -354,38 +236,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     startDraft,
     enterEdit,
     focusLayer,
-    selected,
+    scene,
     setSelection,
     setEdgeSelected,
-    items,
-    cards,
-    frames,
-    byId,
-    cardById,
-    frameById,
-    membersOfFrame,
-    hidden,
-    index,
     landing,
     dragOut: bring,
   })
-
-  /** Compares the selected pictures, left to right and top to bottom as they lie on the canvas. */
-  const compareSelected = () => {
-    const ids = [...selected]
-      .filter((i) => byId.get(i)?.p.results.length)
-      .sort((a, b) => {
-        const [ra, rb] = [byId.get(a)!.rect, byId.get(b)!.rect]
-        return Math.abs(ra.y - rb.y) > Math.min(ra.h, rb.h) / 2 ? ra.y - rb.y : ra.x - rb.x
-      })
-    if (ids.length >= 2) setComparing(ids)
-  }
-
-  /** Puts the selected pictures in a new frame around them, and selects it. */
-  const groupSelected = () => {
-    const rects = [...selected].flatMap((i) => byId.get(i)?.rect ?? [])
-    if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
-  }
 
   const showsStatus = (id: string) => {
     const p = byId.get(id)?.p
@@ -398,9 +254,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
   // dropped, gliding back after an undo) is in reach by where it is drawn.
   const inReach = new Set(
-    [...index.query(near), ...placed.away()].filter((id) => {
+    [...index.query(scene.near), ...placed.away()].filter((id) => {
       const rect = rectOf(id)
-      return rect !== null && intersects(rect, near)
+      return rect !== null && intersects(rect, scene.near)
     }),
   )
 
@@ -473,7 +329,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 view={view}
                 draft={draft}
                 ghost={ghost}
-                changeDraft={drafts.changeDraft}
+                changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
                 solo={solo}
@@ -485,9 +341,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
                 variant={variant}
                 openDepth={openDepth}
                 drawFrom={drawFrom}
-                picks={drafts.picks}
-                setPicks={drafts.setPicks}
-                runModels={(id, others) => void drafts.runModels(id, others)}
+                picks={picks}
+                setPicks={setPicks}
+                runModels={(id, others) => void runModels(id, others)}
                 editing={editing}
                 byId={byId}
                 guides={gesture?.kind === 'move' ? gesture.guides : null}
@@ -512,9 +368,9 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         depth={!!openNode}
         drafting={draft !== null}
         showMinimap={showMinimap && !projects.shown}
-        mapPictures={mapPictures}
-        mapFrames={mapFrames}
-        mapSelected={mapSelected}
+        mapPictures={scene.map.pictures}
+        mapFrames={scene.map.frames}
+        mapSelected={scene.map.selected}
         editing={editing}
         onStep={chooseStep}
         exitEdit={exitEdit}
