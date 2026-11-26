@@ -3,7 +3,7 @@
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
 import { mkdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import type { Invocation, Outcome } from '@picreation/core'
 import type {
   CheckResult,
@@ -29,7 +29,7 @@ import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginAp
 import { NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import type { ProcessSupervisor } from './processes'
-import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
+import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
 import type { Contribution, CredentialInfo, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
@@ -48,6 +48,12 @@ const MAX_WAITING_BYTES = 1024 * 1024
 const MAX_TOPIC_LENGTH = 128
 
 const JSON_VALUE = z.json()
+
+/**
+ * The files a page module's folder serves: scripts, styles, data, pictures and fonts. Not HTML, which would open as a
+ * page of the app's own origin, nor anything a browser could take for it.
+ */
+const UI_FILES = new Set(['.js', '.mjs', '.css', '.json', '.svg', '.png', '.webp', '.woff2'])
 
 /**
  * The size of `value` as JSON in bytes, or undefined when it is not JSON. A plugin's process can send what JSON would
@@ -242,7 +248,8 @@ export class PluginManager {
   info(): Plugins {
     const off = new Set(this.#o.prefs.value.disabledPlugins)
     return {
-      plugins: this.#found.map(({ manifest, dir, entry }): PluginInfo => {
+      plugins: this.#found.map((found): PluginInfo => {
+        const { manifest, dir, entry, ui } = found
         const status = off.has(manifest.id) ? undefined : this.#hosts.get(manifest.id)?.status()
         return {
           id: manifest.id,
@@ -256,6 +263,10 @@ export class PluginManager {
           settings: this.settingsOf(manifest.id),
           credentials: this.credentialsInfo(manifest.id),
           processes: this.#o.processes.list(manifest.id),
+          // The version in the address makes a page import a new version afresh: a module, once imported, is kept by address.
+          ...(ui && this.#uiFolder(found)
+            ? { ui: { entry: `/plugins/${manifest.id}/ui/${encodeURIComponent(basename(ui))}?v=${manifest.version}` } }
+            : {}),
         }
       }),
       problems: this.#problems,
@@ -372,6 +383,23 @@ export class PluginManager {
     const found = this.#found.find((p) => p.manifest.id === plugin)
     if (!found) throw new KernelError('not-found', `no plugin ${plugin}`)
     return { id: plugin, actor: `plugin:${plugin}`, dir: found.dir, capabilities: this.#o.contributions.capabilitiesOf(plugin) }
+  }
+
+  /** The folder of a plugin's page module while the page may load it: the plugin is on, not struck and declares `ui`. */
+  #uiFolder({ manifest, ui }: FoundPlugin): string | undefined {
+    if (!ui || !manifest.capabilities?.ui || this.#o.prefs.value.disabledPlugins?.includes(manifest.id)) return undefined
+    return this.#hosts.get(manifest.id)?.status().state === 'struck' ? undefined : dirname(ui)
+  }
+
+  /**
+   * The file of plugin `id`'s page module folder at `path`, for `/plugins/<id>/ui/<path>`, or null: while the page may
+   * load the module, for a file that is in that folder once links are followed and of a type in UI_FILES.
+   */
+  async pluginFile(id: string, path: string): Promise<string | null> {
+    const found = this.#found.find((p) => p.manifest.id === id)
+    const folder = found && this.#uiFolder(found)
+    const file = folder && (await fileInside(folder, path))
+    return file && UI_FILES.has(extname(file)) ? file : null
   }
 
   /** Calls `method` of a target that plugin `plugin` registered in its process, such as `plan` of `editStep:inpaint`. */

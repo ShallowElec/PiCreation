@@ -30,6 +30,11 @@ export const manifestSchema = z.strictObject({
     '@picreation/plugin-api': z.string().regex(caretRange, 'the plugin-api range must be a caret range such as ^0.1.0'),
   }),
   host: z.string().min(1).refine(insidePlugin, 'host must be a path inside the plugin folder').optional(),
+  /**
+   * Its page module, an ES module the app's page imports. The page may load the files of its folder, which only a
+   * plugin declaring `capabilities.ui` gets served.
+   */
+  ui: z.string().min(1).refine(insidePlugin, 'ui must be a path inside the plugin folder').optional(),
   contributes: contributesSchema.optional(),
   capabilities: capabilitiesSchema.optional(),
 })

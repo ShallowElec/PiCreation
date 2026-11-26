@@ -7,6 +7,8 @@ export interface FoundPlugin {
   dir: string
   /** Absolute path of the host entry, when the plugin has one. */
   entry?: string
+  /** Real path of the page module, when the plugin has one. */
+  ui?: string
 }
 
 export interface PluginProblem {
@@ -54,7 +56,12 @@ export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundP
           continue
         }
       }
-      plugins.push({ manifest, dir, ...(entry ? { entry } : {}) })
+      const ui = manifest.ui && (await fileInside(dir, manifest.ui))
+      if (manifest.ui && !ui) {
+        problems.push({ dir, reason: `ui ${manifest.ui} does not exist inside the plugin folder` })
+        continue
+      }
+      plugins.push({ manifest, dir, ...(entry ? { entry } : {}), ...(ui ? { ui } : {}) })
     }
   }
   return { plugins, problems }
