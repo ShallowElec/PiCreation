@@ -77,7 +77,7 @@ async function bundleOf(entries: { name: string; data: Uint8Array | string }[]):
 }
 
 /** The entries of a small, valid bundle of one picture, with `change` applied. */
-function entries(change: { manifest?: object; project?: object; asset?: Uint8Array; extra?: string } = {}) {
+function entries(change: { manifest?: object; project?: object; asset?: Uint8Array; bytes?: number; extra?: string } = {}) {
   const bytes = png(1)
   const asset = `${sha(bytes)}.png`
   const document = { nodes: {}, edges: {} }
@@ -87,7 +87,7 @@ function entries(change: { manifest?: object; project?: object; asset?: Uint8Arr
     format: FORMAT,
     name: '带来的',
     exportedAt: 0,
-    assets: [{ id: asset, bytes: bytes.length }],
+    assets: [{ id: asset, bytes: change.bytes ?? bytes.length }],
     models: [],
     plugins: [],
   }
@@ -143,13 +143,26 @@ describe('a project bundle', () => {
   })
 
   it.each([
-    ['an entry the manifest does not list', entries({ extra: 'notes.txt' }), /清单上没有/],
-    ['a path that leaves the folder', entries({ extra: '../evil.png' }), /跳出目录/],
-    ['an asset whose bytes are not the hash of its name', entries({ asset: png(2) }), /内容和名字对不上/],
-    ['a project of a newer format', entries({ project: { version: FORMAT + 1 } }), /请先更新 PiCreation/],
+    ['an entry the manifest does not list', () => bundleOf(entries({ extra: 'notes.txt' })), /清单上没有/],
+    ['a path that leaves the folder', () => bundleOf(entries({ extra: '../evil.png' })), /跳出目录/],
+    ['an asset whose bytes are not the hash of its name', () => bundleOf(entries({ asset: png(2) })), /内容和名字对不上/],
+    ['an asset whose size is not the one listed', () => bundleOf(entries({ bytes: 1 })), /大小和清单上的不一样/],
+    ['a project of a newer format', () => bundleOf(entries({ project: { version: FORMAT + 1 } })), /请先更新 PiCreation/],
+    [
+      'bytes that are no zip',
+      async () => {
+        const path = join(dir, 'picture.picreation')
+        await writeFile(path, png(1))
+        return path
+      },
+      /不认识这种压缩包/,
+    ],
   ])('refuses a bundle with %s and leaves no folder behind', async (_, bundle, why) => {
     const before = await readdir(projects())
-    await expect(kernel.importProject({ path: await bundleOf(bundle) })).rejects.toThrow(why)
+    await expect(kernel.importProject({ path: await bundle() })).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringMatching(why),
+    })
     expect(await readdir(projects())).toEqual(before)
   })
 

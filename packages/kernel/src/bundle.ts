@@ -34,6 +34,8 @@ const PROJECT = 'project.json'
 /** What the agent spent is kept beside the document, not in it, and has to travel with it. */
 const LEDGER = 'agent/ledger.jsonl'
 const LEDGER_LIMIT = 16 * 1024 * 1024
+/** The largest manifest or project.json a bundle may hold: as large as a call's body, which carries a whole document. */
+const DOCUMENT_LIMIT = 32 * 1024 * 1024
 /** How long an upload is kept when it is never imported, such as when its page closed first. */
 const UPLOAD_KEPT_MS = 24 * 60 * 60 * 1000
 
@@ -257,11 +259,9 @@ async function checkAsset(path: string, id: string): Promise<void> {
   if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目包里的 assets/${id} 已损坏：内容和名字对不上`)
 }
 
-/** Refuses a ledger over 16 MB or with a line that is not JSON. */
+/** Refuses a ledger with a line that is not JSON. */
 async function checkLedger(path: string): Promise<void> {
-  const size = await entrySize(path, LEDGER)
-  if (size === null) return
-  if (size > LEDGER_LIMIT) throw refused('项目包里的 Agent 花费记录超过 16 MB')
+  if ((await entrySize(path, LEDGER)) === null) return
   const lines = (await readFile(path, 'utf8')).split('\n')
   if (lines.at(-1) === '') lines.pop()
   lines.forEach((line, i) => {
@@ -271,6 +271,32 @@ async function checkLedger(path: string): Promise<void> {
       throw refused(`项目包里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
     }
   })
+}
+
+/** Checks of an entry's size, made before any of it is written: a few deflated megabytes can unpack to gigabytes. */
+type SizeCheck = (size: number) => true
+const atMost =
+  (path: string, limit: number): SizeCheck =>
+  (size) => {
+    if (size > limit) throw refused(`项目包里的 ${path} 超过 ${limit / 1024 / 1024} MB`)
+    return true
+  }
+const exactly =
+  (path: string, bytes: number): SizeCheck =>
+  (size) => {
+    if (size !== bytes) throw refused(`项目包里 ${path} 的大小和清单上的不一样`)
+    return true
+  }
+
+/** Unpacks `archive` into `into`; what is wrong with the archive is refused, while a fault of the disk is the kernel's. */
+async function unpackChecked(archive: string, into: string, only: (path: string, size: number) => boolean): Promise<void> {
+  try {
+    await extract(archive, into, { only })
+  } catch (error) {
+    // A system call's error, such as a full disk, is not the bundle's.
+    if (error instanceof KernelError || (error instanceof Error && 'syscall' in error)) throw error
+    throw refused(error instanceof Error ? error.message : String(error))
+  }
 }
 
 /**
@@ -286,14 +312,19 @@ export async function unpackBundle(
   // In the projects folder, so the checked project is one rename from its place; the dot keeps it out of the library.
   const temp = join(projects, `.import-${randomUUID()}`)
   try {
-    await extract(archive, temp, { only: (path) => path === MANIFEST })
+    const manifestFits = atMost(MANIFEST, DOCUMENT_LIMIT)
+    await unpackChecked(archive, temp, (path, size) => path === MANIFEST && manifestFits(size))
     const manifest = await readManifest(join(temp, MANIFEST))
-    const listed = new Set([MANIFEST, PROJECT, LEDGER, ...manifest.assets.map((a) => `assets/${a.id}`)])
-    await extract(archive, temp, {
-      only: (path) => {
-        if (!listed.has(path)) throw refused(`项目包里有清单上没有的文件：${path}`)
-        return true
-      },
+    const listed = new Map<string, SizeCheck>([
+      [MANIFEST, manifestFits],
+      [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
+      [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
+      ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
+    ])
+    await unpackChecked(archive, temp, (path, size) => {
+      const fits = listed.get(path)
+      if (!fits) throw refused(`项目包里有清单上没有的文件：${path}`)
+      return fits(size)
     })
     for (const { id } of manifest.assets) await checkAsset(join(temp, 'assets', id), id)
     await checkLedger(join(temp, LEDGER))
