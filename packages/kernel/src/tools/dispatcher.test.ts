@@ -151,6 +151,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5) {
     spend: new SpendGate({ session: () => spending, budget: () => null, ask }),
     ask,
     error: (message) => errors.push(message),
+    newId: unused,
   })
   const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
   const call = (name: string, args: unknown, scope: Partial<Scope> = {}, plan?: ApprovedPlan) =>

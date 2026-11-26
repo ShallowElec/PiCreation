@@ -43,6 +43,8 @@ export interface DispatcherOptions {
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
   error(message: string): void
+  /** Makes the turn ids of tasks. */
+  newId(): string
 }
 
 /** What a result may hold: past this, a model's context fills with one answer. */
@@ -66,6 +68,8 @@ export class Dispatcher {
   readonly #options: DispatcherOptions
   /** Handles per actor, per open project: a handle of one project means nothing in the next. */
   readonly #handles = new WeakMap<Session, Map<Actor, Handles>>()
+  /** The label of each task started in an open project, by its turn id; it goes when the project does. */
+  readonly #tasks = new WeakMap<Session, Map<string, string>>()
 
   constructor(options: DispatcherOptions) {
     this.#options = options
@@ -102,10 +106,20 @@ export class Dispatcher {
     if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
     const args = parsed.data
     let approved = false
+    const tasks = this.#tasks.get(session) ?? new Map<string, string>()
+    this.#tasks.set(session, tasks)
+    // Every tool of a task writes under its label, whichever writes first, since the turn's step keeps the first label.
+    const turnLabel = caller.turnLabel ?? (caller.turn === undefined ? undefined : tasks.get(caller.turn))
     const ctx: ToolContext = {
       ...caller,
+      ...(turnLabel === undefined ? {} : { turnLabel }),
       session,
       handles,
+      startTask: (title) => {
+        const turn = this.#options.newId()
+        tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
+        return handles.of('t', turn)
+      },
       grant(command) {
         // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.
         if (!approved || session.effectOf(command) !== 'destructive') throw new Error(`no approval to grant ${command}`)
@@ -165,10 +179,30 @@ const VERB: Record<Effect, string> = {
   run: 'starts runs',
 }
 
+/**
+ * How an external agent groups its calls: it passes the task's handle with each, the MCP layer turns that back into the
+ * task's turn, and the dispatcher has every tool called in it write under the task's label.
+ */
+export const startTask: ToolDef<{ title: string }> = {
+  name: 'start_task',
+  title: '开始任务',
+  description:
+    'Starts a task: pass its handle as task with the calls that belong to it, and everything they change undoes as one step under the title. Start one per request, before changing anything.',
+  effect: 'read',
+  input: z.object({ title: z.string().min(1).max(80).describe('What the task does, in the person’s words, briefly.') }),
+  source: 'builtin',
+  audience: ['mcp'],
+  async run({ title }, ctx) {
+    return { text: `Started task ${ctx.startTask(title)}.` }
+  },
+}
+
+const agentLabel = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
+
 /** The question a destructive call puts to the person: what the agent wants to do, to which pictures. */
 function question(def: ToolDef, targets: string[], { actor, client }: CallerContext, session: Session): AskRequest {
   const external = actor.startsWith('external:')
-  const label = external ? '外部 Agent' : 'Agent'
+  const label = agentLabel(actor)
   const names = targets.map((id) => {
     const node = session.bus.document.nodes[id]
     const name = node && (readImage(node)?.name ?? node.params.name)

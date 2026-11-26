@@ -144,6 +144,14 @@ export class CommandBus {
     return this.#redo.at(-1)?.label
   }
 
+  /**
+   * The revision at which `table`'s record `id` was last written, by anyone, undo and redo too; 0 when it has not been
+   * since the document was loaded. A sender checks with it a record it relies on but does not change.
+   */
+  writtenAt(table: Table, id: string): number {
+    return this.#written.get(`${table}:${id}`) ?? 0
+  }
+
   subscribe(listener: (broadcast: Broadcast) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)

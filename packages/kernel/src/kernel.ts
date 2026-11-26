@@ -70,7 +70,7 @@ import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
-import { Dispatcher } from './tools/dispatcher'
+import { Dispatcher, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { registerReadTools } from './tools/read'
 import { ToolRegistry } from './tools/registry'
@@ -303,7 +303,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     ask: (request, signal) => asks.ask(request, signal),
     error: (message) => logs.add('kernel', 'error', message),
+    newId: randomUUID,
   })
+  tools.register(startTask)
   for (const tool of editTools({
     views,
     catalog: () => backends.info(),

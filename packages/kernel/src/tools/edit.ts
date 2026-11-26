@@ -1,9 +1,8 @@
 /**
  * The tools agents change the canvas with: add pictures, change their recipes, lines and edit steps, arrange, like and
- * delete them, show them on a page, and (for external agents) start a task. Each writes through the session's bus as
- * the caller, in its turn, so the bus checks it as it checks the person's writes and a turn undoes as one step; and each
- * write carries the revision at which the caller last read what it changes, so it never writes over an edit it has not
- * seen.
+ * delete them, and show them on a page. Each writes through the session's bus as the caller, in its turn, so the bus
+ * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against the
+ * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
  */
 import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
@@ -38,7 +37,7 @@ export interface EditToolsOptions {
   catalog(): Offering
   /** The recipe a new picture with `prompt` starts from: the person's defaults where the backend offers them. */
   newRecipe(prompt: string): Recipe
-  /** Makes ids for tasks and edit steps. */
+  /** Makes ids for edit steps. */
   newId(): string
 }
 
@@ -46,14 +45,14 @@ const picture = handle('p')
 const pictures = z.array(picture).min(1)
 const pictureOrFrame = z.union([picture, handle('f')])
 
+const STALE =
+  'Not changed: what this changes was changed since you last looked at it, by the person or by a run storing its pictures. Look at it again (canvas_view or inspect_item), then change what is there now.'
+
 /** Why a bus write did not happen, for the model: what to do about it. */
 function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
   switch (outcome.code) {
     case 'stale':
-      return new KernelError(
-        'conflict',
-        'Not changed: what this changes was changed since you last looked at it, by the person or by a run storing its pictures. Look at it again (canvas_view or inspect_item), then change what is there now.',
-      )
+      return new KernelError('conflict', STALE)
     case 'invalid_args':
       return new KernelError('invalid', `Not changed: ${outcome.message}`)
     case 'denied':
@@ -220,23 +219,23 @@ function changedStep(step: Step, changes: Record<string, unknown> | undefined, a
 /** The tools that change the canvas, for the registry. */
 export function editTools(options: EditToolsOptions): ToolDef[] {
   const { views, catalog, newRecipe, newId } = options
-  /** The label each external agent's task undoes under, by its turn id. */
-  const tasks = new Map<string, string>()
-
   /**
-   * Runs `command` as the caller in its turn. It is refused when a record it changes was changed after the caller last
-   * read the pictures `read`, which must name every picture the command changes or changes a line of: a line counts as
-   * read with the pictures at its ends. Those pictures are read as of this write, so the caller's next change to them
-   * or their lines goes through.
+   * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
+   * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
+   * when one of them, or a record it changes, was written after the caller last read those pictures. They are then read
+   * as of this write, so the caller's next change to them or their lines goes through.
    */
   function write(ctx: ToolContext, command: string, args: unknown, read: string[], grant?: string): unknown {
-    const label = ctx.turnLabel ?? (ctx.turn === undefined ? undefined : tasks.get(ctx.turn))
-    const outcome = ctx.session.bus.execute({
+    const { bus } = ctx.session
+    // The bus checks only the records a command changes; a picture the write relies on but leaves alone, such as an
+    // end of a new line, is checked here, so the caller is never taken to have read an edit it has not seen.
+    if (read.some((id) => bus.writtenAt('nodes', id) > ctx.handles.readAt([id]))) throw new KernelError('conflict', STALE)
+    const outcome = bus.execute({
       command,
       args,
       actor: ctx.actor,
       ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
-      ...(label === undefined ? {} : { turnLabel: label }),
+      ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
       ...(read.length ? { baseRev: ctx.handles.readAt(read) } : {}),
       ...(grant === undefined ? {} : { grant }),
     })
@@ -383,6 +382,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     source: 'builtin',
     targets: ({ links }) => [...new Set(links.map((l) => l.to))],
     async run({ links }, ctx) {
+      // Checked before anything is written: a refused strength must not leave a line behind that the model hears failed.
+      for (const link of links)
+        if (!('disconnect' in link) && link.strength !== undefined && !hasStrength(ctx, link.to, link.role))
+          throw new KernelError(
+            'invalid',
+            `Nothing changed: only init and control lines into a made picture have a strength; ${link.role} has none.`,
+          )
       return each(links, (link) => {
         const [from, to] = [handleOf(ctx, link.from), handleOf(ctx, link.to)]
         const doc = ctx.session.bus.document
@@ -393,6 +399,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           return `${from} no longer feeds ${to}.`
         }
         const { role, strength } = link
+        const fed = `${from} feeds ${to} as ${role}`
         const line = lines[0]
         if (line?.role !== role) {
           const blocker = connectBlocker(doc, link.from, link.to, role, catalog(), line?.edge.id)
@@ -400,17 +407,25 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           if (line) write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role } }, [link.from, link.to])
           else write(ctx, 'edge.connect', { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }, [link.from, link.to])
         }
-        if (strength !== undefined) setStrength(ctx, link.to, role, strength)
-        return `${from} feeds ${to} as ${role}${strength === undefined ? '' : `, strength ${strength}`}.`
+        if (strength === undefined) return `${fed}.`
+        try {
+          setStrength(ctx, link.to, role, strength)
+        } catch (error) {
+          // The line is in place by now, which the model must hear even when this is the call's first link.
+          if (!(error instanceof KernelError)) throw error
+          throw new KernelError(error.code, `${fed}, but its strength was not set: ${error.message}`)
+        }
+        return `${fed}, strength ${strength}.`
       })
     },
   }
 
+  const hasStrength = (ctx: ToolContext, id: string, role: Role) =>
+    (role === 'init' || role === 'control') && pictureOf(ctx, id).recipe !== null
+
   function setStrength(ctx: ToolContext, id: string, role: Role, strength: number): void {
-    const recipe = pictureOf(ctx, id).recipe
-    if (!recipe || (role !== 'init' && role !== 'control'))
-      throw new KernelError('invalid', `Only init and control lines have a strength; ${role} has none.`)
-    write(ctx, 'image.setRecipe', { id, recipe: role === 'init' ? { strength } : { control: { ...recipe.control, strength } } }, [id])
+    const { control } = pictureOf(ctx, id).recipe!
+    write(ctx, 'image.setRecipe', { id, recipe: role === 'init' ? { strength } : { control: { ...control, strength } } }, [id])
   }
 
   const arrange: ToolDef<z.infer<typeof arrangeInput>> = {
@@ -551,21 +566,5 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
-  const startTask: ToolDef<{ title: string }> = {
-    name: 'start_task',
-    title: '开始任务',
-    description:
-      'Starts a task: pass its handle as task with the calls that belong to it, and everything they change undoes as one step under the title. Start one per request, before changing anything.',
-    effect: 'read',
-    input: z.object({ title: z.string().min(1).max(80).describe('What the task does, in the person’s words, briefly.') }),
-    source: 'builtin',
-    audience: ['mcp'],
-    async run({ title }, ctx) {
-      const turn = newId()
-      tasks.set(turn, `外部 Agent：${title}`)
-      return { text: `Started task ${ctx.handles.of('t', turn)}.` }
-    },
-  }
-
-  return [createPictures, editRecipes, connect, arrange, setLiked, editSteps, deleteItems, show, startTask]
+  return [createPictures, editRecipes, connect, arrange, setLiked, editSteps, deleteItems, show]
 }

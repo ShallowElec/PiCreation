@@ -15,7 +15,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { defaultRecipe, IMAGE, readImage, type Offering } from '../shared/image'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { Views } from '../views'
-import { Dispatcher, type ApprovedPlan } from './dispatcher'
+import { Dispatcher, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools } from './edit'
 import { ToolRegistry, type CallerContext } from './registry'
 
@@ -77,14 +77,29 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
   const views = new Views({ present: () => true, emit: (command) => shown.push(command) })
   const asked: AskRequest[] = []
   const registry = new ToolRegistry()
-  let tasks = 0
-  const tools = editTools({
-    views,
-    catalog: () => catalog,
-    newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
-    newId: () => `task${++tasks}`,
+  let made = 0
+  const newId = () => `id-${++made}`
+  const tools = editTools({ views, catalog: () => catalog, newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt), newId })
+  for (const tool of [...tools, startTask]) registry.register(tool)
+  // What a tool other than these does in a task, such as one that starts runs: it writes under the label it is given.
+  registry.register({
+    name: 'note',
+    title: '记一笔',
+    description: 'Adds a note.',
+    effect: 'edit',
+    input: z.object({}),
+    source: 'builtin',
+    async run(_args, ctx) {
+      const outcome = ctx.session.bus.execute({
+        command: 'node.create',
+        args: { type: 'note', position: { x: 0, y: 0 }, params: {} },
+        actor: ctx.actor,
+        ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+        ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
+      })
+      return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
+    },
   })
-  for (const tool of tools) registry.register(tool)
   // What the read tools do for the edits: show each record and note that the agent has read it.
   registry.register({
     name: 'look',
@@ -109,6 +124,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
       return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
     },
     error: (message) => expect.fail(message),
+    newId,
   })
   const agent: CallerContext = {
     actor: 'agent:a' as Actor,
@@ -209,6 +225,7 @@ describe('edit tools', () => {
     ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图的参数不对'],
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
+    ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],
     ['a step setting out of range', 'edit_steps', { item: 'p1', ops: [{ add: 'upscale', settings: { factor: 9 } }] }, 'Step 1 (upscale)'],
   ])('answers %s with an error result and changes nothing', async (_, tool, args, message) => {
     const { call } = await setup()
@@ -284,14 +301,36 @@ describe('edit tools', () => {
     expect(picture(id)?.results[0]?.liked).toBe(true)
   })
 
-  it('gives an external agent a task whose changes undo as one step under its title', async () => {
+  it('gives an external agent a task whose changes, by any tool, undo as one step under its title', async () => {
     const { call } = await setup()
     const external: Partial<CallerContext> = { actor: 'external:token', turnLabel: undefined }
     expect(await call('start_task', { title: '换成夜景' }, external)).toEqual({ text: 'Started task t1.' })
-    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] }, { ...external, turn: 'task1' })
-    await call('create_pictures', { pictures: [{ prompt: '海浪' }] }, { ...external, turn: 'task1' })
+    const task = { ...external, turn: 'id-1' }
+    expect(await call('note', {}, task)).toEqual({ text: 'noted' })
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] }, task)
     expect(session.bus.undoLabel).toBe('外部 Agent：换成夜景')
     session.bus.undo({ actor: 'user' })
-    expect(pictureIds()).toEqual([])
+    expect(doc().nodes).toEqual({})
+  })
+
+  it('refuses to connect to a picture someone changed since, and to change it after', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const ids = pictureIds()
+    user('image.setRecipe', { id: ids[1], recipe: { prompt: '人改的海浪' } })
+    const results = [
+      await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'reference' }] }),
+      await call('edit_recipes', { items: ['p2'], prompt: { set: '暴风雨' } }),
+    ]
+    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true])
+    expect([doc().edges, picture(ids[1]!)?.recipe?.prompt]).toEqual([{}, '人改的海浪'])
+  })
+
+  it('says a line was added when its strength is then refused', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const result = await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'init', strength: 5 }] })
+    expect(result).toEqual({ isError: true, text: expect.stringContaining('p1 feeds p2 as init, but its strength was not set') })
+    expect(Object.values(doc().edges)).toHaveLength(1)
   })
 })

@@ -23,7 +23,10 @@ export interface CallerContext {
   client?: string
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
   turn?: string
-  /** What the turn is called in the undo history, such as `Agent：把这组图换成夜景`. */
+  /**
+   * What the turn is called in the undo history, such as `Agent：把这组图换成夜景`. Left out for a task `start_task`
+   * started, the dispatcher gives the call the task's label.
+   */
   turnLabel?: string
   signal: AbortSignal
   progress(text: string): void
@@ -42,6 +45,8 @@ export interface ToolContext extends CallerContext {
    * may. Refuses with the reason when the person says no.
    */
   spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn'>): Promise<{ grant?: string }>
+  /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
+  startTask(title: string): string
 }
 
 interface ToolImage {
