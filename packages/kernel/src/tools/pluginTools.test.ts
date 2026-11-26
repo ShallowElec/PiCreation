@@ -122,7 +122,13 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
     error: () => undefined,
     newId: unused,
   })
-  const caller = { actor: 'agent:a' as Actor, turn: 't1', signal: new AbortController().signal, progress: () => undefined }
+  const caller = {
+    actor: 'agent:a' as Actor,
+    turn: 't1',
+    turnLabel: 'Agent：换成夜景',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+  }
   const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) =>
     dispatcher.call(name, args, caller, { audience: 'builtin', tier }, plan)
   await call('look', {})
@@ -211,6 +217,18 @@ describe('PluginTools', () => {
     expect(nameOf(a)).toBe('夜景')
     expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
+  })
+
+  it('names the step by the calling turn when the plugin writes first in it', async () => {
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        for (const id of items) tools.execute('test.paint', call, 'node.setParams', { id, params: { name: '夜景' } })
+        return { text: 'renamed' }
+      }),
+    })
+    await set.call('paint_rename', { items: ['p1'] })
+    expect(session.bus.undoLabel).toBe('Agent：换成夜景')
   })
 
   it.each<[string, Effect, 0 | 1, boolean]>([

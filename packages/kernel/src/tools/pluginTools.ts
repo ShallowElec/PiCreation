@@ -137,7 +137,15 @@ export class PluginTools {
         return denied(`${command} may delete only pictures the tool's arguments name`)
       grant = { grant: ctx.grant(command) }
     }
-    return session.bus.execute({ command, args, actor: ctx.actor, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }), ...grant })
+    return session.bus.execute({
+      command,
+      args,
+      actor: ctx.actor,
+      ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+      // The turn's step keeps the first write's label, which may be the plugin's.
+      ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
+      ...grant,
+    })
   }
 
   /** Whether `entry` is in the registry as it is declared now. */
