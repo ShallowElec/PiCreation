@@ -52,6 +52,16 @@ describe('readSite', () => {
       'uses table bases, which tables does not have',
     ],
     [
+      'a template with a filter it does not know',
+      site({ pages: [page({ offer: { ...page().offer, architecture: '{{model.base|upper}}' } })] }),
+      '{{model.base|upper}} uses filter upper, which templates do not have',
+    ],
+    [
+      'a template it cannot read',
+      site({ pages: [page({ requests: { model: { url: 'https://hub.example/api/{{params.id|Uri}}' } } })] }),
+      'has a {{ that is not a {{name}} with known filters',
+    ],
+    [
       'a request named like a variable every template sees',
       site({ pages: [page({ requests: { url: { url: 'https://hub.example/x' } } })] }),
       'url is a reserved name',

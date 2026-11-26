@@ -11,6 +11,7 @@
  * that has no value never holds.
  */
 import { z } from 'zod'
+import { TEMPLATE_EXPRESSION, TEMPLATE_FILTER, TEMPLATE_FILTERS } from '../template'
 import { jsonFiles } from './kind'
 
 // plugin-api is built for no particular runtime; URLPattern is global in Node 24+, Electron and the browsers.
@@ -134,9 +135,27 @@ function rounds(requests: Record<string, { after?: string[] | undefined }>): num
   return Math.max(0, ...Object.keys(requests).map((n) => visit(n, new Set())))
 }
 
-/** Every string in a value, to find the tables its templates use. */
+/** Every string in a value, to check the templates among them. */
 const strings = (value: unknown): string[] =>
   typeof value === 'string' ? [value] : value !== null && typeof value === 'object' ? Object.values(value).flatMap(strings) : []
+
+const EXPRESSIONS = new RegExp(TEMPLATE_EXPRESSION, 'g')
+const FILTER = new RegExp(TEMPLATE_FILTER, 'g')
+
+/**
+ * Why a string's templates cannot be rendered, or undefined. `render` throws on a filter it does not know, and leaves
+ * a `{{` it cannot read as literal text, which would then go out inside a request's URL.
+ */
+function templateProblem(text: string, tables: Record<string, unknown>): string | undefined {
+  for (const [, , filters = ''] of text.matchAll(EXPRESSIONS))
+    for (const [, filter = '', argument = ''] of filters.matchAll(FILTER)) {
+      if (!TEMPLATE_FILTERS.includes(filter)) return `${text} uses filter ${filter}, which templates do not have`
+      if (filter === 'table' && !Object.hasOwn(tables, argument.trim()))
+        return `${text} uses table ${argument.trim()}, which tables does not have`
+    }
+  if (text.replace(EXPRESSIONS, '').includes('{{')) return `${text} has a {{ that is not a {{name}} with known filters`
+  return undefined
+}
 
 const siteSchema = z
   .strictObject({
@@ -178,10 +197,10 @@ const siteSchema = z
       if (rounds(requests) > MAX_ROUNDS)
         problem(`its requests take more than ${MAX_ROUNDS} rounds, or wait for each other`, 'pages', i, 'requests')
     })
-    const tables = site.tables ?? {}
-    for (const text of strings(site.pages))
-      for (const [, table = ''] of text.matchAll(/\|\s*table:\s*([^|}\s]*)/g))
-        if (!Object.hasOwn(tables, table)) problem(`${text} uses table ${table}, which tables does not have`, 'tables')
+    for (const text of strings([site.pages, site.auth])) {
+      const wrong = templateProblem(text, site.tables ?? {})
+      if (wrong) problem(wrong)
+    }
   })
 
 export type Site = z.infer<typeof siteSchema>

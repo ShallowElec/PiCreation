@@ -1,5 +1,6 @@
 /** Reading answers by path, and writing requests from templates; see the format in definition.ts. */
 import type { Json } from '@picreation/plugin-api'
+import { TEMPLATE_EXPRESSION, TEMPLATE_FILTER, TEMPLATE_FILTERS } from '@picreation/plugin-api/template'
 
 /** The values at a dotted path, `[]` fanning out over an array's items; null counts as no value. */
 export function select(value: unknown, path: string): unknown[] {
@@ -40,13 +41,10 @@ async function lookup(variables: Record<string, unknown>, name: string): Promise
 /** The variable holding the tables `table:<name>` looks values up in; no template can name it, as `$` is not in a name. */
 export const TABLES = '$tables'
 
-const FILTERS = new Set(['string', 'segments', 'uri', 'lower', 'trim', 'number', 'first', 'default', 'prefix', 'table'])
-
-/** `{{name}}` followed by filters, each `|filter` or `|filter:argument`. */
-const EXPRESSION = String.raw`\{\{\s*([\w.]+)((?:\s*\|\s*[a-z]+(?::[^|}]*)?)*)\s*\}\}`
-const WHOLE = new RegExp(`^${EXPRESSION}$`)
-const PART = new RegExp(EXPRESSION, 'g')
-const FILTER = /\|\s*([a-z]+)(?::([^|}]*))?/g
+const FILTERS = new Set(TEMPLATE_FILTERS)
+const WHOLE = new RegExp(`^${TEMPLATE_EXPRESSION}$`)
+const PART = new RegExp(TEMPLATE_EXPRESSION, 'g')
+const FILTER = new RegExp(TEMPLATE_FILTER, 'g')
 
 /** A filter applied to a value; only `default` and `prefix` make a value of none, the others pass none on. */
 async function filter(value: unknown, name: string, argument: string, variables: Record<string, unknown>): Promise<unknown> {
