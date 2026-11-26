@@ -92,6 +92,15 @@ describe('matchPage and step', () => {
     expect(match && (await step(hub, match, {}))).toEqual(request && { fetch: [{ name: 'model', url: request }] })
   })
 
+  it('returns capture for a capture page', async () => {
+    const rule = site({
+      downloads: ['/dl/*'],
+      pages: [{ id: 'model', match: { hostname: 'hub.example', pathname: '/m/:id' }, capture: true }],
+    })
+    const url = 'https://hub.example/m/1'
+    expect(await drive(rule, url, () => ({ status: 200, body: {} }))).toEqual({ next: { capture: { page: url } }, rounds: [] })
+  })
+
   it('returns the requests a later round needs only once their answers are in', async () => {
     const rule = site({
       pages: [

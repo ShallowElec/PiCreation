@@ -128,10 +128,13 @@ export interface SiteOffer {
   groups: SiteFileGroup[]
 }
 
-/** The next step on a page: requests to fetch and answer, the offer, or nothing to offer. */
-export type SiteStep<Offer = SiteOffer> = { fetch: SiteRequest[] } | { offer: Offer } | { none: true }
+/**
+ * The next step on a page: requests to fetch and answer, the offer, or nothing to offer; or, on a page of a site with
+ * no API that describes its models, capture: a download the site itself starts there goes to `captureDownload`.
+ */
+export type SiteStep<Offer = SiteOffer> = { fetch: SiteRequest[] } | { offer: Offer } | { capture: { page: string } } | { none: true }
 
-/** What `downloadModel` did with the files asked for. */
+/** What `downloadModel` or `captureDownload` did with the files asked for. */
 export interface ModelDownloadResult {
   /** The downloads queued. */
   queued: string[]
