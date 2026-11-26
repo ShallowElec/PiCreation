@@ -1,9 +1,9 @@
 /**
  * What a model site's window may do, decided from the rule the kernel gives the shell alone: where it may go, which
- * redirect may leave the site, which download it hands over, and which cookies go with one. No Electron here, so each
- * decision is tested on its own.
+ * redirect may leave the site, which download it hands over, which cookies go with one, and which answer of the site
+ * fails a lookup. No Electron here, so each decision is tested on its own.
  */
-import { isDownloadStart, onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
+import { isDownloadStart, onHosts, siteAnswer, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 
 type Rule = Pick<SiteShellRule, 'hosts' | 'signIn' | 'downloads'>
 
@@ -39,3 +39,13 @@ export function cookieHeader(
   })
   return own.length ? own.map((c) => `${c.name}=${c.value}`).join('; ') : undefined
 }
+
+/**
+ * The answer of the site to `url` as the window's lookup takes it: a failure other than a 404 fails the lookup, naming
+ * the host and, for a refusal, that signing in on the site may let it in, since the window's session is the login.
+ */
+export const windowAnswer = (response: Response, url: string): Promise<SiteAnswer> =>
+  siteAnswer(response, (status) => {
+    const hint = status === 401 || status === 403 ? '，可能需要先登录' : ''
+    return new Error(`${new URL(url).host} 回答 HTTP ${status}${hint}`)
+  })

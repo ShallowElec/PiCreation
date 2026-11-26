@@ -11,16 +11,9 @@
 import { join } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, Menu, session, shell, type Session, type WebContents } from 'electron'
 import type { Calls } from '@picreation/kernel/shared/api'
-import {
-  onHosts,
-  readAnswer,
-  type SiteAnswer,
-  type SiteFileOffer,
-  type SiteOffer,
-  type SiteShellRule,
-} from '@picreation/kernel/shared/sites'
+import { onHosts, type SiteAnswer, type SiteFileOffer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import { siteChannels } from '../shared/site'
-import { cookieHeader, listedFile, mayNavigate, mayRedirect } from './siteGuard'
+import { cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
 /** The kernel calls the browser makes. */
 export type SiteKernel = Pick<Calls, 'siteRules' | 'siteStep' | 'downloadModel'>
@@ -61,11 +54,7 @@ function report(contents: WebContents, work: Promise<string>): void {
 async function fetchAnswer(rule: SiteShellRule, ses: Session, url: string): Promise<SiteAnswer> {
   // The kit names only the site's own addresses; checked again here, since the site's login goes with the request.
   if (!onHosts(url, rule.hosts)) throw new Error(`${url} is not on ${rule.id}'s hosts`)
-  const response = await ses.fetch(url, { credentials: 'include', headers: { accept: 'application/json' } })
-  if (response.ok) return { status: response.status, body: await readAnswer(response) }
-  // A failed answer, such as Hugging Face's 401 for a private repo, makes the kit offer nothing; its body is not read.
-  await response.body?.cancel()
-  return { status: response.status, body: null }
+  return windowAnswer(await ses.fetch(url, { credentials: 'include', headers: { accept: 'application/json' } }), url)
 }
 
 /** The model sites' windows, which open, look up their pages and hand files to the kernel through `kernel`. */
@@ -91,7 +80,9 @@ export function siteBrowser(kernel: SiteKernel) {
 
   /**
    * Runs the kernel's steps for the page now shown and shows the button when it offers files to install. The button
-   * goes first, so none is left from a page before, whatever happens next.
+   * goes first, so none is left from a page before, whatever happens next. A lookup that fails, such as on a site's
+   * refusal, a kernel error or a network error, shows why in the button's place, since nothing showing would look like a
+   * page with no model.
    */
   async function look({ rule }: SiteWindow, contents: WebContents): Promise<void> {
     const page = contents.getURL()
@@ -101,21 +92,25 @@ export function siteBrowser(kernel: SiteKernel) {
     contents.send(siteChannels.model, false)
     const current = () => !contents.isDestroyed() && looking.get(contents.id) === ticket
     let answers: Record<string, SiteAnswer> = {}
-    for (let round = 0; ; round++) {
-      const next = await kernel.siteStep(rule.id, page, answers)
-      if (!current()) return
-      if ('offer' in next) {
-        if (!next.offer.files.length) return
-        shown.set(contents.id, next.offer)
-        contents.send(siteChannels.model, true)
-        return
+    try {
+      for (let round = 0; ; round++) {
+        const next = await kernel.siteStep(rule.id, page, answers)
+        if (!current()) return
+        if ('offer' in next) {
+          if (!next.offer.files.length) return
+          shown.set(contents.id, next.offer)
+          contents.send(siteChannels.model, true)
+          return
+        }
+        if (!('fetch' in next) || round === ROUNDS) return
+        const fetched = await Promise.all(
+          next.fetch.map(async ({ name, url }) => [name, await fetchAnswer(rule, contents.session, url)] as const),
+        )
+        if (!current()) return
+        answers = { ...answers, ...Object.fromEntries(fetched) }
       }
-      if (!('fetch' in next) || round === ROUNDS) return
-      const fetched = await Promise.all(
-        next.fetch.map(async ({ name, url }) => [name, await fetchAnswer(rule, contents.session, url)] as const),
-      )
-      if (!current()) return
-      answers = { ...answers, ...Object.fromEntries(fetched) }
+    } catch (error) {
+      if (current()) contents.send(siteChannels.problem, `没能读出这个模型：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -167,9 +162,29 @@ export function siteBrowser(kernel: SiteKernel) {
       event.preventDefault()
       title()
     })
-    // A page that does not load, such as when offline, leaves the window empty; the log says why.
+    // A page that does not load rejects here as well; did-fail-load below tells the user, the log keeps the error.
     const show = (url: string) =>
       void contents.loadURL(url).catch((error: unknown) => console.error(`[sites] could not open ${url}:`, error))
+    // A page that does not load, such as when offline, would leave the window empty: a dialog says why and can try again.
+    let failing = false
+    const failed = async (url: string, description: string) => {
+      failing = true
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'error',
+        message: '没能打开这个网页',
+        detail: `${url}\n${description}`,
+        buttons: ['重试', '关闭'],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      failing = false
+      if (response === 0 && !window.isDestroyed() && mayNavigate(entry.rule, url)) show(url)
+    }
+    contents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+      // -3 is a load stopped on purpose, such as a download or a navigation the guards below turned away. One dialog at a
+      // time, so a page failing again behind it does not stack them.
+      if (mainFrame && code !== -3 && !failing) void failed(url, description)
+    })
     // At most once a second, so a page cannot open the system browser over and over.
     let left = 0
     const leave = (url: string) => {
@@ -199,7 +214,7 @@ export function siteBrowser(kernel: SiteKernel) {
     })
     const check = () => {
       title()
-      void look(entry, contents).catch((error: unknown) => console.error(`[sites] could not look up ${contents.getURL()}:`, error))
+      void look(entry, contents)
     }
     contents.on('did-navigate', check)
     // Sites change pages by script too, without loading a new document.

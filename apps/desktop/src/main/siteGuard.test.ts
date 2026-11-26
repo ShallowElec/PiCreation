@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cookieHeader, listedFile, mayNavigate, mayRedirect } from './siteGuard'
+import { cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
 const RULE = { hosts: ['huggingface.co'], signIn: ['accounts.google.com'], downloads: ['/:owner/:name/resolve/*'] }
 
@@ -54,4 +54,22 @@ it('builds the cookie header from the site’s own cookies only', () => {
   ]
   expect(cookieHeader(RULE, cookies)).toBe('token=1; cf_clearance=2; sub=3')
   expect(cookieHeader(RULE, cookies.slice(3))).toBeUndefined()
+})
+
+const ANSWERED = 'https://huggingface.co/api/models/a/b'
+
+it.each([
+  [200, '{"id":"a/b"}', { id: 'a/b' }],
+  [404, 'Not found', null],
+])('takes the site answering %s as an answer for the kit', async (status, body, read) => {
+  expect(await windowAnswer(new Response(body, { status }), ANSWERED)).toEqual({ status, body: read })
+})
+
+it.each([
+  [401, 'huggingface.co 回答 HTTP 401，可能需要先登录'],
+  [403, 'huggingface.co 回答 HTTP 403，可能需要先登录'],
+  [429, 'huggingface.co 回答 HTTP 429'],
+  [503, 'huggingface.co 回答 HTTP 503'],
+])('fails the lookup when the site answers %s, saying why', async (status, message) => {
+  await expect(windowAnswer(new Response('denied', { status }), ANSWERED)).rejects.toThrow(new Error(message))
 })

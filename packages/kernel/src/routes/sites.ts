@@ -13,7 +13,7 @@ import type { KernelParts } from '../parts'
 import type { sitesCalls } from '../shared/calls/sites'
 import { MODEL_FORMATS } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
-import { onHosts, readAnswer, type ModelDownloadResult, type SiteAnswer, type SiteStep } from '../shared/sites'
+import { onHosts, siteAnswer, type ModelDownloadResult, type SiteAnswer, type SiteStep } from '../shared/sites'
 import { matchPage, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
 import type { SiteEntry } from '../sites/registry'
 
@@ -60,12 +60,7 @@ export function sitesRoutes({
         next.fetch.map(async ({ name, url }) => {
           // Net sends the headers to the request's own origin only, which the kit keeps on the site's hosts.
           const response = await network.fetch(url, { headers: { accept: 'application/json', ...headers } })
-          if (!response.ok) {
-            await response.body?.cancel()
-            // Only a 404 says the page names no model; any other failure is the site's, and the user has to see it.
-            if (response.status !== 404) throw failed(rule, url, response.status, Object.keys(headers).length > 0)
-          }
-          answers[name] = { status: response.status, body: response.ok ? await readAnswer(response) : null }
+          answers[name] = await siteAnswer(response, (status) => failed(rule, url, status, Object.keys(headers).length > 0))
         }),
       )
     }

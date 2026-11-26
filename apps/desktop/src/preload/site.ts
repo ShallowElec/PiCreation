@@ -21,6 +21,7 @@ style.textContent = `
     color: oklch(0.18 0.008 64); background: oklch(0.975 0.014 85); box-shadow: 0 14px 36px oklch(0.07 0.008 60 / 0.55);
   }
   button:hover { background: oklch(0.92 0.03 85); }
+  button:disabled { max-width: 420px; line-height: 1.4; text-align: left; cursor: default; background: oklch(0.88 0.06 40); }
 `
 root.append(style, button)
 
@@ -33,16 +34,21 @@ button.addEventListener('click', (event) => {
 const place = () => {
   if (!host.isConnected) document.body.append(host)
 }
-ipcRenderer.on(siteChannels.model, (_event, shown: boolean) => {
-  button.textContent = LABEL
+let reset: ReturnType<typeof setTimeout> | undefined
+/** Shows the button, or its place with `text` saying why the page could not be looked up; hides it for no model. */
+const show = (shown: boolean, text = LABEL) => {
+  clearTimeout(reset)
+  button.textContent = text
+  button.disabled = text !== LABEL
   // A page found not to be a model's before its body was there cancels the button still waiting for it.
   document.removeEventListener('DOMContentLoaded', place)
   if (!shown) host.remove()
   else if (document.body) place()
   else document.addEventListener('DOMContentLoaded', place, { once: true })
-})
+}
+ipcRenderer.on(siteChannels.model, (_event, shown: boolean) => show(shown))
+ipcRenderer.on(siteChannels.problem, (_event, problem: string) => show(true, problem))
 
-let reset: ReturnType<typeof setTimeout> | undefined
 ipcRenderer.on(siteChannels.note, (_event, note: string) => {
   button.textContent = note
   clearTimeout(reset)

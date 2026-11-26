@@ -60,6 +60,17 @@ export async function readAnswer(response: Response): Promise<unknown> {
   }
 }
 
+/**
+ * A site's answer to one request of a page. Only a 404 says the page names no model; any other failure is the site's,
+ * thrown as `failure(status)` for the user to see, so the kernel and the shells treat the same answer the same way.
+ */
+export async function siteAnswer(response: Response, failure: (status: number) => Error): Promise<SiteAnswer> {
+  if (response.ok) return { status: response.status, body: await readAnswer(response) }
+  await response.body?.cancel()
+  if (response.status !== 404) throw failure(response.status)
+  return { status: response.status, body: null }
+}
+
 /** What a shell needs to keep a site's window on the site and to hand its downloads over. */
 export interface SiteShellRule {
   id: string
