@@ -124,13 +124,17 @@ export function Mirrors({
       {auto &&
         choosable.map((u) => {
           const picked = net.picks[u.id]
+          // The kernel ignores a pick whose mirror is gone, so it shows as 自动.
+          const value = picked && u.sources.some((s) => s.id === picked) ? picked : 'auto'
+          // Under 自动 the speeds choose, or a pick on an upstream around this one does, so the source in use is named.
+          const current = u.sources.find((s) => s.id === u.current)?.name
+          const auto = value === 'auto' && current ? `自动（当前：${current}）` : '自动'
           const down = u.sources.filter((s) => s.down).map((s) => `${s.name} 暂不可用：${s.down}`)
           return (
             <Row key={u.id} label={u.name} note={down.join('；') || undefined}>
               <Choice
-                // The kernel ignores a pick whose mirror is gone, so it shows as 自动.
-                value={picked && u.sources.some((s) => s.id === picked) ? picked : 'auto'}
-                options={[{ value: 'auto', label: '自动' }, ...u.sources.map((s) => ({ value: s.id, label: sourceLabel(s) }))]}
+                value={value}
+                options={[{ value: 'auto', label: auto }, ...u.sources.map((s) => ({ value: s.id, label: sourceLabel(s) }))]}
                 onChange={(v) => pick(u.id, v)}
               />
             </Row>

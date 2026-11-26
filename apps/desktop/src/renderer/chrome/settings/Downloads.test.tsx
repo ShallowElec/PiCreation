@@ -81,6 +81,24 @@ it('a source cooling down says why in its row', () => {
   expect(render({}, [cooling])).toContain('hf-mirror 暂不可用：连接超时')
 })
 
+it('a row on 自动 names the source a pick on the upstream around it chose', () => {
+  const ghProxy = { id: 'gh-proxy', name: 'gh-proxy' }
+  const github: UpstreamStatus = { id: 'github', name: 'GitHub', current: 'gh-proxy', sources: [ORIGIN, ghProxy] }
+  const python: UpstreamStatus = {
+    id: 'python-build-standalone',
+    name: 'Python',
+    current: 'gh-proxy',
+    sources: [ORIGIN, { id: 'npmmirror', name: 'npmmirror' }, ghProxy],
+  }
+  render({ picks: { github: 'gh-proxy' } }, [github, python])
+  const row = vi
+    .mocked(Choice)
+    .mock.calls.map(([p]) => p)
+    .find((p) => p.options.some((o) => o.value === 'npmmirror'))
+  expect(row?.value).toBe('auto')
+  expect(row?.options[0]?.label).toBe('自动（当前：gh-proxy）')
+})
+
 it('a download a mirror serves names the mirror', () => {
   const d: DownloadInfo = {
     id: 'd',
