@@ -27,17 +27,23 @@ export interface Viewport {
   h: number
 }
 
-const MIN_ZOOM = 0.05
+export const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 8
 
 export const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
+
+/**
+ * `z` times `factor`, within the zoom limits. A zoom already past one, as the library's camera can be just after it
+ * takes over from a project's, only moves back towards the limits, never onto them in one step.
+ */
+export const zoomBy = (z: number, factor: number): number => Math.min(Math.max(MAX_ZOOM, z), Math.max(Math.min(MIN_ZOOM, z), z * factor))
 
 export const toWorld = (cam: Camera, p: Point): Point => ({ x: (p.x - cam.x) / cam.z, y: (p.y - cam.y) / cam.z })
 export const toScreen = (cam: Camera, p: Point): Point => ({ x: p.x * cam.z + cam.x, y: p.y * cam.z + cam.y })
 
 /** Zooms by `factor` keeping the world point under the screen point `at` where it is. */
 export function zoomAt(cam: Camera, at: Point, factor: number): Camera {
-  const z = clampZoom(cam.z * factor)
+  const z = zoomBy(cam.z, factor)
   const k = z / cam.z
   return { x: at.x - (at.x - cam.x) * k, y: at.y - (at.y - cam.y) * k, z }
 }
@@ -47,6 +53,13 @@ export function fit(rect: Rect, view: Viewport, padding = 96, maxZoom = 1): Came
   const z = clampZoom(Math.min(maxZoom, (view.w - 2 * padding) / Math.max(1, rect.w), (view.h - 2 * padding) / Math.max(1, rect.h)))
   return { x: view.w / 2 - (rect.x + rect.w / 2) * z, y: view.h / 2 - (rect.y + rect.h / 2) * z, z }
 }
+
+/**
+ * How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. A flight into a
+ * project's island in the library ends on this camera, so the page that loads next starts where the flight stopped.
+ */
+export const framing = (content: Rect | null, view: Viewport): Camera =>
+  content ? fit(content, view) : { x: view.w / 2, y: view.h / 2, z: 1 }
 
 /** The width, in CSS pixels, a detail layer of an open picture is laid out at; the camera shows it `depthScale` times that. */
 export const LAYER_WIDTH = 360

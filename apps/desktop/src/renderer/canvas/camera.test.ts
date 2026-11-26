@@ -14,6 +14,14 @@ describe('zoomAt', () => {
   it('stops at the largest zoom', () => {
     expect(zoomAt({ x: 0, y: 0, z: 4 }, { x: 0, y: 0 }, 10).z).toBe(MAX_ZOOM)
   })
+
+  it.each([
+    ['below the smallest, zooming in', 0.01, 1.2, 0.012],
+    ['below the smallest, zooming out', 0.01, 0.5, 0.01],
+    ['above the largest, zooming out', 20, 0.5, 10],
+  ])('moves a zoom past a limit back towards it without a jump: %s', (_, z, factor, expected) => {
+    expect(zoomAt({ x: 0, y: 0, z }, { x: 0, y: 0 }, factor).z).toBeCloseTo(expected)
+  })
 })
 
 describe('fit', () => {

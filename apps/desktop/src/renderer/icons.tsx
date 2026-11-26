@@ -41,6 +41,14 @@ export const Folder = () => (
   </Icon>
 )
 
+/** A folder opened: a project from another place. */
+export const FolderOpen = () => (
+  <Icon>
+    <path d="M3.5 17.5v-10a2 2 0 0 1 2-2h3.7l2 2h6.3a2 2 0 0 1 2 2v1" />
+    <path d="M3.5 17.5 6 11.5a1.5 1.5 0 0 1 1.4-1h12.1a1 1 0 0 1 .9 1.4l-2.2 5.1a2 2 0 0 1-1.8 1.2H5.5a2 2 0 0 1-2-.7z" />
+  </Icon>
+)
+
 export const Undo = () => (
   <Icon>
     <path d="M8.5 13.5 4 9l4.5-4.5" />
@@ -119,7 +127,7 @@ export const Again = () => (
   </Icon>
 )
 
-const Close = ({ size }: { size?: number }) => (
+export const Close = ({ size }: { size?: number }) => (
   <Icon size={size}>
     <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
   </Icon>

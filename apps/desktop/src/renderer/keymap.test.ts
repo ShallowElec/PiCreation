@@ -37,6 +37,7 @@ describe('matchKey', () => {
     ['Mod++, which needs Shift on a US keyboard', press('+', { ...MOD, shiftKey: true }), on('canvas'), 'zoomIn'],
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
     ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
+    ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
   ])('matches each binding from its key event: %s', (_, event, contexts, id) => {
     expect(matchKey(event, contexts, KEYMAP)?.id).toBe(id)
   })
@@ -45,6 +46,7 @@ describe('matchKey', () => {
     ['a layer digit outside the depth view', press('1'), on('canvas', 'selection')],
     ['L with nothing selected', press('l'), on('canvas')],
     ['Delete in the depth view', press('Delete'), on('depth')],
+    ['Delete in the library', press('Delete'), on('library')],
   ])('does not match a binding outside its context: %s', (_, event, contexts) => {
     expect(matchKey(event, contexts, KEYMAP)).toBeUndefined()
   })

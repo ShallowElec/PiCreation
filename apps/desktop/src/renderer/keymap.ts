@@ -4,10 +4,10 @@
  */
 
 /** A mode the canvas can be in; a binding works only in the modes it names. */
-export type KeyContext = 'canvas' | 'depth' | 'edit' | 'selection'
+export type KeyContext = 'canvas' | 'depth' | 'edit' | 'library' | 'selection'
 
 /** When a chord is bound in several active modes, the narrower mode wins. */
-export const CONTEXT_PRIORITY: Record<KeyContext, number> = { edit: 4, depth: 3, selection: 2, canvas: 1 }
+export const CONTEXT_PRIORITY: Record<KeyContext, number> = { edit: 4, depth: 3, library: 3, selection: 2, canvas: 1 }
 
 export interface KeyBinding {
   id: string
@@ -40,13 +40,15 @@ export const KEYMAP = [
   { id: 'remove', keys: ['Delete', 'Backspace'], when: ['canvas'], label: '删除所选图片或连线', group: '图片' },
   { id: 'undo', keys: ['Mod+Z'], when: ['canvas', 'depth'], label: '撤销', group: '图片' },
   { id: 'redo', keys: ['Shift+Mod+Z', 'Mod+Y'], when: ['canvas', 'depth'], label: '重做', group: '图片' },
-  { id: 'escape', keys: ['Escape'], when: ['canvas', 'depth', 'edit', 'selection'], label: '退出或取消选择', group: '图片' },
+  { id: 'escape', keys: ['Escape'], when: ['canvas', 'depth', 'edit', 'library', 'selection'], label: '退出或取消选择', group: '图片' },
   { id: 'openDepth', keys: ['Enter'], when: ['selection'], label: '打开细节层', group: '细节层' },
   // One digit per card in the depth view's stack (LAYERS in canvas/Layers.tsx).
   { id: 'layer', keys: ['1', '2', '3', '4', '5'], when: ['depth'], label: '跳到第 1–5 层', group: '细节层' },
   { id: 'layerDown', keys: ['ArrowDown'], when: ['depth'], label: '下一层', group: '细节层' },
   { id: 'layerUp', keys: ['ArrowUp'], when: ['depth'], label: '上一层', group: '细节层' },
   { id: 'runOpen', keys: ['Mod+Enter'], when: ['depth'], label: '生成这张图片', group: '细节层' },
+  { id: 'library', keys: ['Shift+P'], when: ['canvas', 'library'], label: '查看所有项目，或回到当前项目', group: '项目' },
+  { id: 'openIsland', keys: ['Enter'], when: ['library'], label: '打开所选项目', group: '项目' },
 ] as const satisfies readonly KeyBinding[]
 
 export type KeyId = (typeof KEYMAP)[number]['id']

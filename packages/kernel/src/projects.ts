@@ -5,13 +5,13 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import type { NodeRecord } from '@picreation/core'
 import { migrate, type RawProject } from './formats'
 import type { PrefsStore } from './prefs'
 import { Project } from './project'
-import { LAYOUT_LIMIT, type ProjectSummary } from './shared/api'
+import type { ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
-import { ASSET_ID, IMAGE, isPictureAsset, nodeRect, readImage, shownResult, stillOf } from './shared/image'
+import { ASSET_ID, isPictureAsset } from './shared/image'
+import { miniatureOf } from './shared/miniature'
 import { KernelError } from './shared/rpc'
 import type { Workspace } from './workspace'
 
@@ -62,25 +62,7 @@ async function assetBytes(dir: string): Promise<number> {
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
 function miniature(file: RawProject): Pick<Contents, 'pictures' | 'bounds' | 'layout'> {
   const document = file['document']
-  const nodes = isObject(document) && isObject(document['nodes']) ? Object.values(document['nodes']) : []
-  const images = nodes.filter((n): n is NodeRecord => isObject(n) && n['type'] === IMAGE)
-  // Nodes keep the order they were added in, so a later one is a newer one.
-  const boxes = images.flatMap((node, order) => {
-    const p = readImage(node)
-    if (!p) return []
-    const shown = shownResult(p)
-    return [{ ...nodeRect(node, p), thumb: (shown && stillOf(shown)) ?? null, order }]
-  })
-  const x = Math.min(...boxes.map((b) => b.x))
-  const y = Math.min(...boxes.map((b) => b.y))
-  const bounds = boxes.length
-    ? { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y }
-    : NOWHERE
-  const layout = boxes
-    .sort((a, b) => b.w * b.h - a.w * a.h || b.order - a.order)
-    .slice(0, LAYOUT_LIMIT)
-    .map(({ x, y, w, h, thumb }) => ({ x, y, w, h, thumb }))
-  return { pictures: images.length, bounds, layout }
+  return miniatureOf(isObject(document) && isObject(document['nodes']) ? Object.values(document['nodes']) : [])
 }
 
 export interface ProjectsOptions {

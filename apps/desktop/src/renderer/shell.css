@@ -2275,6 +2275,84 @@ input.number {
   box-shadow: 0 0 8px var(--sr-star);
 }
 
+/* ---- the library: each project an island in the sky above the open one (canvas/library/) ---- */
+
+.canvas.in-library {
+  cursor: default;
+}
+
+.island {
+  position: absolute;
+  left: 0;
+  top: 0;
+  cursor: pointer;
+}
+
+/* The card the miniature lies on: a little larger than its pictures, by the same few pixels at any zoom. */
+.island::before {
+  content: '';
+  position: absolute;
+  inset: calc(-12px * var(--inv));
+  border-radius: calc(14px * var(--inv));
+  background: oklch(0.975 0.014 85 / 0.05);
+  transition:
+    background var(--sr-medium),
+    box-shadow var(--sr-medium);
+}
+
+.island:hover::before,
+.island.open::before {
+  background: oklch(0.975 0.014 85 / 0.08);
+}
+
+.island.selected::before {
+  background: oklch(0.975 0.014 85 / 0.12);
+  box-shadow: 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.22);
+}
+
+/* A recent project whose folder is gone: hollow, a soft light inside where its pictures were. */
+.island.missing {
+  cursor: default;
+}
+
+.island.missing::before {
+  background: none;
+  box-shadow: inset 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.1);
+}
+
+/* The project being made, until its page loads. */
+.island.ghost {
+  pointer-events: none;
+}
+
+.island-picture {
+  position: absolute;
+  display: block;
+  border-radius: calc(3px * var(--inv));
+  object-fit: cover;
+  background: var(--sr-s2);
+}
+
+/* Name and date at one size on screen, however far the camera is. */
+.island-label {
+  position: absolute;
+  left: calc(-12px * var(--inv));
+  top: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 0 0 2px;
+  transform: scale(var(--inv));
+  transform-origin: 0 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.island-name {
+  font-weight: 500;
+  color: var(--sr-t1);
+}
+
 /* ---- frames: a faint area behind the pictures it groups, no outline ---- */
 
 .frame {
