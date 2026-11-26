@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.mirrors",
+  "version": "0.1.0",
+  "name": "下载镜像",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "contributes": {
+    "mirrors": [
+      "mirrors/huggingface.json",
+      "mirrors/github.json",
+      "mirrors/python.json",
+      "mirrors/pypi.json",
+      "mirrors/cuda.json",
+      "mirrors/pytorch.json",
+      "mirrors/nodejs.json"
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "upstreams": [
+    {
+      "id": "python-build-standalone",
+      "name": "Python",
+      "match": ["https://github.com/astral-sh/python-build-standalone/releases/download/{path*}"],
+      "probe": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+    }
+  ],
+  "mirrors": [
+    {
+      "id": "npmmirror",
+      "name": "npmmirror",
+      "upstream": "python-build-standalone",
+      "rewrite": [
+        {
+          "from": "https://github.com/astral-sh/python-build-standalone/releases/download/{path*}",
+          "to": "https://registry.npmmirror.com/-/binary/python-build-standalone/{path*}",
+          "example": {
+            "from": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+            "to": "https://registry.npmmirror.com/-/binary/python-build-standalone/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+          }
+        }
+      ],
+      "env": { "UV_PYTHON_INSTALL_MIRROR": "https://registry.npmmirror.com/-/binary/python-build-standalone" }
+    },
+    {
+      "id": "nju",
+      "name": "南京大学",
+      "upstream": "python-build-standalone",
+      "rewrite": [
+        {
+          "from": "https://github.com/astral-sh/python-build-standalone/releases/download/{path*}",
+          "to": "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/{path*}",
+          "example": {
+            "from": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+            "to": "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+          }
+        }
+      ],
+      "env": { "UV_PYTHON_INSTALL_MIRROR": "https://mirror.nju.edu.cn/github-release/astral-sh/python-build-standalone" }
+    }
+  ]
+}
