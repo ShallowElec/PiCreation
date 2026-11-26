@@ -23,7 +23,7 @@ export interface Machine {
   /**
    * A program's standard output, or null when it is not there, fails or takes longer than `timeout` ms (default 15 s).
    * With `timedOut`, a program that takes longer rejects with that message instead, for a caller that must not take a
-   * hung program for a missing one.
+   * hung program for a missing one; it rejects on time even when the program does not exit when killed.
    */
   run(
     command: string,
@@ -41,14 +41,24 @@ export const thisMachine: Machine = {
   platform: process.platform,
   arch: process.arch,
   env: process.env,
-  run: (command, args, options = {}) =>
-    exec(command, args, { timeout: options.timeout ?? 15_000, env: { ...process.env, ...options.env }, windowsHide: true }).then(
+  run: (command, args, options = {}) => {
+    const timeout = options.timeout ?? 15_000
+    const ran = exec(command, args, { timeout, env: { ...process.env, ...options.env }, windowsHide: true }).then(
       (r) => r.stdout,
       (error: { killed?: boolean }) => {
         if (error.killed && options.timedOut) throw new Error(options.timedOut)
         return null
       },
-    ),
+    )
+    const { timedOut } = options
+    if (!timedOut) return ran
+    // execFile settles only once the child closes, and one stuck in the kernel (a hung driver) ignores even SIGKILL.
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(timedOut)), timeout)
+    })
+    return Promise.race([ran, late]).finally(() => clearTimeout(timer))
+  },
   exists: (path) =>
     access(path).then(
       () => true,
