@@ -17,7 +17,7 @@ const MAX_BACKOFF_MS = 60_000
 /** A stopping plugin's `deactivate` gets 5 s in its process; this leaves as long again for the process to exit. */
 const STOP_GRACE_MS = 10_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
-const INVOKE_TIMEOUT_MS = 60_000
+export const INVOKE_TIMEOUT_MS = 60_000
 /**
  * The process's entry beside this module: the built `plugin-host/index.js` in the bundle, the TypeScript source when
  * the kernel runs from source in tests, which Node runs by stripping its types.

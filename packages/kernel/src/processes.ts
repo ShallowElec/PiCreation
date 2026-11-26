@@ -115,7 +115,8 @@ const MAX_LINE = 1024 * 1024
 const TAIL = 8
 /** How much of a stderr line the log and failure messages keep: enough for any message, not for a dump. */
 const KEPT_LINE = 4096
-const READY_TIMEOUT_MS = 180_000
+/** How long a program has to become ready when its spec does not say. */
+export const READY_TIMEOUT_MS = 180_000
 const READY_POLL_MS = 500
 /** How long one readiness request may take; a server still loading may accept and not answer yet. */
 const READY_REQUEST_MS = 2_000
