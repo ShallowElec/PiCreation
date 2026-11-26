@@ -3,9 +3,10 @@ import { kindOf, readImage, roles, shownResult, type Role } from '@picreation/ke
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import type { Store } from '../../store'
-import { toWorld, type Point, type Rect } from '../camera'
+import { pinch, toWorld, type Point, type Rect } from '../camera'
 import { bounds, snap, spanned, type Guide } from '../geometry'
 import type { LibraryState } from '../library/Library'
+import { isDoubleTap, press, TOUCH_SLOP, type Stamp } from '../touch'
 import type { View } from '../view'
 import type { BringIn } from './useBringIn'
 import type { Sockets } from './useLinking'
@@ -19,6 +20,8 @@ type Gesture =
   | { kind: 'marquee'; start: Point; now: Point; base: ReadonlySet<string> }
   /** A line being drawn from picture `from`; with `rewire`, an existing line whose end was picked up. */
   | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Role; rewire?: string }
+  /** Two fingers zooming and moving the canvas; where they are is in the fingers being tracked. */
+  | { kind: 'pinch' }
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
@@ -27,6 +30,12 @@ const UI =
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
 const COAST_WINDOW = 80
+
+/** A finger on the canvas: where it is now, and where and when it went down, while its press can still be a tap. */
+interface Finger {
+  at: Point
+  down: Stamp | null
+}
 
 export interface GestureState {
   /** The press going on, as last rendered. */
@@ -87,10 +96,37 @@ export function usePointerGestures(input: Gestures) {
   const { finishDraft, startDraft, enterEdit, focusLayer, scene, setSelection, setEdgeSelected, landing, dragOut } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, pointer } = state
+  /** The fingers on the canvas, two at most, in the order they went down. */
+  const fingers = useRef(new Map<number, Finger>()).current
+  /** The last tap let go, which the next may make a double tap with. */
+  const lastTap = useRef<Stamp | null>(null)
+  /** What pressed last: a double tap is the canvas's own, so the browser's double-click after one is not taken again. */
+  const lastPointer = useRef('')
 
   const onPointerDown = (e: React.PointerEvent) => {
+    lastPointer.current = e.pointerType
     const target = e.target as Element
     if (target.closest(UI)) return
+    if (e.pointerType === 'touch') {
+      // The first finger down while no other is: any finger still listed lifted where the canvas did not hear it.
+      if (e.isPrimary) fingers.clear()
+      // A picture open in depth has no zoom of its own to pinch.
+      if (fingers.size >= 2 || (fingers.size === 1 && view.open)) return
+      // No mouse events after the finger's: their press, coming after the finger is lifted, would take the focus off a
+      // bar a double tap just opened. The finger takes the focus off whatever had it now, as that press would have.
+      e.preventDefault()
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      const at = local(e)
+      fingers.set(e.pointerId, { at, down: { at, t: e.timeStamp } })
+      if (fingers.size === 2) {
+        for (const [id, finger] of fingers) {
+          finger.down = null
+          rootRef.current?.setPointerCapture(id)
+        }
+        track({ kind: 'pinch' })
+        return
+      }
+    }
     dragOut.releaseDragSource()
     if (projects.shown) {
       // Above the projects, a press selects the island under it, and any drag moves the sky.
@@ -176,19 +212,42 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     if (!e.shiftKey) setSelection(NOTHING)
-    track({ kind: 'marquee', start: at, now: at, base: e.shiftKey ? selected : NOTHING })
+    // A finger on empty canvas moves it, as on a phone; boxing pictures in is the mouse's.
+    if (e.pointerType === 'touch') track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
+    else track({ kind: 'marquee', start: at, now: at, base: e.shiftKey ? selected : NOTHING })
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
     pointer.current = local(e)
+    const at = local(e)
+    if (e.pointerType === 'touch') {
+      const finger = fingers.get(e.pointerId)
+      if (!finger) return
+      if (gestureRef.current?.kind === 'pinch') {
+        const [a, b] = fingers.values()
+        if (!a || !b) return
+        const before = [a.at, b.at] as const
+        finger.at = at
+        // Both fingers' moves arrive in one task, before the frame is drawn, so the frame shows them as one step.
+        view.setCamera(pinch(before, [a.at, b.at], view.camera))
+        return
+      }
+      finger.at = at
+      const now = { at, t: e.timeStamp }
+      const was = finger.down && press(finger.down, now)
+      if (was && was !== 'tap') {
+        finger.down = null
+        // Held, then moved: what the right button's press does, which is to move the canvas.
+        if (was === 'held' && gestureRef.current && gestureRef.current.kind !== 'pan') track({ kind: 'pan', last: at, trail: [now] })
+      }
+    }
     const g = gestureRef.current
     if (!g) return
-    const at = local(e)
     if (g.kind === 'pan') {
       view.setCamera({ ...view.camera, x: view.camera.x + at.x - g.last.x, y: view.camera.y + at.y - g.last.y })
       track({ ...g, last: at, trail: [...g.trail.filter((p) => e.timeStamp - p.t < COAST_WINDOW), { t: e.timeStamp, at }] })
     } else if (g.kind === 'move') {
-      const moved = g.moved || Math.hypot(at.x - g.start.x, at.y - g.start.y) > 3
+      const moved = g.moved || Math.hypot(at.x - g.start.x, at.y - g.start.y) > (e.pointerType === 'touch' ? TOUCH_SLOP : 3)
       if (!moved) return
       const z = view.camera.z
       const raw = { x: (at.x - g.start.x) / z, y: (at.y - g.start.y) / z }
@@ -212,12 +271,34 @@ export function usePointerGestures(input: Gestures) {
       const framesHit = frames.filter((f) => inside(f.box)).map((f) => f.node.id)
       setSelection(new Set([...g.base, ...hit, ...framesHit]))
       track({ ...g, now: at })
-    } else {
+    } else if (g.kind === 'link') {
       track({ ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) })
     }
   }
 
   const onPointerUp = (e: React.PointerEvent) => {
+    const finger = e.pointerType === 'touch' ? fingers.get(e.pointerId) : undefined
+    if (finger) {
+      fingers.delete(e.pointerId)
+      const [rest] = fingers.values()
+      if (gestureRef.current?.kind === 'pinch') {
+        // One finger lifted out of a pinch: the other goes on moving the canvas.
+        track(rest ? { kind: 'pan', last: rest.at, trail: [] } : null)
+        return
+      }
+    } else if (e.pointerType === 'touch') return
+    endGesture(e)
+    const up = { at: local(e), t: e.timeStamp }
+    if (!finger?.down || press(finger.down, up) !== 'tap') return
+    const before = lastTap.current
+    lastTap.current = up
+    if (before && isDoubleTap(before, finger.down)) {
+      lastTap.current = null
+      doubleClick(e)
+    }
+  }
+
+  const endGesture = (e: React.PointerEvent) => {
     dragOut.releaseDragSource()
     const g = gestureRef.current
     track(null)
@@ -257,7 +338,8 @@ export function usePointerGestures(input: Gestures) {
     }
   }
 
-  const onDoubleClick = (e: React.MouseEvent) => {
+  /** A double-click, or a double tap, at the screen point of `e`: edits a picture or starts a new one. */
+  const doubleClick = (e: React.MouseEvent) => {
     // The pointer was captured by the canvas on press, which retargets the click there; ask what is really under it.
     const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
     if (target.closest(UI) || view.open) return
@@ -281,8 +363,13 @@ export function usePointerGestures(input: Gestures) {
     onPointerDown,
     onPointerMove,
     onPointerUp,
-    onPointerCancel: () => track(null),
+    onPointerCancel: (e: React.PointerEvent) => {
+      fingers.delete(e.pointerId)
+      track(null)
+    },
     onPointerLeave: () => (pointer.current = null),
-    onDoubleClick,
+    onDoubleClick: (e: React.MouseEvent) => {
+      if (lastPointer.current !== 'touch') doubleClick(e)
+    },
   }
 }

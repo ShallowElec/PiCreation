@@ -154,3 +154,52 @@ test('on a plain-HTTP network address, copying the log by hand copies every line
     await close()
   }
 })
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true })
+
+  test('pinching zooms the canvas around the fingers', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
+      await expect(picture).toBeVisible()
+      await page.keyboard.press('Escape')
+      const before = (await picture.boundingBox())!
+      // Two fingers 100 px apart about a point of empty canvas right of the picture, spread to 200 px.
+      const mid = { x: 1000, y: 500 }
+      const fingers = (apart: number) => [
+        { x: mid.x - apart / 2, y: mid.y, id: 0 },
+        { x: mid.x + apart / 2, y: mid.y, id: 1 },
+      ]
+      const touch = await page.context().newCDPSession(page)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(100) })
+      for (const apart of [120, 140, 160, 180, 200])
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(apart) })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+
+      // Twice as far apart: the picture is twice the size, and twice as far from the midpoint, which stays where it was.
+      await expect.poll(async () => Math.abs((await picture.boundingBox())!.width - 2 * before.width)).toBeLessThan(1.5)
+      const after = (await picture.boundingBox())!
+      expect(Math.abs(after.x - mid.x - 2 * (before.x - mid.x))).toBeLessThan(1.5)
+      expect(Math.abs(after.y - mid.y - 2 * (before.y - mid.y))).toBeLessThan(1.5)
+    } finally {
+      await close()
+    }
+  })
+
+  test('double-tapping empty canvas starts a new picture', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await page.locator('.canvas').waitFor()
+      await page.touchscreen.tap(1200, 300)
+      await page.touchscreen.tap(1200, 300)
+      await expect(page.locator('.bar .prompt')).toBeFocused()
+      await page.keyboard.type('雾中灯塔')
+      await page.keyboard.press('Enter')
+      await expect(node(page, '雾中灯塔')).toBeVisible()
+    } finally {
+      await close()
+    }
+  })
+})

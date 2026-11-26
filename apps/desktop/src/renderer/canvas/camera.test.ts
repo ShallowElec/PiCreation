@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fit, MAX_ZOOM, toScreen, toWorld, worldTransform, zoomAt } from './camera'
+import { fit, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
 
 describe('zoomAt', () => {
   it('keeps the world point under the cursor where it is', () => {
@@ -21,6 +21,44 @@ describe('zoomAt', () => {
     ['above the largest, zooming out', 20, 0.5, 10],
   ])('moves a zoom past a limit back towards it without a jump: %s', (_, z, factor, expected) => {
     expect(zoomAt({ x: 0, y: 0, z }, { x: 0, y: 0 }, factor).z).toBeCloseTo(expected)
+  })
+})
+
+describe('pinch', () => {
+  const cam = { x: 120, y: -40, z: 0.8 }
+
+  it("keeps the point under the fingers' midpoint fixed while pinching", () => {
+    const mid = { x: 400, y: 300 }
+    const under = toWorld(cam, mid)
+    const after = pinch(
+      [
+        { x: 350, y: 300 },
+        { x: 450, y: 300 },
+      ],
+      [
+        { x: 300, y: 260 },
+        { x: 500, y: 340 },
+      ],
+      cam,
+    )
+    expect(after.z).toBeCloseTo((cam.z * Math.hypot(200, 80)) / 100)
+    expect(toScreen(after, under).x).toBeCloseTo(mid.x)
+    expect(toScreen(after, under).y).toBeCloseTo(mid.y)
+  })
+
+  it("pans by the midpoint's movement", () => {
+    const after = pinch(
+      [
+        { x: 100, y: 100 },
+        { x: 300, y: 200 },
+      ],
+      [
+        { x: 130, y: 80 },
+        { x: 330, y: 180 },
+      ],
+      cam,
+    )
+    expect(after).toEqual({ x: cam.x + 30, y: cam.y - 20, z: cam.z })
   })
 })
 
