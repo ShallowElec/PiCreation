@@ -287,7 +287,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         </div>
         {open && <span className="layer-label">01 画面</span>}
       </div>
-      {drop && lod === 'full' && (
+      {drop && (
         <div className="sockets">
           {sockets.map((role, i) => (
             <div
@@ -305,7 +305,7 @@ function ImageNodeView({ node, p, rect, freshness, run, selected, solo, open, fo
         </div>
       )}
       {currentLiked && !open && <span className="liked" aria-label="喜欢" />}
-      {!open && lod === 'full' && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
+      {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
         <div className="below" style={{ top: rect.h + STATUS_GAP }}>
           <span className={`status${said.bad ? ' bad' : ''}`}>{said.text}</span>

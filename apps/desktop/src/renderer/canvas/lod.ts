@@ -1,13 +1,13 @@
 /**
  * Semantic zoom: how much of a picture is drawn for the width it takes on screen. Far away a picture is a landmark, not
  * something to work on, so it sheds what costs frames and what cannot be read at that size: the older results peeking
- * out, the sockets and the port, then its veil and status line, until it is a single coloured dot.
+ * out, then its port, veil and status line, until it is a single coloured dot.
  */
 
 /**
  * - `full`: everything.
- * - `thumb`: no older results peeking out, no sockets and no port.
- * - `block`: a card with its smallest thumbnail, no veil and no status line.
+ * - `thumb`: no older results peeking out.
+ * - `block`: a card with its smallest thumbnail, no port, no veil and no status line.
  * - `dot`: one coloured box that says its state.
  */
 export type Lod = 'full' | 'thumb' | 'block' | 'dot'
@@ -24,8 +24,9 @@ const BLOCK_FROM = 12
 export const TITLES_GROW_BELOW = 0.25
 
 /**
- * The level a picture `screenWidth` CSS pixels wide is drawn at. A `held` picture (selected, open or being dragged) is
- * being worked on, so it keeps its bar, its status and its picture at any zoom: it never drops below `thumb`.
+ * The level a picture `screenWidth` CSS pixels wide is drawn at. A `held` picture (selected, open, being dragged, or
+ * the target of a line or file being dropped) is being worked on, so it keeps its bar, its status, its port and its
+ * sockets at any zoom: it never drops below `thumb`.
  */
 export function lodOf(screenWidth: number, held = false): Lod {
   if (screenWidth >= FULL_FROM) return 'full'

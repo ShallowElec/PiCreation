@@ -299,6 +299,33 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
   }
 })
 
+test('zoomed out to half, a picture still offers its port, and a line dragged onto another shows its sockets', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.4], '参考')
+    await makePicture(window, [0.7, 0.4], '成图')
+    const source = node(window, '参考')
+    const target = node(window, '成图')
+    await expect(target).toBeVisible(TWO_RUNS)
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) * 0.4)
+    // One notch: about half, where a 260 px picture is 130 px on screen, below the full level.
+    await window.keyboard.down('Control')
+    await window.mouse.wheel(0, 100)
+    await window.keyboard.up('Control')
+    await expect(source).toHaveClass(/\bthumb\b/)
+    await source.hover()
+    await source.locator('.port').hover()
+    await window.mouse.down()
+    await target.hover()
+    await expect(target.locator('.socket.on')).toHaveText('重绘')
+    await window.mouse.up()
+  } finally {
+    await app.close()
+  }
+})
+
 test('the settings card unfolds from the star, keeps a change after a restart, and folds away with Escape', async () => {
   const home = newHome()
   const first = await launch(home)

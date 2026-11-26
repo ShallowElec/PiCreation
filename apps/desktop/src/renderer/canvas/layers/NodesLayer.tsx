@@ -117,7 +117,7 @@ export function NodesLayer({
             drop={zonesOn === id ? zones : null}
             actions={actions}
             zoom={zoom}
-            lod={lodOf(rect.w * zoom, busyHere)}
+            lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
             show={editing === id ? frame : undefined}
           />
         )
