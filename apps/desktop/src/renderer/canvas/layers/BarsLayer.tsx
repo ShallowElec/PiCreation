@@ -1,4 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
 import type { Rect } from '../camera'
@@ -32,6 +33,7 @@ export function BarsLayer({
   picks,
   setPicks,
   runModels,
+  sweep,
   editing,
   byId,
   guides,
@@ -66,6 +68,7 @@ export function BarsLayer({
   picks: Record<string, ModelPick[]>
   setPicks: Dispatch<SetStateAction<Record<string, ModelPick[]>>>
   runModels(id: string, others: ModelPick[]): void
+  sweep(id: string, cells: Cell[], title: string): void
   editing: { node: string; step: string | null } | null
   byId: ReadonlyMap<string, Picture>
   /** What a dragged picture lines up with, while one is dragged. */
@@ -111,6 +114,7 @@ export function BarsLayer({
             also={picks[solo] ?? []}
             setAlso={(also) => setPicks((p) => ({ ...p, [solo]: also }))}
             onModels={(others) => runModels(solo, others)}
+            onSweep={(cells, title) => sweep(solo, cells, title)}
           />
         </Anchor>
       )}

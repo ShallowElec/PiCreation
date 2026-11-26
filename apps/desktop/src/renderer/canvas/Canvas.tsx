@@ -6,6 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
+import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
@@ -196,6 +197,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   })
   const pulsed = useView(view, (v) => v.pulsed)
 
+  /** Makes a sweep grid beside picture `id`, then glides to it with its frame selected, whose bar runs it again. */
+  const sweep = (id: string, cells: Cell[], title: string) =>
+    void act.createSweep(store, id, cells, title).then((made) => {
+      if (!made) return
+      setSelection(new Set([made.frame]))
+      navigation.goTo(made.box)
+    })
+
   const compareSelected = () => {
     if (scene.comparable.length >= 2) setComparing(scene.comparable)
   }
@@ -385,6 +394,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 picks={picks}
                 setPicks={setPicks}
                 runModels={(id, others) => void runModels(id, others)}
+                sweep={sweep}
                 editing={editing}
                 byId={byId}
                 guides={gesture?.kind === 'move' ? gesture.guides : null}

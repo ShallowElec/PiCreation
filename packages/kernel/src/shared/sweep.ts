@@ -1,0 +1,243 @@
+/**
+ * Parameter sweeps: one recipe made over every combination of the values of one or two axes, a grid with the first
+ * axis across and the second down, each cell a recipe of its own named by its values. Everything but the axes stays as
+ * it is, the seed included, so the grid shows what the axes change and nothing else.
+ */
+import type { CheckResult, Cost } from '@picreation/plugin-api'
+import { canMake, fitRecipe, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
+
+/** What an axis changes from cell to cell. */
+export type Axis =
+  | { kind: 'seed' | 'cfg' | 'steps'; values: number[] }
+  /** Models at a tier each, with the name each shows by. */
+  | { kind: 'model'; values: { model: string; tier: string; name: string }[] }
+  /** One LoRA at several weights; it is added to the recipe where it is not in it yet. */
+  | { kind: 'lora'; id: string; name: string; values: number[] }
+  /** Every `search` in the description replaced by each value in turn, as A1111's Prompt S/R does. */
+  | { kind: 'prompt'; search: string; values: string[] }
+  | { kind: 'sampler'; values: string[] }
+
+export type AxisKind = Axis['kind']
+
+/** How an axis is named in a grid's title. */
+export const axisName: Record<AxisKind, string> = {
+  seed: '种子',
+  cfg: 'CFG',
+  steps: '步数',
+  model: '模型',
+  lora: 'LoRA',
+  prompt: '描述',
+  sampler: '采样器',
+}
+
+export interface Cell {
+  recipe: Recipe
+  /** Its axes' values, such as 「CFG 5 · 种子 2」. */
+  name: string
+  row: number
+  col: number
+}
+
+/** A sweep's cells, and the models a model axis left out with why; or why there is no sweep. */
+export type Sweep = { cells: Cell[]; skipped: string[] } | { refused: string }
+
+const MAX_AXES = 2
+/** More would take long and cost much for a grid too dense to read. */
+const MAX_CELLS = 36
+
+const tooMany = (count: number) => `最多 ${MAX_CELLS} 张，这样有 ${count} 张`
+
+/** The schema of each number an axis takes, so a value the recipe would refuse is refused before any picture is made. */
+const numberSchema = {
+  seed: recipeSchema.shape.seed.unwrap(),
+  cfg: recipeSchema.shape.cfg,
+  steps: recipeSchema.shape.steps,
+  lora: recipeSchema.shape.loras.element.shape.strength,
+}
+
+/** A seed drawn as a run draws one. */
+const newSeed = (random: () => number) => Math.floor(random() * 2 ** 32)
+
+/** The words of a 「红, 蓝，绿」 list; commas of either width and 、 separate them, so a value may hold spaces. */
+export const parseWords = (text: string): string[] =>
+  text
+    .split(/[,，、]/)
+    .map((w) => w.trim())
+    .filter(Boolean)
+
+/**
+ * The numbers of a 「3, 5, 7」 list for an axis of `kind`, or why they are not. A seed axis also takes 「随机 4」 for
+ * four new seeds, drawn here once, so the cells that share a seed in the grid get the very same one.
+ */
+export function parseNumbers(kind: keyof typeof numberSchema, text: string, random: () => number = Math.random): number[] | string {
+  const fresh = /^随机\s*(\d+)$/.exec(text.trim())
+  if (kind === 'seed' && fresh) {
+    const count = Number(fresh[1])
+    return count > MAX_CELLS ? tooMany(count) : Array.from({ length: count }, () => newSeed(random))
+  }
+  const values: number[] = []
+  for (const word of parseWords(text)) {
+    const value = Number(word)
+    if (!numberSchema[kind].safeParse(value).success) return `「${word}」不是可用的${axisName[kind]}值`
+    values.push(value)
+  }
+  return values
+}
+
+/** A value as a cell's name says it. */
+function valueName(axis: Axis, i: number): string {
+  switch (axis.kind) {
+    case 'seed':
+      return `种子 ${axis.values[i]}`
+    case 'cfg':
+      return `CFG ${axis.values[i]}`
+    case 'steps':
+      return `${axis.values[i]} 步`
+    case 'model':
+      return axis.values[i]?.name ?? ''
+    case 'lora':
+      return `${axis.name} ${axis.values[i]}`
+    case 'prompt':
+    case 'sampler':
+      return axis.values[i] ?? ''
+  }
+}
+
+/** `recipe` with the `i`th value of `axis`. */
+function apply(recipe: Recipe, axis: Axis, i: number): Recipe {
+  switch (axis.kind) {
+    case 'seed':
+    case 'cfg':
+    case 'steps':
+      return { ...recipe, [axis.kind]: axis.values[i] }
+    case 'model':
+      return { ...recipe, ...(axis.values[i] && { model: axis.values[i].model, tier: axis.values[i].tier }) }
+    case 'lora': {
+      const strength = axis.values[i] ?? 1
+      const loras = recipe.loras.some((l) => l.id === axis.id)
+        ? recipe.loras.map((l) => (l.id === axis.id ? { ...l, strength } : l))
+        : [...recipe.loras, { id: axis.id, strength }]
+      return { ...recipe, loras }
+    }
+    case 'prompt':
+      return { ...recipe, prompt: recipe.prompt.split(axis.search).join(axis.values[i] ?? '') }
+    case 'sampler':
+      return { ...recipe, sampler: axis.values[i] ?? recipe.sampler }
+  }
+}
+
+/** Why `axis` cannot be swept on `recipe`, or null when it can. */
+function axisBlocker(recipe: Recipe, axis: Axis): string | null {
+  if (!axis.values.length) return `${axisName[axis.kind]}还没有值`
+  if (axis.kind !== 'prompt') return null
+  if (!axis.search) return '先写要替换的词'
+  return recipe.prompt.includes(axis.search) ? null : `描述里没有「${axis.search}」`
+}
+
+/**
+ * Why cell recipe `fitted`, fitted to its model in `catalog`, does not have the `i`th value of `axis` its name says, or
+ * null when it does: fitting clamps steps to the model's range and drops a sampler or LoRA its backend does not offer.
+ */
+function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string | null {
+  const name = catalog.models.find((m) => m.id === fitted.model)?.name ?? fitted.model
+  switch (axis.kind) {
+    case 'steps': {
+      // Clamped, the fitted steps are the end of the model's range the value is past.
+      const value = axis.values[i] ?? fitted.steps
+      if (fitted.steps === value) return null
+      return value > fitted.steps
+        ? `「${value} 步」超出 ${name} 的上限 ${fitted.steps}`
+        : `「${value} 步」低于 ${name} 的下限 ${fitted.steps}`
+    }
+    case 'sampler':
+      return fitted.sampler === axis.values[i] ? null : `${name} 没有采样器「${axis.values[i]}」`
+    case 'lora':
+      return fitted.loras.some((l) => l.id === axis.id) ? null : `${axis.name} 不适用于这个模型`
+    case 'seed':
+    case 'cfg':
+    case 'model':
+    case 'prompt':
+      // Fitting keeps these as they are: a model axis holds only models that can make the output, at a tier they have.
+      return null
+  }
+}
+
+/**
+ * The cells of `recipe` swept over `axes`, each fitted to its model in `catalog`, for a picture taking inputs in
+ * `roles`. A model axis leaves out the models that cannot make the recipe's output or take those inputs, and says
+ * which; a value its cell's model would change, so the cell would not be what its name says, refuses the sweep. A
+ * recipe that draws a new seed each run gets one seed for all its cells unless a seed axis sets them.
+ */
+export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: readonly Role[], random: () => number = Math.random): Sweep {
+  if (!axes.length) return { refused: '先选一个轴' }
+  if (axes.length > MAX_AXES) return { refused: `最多扫描 ${MAX_AXES} 个轴` }
+  // The second would overwrite what the first sets, so its cells would differ only in name.
+  if (new Set(axes.map((a) => a.kind)).size < axes.length) return { refused: '两个轴不能扫描同一项' }
+  const skipped: string[] = []
+  const kept = axes.map((axis): Axis => {
+    if (axis.kind !== 'model') return axis
+    const values = axis.values.filter(({ model, name }) => {
+      const reason = !catalog.models.some((m) => m.id === model)
+        ? '没有这个模型'
+        : !canMake(catalog, model, recipe.output)
+          ? `不能生成${recipe.output === 'video' ? '视频' : '图片'}`
+          : modelBlocker(catalog, model, roles)
+      if (reason) skipped.push(`${name}：${reason}`)
+      return !reason
+    })
+    return { ...axis, values }
+  })
+  for (const axis of kept) {
+    const reason = axisBlocker(recipe, axis)
+    if (reason) return { refused: axis.kind === 'model' && skipped.length ? `没有能用的模型：${skipped.join('；')}` : reason }
+  }
+  const [across, down] = kept
+  const cols = across?.values.length ?? 1
+  const rows = down?.values.length ?? 1
+  if (cols * rows > MAX_CELLS) return { refused: tooMany(cols * rows) }
+  const base = recipe.seed === null && !kept.some((a) => a.kind === 'seed') ? { ...recipe, seed: newSeed(random) } : recipe
+  const cells: Cell[] = []
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const placed = kept.map((axis, n) => ({ axis, i: n === 0 ? col : row }))
+      const fitted = fitRecipe(
+        placed.reduce((r, { axis, i }) => apply(r, axis, i), base),
+        catalog,
+      )
+      for (const { axis, i } of placed) {
+        const reason = unfit(fitted, axis, i, catalog)
+        if (reason) return { refused: reason }
+      }
+      cells.push({ recipe: fitted, name: placed.map(({ axis, i }) => valueName(axis, i)).join(' · '), row, col })
+    }
+  }
+  return { cells, skipped }
+}
+
+/** What a backend says about running the source picture's recipe with one model, fitted to it. */
+export interface PickCheck {
+  pick: { model: string; tier: string }
+  result: CheckResult
+}
+
+/**
+ * About how long `cells` take and what they cost, each reckoned by the check of its own model among `checks`, its
+ * pictures making `count` each: `seconds` is null unless every cell's check says, and `costs` null until every cell's
+ * model has a check, since a model axis can hold paid models beside a free one. `refused` holds the checks that refuse.
+ */
+export function estimateSweep<C extends PickCheck>(
+  cells: Cell[],
+  checks: readonly C[] | null,
+  count: number,
+): { seconds: number | null; costs: Cost[] | null; refused: C[] } {
+  const of = cells.map(({ recipe: { model, tier } }) => checks?.find(({ pick }) => pick.model === model && pick.tier === tier))
+  const fine = of.flatMap((c) => (c?.result.ok ? [c.result] : []))
+  const timed = fine.flatMap((r) => r.seconds ?? [])
+  return {
+    seconds: timed.length === cells.length ? timed.reduce((a, b) => a + b, 0) : null,
+    costs: of.every((c) => c !== undefined)
+      ? sumCosts(fine.flatMap(({ cost }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
+      : null,
+    refused: [...new Set(of.flatMap((c) => (c && !c.result.ok ? [c] : [])))],
+  }
+}
