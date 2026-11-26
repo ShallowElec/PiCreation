@@ -1,0 +1,160 @@
+/**
+ * The one list of tools that agents act on the project with, the built-in agent and external agents over MCP alike.
+ * A tool is a workflow step for a model (look at the canvas, make pictures, start runs), not a wrapper of one command,
+ * and says what it does to the project by the same four effects as commands, which the dispatcher holds it to.
+ */
+import type { Actor, Effect } from '@picreation/core'
+import { z } from 'zod'
+import type { Session } from '../session'
+import type { SpendRequest } from '../spend'
+import { KernelError } from '../shared/rpc'
+import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
+
+export type Audience = 'builtin' | 'mcp'
+
+export type JsonSchema = z.core.JSONSchema.JSONSchema
+
+const EFFECTS: readonly Effect[] = ['read', 'edit', 'run', 'destructive']
+
+/** Who calls a tool, as its caller knows it. */
+export interface CallerContext {
+  actor: Actor
+  /** The page the caller acts for, which questions go to; any page when left out. */
+  client?: string
+  /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
+  turn?: string
+  signal: AbortSignal
+  progress(text: string): void
+}
+
+/** What a tool runs with, once the dispatcher has let the call through. */
+export interface ToolContext extends CallerContext {
+  /** The project that was open when the call began. */
+  session: Session
+  /** The caller's handles in that project. */
+  handles: Handles
+  /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
+  grant(command: string): string
+  /**
+   * Starts runs through the budget gate as the caller, in its turn, weighed against its allowance; only a `run` call
+   * may. Refuses with the reason when the person says no.
+   */
+  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn'>): Promise<{ grant?: string }>
+}
+
+interface ToolImage {
+  asset: string
+  mime: 'image/webp' | 'image/jpeg'
+  /** Base64. */
+  data: string
+}
+
+export interface ToolResult {
+  text: string
+  images?: ToolImage[]
+  isError?: boolean
+}
+
+export interface ToolDef<A = unknown> {
+  /** snake_case and stable: models and prompt caches know a tool by it. */
+  name: string
+  /** What the person reads in questions and receipts, in Chinese. */
+  title: string
+  /** What the model reads, in English. */
+  description: string
+  effect: Effect
+  input: z.ZodType<A>
+  source: 'builtin' | `plugin:${string}`
+  /** Who is offered the tool; both when left out. */
+  audience?: Audience[]
+  /** The node ids the call acts on, which a destructive call is approved for by the turn's plan or by asking. */
+  targets?(args: A, ctx: ToolContext): string[]
+  run(args: A, ctx: ToolContext): Promise<ToolResult>
+}
+
+const NAME = /^[a-z][a-z0-9_]{0,63}$/
+
+interface Entry {
+  def: ToolDef
+  /** The input schema as a model is shown it. */
+  shown: JsonSchema
+  /** The input as zod reads it, objects not closed, with the handle fields still marked, for resolving them. */
+  marked: JsonSchema
+}
+
+/**
+ * The input of a tool as JSON Schema, in its input form (a field with a default may be left out), as a model is shown it.
+ * Every object is closed, which strict tool use asks for and which tells the model at once that a field it made up is not
+ * there.
+ */
+function shownSchema(input: z.ZodType): JsonSchema {
+  return z.toJSONSchema(input, {
+    io: 'input',
+    override: ({ jsonSchema: schema }) => {
+      if (schema.type === 'object' && schema.additionalProperties === undefined) schema.additionalProperties = false
+      delete schema[HANDLE_KEYWORD]
+    },
+  })
+}
+
+/** Built-in tools by name, then each plugin's by plugin and name; a plain comparison, which no locale changes. */
+function order(a: ToolDef, b: ToolDef): number {
+  const by = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+  if (a.source !== b.source) return a.source === 'builtin' ? -1 : b.source === 'builtin' ? 1 : by(a.source, b.source)
+  return by(a.name, b.name)
+}
+
+export class ToolRegistry {
+  readonly #tools = new Map<string, Entry>()
+
+  /**
+   * Adds `def`; refused when its name is taken or malformed, its effect is not one of the four, its input is no object,
+   * or its input marks a handle where the dispatcher does not resolve one.
+   */
+  register<A>(def: ToolDef<A>): void {
+    if (!NAME.test(def.name)) throw new KernelError('invalid', `tool name ${def.name} is not snake_case of at most 64 characters`)
+    if (this.#tools.has(def.name)) throw new KernelError('conflict', `a tool named ${def.name} is registered already`)
+    // A plugin's tool is declared in JSON, which no type holds to the four effects; an unknown one could not be tiered.
+    if (!EFFECTS.includes(def.effect))
+      throw new KernelError('invalid', `tool ${def.name} declares the unknown effect ${String(def.effect)}`)
+    const shown = shownSchema(def.input)
+    if (shown.type !== 'object') throw new KernelError('invalid', `tool ${def.name} must take an object`)
+    const marked = z.toJSONSchema(def.input, { io: 'input' })
+    const unreached = unreachedHandle(marked)
+    if (unreached !== undefined)
+      throw new KernelError('invalid', `tool ${def.name} takes a handle at ${unreached}, where handles are not resolved`)
+    this.#tools.set(def.name, { def, shown, marked })
+  }
+
+  unregister(name: string): void {
+    this.#tools.delete(name)
+  }
+
+  get(name: string): ToolDef | undefined {
+    return this.#tools.get(name)?.def
+  }
+
+  /** The tools offered to `audience`, in the same order every time, so a prompt cache that holds them stays valid. */
+  list(audience: Audience): ToolDef[] {
+    return [...this.#tools.values()]
+      .map((e) => e.def)
+      .filter((def) => (def.audience ?? ['builtin', 'mcp']).includes(audience))
+      .sort(order)
+  }
+
+  /** `def`'s input schema as a model is shown it. */
+  schema(def: ToolDef): JsonSchema {
+    return this.#entry(def).shown
+  }
+
+  /** `def`'s input schema with its handle fields marked. */
+  marked(def: ToolDef): JsonSchema {
+    return this.#entry(def).marked
+  }
+
+  #entry(def: ToolDef): Entry {
+    const entry = this.#tools.get(def.name)
+    if (entry?.def !== def) throw new KernelError('not-found', `tool ${def.name} is not registered`)
+    return entry
+  }
+}

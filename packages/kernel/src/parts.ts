@@ -20,6 +20,8 @@ import type { Shares } from './shares'
 import type { SiteRegistry } from './sites/registry'
 import type { SpendGate } from './spend'
 import type { SiteUpdates } from './sites/updates'
+import type { Dispatcher } from './tools/dispatcher'
+import type { ToolRegistry } from './tools/registry'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
 import type { NetSettings } from './shared/models'
 import type { Views } from './views'
@@ -65,6 +67,10 @@ export interface KernelParts {
   grants: Grants
   /** The budget gate every run starts through. */
   spend: SpendGate
+  /** The tools agents act on the project with, built-in and over MCP alike. */
+  tools: ToolRegistry
+  /** Where every tool call passes, held to what its caller may do. */
+  dispatcher: Dispatcher
   net(): NetSettings
   /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
   proxyChanged(proxy: string): void
