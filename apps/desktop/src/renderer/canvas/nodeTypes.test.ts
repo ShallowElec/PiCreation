@@ -21,6 +21,7 @@ const plugin = (id: string, name: string, enabled: boolean): PluginInfo => ({
   state: enabled ? 'idle' : 'off',
   settings: [],
   credentials: [],
+  processes: [],
 })
 const app = [declared('picreation.app', 'image', '图'), declared('picreation.app', 'frame', '分组')]
 

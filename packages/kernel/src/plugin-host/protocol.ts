@@ -3,7 +3,7 @@
  * calls a method of a target the plugin registered (`invoke`), the plugin calls a method of the kernel's facade (`api`,
  * see pluginApi.ts), and the kernel pushes what it keeps for plugins as `event` topics.
  */
-import type { Credentials, DownloadInfo, LogLevel, ModelEntry } from '@picreation/plugin-api'
+import type { Credentials, DownloadInfo, LogLevel, ModelEntry, ProcessState } from '@picreation/plugin-api'
 
 export interface HostedPlugin {
   id: string
@@ -45,11 +45,17 @@ export interface SharedState {
   proxy: string
 }
 
-/** The `event` topics: the shared state after every change, and the plugin's settings and credentials when the user changes them. */
+/**
+ * The `event` topics: the shared state after every change, the plugin's settings and credentials when the user changes
+ * them, and what its programs (`context.process`) write and where they stand, by the handle the process gave each.
+ */
 export interface Topics extends SharedState {
   settings: Record<string, unknown>
   /** All of the plugin's credentials, after the user saved or removed one. */
   credentials: Credentials
+  'process.line': { handle: string; stream: 'stdout' | 'stderr'; line: string }
+  /** `ended` says why, when the program just ended. */
+  'process.state': { handle: string; state: ProcessState; ended?: string }
 }
 
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]

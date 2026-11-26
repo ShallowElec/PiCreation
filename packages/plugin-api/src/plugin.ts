@@ -2,6 +2,7 @@ import type { Backend } from './backend'
 import type { Exporter } from './contributions/exporters'
 import type { Importer } from './contributions/importers'
 import type { EditStepRunner } from './editSteps'
+import type { ProcessService } from './process'
 import type { Json, ProviderHooks } from './provider'
 import type { PluginServices } from './services'
 
@@ -75,6 +76,8 @@ export interface PluginContext extends PluginServices {
      */
     emit(topic: string, payload: Json): void
   }
+  /** Programs the kernel runs for the plugin (see process.ts); each call is refused without the `process` capability. */
+  readonly process: ProcessService
   readonly providers: {
     /**
      * The backend a provider definition describes (the format is `@picreation/provider-kit`'s `definition.ts`), with

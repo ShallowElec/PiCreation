@@ -1,0 +1,693 @@
+/**
+ * The programs the kernel runs for plugins (`context.process`): engines and servers it keeps running, and programs run
+ * to their end, such as an install step. The kernel spawns them rather than the plugins' processes, so it sees every
+ * one, stops a plugin's with the plugin, and gives them their environment from the Net service. It is no sandbox: what
+ * it starts runs with the user's rights.
+ */
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { createServer } from 'node:net'
+import { basename, dirname, isAbsolute } from 'node:path'
+import type { Readable } from 'node:stream'
+import { z } from 'zod'
+import type { ComponentId, LogLevel, ProcessSpec, ProcessState } from '@picreation/plugin-api'
+import type { PluginProcess } from './shared/api'
+
+/**
+ * What a plugin's process gets of the kernel's environment, by name, and passes on to the programs it runs: what Node,
+ * Python and their tools need to find programs, folders, the locale, the proxy, the GPUs to use, shared libraries and
+ * extra TLS roots; a plugin gets others only by declaring them under `capabilities.env`. Windows names are
+ * case-insensitive, hence the upper case.
+ */
+const PASSED = new Set([
+  'PATH',
+  'HOME',
+  'USERPROFILE',
+  'USERNAME',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMDATA',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'LANG',
+  'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
+  'LD_LIBRARY_PATH',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'REQUESTS_CA_BUNDLE',
+])
+/** Besides the locale and XDG folders: GPU selection for CUDA and ROCm, e.g. the GFX version consumer AMD GPUs need. */
+const PASSED_PREFIXES = ['LC_', 'XDG_', 'CUDA_', 'HIP_', 'ROCR_', 'HSA_']
+/** Never passed, whatever a manifest declares: the token is the kernel's, and lets whoever holds it act as the user. */
+const WITHHELD = new Set(['PICREATION_TOKEN'])
+
+type Env = Record<string, string | undefined>
+
+/** The kernel's environment as a plugin's processes get it: the usual variables and those its manifest declares. */
+export function pluginEnvironment(declared: readonly string[]): Env {
+  const own = new Set(declared.map((name) => name.toUpperCase()))
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => {
+      const upper = name.toUpperCase()
+      if (WITHHELD.has(upper)) return false
+      return PASSED.has(upper) || own.has(upper) || PASSED_PREFIXES.some((prefix) => upper.startsWith(prefix))
+    }),
+  )
+}
+
+/**
+ * `base` with the library folders `dirs` put where the system's loader looks: LD_LIBRARY_PATH, or on Windows PATH,
+ * with CUDA_PATH for the first, since CUDA there is found under CUDA_PATH\bin (or bin\x64), not by a DLL's bare name.
+ */
+export function libraryEnv(dirs: string[], base: Env, platform: NodeJS.Platform = process.platform): Env {
+  if (platform !== 'win32') return { ...base, LD_LIBRARY_PATH: [...dirs, base['LD_LIBRARY_PATH']].filter(Boolean).join(':') }
+  // A copy of Windows' environment keeps the name's own case, often `Path`; a second `PATH` beside it is ambiguous.
+  const path = Object.keys(base).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
+  const cuda = dirs[0] && (basename(dirs[0]) === 'x64' ? dirname(dirname(dirs[0])) : dirname(dirs[0]))
+  return { ...base, [path]: [...dirs, base[path]].filter(Boolean).join(';'), ...(cuda ? { CUDA_PATH: cuda } : {}) }
+}
+
+/**
+ * How much a line a program writes to stderr matters. Python names a traceback, an exception and its errors, and its
+ * logging the level; other programs say `warning:` or name an error in words.
+ */
+export function stderrLevel(line: string, mode: 'python' | 'plain' = 'plain'): LogLevel {
+  if (mode === 'python') {
+    if (/\b(\w*Error|Traceback|Exception)\b|^(ERROR|CRITICAL)\b/.test(line)) return 'error'
+    if (/warn(ing)?\b/i.test(line)) return 'warn'
+    return 'info'
+  }
+  if (/\bwarn(ing)?\b/i.test(line)) return 'warn'
+  if (/\b(error|fatal|failed|cannot|could not)\b/i.test(line)) return 'error'
+  return 'info'
+}
+
+/** Package managers that install what a lock does not pin unless told to keep to it. */
+const INSTALLERS = new Set(['uv', 'pip', 'pip3', 'npm', 'pnpm', 'yarn'])
+/** The flags with which each of them installs only what a lock or the hashes pin. */
+const LOCKED = new Set(['--frozen', '--frozen-lockfile', '--immutable', '--require-hashes'])
+
+/**
+ * Whether `command args` installs or adds packages without keeping to a lock, which would let whatever a package index
+ * serves that day run on the machine (as trojaned wheels have).
+ */
+export function unlockedInstall(command: string, args: readonly string[]): boolean {
+  const program = basename(command)
+    .toLowerCase()
+    .replace(/\.(exe|cmd)$/, '')
+  const pythonPip = /^python[\d.]*$/.test(program) && args.some((arg, i) => arg === '-m' && /^pip\d?$/.test(args[i + 1] ?? ''))
+  if (!INSTALLERS.has(program) && !pythonPip) return false
+  return args.some((arg) => arg === 'install' || arg === 'add') && !args.some((arg) => LOCKED.has(arg.split('=')[0]!))
+}
+
+/** A line of a program's output as the kernel passes it on: long enough for any log line or protocol message. */
+const MAX_LINE = 1024 * 1024
+/** The lines of stderr kept to say why a program failed. */
+const TAIL = 8
+const READY_TIMEOUT_MS = 180_000
+const READY_POLL_MS = 500
+/** How long one readiness request may take; a server still loading may accept and not answer yet. */
+const READY_REQUEST_MS = 2_000
+const GRACE_MS = 5_000
+/** After the terminate signal, a program still running is killed. */
+const KILL_AFTER_MS = 10_000
+const RESTART = { initialMs: 1_000, maxMs: 60_000, stableMs: 60_000 }
+
+/** Calls `each` with every line `stream` carries, without its line break; see MAX_LINE. */
+function readLines(stream: Readable, each: (line: string) => void): void {
+  stream.setEncoding('utf8')
+  let pending = ''
+  // A line that never ends must not grow without bound: once cut, the rest of it is dropped up to its end.
+  let dropping = false
+  const emit = (line: string) => each((line.endsWith('\r') ? line.slice(0, -1) : line).slice(0, MAX_LINE))
+  stream.on('data', (chunk: string) => {
+    let text = chunk
+    if (dropping) {
+      const end = text.indexOf('\n')
+      if (end < 0) return
+      dropping = false
+      text = text.slice(end + 1)
+    }
+    pending += text
+    let end: number
+    while ((end = pending.indexOf('\n')) >= 0) {
+      emit(pending.slice(0, end))
+      pending = pending.slice(end + 1)
+    }
+    if (pending.length > MAX_LINE) {
+      emit(pending)
+      pending = ''
+      dropping = true
+    }
+  })
+  stream.on('end', () => pending && emit(pending))
+}
+
+/** A free port on 127.0.0.1, which the program then takes. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number }
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+/** Whether `settled` settles within `ms`; the timer is cleared either way, so it holds nothing open. */
+async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  try {
+    return await Promise.race([settled.then(() => true), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const regexSource = z.string().refine((source) => {
+  try {
+    new RegExp(source)
+    return true
+  } catch {
+    // Not a pattern, which is the answer.
+    return false
+  }
+}, 'not a RegExp source')
+
+const baseSpec = {
+  name: z.string().trim().min(1).max(100),
+  command: z.string().min(1),
+  args: z.array(z.string()),
+  cwd: z.string().refine(isAbsolute, 'an absolute folder').optional(),
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'an environment variable name'), z.string()).optional(),
+  net: z.array(z.string().min(1)).optional(),
+  components: z.array(z.string().min(1)).optional(),
+  stop: z.strictObject({ line: z.string().optional(), graceMs: z.int().min(0).optional() }).optional(),
+  log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: regexSource.optional() }).optional(),
+}
+const timeoutMs = z.int().positive().optional()
+
+/** A `ProcessSpec` as it arrives from a plugin's process, which is not trusted. */
+export const processSpecSchema = z
+  .strictObject({
+    ...baseSpec,
+    port: z.boolean().optional(),
+    ready: z
+      .union([
+        z.strictObject({ http: z.string().startsWith('/', 'a path on the port, such as /health'), timeoutMs }),
+        z.strictObject({ line: regexSource, timeoutMs }),
+      ])
+      .optional(),
+    restart: z
+      .strictObject({ initialMs: z.int().positive().optional(), maxMs: z.int().positive().optional(), stableMs: z.int().min(0).optional() })
+      .optional(),
+  })
+  .refine((spec) => !(spec.ready && 'http' in spec.ready) || spec.port, 'an HTTP readiness route needs port: true')
+
+/** A `RunSpec` as it arrives, without what cannot cross to the kernel (the signal and the line listener). */
+export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
+
+/** What the programs run for a plugin get to know of it. */
+export interface ProcessOwner {
+  /** The plugin's id, which its programs' log lines go under. */
+  id: string
+  /** The environment variables its manifest declares (`capabilities.env`). */
+  env: readonly string[]
+}
+
+export interface ProcessDeps {
+  log(source: string, level: LogLevel, message: string): void
+  /** The proxy, and the variables of the mirror chosen for each upstream (net/service.ts). */
+  net: { env(upstreams: string[]): Promise<Record<string, string>> }
+  components: { need(id: ComponentId): Promise<string> }
+  /** Where a plugin's supervised programs stand changed, for settings. */
+  changed(owner: string): void
+  now?(): number
+}
+
+type Stream = 'stdout' | 'stderr'
+
+/** How a spawned program ended: `error` when it could not be started at all. */
+interface Outcome {
+  code: number | null
+  signal: NodeJS.Signals | null
+  error?: Error
+}
+
+/** A program spawned, with what it wrote to stderr last. */
+interface Launched {
+  child: ChildProcess
+  /** Settles once, when it exited or could not be started. */
+  ended: Promise<Outcome>
+  tail: string[]
+  /** Set when the kernel stopped it on request. */
+  stopped?: true
+  /** Why it went down when the kernel ended it otherwise, which says more than the signal it was ended with. */
+  ending?: string
+  /** Set once its stdin can no longer be written: it closed it, or exited. */
+  stdinError?: Error
+}
+
+/** Whether it has not ended yet. */
+const running = (l: Launched) => l.child.exitCode === null && l.child.signalCode === null && l.child.pid !== undefined
+
+/** Ends the whole tree on Windows, where a process's own kill takes only that process. */
+function terminate(child: ChildProcess, log: (message: string) => void): void {
+  if (process.platform !== 'win32') {
+    child.kill('SIGTERM')
+    return
+  }
+  spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true }).on('error', (error) =>
+    log(`taskkill failed: ${error.message}`),
+  )
+}
+
+/**
+ * Asks `l` to stop as `stop` says and resolves once it exited: the stop line, then stdin closed, which a server that
+ * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill.
+ */
+async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string) => void): Promise<void> {
+  if (!running(l)) {
+    await l.ended
+    return
+  }
+  if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
+  l.child.stdin?.end()
+  if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
+    terminate(l.child, log)
+    if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
+  }
+  await l.ended
+}
+
+/** Why `name` ended, for the user. */
+function endedText(name: string, { code, signal, error }: Outcome): string {
+  if (error) return `${name} 无法启动：${error.message}`
+  return `${name} 已退出（${signal ? `信号 ${signal}` : `代码 ${code}`}）`
+}
+
+/** `message` with the lines that say why, as a failure carries them. */
+const withTail = (message: string, tail: readonly string[]) => new Error(tail.length ? `${message}\n${tail.join('\n')}` : message)
+
+/** Each live program the kernel started, so it can kill them when its own process exits without closing them. */
+const live = new Set<ChildProcess>()
+let exitHooked = false
+
+/** Kills what is still running as the kernel's process exits; only synchronous calls run then. */
+function killLive(): void {
+  for (const child of live) {
+    if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true })
+    else child.kill('SIGKILL')
+  }
+}
+
+/** What the supervisor runs for every program: its environment, its lines and its end. */
+class Launcher {
+  readonly #deps: ProcessDeps
+  readonly #owner: ProcessOwner
+
+  constructor(deps: ProcessDeps, owner: ProcessOwner) {
+    this.#deps = deps
+    this.#owner = owner
+  }
+
+  log(level: LogLevel, message: string): void {
+    this.#deps.log(this.#owner.id, level, message)
+  }
+
+  /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */
+  async environment(spec: z.infer<typeof runSpecSchema>): Promise<Env> {
+    let env: Env = { ...pluginEnvironment(this.#owner.env), ...(await this.#deps.net.env(spec.net ?? [])) }
+    const components = spec.components ?? []
+    if (components.length) env = libraryEnv(await Promise.all(components.map((id) => this.#deps.components.need(id as ComponentId))), env)
+    return { ...env, ...spec.env }
+  }
+
+  launch(spec: z.infer<typeof runSpecSchema>, args: string[], env: Env, line: (stream: Stream, line: string) => void): Launched {
+    const { name, command, cwd, log: options } = spec
+    if (unlockedInstall(command, args)) this.log('warn', `未锁定的运行时安装：${[command, ...args].join(' ')}`)
+    const skip = options?.skip === undefined ? null : new RegExp(options.skip)
+    const child = spawn(command, args, { ...(cwd ? { cwd } : {}), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const ended = new Promise<Outcome>((resolve) => {
+      // After the exit, once its output is read to the end, so the tail holds its last words.
+      child.once('close', (code, signal) => resolve({ code, signal }))
+      child.on('error', (error) => {
+        // Without a pid it never started, and no exit follows; with one, it is a failed kill, and the exit still comes.
+        if (child.pid === undefined) resolve({ code: null, signal: null, error })
+        else this.log('error', `${name}: ${error.message}`)
+      })
+    })
+    const l: Launched = { child, ended, tail: [] }
+    if (child.pid !== undefined) {
+      if (!exitHooked) process.on('exit', killLive)
+      exitHooked = true
+      live.add(child)
+    }
+    void ended.then(() => live.delete(child))
+    // A write to a program that is going away fails (EPIPE) before its exit is seen; the next write says so.
+    child.stdin.on('error', (error) => (l.stdinError = error))
+    readLines(child.stdout, (text) => line('stdout', text))
+    readLines(child.stderr, (text) => {
+      line('stderr', text)
+      if (!text.trim() || skip?.test(text)) return
+      l.tail.push(text)
+      if (l.tail.length > TAIL) l.tail.shift()
+      this.log(stderrLevel(text, options?.stderr), `${name}: ${text}`)
+    })
+    return l
+  }
+}
+
+type LineListener = (stream: Stream, line: string) => void
+
+/** One program the kernel keeps running for a plugin: the kernel's side of a plugin's `Supervised`. */
+export class SupervisedProcess {
+  readonly name: string
+  readonly #spec: z.infer<typeof processSpecSchema>
+  readonly #launcher: Launcher
+  readonly #now: () => number
+  readonly #changed: () => void
+  readonly #lines = new Set<LineListener>()
+  readonly #exits = new Set<(error: Error) => void>()
+  readonly #states = new Set<(state: ProcessState, ended?: Error) => void>()
+  #state: ProcessState = 'idle'
+  #launched: Launched | undefined
+  #port: number | undefined
+  #starting: Promise<{ port?: number }> | undefined
+  /** Counts the stops, so a start still finding its port and environment knows it was called off. */
+  #stops = 0
+  /** Why it last went down, and with what lines; a restart wait refuses `ready()` with it. */
+  #failure: { message: string; error: Error } | undefined
+  /** The end of the restart wait, and the wait it was. */
+  #until = 0
+  #lastWait: number | undefined
+  #upSince: number | undefined
+  #waitTimer: NodeJS.Timeout | undefined
+  #closed = false
+
+  constructor(spec: z.infer<typeof processSpecSchema>, launcher: Launcher, changed: () => void, now: () => number) {
+    this.name = spec.name
+    this.#spec = spec
+    this.#launcher = launcher
+    this.#changed = changed
+    this.#now = now
+  }
+
+  state(): ProcessState {
+    return this.#state === 'backoff' && this.#now() >= this.#until ? 'exited' : this.#state
+  }
+
+  info(): PluginProcess {
+    const pid = this.#launched && running(this.#launched) ? this.#launched.child.pid : undefined
+    return {
+      name: this.name,
+      state: this.state(),
+      ...(pid !== undefined ? { pid } : {}),
+      ...(pid !== undefined && this.#port !== undefined ? { port: this.#port } : {}),
+      ...(this.#failure && pid === undefined ? { lastError: this.#failure.message } : {}),
+    }
+  }
+
+  ready(): Promise<{ port?: number }> {
+    if (this.#closed) return Promise.reject(new Error(`${this.name} 已随插件停止`))
+    switch (this.state()) {
+      case 'ready':
+        return Promise.resolve(this.#port === undefined ? {} : { port: this.#port })
+      case 'starting':
+        return this.#starting!
+      case 'backoff': {
+        const seconds = Math.ceil((this.#until - this.#now()) / 1000)
+        return Promise.reject(new Error(`${this.#failure!.error.message}\n${seconds} 秒后可以再启动`))
+      }
+      case 'idle':
+      case 'exited':
+        this.#starting = this.#start().finally(() => (this.#starting = undefined))
+        return this.#starting
+    }
+  }
+
+  write(line: string): void {
+    const launched = this.#launched
+    if (!launched || !running(launched)) throw new Error(`${this.name} 没有在运行`)
+    if (launched.stdinError) throw new Error(`${this.name} 不再接受输入：${launched.stdinError.message}`)
+    launched.child.stdin?.write(`${line}\n`)
+  }
+
+  onLine(listener: LineListener): () => void {
+    this.#lines.add(listener)
+    return () => this.#lines.delete(listener)
+  }
+
+  onExit(listener: (error: Error) => void): () => void {
+    this.#exits.add(listener)
+    return () => this.#exits.delete(listener)
+  }
+
+  /** Hears every change of state, with why it ended when it just did; for whoever mirrors it, such as a plugin's process. */
+  onState(listener: (state: ProcessState, ended?: Error) => void): () => void {
+    this.#states.add(listener)
+    return () => this.#states.delete(listener)
+  }
+
+  async stop(): Promise<void> {
+    this.#stops++
+    const launched = this.#launched
+    if (!launched || !running(launched)) return
+    launched.stopped = true
+    await end(launched, this.#spec.stop, (message) => this.#launcher.log('error', message))
+  }
+
+  /** Stops it for good, as its plugin stopped. */
+  close(): Promise<void> {
+    this.#closed = true
+    clearTimeout(this.#waitTimer)
+    return this.stop()
+  }
+
+  #set(state: ProcessState, ended?: Error): void {
+    this.#state = state
+    this.#changed()
+    for (const listener of this.#states) listener(state, ended)
+  }
+
+  async #start(): Promise<{ port?: number }> {
+    const spec = this.#spec
+    const stops = this.#stops
+    this.#port = undefined
+    this.#set('starting')
+    let launched: Launched
+    try {
+      const [port, env] = await Promise.all([spec.port ? freePort() : undefined, this.#launcher.environment(spec)])
+      if (stops !== this.#stops) throw this.#stopped()
+      this.#port = port
+      const args = port === undefined ? spec.args : spec.args.map((arg) => arg.replaceAll('{port}', String(port)))
+      launched = this.#launcher.launch(spec, args, env, (stream, line) => {
+        for (const listener of this.#lines) listener(stream, line)
+      })
+    } catch (error) {
+      if (stops !== this.#stops) throw error
+      // It never ran: a free port, the environment or a library could not be had.
+      throw this.#failed(`${this.name} 无法启动：${error instanceof Error ? error.message : String(error)}`, [])
+    }
+    this.#launched = launched
+    const gone = launched.ended.then((outcome) => {
+      const error = launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail)
+      for (const listener of this.#exits) listener(error)
+      return error
+    })
+    const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
+    // Readiness also ends when the program does; then why it ended is the answer.
+    if (first || !running(launched)) throw first ?? (await gone)
+    this.#upSince = this.#now()
+    this.#set('ready')
+    return this.#port === undefined ? {} : { port: this.#port }
+  }
+
+  /** Resolves once it is up as `ready` says, or it ended; it ends it when the time is up. */
+  async #readiness(launched: Launched): Promise<void> {
+    const { ready } = this.#spec
+    if (!ready) return new Promise<void>((resolve) => launched.child.once('spawn', () => resolve()))
+    const timeout = ready.timeoutMs ?? READY_TIMEOUT_MS
+    const up =
+      'line' in ready
+        ? new Promise<void>((resolve) => {
+            const pattern = new RegExp(ready.line)
+            const off = this.onLine((stream, line) => {
+              if (stream !== 'stdout' || !pattern.test(line)) return
+              off()
+              resolve()
+            })
+            void launched.ended.then(() => {
+              off()
+              resolve()
+            })
+          })
+        : this.#poll(launched, `http://127.0.0.1:${this.#port}${ready.http}`)
+    if (await within(up, timeout)) return
+    launched.ending = `${this.name} 在 ${Math.round(timeout / 1000)} 秒内没有就绪`
+    await end(launched, {}, (message) => this.#launcher.log('error', message))
+  }
+
+  /** Asks `url` every READY_POLL_MS until it answers 2xx, or the program ended. */
+  async #poll(launched: Launched, url: string): Promise<void> {
+    while (running(launched) && launched.ending === undefined) {
+      const ok = await fetch(url, { signal: AbortSignal.timeout(READY_REQUEST_MS) }).then(
+        (response) => response.ok,
+        // Not listening yet, or not answering yet: it is asked again.
+        () => false,
+      )
+      if (ok) return
+      await within(launched.ended, READY_POLL_MS)
+    }
+  }
+
+  /** It stopped on request: idle, until the next `ready()`. */
+  #stopped(): Error {
+    const error = new Error(`${this.name} 已停止`)
+    this.#upSince = undefined
+    this.#set('idle', error)
+    return error
+  }
+
+  /** It went down by itself, or failed to start; with a restart policy, `ready()` waits out the next wait. */
+  #failed(message: string, tail: readonly string[]): Error {
+    const now = this.#now()
+    const error = withTail(message, tail)
+    this.#failure = { message, error }
+    this.#launcher.log('warn', message)
+    const restart = this.#spec.restart && { ...RESTART, ...this.#spec.restart }
+    const stable = restart !== undefined && this.#upSince !== undefined && now - this.#upSince >= restart.stableMs
+    this.#upSince = undefined
+    if (!restart || this.#closed) {
+      this.#set('exited', error)
+      return error
+    }
+    const wait = this.#lastWait === undefined || stable ? restart.initialMs : Math.min(this.#lastWait * 2, restart.maxMs)
+    this.#lastWait = wait
+    this.#until = now + wait
+    clearTimeout(this.#waitTimer)
+    // Tells settings and the plugin once it may start again; nothing needs to wait for that.
+    this.#waitTimer = setTimeout(() => this.#set('exited'), wait).unref()
+    this.#set('backoff', error)
+    return error
+  }
+}
+
+/** What a plugin can stop of what runs for it. */
+interface Entry {
+  close(): Promise<void>
+}
+
+/** Runs and stops the programs of every plugin. */
+export class ProcessSupervisor {
+  readonly #deps: ProcessDeps
+  readonly #now: () => number
+  /** Each plugin's programs, by the handle its process gave them. */
+  readonly #owners = new Map<string, Map<string, Entry>>()
+  /** A plugin's programs being stopped, which another stop waits for too. */
+  readonly #stopping = new Map<string, Promise<void>>()
+
+  constructor(deps: ProcessDeps) {
+    this.#deps = deps
+    this.#now = deps.now ?? Date.now
+  }
+
+  #add(owner: string, handle: string, entry: Entry): void {
+    const entries = this.#owners.get(owner) ?? new Map<string, Entry>()
+    if (entries.has(handle)) throw new Error(`进程 ${handle} 已经存在`)
+    entries.set(handle, entry)
+    this.#owners.set(owner, entries)
+  }
+
+  /** The program `handle` of `owner`'s; undefined when it has none of that handle, or it ended. */
+  get(owner: string, handle: string): SupervisedProcess | undefined {
+    const entry = this.#owners.get(owner)?.get(handle)
+    return entry instanceof SupervisedProcess ? entry : undefined
+  }
+
+  /** A program to keep running for `owner`; nothing starts until its `ready()`. */
+  supervise(owner: ProcessOwner, handle: string, spec: z.infer<typeof processSpecSchema>): SupervisedProcess {
+    const supervised = new SupervisedProcess(spec, new Launcher(this.#deps, owner), () => this.#deps.changed(owner.id), this.#now)
+    this.#add(owner.id, handle, supervised)
+    this.#deps.changed(owner.id)
+    return supervised
+  }
+
+  /**
+   * Runs a program for `owner` to its end, `line` hearing what it writes; `stop(owner, handle)` ends it early. Rejects
+   * only when it could not be started.
+   */
+  async run(
+    owner: ProcessOwner,
+    handle: string,
+    spec: z.infer<typeof runSpecSchema>,
+    line: (stream: Stream, line: string) => void,
+  ): Promise<{ code: number | null; tail: string[] }> {
+    const launcher = new Launcher(this.#deps, owner)
+    let launched: Launched | undefined
+    let ended = false
+    const stop = async () => {
+      ended = true
+      if (launched) await end(launched, spec.stop, (message) => launcher.log('error', message))
+    }
+    const entry: Entry = { close: stop }
+    this.#add(owner.id, handle, entry)
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const env = await launcher.environment(spec)
+      if (ended) return { code: null, tail: [] }
+      launched = launcher.launch(spec, spec.args, env, line)
+      if (spec.timeoutMs !== undefined) timer = setTimeout(() => void stop(), spec.timeoutMs)
+      const outcome = await launched.ended
+      if (outcome.error) throw new Error(endedText(spec.name, outcome))
+      return { code: outcome.code, tail: [...launched.tail] }
+    } finally {
+      clearTimeout(timer)
+      if (this.#owners.get(owner.id)?.get(handle) === entry) this.#owners.get(owner.id)!.delete(handle)
+    }
+  }
+
+  /** Stops `owner`'s program `handle`, kept running or run to its end; one it does not have is done already. */
+  async stop(owner: string, handle: string): Promise<void> {
+    const entry = this.#owners.get(owner)?.get(handle)
+    if (entry instanceof SupervisedProcess) await entry.stop()
+    else await entry?.close()
+  }
+
+  /** `owner`'s supervised programs, for settings. */
+  list(owner: string): PluginProcess[] {
+    return [...(this.#owners.get(owner)?.values() ?? [])].flatMap((e) => (e instanceof SupervisedProcess ? [e.info()] : []))
+  }
+
+  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited. */
+  stopOwner(owner: string): Promise<void> {
+    const entries = this.#owners.get(owner)
+    this.#owners.delete(owner)
+    const before = this.#stopping.get(owner)
+    if (!entries?.size) return before ?? Promise.resolve()
+    this.#deps.changed(owner)
+    const all = Promise.all([before, ...[...entries.values()].map((e) => e.close())]).then(() => undefined)
+    this.#stopping.set(owner, all)
+    void all.then(() => this.#stopping.get(owner) === all && this.#stopping.delete(owner))
+    return all
+  }
+
+  /** Stops every program of every plugin. */
+  async close(): Promise<void> {
+    await Promise.all([...this.#owners.keys()].map((owner) => this.stopOwner(owner)))
+    await Promise.all(this.#stopping.values())
+  }
+}

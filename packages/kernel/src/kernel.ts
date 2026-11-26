@@ -31,6 +31,7 @@ import { openSession } from './openSession'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
 import { PluginManager } from './pluginManager'
+import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
 import { Remote, type Listener } from './remote'
@@ -248,6 +249,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
+  const processes = new ProcessSupervisor({
+    log: (source, level, message) => logs.add(source, level, message),
+    net: network,
+    components,
+    changed: () => emit('plugins', plugins.info()),
+  })
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
@@ -262,6 +269,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     queue,
     contributions,
     steps,
+    processes,
     net,
     execute: (invocation) => current().bus.execute(invocation),
     changed: (info) => emit('plugins', info),
