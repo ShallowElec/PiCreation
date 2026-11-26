@@ -8,7 +8,7 @@ import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import { othersOf } from '../RecipeBar'
-import { NOTHING } from './usePointerGestures'
+import { NOTHING } from './useScene'
 
 const draftRect = (d: act.Draft): Rect => {
   const h = (act.NODE_SIZE * d.recipe.height) / d.recipe.width
