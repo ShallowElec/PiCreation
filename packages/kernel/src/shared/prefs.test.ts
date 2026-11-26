@@ -14,3 +14,11 @@ it.each(['http://user:pw@127.0.0.1:7890', 'http://user@127.0.0.1:7890'])(
     expect(net(proxy)).toBe(false)
   },
 )
+
+it.each([
+  ['auto', true],
+  ['off', true],
+  ['fastest', false],
+])('takes %j as the mirror setting: %s', (mirrors, taken) => {
+  expect(netSchema.safeParse({ proxy: '', bandwidth: 0, parallel: 2, mirrors }).success).toBe(taken)
+})

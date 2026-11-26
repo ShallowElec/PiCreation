@@ -14,7 +14,7 @@ export function applyNet({ net, network, plugins, queue, proxyChanged }: KernelP
 }
 
 export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCalls> {
-  const { queue, prefs, emit, net } = parts
+  const { queue, prefs, emit, net, network } = parts
   return {
     pauseDownload: (id) => queue.pause(id),
     resumeDownload: (id) => queue.resume(id),
@@ -24,7 +24,8 @@ export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCa
       const before = net()
       await prefs.update({ net: settings })
       applyNet(parts, before)
-      emit('downloads', { downloads: queue.list(), net: net() })
+      emit('downloads', { downloads: queue.list(), net: net(), upstreams: network.status() })
     },
+    probeMirrors: () => network.probe(),
   }
 }

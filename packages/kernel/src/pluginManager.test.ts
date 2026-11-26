@@ -93,7 +93,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
     queue: new Downloads(
       join(data, 'downloads.json'),
       { changed: () => {}, finished: async () => {}, error: () => {} },
-      new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET }),
+      new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} }),
     ),
     contributions,
     net: () => DEFAULT_NET,

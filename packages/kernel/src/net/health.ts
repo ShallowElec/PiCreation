@@ -35,6 +35,8 @@ export interface Speed {
 interface Key {
   bytesPerSecond?: number
   measuredAt?: number
+  /** When `measure` last found the source without its probe file; it waits out the TTL then, as after a speed. */
+  lackedAt?: number
   /** Failures since the last success. */
   failures: number
   until?: number
@@ -48,6 +50,7 @@ export class Health {
   readonly #now: () => number
   readonly #fetch: typeof fetch
   readonly #keys = new Map<string, Key>()
+  readonly #measuring = new Map<string, Promise<boolean>>()
 
   constructor(deps: { now?: () => number; fetch?: typeof fetch } = {}) {
     this.#now = deps.now ?? Date.now
@@ -100,9 +103,28 @@ export class Health {
     }
   }
 
-  /** Probes `url` once on behalf of `via`; true when it sent its sample, of a file of `expectedSize` when given. */
-  async measure(via: string, url: string, expectedSize?: number, signal?: AbortSignal): Promise<boolean> {
-    return (await this.#probe({ url, via }, expectedSize, signal)) === 'ok'
+  /**
+   * Probes `via` on `url`, a file it serves, unless it was measured or found without the file within the TTL, or cools
+   * down; `again` probes it regardless, as when the user asks. Callers for a `via` already being probed share that
+   * probe. True when it learned a speed or a failure, which `speed` then tells.
+   */
+  measure(via: string, url: string, again = false): Promise<boolean> {
+    const lacked = this.#keys.get(via)?.lackedAt
+    if (!again && (this.#cooling(via) || !this.#stale(via) || (lacked !== undefined && this.#within(lacked)))) {
+      return Promise.resolve(false)
+    }
+    let measuring = this.#measuring.get(via)
+    if (!measuring) {
+      measuring = this.#probe({ url, via }, undefined, undefined)
+        .then((probe) => {
+          if (probe !== 'lacks') return true
+          this.#key(via).lackedAt = this.#now()
+          return false
+        })
+        .finally(() => this.#measuring.delete(via))
+      this.#measuring.set(via, measuring)
+    }
+    return measuring
   }
 
   async #probe(source: Source, size: number | undefined, signal: AbortSignal | undefined): Promise<Probe> {
@@ -163,7 +185,12 @@ export class Health {
 
   #stale(via: string): boolean {
     const at = this.#keys.get(via)?.measuredAt
-    return at === undefined || this.#now() - at >= TTL
+    return at === undefined || !this.#within(at)
+  }
+
+  /** Whether `at` is recent enough to still count. */
+  #within(at: number): boolean {
+    return this.#now() - at < TTL
   }
 
   #until(source: Source): number {
