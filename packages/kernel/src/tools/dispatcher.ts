@@ -1,0 +1,205 @@
+/**
+ * Every tool call, from the built-in agent and from MCP, passes here: the tool is looked up, its arguments are checked
+ * and their handles resolved, and its effect is held to what the caller may do before it runs. This is the first of two
+ * lines: the bus refuses the deletes of any actor but the person that carry no grant, and only this dispatcher issues
+ * grants, once a plan or the person approved, so a call that comes around it is still stopped.
+ */
+import type { Actor, Effect } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
+import { z } from 'zod'
+import type { Grants } from '../permissions'
+import type { Session } from '../session'
+import type { Allowance, SpendGate } from '../spend'
+import type { AskAnswer, AskRequest } from '../shared/ask'
+import { readImage } from '../shared/image'
+import { KernelError } from '../shared/rpc'
+import { Handles, resolveHandles } from './handles'
+import type { Audience, CallerContext, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
+
+/** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
+export type Tier = 'read' | 'edit' | 'run'
+
+export interface Scope {
+  audience: Audience
+  tier: Tier
+  /** What the caller may spend on runs without asking. */
+  allowance?: Allowance
+}
+
+/** What the person approved for a turn: what it may spend, and the pictures it may delete without asking again. */
+export interface ApprovedPlan {
+  turn: string
+  cap: Cost
+  destructive: string[]
+}
+
+export interface DispatcherOptions {
+  registry: ToolRegistry
+  /** The open project's session; throws when none is open. */
+  session(): Session
+  /** The grants the session's bus checks. */
+  grants: Grants
+  spend: Pick<SpendGate, 'run'>
+  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
+  /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
+  error(message: string): void
+}
+
+/** What a result may hold: past this, a model's context fills with one answer. */
+const MAX_TEXT = 8000
+const MAX_IMAGES = 2
+
+const RANK: Record<Tier, number> = { read: 0, edit: 1, run: 2 }
+
+/** The tier a call of `effect` needs; a delete is an edit that the person or the plan must also approve. */
+const NEEDS: Record<Effect, Tier> = { read: 'read', edit: 'edit', destructive: 'edit', run: 'run' }
+
+/** Why a destructive call did not run, by how its question ended, for the model. */
+const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
+  decline: 'The person declined. Do not try again unless they ask for it.',
+  cancel: 'The question was cancelled.',
+  timeout: 'Nobody answered in time.',
+  unavailable: 'No page is open to ask the person; include these in a plan they approve first.',
+}
+
+export class Dispatcher {
+  readonly #options: DispatcherOptions
+  /** Handles per actor, per open project: a handle of one project means nothing in the next. */
+  readonly #handles = new WeakMap<Session, Map<Actor, Handles>>()
+
+  constructor(options: DispatcherOptions) {
+    this.#options = options
+  }
+
+  /** Calls tool `name` with `rawArgs` as the model gave them. Never rejects: whatever goes wrong is an error result. */
+  async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, plan?: ApprovedPlan): Promise<ToolResult> {
+    try {
+      return await this.#call(name, rawArgs, caller, scope, plan)
+    } catch (error) {
+      if (error instanceof KernelError) return { text: error.message, isError: true }
+      const message = error instanceof Error ? error.message : String(error)
+      this.#options.error(`tool ${name} failed: ${message}`)
+      return { text: `${name} failed: ${message}`, isError: true }
+    }
+  }
+
+  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, plan: ApprovedPlan | undefined): Promise<ToolResult> {
+    const { registry, grants } = this.#options
+    const def = registry.get(name)
+    if (!def || !registry.list(scope.audience).includes(def)) {
+      const names = registry
+        .list(scope.audience)
+        .map((d) => d.name)
+        .join(', ')
+      throw new KernelError('not-found', `There is no tool ${name}. The tools are: ${names}.`)
+    }
+    // Checked before the arguments, so a model is never asked to fix a call it may not make at all.
+    if (RANK[scope.tier] < RANK[NEEDS[def.effect]])
+      throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
+    const session = this.#options.session()
+    const handles = this.#handlesOf(session, caller.actor)
+    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles))
+    if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
+    const args = parsed.data
+    let approved = false
+    const ctx: ToolContext = {
+      ...caller,
+      session,
+      handles,
+      grant(command) {
+        // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.
+        if (!approved || session.effectOf(command) !== 'destructive') throw new Error(`no approval to grant ${command}`)
+        return grants.issue(caller.actor, command)
+      },
+      spend: (request) => {
+        if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
+        return this.#options.spend.run(
+          { ...request, actor: caller.actor, ...turnOf(caller), ...(caller.client ? { client: caller.client } : {}) },
+          scope.allowance,
+        )
+      },
+    }
+    const targets = def.targets?.(args, ctx) ?? []
+    if (def.effect === 'destructive') {
+      // A tool that names no targets is approved for nothing in particular, so it always asks.
+      const planned =
+        plan !== undefined && plan.turn === caller.turn && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
+      if (!planned) {
+        const answer = await this.#options.ask(question(def, targets, caller, session), caller.signal)
+        if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
+      }
+      approved = true
+    }
+    const result = await def.run(args, ctx)
+    // Every call goes in the turn's receipt. It costs nothing of its own here: what its runs spend is in their entries.
+    session.ledger
+      .add({
+        at: Date.now(),
+        actor: caller.actor,
+        ...turnOf(caller),
+        kind: 'tool',
+        title: def.title,
+        ...(targets.length ? { targets } : {}),
+        cost: [],
+        estimated: false,
+      })
+      .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
+    return cap(def, registry.schema(def), args, result)
+  }
+
+  #handlesOf(session: Session, actor: Actor): Handles {
+    const byActor = this.#handles.get(session) ?? new Map<Actor, Handles>()
+    this.#handles.set(session, byActor)
+    const handles = byActor.get(actor) ?? new Handles()
+    byActor.set(actor, handles)
+    return handles
+  }
+}
+
+const turnOf = ({ turn }: CallerContext): { turn?: string } => (turn === undefined ? {} : { turn })
+
+const VERB: Record<Effect, string> = {
+  read: 'reads the project',
+  edit: 'edits the project',
+  destructive: 'deletes from the project',
+  run: 'starts runs',
+}
+
+/** The question a destructive call puts to the person: what the agent wants to do, to which pictures. */
+function question(def: ToolDef, targets: string[], { actor, client }: CallerContext, session: Session): AskRequest {
+  const external = actor.startsWith('external:')
+  const label = external ? '外部 Agent' : 'Agent'
+  const names = targets.map((id) => {
+    const node = session.bus.document.nodes[id]
+    const name = node && (readImage(node)?.name ?? node.params.name)
+    return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名的图'
+  })
+  return {
+    title: `${label}想${def.title}`,
+    ...(names.length ? { details: names.map((text) => ({ type: 'text' as const, text })) } : {}),
+    accept: '允许',
+    decline: '不允许',
+    danger: true,
+    origin: { kind: external ? 'external' : 'agent', label, ...(targets[0] === undefined ? {} : { node: targets[0] }) },
+    ...(client === undefined ? {} : { client }),
+  }
+}
+
+/**
+ * `result` cut to what a model's context can take. The hint says how to get the rest: the next page when the tool
+ * takes a `page`, else a call that asks for less.
+ */
+function cap(def: ToolDef, schema: JsonSchema, args: unknown, result: ToolResult): ToolResult {
+  const images = result.images ?? []
+  const left: string[] = []
+  if (result.text.length > MAX_TEXT) left.push(`${result.text.length - MAX_TEXT} more characters`)
+  if (images.length > MAX_IMAGES) left.push(`${images.length - MAX_IMAGES} more images`)
+  if (!left.length) return result
+  const page = typeof args === 'object' && args !== null && 'page' in args && typeof args.page === 'number' ? args.page : 1
+  const next = schema.properties?.page ? `again with page: ${page + 1} for the rest` : 'again asking for less'
+  return {
+    ...result,
+    text: `${result.text.slice(0, MAX_TEXT)}\n[Cut short: ${left.join(' and ')} left out. Call ${def.name} ${next}.]`,
+    ...(result.images ? { images: images.slice(0, MAX_IMAGES) } : {}),
+  }
+}

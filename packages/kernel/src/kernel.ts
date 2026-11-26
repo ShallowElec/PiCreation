@@ -70,6 +70,8 @@ import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
+import { Dispatcher } from './tools/dispatcher'
+import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
@@ -288,6 +290,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const grants = new Grants()
   const spend = new SpendGate({ session: current, budget: () => preferences().budget, ask: (request) => asks.ask(request) })
+  const tools = new ToolRegistry()
+  const dispatcher = new Dispatcher({
+    registry: tools,
+    session: current,
+    grants,
+    spend,
+    ask: (request, signal) => asks.ask(request, signal),
+    error: (message) => logs.add('kernel', 'error', message),
+  })
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
@@ -358,6 +369,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     remote,
     grants,
     spend,
+    tools,
+    dispatcher,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
     network,
