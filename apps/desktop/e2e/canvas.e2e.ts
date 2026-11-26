@@ -633,3 +633,28 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     await app.close()
   }
 })
+
+test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by their values', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '海边的灯塔')
+    await expect(node(window, '海边的灯塔')).toBeVisible()
+    const bar = window.locator('.bar')
+    await bar.getByRole('button', { name: '扫描' }).click()
+    await bar.getByLabel('横轴的值').fill('3, 5')
+    await bar.getByTitle('纵轴扫描什么').click()
+    await window.getByRole('menuitemradio', { name: '种子' }).click()
+    await bar.getByLabel('纵轴的值').fill('1, 2')
+    await expect(bar.locator('.sweep-foot')).toContainText('2 × 2 = 4 张')
+    await bar.getByRole('button', { name: '生成网格' }).click()
+
+    await expect(window.locator('.frame .frame-name')).toHaveText('扫描：CFG × 种子')
+    await expect(window.locator('.node')).toHaveCount(5)
+    // Runs go one at a time, so the last of four lands after about four fake runs.
+    for (const name of ['CFG 3 · 种子 1', 'CFG 5 · 种子 1', 'CFG 3 · 种子 2', 'CFG 5 · 种子 2'])
+      await expect(node(window, name)).toBeVisible({ timeout: 20_000 })
+  } finally {
+    await app.close()
+  }
+})

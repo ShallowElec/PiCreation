@@ -12,7 +12,10 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { FRAME, frameBox, readFrame, type FrameParams } from '@picreation/kernel/shared/frame'
+import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'
+import type { Rect } from '../canvas/camera'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { Store } from '../store'
 import { connect, createdId, failed, send } from './commands'
@@ -151,4 +154,52 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
   return (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
+}
+
+/** The room between a sweep's cells, and around them inside its frame, in world units. */
+const SWEEP_GAP = 40
+
+/**
+ * Makes a sweep of picture `id`: a frame named `title` beside it, holding a picture for each cell at its row and
+ * column, each with the source's inputs, added as one undo step and started. The budget weighs all the cells before any
+ * is added, so a sweep declined adds nothing. Returns the frame and its box, or null when nothing was made.
+ */
+export async function createSweep(store: Store, id: string, cells: Cell[], title: string): Promise<{ frame: string; box: Rect } | null> {
+  await store.caughtUp()
+  const { doc } = store.state
+  const node = doc.nodes[id]
+  const p = readImage(node)
+  if (!node || !p?.recipe || !cells.length) return null
+  // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
+  const heightOf = (r: Recipe) => (p.size * r.height) / r.width
+  const cellH = Math.max(...cells.map((c) => heightOf(c.recipe)))
+  const cols = Math.max(...cells.map((c) => c.col)) + 1
+  const rows = Math.max(...cells.map((c) => c.row)) + 1
+  const w = cols * p.size + (cols + 1) * SWEEP_GAP
+  const h = rows * cellH + (rows + 1) * SWEEP_GAP
+  // Clear of frames too: a picture whose middle fell inside another frame would belong to both.
+  const frames = Object.values(doc.nodes).flatMap((n) => {
+    const f = readFrame(n)
+    return f ? [frameBox(n, f)] : []
+  })
+  const at = besides(nodeRect(node, p), { w, h }, [...allRects(store), ...frames])
+  const granted = await started([], { planned: cells.map((c) => ({ on: id, recipe: c.recipe })) })
+  if (!granted) return null
+  const frame: FrameParams = { name: title, w, h, collapsed: false }
+  const pictures = cells.map((c, i) => {
+    const params: ImageParams = { name: c.name, recipe: c.recipe, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+    const position = {
+      x: at.x + SWEEP_GAP + c.col * (p.size + SWEEP_GAP),
+      y: at.y + SWEEP_GAP + c.row * (cellH + SWEEP_GAP) + (cellH - heightOf(c.recipe)) / 2,
+    }
+    return { key: `cell-${i}`, type: IMAGE, position, params }
+  })
+  const inputs = Object.values(doc.edges).filter((e) => e.to.node === id)
+  const edges = pictures.flatMap(({ key }) => inputs.map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })))
+  const outcome = await send('canvas.paste', { nodes: [{ key: 'frame', type: FRAME, position: at, params: frame }, ...pictures], edges })
+  if (!outcome.ok) return null
+  const [made, ...ids] = (outcome.result as { ids: string[] }).ids
+  if (!made) return null
+  await started(ids, granted.grant ? { grant: granted.grant } : undefined)
+  return { frame: made, box: { ...at, w, h } }
 }

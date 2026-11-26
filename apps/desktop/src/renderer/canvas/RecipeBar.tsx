@@ -28,6 +28,7 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
+import type { Cell } from '@picreation/kernel/shared/sweep'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -37,6 +38,7 @@ import { shell } from '../shell'
 import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
+import { SweepFields } from './SweepFields'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -101,6 +103,8 @@ interface BarProps {
   lastSeed?: number
   /** Opens a plugin's settings, to fill in what its backend needs. */
   onKeys(plugin: string): void
+  /** The 扫描 chip, for a picture on the canvas, and its fields, shown under the chips while it is on. */
+  sweep?: { on: boolean; toggle(): void; fields: ReactNode }
 }
 
 /**
@@ -236,6 +240,7 @@ function Bar({
   actions,
   lastSeed,
   onKeys,
+  sweep,
 }: BarProps) {
   const [negative, setNegative] = useState(false)
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -449,7 +454,18 @@ function Bar({
             + 不要出现
           </button>
         )}
+        {sweep && (
+          <button
+            className="chip quiet"
+            aria-pressed={sweep.on}
+            title="按一两个参数的几个值各生成一张，排成网格对比"
+            onClick={sweep.toggle}
+          >
+            扫描
+          </button>
+        )}
       </div>
+      {sweep?.on && sweep.fields}
       <div className="bar-foot">
         <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
         <div className="bar-actions">{actions}</div>
@@ -616,6 +632,7 @@ export function NodeBar({
   also,
   setAlso,
   onModels,
+  onSweep,
 }: {
   store: Store
   id: string
@@ -630,6 +647,8 @@ export function NodeBar({
   setAlso(also: act.ModelPick[]): void
   /** Runs the picture and makes its recipe with each of `others` too. */
   onModels(others: act.ModelPick[]): void
+  /** Makes the picture's sweep grid of `cells`, in a frame named `title`. */
+  onSweep(cells: Cell[], title: string): void
 }) {
   const depthView = useStore(store, (s) => s.preferences.depthView)
   const doc = useStore(store, (s) => s.doc)
@@ -647,6 +666,7 @@ export function NodeBar({
     : []
   const check = useCheck(store, id, others)
   const [renaming, setRenaming] = useState(false)
+  const [sweeping, setSweeping] = useState(false)
   if (!p) return null
   const result = currentResult(p)
   const fresh = freshness(doc, id)
@@ -738,6 +758,7 @@ export function NodeBar({
     )
   }
 
+  const roles = inputEdges(doc, id).map((e) => e.role)
   const inputs = inputEdges(doc, id).map(({ edge, role }) => {
     const source = readImage(doc.nodes[edge.from.node])
     const r = source && currentResult(source)
@@ -761,6 +782,11 @@ export function NodeBar({
       results={results}
       status={withCheck(statusOf(run, fresh), check, busy, p.recipe.count)}
       lastSeed={result?.made?.seed}
+      sweep={{
+        on: sweeping,
+        toggle: () => setSweeping(!sweeping),
+        fields: <SweepFields recipe={p.recipe} backend={backend} roles={roles} check={check?.[0]?.result} create={onSweep} />,
+      }}
       details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={
         <>
