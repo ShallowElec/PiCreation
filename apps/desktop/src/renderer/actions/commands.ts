@@ -144,7 +144,7 @@ export const remove = (ids: string[]) => send('node.delete', { ids })
 /** Tidies `target` (canvas/tidy.ts) as one undoable step, or says why it cannot. */
 export function tidy(doc: ProjectDocument, target: TidyTarget): void {
   const moves = tidyMoves(doc, target)
-  if (!moves) toast('分组放不下整理后的图片，先把分组拉大一些')
+  if (!moves) toast('整理会让图片移进或移出分组，所以没有整理。分组放不下时，先把它拉大一些')
   else if (moves.length) void move(moves)
 }
 

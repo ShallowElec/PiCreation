@@ -4,7 +4,7 @@
  * Pure, so an Agent tool can tidy as the canvas does.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
+import { membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 import { bounds, cardRect, nodeRect } from './geometry'
@@ -115,58 +115,90 @@ const drawn = (node: NodeRecord): Rect | null => {
 }
 
 /**
- * The moves that tidy `target` in `doc`, leaving out what stays where it is. A frame among the nodes is laid out as one
- * block and carries what is in it along, as dragging it does, so tidying the canvas keeps every group whole; a frame
- * inside a larger one goes with the larger. Null when a frame's pictures, tidied, would not fit in it, since those
- * falling out would leave the group.
+ * A frame's full area, folded or not: it decides the frame's members, so a folded frame laid out as its small card
+ * would have what is put beside it land in that area and join the group.
  */
-export function tidyMoves(doc: ProjectDocument, target: TidyTarget): Move[] | null {
-  const edges = Object.values(doc.edges).map((e) => ({ from: e.from.node, to: e.to.node }))
-  const unchanged = (m: Move) => {
-    const at = doc.nodes[m.id]?.position
-    return at?.x === m.position.x && at.y === m.position.y
-  }
-  if (typeof target === 'object' && 'frame' in target) {
-    const node = doc.nodes[target.frame]
-    const f = readFrame(node)
-    if (!node || !f) return []
-    const box = { ...node.position, w: f.w, h: f.h }
-    const items = membersOf(doc, target.frame, drawn).map((id) => ({ id, rect: drawn(doc.nodes[id]!)! }))
-    const size = new Map(items.map((i) => [i.id, i.rect]))
-    const moves = tidy(items, edges, box)
-    const fits = moves.every((m) => middleIn({ ...size.get(m.id)!, ...m.position }, box))
-    return fits ? moves.filter((m) => !unchanged(m)) : null
-  }
+const areaOf = (doc: ProjectDocument, id: string): Rect | null => {
+  const node = doc.nodes[id]
+  const f = readFrame(node)
+  return node && f ? { ...node.position, w: f.w, h: f.h } : null
+}
 
-  const ids = target === 'canvas' ? Object.keys(doc.nodes) : target.ids
+/** Whether frame area `inner` is inside `outer`: smaller, so that of two frames each holding the other's middle, one is. */
+const nests = (inner: Rect, outer: Rect) => inner.w * inner.h < outer.w * outer.h && middleIn(inner, outer)
+
+/** What lies in frame `frame`: its members, and the frames inside it. */
+function lyingIn(doc: ProjectDocument, frame: string, area: Rect): string[] {
+  const frames = Object.keys(doc.nodes).filter((id) => {
+    const inner = areaOf(doc, id)
+    return inner !== null && nests(inner, area)
+  })
+  return [...membersOf(doc, frame, drawn), ...frames]
+}
+
+/**
+ * Room for selected `pieces` that all lie in one frame (the innermost, when frames nest): from where they start to the
+ * frame's right edge less its margin, so they wrap inside it. None when they do not share a frame.
+ */
+function roomFor(doc: ProjectDocument, ids: readonly string[], pieces: readonly { rect: Rect }[]): Rect | undefined {
+  const picked = new Set(ids)
+  const holder = Object.keys(doc.nodes)
+    .flatMap((id) => {
+      const area = picked.has(id) ? null : areaOf(doc, id)
+      return area && lyingIn(doc, id, area).filter((m) => picked.has(m)).length === picked.size ? [area] : []
+    })
+    .sort((a, b) => a.w * a.h - b.w * b.h)[0]
+  const start = bounds(pieces.map((p) => p.rect))
+  if (!holder || !start) return undefined
+  // `tidy` starts a margin inside the box it is given, so the box starts a margin before the pieces.
+  const x = start.x - PAD
+  const y = start.y - PAD
+  return { x, y, w: holder.x + holder.w - x, h: holder.y + holder.h - y }
+}
+
+/** Whether every frame has the same members once `moves` are made. */
+function keepsGroups(doc: ProjectDocument, moves: readonly Move[]): boolean {
+  const after: ProjectDocument = {
+    ...doc,
+    nodes: { ...doc.nodes, ...Object.fromEntries(moves.map((m) => [m.id, { ...doc.nodes[m.id]!, position: m.position }])) },
+  }
+  const members = (d: ProjectDocument, id: string) => membersOf(d, id, drawn).sort().join()
+  return Object.keys(doc.nodes).every((id) => !readFrame(doc.nodes[id]) || members(doc, id) === members(after, id))
+}
+
+/**
+ * Lays `ids` out with `tidy`, in the room `within` gives the blocks, if any. A frame among them is one block, by its
+ * full area, and carries what is in it along, as dragging it does, so every group stays whole; a frame inside a larger
+ * one goes with the larger.
+ */
+function arrange(
+  doc: ProjectDocument,
+  ids: readonly string[],
+  within?: (pieces: readonly { rect: Rect }[]) => Rect | undefined,
+): Move[] | null {
   // The outermost frame first, so it claims what is in the frames inside it too.
   const frames = ids
     .flatMap((id) => {
-      const node = doc.nodes[id]
-      const f = readFrame(node)
-      return node && f ? [{ id, area: { ...node.position, w: f.w, h: f.h } }] : []
+      const area = areaOf(doc, id)
+      return area ? [{ id, area }] : []
     })
     .sort((a, b) => b.area.w * b.area.h - a.area.w * a.area.h)
   const carrier = new Map<string, string>()
   for (const { id, area } of frames) {
     if (carrier.has(id)) continue
-    const inner = frames.filter((o) => o.id !== id && middleIn(o.area, area))
+    const inner = frames.filter((o) => nests(o.area, area))
     for (const m of [...membersOf(doc, id, drawn), ...inner.map((o) => o.id)]) if (!carrier.has(m)) carrier.set(m, id)
   }
   const pieces = ids.flatMap((id) => {
     const node = doc.nodes[id]
     if (!node || carrier.has(id)) return []
-    const f = readFrame(node)
-    const rect = f ? frameBox(node, f) : drawn(node)
+    const rect = areaOf(doc, id) ?? drawn(node)
     return rect ? [{ id, rect }] : []
   })
   const lift = (id: string) => carrier.get(id) ?? id
-  const moves = tidy(
-    pieces,
-    edges.map((e) => ({ from: lift(e.from), to: lift(e.to) })),
-  )
+  const edges = Object.values(doc.edges).map((e) => ({ from: lift(e.from.node), to: lift(e.to.node) }))
   const carried = Map.groupBy(carrier.keys(), (id) => carrier.get(id)!)
-  return moves
+  const moves = tidy(pieces, edges, within?.(pieces))
     .flatMap((m) => {
       const from = doc.nodes[m.id]!.position
       const dx = m.position.x - from.x
@@ -177,5 +209,21 @@ export function tidyMoves(doc: ProjectDocument, target: TidyTarget): Move[] | nu
       })
       return [m, ...along]
     })
-    .filter((m) => !unchanged(m))
+    .filter((m) => {
+      const at = doc.nodes[m.id]!.position
+      return at.x !== m.position.x || at.y !== m.position.y
+    })
+  return keepsGroups(doc, moves) ? moves : null
+}
+
+/**
+ * The moves that tidy `target` in `doc`, leaving out what stays where it is. A frame's pictures, or selected ones that
+ * share a frame, wrap at its width. Null when the moves would take a picture out of a frame or put one in, as when a
+ * frame's pictures, tidied, would not fit in it.
+ */
+export function tidyMoves(doc: ProjectDocument, target: TidyTarget): Move[] | null {
+  if (target === 'canvas') return arrange(doc, Object.keys(doc.nodes))
+  if ('ids' in target) return arrange(doc, target.ids, (pieces) => roomFor(doc, target.ids, pieces))
+  const area = areaOf(doc, target.frame)
+  return area ? arrange(doc, lyingIn(doc, target.frame, area), () => area) : []
 }

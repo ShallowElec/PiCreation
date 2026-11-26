@@ -20,14 +20,18 @@ const item = (id: string, x: number, y: number, w = 200, h = 150) => ({ id, rect
 const placed = (items: { id: string; rect: Rect }[], moves: Move[]) =>
   moves.map((m) => ({ ...items.find((i) => i.id === m.id)!.rect, ...m.position }))
 
-/** Nodes no plugin draws, which the canvas shows as cards of one size; frames as `[x, y, w, h]`. */
-function docOf(cards: Record<string, [number, number]>, frames: Record<string, [number, number, number, number]> = {}): ProjectDocument {
+/** Nodes no plugin draws, which the canvas shows as 240 × 160 cards; frames as `[x, y, w, h, collapsed?]`. */
+function docOf(
+  cards: Record<string, [number, number]>,
+  frames: Record<string, [number, number, number, number, boolean?]> = {},
+): ProjectDocument {
   const nodes: Record<string, NodeRecord> = {}
   for (const [id, [x, y]] of Object.entries(cards)) nodes[id] = { id, type: 'acme.note', position: { x, y }, params: {} }
-  for (const [id, [x, y, w, h]] of Object.entries(frames))
-    nodes[id] = { id, type: 'frame', position: { x, y }, params: { name: id, w, h, collapsed: false } }
+  for (const [id, [x, y, w, h, collapsed = false]] of Object.entries(frames))
+    nodes[id] = { id, type: 'frame', position: { x, y }, params: { name: id, w, h, collapsed } }
   return { nodes, edges: {} }
 }
+const groups = (doc: ProjectDocument, frames: string[]) => frames.map((f) => membersOf(doc, f, cardRect).sort())
 const applied = (doc: ProjectDocument, moves: Move[]): ProjectDocument => ({
   ...doc,
   nodes: { ...doc.nodes, ...Object.fromEntries(moves.map((m) => [m.id, { ...doc.nodes[m.id]!, position: m.position }])) },
@@ -82,5 +86,34 @@ describe('tidyMoves', () => {
     const { x, y } = after.nodes.f!.position
     expect(after.nodes.inside!.position).toEqual({ x: x + 100, y: y + 100 })
     expect(x).not.toBe(2000)
+  })
+
+  it('keeps what is laid out beside a folded frame out of its group', () => {
+    const doc = docOf({ inside: [100, 2100], loose: [0, 3000] }, { f: [0, 2000, 1000, 800, true] })
+    const moves = tidyMoves(doc, 'canvas')
+    expect(moves?.length).toBeGreaterThan(0)
+    expect(groups(applied(doc, moves!), ['f'])).toEqual([['inside']])
+  })
+
+  it('keeps a frame inside a tidied frame whole', () => {
+    const doc = docOf(
+      { a: [100, 100], b: [500, 900], i1: [850, 650], i2: [1100, 700] },
+      { outer: [0, 0, 1600, 1200], inner: [800, 600, 650, 400] },
+    )
+    const moves = tidyMoves(doc, { frame: 'outer' })
+    expect(moves?.length).toBeGreaterThan(0)
+    expect(groups(applied(doc, moves!), ['outer', 'inner'])).toEqual(groups(doc, ['outer', 'inner']))
+  })
+
+  it('keeps selected pictures of one frame in it, wrapping at its width', () => {
+    const doc = docOf({ a: [40, 40], b: [40, 400], c: [40, 800] }, { f: [0, 0, 320, 1200] })
+    const moves = tidyMoves(doc, { ids: ['a', 'b', 'c'] })
+    expect(moves?.length).toBeGreaterThan(0)
+    expect(groups(applied(doc, moves!), ['f'])).toEqual([['a', 'b', 'c']])
+  })
+
+  it('refuses to tidy a selection into a frame it is not in', () => {
+    const doc = docOf({ a: [0, 0], b: [0, 400], c: [0, 800] }, { f: [300, 0, 400, 300] })
+    expect(tidyMoves(doc, { ids: ['a', 'b', 'c'] })).toBeNull()
   })
 })
