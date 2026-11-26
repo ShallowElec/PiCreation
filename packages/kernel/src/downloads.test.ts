@@ -21,6 +21,8 @@ let hold = false
 let held: (() => void)[] = []
 /** Each request: its URL as the server got it, its range and its Authorization header. */
 let seen: { url: string; range: string; auth?: string }[] = []
+/** Every queue a test opened, closed before its folder is deleted: a queue still saving would write into a gone folder. */
+let queues: Downloads[] = []
 
 const release = () => {
   hold = false
@@ -32,6 +34,7 @@ beforeEach(async () => {
   hold = false
   held = []
   seen = []
+  queues = []
   server = createServer((request, response) => {
     const [, start, end] = /bytes=(\d+)-(\d+)/.exec(request.headers.range ?? '')!.map(Number) as [number, number, number]
     seen.push({
@@ -51,6 +54,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   release()
+  await Promise.all(queues.map((queue) => queue.close()))
   server.closeAllConnections()
   server.close()
   await rm(dir, { recursive: true, force: true })
@@ -107,6 +111,7 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
     net,
     { chunk: CHUNK },
   )
+  queues.push(queue)
   await queue.load()
   const until = (test: (list: DownloadInfo[]) => boolean) =>
     test(queue.list()) ? Promise.resolve() : new Promise<void>((resolve) => waits.push({ test, resolve }))
@@ -209,6 +214,19 @@ describe('Downloads', () => {
     expect(queue.list()[0]!.state).toBe(state)
     await queue.close()
     expect((await readFile(join(dir, 'downloads.json'), 'utf8')).includes('session=secret')).toBe(kept)
+  })
+
+  it('has saved a download cancelled while the queue closes by the time close resolves', async () => {
+    const first = await open()
+    first.queue.limit(0)
+    const id = first.queue.add('test', request('vae.safetensors'))
+    first.queue.pause(id)
+    await first.queue.close()
+    const { queue } = await open()
+    const cancelled = queue.cancel(id)
+    await queue.close()
+    expect(JSON.parse(await readFile(join(dir, 'downloads.json'), 'utf8'))).toMatchObject([{ id, state: 'cancelled' }])
+    await cancelled
   })
 
   it('keeps only canonical URLs, so a download resumed after a restart takes the mirrors of then', async () => {
