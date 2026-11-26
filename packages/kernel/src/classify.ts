@@ -4,7 +4,7 @@
  * double_blocks…). GGUF and pickled files are not opened; the folder they sit in (ComfyUI's loras/, A1111's VAE/) says
  * what they are, or they stay `other`, still usable by a plugin that knows better.
  */
-import { open, readFile } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { ClassifierRule, ModelFamily, ModelFormat, ModelKind } from '@picreation/plugin-api'
 import { MODEL_FORMATS } from './shared/models'
@@ -17,6 +17,21 @@ export interface Classified {
 
 /** A header larger than this is not a real one; the format caps it at 100 MB. */
 const MAX_HEADER = 100 * 2 ** 20
+
+/** Far more than a real model_index.json, which names a few components; it comes from model sites, any size. */
+const MAX_INDEX = 64 * 2 ** 10
+
+/** The first `bytes` of the file at `path`, as text. */
+async function readStart(path: string, bytes: number): Promise<string> {
+  const file = await open(path, 'r')
+  try {
+    const buffer = Buffer.alloc(bytes)
+    const { bytesRead } = await file.read(buffer, 0, bytes, 0)
+    return buffer.toString('utf8', 0, bytesRead)
+  } finally {
+    await file.close()
+  }
+}
 
 /** The tensor names and metadata of a safetensors file; null when it is not one. */
 async function readHeader(path: string): Promise<{ names: string[]; metadata: Record<string, string> } | null> {
@@ -206,8 +221,9 @@ export async function classifyFolder(
   const rule = rules.find((r) => r.folder && r.folder.every((n) => names.includes(n)))
   if (rule) return ruled(rule)
   if (!names.includes('model_index.json')) return null
-  // Only the class name is needed, and a damaged index still marks a diffusers folder, just of no known family.
-  const index = await readFile(join(dir, 'model_index.json'), 'utf8')
+  // Only the class name is needed, which diffusers writes first, and a damaged index still marks a diffusers folder,
+  // just of no known family. The library reads it on every scan, so a huge one is read no further than its start.
+  const index = await readStart(join(dir, 'model_index.json'), MAX_INDEX)
   const name = /"_class_name"\s*:\s*"([^"]+)"/.exec(index)?.[1] ?? ''
   const family = families.find((f) => f.diffusersClass && name.startsWith(f.diffusersClass))
   return family ? { kind: kindOf(family), architecture: family.id } : { kind: 'model' }
