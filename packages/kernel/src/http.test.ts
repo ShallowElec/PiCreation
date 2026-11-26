@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { get as getPlain } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -97,6 +98,34 @@ beforeAll(async () => {
       },
     }),
   )
+  // Plugins with a page module and nothing else: one declaring ui, with files beside its ui folder and links out of it,
+  // one to turn off, and one that does not declare ui.
+  await writeFile(join(dir, 'outside.js'), 'export const outside = true\n')
+  for (const [name, ui] of [
+    ['ui-panel', true],
+    ['ui-off', true],
+    ['ui-undeclared', false],
+  ] as const) {
+    const plugin = join(dir, 'plugins', name)
+    await mkdir(join(plugin, 'ui'), { recursive: true })
+    await writeFile(
+      join(plugin, 'manifest.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: `acme.${name}`,
+        version: '0.1.0',
+        name: '面板',
+        engines: { '@picreation/plugin-api': '^0.5.0' },
+        ui: 'ui/index.js',
+        ...(ui ? { capabilities: { ui: { reason: '在步骤面板里显示控件' } } } : {}),
+      }),
+    )
+    await writeFile(join(plugin, 'ui', 'index.js'), 'export const Panel = () => null\n')
+    await writeFile(join(plugin, 'ui', 'page.html'), '<!doctype html><script>alert(1)</script>')
+    await writeFile(join(plugin, 'secret.js'), 'export const secret = true\n')
+    await symlink(join(plugin, 'secret.js'), join(plugin, 'ui', 'linked.js'))
+    await symlink(join(dir, 'outside.js'), join(plugin, 'ui', 'escape.js'))
+  }
   await mkdir(join(dir, 'web'))
   await writeFile(join(dir, 'web', 'index.html'), '<!doctype html><title>PiCreation</title>')
   kernel = await createKernel({
@@ -498,6 +527,66 @@ describe('the HTTP layer', () => {
     )
     expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'acme.keys-only', id: 'token', enabled: false }))
     expect(state.entries).toContainEqual(expect.objectContaining({ plugin: 'picreation.fake-backend', id: 'fake', enabled: true }))
+  })
+})
+
+describe('plugin page modules', () => {
+  /** The status of a GET of `path` exactly as written, with the launch token; fetch would resolve `..` and `%2e` first. */
+  const statusOf = (path: string, headers: Record<string, string> = auth) =>
+    new Promise<number>((resolve, reject) => {
+      getPlain({ host: '127.0.0.1', port: server.port, path, headers }, (res) => {
+        res.resume()
+        resolve(res.statusCode ?? 0)
+      }).on('error', reject)
+    })
+  const infoOf = async (id: string) => ((await call('session')).body as Session).plugins.plugins.find((p) => p.id === id)
+
+  it('a plugin’s ui module is served with its type', async () => {
+    await backendReady
+    const entry = (await infoOf('acme.ui-panel'))?.ui?.entry
+    expect(entry).toBe('/plugins/acme.ui-panel/ui/index.js?v=0.1.0')
+    const res = await fetch(`${base}${entry}`, { headers: auth })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('cache-control')).toBe('no-cache')
+    expect(await res.text()).toBe('export const Panel = () => null\n')
+  })
+
+  // The folders are made in beforeAll, after the table is read, so a path naming one is made when its row runs.
+  it.each<[string, string | (() => string)]>([
+    ['a parent step', '../secret.js'],
+    ['an encoded slash', '..%2fsecret.js'],
+    ['encoded dots and slash', '%2e%2e%2fsecret.js'],
+    ['an encoded backslash', '..%5csecret.js'],
+    ['an absolute path', () => encodeURIComponent(join(dir, 'outside.js'))],
+    ['a link to the plugin folder', 'linked.js'],
+    ['a link out of the plugin', 'escape.js'],
+    ['a NUL byte', 'index.js%00'],
+    ['malformed escapes', '%zz.js'],
+    ['an HTML page', 'page.html'],
+  ])('paths outside the ui folder, and files of other types, are not served: %s', async (_, path) => {
+    await backendReady
+    expect(await statusOf(`/plugins/acme.ui-panel/ui/${typeof path === 'string' ? path : path()}`)).toBe(404)
+  })
+
+  it('files of disabled plugins are not served', { timeout: 20_000 }, async () => {
+    await backendReady
+    expect(await statusOf('/plugins/acme.ui-off/ui/index.js')).toBe(200)
+    expect((await call('enablePlugin', 'acme.ui-off', false)).status).toBe(200)
+    expect(await statusOf('/plugins/acme.ui-off/ui/index.js')).toBe(404)
+    expect((await infoOf('acme.ui-off'))?.ui).toBeUndefined()
+  })
+
+  it('files of a plugin that does not declare ui are not served', async () => {
+    await backendReady
+    expect(await statusOf('/plugins/acme.ui-undeclared/ui/index.js')).toBe(404)
+    expect((await infoOf('acme.ui-undeclared'))?.ui).toBeUndefined()
+  })
+
+  it('the route needs the token', async () => {
+    await backendReady
+    expect(await statusOf('/plugins/acme.ui-panel/ui/index.js', {})).toBe(401)
   })
 })
 

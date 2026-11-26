@@ -123,6 +123,8 @@ export interface Kernel extends Api {
   thumbnail(id: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** The newest preview PNG of a running picture; null when it is not running or has none yet. */
   preview(node: string): Uint8Array | null
+  /** The file `GET /plugins/<id>/ui/<path>` serves; null when there is none or the page may not load it (`PluginManager.pluginFile`). */
+  pluginFile(id: string, path: string): Promise<string | null>
   /** A download readied by `prepareDownload`: its file name and type, and a way to send it; null once it expired. */
   download(id: string): Download | null
   /** What a share link opens, when `key` is its key; null otherwise. */
@@ -424,6 +426,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,
+    pluginFile: (id, path) => plugins.pluginFile(id, path),
     async thumbnail(id, width) {
       const path = session?.project.assetPath(id)
       return path && isPictureAsset(id) ? thumbnailAt(id, path, width) : null

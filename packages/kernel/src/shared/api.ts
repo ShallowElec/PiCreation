@@ -188,6 +188,8 @@ export interface PluginInfo {
   credentials: CredentialInfo[]
   /** The programs the kernel keeps running for it (`context.process`). */
   processes: PluginProcess[]
+  /** Its page module while the page may load it, with the address to import it from. */
+  ui?: { entry: string }
 }
 
 /** A program kept running for a plugin, as settings show it. */
