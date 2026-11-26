@@ -15,7 +15,20 @@ import { shell } from '../shell'
 import { quietSparkles, sparkleOutline, sparkleTrail } from '../sparkle'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { clampZoom, fit, PERSPECTIVE, toScreen, toWorld, worldTransform, zoomAt, type Camera, type Point, type Rect } from './camera'
+import {
+  clampZoom,
+  fit,
+  framing,
+  MIN_ZOOM,
+  PERSPECTIVE,
+  toScreen,
+  toWorld,
+  worldTransform,
+  zoomAt,
+  type Camera,
+  type Point,
+  type Rect,
+} from './camera'
 import { copy } from './clipboard'
 import { besides, bounds, intersects, nodeRect, snap, socketAt, spanned, type Guide } from './geometry'
 import { incoming, type Incoming } from './incoming'
@@ -27,6 +40,7 @@ import { LAYERS, type Flight } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
+import { Library, useLibrary } from './library/Library'
 import { NodesLayer, type Dropping } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { TITLES_GROW_BELOW } from './lod'
@@ -69,6 +83,11 @@ const LAYER_REST = 320
 const COAST_WINDOW = 80
 /** A pause, in ms, after which the next wheel event starts a new gesture. */
 const WHEEL_GAP = 250
+/**
+ * How long, in ms, zooming out has to go on at the smallest zoom before the canvas leaves the project for the library,
+ * so a scroll that merely overshoots stays in the project.
+ */
+const PULL_MS = 250
 
 /** Distance from `p` to the nearest point of `r`, 0 inside it. */
 const distance = (r: Rect, p: Point) => Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.w), Math.max(r.y - p.y, 0, p.y - r.y - r.h))
@@ -379,6 +398,19 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   }
   const center = (): Point => toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 })
 
+  const projects = useLibrary(store, view, doc, () => {
+    // The depth view has its own camera swing; the library waits for it to close.
+    if (view.open) return false
+    if (draftRef.current) void finishDraft(false)
+    setEditing(null)
+    setComparing(null)
+    setSelection(NOTHING)
+    setEdgeSelected(null)
+    return true
+  })
+  const projectsRef = useRef(projects)
+  projectsRef.current = projects
+
   // The world layer follows the camera every frame without React re-rendering the pictures.
   useLayoutEffect(() => {
     const apply = () => {
@@ -395,7 +427,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       rootRef.current?.classList.toggle('in-depth', !!open)
-      sky.current?.view(view.camera.x, view.camera.y, view.camera.z)
+      const behind = projectsRef.current.projectCamera()
+      sky.current?.view(behind.x, behind.y, behind.z)
     }
     apply()
     return view.subscribe(apply)
@@ -408,7 +441,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     if (!showSky || !canvas) return
     const field = new StarField(canvas, { band: true, parallax: 0.04 })
     sky.current = field
-    field.view(view.camera.x, view.camera.y, view.camera.z)
+    const behind = projectsRef.current.projectCamera()
+    field.view(behind.x, behind.y, behind.z)
     return () => {
       field.destroy()
       sky.current = null
@@ -432,9 +466,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     resize()
     const observer = new ResizeObserver(resize)
     observer.observe(root)
-    // First view: everything in sight, or the world's origin in the middle of an empty canvas.
-    const all = bounds([...itemsRef.current.values()].map((i) => i.rect))
-    view.setCamera(all ? fit(all, view.viewport) : { x: view.viewport.w / 2, y: view.viewport.h / 2, z: 1 })
+    view.setCamera(framing(bounds([...itemsRef.current.values()].map((i) => i.rect)), view.viewport))
     return () => observer.disconnect()
   }, [view])
 
@@ -591,10 +623,17 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     let resting = 0
     let last = -Infinity
     let mouse = false
+    /** When zooming out at the smallest zoom began in this gesture; `pulled` once it took the canvas to the library. */
+    let pull: number | null = null
+    let pulled = false
     const wheel = (e: WheelEvent) => {
       // A mouse wheel and a trackpad send the same events. Each gesture is judged by its first event: a mouse notch is
       // whole lines or a big vertical step, a trackpad starts with small ones.
-      if (e.timeStamp - last > WHEEL_GAP) mouse = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50)
+      if (e.timeStamp - last > WHEEL_GAP) {
+        mouse = e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50)
+        pull = null
+        pulled = false
+      }
       last = e.timeStamp
       if (e.target instanceof Element && e.target.closest('.flyout, .menu')) return
       // Comparing zooms the compared pictures, not the canvas behind them.
@@ -625,6 +664,17 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         return
       }
       travel = 0
+      // The rest of the gesture that pulled the canvas out to the library lets the flight out play.
+      if (pulled) return
+      const out = (zoom || (mouse && store.state.preferences.wheel === 'zoom')) && e.deltaY > 0
+      if (out && !projectsRef.current.shown && view.camera.z <= MIN_ZOOM * 1.01) {
+        pull ??= e.timeStamp
+        if (e.timeStamp - pull >= PULL_MS) {
+          pulled = true
+          store.set({ library: true })
+          return
+        }
+      } else pull = null
       if (zoom) {
         const dy = Math.max(-60, Math.min(60, e.deltaY * unit))
         view.setCamera(zoomAt(view.camera, local(e), Math.exp(-dy * 0.012)))
@@ -692,8 +742,11 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     return { ...top, w: (v.w - 2 * IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - IN_VIEW.bottom) / c.z }
   }, [view])
 
-  /** Pasting or dropping does nothing while a picture is open, edited or compared, or a new one is being written. */
-  const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current)
+  /**
+   * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
+   * library shows.
+   */
+  const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current || projectsRef.current.shown)
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
   // opened, edited or compared or a new one started, and on every run's progress, which is when a panel open over the
@@ -729,7 +782,11 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     // Pictures that found no room in sight bring the camera along, so they are never brought in unseen.
     const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []))
     const seen = inView()
-    if (box && (box.x < seen.x || box.y < seen.y || box.x + box.w > seen.x + seen.w || box.y + box.h > seen.y + seen.h)) {
+    if (
+      box &&
+      !projectsRef.current.shown &&
+      (box.x < seen.x || box.y < seen.y || box.x + box.w > seen.x + seen.w || box.y + box.h > seen.y + seen.h)
+    ) {
       const z = view.camera.z
       const dx = box.w > seen.w ? null : Math.min(0, seen.x + seen.w - box.x - box.w) || Math.max(0, seen.x - box.x)
       const dy = box.h > seen.h ? null : Math.min(0, seen.y + seen.h - box.y - box.h) || Math.max(0, seen.y - box.y)
@@ -848,6 +905,16 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     const target = e.target as Element
     if (target.closest(UI)) return
     releaseDragSource()
+    if (projects.shown) {
+      // Above the projects, a press selects the island under it, and any drag moves the sky.
+      projects.select(target.closest('[data-island]')?.getAttribute('data-island') ?? null)
+      if (e.button > 2) return
+      if (e.button !== 0) e.preventDefault()
+      rootRef.current?.setPointerCapture(e.pointerId)
+      const at = local(e)
+      track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
+      return
+    }
     if (e.altKey && e.button === 0 && shell && !view.open && !editingRef.current) {
       const card = target.closest('[data-node] .card')
       const id = target.closest('[data-node]')?.getAttribute('data-node')
@@ -1020,6 +1087,13 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
     if (target.closest(UI) || view.open) return
     if (editingRef.current) return
+    if (projects.shown) {
+      const dir = target.closest('[data-island]')?.getAttribute('data-island')
+      const island = projects.islands.find((i) => i.project.dir === dir)
+      if (island) projects.open(island)
+      else if (!dir) projects.create(toWorld(view.camera, local(e)))
+      return
+    }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     const shown = p && shownResult(p)
@@ -1034,10 +1108,12 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
       drafting: draft !== null,
       editing: editing !== null,
       depth: openNode !== null,
+      library: projects.shown,
       selected: selected.size > 0,
       cancelDraft: () => setDraft(null),
       exitEdit,
       closeDepth: () => view.closeDepth(),
+      leaveLibrary: () => store.set({ library: false }),
       deselect: () => {
         setSelection(NOTHING)
         setEdgeSelected(null)
@@ -1083,10 +1159,15 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
         zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
         zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
+        library: () => store.set({ library: !store.state.library }),
+        openIsland: () => {
+          const island = projects.islands.find((i) => i.project.dir === projects.selected)
+          if (island) projects.open(island)
+        },
       },
       // Pictures go to the clipboard as text, so a copy can be pasted into another project.
       copy: (e, cut) => {
-        if (view.open) return
+        if (view.open || projects.shown) return
         const copied = copy(doc, selected, store.state.project.dir)
         if (!copied || !e.clipboardData) return
         e.preventDefault()
@@ -1147,7 +1228,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${onlyLiked ? ' only-liked' : ''}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}`}
       style={{ perspective: PERSPECTIVE }}
       onPointerDown={pointerDown}
       onPointerMove={pointerMove}
@@ -1164,92 +1245,100 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     >
       {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
       <div ref={worldRef} className="world">
-        <Mount id="canvas.world.frames">
-          <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} />
-        </Mount>
-        <Mount id="canvas.world.edges">
-          <EdgesLayer
-            store={store}
-            edges={edges}
-            link={link}
-            rectOf={rectOf}
-            edgeSelected={edgeSelected}
-            selected={selected}
-            zoom={zoom}
-            depth={!!openNode}
-          />
-        </Mount>
-        <Mount id="canvas.world.nodes">
-          <NodesLayer
-            store={store}
-            doc={doc}
-            runs={runs}
-            backend={backend}
-            items={items}
-            rectOf={rectOf}
-            hidden={hidden}
-            selected={selected}
-            solo={solo}
-            open={openItem}
-            layer={layer}
-            moving={gesture?.kind === 'move' ? gesture.ids : []}
-            near={inReach}
-            zoom={zoom}
-            actions={actions}
-            editing={editing?.node ?? null}
-            link={link}
-            dropping={dropping}
-            pulled={pulled}
-            ghost={ghost}
-            quiet={quiet}
-          />
-        </Mount>
-        <Mount id="canvas.world.adornments">
-          <EdgeEnds edges={edges} link={link} depth={!!openNode} />
-        </Mount>
-        <Mount id="canvas.world.bars">
-          <BarsLayer
-            store={store}
-            view={view}
-            draft={draft}
-            ghost={ghost}
-            changeDraft={changeDraft}
-            finishDraft={(start, others) => void finishDraft(start, others)}
-            cancelDraft={() => setDraft(null)}
-            solo={solo}
-            rectOf={rectOf}
-            depth={!!openNode}
-            still={!gesture}
-            details={details}
-            setDetails={setDetails}
-            variant={variant}
-            openDepth={openDepth}
-            drawFrom={drawFrom}
-            picks={picks}
-            setPicks={setPicks}
-            runModels={(id, others) => void runModels(id, others)}
-            editing={editing}
-            byId={byId}
-            guides={gesture?.kind === 'move' ? gesture.guides : null}
-            selected={selected}
-            hidden={hidden}
-            showsStatus={showsStatus}
-            soloFrame={soloFrame ? frameById.get(soloFrame) : undefined}
-            membersOf={membersOfFrame}
-            group={groupSelected}
-            compare={compareSelected}
-          />
-        </Mount>
+        {projects.shown ? (
+          <Mount id="canvas.world.library">
+            <Library library={projects} zoom={zoom} />
+          </Mount>
+        ) : (
+          <>
+            <Mount id="canvas.world.frames">
+              <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} />
+            </Mount>
+            <Mount id="canvas.world.edges">
+              <EdgesLayer
+                store={store}
+                edges={edges}
+                link={link}
+                rectOf={rectOf}
+                edgeSelected={edgeSelected}
+                selected={selected}
+                zoom={zoom}
+                depth={!!openNode}
+              />
+            </Mount>
+            <Mount id="canvas.world.nodes">
+              <NodesLayer
+                store={store}
+                doc={doc}
+                runs={runs}
+                backend={backend}
+                items={items}
+                rectOf={rectOf}
+                hidden={hidden}
+                selected={selected}
+                solo={solo}
+                open={openItem}
+                layer={layer}
+                moving={gesture?.kind === 'move' ? gesture.ids : []}
+                near={inReach}
+                zoom={zoom}
+                actions={actions}
+                editing={editing?.node ?? null}
+                link={link}
+                dropping={dropping}
+                pulled={pulled}
+                ghost={ghost}
+                quiet={quiet}
+              />
+            </Mount>
+            <Mount id="canvas.world.adornments">
+              <EdgeEnds edges={edges} link={link} depth={!!openNode} />
+            </Mount>
+            <Mount id="canvas.world.bars">
+              <BarsLayer
+                store={store}
+                view={view}
+                draft={draft}
+                ghost={ghost}
+                changeDraft={changeDraft}
+                finishDraft={(start, others) => void finishDraft(start, others)}
+                cancelDraft={() => setDraft(null)}
+                solo={solo}
+                rectOf={rectOf}
+                depth={!!openNode}
+                still={!gesture}
+                details={details}
+                setDetails={setDetails}
+                variant={variant}
+                openDepth={openDepth}
+                drawFrom={drawFrom}
+                picks={picks}
+                setPicks={setPicks}
+                runModels={(id, others) => void runModels(id, others)}
+                editing={editing}
+                byId={byId}
+                guides={gesture?.kind === 'move' ? gesture.guides : null}
+                selected={selected}
+                hidden={hidden}
+                showsStatus={showsStatus}
+                soloFrame={soloFrame ? frameById.get(soloFrame) : undefined}
+                membersOf={membersOfFrame}
+                group={groupSelected}
+                compare={compareSelected}
+              />
+            </Mount>
+          </>
+        )}
       </div>
       <ScreenLayer
         store={store}
         view={view}
         doc={doc}
         runs={runs}
-        empty={items.length === 0}
+        empty={items.length === 0 && !projects.shown}
         depth={!!openNode}
         drafting={draft !== null}
-        showMinimap={showMinimap}
+        showMinimap={showMinimap && !projects.shown}
         mapPictures={mapPictures}
         mapFrames={mapFrames}
         mapSelected={mapSelected}
@@ -1264,7 +1353,7 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
         pulled={pulled}
         world={worldRef.current}
         back={back}
-        onboarding={onboarding}
+        onboarding={!projects.shown && onboarding}
         onboardingDone={() => setOnboarding(false)}
         onFirstPicture={() => {
           setSelection(NOTHING)
