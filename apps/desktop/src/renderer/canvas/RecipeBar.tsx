@@ -15,6 +15,7 @@ import {
   freshness,
   inputEdges,
   isStale,
+  modelBlocker,
   readImage,
   roleName,
   shownResult,
@@ -89,23 +90,34 @@ interface BarProps {
   onKeys(plugin: string): void
 }
 
-/** The other models picked to make the recipe with too: those that can make what it makes, other than its own. */
-export const othersOf = (also: act.ModelPick[] | undefined, recipe: Recipe, backend: BackendInfo): act.ModelPick[] =>
+/**
+ * The other models picked to make the recipe with too: those that can make what it makes and take its inputs in
+ * `roles`, other than its own.
+ */
+export const othersOf = (
+  also: act.ModelPick[] | undefined,
+  recipe: Recipe,
+  backend: BackendInfo,
+  roles: readonly Role[],
+): act.ModelPick[] =>
   (also ?? []).filter(
     (a) =>
       !(a.model === recipe.model && a.tier === recipe.tier) &&
-      backend.models.some((m) => m.id === a.model && m.tiers.includes(a.tier) && canMake(backend, m.id, recipe.output)),
+      backend.models.some((m) => m.id === a.model && m.tiers.includes(a.tier) && canMake(backend, m.id, recipe.output)) &&
+      !modelBlocker(backend, a.model, roles),
   )
 
 /**
  * The models a recipe can use, grouped by the backend that runs them when there are several: a cloud backend says so,
  * each model its price per run when it has one, and a backend still missing a credential links to where it is filled
- * in. Its models can still be picked; a run then says what is missing. Beside each model but the recipe's own, a toggle
- * adds it to the run: the recipe is then made with each model added too, each into a picture of its own.
+ * in. Its models can still be picked; a run then says what is missing. A model that cannot take the inputs in `roles`
+ * cannot be picked or added, and says why. Beside each model but the recipe's own, a toggle adds it to the run: the
+ * recipe is then made with each model added too, each into a picture of its own.
  */
 function ModelMenu({
   backend,
   recipe,
+  roles,
   also,
   pick,
   toggle,
@@ -113,6 +125,7 @@ function ModelMenu({
 }: {
   backend: BackendInfo
   recipe: Recipe
+  roles: Role[]
   also: act.ModelPick[]
   pick(model: string, tier: string): void
   toggle(pick: act.ModelPick): void
@@ -136,17 +149,22 @@ function ModelMenu({
           )}
         </div>
       )}
-      {models.flatMap((m) =>
-        m.tiers.map((tier) => {
+      {models.flatMap((m) => {
+        const blocker = modelBlocker(backend, m.id, roles)
+        return m.tiers.map((tier) => {
           const price = m.prices?.find((p) => p.tier === tier)
           const name = modelName(backend, m.id, tier)
           const own = m.id === recipe.model && tier === recipe.tier
           const added = also.some((a) => a.model === m.id && a.tier === tier)
           return (
             <div key={`${m.id}/${tier}`} className="menu-row">
-              <MenuItem picked={own} onPick={() => pick(m.id, tier)}>
+              <MenuItem picked={own} disabled={!!blocker} title={blocker ?? undefined} onPick={() => pick(m.id, tier)}>
                 {name}
-                {price && <span className="quiet-inline">{priceText(price)}</span>}
+                {blocker ? (
+                  <span className="quiet-inline">{blocker}</span>
+                ) : (
+                  price && <span className="quiet-inline">{priceText(price)}</span>
+                )}
               </MenuItem>
               {own ? (
                 <span className="menu-also" />
@@ -156,7 +174,8 @@ function ModelMenu({
                   role="menuitemcheckbox"
                   aria-checked={added}
                   aria-label={`同时用 ${name} 生成`}
-                  title="同时用这个模型生成一张，生成后并排对比"
+                  title={blocker ?? '同时用这个模型生成一张，生成后并排对比'}
+                  disabled={!!blocker}
                   onClick={() => toggle({ model: m.id, tier })}
                 >
                   {added ? '✓' : '+'}
@@ -164,8 +183,8 @@ function ModelMenu({
               )}
             </div>
           )
-        }),
-      )}
+        })
+      })}
     </div>
   ))
 }
@@ -260,6 +279,7 @@ function Bar({
             <ModelMenu
               backend={backend}
               recipe={recipe}
+              roles={inputs.map((i) => i.role)}
               also={others}
               pick={(m, tier) => {
                 fit({ model: m, tier })
@@ -554,7 +574,14 @@ export function NodeBar({
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
-  const others = p?.recipe ? othersOf(also, p.recipe, backend) : []
+  const others = p?.recipe
+    ? othersOf(
+        also,
+        p.recipe,
+        backend,
+        inputEdges(doc, id).map((e) => e.role),
+      )
+    : []
   const check = useCheck(store, id, others)
   const [renaming, setRenaming] = useState(false)
   if (!p) return null
@@ -709,7 +736,12 @@ export function DraftBar({
 }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
-  const others = othersOf(draft.also, draft.recipe, backend)
+  const others = othersOf(
+    draft.also,
+    draft.recipe,
+    backend,
+    draft.inputs.map((i) => i.role),
+  )
   const inputs = draft.inputs.map((input) => {
     const source = readImage(doc.nodes[input.from])
     const r = source && currentResult(source)

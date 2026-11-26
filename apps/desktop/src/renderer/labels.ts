@@ -1,6 +1,6 @@
 /** How the backend's words are shown. */
 import type { Cost, Price } from '@picreation/plugin-api'
-import type { BackendInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Offers } from '@picreation/kernel/shared/api'
 import type { Role } from '@picreation/kernel/shared/image'
 
 const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
@@ -13,7 +13,8 @@ export function modelName(backend: BackendInfo, model: string, tier: string): st
   return m.tiers.length > 1 ? `${m.name} · ${tierName(tier)}` : m.name
 }
 
-export const loraName = (backend: BackendInfo, id: string): string => backend.loras.find((l) => l.id === id)?.name ?? id
+/** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */
+export const loraName = (offers: Pick<Offers, 'loras'>, id: string): string => offers.loras.find((l) => l.id === id)?.name ?? id
 
 /** An amount as the user reads it: ¥0.50, US$0.04, or `120 credits` for a provider's own unit. */
 export const money = ({ amount, currency }: Cost): string =>

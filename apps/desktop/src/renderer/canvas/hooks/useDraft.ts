@@ -1,5 +1,5 @@
 import type { RunState } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
+import { inputEdges, readImage } from '@picreation/kernel/shared/image'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
 import type { Store } from '../../store'
@@ -90,7 +90,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   const runPicture = (id: string) => {
     const recipe = readImage(store.state.doc.nodes[id])?.recipe
-    const others = recipe ? othersOf(picks[id], recipe, store.state.backend) : []
+    const taking = inputEdges(store.state.doc, id).map((e) => e.role)
+    const others = recipe ? othersOf(picks[id], recipe, store.state.backend, taking) : []
     if (others.length) void runModels(id, others)
     else void act.run(store, [id])
   }

@@ -7,6 +7,7 @@ import {
   fitRecipe,
   freshness,
   IMAGE,
+  modelBlocker,
   nameFromPrompt,
   offersFor,
   OUT,
@@ -17,6 +18,8 @@ import {
   type Recipe,
   type Role,
 } from './image'
+
+const nothingOffered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
 const recipe: Recipe = {
   output: 'image',
@@ -134,8 +137,8 @@ describe('connectBlocker', () => {
       { id: 'v', name: 'v', tiers: [], capabilities: ['text-to-video', 'image-to-video'] },
     ],
     capabilities: ['text-to-image', 'image-to-image'],
-    controls: [],
-  } satisfies Pick<BackendCatalog, 'models' | 'capabilities' | 'controls'>
+    ...nothingOffered,
+  } satisfies Pick<BackendCatalog, 'models' | 'capabilities' | 'vaes' | 'loras' | 'samplers' | 'schedulers' | 'controls'>
   const moving = {
     ...picture('clip'),
     params: { ...picture('clip').params, results: [{ kind: 'video' as const, asset: assetId('clip', 0), width: 64, height: 36 }] },
@@ -155,8 +158,40 @@ describe('connectBlocker', () => {
   })
 })
 
+/**
+ * Two backends: a local one running an SDXL and a Flux model, with LoRAs, a VAE and a control adapter for SDXL, and a
+ * cloud one with a sampler of its own and nothing else.
+ */
+const sdxl = { family: 'sdxl' }
+const localOffers = {
+  vaes: [{ id: 'xl-vae', name: 'xl-vae', ...sdxl }],
+  loras: [
+    { id: 'xl-lora', name: 'xl-lora', ...sdxl },
+    { id: 'any-lora', name: 'any-lora' },
+  ],
+  samplers: ['euler', 'dpmpp'],
+  schedulers: ['normal', 'karras'],
+  controls: [{ id: 'xl-depth', name: 'xl-depth', kinds: ['depth', 'canny'], ...sdxl }],
+}
+const cloudOffers = { vaes: [], loras: [], samplers: ['flow'], schedulers: [], controls: [] }
+const two: Parameters<typeof fitRecipe>[1] = {
+  id: 'local',
+  capabilities: ['text-to-image'],
+  ...localOffers,
+  models: [
+    { id: 'xl', name: 'xl', tiers: ['high'], capabilities: ['text-to-image', 'image-to-image', 'control'], backend: 'local', ...sdxl },
+    { id: 'flux', name: 'flux', tiers: ['high'], backend: 'local', family: 'flux' },
+    { id: 'cloud', name: 'cloud', tiers: ['high'], capabilities: ['text-to-image', 'control'], backend: 'cloud' },
+  ],
+  backends: [
+    { id: 'local', offers: localOffers },
+    { id: 'cloud', offers: cloudOffers },
+  ],
+}
+
 describe('fitRecipe', () => {
   const catalog = {
+    ...nothingOffered,
     models: [
       { id: 'm', name: 'm', tiers: ['high'] },
       {
@@ -184,6 +219,51 @@ describe('fitRecipe', () => {
 
   it('leaves a picture’s size alone when its model makes any size', () => {
     expect(fitRecipe({ ...recipe, model: 'v', width: 768, height: 1024 }, catalog)).toMatchObject({ model: 'm', width: 768, height: 1024 })
+  })
+
+  const onXl: Recipe = {
+    ...recipe,
+    model: 'xl',
+    loras: [
+      { id: 'xl-lora', strength: 0.8 },
+      { id: 'any-lora', strength: 1 },
+    ],
+    vae: 'xl-vae',
+    sampler: 'dpmpp',
+    scheduler: 'karras',
+    control: { ...recipe.control, adapter: 'xl-depth', kind: 'canny' },
+  }
+  it.each<[string, Partial<Recipe>, Partial<Recipe>]>([
+    [
+      'drops the LoRAs, VAE and control adapter of another family when the model changes',
+      { model: 'flux' },
+      { loras: [{ id: 'any-lora', strength: 1 }], vae: '', control: { ...onXl.control, adapter: '' } },
+    ],
+    ['drops a VAE its backend does not offer', { vae: 'gone' }, { vae: '' }],
+    [
+      'gives a model of another backend that backend’s sampler, and keeps the scheduler when it lists none',
+      { model: 'cloud' },
+      { loras: [], vae: '', sampler: 'flow', scheduler: 'karras', control: { ...onXl.control, adapter: '' } },
+    ],
+    [
+      'drops a control adapter its backend does not offer, and takes the first kind of the one it falls back to',
+      { control: { ...onXl.control, adapter: 'gone', kind: 'seg' } },
+      { control: { ...onXl.control, adapter: '', kind: 'depth' } },
+    ],
+    ['changes nothing its model’s backend offers', {}, {}],
+  ])('%s', (_, patch, changed) => {
+    expect(fitRecipe({ ...onXl, ...patch }, two)).toEqual({ ...onXl, ...patch, ...changed })
+  })
+})
+
+describe('modelBlocker', () => {
+  it.each<[string, string, Role[], string | null]>([
+    ['nothing for a model without inputs', 'flux', [], null],
+    ['nothing for a model that takes every input', 'xl', ['init', 'control'], null],
+    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型用不了参考图（需要一个编辑用的 LoRA）'],
+    ['a layout for a model whose own backend has no control adapter', 'cloud', ['control'], '当前模型没有构图用的控制适配器'],
+  ])('says %s', (_, model, roles, reason) => {
+    expect(modelBlocker(two, model, roles)).toBe(reason)
   })
 })
 
