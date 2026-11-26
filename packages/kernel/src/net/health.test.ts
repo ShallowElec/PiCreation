@@ -217,6 +217,15 @@ describe('Health', () => {
     expect([within, net.calls.length]).toEqual([2, 4])
   })
 
+  it('measures a source without the probe file once in 30 minutes, and learns nothing from it', async () => {
+    const net = fake({ 'hf-mirror.com': { status: 404 } })
+    const learned = [await net.health.measure(mirror.via, mirror.url), await net.health.measure(mirror.via, mirror.url)]
+    net.clock.now = 30 * 60_000
+    learned.push(await net.health.measure(mirror.via, mirror.url))
+
+    expect([learned, net.calls.length]).toEqual([[false, false, false], 2])
+  })
+
   it.each([
     ['a file under 32 MiB', { size: 32 * MiB - 1 }, [origin, mirror]],
     ['a file of unknown size', {}, [origin, mirror]],

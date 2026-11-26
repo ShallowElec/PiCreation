@@ -35,6 +35,8 @@ export interface Speed {
 interface Key {
   bytesPerSecond?: number
   measuredAt?: number
+  /** When `measure` last found the source without its probe file; it waits out the TTL then, as after a speed. */
+  lackedAt?: number
   /** Failures since the last success. */
   failures: number
   until?: number
@@ -102,15 +104,23 @@ export class Health {
   }
 
   /**
-   * Probes `via` on `url`, a file it serves, unless it was measured within the TTL or cools down; `again` probes it
-   * regardless, as when the user asks. Callers for a `via` already being probed share that probe. True when one ran.
+   * Probes `via` on `url`, a file it serves, unless it was measured or found without the file within the TTL, or cools
+   * down; `again` probes it regardless, as when the user asks. Callers for a `via` already being probed share that
+   * probe. True when it learned a speed or a failure, which `speed` then tells.
    */
   measure(via: string, url: string, again = false): Promise<boolean> {
-    if (!again && (this.#cooling(via) || !this.#stale(via))) return Promise.resolve(false)
+    const lacked = this.#keys.get(via)?.lackedAt
+    if (!again && (this.#cooling(via) || !this.#stale(via) || (lacked !== undefined && this.#within(lacked)))) {
+      return Promise.resolve(false)
+    }
     let measuring = this.#measuring.get(via)
     if (!measuring) {
       measuring = this.#probe({ url, via }, undefined, undefined)
-        .then(() => true)
+        .then((probe) => {
+          if (probe !== 'lacks') return true
+          this.#key(via).lackedAt = this.#now()
+          return false
+        })
         .finally(() => this.#measuring.delete(via))
       this.#measuring.set(via, measuring)
     }
@@ -175,7 +185,12 @@ export class Health {
 
   #stale(via: string): boolean {
     const at = this.#keys.get(via)?.measuredAt
-    return at === undefined || this.#now() - at >= TTL
+    return at === undefined || !this.#within(at)
+  }
+
+  /** Whether `at` is recent enough to stand for now. */
+  #within(at: number): boolean {
+    return this.#now() - at < TTL
   }
 
   #until(source: Source): number {
