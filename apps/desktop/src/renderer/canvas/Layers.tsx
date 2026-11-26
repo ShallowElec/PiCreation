@@ -6,6 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import type { ControlChoice } from '@picreation/plugin-api'
 import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -22,7 +23,7 @@ import {
 import * as act from '../actions'
 import { api } from '../bridge'
 import { CancelButton, RunButton } from '../icons'
-import { loraName, tierName } from '../labels'
+import { byFamily, loraName, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
 import { useStore, type Store } from '../store'
@@ -300,6 +301,8 @@ export function useCardContent(
 ): { body: ReactNode; foot: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
+  const [all, setAll] = useState(false)
   const p = readImage(doc.nodes[id])
   if (!p?.recipe) return null
   const recipe = p.recipe
@@ -307,7 +310,13 @@ export function useCardContent(
   const inputs = inputEdges(doc, id)
   // The pickers list what the backend that runs the recipe's model offers, which need not be the active one.
   const offers = offersFor(backend, recipe.model)
-  const unused = offers.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id))
+  const family = backend.models.find((m) => m.id === recipe.model)?.family
+  const unused = byFamily(
+    offers.loras.filter((l) => !recipe.loras.some((x) => x.id === l.id)),
+    family,
+    all,
+  )
+  const vaes = byFamily(offers.vaes, family, all, recipe.vae)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const status = statusOf(run, freshness)
   const limits = backend.models.find((m) => m.id === recipe.model)?.limits
@@ -361,23 +370,29 @@ export function useCardContent(
           <CancelButton small label="去掉这个 LoRA" onClick={() => set({ loras: recipe.loras.filter((_, j) => j !== i) })} />
         </div>
       ))}
-      {unused.length > 0 && (
-        <Chip label="+ 添加 LoRA">
-          {(close) =>
-            unused.map((l) => (
-              <MenuItem
-                key={l.id}
-                picked={false}
-                onPick={() => {
-                  set({ loras: [...recipe.loras, { id: l.id, strength: 0.8 }] })
-                  close()
-                }}
-              >
-                {l.name}
-              </MenuItem>
-            ))
-          }
-        </Chip>
+      {(unused.shown.length > 0 || unused.others > 0) && (
+        <div className="family-row">
+          {unused.shown.length > 0 && (
+            <Chip label="+ 添加 LoRA">
+              {(close) =>
+                unused.shown.map(({ choice: l, other }) => (
+                  <MenuItem
+                    key={l.id}
+                    picked={false}
+                    onPick={() => {
+                      set({ loras: [...recipe.loras, { id: l.id, strength: 0.8 }] })
+                      close()
+                    }}
+                  >
+                    {l.name}
+                    {other && <span className="quiet-inline">{OTHER_FAMILY}</span>}
+                  </MenuItem>
+                ))
+              }
+            </Chip>
+          )}
+          <ShowAll others={unused.others} all={all} onChange={setAll} />
+        </div>
       )}
     </>,
     <>
@@ -398,9 +413,13 @@ export function useCardContent(
       <Field label="VAE">
         <Choice
           value={recipe.vae}
-          options={[{ value: '', label: '模型自带' }, ...offers.vaes.map((v) => ({ value: v.id, label: v.name }))]}
+          options={[
+            { value: '', label: '模型自带' },
+            ...vaes.shown.map(({ choice: v, other }) => ({ value: v.id, label: other ? `${v.name} · ${OTHER_FAMILY}` : v.name })),
+          ]}
           onChange={(vae) => set({ vae })}
         />
+        <ShowAll others={vaes.others} all={all} onChange={setAll} />
       </Field>
     </>,
     <>
@@ -424,7 +443,9 @@ export function useCardContent(
           <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
         </Field>
       )}
-      {inputs.some((i) => i.role === 'control') && <ControlFields recipe={recipe} controls={offers.controls} set={set} />}
+      {inputs.some((i) => i.role === 'control') && (
+        <ControlFields recipe={recipe} controls={offers.controls} family={family} all={all} onAll={setAll} set={set} />
+      )}
     </>,
   ]
 
@@ -443,17 +464,47 @@ export function useCardContent(
   }
 }
 
-/** How a layout input steers the picture: which adapter, which kind of control image, how strongly, and when. */
+/** Marks a choice made for another base model than the recipe's model, once 显示全部 lists it. */
+const OTHER_FAMILY = '不同基础模型'
+
+/** Lists the choices made for other base models too, or hides them again; only there while a picker hides some. */
+function ShowAll({ others, all, onChange }: { others: number; all: boolean; onChange(all: boolean): void }) {
+  if (!others) return null
+  return (
+    <button
+      className="show-all"
+      role="switch"
+      aria-checked={all}
+      title={`另有 ${others} 个是为其他基础模型做的`}
+      onClick={() => onChange(!all)}
+    >
+      显示全部
+    </button>
+  )
+}
+
+/**
+ * How a layout input steers the picture: which adapter, which kind of control image, how strongly, and when. The
+ * adapters listed are those for the model's base-model `family` unless `all`.
+ */
 function ControlFields({
   recipe,
   controls,
+  family,
+  all,
+  onAll,
   set,
 }: {
   recipe: Recipe
-  controls: { id: string; name: string; kinds: string[] }[]
+  controls: ControlChoice[]
+  family: string | undefined
+  all: boolean
+  onAll(all: boolean): void
   set(patch: Partial<Recipe>): void
 }) {
+  // No adapter picked runs with the backend's first, whatever its family, so that is the one shown picked.
   const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? controls[0]
+  const listed = byFamily(controls, family, all, adapter?.id)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
   return (
     <>
@@ -461,9 +512,10 @@ function ControlFields({
         <Field label="构图适配器">
           <Choice
             value={adapter?.id ?? ''}
-            options={controls.map((c) => ({ value: c.id, label: c.name }))}
+            options={listed.shown.map(({ choice: c, other }) => ({ value: c.id, label: other ? `${c.name} · ${OTHER_FAMILY}` : c.name }))}
             onChange={(id) => change({ adapter: id, kind: controls.find((c) => c.id === id)?.kinds[0] ?? recipe.control.kind })}
           />
+          <ShowAll others={listed.others} all={all} onChange={onAll} />
         </Field>
       )}
       <Field label="构图依据">

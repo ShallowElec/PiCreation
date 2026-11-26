@@ -1,7 +1,7 @@
 /** How the backend's words are shown. */
-import type { Cost, Price } from '@picreation/plugin-api'
-import type { BackendInfo, Offers } from '@picreation/kernel/shared/api'
-import type { Role } from '@picreation/kernel/shared/image'
+import type { Capability, Choice, Cost, Price } from '@picreation/plugin-api'
+import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
+import { sameFamily, type Result, type Role } from '@picreation/kernel/shared/image'
 
 const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
@@ -15,6 +15,58 @@ export function modelName(backend: BackendInfo, model: string, tier: string): st
 
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */
 export const loraName = (offers: Pick<Offers, 'loras'>, id: string): string => offers.loras.find((l) => l.id === id)?.name ?? id
+
+/** The tags of what a model can do, in the order they show, each with the capabilities that earn it. */
+const CAPABILITY_TAGS: [string, Capability[]][] = [
+  ['图生图', ['image-to-image']],
+  ['局部重绘', ['inpaint']],
+  ['参考图', ['references']],
+  ['构图', ['control']],
+  ['视频', ['text-to-video', 'image-to-video']],
+  ['首尾帧', ['last-frame']],
+]
+
+const median = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
+}
+
+/**
+ * A model's tags in the model menu: 本机 or 云端; about how long a run takes, as its backend declares or else as the
+ * median of the runs of it among `results` (the project's), so one slow run does not set it; then what it can do.
+ */
+export function modelTags(model: BackendModel, backends: BackendInfo['backends'], results: readonly Result[]): string[] {
+  const runs = results.flatMap(({ made }) => (made?.recipe.model === model.id && made.ms !== undefined ? [made.ms] : []))
+  const seconds = model.seconds ?? (runs.length ? median(runs) / 1000 : undefined)
+  return [
+    backends.find((b) => b.id === model.backend)?.cloud ? '云端' : '本机',
+    ...(seconds === undefined ? [] : [`≈${Math.max(1, Math.round(seconds))} 秒`]),
+    ...CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => model.capabilities.includes(c))).map(([tag]) => tag),
+  ]
+}
+
+/**
+ * The choices a picker lists for a model of base-model `family`: those that go with it first, then, with `all`, those
+ * made for another family, marked `other`. `others` counts those, so the picker offers 显示全部 only when it hides
+ * some; `keep` (what the recipe has now) is listed whatever its family, so a picker never loses its picked value.
+ */
+export function byFamily<T extends Choice>(
+  choices: readonly T[],
+  family: string | undefined,
+  all: boolean,
+  keep?: string,
+): { shown: { choice: T; other: boolean }[]; others: number } {
+  const fits = choices.filter((c) => sameFamily(c.family, family))
+  const rest = choices.filter((c) => !sameFamily(c.family, family))
+  return {
+    shown: [
+      ...fits.map((choice) => ({ choice, other: false })),
+      ...rest.filter((c) => all || c.id === keep).map((choice) => ({ choice, other: true })),
+    ],
+    others: rest.length,
+  }
+}
 
 /** An amount as the user reads it: ¥0.50, US$0.04, or `120 credits` for a provider's own unit. */
 export const money = ({ amount, currency }: Cost): string =>
