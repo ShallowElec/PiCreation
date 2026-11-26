@@ -1,0 +1,143 @@
+{
+  "id": 4201,
+  "name": "Realistic Vision V6.0 B1",
+  "type": "Checkpoint",
+  "nsfw": false,
+  "modelVersions": [
+    {
+      "id": 501240,
+      "name": "V5.1 Hyper (VAE)",
+      "baseModel": "SD 1.5 Hyper",
+      "files": [
+        {
+          "name": "Realistic_Vision_V5.1_Hyper_pruned.safetensors",
+          "type": "Model",
+          "sizeKB": 2082642.474609375,
+          "primary": true,
+          "downloadUrl": "https://civitai.com/api/download/models/501240?fileId=418901",
+          "hashes": { "SHA256": "F47E942AD4C30D863AD7F53CB60145FFCD2118845DFA705CE8BD6B42E90C4A13" }
+        },
+        {
+          "name": "Realistic_Vision_V5.1_Hyper.safetensors",
+          "type": "Model",
+          "sizeKB": 4165133.80078125,
+          "downloadUrl": "https://civitai.com/api/download/models/501240?fileId=418904",
+          "hashes": { "SHA256": "0928B30687250B4CA459ADF9735BDEABBC0933B1E4E6FD352DF0A7D15596053F" }
+        }
+      ],
+      "images": [
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/5403901a-3e55-4aa2-b1a5-958aba35223b/original=true/12221833.jpeg",
+          "type": "image",
+          "nsfwLevel": 2,
+          "width": 1024,
+          "height": 1536
+        },
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/1c65dc07-2e32-4e76-a0b7-458c450ff1ae/original=true/12221824.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 1024,
+          "height": 1536
+        },
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/9d8e6d7d-7a26-44b4-a02d-131f53fd5d77/original=true/12221845.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 1024,
+          "height": 1536
+        }
+      ]
+    },
+    {
+      "id": 501286,
+      "name": "V5.1 Hyper-Inpaint (VAE)",
+      "baseModel": "SD 1.5 Hyper",
+      "files": [
+        {
+          "name": "Realistic_Vision_V5.1_Hyper_Inpainting_pruned.safetensors",
+          "type": "Model",
+          "sizeKB": 2082695.26171875,
+          "primary": true,
+          "downloadUrl": "https://civitai.com/api/download/models/501286?fileId=418955",
+          "hashes": { "SHA256": "CB372C879506C865B000BAA3944CC8A4C7E8E3248D2150634989E9F9B6448AA4" }
+        },
+        {
+          "name": "Realistic_Vision_V5.1_Hyper_Inpainting.safetensors",
+          "type": "Model",
+          "sizeKB": 4165238.15234375,
+          "downloadUrl": "https://civitai.com/api/download/models/501286?fileId=418958",
+          "hashes": { "SHA256": "7417B4EC2D9888AED340D2ABAAE8D4AC36037FECEAE1838121D506FF547374B7" }
+        }
+      ],
+      "images": [
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/14f129fe-ed7b-402e-be55-8a7988116a6f/original=true/12224341.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 1024,
+          "height": 1536
+        }
+      ]
+    },
+    {
+      "id": 130072,
+      "name": "V5.1 (VAE)",
+      "baseModel": "SD 1.5",
+      "files": [
+        {
+          "name": "Realistic_Vision_V5.1.ckpt",
+          "type": "Model",
+          "sizeKB": 4165379.6484375,
+          "downloadUrl": "https://civitai.com/api/download/models/130072?fileId=94300",
+          "hashes": { "SHA256": "139AC005D4D1E33C6335F5651ABB3D2E4654DC0520AEDFEA07909BDD20435518" }
+        },
+        {
+          "name": "Realistic_Vision_V5.1_fp16-no-ema.safetensors",
+          "type": "Model",
+          "sizeKB": 2082642.474609375,
+          "primary": true,
+          "downloadUrl": "https://civitai.com/api/download/models/130072?fileId=94298",
+          "hashes": { "SHA256": "15012C538F503CE2EBFC2C8547B268C75CCDAFF7A281DB55399940FF1D70E21D" }
+        },
+        {
+          "name": "Realistic_Vision_V5.1_fp16-no-ema.ckpt",
+          "type": "Model",
+          "sizeKB": 2082928.98046875,
+          "downloadUrl": "https://civitai.com/api/download/models/130072?fileId=94297",
+          "hashes": { "SHA256": "392DEF60E49AE3E5C3A5EE64407DBAF7609C8A4E88ECB771340077BB14538097" }
+        },
+        {
+          "name": "Realistic_Vision_V5.1.safetensors",
+          "type": "Model",
+          "sizeKB": 4165133.78515625,
+          "downloadUrl": "https://civitai.com/api/download/models/130072?fileId=94301",
+          "hashes": { "SHA256": "EF76AA2332635F4352463343BEEC9C5AAE3BD107A73C0FD7221ABBBCF8BD5470" }
+        }
+      ],
+      "images": [
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/0dcee20e-415c-42c3-92bc-d596f9b45289/original=true/2375288.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 640,
+          "height": 960
+        },
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/1f4c40ba-2047-4ab5-9c14-95800d78d23b/original=true/1804575.jpeg",
+          "type": "image",
+          "nsfwLevel": 4,
+          "width": 640,
+          "height": 960
+        },
+        {
+          "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/7052f043-d0ac-4893-936c-e07a62948726/original=true/2023636.jpeg",
+          "type": "image",
+          "nsfwLevel": 1,
+          "width": 640,
+          "height": 768
+        }
+      ]
+    }
+  ]
+}

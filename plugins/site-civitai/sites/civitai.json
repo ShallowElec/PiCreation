@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "civitai",
+  "name": "Civitai",
+  "home": "https://civitai.com/models",
+  "hosts": ["civitai.com"],
+  "signIn": ["accounts.google.com", "github.com", "discord.com", "reddit.com"],
+  "downloads": ["/api/download/*"],
+  "auth": {
+    "credential": "token",
+    "header": "Authorization",
+    "value": "Bearer {{token}}",
+    "help": "https://civitai.com/user/account"
+  },
+  "tables": {
+    "kinds": {
+      "Checkpoint": "model",
+      "LORA": "lora",
+      "LoCon": "lora",
+      "DoRA": "lora",
+      "TextualInversion": "embedding",
+      "VAE": "vae",
+      "Controlnet": "control",
+      "Upscaler": "upscaler"
+    },
+    "baseModels": {
+      "SD 1.4": "sd1",
+      "SD 1.5": "sd1",
+      "SD 1.5 LCM": "sd1",
+      "SD 1.5 Hyper": "sd1",
+      "SD 2.0": "sd2",
+      "SD 2.1": "sd2",
+      "SDXL 0.9": "sdxl",
+      "SDXL 1.0": "sdxl",
+      "SDXL 1.0 LCM": "sdxl",
+      "SDXL Distilled": "sdxl",
+      "SDXL Turbo": "sdxl",
+      "SDXL Lightning": "sdxl",
+      "SDXL Hyper": "sdxl",
+      "Pony": "sdxl",
+      "Illustrious": "sdxl",
+      "NoobAI": "sdxl",
+      "SD 3": "sd3",
+      "SD 3.5": "sd3",
+      "SD 3.5 Medium": "sd3",
+      "SD 3.5 Large": "sd3",
+      "SD 3.5 Large Turbo": "sd3",
+      "Flux.1 D": "flux",
+      "Flux.1 S": "flux",
+      "Flux.1 Krea": "flux",
+      "Flux.1 Kontext": "flux",
+      "Wan Video": "wan",
+      "Wan Video 1.3B t2v": "wan",
+      "Wan Video 14B t2v": "wan",
+      "Wan Video 14B i2v 480p": "wan",
+      "Wan Video 14B i2v 720p": "wan",
+      "Wan Video 2.2 TI2V-5B": "wan",
+      "Wan Video 2.2 T2V-A14B": "wan",
+      "Wan Video 2.2 I2V-A14B": "wan",
+      "Hunyuan Video": "hunyuan-video",
+      "LTXV": "ltx",
+      "LTXV2": "ltx2"
+    }
+  },
+  "pages": [
+    {
+      "id": "model",
+      "match": { "hostname": "civitai.com", "pathname": "/models/:id(\\d+){/*}?" },
+      "requests": {
+        "model": { "url": "https://civitai.com/api/v1/models/{{params.id}}" }
+      },
+      "let": {
+        "version": {
+          "from": "model.modelVersions[]",
+          "where": { "id": "{{query.modelVersionId|number}}" },
+          "fallback": "first"
+        },
+        "cover": { "from": "version.images[]", "where": { "type": "image", "nsfwLevel": 1 } }
+      },
+      "offer": {
+        "page": "https://civitai.com/models/{{model.id}}?modelVersionId={{version.id}}",
+        "version": "{{version.id}}",
+        "ref": { "modelId": "{{model.id}}", "versionId": "{{version.id}}" },
+        "card": {
+          "name": "{{model.name}} {{version.name}}",
+          "cover": "{{cover.url}}",
+          "triggerWords": [{ "$each": "version.trainedWords", "do": "{{item|trim}}" }],
+          "notes": "基础模型：{{version.baseModel}}"
+        },
+        "architecture": "{{version.baseModel|table:baseModels}}",
+        "files": {
+          "each": "version.files[]",
+          "as": "f",
+          "name": "{{f.name}}",
+          "path": "{{model.id}}/{{version.id}}/{{f.name}}",
+          "url": "{{f.downloadUrl}}",
+          "sha256": "{{f.hashes.SHA256}}",
+          "kind": [
+            { "when": { "type": "VAE" }, "value": "vae" },
+            { "when": { "type": ["Model", "Pruned Model"] }, "value": "{{model.type|table:kinds}}" }
+          ]
+        }
+      }
+    }
+  ]
+}
