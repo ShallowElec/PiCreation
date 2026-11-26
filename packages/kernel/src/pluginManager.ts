@@ -14,7 +14,7 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
-import { pluginApi } from './pluginApi'
+import { pluginApi, type PluginCaller } from './pluginApi'
 import { NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { discoverPlugins, type FoundPlugin, type PluginProblem } from './plugins'
@@ -94,7 +94,7 @@ export class PluginManager {
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
-      api: (plugin, method, args) => api.call({ id: plugin, actor: `plugin:${plugin}` }, method, args),
+      api: async (plugin, method, args) => api.call(this.#caller(plugin), method, args),
     }
     const hostOf = (backend: string): PluginHost => {
       const plugin = this.#declared.find((d) => d.id === backend)?.plugin
@@ -279,11 +279,19 @@ export class PluginManager {
           .list('commands')
           .filter((c) => c.plugin === id)
           .map((c) => c.id),
+        env: contributions.capabilitiesOf(id).env?.names ?? [],
       }
       this.#hosts.set(id, new PluginHost(plugin, this.#events))
     }
     backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())
+  }
+
+  /** Who a call from `plugin`'s process comes from, as the kernel knows the plugin, never as the process says. */
+  #caller(plugin: string): PluginCaller {
+    const found = this.#found.find((p) => p.manifest.id === plugin)
+    if (!found) throw new KernelError('not-found', `no plugin ${plugin}`)
+    return { id: plugin, actor: `plugin:${plugin}`, dir: found.dir, capabilities: this.#o.contributions.capabilitiesOf(plugin) }
   }
 
   /** Calls `method` of a target that plugin `plugin` registered in its process, such as `plan` of `editStep:inpaint`. */

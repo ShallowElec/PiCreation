@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "name": "便签插件",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "project": { "access": "write", "reason": "添加便签" } },
   "host": "host.ts",
   "contributes": {
     "commands": [{ "id": "addNote", "title": "添加便签", "effect": "edit", "when": "canvas" }],

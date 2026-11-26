@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "name": "演示后端",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "env": { "names": ["PICREATION_MOCK_STEP_MS"], "reason": "测试时设定每一步的耗时" } },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "fake", "name": "演示后端" }],

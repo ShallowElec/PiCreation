@@ -238,6 +238,7 @@ describe('a plugin command', () => {
       name: 'Notes',
       engines: { '@picreation/plugin-api': `^${API_VERSION}` },
       host: 'host.mjs',
+      capabilities: { project: { access: 'write', reason: '添加便签' } },
       contributes: { commands: [{ id: 'addNote', title: '添加便签', effect: 'edit' }] },
     }
     const host = `export function activate(context) {

@@ -4,6 +4,11 @@
   "version": "0.1.0",
   "name": "ComfyUI",
   "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": {
+    "net": { "hosts": ["*"], "reason": "连接设置中填写的 ComfyUI 地址，默认是本机" },
+    "process": { "reason": "安装并运行 ComfyUI 及其 Python 环境" },
+    "fs": { "read": ["models"], "reason": "让 ComfyUI 直接使用模型库中的模型" }
+  },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "comfyui", "name": "ComfyUI" }],

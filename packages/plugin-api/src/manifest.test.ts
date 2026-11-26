@@ -36,6 +36,7 @@ const valid = {
       region: { type: 'text', title: '区域', optional: true },
     },
   },
+  capabilities: { net: { hosts: ['api.example.com', '*.example.net', 'loopback'], reason: '调用平台的接口' } },
 }
 const contributing = (contributes: object) => ({ ...valid, contributes: { ...valid.contributes, ...contributes } })
 
@@ -81,10 +82,37 @@ describe('readManifest', () => {
       },
       'schemaVersion',
     ],
+    ['a net host with a scheme', { ...valid, capabilities: { net: { hosts: ['https://example.com'], reason: '下载' } } }, 'host name'],
+    ['a net host in upper case', { ...valid, capabilities: { net: { hosts: ['Example.com'], reason: '下载' } } }, 'host name'],
+    ['a capability the format does not know', { ...valid, capabilities: { camera: { reason: '拍照' } } }, 'camera'],
+    ['an environment variable name with a space', { ...valid, capabilities: { env: { names: ['A B'], reason: '读取' } } }, 'environment'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
   ])('rejects %s and says why', (_, manifest, reason) => {
     const result = readManifest(manifest)
     expect(result.ok).toBe(false)
     expect(result.ok ? '' : result.reason).toContain(reason)
+  })
+})
+
+describe('capability reasons', () => {
+  const entries = {
+    net: { hosts: ['api.example.com'] },
+    process: {},
+    fs: { read: ['models'] },
+    project: { access: 'read' },
+    spend: {},
+    env: { names: ['MOSS_SERVER'] },
+    ui: {},
+  }
+
+  it.each(Object.entries(entries))('a %s capability without a reason makes the manifest invalid, saying so', (key, entry) => {
+    const result = readManifest({ ...valid, capabilities: { [key]: entry } })
+    expect(result.ok ? '' : result.reason).toContain('every capability needs a reason')
+    expect(result.ok ? '' : result.reason).toContain(`capabilities.${key}.reason`)
+  })
+
+  it.each(['', '   ', 'download models'])('a reason the user cannot read in Chinese makes the manifest invalid: %j', (reason) => {
+    const result = readManifest({ ...valid, capabilities: { spend: { reason } } })
+    expect(result.ok ? '' : result.reason).toContain('in Chinese')
   })
 })
