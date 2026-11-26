@@ -1,7 +1,7 @@
 import { crc32, deflateSync } from 'node:zlib'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { READERS, textsOf } from './read.ts'
+import { INFLATED_TEXT_LIMIT, READERS, textsOf } from './read.ts'
 
 const pixels = () => sharp({ create: { width: 96, height: 64, channels: 3, background: '#3a60c0' } })
 
@@ -243,6 +243,13 @@ describe('reading the recipe other tools write into a picture', () => {
 
   it.each(['tEXt', 'zTXt', 'compressed'] as const)('finds the text of a PNG %s chunk', async (as) => {
     expect(readAll(await pngWith({ parameters: 'a cat\nSteps: 9, Seed: 5' }, as))['a1111']).toMatchObject({ settings: { prompt: 'a cat' } })
+  })
+
+  it('skips deflated text past the limit and still reads the other chunks', async () => {
+    const png = await pixels().png().toBuffer()
+    const bomb = TEXT_CHUNKS.zTXt('comment', 'x'.repeat(INFLATED_TEXT_LIMIT + 1))
+    const file = Buffer.concat([png.subarray(0, 33), bomb, TEXT_CHUNKS.tEXt('parameters', 'a cat\nSteps: 9'), png.subarray(33)])
+    expect([...textsOf(file, 'image/png').keys()]).toEqual(['parameters'])
   })
 
   it('takes a parameters line PiCreation wrote as PiCreation', async () => {

@@ -49,11 +49,24 @@ interface Blocks {
 }
 
 /**
+ * How much text the deflated chunks of one PNG may inflate to, together. Pictures come from anywhere, and deflated
+ * zeros grow about a thousandfold, so a 50 MB picture could otherwise ask for tens of gigabytes. Real generation data
+ * is far smaller.
+ */
+export const INFLATED_TEXT_LIMIT = 16 * 1024 * 1024
+
+/**
  * A PNG's text chunks (tEXt and zTXt are Latin-1, iTXt UTF-8; the last two may be deflated), its XMP, which is an
- * iTXt of its own keyword, and its eXIf chunk.
+ * iTXt of its own keyword, and its eXIf chunk. A deflated chunk past `INFLATED_TEXT_LIMIT` is skipped like a damaged one.
  */
 function pngBlocks(png: Buffer): Blocks {
   const blocks: Blocks = { texts: new Map() }
+  let budget = INFLATED_TEXT_LIMIT
+  const inflate = (deflated: Buffer) => {
+    const text = inflateSync(deflated, { maxOutputLength: Math.max(1, budget) })
+    budget -= text.length
+    return text
+  }
   for (let at = 8; at + 12 <= png.length;) {
     const end = at + 12 + png.readUInt32BE(at)
     if (end > png.length) break
@@ -67,18 +80,20 @@ function pngBlocks(png: Buffer): Blocks {
     let text: string
     try {
       if (type === 'tEXt') text = data.toString('latin1', zero + 1)
-      else if (type === 'zTXt') text = inflateSync(data.subarray(zero + 2)).toString('latin1')
+      else if (type === 'zTXt') text = inflate(data.subarray(zero + 2)).toString('latin1')
       else {
         // Compression flag and method, then a language tag and a translated keyword, each ending at a zero byte.
         const language = data.indexOf(0, zero + 3)
         const translated = language < 0 ? -1 : data.indexOf(0, language + 1)
         if (translated < 0) continue
         const body = data.subarray(translated + 1)
-        text = (data[zero + 1] === 1 ? inflateSync(body) : body).toString('utf8')
+        text = (data[zero + 1] === 1 ? inflate(body) : body).toString('utf8')
       }
     } catch (error) {
-      // A damaged deflate stream is one unreadable chunk; the picture and its other chunks are still fine.
-      if (error instanceof Error && 'code' in error && String(error.code).startsWith('Z_')) continue
+      // A damaged deflate stream, or one that inflates past the limit, is one unreadable chunk; the picture and its
+      // other chunks are still fine.
+      const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+      if (code.startsWith('Z_') || code === 'ERR_BUFFER_TOO_LARGE') continue
       throw error
     }
     if (keyword === 'XML:com.adobe.xmp') blocks.xmp = text
