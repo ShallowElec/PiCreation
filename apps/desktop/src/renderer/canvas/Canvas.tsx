@@ -177,8 +177,11 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
     [doc],
   )
   const frameById = useMemo(() => new Map(frames.map((f) => [f.node.id, f])), [frames])
-  const membersOfFrame = useCallback((id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? null), [doc, byId])
-  /** Pictures inside a folded frame, with the frame: they are not shown, and lines to them end at the frame. */
+  const membersOfFrame = useCallback(
+    (id: string) => membersOf(doc, id, (n) => byId.get(n.id)?.rect ?? cardById.get(n.id)?.rect ?? null),
+    [doc, byId, cardById],
+  )
+  /** Pictures and cards inside a folded frame, with the frame: they are not shown, and lines to them end at the frame. */
   const hidden = useMemo(() => {
     const inside = new Map<string, string>()
     for (const { node, f } of frames) if (f.collapsed) for (const id of membersOfFrame(node.id)) inside.set(id, node.id)
@@ -211,8 +214,8 @@ export function Canvas({ store, view }: { store: Store; view: View }) {
   const mapFrames = useMemo(() => frames.map((f) => f.box), [frames])
   // Selected pictures stand out on the map; a selected frame would cover its pictures, so it does not.
   const mapSelected = useMemo(
-    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? []))),
-    [selected, byId, hidden],
+    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? cardById.get(id)?.rect ?? []))),
+    [selected, byId, cardById, hidden],
   )
   const only = selected.size === 1 ? [...selected][0] : undefined
   /** The one selected picture, if what is selected is one picture. */

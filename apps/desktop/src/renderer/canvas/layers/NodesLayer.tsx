@@ -145,6 +145,7 @@ export function NodesLayer({
         )
       })}
       {cards.map(({ node }) => {
+        if (hidden.has(node.id)) return null
         const rect = rectOf(node.id)
         return (
           rect && (
