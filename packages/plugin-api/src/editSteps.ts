@@ -38,13 +38,20 @@ export interface StepCall {
 
 /** One engine call a run would make, so the app can tell whether a backend offers it and what it costs. */
 export interface EngineCall {
+  /**
+   * 'image-to-image' or 'inpaint' for a `redraw`, which the app checks as it runs one: on `model` or else the recipe's,
+   * with every tile it would draw counted.
+   */
   task: string
+  /** For a redraw, the size of the picture it draws again. */
   width: number
   height: number
   duration?: number
   /** Variants it makes in one call. */
   count?: number
+  /** A redraw through a mask; `mask`, when known, is that mask's file, which tells the region it draws. */
   masked?: boolean
+  mask?: string
   /** A model id from a catalog; left out, the app picks one that offers `task`. */
   model?: string
 }
@@ -122,7 +129,10 @@ export interface StepMade {
 
 /** What a plugin registers for each edit step it declares. */
 export interface EditStepRunner {
-  /** Fast, no engine: output size, blocker, and the engine calls a run would make (for cost and availability). */
+  /**
+   * Fast, no engine: output size, blocker, and the engine calls a run would make (for cost and availability). The app
+   * waits 3 s at most. `call.input.path` is '' while the step before has not run yet; the sizes are always there.
+   */
   plan(call: StepCall): StepPlan | Promise<StepPlan>
   run(call: StepCall, ctx: StepRunContext): Promise<StepMade>
   /** Brings settings stored at version `from` to the contribution's current version. */

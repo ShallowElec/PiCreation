@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Backends, type BackendCalls, type Call } from './backend'
+import { codec } from './codec'
 import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
+import { EditSteps } from './editSteps'
 import { Logs } from './logs'
 import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
@@ -103,6 +105,7 @@ async function start(): Promise<{ plugins: PluginManager; calls: BackendCalls }>
     ),
     queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }, net),
     contributions,
+    steps: new EditSteps({ contributions, invoke: () => Promise.reject(new Error('not used')), backends, codec, assetPath: () => null }),
     net: () => DEFAULT_NET,
     changed: () => {},
   })

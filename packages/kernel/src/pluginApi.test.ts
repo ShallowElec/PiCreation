@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Downloads } from './downloads'
+import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
 import { definePluginApi, pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
 
@@ -25,6 +26,7 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     components: untouched as Components,
     library: untouched as ModelLibrary,
     queue: untouched as Downloads,
+    steps: untouched as StepRuns,
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
     ...overrides,
   }
@@ -64,6 +66,24 @@ describe('pluginApi', () => {
     )
     expect(settled).toBe(outcome)
     expect(catalog.mock.calls).toEqual(taken)
+  })
+
+  it.each([
+    ['test.a', 'r1', 'drawn'],
+    ['test.b', 'r1', 'refused'],
+    ['test.a', 'r2', 'refused'],
+  ])('a redraw from %s for run %s is %s, since a plugin draws only within a run of its own under way', async (id, run, outcome) => {
+    const redraw = vi.fn(async () => [])
+    const steps: StepRuns = { running: (plugin, r) => plugin === 'test.a' && r === 'r1', redraw, engine: vi.fn() }
+    const request = { input: '/tmp/in.png', prompt: '', strength: 0.5, seed: null }
+    const settled = await pluginApi(services({ steps }))
+      .call({ id, actor: `plugin:${id}` }, 'edit.redraw', [run, request])
+      .then(
+        () => 'drawn',
+        (error: PluginApiError) => error.code,
+      )
+    expect(settled).toBe(outcome)
+    expect(redraw).toHaveBeenCalledTimes(outcome === 'drawn' ? 1 : 0)
   })
 })
 

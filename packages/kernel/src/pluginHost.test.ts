@@ -43,7 +43,7 @@ const reports =
 async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugin> = {}): Promise<PluginHost> {
   const entry = join(dir, 'plugin.mjs')
   await writeFile(entry, source)
-  host = new PluginHost({ id: 'test.c', entry, dataDir: dir, settings: {}, credentials: {}, backends: [], ...plugin }, on)
+  host = new PluginHost({ id: 'test.c', entry, dataDir: dir, settings: {}, credentials: {}, backends: [], editSteps: [], ...plugin }, on)
   return host
 }
 
@@ -205,6 +205,41 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       })
       await expect(running).rejects.toThrow()
       await expect.poll(() => said, { timeout: 10_000 }).toEqual(['aborted'])
+    })
+  })
+
+  describe('edit steps', () => {
+    /** Step `cut`, whose run redraws its input and answers what the redraw drew; it also tries to register `paint`. */
+    const STEPS = `export function activate(context) {
+  const runner = {
+    plan: (call) => ({ output: { width: call.input.width, height: call.input.height }, calls: [] }),
+    run: async (call, ctx) => ({ outputs: await ctx.redraw({ input: call.input.path, prompt: '', strength: 0.5, seed: null }) }),
+  }
+  context.editSteps.register('cut', runner)
+  try { context.editSteps.register('paint', runner) } catch (error) { context.log(error.message) }
+}`
+
+    it('lets a plugin register only the edit steps its manifest declares', async () => {
+      const said: string[] = []
+      const host = await start(STEPS, events({ log: (from, _, line) => from === 'test.c' && said.push(line) }), { editSteps: ['cut'] })
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      expect(said).toEqual(['edit step paint is not declared in the manifest'])
+      const plan = await host.invoke('editStep:cut', 'plan', [{ input: { path: '', kind: 'image', width: 8, height: 4 } }])
+      expect(plan).toEqual({ output: { width: 8, height: 4 }, calls: [] })
+    })
+
+    it('sends a run’s redraw to the kernel under the run’s id', async () => {
+      const asked: unknown[][] = []
+      const api: HostEvents['api'] = async (_, method, args) => {
+        asked.push([method, ...args])
+        return [{ file: join(dir, 'drawn.png'), width: 8, height: 4 }]
+      }
+      const host = await start(STEPS, events({ api }), { editSteps: ['cut'] })
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      const call = { settings: {}, input: { path: join(dir, 'in.png'), kind: 'image', width: 8, height: 4 }, description: '', assets: {} }
+      const made = await host.invoke('editStep:cut', 'run', [call, { run: 'r1', dir }])
+      expect(asked).toEqual([['edit.redraw', 'r1', { input: join(dir, 'in.png'), prompt: '', strength: 0.5, seed: null }]])
+      expect(made).toEqual({ outputs: [{ file: join(dir, 'drawn.png'), width: 8, height: 4 }] })
     })
   })
 
