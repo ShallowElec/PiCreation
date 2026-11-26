@@ -37,7 +37,12 @@ describe('keyAnswer', () => {
   const plain = ask('plain', 0)
   const danger = ask('danger', 0, { danger: true })
   const nowhere: KeyAt = { elsewhere: false, choice: null, radio: false }
-  const press = (key: string, more: { repeat?: boolean; isComposing?: boolean } = {}) => ({ key, repeat: false, isComposing: false, ...more })
+  const press = (key: string, more: { repeat?: boolean; isComposing?: boolean } = {}) => ({
+    key,
+    repeat: false,
+    isComposing: false,
+    ...more,
+  })
   it.each([
     ['Enter with yes focused on a danger question says no', danger, press('Enter'), { ...nowhere, choice: 'accept' }, 'decline'],
     ['Enter with no focused presses that button', plain, press('Enter'), { ...nowhere, choice: 'decline' }, 'native'],
