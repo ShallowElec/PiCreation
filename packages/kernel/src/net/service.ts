@@ -253,7 +253,13 @@ export class Net {
     if (url.protocol !== 'https:') throw new KernelError('forbidden', `只能读取 https 地址，${url.href} 不是`)
     const host = url.hostname.replace(/^\[(.*)\]$/, '$1')
     // Checked when asked, so a name that resolves elsewhere a moment later is not caught; a proxy resolves on its side.
-    const addresses = isIP(host) ? [host] : await this.#lookup(host)
+    let addresses: string[]
+    try {
+      addresses = isIP(host) ? [host] : await this.#lookup(host)
+    } catch {
+      // A proxy may still reach a name this machine cannot resolve, so the host is unchecked, not down.
+      throw new KernelError('unavailable', `本机解析不了 ${url.hostname}，无法确认它不是内网地址，不能读取`)
+    }
     const inside = addresses.find((address) => !isPublicAddress(address))
     if (inside !== undefined) throw new KernelError('forbidden', `${url.host} 指向本机或内网地址 ${inside}，不能读取`)
     return this.#fetch(input, init)

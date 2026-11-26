@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Health } from '../net/health'
 import { compile } from '../net/mirrors'
 import { Net } from '../net/service'
 import { DEFAULT_NET } from '../workspace'
@@ -19,12 +20,18 @@ function setup(pages: Record<string, () => Response>) {
     asked.push(url)
     return pages[url]?.() ?? new Response('', { status: 404 })
   }
+  const health = new Health({ fetch: fetcher })
   const net = new Net({
     rules: async () => compile([]),
     settings: () => DEFAULT_NET,
     error: (message) => expect.fail(message),
     fetch: fetcher,
-    lookup: async (host) => DNS[host] ?? [],
+    health,
+    lookup: async (host) => {
+      const addresses = DNS[host]
+      if (!addresses) throw new Error(`getaddrinfo ENOTFOUND ${host}`)
+      return addresses
+    },
   })
   const drafts = new Drafts()
   const tools = providerTools({ net, drafts })
@@ -32,7 +39,7 @@ function setup(pages: Record<string, () => Response>) {
   const signal = new AbortController().signal
   const read = (args: unknown) => tools.readDocs.run(tools.readDocs.input.parse(args), { signal })
   const draft = (args: unknown) => tools.draftProvider.run(tools.draftProvider.input.parse(args), { handles })
-  return { asked, read, draft, drafts, handles, tools }
+  return { asked, read, draft, drafts, handles, tools, health }
 }
 
 const html = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
@@ -50,6 +57,14 @@ describe('read_docs', () => {
     const result = await read({ url })
     expect(result.isError).toBe(true)
     expect(asked.filter((u) => !u.startsWith('https://docs.pix.example/'))).toEqual([])
+  })
+
+  it('refuses a name this machine cannot resolve without counting it against the host', async () => {
+    const { read, asked, health } = setup({})
+    const result = await read({ url: 'https://proxied.pix.example/api' })
+    expect(result.isError).toBe(true)
+    expect(asked).toEqual([])
+    expect(health.speed('proxied.pix.example').down).toBeUndefined()
   })
 
   it("gives a page's text between fences it names, as untrusted text", async () => {
