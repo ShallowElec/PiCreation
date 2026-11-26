@@ -355,8 +355,9 @@ const listed = (options: string[], value: string): string => (!options.length ||
  * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a
  * model that cannot make the output gives way to the first that can, and size, steps, duration and frame rate move to
  * the nearest the model takes. A size the model does not make gives way to its size of the nearest shape. LoRAs, the
- * VAE, sampler, scheduler and control adapter are the model's backend's: one it does not offer, or offers for another
- * base-model family, is dropped (an SDXL LoRA on a Flux model), and nothing brings it back when the model changes back.
+ * VAE, sampler, scheduler and control adapter are the model's backend's: one it does not offer, or a LoRA or VAE it
+ * offers for another base-model family, is dropped (an SDXL LoRA on a Flux model), and nothing brings it back when the
+ * model changes back.
  */
 export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
   const able = catalog.models.filter((m) => canMake(catalog, m.id, recipe.output))
@@ -373,7 +374,9 @@ export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
   // A family is compared only when both sides know theirs, so a backend that tells none keeps the recipe's choices.
   const offered = (choices: Choice[], id: string) =>
     choices.some((c) => c.id === id && (!c.family || !model.family || c.family === model.family))
-  const adapter = offered(offers.controls, recipe.control.adapter) ? recipe.control.adapter : ''
+  // An adapter is not matched by family: '' stands for the backend's first adapter, whatever its family, so dropping
+  // one of another family would put the same kind of adapter back on the run.
+  const adapter = offers.controls.some((c) => c.id === recipe.control.adapter) ? recipe.control.adapter : ''
   const kinds = (offers.controls.find((c) => c.id === adapter) ?? offers.controls[0])?.kinds ?? []
   return {
     ...recipe,

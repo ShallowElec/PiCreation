@@ -235,9 +235,9 @@ describe('fitRecipe', () => {
   }
   it.each<[string, Partial<Recipe>, Partial<Recipe>]>([
     [
-      'drops the LoRAs, VAE and control adapter of another family when the model changes',
+      'drops the LoRAs and VAE of another family when the model changes',
       { model: 'flux' },
-      { loras: [{ id: 'any-lora', strength: 1 }], vae: '', control: { ...onXl.control, adapter: '' } },
+      { loras: [{ id: 'any-lora', strength: 1 }], vae: '' },
     ],
     ['drops a VAE its backend does not offer', { vae: 'gone' }, { vae: '' }],
     [
