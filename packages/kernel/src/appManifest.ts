@@ -3,9 +3,13 @@
  * the plugins' and reads them first: model families beyond the classifier's own table, and where other tools keep their
  * model files by default. The app is not a plugin: it is never listed among them, turned off or removed. Its version is
  * the plugin-api's, which its declarations change with; the app's own version can be a nightly one, which a manifest
- * does not take.
+ * does not take. Its node types are declared here as a plugin's are, and defined in code next to them.
  */
 import { API_VERSION, type Manifest, type ModelKind } from '@picreation/plugin-api'
+import type { NodeTypeDef } from './nodeTypes'
+import { FRAME, frameParamsSchema } from './shared/frame'
+import { IMAGE, imageParamsSchema, OUT, roles } from './shared/image'
+import { APP } from './shared/nodeTypes'
 
 type System = 'linux' | 'darwin' | 'win32'
 
@@ -30,11 +34,15 @@ const INVOKE: ModelKind[] = ['model', 'lora', 'vae', 'control', 'embedding', 'te
 
 export const APP_MANIFEST: Manifest = {
   schemaVersion: 2,
-  id: 'picreation.app',
+  id: APP,
   version: API_VERSION,
   name: 'PiCreation',
   engines: { '@picreation/plugin-api': `^${API_VERSION}` },
   contributes: {
+    nodeTypes: [
+      { id: IMAGE, name: '图片', version: 1 },
+      { id: FRAME, name: '分组', version: 1 },
+    ],
     // Each new one shares a pipeline class prefix or tensor names with an older family, so it goes just before it.
     // The signatures are tensor names of Lightricks/LTX-2 ltx-2-19b-dev-fp8 and of Comfy-Org's HunyuanVideo 1.5
     // repackaged t2v 720p and i2v 480p files, which LTX-Video 0.9.6, HunyuanVideo 1.0 and HunyuanImage 2.1 lack.
@@ -92,3 +100,9 @@ export const APP_MANIFEST: Manifest = {
     ],
   },
 }
+
+/** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
+export const APP_NODE_TYPES: NodeTypeDef[] = [
+  { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: roles, out: [OUT] } },
+  { type: FRAME, name: '分组', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
+]

@@ -2,12 +2,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import type { RunState } from './shared/api'
 import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
 import { editOf, newEdit, outputSize, type Step } from './shared/steps'
 import { engineLimits, redrawPlan } from './redraw'
 import type { SessionBackends } from './session'
+import { APP_NODE_TYPES } from './appManifest'
 import { KeptRuns } from './keptRuns'
+import { NodeTypes, type NodeTypeDef } from './nodeTypes'
 import { Grants } from './permissions'
 import { Project } from './project'
 import { Session } from './session'
@@ -105,7 +108,7 @@ const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageP
   outputs: {},
 })
 
-async function open(using = backends) {
+async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
   let ids = 0
   let runs: RunState[] = []
   /** Every list of runs the session reported, oldest first. */
@@ -132,6 +135,7 @@ async function open(using = backends) {
       throw e
     }),
     grants,
+    new NodeTypes(types),
   )
   sessions.push(session)
   const create = (p: ImageParams) => {
@@ -286,6 +290,33 @@ describe('Session', () => {
     expect(readImage(session.bus.document.nodes[id])).not.toBeNull()
   })
 
+  it("refuses an agent's picture params as it refuses the person's", async () => {
+    const { session, create } = await open()
+    const id = create(params())
+    const outcome = session.bus.execute({ command: 'node.setParams', args: { id, params: { size: 0 } }, actor: 'agent:a' })
+    expect(outcome).toMatchObject({ ok: false, code: 'invalid_args', message: expect.stringContaining('图的参数不对') })
+  })
+
+  it('opens a project with its nodes raised once to the versions of their types', async () => {
+    const box: NodeTypeDef = {
+      type: 'someone.thing/box',
+      name: '盒子',
+      version: 2,
+      params: z.object({ count: z.int() }),
+      migrate: (p, from) => (from === 1 ? { count: p['n'] } : p),
+    }
+    const first = (await open()).session
+    first.execute({ command: 'node.create', args: { type: box.type, position: { x: 0, y: 0 }, params: { n: 3 } } })
+    await first.flush()
+    const second = (await open([...APP_NODE_TYPES, box])).session
+    const [raised] = Object.values(second.bus.document.nodes)
+    expect(raised).toMatchObject({ params: { count: 3 }, version: 2 })
+    // A move saves the project; opened again, its nodes are at their types' versions and are not raised a second time.
+    second.execute({ command: 'node.move', args: { moves: [{ id: raised!.id, position: { x: 9, y: 0 } }] } })
+    await second.flush()
+    expect(Object.values((await open([...APP_NODE_TYPES, box])).session.bus.document.nodes)).toMatchObject([{ params: { count: 3 } }])
+  })
+
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
     const { session, create, idle, reported } = await open()
     session.runs.start([create(params({ model: 'cloud' }))])
@@ -311,7 +342,7 @@ describe('Session', () => {
 
   it('tells no page the progress it held back once the session is closed, as the pages show another project by then', async () => {
     let progress: ((p: { fraction: number }) => void) | undefined
-    const { session, create, reported } = await open({
+    const { session, create, reported } = await open(APP_NODE_TYPES, {
       ...backends,
       // A run that reports progress and then goes on until it is cancelled.
       runner: () => ({

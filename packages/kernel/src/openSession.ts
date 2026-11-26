@@ -57,6 +57,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns): Session {
     randomUUID,
     kept,
     parts.grants,
+    parts.nodeTypes,
   )
   session.resume()
   return session

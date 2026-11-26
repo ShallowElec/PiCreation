@@ -9,29 +9,21 @@ import { readImage } from './image'
 
 export const FRAME = 'frame'
 
-const frameSchema = z.object({
+export const frameParamsSchema = z.object({
   name: z.string(),
   w: z.number().positive(),
   h: z.number().positive(),
   collapsed: z.boolean(),
 })
-export type FrameParams = z.infer<typeof frameSchema>
+export type FrameParams = z.infer<typeof frameParamsSchema>
 
 /** The size a collapsed frame shows at, in world units. */
 const COLLAPSED = { w: 260, h: 96 }
 
 export function readFrame(node: NodeRecord | undefined): FrameParams | null {
   if (!node || node.type !== FRAME) return null
-  const parsed = frameSchema.safeParse(node.params)
+  const parsed = frameParamsSchema.safeParse(node.params)
   return parsed.success ? parsed.data : null
-}
-
-/** Why `params` cannot be a frame's, in words for the user, or null when they can. */
-export function frameParamsProblem(params: unknown): string | null {
-  const parsed = frameSchema.safeParse(params)
-  if (parsed.success) return null
-  const issue = parsed.error.issues[0]
-  return `分组的参数不对：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
 }
 
 export interface Box {

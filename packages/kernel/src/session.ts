@@ -5,12 +5,9 @@
  */
 import { builtinCommands, CommandBus, type Effect, type Outcome } from '@picreation/core'
 import type { History, Request, RunState, Update } from './shared/api'
-import { FRAME, frameParamsProblem } from './shared/frame'
 import {
   currentInputs,
   currentResult,
-  IMAGE,
-  imageParamsProblem,
   isPictureAsset,
   kindOf,
   readImage,
@@ -30,6 +27,7 @@ import { appCommands } from './commands'
 import { estimate } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import type { KeptRun, KeptRuns } from './keptRuns'
+import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run } from './runs'
 
@@ -78,8 +76,19 @@ export class Session {
   /** Where a failed save of the kept runs is reported. */
   readonly #keepError: (error: unknown) => void
 
-  /** `grants` are the kernel's; the bus checks them for actors other than the person and the app. */
-  constructor(project: Project, backends: SessionBackends, events: SessionEvents, newId: () => string, kept: KeptRuns, grants: Grants) {
+  /**
+   * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
+   * against `nodeTypes`, and the document's nodes are raised to the versions of their types as it opens.
+   */
+  constructor(
+    project: Project,
+    backends: SessionBackends,
+    events: SessionEvents,
+    newId: () => string,
+    kept: KeptRuns,
+    grants: Grants,
+    nodeTypes: NodeTypes,
+  ) {
     this.project = project
     this.#backends = backends
     this.#kept = kept
@@ -89,11 +98,13 @@ export class Session {
       (...args: A) => {
         if (!this.#closed) fn(...args)
       }
+    const { nodes, edges } = project.document
     this.bus = new CommandBus(COMMANDS, {
       newId,
-      document: project.document,
+      document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: events.error,
       authorize: authorizer(grants),
+      check: (changes, doc) => nodeTypes.check(changes, doc),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
@@ -126,10 +137,8 @@ export class Session {
     return EFFECTS.get(id)
   }
 
-  /** Runs a request from a page as the user. Image params are checked here, since the core takes any JSON. */
+  /** Runs a request from a page as the user. */
   execute({ command, args, baseRev }: Request): Outcome {
-    const problem = this.#imageProblem(command, args)
-    if (problem) return { ok: false, code: 'invalid_args', message: problem, rev: this.bus.rev }
     return this.bus.execute({ command, args, actor: 'user', ...(baseRev === undefined ? {} : { baseRev }) })
   }
 
@@ -205,31 +214,6 @@ export class Session {
     for (const run of this.runs.states()) this.runs.cancel(run.node)
     const forgotten = keepRuns ? Promise.resolve() : this.#kept.forget(() => false)
     return Promise.all([forgotten, this.flush()]).then(() => undefined)
-  }
-
-  #imageProblem(command: string, args: unknown): string | null {
-    const a = (args ?? {}) as { type?: unknown; id?: unknown; params?: unknown; recipe?: unknown }
-    if (command === 'node.create' && a.type === IMAGE) return imageParamsProblem(a.params)
-    if (command === 'node.create' && a.type === FRAME) return frameParamsProblem(a.params)
-    if (command === 'canvas.paste') {
-      const pasted = (args as { nodes?: { type?: unknown; params?: unknown }[] }).nodes ?? []
-      for (const n of pasted) {
-        const problem = n.type === IMAGE ? imageParamsProblem(n.params) : n.type === FRAME ? frameParamsProblem(n.params) : null
-        if (problem) return problem
-      }
-      return null
-    }
-    const node = typeof a.id === 'string' ? this.bus.document.nodes[a.id] : undefined
-    if (node?.type === FRAME && command === 'node.setParams' && typeof a.params === 'object')
-      return frameParamsProblem({ ...node.params, ...a.params })
-    if (node?.type !== IMAGE) return null
-    if (command === 'node.setParams' && typeof a.params === 'object') return imageParamsProblem({ ...node.params, ...a.params })
-    if (command === 'image.setSteps') return imageParamsProblem({ ...node.params, steps: (args as { steps?: unknown }).steps })
-    if (command === 'image.setRecipe' && typeof a.recipe === 'object') {
-      const recipe = (node.params as { recipe?: object }).recipe
-      return imageParamsProblem({ ...node.params, recipe: { ...recipe, ...a.recipe } })
-    }
-    return null
   }
 
   #job(node: string): Job | string {

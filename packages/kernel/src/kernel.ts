@@ -7,7 +7,7 @@
  */
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
-import { APP_MANIFEST } from './appManifest'
+import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes } from 'node:crypto'
 import { Ask } from './ask'
 import { Principals } from './auth'
@@ -21,6 +21,7 @@ import { Logs } from './logs'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
 import { Net } from './net/service'
+import { NodeTypes } from './nodeTypes'
 import { openSession } from './openSession'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
@@ -141,7 +142,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const components = new Components(join(dataDir, 'components'), (list) => emit('components', list))
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
+  const nodeTypes = new NodeTypes(APP_NODE_TYPES)
   const contributions = new Contributions(APP_MANIFEST, (state) => {
+    nodeTypes.declare(contributions.list('nodeTypes'))
     emit('contributions', state)
     library.declarationsChanged()
     mirrorRules.read(contributions)
@@ -257,6 +260,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     shares,
     plugins,
     contributions,
+    nodeTypes,
     asks,
     principals,
     grants,

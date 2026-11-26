@@ -520,6 +520,40 @@ test('a recipe made with a second model too lands as two pictures, which compare
   }
 })
 
+test('a node of a type no plugin provides shows as a card naming the plugin, which moves and deletes like a picture', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const created = await window.evaluate(async () => {
+      const args = { type: 'someone.thing/box', position: { x: 0, y: 0 }, params: {} }
+      const res = await fetch('/rpc/execute', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([{ command: 'node.create', args }]),
+      })
+      return ((await res.json()) as { ok: boolean }).ok
+    })
+    expect(created).toBe(true)
+    const card = window.locator('.missing-node')
+    await expect(card).toContainText('缺少插件「someone.thing」')
+
+    const before = (await card.boundingBox())!
+    await window.mouse.move(before.x + 30, before.y + 20)
+    await window.mouse.down()
+    await window.mouse.move(before.x + 130, before.y + 20, { steps: 5 })
+    await window.mouse.up()
+    await expect(card).toHaveClass(/selected/)
+    await expect.poll(async () => (await card.boundingBox())!.x).toBeGreaterThan(before.x + 50)
+
+    await card.getByRole('button', { name: '删除' }).click()
+    await expect(card).toHaveCount(0)
+    await window.keyboard.press('Control+z')
+    await expect(card).toContainText('缺少插件「someone.thing」')
+  } finally {
+    await app.close()
+  }
+})
+
 test('the run shortcut makes a picture with the models picked in its bar too', async () => {
   const app = await launch()
   try {
