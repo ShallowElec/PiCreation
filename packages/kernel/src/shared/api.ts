@@ -283,6 +283,20 @@ export interface EnvInfo {
   previous: boolean
 }
 
+/**
+ * Who holds the GPU's memory, as the kernel last looked (`gpu/monitor.ts`): each of our local runtimes by its plugin,
+ * and the other programs on the machine by their process names.
+ */
+export interface GpuState {
+  devices: { index: number; name: string; totalBytes: number; usedBytes?: number }[]
+  /** Our runtimes: the plugins that used the GPU and were not asked to free it since, or whose programs hold memory on it. */
+  holders: { plugin: string; name: string; bytes: number; busy: boolean }[]
+  /** Programs that are not ours; `bytes` is undefined where the driver does not say, as under Windows WDDM. */
+  others: { pid: number; name: string; bytes?: number }[]
+  /** `high` once a device's memory is more than 90 % used. */
+  pressure: 'ok' | 'high'
+}
+
 /** Facts about the app and where it keeps things, for the settings card. */
 export interface AppInfo {
   name: string
@@ -417,6 +431,8 @@ export interface Session {
   contributions: ContributionsState
   components: ComponentInfo[]
   envs: EnvInfo[]
+  /** As on `gpu`. */
+  gpu: GpuState
   models: ModelsState
   downloads: DownloadsState
   /** The questions waiting for an answer, as on `asks`. */
@@ -521,6 +537,11 @@ export const EVENTS = {
   components: event<ComponentInfo[]>('view'),
   /** The plugins' Python environments, after one was declared or moved on, and by the percent while one installs. */
   envs: event<EnvInfo[]>('view'),
+  /**
+   * Who holds the GPU's memory, when a figure moved by more than 64 MiB or the holders changed. It needs `manage`, as
+   * `gpuFree` does: it names the other programs running on the kernel's machine.
+   */
+  gpu: event<GpuState>('manage'),
   /** Another project was opened; the session is a new one. */
   project: event<null>('view'),
   /** How far an export to a folder is. */

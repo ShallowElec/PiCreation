@@ -103,6 +103,8 @@ export interface PluginManagerOptions {
   logs: Logs
   components: Components
   gpu: Pick<Gpu, 'devices'>
+  /** Turns on the GPU, which the plugins' processes take and free memory for. */
+  arbiter: PluginApiServices['arbiter']
   backends: Backends
   library: ModelLibrary
   queue: Downloads
@@ -152,13 +154,15 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, agentTools, logs, components, gpu, backends, library, queue, steps, execute, processes, network, envs } = options
+    const { dataDir, agentTools, logs, components, gpu, arbiter, backends, library, queue, steps, execute, processes, network, envs } =
+      options
     const api = pluginApi({
       dataDir,
       agentTools,
       backends,
       components,
       gpu,
+      arbiter,
       library,
       queue,
       steps,
@@ -426,6 +430,11 @@ export class PluginManager {
     const folder = found && this.#uiFolder(found)
     const file = folder && (await fileInside(folder, path))
     return file && UI_FILES.has(extname(file)) ? file : null
+  }
+
+  /** The name the plugin's manifest gives it, for the user; its id when it is not found. */
+  name(plugin: string): string {
+    return this.#found.find((p) => p.manifest.id === plugin)?.manifest.name ?? plugin
   }
 
   /** Whether plugin `plugin`'s process is up and activated, so the targets it registered can be called. */

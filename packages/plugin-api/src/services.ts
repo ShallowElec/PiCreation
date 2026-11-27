@@ -79,9 +79,25 @@ export interface PluginServices {
      */
     env(ids: ComponentId[]): Promise<Record<string, string | undefined>>
   }
+  /** The machine's GPUs, and turns on them: local runtimes share one GPU, and each frees its memory when another needs it. */
   readonly gpu: {
     /** The machine's GPUs, [] without one; rejects in words for the user when the driver does not answer. */
     devices(): Promise<GpuDevice[]>
+    /**
+     * Waits for this plugin's turn on the GPU, in the order plugins asked; a plugin whose turn it is gets another lease
+     * at once. When `bytes`, the estimate of what the work needs, is unknown or does not fit in the free memory with
+     * 1 GiB to spare, the runtimes that used the GPU before are asked to free theirs first, the least recently used
+     * first. Holding the last lease's turn ends with `release`; the memory stays held until the plugin is asked to free
+     * it. Rejects with the signal's reason when called off while waiting.
+     */
+    acquire(options: { bytes?: number; label: string; signal?: CancelSignal }): Promise<{ release(): void }>
+    /**
+     * Another runtime needs the GPU: unload the models and resolve once the memory is free. A plugin that has not within
+     * 30 s, or has no handler, has its programs with `gpu` stopped. Returns how to stop handling.
+     */
+    onReclaim(handler: (need: { bytes?: number; by: string }) => Promise<void>): () => void
+    /** How many bytes of GPU memory the plugin holds now, for where the driver does not say per process (Windows WDDM). */
+    holding(bytes: number): void
   }
   /**
    * The Python environments the manifest declares under `pythonEnvs`, by their ids, which the kernel builds from the

@@ -30,6 +30,11 @@ export interface ProcessSpec {
   /** Finds a free port on 127.0.0.1 for it, which replaces `{port}` in `args`. */
   port?: boolean
   /**
+   * It holds GPU memory: when another runtime needs the GPU and the plugin does not free its memory within 30 s
+   * (`context.gpu.onReclaim`), the kernel stops it, and the next `ready()` starts it again.
+   */
+  gpu?: boolean
+  /**
    * How the kernel knows it is up: an HTTP route on its port (a path such as `/system_stats`, which needs `port`),
    * asked every 500 ms until it answers 2xx, or a line on its stdout that contains `line`, or one of several, as plain
    * text, not a pattern. Without it, it is up once it started. Either way it is given `timeoutMs` (180 s when left out),

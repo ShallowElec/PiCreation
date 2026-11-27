@@ -1,6 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
 // (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `importer:<id>`, `command:<id>`, `agentTool:<name>`,
-// `ui:<method>`). The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
+// `ui:<method>`) and to `gpu`, which every process has. The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   AgentToolHandler,
   Backend,
@@ -13,7 +13,6 @@ import type {
   Exporter,
   ExportMeta,
   GenerateRequest,
-  GpuDevice,
   Importer,
   JobState,
   Json,
@@ -34,6 +33,7 @@ import { useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
+import { gpuClient } from './gpu.ts'
 import { netClient } from './net.ts'
 import { processClient } from './process.ts'
 import { pythonClient } from './python.ts'
@@ -88,6 +88,13 @@ const notify = (method: string, ...args: unknown[]) => send({ type: 'api', metho
 const processes = processClient({ request, notify })
 const net = netClient({ request, notify })
 const python = pythonClient(request)
+const gpu = gpuClient({ request, notify })
+// Every process answers, so a plugin that registered no `onReclaim` handler fails the call, and its GPU programs stop.
+targets.set('gpu', async (method, args) => {
+  if (method !== 'reclaim') throw unsupported('gpu', method)
+  await gpu.reclaim(args[0] as Parameters<typeof gpu.reclaim>[0])
+  return null
+})
 
 /** Settles whoever waits for a download that ended. */
 function settle(id: string): void {
@@ -297,7 +304,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     log: (message, level) => send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
     dataDir: plugin.dataDir,
     components: { need, env: componentsEnv },
-    gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
+    gpu: gpu.service,
     python: python.service,
     models: modelsFor(),
     downloads: downloadsFor(plugin.id),

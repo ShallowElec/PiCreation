@@ -219,6 +219,7 @@ export const processSpecSchema = z
   .strictObject({
     ...baseSpec,
     port: z.boolean().optional(),
+    gpu: z.boolean().optional(),
     ready: z
       .union([
         z.strictObject({ http: z.string().startsWith('/', 'a path on the port, such as /health'), timeoutMs }),
@@ -425,6 +426,11 @@ export class SupervisedProcess {
     this.#launcher = launcher
     this.#changed = changed
     this.#now = now
+  }
+
+  /** It uses the GPU, so it is stopped when it does not free its memory for another runtime in time. */
+  get gpu(): boolean {
+    return this.#spec.gpu === true
   }
 
   state(): ProcessState {
@@ -707,6 +713,24 @@ export class ProcessSupervisor {
   /** `owner`'s supervised programs, for settings. */
   list(owner: string): PluginProcess[] {
     return [...(this.#owners.get(owner)?.values() ?? [])].flatMap((e) => (e instanceof SupervisedProcess ? [e.info()] : []))
+  }
+
+  /** The plugin each supervised program that runs belongs to, by its process id, to tell whose the GPU's memory is. */
+  pids(): Map<number, string> {
+    return new Map(
+      [...this.#owners].flatMap(([owner, entries]) =>
+        [...entries.values()].flatMap((e) => {
+          const pid = e instanceof SupervisedProcess ? e.info().pid : undefined
+          return pid === undefined ? [] : [[pid, owner] as const]
+        }),
+      ),
+    )
+  }
+
+  /** Stops `owner`'s supervised programs that use the GPU (`gpu`); each starts again at its next `ready()`. */
+  async stopGpu(owner: string): Promise<void> {
+    const entries = [...(this.#owners.get(owner)?.values() ?? [])]
+    await Promise.all(entries.flatMap((e) => (e instanceof SupervisedProcess && e.gpu ? [e.stop()] : [])))
   }
 
   /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited. */
