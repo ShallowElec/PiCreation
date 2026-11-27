@@ -34,7 +34,7 @@ import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginAp
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
 import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
-import { permissionFlags, type PluginPermissions } from './pluginPermissions'
+import { permissionFlags, pickedReads, type PluginPermissions } from './pluginPermissions'
 import type { RequestFolders } from './requestFolders'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
@@ -550,11 +550,22 @@ export class PluginManager {
           .map((c) => c.id),
         env: capabilities.env?.names ?? [],
       }
+      /** The refusals logged, so a path picked once is not logged again at every derivation. */
+      const told = new Set<string>()
       // Read at each start of the process and at each `renew`, as the library finds other tools' folders after the
-      // plugins have started, and the user opens other projects.
+      // plugins have started, the user opens other projects, and picks other paths in the plugin's settings.
       const flags = () => {
         const project = this.#o.project()
         const { folders, found } = this.#o.library.state()
+        const { picked, refused } = pickedReads(this.settingsOf(id), [
+          { path: dataDir, why: '内核的数据文件夹' },
+          ...this.#found.filter((p) => p.manifest.id !== id).map((p) => ({ path: p.dir, why: `插件「${p.manifest.name}」的文件夹` })),
+        ])
+        for (const { title, path, why } of refused) {
+          const line = `不让插件「${name}」读取设置「${title}」中的 ${path}：${why}`
+          if (!told.has(line)) this.#o.logs.add('kernel', 'warn', line)
+          told.add(line)
+        }
         return permissionFlags(
           capabilities,
           {
@@ -566,6 +577,7 @@ export class PluginManager {
             toolFolders: found.map((f) => f.path),
             project: project === null ? [] : [project],
             programs: (process.env['PATH'] ?? '').split(delimiter).filter(Boolean),
+            picked,
           },
           {
             media: plugin.backends.length + plugin.editSteps.length + plugin.importers.length > 0,
@@ -814,7 +826,11 @@ export class PluginManager {
     const { prefs } = this.#o
     const values = { ...prefs.value.plugins?.[plugin], [key]: value }
     await prefs.update({ plugins: { ...prefs.value.plugins, [plugin]: values } })
-    this.#hosts.get(plugin)?.settings(values)
+    const host = this.#hosts.get(plugin)
+    // A path picked in a file or folder setting is the plugin's to read: its process starts again with the flags that
+    // allow it before it hears of the change, rather than reach for it first and be denied.
+    host?.renew()
+    host?.settings(values)
     this.#o.backends.refresh()
   }
 
