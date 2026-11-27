@@ -152,6 +152,10 @@ HEADROOM = 3 * 2**30
 # need memory that grows with the square of the video's size and length: HunyuanVideo-1.5's attention processor. The
 # others pass none to their self-attention, or one row for all queries (HunyuanVideo).
 DENSE_MASK = {"HunyuanVideo15Transformer3DModel"}
+# The video VAEs whose decode, tiled in space only, takes every frame of a tile at once, and so needs memory that grows
+# with the video's length: HunyuanVideo-1.5's. Wan's and CogVideoX's decode a few frames at a time; LTX-Video's took
+# 6.4 GiB of PyTorch's cache beside its weights for 121 frames, its floor's worth.
+WHOLE_LENGTH_DECODE = {"AutoencoderKLHunyuanVideo15"}
 
 # The video encoders to write with, best first, with settings that keep the picture close to the frames, as the steps-video
 # plugin picks them: H.264 only where the machine's FFmpeg has libx264, which the app's LGPL build leaves out; that build
@@ -242,16 +246,22 @@ def place(pipe, vram):
 
 def run_need(pipe, p):
     """What a video run of `p`'s size and length needs on the GPU beside the weights, read off the loaded pipeline."""
-    transformer = pipe.transformer
+    placement = vendored("placement")
+    transformer, vae = pipe.transformer, pipe.vae
+    decoded = 0
+    if type(vae).__name__ in WHOLE_LENGTH_DECODE:
+        # Its decoder ends at the encoder's first channels, and tiles only a picture wider or taller than a tile.
+        tile = (min(p["height"], vae.tile_sample_min_height), min(p["width"], vae.tile_sample_min_width))
+        decoded = placement.decode(p["frames"], tile, vae.config.block_out_channels[0], vae.dtype.itemsize)
     if type(transformer).__name__ not in DENSE_MASK:
-        return vendored("placement").need()
+        return placement.need(decoded=decoded)
     config = transformer.config
     patch = (config.patch_size_t, config.patch_size, config.patch_size)
     spatial, temporal = pipe.vae_scale_factor_spatial, pipe.vae_scale_factor_temporal
-    video = vendored("placement").video_tokens(p["width"], p["height"], p["frames"], spatial, temporal, patch)
+    video = placement.video_tokens(p["width"], p["height"], p["frames"], spatial, temporal, patch)
     # Its prompts are padded to these lengths, and the picture's tokens are there also without a picture, zeroed.
     text = pipe.tokenizer_max_length + pipe.tokenizer_2_max_length + pipe.vision_num_semantic_tokens
-    return vendored("placement").need(video + text, transformer.dtype.itemsize)
+    return placement.need(video + text, transformer.dtype.itemsize, decoded)
 
 
 def plan_video(pipe, vram, p):

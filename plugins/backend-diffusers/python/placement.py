@@ -9,6 +9,13 @@ GiB = 2**30
 # What every video run needs on the GPU besides the weights: the activations of its sampling, and the VAE's decode,
 # which tiles each frame's picture.
 FLOOR = 6 * GiB
+# What HunyuanVideo-1.5's VAE decoder takes at its peak beside its weights, in bytes of its widest activation: one tile's
+# frames at full size with the 128 channels of its last block. Capped with set_per_process_memory_fraction, its decoder
+# (random weights, bfloat16, one 256 × 256 tile, RTX 4090 Laptop) fitted at the least in 2.4, 4.8 and 8.2 GiB for 17, 33
+# and 57 frames, about 9 such bytes; 10 leaves room for other GPUs' convolution algorithms. Unlimited, PyTorch's cache
+# grew to about 13.6, so 121 frames, with the VAE's weights, come close to the 28,810 MiB nvidia-smi showed while they decoded
+# on an A6000 with room to spare.
+DECODE_PER_BYTE = 10
 # The placements from fastest to most frugal: the whole pipeline on the GPU, one model at a time, groups of layers.
 PLACEMENTS = ("gpu", "model", "group")
 # A cgroup limit this large is none: cgroup v1 writes "no limit" as the largest page-aligned 64-bit number.
@@ -24,15 +31,25 @@ def video_tokens(width, height, frames, spatial, temporal, patch):
     return ((frames - 1) // temporal + 1) // t * (height // spatial // h) * (width // spatial // w)
 
 
-def need(tokens=None, dtype_bytes=2):
+def decode(frames, tile, channels, dtype_bytes):
     """
-    What a run needs on the GPU beside the weights: the floor, plus, for a transformer that builds a dense attention
-    mask over its `tokens` (video and text), what the masks take at the peak. diffusers' HunyuanVideo-1.5 makes two
-    boolean tokens × tokens masks in each attention (the row repeated, and its `&` with its transpose); PyTorch's
-    scaled_dot_product_attention turns the mask into an additive one in the queries' dtype, and its memory-efficient
-    kernel copies that again with its last dimension padded to a multiple of 16, unless it is one already.
+    What a VAE decoder that decodes all `frames` of a tile at once, as HunyuanVideo-1.5's does, takes beside its
+    weights: its `tile` is (height, width) pixels, and its last block, at that size, has `channels` channels.
     """
-    return FLOOR + (tokens * tokens * (2 + 2 * dtype_bytes) if tokens else 0)
+    return DECODE_PER_BYTE * frames * tile[0] * tile[1] * channels * dtype_bytes
+
+
+def need(tokens=None, dtype_bytes=2, decoded=0):
+    """
+    What a run needs on the GPU beside the weights: the more of what its sampling and its decode (`decoded`) take, as
+    the one ends before the other starts. Sampling takes the floor, plus, for a transformer that builds a dense
+    attention mask over its `tokens` (video and text), what the masks take at the peak. diffusers' HunyuanVideo-1.5
+    makes two boolean tokens × tokens masks in each attention (the row repeated, and its `&` with its transpose);
+    PyTorch's scaled_dot_product_attention turns the mask into an additive one in the queries' dtype, and its
+    memory-efficient kernel copies that again with its last dimension padded to a multiple of 16, unless it is one
+    already.
+    """
+    return max(FLOOR + (tokens * tokens * (2 + 2 * dtype_bytes) if tokens else 0), decoded)
 
 
 def least(sizes, needed):

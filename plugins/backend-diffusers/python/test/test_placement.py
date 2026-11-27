@@ -95,28 +95,48 @@ class SystemMemory(unittest.TestCase):
                 self.assertEqual(system_memory(files), expected)
 
 
-# The A6000's free and total memory as PyTorch read them before loading, and a 16 GB card's.
+# The A6000's free and total memory as PyTorch read them before loading, a 24 GB card's (an RTX 4090's total) and a
+# 16 GB card's.
 A6000 = {"free": int(47.0 * GiB), "total": 50899386368}
+CARD_24 = {"free": int(23.5 * GiB), "total": 25757220864}
 CARD_16 = {"free": int(15.5 * GiB), "total": 16 * GiB}
 
+
+def hunyuan_tokens(width, height, frames):
+    """
+    HunyuanVideo-1.5's tokens: its VAE packs 16 × 16 pixels and 4 frames, patch 1, beside 1000 Qwen2.5-VL, 256 ByT5 and
+    729 SigLIP tokens.
+    """
+    return placement.video_tokens(width, height, frames, 16, 4, (1, 1, 1)) + 1000 + 256 + 729
+
+
+def hunyuan(width, height, frames):
+    """
+    What a HunyuanVideo-1.5 run needs beside the weights, in bfloat16: its transformer's dense attention masks, and its
+    VAE decoding 256 × 256 tiles over all frames, its last block 128 channels wide.
+    """
+    decoded = placement.decode(frames, (min(height, 256), min(width, 256)), 128, 2)
+    return placement.need(hunyuan_tokens(width, height, frames), 2, decoded)
+
+
+HUNYUAN_TOKENS = hunyuan_tokens(848, 480, 121)
 # Each model's weights by component, in GiB, adding up to what the server logged it loaded, and the run's need beside
-# them. Only HunyuanVideo-1.5's transformer builds a dense attention mask: 848×480, 121 frames, its VAE packing 16 × 16
-# pixels and 4 frames, patch 1, and its 1000 Qwen2.5-VL, 256 ByT5 and 729 SigLIP tokens; in bfloat16.
-HUNYUAN_TOKENS = placement.video_tokens(848, 480, 121, 16, 4, (1, 1, 1)) + 1000 + 256 + 729
+# them; the others build no dense mask and decode a few frames at a time, or within the floor.
 MODELS = {
     "LTX-Video 0.9.5": ({"transformer": 3.6, "text_encoder": 8.9, "vae": 2.3}, placement.need()),
     "CogVideoX-5B": ({"transformer": 10.4, "text_encoder": 8.9, "vae": 0.3}, placement.need()),
     "Wan 2.2 TI2V 5B": ({"transformer": 9.3, "text_encoder": 10.6, "vae": 2.6}, placement.need()),
     "HunyuanVideo-1.5": (
         {"transformer": 15.5, "text_encoder": 14.2, "text_encoder_2": 0.4, "vae": 1.3},
-        placement.need(HUNYUAN_TOKENS, 2),
+        hunyuan(848, 480, 121),
     ),
 }
 
 
-def plan(model, gpu, vram="auto"):
-    sizes, needed = MODELS[model]
-    return placement.plan({name: int(size * GiB) for name, size in sizes.items()}, needed, gpu["free"], gpu["total"], vram)
+def plan(model, gpu, vram="auto", needed=None):
+    sizes, run = MODELS[model]
+    sizes = {name: int(size * GiB) for name, size in sizes.items()}
+    return placement.plan(sizes, run if needed is None else needed, gpu["free"], gpu["total"], vram)
 
 
 class Plan(unittest.TestCase):
@@ -129,6 +149,9 @@ class Plan(unittest.TestCase):
             ("Wan 2.2 TI2V 5B", A6000, "auto", "gpu"),
             ("HunyuanVideo-1.5", A6000, "auto", "model"),
             ("HunyuanVideo-1.5", A6000, "lowest", "group"),
+            # 22.0 GiB in groups of layers: sampling peaked at 21,066 MiB on the A6000 (nvidia-smi, PyTorch's cache
+            # included), and its decode needs about 17 GiB beside the VAE's 1.3.
+            ("HunyuanVideo-1.5", CARD_24, "auto", "group"),
             ("Wan 2.2 TI2V 5B", CARD_16, "auto", "group"),
         ]
         for model, gpu, vram, expected in cases:
@@ -136,12 +159,25 @@ class Plan(unittest.TestCase):
                 self.assertEqual(plan(model, gpu, vram), expected)
 
     def test_refuses_a_run_that_does_not_fit_the_gpu_even_in_groups_of_layers(self):
-        # Measured in groups of layers: 21.1 GB while sampling.
-        self.assertIsNone(plan("HunyuanVideo-1.5", CARD_16, "lowest"))
+        cases = [
+            # Measured in groups of layers: 21.1 GB while sampling.
+            ("by its sampling", 848, 480),
+            # Its masks take 5.0 GiB, while its decode of all 121 frames of each tile takes about 17.
+            ("by its decode", 480, 480),
+        ]
+        for name, width, height in cases:
+            with self.subTest(name):
+                self.assertIsNone(plan("HunyuanVideo-1.5", CARD_16, "lowest", hunyuan(width, height, 121)))
 
     def test_counts_the_tokens_of_the_mask_the_a6000_could_not_allocate(self):
         # PyTorch failed to allocate 5,259,657,216 bytes, its 2 MiB blocks' worth of a tokens × tokens bfloat16 mask.
         self.assertEqual(-(-HUNYUAN_TOKENS * HUNYUAN_TOKENS * 2 // 2**21) * 2**21, 5259657216)
+
+    def test_covers_the_memory_hunyuanvideo_15s_decoder_fitted_in_for_one_tile(self):
+        # The least memory beside its weights each length decoded in, in GiB (placement.DECODE_PER_BYTE).
+        for frames, fitted in [(17, 2.4), (33, 4.8), (57, 8.2)]:
+            with self.subTest(frames=frames):
+                self.assertGreaterEqual(placement.decode(frames, (256, 256), 128, 2), fitted * GiB)
 
 
 if __name__ == "__main__":
