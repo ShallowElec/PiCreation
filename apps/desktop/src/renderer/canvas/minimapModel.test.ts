@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Rect } from './camera'
-import { arrowAt, hit, mapModel, mapShown, mapSize, outlierAt, type MapFrame, type MapPicture } from './minimapModel'
+import { arrowAt, hit, mapModel, mapShown, mapSize, outlierAt, scaleOf, type MapFrame, type MapPicture } from './minimapModel'
 
 const viewport = { w: 1000, h: 500 }
 const picture = (id: string, x: number, y: number, over: Partial<MapPicture> = {}): MapPicture => ({
@@ -50,10 +50,19 @@ describe('mapModel', () => {
     })
   })
 
-  it('keeps every picture on the map when a stray is only a little way off', () => {
-    const model = mapModel({ pictures: [...cluster, picture('near', 2500, 0)], frames: [], viewport })
+  it.each([
+    ['2.5 windows to the right', [picture('near', 2500, 0)]],
+    ['3.5 windows to the right', [picture('near', 3500, 0)]],
+    ['5 windows below', [picture('near', 0, 2500)]],
+    [
+      'a second group of four, 4.5 windows to the right',
+      cluster.map((p) => ({ ...p, id: `${p.id}2`, rect: { ...p.rect, x: p.rect.x + 4500 } })),
+    ],
+  ])('keeps every picture on the map when what is off lies %s, and still readable', (_, off) => {
+    const model = mapModel({ pictures: [...cluster, ...off], frames: [], viewport })
     expect(model.outliers).toEqual([])
-    expect(model.blocks).toHaveLength(5)
+    expect(model.blocks).toHaveLength(cluster.length + off.length)
+    expect(195 * scaleOf(model, mapSize(viewport))).toBeGreaterThanOrEqual(4)
   })
 
   it('keeps its version for the same layout, however often it is rebuilt from fresh arrays', () => {

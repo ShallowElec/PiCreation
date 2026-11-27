@@ -55,8 +55,10 @@ export interface MapModel {
 const TRIM = 0.05
 /** How many windows (at zoom 1) the map covers at least, either way, so a few pictures are not drawn huge. */
 const MIN_EXTENT = 3
-/** A gap between pictures, in windows at zoom 1, past which what lies beyond is far off rather than part of the work. */
-const FAR = 3
+/** A gap between pictures, in windows at zoom 1, that can part the work from what lies beyond; shorter gaps never do. */
+const GAP = 3
+/** The smallest a typical block may be drawn, in map px: past it, the map would only show dots. */
+const MIN_BLOCK = 4
 /** The share of the window the map may take. */
 const MAX_AREA = 0.1
 /** The largest map, in CSS px. */
@@ -72,19 +74,33 @@ const SECTOR = (2 * Math.PI) / SECTORS
 const centre = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 })
 
 /**
- * The range on one axis where most of `values` lie: from the middle value outwards, stopping at a gap wider than `gap`
- * and at the trimmed ends. Trimming alone keeps every value of a small set, so a single stray would still count.
+ * The range on one axis where most of `values` lie. Within the trimmed ends, gaps wider than `gap` part the values
+ * into groups; the map starts on the largest group and takes in its neighbours, nearest first, while the span stays
+ * within `widest`. So a stray is cut off only when covering it would leave the rest too small to read, and dense work,
+ * however wide, is never cut. Trimming alone keeps every value of a small set, so a single stray would still count.
  */
-function mainSpan(values: number[], gap: number): [number, number] {
+function mainSpan(values: number[], gap: number, widest: number): [number, number] {
   const v = values.toSorted((a, b) => a - b)
   const last = v.length - 1
-  const lo = Math.floor(TRIM * last)
-  const hi = Math.ceil((1 - TRIM) * last)
-  let a = Math.floor(last / 2)
-  let b = a
-  while (a > lo && v[a]! - v[a - 1]! <= gap) a--
-  while (b < hi && v[b + 1]! - v[b]! <= gap) b++
-  return [v[a]!, v[b]!]
+  const groups: [number, number][] = []
+  for (let i = Math.floor(TRIM * last); i <= Math.ceil((1 - TRIM) * last); i++) {
+    const g = groups.at(-1)
+    if (g && v[i]! - v[g[1]]! <= gap) g[1] = i
+    else groups.push([i, i])
+  }
+  let at = 0
+  groups.forEach(([a, b], n) => {
+    if (b - a > groups[at]![1] - groups[at]![0]) at = n
+  })
+  let [l, r] = [at, at]
+  for (;;) {
+    const left = l > 0 ? v[groups[r]![1]]! - v[groups[l - 1]![0]]! : Infinity
+    const right = r < groups.length - 1 ? v[groups[r + 1]![1]]! - v[groups[l]![0]]! : Infinity
+    if (Math.min(left, right) > widest) break
+    if (left <= right) l--
+    else r++
+  }
+  return [v[groups[l]![0]]!, v[groups[r]![1]]!]
 }
 
 /** `r` grown about its middle to at least `w` × `h`. */
@@ -108,13 +124,19 @@ export function mapModel({ pictures, frames, viewport }: { pictures: MapPicture[
   const centres = rects.map(centre)
   let content: Rect = { x: 0, y: 0, w: 0, h: 0 }
   if (centres.length) {
+    // How wide the map may get with a typical block still MIN_BLOCK px, less the windows added around the core below.
+    const sizes = rects.map((r) => Math.sqrt(r.w * r.h)).toSorted((a, b) => a - b)
+    const legible = sizes[Math.floor(sizes.length / 2)]! / MIN_BLOCK
+    const size = mapSize(viewport)
     const [x0, x1] = mainSpan(
       centres.map((c) => c.x),
-      FAR * vw,
+      GAP * vw,
+      legible * size.w - 3 * vw,
     )
     const [y0, y1] = mainSpan(
       centres.map((c) => c.y),
-      FAR * vh,
+      GAP * vh,
+      legible * size.h - 3 * vh,
     )
     const core = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
     const near = { x: core.x - vw, y: core.y - vh, w: core.w + 2 * vw, h: core.h + 2 * vh }
