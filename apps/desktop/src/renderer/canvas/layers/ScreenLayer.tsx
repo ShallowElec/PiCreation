@@ -9,7 +9,9 @@ import { EditBar } from '../EditLayer'
 import { spanned } from '../geometry'
 import { CardFlight, useDetailLayers, type Flight } from '../Layers'
 import { Minimap } from '../Minimap'
+import type { MapFrame, MapPicture } from '../minimapModel'
 import { Mount } from '../Mount'
+import type { Navigation } from '../navigation'
 import type { View } from '../view'
 import type { Picture } from './NodesLayer'
 
@@ -26,10 +28,10 @@ export function ScreenLayer({
   empty,
   depth,
   drafting,
+  navigation,
   showMinimap,
   mapPictures,
   mapFrames,
-  mapSelected,
   editing,
   onStep,
   exitEdit,
@@ -55,10 +57,11 @@ export function ScreenLayer({
   depth: boolean
   /** A new picture is being written. */
   drafting: boolean
+  navigation: Navigation
+  /** The corner may hold the minimap, open or folded: not while the library shows. */
   showMinimap: boolean
-  mapPictures: Rect[]
-  mapFrames: Rect[]
-  mapSelected: Rect[]
+  mapPictures: MapPicture[]
+  mapFrames: MapFrame[]
   editing: { node: string; step: string | null } | null
   onStep(step: string | null): void
   exitEdit(): void
@@ -87,7 +90,9 @@ export function ScreenLayer({
   return (
     <>
       <Mount id="canvas.screen.corner" store={store}>
-        {showMinimap && !empty && !depth && <Minimap view={view} pictures={mapPictures} frames={mapFrames} selected={mapSelected} />}
+        {showMinimap && !empty && !depth && (
+          <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />
+        )}
       </Mount>
       <Mount id="canvas.screen.bottom" store={store}>
         {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onExit={exitEdit} />}

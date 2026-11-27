@@ -15,6 +15,7 @@ export {
   rename,
   rewire,
   runPluginCommand,
+  savePreferences,
   setCurrent,
   setRecipe,
   setSteps,

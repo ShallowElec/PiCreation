@@ -16,7 +16,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
   return {
     wheel: 'zoom',
     sky: true,
-    minimap: true,
+    minimap: 'auto',
     motion: 'system',
     depthView: true,
     still: [],
@@ -33,8 +33,12 @@ const prefsSchema = z.object({
   settings: settingsSchema.optional(),
   /** The backend the user picked. */
   backend: z.string().optional(),
-  // Partial, so preferences saved before a new one existed still load; the defaults fill the rest.
-  preferences: preferencesSchema.partial().optional(),
+  // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as
+  // on or off, from before it could fold itself away, reads as auto.
+  preferences: preferencesSchema
+    .partial()
+    .extend({ minimap: preferencesSchema.shape.minimap.catch('auto').optional() })
+    .optional(),
   /** Where new projects go, when the user moved them from the default. */
   projects: z.string().optional(),
   /** Plugins the user turned off, by id. */

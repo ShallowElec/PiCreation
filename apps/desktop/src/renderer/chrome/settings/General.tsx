@@ -1,7 +1,7 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import { Choice } from '../../canvas/controls'
 import type { Store } from '../../store'
-import { Group, ON_OFF, Row, SHOW_HIDE, usePreferences } from './primitives'
+import { Group, ON_OFF, Row, usePreferences } from './primitives'
 
 export function General({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
@@ -18,8 +18,19 @@ export function General({ store }: { store: Store }) {
             onChange={(wheel) => save({ wheel: wheel as Preferences['wheel'] })}
           />
         </Row>
-        <Row label="小地图" note="在右下角显示整个画布的缩略图，点击或拖动即可定位。">
-          <Choice value={preferences.minimap ? 'on' : 'off'} options={SHOW_HIDE} onChange={(v) => save({ minimap: v === 'on' })} />
+        <Row
+          label="小地图"
+          note="右下角整个画布的缩略图：拖动视口框平移，点击即可定位，按 M 展开或收起。选自动时，画布内容缩到一半仍超出窗口才展开。"
+        >
+          <Choice
+            value={preferences.minimap}
+            options={[
+              { value: 'auto', label: '自动' },
+              { value: 'shown', label: '展开' },
+              { value: 'hidden', label: '收起' },
+            ]}
+            onChange={(minimap) => save({ minimap: minimap as Preferences['minimap'] })}
+          />
         </Row>
       </Group>
       <Group title="图片详情">

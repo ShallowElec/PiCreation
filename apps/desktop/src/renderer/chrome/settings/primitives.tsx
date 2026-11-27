@@ -2,7 +2,6 @@
 import type { ReactNode } from 'react'
 import type { Preferences } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
-import { api } from '../../bridge'
 import { useStore, type Store } from '../../store'
 
 /** A titled group of settings or of list items, on one quiet field of tone. */
@@ -58,12 +57,7 @@ export function Foot({ text, bad, children }: { text?: string | undefined; bad?:
 /** The preferences, and how to change some of them: the change shows at once and is saved behind it. */
 export function usePreferences(store: Store): [Preferences, (patch: Partial<Preferences>) => void] {
   const preferences = useStore(store, (s) => s.preferences)
-  const save = (patch: Partial<Preferences>) => {
-    const next = { ...preferences, ...patch }
-    store.set({ preferences: next })
-    void api.savePreferences(next).catch(act.failed)
-  }
-  return [preferences, save]
+  return [preferences, (patch) => act.savePreferences(store, patch)]
 }
 
 export const ON_OFF = [

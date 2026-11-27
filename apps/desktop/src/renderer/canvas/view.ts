@@ -34,6 +34,11 @@ export class View {
   viewport: Viewport = { w: 1, h: 1 }
   open: Open | null = null
   pulsed: Pulse | null = null
+  /**
+   * The room, in screen px from the window's edges, that something fixed in a corner takes (the minimap), so what
+   * brings a bar into sight stops short of it. Read when needed, so setting it emits nothing.
+   */
+  insets: { bottomRight: Viewport } = { bottomRight: { w: 0, h: 0 } }
   #pulses = 0
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()
