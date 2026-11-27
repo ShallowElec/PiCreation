@@ -10,6 +10,9 @@ export function pluginsRoutes({ plugins, current }: KernelParts): Handlers<typeo
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: (source) => plugins.install(source),
     removePlugin: (id) => plugins.remove(id),
+    pluginCatalog: () => plugins.catalog(),
+    installFromCatalog: (id) => plugins.installFromCatalog(id),
+    updatePlugin: (id) => plugins.updatePlugin(id),
     runPluginCommand: async (id, args, ctx) => {
       const command = plugins.command(id)
       requireScope(ctx.principal, EFFECT_SCOPE[command.data.effect])
