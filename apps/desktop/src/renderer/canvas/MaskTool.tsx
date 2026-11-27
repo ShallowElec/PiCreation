@@ -196,6 +196,12 @@ export function MaskTool({
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
   const asked = useRef(0)
+  /**
+   * The `onMask` of the latest render: it puts the mask into the step as the step is then, and a store may end after
+   * another setting of the step changed, which an older one would put back.
+   */
+  const latest = useRef(onMask)
+  latest.current = onMask
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
 
   // A mask from elsewhere (another step, an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
@@ -229,7 +235,7 @@ export function MaskTool({
     const asset = await store(el)
     if (!asset || n !== stores.current) return
     stored.current = asset
-    onMask(asset)
+    latest.current(asset)
   }
   const at = (e: React.PointerEvent): Point => {
     const box = e.currentTarget.getBoundingClientRect()
