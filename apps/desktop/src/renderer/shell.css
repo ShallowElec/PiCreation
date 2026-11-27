@@ -3093,6 +3093,24 @@ input.frame-name {
   cursor: pointer;
 }
 
+/* A plugin's component that failed, in its place: what failed, why, and a way to load it again. */
+.plugin-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 0;
+  color: var(--sr-t2);
+}
+
+.plugin-failed .link {
+  color: var(--sr-star);
+}
+
+.plugin-failed .link:hover {
+  text-decoration: underline;
+}
+
 /* The minimap in the bottom-right corner, with the button that folds it away, or only that button. EDGE, BUTTON and
    GAP in Minimap.tsx follow these sizes. */
 .minimap {

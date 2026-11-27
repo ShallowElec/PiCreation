@@ -63,4 +63,18 @@ describe('the log', () => {
     expect(await readFile(file, 'utf8')).toMatch(/^\S+ INFO {2}\[kernel\] line 3 x+\n$/)
     await rm(dir, { recursive: true, force: true })
   })
+
+  it("puts a plugin's line in the app's file and in the plugin's own file beside it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-logs-'))
+    const logs = new Logs(() => {}, { file: join(dir, 'logs', 'kernel.log') })
+    logs.add('kernel', 'info', 'started')
+    logs.addForPlugin('test.ui', 'error', 'page: Broken: it failed')
+    await logs.close()
+    expect(await readFile(join(dir, 'logs', 'plugins', 'test.ui.log'), 'utf8')).toMatch(
+      /^\S+ ERROR \[test\.ui\] page: Broken: it failed\n$/,
+    )
+    expect(await readFile(join(dir, 'logs', 'kernel.log'), 'utf8')).toContain('[test.ui] page: Broken: it failed')
+    expect(logs.state().entries.at(-1)).toMatchObject({ source: 'test.ui', level: 'error' })
+    await rm(dir, { recursive: true, force: true })
+  })
 })

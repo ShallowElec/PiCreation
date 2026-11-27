@@ -8,7 +8,7 @@
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
  * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
- * files beside it are `GET /plugins/<id>/ui/<path>`, the files `Kernel.pluginFile` allows.
+ * files beside it are `GET /plugins/<id>[@<tag>]/ui/<path>`, the files `Kernel.pluginFile` allows.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open.
@@ -559,9 +559,10 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     return !!html && [...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => m[1] && new URL(m[1], 'http://kernel/').pathname === path)
   }
 
-  /** A file of a plugin's page module folder, `<id>/ui/<path>`; 404 for any the kernel does not allow. */
+  /** A file of a plugin's page module folder, `<id>[@<tag>]/ui/<path>`; 404 for any the kernel does not allow. */
   async function pluginFile(res: ServerResponse, rest: string) {
-    const [, id, path] = rest.match(/^([^/]+)\/ui\/(.+)$/) ?? []
+    // An id has no `@`; what follows it only gives the page an address of its own (`PluginInfo.ui`).
+    const [, id, path] = rest.match(/^([^/@]+)(?:@[^/]*)?\/ui\/(.+)$/) ?? []
     const name = path === undefined ? null : decoded(path)
     const file = id && name !== null ? await kernel.pluginFile(id, name) : null
     const bytes =

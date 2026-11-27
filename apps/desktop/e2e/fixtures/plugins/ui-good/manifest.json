@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "id": "test.ui",
+  "version": "1.0.0",
+  "name": "界面插件",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "capabilities": { "ui": { "reason": "在设置里显示计数器" } },
+  "host": "host.ts",
+  "ui": "ui/index.js",
+  "contributes": {
+    "settingsSections": [
+      { "id": "counter", "name": "计数器", "group": "扩展", "intro": "插件界面里的计数器。", "component": "Counter" },
+      { "id": "broken", "name": "出错的界面", "group": "扩展", "intro": "一个总会出错的插件界面。", "component": "Broken" }
+    ]
+  }
+}

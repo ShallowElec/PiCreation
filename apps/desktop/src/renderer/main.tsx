@@ -8,6 +8,7 @@ import { View } from './canvas/view'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
 import { motionOff, setMotion } from './motion'
+import { keepPluginModules } from './plugins/load'
 import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
 
@@ -45,6 +46,7 @@ const applyPreferences = () => {
 }
 applyPreferences()
 store.subscribe(applyPreferences)
+store.subscribe(() => keepPluginModules(store.state.plugins.plugins))
 createRoot(root).render(
   <StrictMode>
     <App store={store} />
