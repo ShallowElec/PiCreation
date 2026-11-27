@@ -47,6 +47,17 @@ const CUT: EditStepContribution = {
   },
   defaults: { mask: null, strength: 0.5 },
 }
+/** A step that edits videos only, at the same version as CUT so the steps of `step` can name it. */
+const CLIP: EditStepContribution = {
+  id: 'clip',
+  name: '剪切',
+  hue: 30,
+  version: 2,
+  media: ['video'],
+  needs: [],
+  settings: {},
+  defaults: {},
+}
 
 type Handler = (args: unknown[], options?: InvokeOptions) => unknown
 
@@ -71,7 +82,7 @@ function editSteps(handlers: Record<string, Handler>, backends: Partial<EditStep
     version: '1.0.0',
     name: 'Acme',
     engines: { '@picreation/plugin-api': '^0.5.0' },
-    contributes: { editSteps: [CUT] },
+    contributes: { editSteps: [CUT, CLIP] },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled: true }])
   const plan: Handler = ([call]) => ({
@@ -117,6 +128,7 @@ describe('EditSteps.check', () => {
     ['whose plugin is missing, naming it', step('s', {}, 'gone.plugin:cut'), {}, {}, '缺少插件 gone.plugin'],
     ['whose settings are not valid', step('s', { strength: 2 }), {}, {}, '步骤设置不对：strength Too big: expected number to be <=1'],
     ['whose required field is empty', step('s', { mask: null }), {}, {}, '尚未选择区域'],
+    ['that edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), {}, {}, '这一步不能用于图片'],
     ['by its plan', step('s'), { 'cut.plan': () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }) }, {}, '区域太小'],
     [
       'when no backend offers a task its plan needs',
@@ -448,5 +460,24 @@ describe('EditSteps.run', () => {
     })
     await expect(running).rejects.toThrow('插件把结果写到了这一步的文件夹之外')
     expect(store).not.toHaveBeenCalled()
+  })
+
+  it('a step that takes video reads the video and its output is stored as a video', async () => {
+    const video = { width: 640, height: 360, fps: 24 }
+    const cut: Handler = ([, scope]) => {
+      const { dir } = scope as StepRunScope
+      return { outputs: [{ path: join(dir, 'cut.mp4'), kind: 'video', ...video, duration: 2, poster: join(dir, 'cut.png') }] }
+    }
+    const run = vi.fn(cut)
+    const store = storing()
+    const clip = { asset: 'clip.mp4', kind: 'video' as const, ...video, duration: 4 }
+    await editSteps({ 'clip.plan': () => ({ output: { ...video, duration: 2 }, calls: [] }), 'clip.run': run }).run(
+      { ...job([{ id: 'c', on: true, kind: `${PLUGIN}:clip`, version: 2, settings: {} }]), input: clip },
+      { signal: new AbortController().signal, progress: () => {}, store },
+    )
+    expect((run.mock.calls[0]?.[0][0] as StepCall).input).toEqual({ path: join(ROOT, 'clip.mp4'), kind: 'video', ...video, duration: 4 })
+    expect(store.mock.calls[0]?.[1].outputs).toEqual([
+      expect.objectContaining({ kind: 'video', duration: 2, fps: 24, poster: expect.stringMatching(/cut\.png$/) }),
+    ])
   })
 })

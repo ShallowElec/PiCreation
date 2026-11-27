@@ -799,6 +799,37 @@ describe('Session', () => {
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', message: expect.stringContaining('尚未涂抹需要重绘的区域') })])
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a'])
     })
+
+    it('runs a video’s steps on the video and shows the video a step makes, with its length, rate and poster', async () => {
+      /** A file the project takes for an MP4: an `ftyp` box first. */
+      const mp4 = async (name: string) => {
+        const path = join(dir, name)
+        await writeFile(path, Uint8Array.of(0, 0, 0, 24, ...new TextEncoder().encode(`ftypisom${name}`)))
+        return path
+      }
+      const read: StepInput[] = []
+      const trim: MakeStep = async (s, input) => {
+        read.push(input)
+        const poster = join(dir, 'poster.png')
+        await writeFile(poster, picture())
+        return {
+          made: { outputs: [{ path: await mp4('cut.mp4'), kind: 'video', width: 96, height: 64, duration: 2, fps: 24, poster }] },
+          spent: [],
+        }
+      }
+      const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps: stepsOf(trim) })
+      const clip = await session.project.putFile(await mp4('clip.mp4'))
+      const video = { kind: 'video' as const, asset: clip, width: 96, height: 64, duration: 4, fps: 24 }
+      const id = create({ ...params({ output: 'video' }), results: [video] })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } })
+      session.runSteps(id)
+      await idle()
+      expect(read).toEqual([video])
+      const p = readImage(session.bus.document.nodes[id])!
+      expect(p.outputs['a']).toMatchObject({ kind: 'video', asset: expect.stringMatching(/\.mp4$/), duration: 2, fps: 24 })
+      expect(p.outputs['a']?.poster).toMatch(/\.png$/)
+      expect(shownResult(p)).toBe(p.outputs['a'])
+    })
   })
 
   it('saves every change to the project folder', async () => {

@@ -3870,6 +3870,76 @@ input.frame-name {
   box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
 }
 
+/* The trim range on the video's scrubber: only the handles and the play button take the pointer, so the scrubber still seeks. */
+.trim-bar {
+  pointer-events: none;
+}
+
+/* The tool's own video, over the picture's while it shows a handle's frame or plays the kept part. */
+.trim-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: calc(10px * min(1, var(--inv) * 2));
+  visibility: hidden;
+}
+
+.trim-preview.on {
+  visibility: visible;
+}
+
+.trim-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(22px * var(--inv));
+}
+
+.trim-kept {
+  position: absolute;
+  bottom: 0;
+  height: calc(6px * var(--inv));
+  border-radius: 999px;
+  background: oklch(0.84 0.12 70 / 0.85);
+  box-shadow: 0 0 calc(10px * var(--inv)) oklch(0.84 0.12 70 / 0.6);
+}
+
+.trim-handle {
+  position: absolute;
+  bottom: 0;
+  width: calc(8px * var(--inv));
+  height: calc(26px * var(--inv));
+  translate: -50% 0;
+  pointer-events: auto;
+  cursor: ew-resize;
+  border-radius: 999px;
+  background: oklch(0.84 0.12 70);
+  box-shadow: 0 0 calc(12px * var(--inv)) oklch(0.84 0.12 70 / 0.7);
+}
+
+/* Above the track's left end, the same size at any zoom, over a dark glass so it reads on any frame. */
+.trim-play {
+  position: absolute;
+  left: 0;
+  bottom: calc(30px * var(--inv));
+  transform: translate(calc(10px * var(--inv)), 0) scale(var(--inv));
+  transform-origin: 0 100%;
+  pointer-events: auto;
+}
+
+.trim-play .icon-button {
+  color: var(--sr-t1);
+  background: oklch(0.12 0.01 60 / 0.62);
+  backdrop-filter: blur(8px);
+}
+
+.trim-times {
+  font-variant-numeric: tabular-nums;
+}
+
 /* Starlight shed by moving things (sparkle.ts): over everything, never in the pointer's way. */
 .sparkles {
   position: fixed;
