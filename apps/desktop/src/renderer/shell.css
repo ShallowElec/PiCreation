@@ -294,6 +294,13 @@ button:disabled {
   transition: filter 700ms var(--sr-drift);
 }
 
+/* A see-through picture (ImageNode's seeThrough) over a quiet checkerboard, its squares the same size on screen at any zoom. */
+.node.see-through .card {
+  --check: calc(8px * var(--inv));
+  background: repeating-conic-gradient(oklch(0.27 0.008 64) 0 25%, oklch(0.21 0.008 64) 0 50%) 0 0 / calc(var(--check) * 2)
+    calc(var(--check) * 2);
+}
+
 .node.stale .card img,
 .node.stale .card video {
   filter: brightness(0.62) saturate(0.5);

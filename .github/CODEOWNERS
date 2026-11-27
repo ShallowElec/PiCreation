@@ -18,6 +18,7 @@
 /plugins/site-huggingface/ @xycld
 /plugins/site-liblib/ @xycld
 /plugins/site-modelscope/ @xycld
+/plugins/step-background/ @xycld
 /plugins/step-instruct/ @xycld
 /plugins/steps-basic/ @xycld
 
