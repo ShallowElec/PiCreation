@@ -28,6 +28,7 @@ export const APP_COMMANDS = [
   { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit' },
   { id: 'onlyLiked', title: '只看喜欢的图片', category: '图片', effect: 'read' },
   { id: 'compare', title: '并排对比所选图片', category: '图片', effect: 'read' },
+  { id: 'review', title: '检阅结果', category: '图片', effect: 'read' },
   { id: 'export', title: '导出所选图片', category: '图片', effect: 'read' },
   { id: 'selectAll', title: '选中全部图片', category: '图片', effect: 'read' },
   { id: 'group', title: '编组所选图片', category: '图片', effect: 'edit' },
@@ -45,6 +46,13 @@ export const APP_COMMANDS = [
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit' },
   { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
+  { id: 'reviewNext', title: '下一张', category: '检阅', effect: 'read' },
+  { id: 'reviewPrevious', title: '上一张', category: '检阅', effect: 'read' },
+  { id: 'reviewGrid', title: '网格或单张', category: '检阅', effect: 'read' },
+  { id: 'reviewLike', title: '喜欢这一张', category: '检阅', effect: 'edit' },
+  { id: 'reviewLikedOnly', title: '只看喜欢的', category: '检阅', effect: 'read' },
+  { id: 'reviewPick', title: '设为当前并返回画布', category: '检阅', effect: 'edit' },
+  { id: 'reviewExport', title: '导出显示的结果', category: '检阅', effect: 'read' },
   { id: 'library', title: '查看所有项目，或回到当前项目', category: '项目', effect: 'read' },
   { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read' },
   { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read' },
@@ -65,7 +73,7 @@ export type AppCommand = (typeof APP_COMMANDS)[number]['id']
 /** A key binding of one of the app's commands, keeping which, so the page can require a handler for each. */
 const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
 
-/** The page's modes: `canvas` alone or with `selection` and `edit`, or `depth` or `library` instead of it. */
+/** The page's modes: `canvas` alone or with `selection` and `edit`, or `depth`, `library` or `review` instead of it. */
 export const APP_KEYBINDINGS = [
   bind('fitAll', ['Shift+1'], 'canvas'),
   bind('fitSelection', ['Shift+2'], 'canvas'),
@@ -83,6 +91,7 @@ export const APP_KEYBINDINGS = [
   bind('like', ['L'], 'selection'),
   bind('onlyLiked', ['Shift+L'], 'canvas'),
   bind('compare', ['C'], 'selection'),
+  bind('review', ['R'], 'selection'),
   bind('export', ['Mod+E'], 'selection'),
   bind('selectAll', ['Mod+A'], 'canvas'),
   bind('group', ['Mod+G'], 'canvas'),
@@ -90,7 +99,7 @@ export const APP_KEYBINDINGS = [
   bind('remove', ['Delete', 'Backspace'], 'canvas'),
   bind('undo', ['Mod+Z'], 'canvas || depth'),
   bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),
-  bind('escape', ['Escape'], 'canvas || depth || edit || library || selection'),
+  bind('escape', ['Escape'], 'canvas || depth || edit || library || selection || review'),
   bind('openDepth', ['Enter'], 'selection'),
   bind('layer', ['1', '2', '3', '4', '5'], 'depth'),
   bind('layerDown', ['ArrowDown'], 'depth'),
@@ -100,6 +109,13 @@ export const APP_KEYBINDINGS = [
   bind('stepEarlier', ['['], 'edit'),
   bind('stepLater', [']'], 'edit'),
   bind('compareStep', ['\\'], 'edit'),
+  bind('reviewNext', ['ArrowRight'], 'review'),
+  bind('reviewPrevious', ['ArrowLeft'], 'review'),
+  bind('reviewGrid', ['G'], 'review'),
+  bind('reviewLike', ['L'], 'review'),
+  bind('reviewLikedOnly', ['F'], 'review'),
+  bind('reviewPick', ['Enter'], 'review'),
+  bind('reviewExport', ['Mod+E'], 'review'),
   bind('library', ['Shift+P'], 'canvas || library'),
   bind('openIsland', ['Enter'], 'library'),
 ] satisfies NonNullable<Contributes['keybindings']>

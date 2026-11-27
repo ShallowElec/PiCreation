@@ -49,13 +49,18 @@ const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
 /**
- * Opens the card for the pictures among `nodes` that show something, or for every liked picture when `nodes` is
- * 'liked'; it unfolds from `from`, the button pressed, or from the bottom of the window.
+ * Opens the card for the pictures among `nodes` that show something, for every liked picture when `nodes` is 'liked',
+ * or for exactly `picks`; it unfolds from `from`, the button pressed, or from the bottom of the window.
  */
-export function openDelivery(store: Store, kind: DeliveryKind, nodes: string[] | 'liked', from?: Element | null): void {
+export function openDelivery(
+  store: Store,
+  kind: DeliveryKind,
+  nodes: string[] | 'liked' | { picks: PicturePick[] },
+  from?: Element | null,
+): void {
   const { doc } = store.state
   const liked = nodes === 'liked'
-  const picks = liked ? likedPicks(doc) : selectionPicks(doc, nodes)
+  const picks = liked ? likedPicks(doc) : Array.isArray(nodes) ? selectionPicks(doc, nodes) : nodes.picks
   if (picks.length === 0) {
     toast(liked ? '还没有标记为喜欢的图' : '所选的图都还没有画面')
     return

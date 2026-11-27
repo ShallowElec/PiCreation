@@ -32,6 +32,7 @@ import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
 import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { usePositionGlide } from './hooks/usePositionGlide'
+import { useReview } from './hooks/useReview'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
 import type { Navigation } from './navigation'
@@ -61,8 +62,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { editing, editingRef, setEditing } = editState
   /** The pictures being compared side by side, in canvas order; null when not comparing. */
   const [comparing, setComparing] = useState<string[] | null>(null)
-  const comparingRef = useRef(comparing)
-  comparingRef.current = comparing
+  const comparingRef = useRef<unknown>(comparing)
   /**
    * The first-run constellation: shown once the backend's library is known and nothing has been made yet in this
    * project; it hides itself when done. Undecided until the backend has said whether it keeps a library.
@@ -80,6 +80,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
+  const reviewing = useReview(store, itemsRef)
+  const { review, reviewRef } = reviewing
+  // A stack reviewed covers the canvas as pictures compared do: nothing is pasted or dropped under it.
+  comparingRef.current = comparing ?? review
   // The open picture was deleted, by undo for instance: there is nothing left to look into.
   useEffect(() => {
     if (openNode && !byId.has(openNode)) view.setOpen(null)
@@ -94,7 +98,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     byId,
     selection,
     setSelection,
-    elsewhere: !!(openNode || editing || comparing),
+    elsewhere: !!(openNode || editing || comparing || review),
     compare: setComparing,
   })
 
@@ -107,6 +111,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (draftRef.current) void finishDraft(false)
     setEditing(null)
     setComparing(null)
+    reviewing.closed()
     setSelection(NOTHING)
     setEdgeSelected(null)
     return true
@@ -196,7 +201,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       const shown = comparableOf(ids, itemsRef.current)
       if (shown.length >= 2) setComparing(shown)
     },
-    covered: () => (projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current ? 'scene' : null),
+    covered: () =>
+      projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current || reviewRef.current ? 'scene' : null,
   })
   const pulsed = useView(view, (v) => v.pulsed)
   const mapPictures = useMemo(
@@ -226,10 +232,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const tidySelected = () => act.tidy(store.state.doc, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
 
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
-  const [inDepth, inLibrary, anySelected, inEdit] = [openNode !== null, projects.shown, selected.size > 0, editing !== null]
+  const [inDepth, inLibrary, anySelected, inEdit, inReview] = [
+    openNode !== null,
+    projects.shown,
+    selected.size > 0,
+    editing !== null,
+    review !== null,
+  ]
   useLayoutEffect(() => {
-    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit } })
-  }, [store, inDepth, inLibrary, anySelected, inEdit])
+    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit, review: inReview } })
+  }, [store, inDepth, inLibrary, anySelected, inEdit, inReview])
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   const space = useCanvasKeys(
@@ -241,8 +253,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       editing: inEdit,
       depth: inDepth,
       library: inLibrary,
+      reviewing: inReview,
       cancelDraft,
       exitEdit,
+      closeReview: reviewing.commands.close,
       ...keyHandlers({
         store,
         view,
@@ -259,6 +273,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         moveStep: edit.moveChosen,
         holdCompare: edit.holdCompare,
         compare: compareSelected,
+        review: reviewing.commands,
         group: groupSelected,
         tidy: tidySelected,
         navigation,
@@ -313,7 +328,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}`}
       style={{ perspective: PERSPECTIVE }}
       {...pointerHandlers}
       {...bring.handlers}
@@ -322,7 +337,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         // The mouse's back and forward buttons walk the camera's history, as they walk a browser's, and only that.
         if (e.button !== 3 && e.button !== 4) return
         e.preventDefault()
-        if (inDepth || comparing) return
+        if (inDepth || comparing || review) return
         if (e.button === 3) navigation.back()
         else navigation.forward()
       }}
@@ -415,6 +430,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 group={groupSelected}
                 compare={compareSelected}
                 tidy={tidySelected}
+                review={(id) => reviewing.commands.open([id])}
               />
             </Mount>
           </>
@@ -438,6 +454,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         exitEdit={exitEdit}
         comparing={comparing}
         closeCompare={() => setComparing(null)}
+        reviewing={reviewing}
         rectOf={rectOf}
         marquee={gesture?.kind === 'marquee' ? gesture : null}
         open={openItem}

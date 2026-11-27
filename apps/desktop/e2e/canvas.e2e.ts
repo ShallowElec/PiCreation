@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
@@ -631,6 +631,81 @@ test('selected pictures compare side by side, a like given there stays on the ca
     await expect(compare).toHaveCount(0)
     await expect(node(window, '乙').locator('.liked')).toHaveCount(1)
     await expect(node(window, '甲').locator('.liked')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+/** Makes picture `prompt` with four results at once, and selects it. */
+async function makeFour(window: Page, prompt: string) {
+  await window.locator('.canvas').waitFor()
+  const size = await window.evaluate(() => [innerWidth, innerHeight])
+  await window.mouse.dblclick((size[0] ?? 0) * 0.4, (size[1] ?? 0) * 0.3)
+  await window.keyboard.type(prompt)
+  const bar = window.locator('.bar')
+  await bar.getByTitle('每次生成几张').click()
+  await window.getByRole('menuitemradio', { name: '4 张' }).click()
+  await bar.getByRole('button', { name: '生成', exact: true }).click()
+  await expect(bar.locator('.bar-results button')).toHaveCount(4, TWO_RUNS)
+  await node(window, prompt).click()
+}
+
+test('R reviews the results of a picture, and → → Enter makes the third one the picture shows', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '检阅' })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    await window.keyboard.press('ArrowRight')
+    await window.keyboard.press('ArrowRight')
+    await expect(review.locator('.review-label')).toContainText('3 / 4')
+    await window.keyboard.press('Enter')
+    await expect(review).toHaveCount(0)
+    await expect(window.locator('.bar .bar-results button.current')).toHaveAttribute('aria-label', '第 3 张')
+  } finally {
+    await app.close()
+  }
+})
+
+test('the review grid shows every result, and a like given there shows on the canvas once Escape brings it back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.locator('.bar').getByRole('button', { name: '检阅 R' }).click()
+    const review = window.getByRole('dialog', { name: '检阅' })
+    await window.keyboard.press('g')
+    await expect(review.locator('.review-slot')).toHaveCount(4)
+    await window.keyboard.press('l')
+    await expect(review.locator('.review-liked')).toHaveCount(1)
+    await window.keyboard.press('Escape')
+    await expect(review).toHaveCount(0)
+    await expect(node(window, '雾中灯塔').locator('.liked')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the wheel over a review leaves the canvas behind it where it was', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    const picture = node(window, '雾中灯塔')
+    const before = await picture.boundingBox()
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '检阅' })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    await window.keyboard.press('Escape')
+    await expect(review).toHaveCount(0)
+    const after = await picture.boundingBox()
+    expect(after?.width).toBeCloseTo(before?.width ?? 0, 0)
+    expect(after?.x).toBeCloseTo(before?.x ?? 0, 0)
   } finally {
     await app.close()
   }

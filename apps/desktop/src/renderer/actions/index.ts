@@ -8,6 +8,7 @@ export {
   failed,
   latestPrompt,
   like,
+  likeResult,
   move,
   paste,
   redo,

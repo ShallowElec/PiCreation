@@ -83,9 +83,11 @@ export interface Focus {
   selection: boolean
   /** A picture is being edited on its own. */
   edit: boolean
+  /** A stack of results is being reviewed, until it has flown back. */
+  review: boolean
 }
 
-const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false }
+const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false, review: false }
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
