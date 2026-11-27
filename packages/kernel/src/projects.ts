@@ -254,8 +254,7 @@ export class Projects {
   async trash(dir: string): Promise<{ batch: string }> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
-    if (!this.#inProjectsFolder(at))
-      throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
+    if (!this.#inProjectsFolder(at)) throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
     await holdsProject(at)
     const trash = join(this.#projects, TRASH)
     const batch = await newBatch(trash, `${basename(at)}-`)
