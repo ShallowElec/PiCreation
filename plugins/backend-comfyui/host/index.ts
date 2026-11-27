@@ -66,7 +66,7 @@ export type Runner = Library & {
 }
 
 /** What the backend needs of its plugin's context. */
-export type Host = Pick<PluginContext, 'credentials' | 'settings'> & { log(message: string, level: LogLevel): void }
+export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu'> & { log(message: string, level: LogLevel): void }
 
 /** A picture's type by its first bytes, and a PNG's size from its header; null for anything else. */
 async function outputOf(file: string, r: GenerateRequest): Promise<Output | null> {
@@ -95,12 +95,15 @@ export class ComfyBackend implements Backend {
   #refreshes = 0
   /** Runs under way, so the plugin's own ComfyUI is never restarted under one. */
   #runs = 0
+  /** The ComfyUI the last run used, which holds the models it loaded until asked to free them. */
+  #used: string | undefined
   /** Workflow files already reported as unusable, so each is logged once and not every refresh. */
   readonly #skipped = new Set<string>()
 
   constructor(host: Host, managed?: Runner) {
     this.#host = host
     this.library = managed
+    host.gpu.onReclaim(() => this.#free())
   }
 
   catalog(): BackendCatalog {
@@ -250,6 +253,26 @@ export class ComfyBackend implements Backend {
     return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: await this.#graph(r, r.seed, named) }
   }
 
+  /**
+   * Another runtime needs the GPU: the ComfyUI the runs used unloads its models and empties its cache, which it does
+   * once no workflow runs there.
+   */
+  async #free(): Promise<void> {
+    if (!this.#used) return
+    await this.#comfy(this.#used).json('/free', { unload_models: true, free_memory: true })
+    this.#host.gpu.holding(0)
+  }
+
+  /** Tells the kernel what ComfyUI keeps on the GPU, for where the driver does not say what each process holds (Windows). */
+  async #holding(comfy: Comfy): Promise<void> {
+    const stats = await comfy.json<{ devices?: { torch_vram_total?: unknown }[] }>('/system_stats').catch((error: unknown) => {
+      this.#host.log(`could not read what ComfyUI holds on the GPU: ${String(error)}`, 'warn')
+      return null
+    })
+    const bytes = stats?.devices?.[0]?.torch_vram_total
+    if (typeof bytes === 'number') this.#host.gpu.holding(bytes)
+  }
+
   generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     return this.#run(r, job, null)
   }
@@ -277,14 +300,25 @@ export class ComfyBackend implements Backend {
     // queue with it. A workflow the server no longer has, because it restarted too, runs again from the start.
     const gone = kept?.managed && kept.server !== address.url
     if (gone) this.#host.log(`the ComfyUI ${kept.prompt} was queued on has started again since; running it again`, 'info')
-    let images: Image[] | null = kept && !gone ? await comfy.resume(kept, follow) : null
-    if (!images) {
-      comfy = this.#comfy(address.url)
-      const graph = await this.#graph(r, seed, async ({ init, mask }) => ({
-        ...(init ? { image: await comfy.upload(init.path) } : {}),
-        ...(mask ? { mask: await comfy.upload(mask) } : {}),
-      }))
-      images = await comfy.run(graph, follow, (queued) => job.submitted({ ...queued, server: address.url, managed: address.managed, seed }))
+    // What a workflow needs is not known before ComfyUI runs it, so every runtime that used the GPU before frees its memory.
+    const lease = await this.#host.gpu.acquire({ label: basename(r.model), signal: job.signal })
+    let images: Image[] | null
+    try {
+      images = kept && !gone ? await comfy.resume(kept, follow) : null
+      if (!images) {
+        comfy = this.#comfy(address.url)
+        const graph = await this.#graph(r, seed, async ({ init, mask }) => ({
+          ...(init ? { image: await comfy.upload(init.path) } : {}),
+          ...(mask ? { mask: await comfy.upload(mask) } : {}),
+        }))
+        images = await comfy.run(graph, follow, (queued) =>
+          job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),
+        )
+      }
+      await this.#holding(comfy)
+    } finally {
+      this.#used = comfy.base
+      lease.release()
     }
     job.progress({ phase: '取回结果', fraction: 1 })
     const outputs: Output[] = []
@@ -303,7 +337,7 @@ export class ComfyBackend implements Backend {
 export function activate(context: PluginContext): void {
   const log = (message: string, level: LogLevel) => context.log(message, level)
   const managed = new Managed({ ...context, log })
-  const backend = new ComfyBackend({ credentials: context.credentials, settings: context.settings, log }, managed)
+  const backend = new ComfyBackend({ credentials: context.credentials, settings: context.settings, gpu: context.gpu, log }, managed)
   context.backends.register(backend)
   context.credentials.onChange(() => void backend.refresh())
   context.settings.onChange(() => void backend.refresh())

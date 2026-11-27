@@ -36,6 +36,22 @@ export function serverParams(r: GenerateRequest, sources: Map<string, Source>, o
   }
 }
 
+/**
+ * What a run needs on the GPU besides the weights: activations and the VAE's decode, at about 1 MP for a picture and
+ * for every frame of a video.
+ */
+const HEADROOM = { image: 3 * 2 ** 30, video: 6 * 2 ** 30 }
+
+/**
+ * The GPU memory a run of a model of `size` bytes on disk needs, which the kernel makes room for before the run's turn.
+ * The weights count at their size on disk: the server loads them at 16 bits, so a 32-bit file takes half that, and a
+ * folder may hold copies the server does not load. Asking too much only makes other runtimes free memory needlessly;
+ * asking too little ends the run out of memory.
+ */
+export function estimate(size: number, kind: 'image' | 'video'): number {
+  return size + HEADROOM[kind]
+}
+
 /** Sampling is nearly all of a run; the share after it is the VAE's decode. */
 const SAMPLING = 0.95
 

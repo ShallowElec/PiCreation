@@ -3,7 +3,8 @@
  * `@picreation/kernel/testing`.
  */
 import { randomUUID } from 'node:crypto'
-import type { JsonLineClient, LogLevel, ProcessService, Supervised } from '@picreation/plugin-api'
+import type { GpuDevice, JsonLineClient, LogLevel, PluginServices, ProcessService, Supervised } from '@picreation/plugin-api'
+import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 
@@ -54,5 +55,58 @@ export function localProcesses(log: (message: string, level: LogLevel) => void):
       }
     },
     close: () => supervisor.close(),
+  }
+}
+
+type GpuService = PluginServices['gpu']
+type Reclaim = Parameters<GpuService['onReclaim']>[0]
+
+/** `context.gpu` on the kernel's arbiter, and what a test needs to look at it and drive it. */
+export interface LocalGpu extends GpuService {
+  /** Whether the plugin has its turn on the GPU now. */
+  leased(): boolean
+  /** What the plugin said it holds last (`holding`); undefined until it says. */
+  reported(): number | undefined
+  /** Asks the plugin to free its memory, as the user does in settings; rejects when it does not. */
+  free(): Promise<void>
+  /** Takes a turn for another plugin, which the plugin's acquires wait behind until it is released. */
+  occupy(): Promise<Lease>
+}
+
+/**
+ * `context.gpu` as the kernel serves it, for one plugin on a GPU where nothing is measured, so every turn asks the
+ * plugins that used it before to free their memory. A plugin that does not free it fails `free` instead of having its
+ * programs stopped, so a test sees why.
+ */
+export function localGpu(devices: GpuDevice[] = []): LocalGpu {
+  const handlers = new Set<Reclaim>()
+  let reported: number | undefined
+  const arbiter = new GpuArbiter({
+    measure: async () => ({ held: new Map() }),
+    reclaim: async (plugin, need) => {
+      if (plugin !== OWNER.id) return
+      if (handlers.size === 0) throw new Error('插件没有登记释放显存的办法')
+      await Promise.all([...handlers].map((handler) => handler(need)))
+    },
+    stop: (plugin) => Promise.reject(new Error(`${plugin} 没有释放显存`)),
+    log: () => {},
+    changed: () => {},
+  })
+  return {
+    devices: async () => devices,
+    // The kernel takes the signal as an AbortSignal, which a test's is.
+    acquire: ({ signal, ...options }) => arbiter.acquire(OWNER.id, { ...options, ...(signal ? { signal: signal as AbortSignal } : {}) }),
+    onReclaim: (handler) => {
+      handlers.add(handler)
+      return () => handlers.delete(handler)
+    },
+    holding: (bytes) => {
+      reported = bytes
+      arbiter.holding(OWNER.id, bytes)
+    },
+    leased: () => arbiter.holders().some((h) => h.plugin === OWNER.id && h.busy),
+    reported: () => reported,
+    free: () => arbiter.free(OWNER.id),
+    occupy: () => arbiter.acquire('other', { label: 'another runtime' }),
   }
 }

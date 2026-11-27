@@ -1,20 +1,38 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { localProcesses } from '@picreation/kernel/testing'
-import type { Backend, ModelEntry, PluginContext, ProcessService, Supervised } from '@picreation/plugin-api'
+import { localGpu, localProcesses } from '@picreation/kernel/testing'
+import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessService, Supervised } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { activate } from './index.ts'
 
-/** A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`. */
+/**
+ * A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`. It makes a
+ * picture after one step, and notes each load, generate, release and unload in notes.txt beside it; it can `release`
+ * when a file named `release` is there.
+ */
 const SERVER = `#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const note = (line) => fs.appendFileSync(path.join(__dirname, 'notes.txt'), line + '\\n')
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
-  if (method === 'hello') send({ id, result: { protocol_version: 2, version: 'test', capabilities: {}, values: {} } })
+  if (method === 'hello') {
+    const capabilities = { release: fs.existsSync(path.join(__dirname, 'release')) }
+    send({ id, result: { protocol_version: 2, version: 'test', capabilities, values: {} } })
+  }
   if (method === 'inspect') {
     if (params.path.includes('crash')) process.exit(1)
     send({ id, result: { path: params.path, kind: 'unknown', loadable: false } })
+  }
+  if (['load', 'generate', 'release', 'unload'].includes(method)) {
+    note(method)
+    send({ id, result: {} })
+  }
+  if (method === 'generate') {
+    send({ event: 'progress', id, phase: 'denoise', fraction: 0.5 })
+    send({ event: 'done', id, status: 'ok', report: { seed_used: 3 } })
   }
   if (method === 'shutdown') process.exit(0)
 })
@@ -22,8 +40,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 
 let dir = ''
 let processes = localProcesses(() => {})
+let gpu = localGpu()
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'moss-backend-'))
+  gpu = localGpu()
   await writeFile(join(dir, 'moss-server.cjs'), SERVER)
   await chmod(join(dir, 'moss-server.cjs'), 0o755)
 })
@@ -72,7 +92,7 @@ function backend(models: ModelEntry[]): { backend: Backend; listed: Set<Supervis
     backends: { register: (b: Backend) => (registered = b) },
     models: { dir, list: () => models, onChange: () => () => {}, classify: () => {}, register: () => Promise.resolve() },
     downloads: { list: () => [], onProgress: () => () => {} },
-    gpu: { devices: () => Promise.resolve([]) },
+    gpu,
     // The library looks for a newer catalog and engine release online; these tests are offline.
     net: { fetch: () => Promise.reject(new Error('offline')) },
     process,
@@ -88,10 +108,86 @@ const scanned = (b: Backend) =>
     done()
   })
 
+/** A complete MOSS-Image bundle, as the library lists it. */
+async function bundle(): Promise<ModelEntry> {
+  const path = join(dir, 'MOSS-Image', 'sft')
+  for (const part of ['transformer', 'text_encoder', 'vae']) {
+    await mkdir(join(path, part), { recursive: true })
+    await writeFile(join(path, part, 'model.safetensors'), '')
+  }
+  await mkdir(join(path, 'tokenizer'))
+  return { ...file('MOSS-Image/sft'), path, kind: 'model', architecture: 'moss-image', format: 'folder' }
+}
+
+/** Resolves once the backend offers a model. */
+const ready = (b: Backend) =>
+  new Promise<void>((resolve) => {
+    const done = () => b.catalog().ready && resolve()
+    b.onCatalog(done)
+    done()
+  })
+
+const request = (): GenerateRequest => ({
+  kind: 'image',
+  prompt: 'a lighthouse',
+  negative: '',
+  model: join(dir, 'MOSS-Image', 'sft'),
+  tier: 'high',
+  vae: '',
+  loras: [],
+  sampler: 'euler',
+  scheduler: 'normal',
+  steps: 4,
+  cfg: 1,
+  shift: 3,
+  seed: null,
+  width: 512,
+  height: 512,
+  dir,
+})
+const job = (progress: JobContext['progress'] = () => {}): JobContext => ({
+  signal: new AbortController().signal,
+  credentials: {},
+  progress,
+  submitted: () => {},
+})
+const noted = async () => (await readFile(join(dir, 'notes.txt'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
+
 describe('the moss backend', () => {
   it('lets a crashed engine go when it starts the next, so one engine is listed', async () => {
     const { backend: b, listed } = backend([file('crash.safetensors'), file('a.safetensors'), file('b.safetensors'), file('c.safetensors')])
     await scanned(b)
     expect(listed.size).toBe(1)
+  })
+
+  it('has its turn on the GPU only while a run is under way', async () => {
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    const during: boolean[] = []
+    expect(
+      await b.generate(
+        request(),
+        job(() => void during.push(gpu.leased())),
+      ),
+    ).toMatchObject({ seed: 3 })
+    expect(during).toEqual([true])
+    expect(gpu.leased()).toBe(false)
+  })
+
+  it.each([
+    ['keeps the model and frees its memory with release, when the engine can', true, ['load', 'generate', 'release', 'generate']],
+    [
+      'unloads the model, and loads it again for the next run, when the engine cannot release',
+      false,
+      ['load', 'generate', 'unload', 'load', 'generate'],
+    ],
+  ])('when another runtime needs the GPU, %s', async (_, release, methods) => {
+    if (release) await writeFile(join(dir, 'release'), '')
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await b.generate(request(), job())
+    await gpu.free()
+    await b.generate(request(), job())
+    expect(await noted()).toEqual(methods)
   })
 })
