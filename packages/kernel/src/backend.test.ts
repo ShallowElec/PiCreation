@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
+import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
 
 let requests: RequestFolders
@@ -698,5 +699,67 @@ describe('Backends', () => {
       expect(masked).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
       expect(check).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('the errors of a provider an agent wrote', () => {
+  const KEY = 'sk-live-7f3a9'
+  const offering = {
+    ready: true,
+    cloud: true,
+    models: [{ id: 'm', name: 'M', tiers: ['standard'] }],
+    capabilities: ['text-to-image' as const],
+    vaes: [],
+    loras: [],
+    samplers: [],
+    schedulers: [],
+    controls: [],
+  }
+
+  it.each([
+    ['three errors in a row', ['e1', 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
+    ['the last three of more', ['e1', 'e2', 'e3', 'e4'], true, ['e2', 'e3', 'e4']],
+    ['nothing once a request worked between them', ['e1', 'e2', 'ok', 'e3', 'e4'], true, undefined],
+    ['no cancelled run', ['e1', 'e2', 'cancel'], true, undefined],
+    ['nothing of the version before a new one', ['e1', 'e2', 'e3', 'update'], true, undefined],
+    ['nothing for a plugin a person wrote', ['e1', 'e2', 'e3'], false, undefined],
+    ['the key masked', ['e1', 'e2', `Invalid API key ${KEY}`], true, ['e1', 'e2', 'Invalid API key ••••']],
+  ])('count towards a repair: %s', async (_, outcomes, generated, failing) => {
+    const health = new ProviderHealth(() => {})
+    const backends = new Backends(
+      'pix',
+      () => [],
+      () => ({ fields: [], values: { apiKey: KEY } }),
+      () => {},
+      requests,
+      health,
+    )
+    let declared = { id: 'pix', name: 'Pix', plugin: 'agent.pix', version: '0.1.0', ...(generated ? { generated } : {}) }
+    let next = ''
+    let stop = new AbortController()
+    const calls = {
+      generate: async (_backend: string, request: GenerateRequest) => {
+        if (next === 'cancel') stop.abort()
+        if (next !== 'ok') throw new Error(next)
+        return { outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }] }
+      },
+    } as unknown as BackendCalls
+    backends.attach([declared], calls)
+    backends.catalog('pix', offering)
+    for (const outcome of outcomes) {
+      if (outcome === 'update') {
+        declared = { ...declared, version: '0.1.1' }
+        backends.attach([declared], calls)
+        continue
+      }
+      next = outcome
+      stop = new AbortController()
+      const hooks = { signal: stop.signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+      await backends
+        .runner(files)
+        .generate(job([], { model: 'm', count: 1 }), hooks)
+        .catch(() => undefined)
+    }
+    expect(health.failing('agent.pix', declared.version)).toEqual(failing)
   })
 })

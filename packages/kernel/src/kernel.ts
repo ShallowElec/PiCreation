@@ -43,6 +43,7 @@ import type { PluginPermissions } from './pluginPermissions'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
+import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
 import { Remote, type Listener } from './remote'
 import { RequestFolders } from './requestFolders'
@@ -243,12 +244,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
+  const health = new ProviderHealth(() => emit('plugins', plugins.info()))
   const backends = new Backends(
     options.backend ?? 'moss',
     (plugin) => plugins.settingsOf(plugin),
     (plugin) => plugins.credentialsOf(plugin),
     (info) => emit('backend', info),
     requests,
+    health,
   )
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(backends.info().models)
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
@@ -393,6 +396,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
     project: () => session?.project.dir ?? null,
+    health,
     requests,
     catalog,
     vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
@@ -467,6 +471,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plugins: {
       taken: () => ({ plugins: plugins.info().plugins.map((p) => p.id), backends: contributions.list('backends').map((b) => b.id) }),
       install: (dir) => plugins.install(dir, { written: true }),
+      generated: (id) => plugins.generated(id),
+      stage: (dir, changes) => plugins.stage(dir, changes),
       saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
     },
   })

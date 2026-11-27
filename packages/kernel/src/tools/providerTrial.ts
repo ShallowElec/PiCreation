@@ -3,10 +3,11 @@
  * sends a draft's cheapest request once, with the key the person enters and their yes to what it costs, and
  * `propose_provider_install` writes the plugin, installs it waiting for the person's consent and saves the key from the
  * trial for it. That consent is no question the agent can have asked: only the admin channel grants it, after the
- * shell's native dialog or the CLI. Offered to the built-in agent only, and only as a caller that holds `manage`, since
- * both reach the owner's app: the key ends up in a plugin installed there.
+ * shell's native dialog or the CLI. A repair of such a plugin goes the same way, as a new version that waits beside the
+ * installed one, the dialog listing what it changes in the definition. Offered to the built-in agent only, and only as
+ * a caller that holds `manage`, since both reach the owner's app: the key ends up in a plugin installed there.
  */
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -24,6 +25,7 @@ import { createProvider } from '@picreation/provider-kit'
 import { z } from 'zod'
 import type { Net } from '../net/service'
 import type { Project } from '../project'
+import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
 import type { AskAnswer, AskField, AskRequest } from '../shared/ask'
 import { money } from '../shared/image'
 import { KernelError } from '../shared/rpc'
@@ -50,6 +52,9 @@ const FROM_TEXT: Readonly<Record<string, MediaKind>> = {
   'text-to-speech': 'audio',
 }
 const MADE: Record<MediaKind, string> = { image: 'picture', video: 'video', audio: 'sound' }
+/** The lines of a definition's changes the consent dialog lists, and how much of one value each shows. */
+const CHANGES_SHOWN = 30
+const VALUE_SHOWN = 80
 /** The fixed host code of every plugin written here: the plugin is its provider definition, and nothing else runs. */
 const HOST_CODE = `// Written by PiCreation: everything this plugin does is in provider.json.
 import { readFile } from 'node:fs/promises'
@@ -66,6 +71,10 @@ interface ProviderPlugins {
   taken(): { plugins: string[]; backends: string[] }
   /** Installs the plugin folder the kernel wrote at `dir`; it waits for the person's consent. */
   install(dir: string): Promise<unknown>
+  /** Installed plugin `id` when an agent wrote it: its folder and version, and the version waiting for consent, if any. */
+  generated(id: string): { dir: string; version: string; staged?: string } | undefined
+  /** Puts a new version of a plugin an agent wrote, written at `dir`, beside it to wait for the person's consent. */
+  stage(dir: string, changes: string[]): Promise<unknown>
   saveCredential(plugin: string, key: string, value: string): Promise<void>
 }
 
@@ -204,13 +213,50 @@ function reasons(draft: ProviderDraft, name: string, backend: Backend): { net: s
   }
 }
 
-/** Writes the plugin of `draft` into the empty folder `dir`. */
-async function writePlugin(dir: string, id: string, name: string, draft: ProviderDraft, backend: Backend): Promise<void> {
+/** Each value in `value` by its path, an array of objects with ids by those ids, so a model's changes name the model. */
+function leaves(value: unknown, path: string, into: Map<string, string>): Map<string, string> {
+  if (Array.isArray(value)) {
+    value.forEach((item: unknown, i) => {
+      const id = typeof item === 'object' && item !== null && 'id' in item && typeof item.id === 'string' ? item.id : String(i)
+      leaves(item, `${path}[${id}]`, into)
+    })
+    if (!value.length) into.set(path, '[]')
+  } else if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value)
+    for (const [key, v] of entries) leaves(v, path ? `${path}.${key}` : key, into)
+    if (!entries.length) into.set(path, '{}')
+  } else into.set(path, JSON.stringify(value))
+  return into
+}
+
+/**
+ * What provider definition `after` changes of `before`, one line a value, as the consent dialog for a repaired provider
+ * lists them: allowing a repair is allowing what the definition sends where, which its capabilities alone do not say.
+ */
+export function definitionChanges(before: unknown, after: unknown): string[] {
+  const [was, now] = [leaves(before, '', new Map()), leaves(after, '', new Map())]
+  const cut = (value = '') => (value.length > VALUE_SHOWN ? `${value.slice(0, VALUE_SHOWN)}…` : value)
+  const lines = [...new Set([...was.keys(), ...now.keys()])].flatMap((path) => {
+    const [from, to] = [was.get(path), now.get(path)]
+    if (from === to) return []
+    if (from === undefined) return [`新增 ${path}：${cut(to)}`]
+    if (to === undefined) return [`删除 ${path}：${cut(from)}`]
+    return [`改动 ${path}：${cut(from)} → ${cut(to)}`]
+  })
+  return lines.length > CHANGES_SHOWN ? [...lines.slice(0, CHANGES_SHOWN), `另有 ${lines.length - CHANGES_SHOWN} 处改动`] : lines
+}
+
+/** `version` with its patch number one up: a repair is the same plugin, fixed. */
+const bumped = (version: string) =>
+  version.replace(/^(\d+\.\d+\.)(\d+).*$/, (_, head: string, patch: string) => `${head}${Number(patch) + 1}`)
+
+/** Writes version `version` of the plugin of `draft` into the empty folder `dir`. */
+async function writePlugin(dir: string, id: string, name: string, draft: ProviderDraft, backend: Backend, version: string): Promise<void> {
   const { net, spend } = reasons(draft, name, backend)
   const manifest: Manifest = {
     schemaVersion: 2,
     id,
-    version: '0.1.0',
+    version,
     name,
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
     host: 'host/index.mjs',
@@ -231,6 +277,12 @@ type TrialContext = Pick<ToolContext, 'signal' | 'client' | 'handles' | 'progres
 interface TrialArgs {
   draft: string
   cap?: Cost
+}
+
+interface ProposeArgs {
+  draft: string
+  name: string
+  update?: boolean
 }
 
 /** `trial_provider` and `propose_provider_install`. */
@@ -374,11 +426,13 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
 
   const proposeProviderInstall = {
     name: 'propose_provider_install',
-    title: '提议安装平台',
+    title: PROPOSE_PROVIDER_TITLE,
     description:
       'Installs a draft whose trial worked as a provider plugin, switched off. It runs only once the person allows it ' +
       "in the app's own confirmation, which lists the hosts it reaches, the key it uses and its prices; you can neither " +
-      'give that consent nor ask for it. The key from the trial is saved for it.',
+      'give that consent nor ask for it. The key from the trial is saved for it. With update, the draft repairs the ' +
+      'plugin an agent wrote for the same id: a new version waits for the same confirmation, which lists what it ' +
+      'changes, while the installed one keeps running.',
     effect: 'read',
     // It installs a plugin into the owner's app and saves a key for it, as installPlugin and saveCredential need manage.
     manage: true,
@@ -387,36 +441,58 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     input: z.object({
       draft: handle('d'),
       name: z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI"),
+      update: z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft'),
     }),
-    async run({ draft: id, name }: { draft: string; name: string }): Promise<ToolResult> {
+    async run({ draft: id, name, update = false }: ProposeArgs): Promise<ToolResult> {
       const draft = draftOf(id)
       const credentials = tried.get(draft)
       if (!credentials) return failed('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
       const plugin = `agent.${draft.definition.id}`
-      const taken = plugins.taken()
-      if (taken.plugins.includes(plugin))
-        return failed(
-          `A plugin ${plugin} is installed already. The person removes it in 设置 › 插件 before another is installed under its id.`,
-        )
-      if (taken.backends.includes(draft.definition.id))
-        return failed(`A backend ${draft.definition.id} exists already; draft the provider again under another id.`)
+      const installed = plugins.generated(plugin)
+      let changes: string[] | undefined
+      if (update) {
+        if (!installed) return failed(`No plugin ${plugin} that an agent wrote is installed; keep the id of the definition it repairs.`)
+        const before: unknown = JSON.parse(await readFile(join(installed.dir, 'provider.json'), 'utf8'))
+        changes = definitionChanges(before, draft.definition)
+        if (!changes.length) return failed(`The draft is the definition ${plugin} has already; change what the errors point at.`)
+      } else {
+        const taken = plugins.taken()
+        if (taken.plugins.includes(plugin))
+          return failed(
+            installed
+              ? `A plugin ${plugin} is installed already. To repair it with this draft, call again with update: true.`
+              : `A plugin ${plugin} is installed already. The person removes it in 设置 › 插件 before another is installed under its id.`,
+          )
+        if (taken.backends.includes(draft.definition.id))
+          return failed(`A backend ${draft.definition.id} exists already; draft the provider again under another id.`)
+      }
+      // Above the version waiting too, so the person's yes to the one they read about cannot let a later one in.
+      const version = installed && changes ? bumped(installed.staged ?? installed.version) : '0.1.0'
       const dir = await mkdtemp(join(tmpdir(), 'picreation-provider-'))
       try {
-        await writePlugin(dir, plugin, name, draft, createProvider(draft.definition))
-        await plugins.install(dir)
+        await writePlugin(dir, plugin, name, draft, createProvider(draft.definition), version)
+        if (changes) await plugins.stage(dir, changes)
+        else await plugins.install(dir)
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
       // Saved as it is installed: a plugin waiting for consent gets no process, so nothing reads the key before the
       // person allows the plugin, and the vault keeps it across a restart. The consent dialog names the keys it gets.
+      // A repair's key is the one its trial worked with, which the version running gets too.
       for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value)
+      if (changes)
+        return {
+          text:
+            `Proposed version ${version} of ${plugin}, with the key from the trial saved for it. It replaces the installed ` +
+            'version once the person allows it: in 设置 › 插件 the app shows them what changes in a dialog of its own. Tell them so; you cannot allow it yourself.',
+        }
       return {
         text:
           `Installed ${name} as plugin ${plugin}, switched off, with the key from the trial saved for it. It runs once the ` +
           'person allows it: in 设置 › 插件 the app asks them in a dialog of its own. Tell them so; you cannot allow it yourself.',
       }
     },
-  } satisfies ToolDef<{ draft: string; name: string }>
+  } satisfies ToolDef<ProposeArgs>
 
   return { trialProvider, proposeProviderInstall }
 }

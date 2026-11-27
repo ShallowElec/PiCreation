@@ -224,6 +224,13 @@ export interface PluginInfo {
   reason?: string
   /** While `crashed`: in how many milliseconds, counted from when it crashed, its process starts again. */
   restartIn?: number
+  /**
+   * An agent wrote it from the platform's docs at `docs`, and its last requests failed one after another (REPAIR_AFTER
+   * in providerHealth.ts): what the platform said, oldest first. An agent's turn can repair it, never by itself.
+   */
+  repair?: { docs: string; errors: string[] }
+  /** A new version the kernel wrote, such as a repair, that waits for the user's consent while this one runs. */
+  update?: string
   settings: PluginSetting[]
   credentials: CredentialInfo[]
   /** The programs the kernel keeps running for it (`context.process`). */
