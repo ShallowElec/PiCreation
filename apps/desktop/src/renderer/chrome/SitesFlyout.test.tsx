@@ -95,8 +95,8 @@ it.each<[string, () => Promise<SiteStep>, string]>([
   expect('problem' in found && found.problem).toContain(said)
 })
 
-it.each<[string, string, () => Promise<SiteStep>, boolean, string | undefined]>([
-  ['an https address of no known site', 'https://example.com/m.safetensors', () => Promise.resolve({ none: true }), true, undefined],
+it.each<[string, string, () => Promise<SiteStep>, boolean, string]>([
+  ['an https address of no known site', 'https://example.com/m.safetensors', () => Promise.resolve({ none: true }), true, ''],
   [
     'an address of no known site that is not https',
     'javascript:alert(1)',
@@ -125,8 +125,9 @@ it.each<[string, string, () => Promise<SiteStep>, boolean, string | undefined]>(
   vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
   const found = await act.sites.acquire(url)
   expect(open).toHaveBeenCalledTimes(opened ? 1 : 0)
-  if (said === undefined) expect(found).toBeNull()
-  else expect(found && 'problem' in found && found.problem).toContain(said)
+  // Opened in the browser, there is nothing left to say on the page.
+  expect(found === null).toBe(opened)
+  expect(found && 'problem' in found ? found.problem : '').toContain(said)
 })
 
 it('names the site whose window downloads the model of a capture page', async () => {
