@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { Ask, type AskVia } from '../ask'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
@@ -106,7 +107,11 @@ function register(registry: ToolRegistry, ran: string[]): void {
   })
 }
 
-async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5) {
+/**
+ * A project of two pictures and a dispatcher whose questions get `answer`; with `via`, they go to the kernel's questions
+ * instead, with no page open, and the caller offers `via` to reach the person.
+ */
+async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: AskVia) {
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -136,8 +141,10 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5) {
     runSteps: unused,
   }
   const asked: AskRequest[] = []
-  const ask = async (request: AskRequest): Promise<AskAnswer> => {
+  const asks = new Ask({ present: () => false, emit: () => undefined })
+  const ask = async (request: AskRequest, ...rest: [AbortSignal?, AskVia?]): Promise<AskAnswer> => {
     asked.push(request)
+    if (via) return asks.ask(request, ...rest)
     return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
   }
   const errors: string[] = []
@@ -150,12 +157,19 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5) {
     session: () => session,
     grants,
     plans,
-    spend: new SpendGate({ session: () => spending, budget: () => null, ask }),
+    spend: new SpendGate({ session: () => spending, budget: () => null, ask: (request, way) => ask(request, undefined, way) }),
     ask,
     error: (message) => errors.push(message),
     newId: unused,
   })
-  const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
+  const caller = {
+    actor: 'agent:a' as Actor,
+    turn: 't1',
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+    ...(via ? { via } : {}),
+  }
   const call = (name: string, args: unknown, scope: Partial<Scope> = {}, plan?: ApprovedPlan) => {
     if (plan) plans.approve(session, caller.actor, plan)
     return dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run', allowance: { cap: usd(1), used: () => [] }, ...scope })
@@ -211,6 +225,33 @@ describe('Dispatcher', () => {
     expect(await call('remove', { items: ['p1'] }, { tier: 'edit' })).toEqual({ text: 'deleted' })
     expect(session.bus.document.nodes[a]).toBeUndefined()
     expect(asked[0]).toMatchObject({ danger: true, client: 'tab', origin: { kind: 'agent', node: a }, details: [{ text: '「灯塔」' }] })
+  })
+
+  it.each<[string, AskAnswer | null, boolean, string]>([
+    ['a yes', { action: 'accept', values: {} }, true, 'started'],
+    ['a no', { action: 'decline' }, false, '没有同意这笔花费'],
+    ['a way that cannot carry it', null, false, '没有打开的页面可以询问'],
+  ])(
+    'with no page, asks about a run past the allowance the caller’s way, and runs it only on a yes (%s)',
+    async (_, answer, runs, text) => {
+      const reached: string[] = []
+      const { call, ran } = await setup('accept', 2, (ask) => {
+        reached.push(ask.title)
+        return answer && Promise.resolve(answer)
+      })
+      const result = await call('make', { items: ['p1'] })
+      expect({ reached, ran: ran.length > 0, text: result.text }).toEqual({
+        reached: ['Agent想生成'],
+        ran: runs,
+        text: expect.stringContaining(text),
+      })
+    },
+  )
+
+  it('with no page, deletes once the person agrees the caller’s way', async () => {
+    const { a, call } = await setup('accept', 0.5, () => Promise.resolve({ action: 'accept', values: {} }))
+    expect(await call('remove', { items: ['p1'] }, { tier: 'edit' })).toEqual({ text: 'deleted' })
+    expect(session.bus.document.nodes[a]).toBeUndefined()
   })
 
   it('gives no grant to a call nobody approved', async () => {

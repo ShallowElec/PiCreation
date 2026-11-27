@@ -374,7 +374,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     views.forget(client)
   })
   const grants = new Grants()
-  const spend = new SpendGate({ session: current, budget: () => preferences().budget, ask: (request) => asks.ask(request) })
+  const spend = new SpendGate({
+    session: current,
+    budget: () => preferences().budget,
+    ask: (request, via) => asks.ask(request, undefined, via),
+  })
   const tools = new ToolRegistry()
   const pluginTools = new PluginTools({
     registry: tools,
@@ -412,7 +416,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     grants,
     plans,
     spend,
-    ask: (request, signal) => asks.ask(request, signal),
+    ask: (request, signal, via) => asks.ask(request, signal, via),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })

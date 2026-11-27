@@ -1,12 +1,14 @@
 import type { Actor, Effect } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { Ask } from '../ask'
+import type { AskRequest } from '../shared/ask'
 import type { Principal, Scope as TokenScope } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import type { Dispatcher, Scope } from '../tools/dispatcher'
 import { ToolRegistry, type CallerContext, type ToolResult } from '../tools/registry'
 import { mcpHandler, mcpRefusal } from './server'
-import { agent, modern, NO_SKILLS } from './testing'
+import { agent, modern, NO_SKILLS, testServer } from './testing'
 
 interface Called {
   name: string
@@ -181,6 +183,102 @@ describe('the MCP server', () => {
     expect(await legacy(mcp, agent(['view']), 'tools/call', call)).toEqual([
       expect.objectContaining({ method: 'notifications/progress', params: { progressToken: 'p', progress: 1, message: 'half way' } }),
       expect.objectContaining({ result: expect.objectContaining({ content: [{ type: 'text', text: 'done' }] }) }),
+    ])
+  })
+})
+
+describe('asking the person in the agent’s client', () => {
+  const spend: AskRequest = {
+    title: '外部 Agent想生成「灯塔」',
+    message: '预计花费 ¥2.00，超出了允许它花的额度。',
+    fields: { count: { type: 'number', title: '张数', min: 1, max: 4, integer: true, default: 1 } },
+    accept: '允许生成',
+    danger: true,
+    origin: { kind: 'external', label: '外部 Agent' },
+  }
+  const FORMS = { elicitation: { form: {} } }
+
+  /** A server whose one tool asks `spend` with no page open, and runs only on a yes. */
+  function asking() {
+    const asks = new Ask({ present: () => false, emit: () => undefined })
+    const ran: unknown[] = []
+    const mcp = testServer({
+      dispatcher: {
+        call: async (_name, _args, caller) => {
+          const answer = await asks.ask(spend, caller.signal, caller.via)
+          if (answer.action !== 'accept') return { text: `did not run: ${answer.action}`, isError: true }
+          ran.push(answer.values)
+          return { text: 'started' }
+        },
+        taskTurn: () => 'turn',
+      },
+    })
+    return { mcp, ran }
+  }
+  const allowed = agent(['view', 'edit', 'run'], { elicit: true })
+  const render = { name: 'render', arguments: {} }
+
+  /** Calls render as `principal` and gives the question it was answered with, as the client got it. */
+  async function question(mcp: ReturnType<typeof asking>['mcp'], principal = allowed) {
+    const { body } = await modern(mcp, principal, 'tools/call', render, FORMS)
+    const result = body.result as {
+      resultType: string
+      requestState: string
+      inputRequests: Record<string, { method: string; params: { message: string; requestedSchema: object } }>
+    }
+    const [[key, request]] = Object.entries(result.inputRequests) as [[string, (typeof result.inputRequests)[string]]]
+    return { result, key, request }
+  }
+
+  it('asks a client that takes forms, for a token that allows it, and runs the call with the values of its yes', async () => {
+    const { mcp, ran } = asking()
+    const { result, key, request } = await question(mcp)
+    expect(result.resultType).toBe('input_required')
+    expect(request).toMatchObject({
+      method: 'elicitation/create',
+      params: { message: expect.stringContaining('预计花费 ¥2.00') as string },
+    })
+    expect(ran).toEqual([])
+    const again = { ...render, requestState: result.requestState, inputResponses: { [key]: { action: 'accept', content: { count: 3 } } } }
+    const { body } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect(body.result).toMatchObject({ content: [{ type: 'text', text: 'started' }] })
+    expect(ran).toEqual([{ count: 3 }])
+  })
+
+  it('runs nothing when the person declines in the client, and says so to the model', async () => {
+    const { mcp, ran } = asking()
+    const { result, key } = await question(mcp)
+    const again = { ...render, requestState: result.requestState, inputResponses: { [key]: { action: 'decline' } } }
+    const { body } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ isError: true, content: [{ type: 'text', text: 'did not run: decline' }] }),
+      [],
+    ])
+  })
+
+  it.each<[string, Principal, object]>([
+    ['a token that does not allow it', agent(['view', 'edit', 'run']), FORMS],
+    ['a client that takes no forms', allowed, {}],
+  ])('fails closed for %s: with no page, the question is unavailable at once', async (_, principal, capabilities) => {
+    const { mcp, ran } = asking()
+    const { body } = await modern(mcp, principal, 'tools/call', render, capabilities)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ isError: true, content: [{ type: 'text', text: 'did not run: unavailable' }] }),
+      [],
+    ])
+  })
+
+  it.each([
+    ['state it never gave', () => 'made-up', allowed],
+    ['another agent’s state', (state: string) => state, { ...allowed, id: 'a2' }],
+  ])('answers a call sent again with %s by saying it is over, answering nothing', async (_, stateOf, principal) => {
+    const { mcp, ran } = asking()
+    const { result, key } = await question(mcp)
+    const again = { ...render, requestState: stateOf(result.requestState), inputResponses: { [key]: { action: 'accept', content: {} } } }
+    const { body } = await modern(mcp, principal, 'tools/call', again, FORMS)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ isError: true, content: [{ type: 'text', text: expect.stringContaining('is over') as string }] }),
+      [],
     ])
   })
 })

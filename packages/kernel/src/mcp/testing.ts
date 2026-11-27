@@ -31,14 +31,23 @@ export const testServer = (options: Partial<McpOptions>): Mcp =>
     ...options,
   })
 
-const ENVELOPE = {
+const envelope = (capabilities: object) => ({
   'io.modelcontextprotocol/protocolVersion': '2026-07-28',
   'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
-  'io.modelcontextprotocol/clientCapabilities': {},
-}
+  'io.modelcontextprotocol/clientCapabilities': capabilities,
+})
 
-/** Sends one request of the 2026-07-28 protocol as `principal` and reads its JSON answer. */
-export async function modern(mcp: Mcp, principal: Principal, method: string, params: Record<string, unknown> = {}) {
+/**
+ * Sends one request of the 2026-07-28 protocol as `principal`, from a client that declares `capabilities`, and reads its
+ * JSON answer.
+ */
+export async function modern(
+  mcp: Mcp,
+  principal: Principal,
+  method: string,
+  params: Record<string, unknown> = {},
+  capabilities: object = {},
+) {
   // The header the protocol has a request repeat the tool or resource it names in.
   const named = params['name'] ?? params['uri']
   const res = await mcp.fetch(
@@ -51,7 +60,7 @@ export async function modern(mcp: Mcp, principal: Principal, method: string, par
         'mcp-method': method,
         ...(named === undefined ? {} : { 'mcp-name': String(named) }),
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: ENVELOPE } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: envelope(capabilities) } }),
     }),
     principal,
   )
