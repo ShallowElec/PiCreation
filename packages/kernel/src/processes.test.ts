@@ -237,6 +237,20 @@ describe('ProcessSupervisor', () => {
     expect(processes.list('test.a').map((p) => p.state)).toEqual(['ready', 'ready'])
   })
 
+  it('a program run to its end belongs to its plugin while it runs', async () => {
+    await writeFile(join(dir, 'pid.mjs'), 'console.log(process.pid); setInterval(() => {}, 1 << 30)')
+    const processes = start()
+    const said = Promise.withResolvers<number>()
+    const ran = processes.run(A, 'h', { name: 'pid', command: process.execPath, args: [join(dir, 'pid.mjs')] }, (stream, line) => {
+      if (stream === 'stdout') said.resolve(Number(line))
+    })
+    const pid = await said.promise
+    expect(processes.pids()).toEqual(new Map([[pid, 'test.a']]))
+    await processes.stop('test.a', 'h')
+    await ran
+    expect(processes.pids()).toEqual(new Map())
+  })
+
   it('a disposed program is listed no more, and refuses to start', async () => {
     const processes = start()
     const old = processes.supervise(A, 'h1', lines())

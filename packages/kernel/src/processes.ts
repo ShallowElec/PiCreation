@@ -623,6 +623,8 @@ export class SupervisedProcess {
 /** What a plugin can stop of what runs for it. */
 interface Entry {
   close(): Promise<void>
+  /** A program run to its end: its process id once it started, so its GPU memory is told as its plugin's. */
+  pid?: number
 }
 
 /** Runs and stops the programs of every plugin. */
@@ -684,6 +686,7 @@ export class ProcessSupervisor {
       const env = await launcher.environment(spec)
       if (ended) return { code: null, tail: [] }
       launched = launcher.launch(spec, spec.args, env, line)
+      entry.pid = launched.child.pid
       if (spec.timeoutMs !== undefined) timer = setTimeout(() => void stop(), spec.timeoutMs)
       const outcome = await launched.ended
       if (outcome.error) throw new Error(endedText(spec.name, outcome))
@@ -715,12 +718,12 @@ export class ProcessSupervisor {
     return [...(this.#owners.get(owner)?.values() ?? [])].flatMap((e) => (e instanceof SupervisedProcess ? [e.info()] : []))
   }
 
-  /** The plugin each supervised program that runs belongs to, by its process id, to tell whose the GPU's memory is. */
+  /** The plugin each program that runs belongs to, by its process id, to tell whose the GPU's memory is. */
   pids(): Map<number, string> {
     return new Map(
       [...this.#owners].flatMap(([owner, entries]) =>
         [...entries.values()].flatMap((e) => {
-          const pid = e instanceof SupervisedProcess ? e.info().pid : undefined
+          const pid = e instanceof SupervisedProcess ? e.info().pid : e.pid
           return pid === undefined ? [] : [[pid, owner] as const]
         }),
       ),
