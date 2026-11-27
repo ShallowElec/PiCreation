@@ -1,9 +1,11 @@
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, type Page } from '@playwright/test'
-import { launch as launchApp, makePicture, newHome, node, test } from './app'
+import { ZipWriter } from '@picreation/kernel/zip'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { catalogIn, launch as launchApp, makePicture, newHome, node, test } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders, in `home` or a new one, and collects what the main process logs. */
@@ -247,5 +249,85 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
   } finally {
     await second.app.close()
+  }
+})
+
+/**
+ * Publishes a catalog where `home`'s kernel reads it (`catalogIn`): the fixture plugin folders `plugins`, each packed
+ * into an archive, and the block list `blocked`, signed by a key made for the test. Answers the environment that has the
+ * kernel check catalogs with that key, since the publisher's private key is in no test's reach.
+ */
+async function publishCatalog(home: string, plugins: string[], blocked: { id: string; versions: string; reason: string }[] = []) {
+  const dir = dirname(catalogIn(home))
+  mkdirSync(dir, { recursive: true })
+  const entries = []
+  for (const folder of plugins) {
+    const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')) as Record<string, string>
+    const pieces: Buffer[] = []
+    const zip = new ZipWriter(async (piece) => void pieces.push(Buffer.from(piece)))
+    for (const file of readdirSync(folder)) await zip.add(file, readFileSync(join(folder, file)))
+    await zip.finish()
+    const bytes = Buffer.concat(pieces)
+    const url = `${manifest['id']}-${manifest['version']}.zip`
+    writeFileSync(join(dir, url), bytes)
+    const { id, name, version, license, capabilities } = manifest
+    entries.push({
+      id,
+      name,
+      version,
+      license,
+      capabilities,
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      url,
+    })
+  }
+  const key = generateKeyPairSync('ed25519')
+  const catalog = Buffer.from(JSON.stringify({ schemaVersion: 1, generated: new Date().toISOString(), plugins: entries, blocked }))
+  writeFileSync(catalogIn(home), catalog)
+  writeFileSync(`${catalogIn(home)}.sig`, sign(null, catalog, key.privateKey).toString('base64'))
+  const publicKey = join(dir, 'public-key.pem')
+  writeFileSync(publicKey, key.publicKey.export({ type: 'spki', format: 'pem' }))
+  return { PICREATION_PLUGIN_CATALOG_KEY: publicKey }
+}
+
+/** The plugin rows of the settings group titled `title` that name `name`. */
+const rowIn = (page: Locator, title: string, name: string) =>
+  page.locator(`.settings-group:has(> h3:text-is("${title}"))`).locator('.plugin', { hasText: name })
+
+test('a catalog plugin installs after consent', async () => {
+  const home = newHome()
+  const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')]))
+  try {
+    // The native confirmation answers 允许.
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = (() => Promise.resolve({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
+    })
+    const page = await openSettings(await app.firstWindow(), '插件')
+    const offered = rowIn(page, '可安装的插件', '印章插件')
+    await expect(offered).toContainText('test.stamp · Apache-2.0')
+    await offered.getByRole('button', { name: '安装', exact: true }).click()
+    await expect(rowIn(page, '已安装的插件', '印章插件')).toContainText('运行中')
+    await expect(offered).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a blocked plugin shows its reason', async () => {
+  const home = newHome()
+  const blocked = [
+    { id: 'picreation.bfl', versions: '*', reason: '接口已停用' },
+    { id: 'test.stamp', versions: '*', reason: '会删除用户的文件' },
+  ]
+  const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')], blocked))
+  try {
+    const page = await openSettings(await app.firstWindow(), '插件')
+    await expect(rowIn(page, '已安装的插件', 'Black Forest Labs')).toContainText('已被插件目录封禁 · 接口已停用')
+    const offered = rowIn(page, '可安装的插件', '印章插件')
+    await expect(offered).toContainText('已封禁：会删除用户的文件')
+    await expect(offered.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)
+  } finally {
+    await app.close()
   }
 })

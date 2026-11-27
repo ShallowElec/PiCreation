@@ -359,6 +359,8 @@ export class PluginManager {
           id: manifest.id,
           name: manifest.name,
           version: manifest.version,
+          ...(manifest.license ? { license: manifest.license } : {}),
+          capabilities: shown(capabilityLines(manifest.capabilities ?? {})),
           dir,
           builtIn: this.#isBuiltIn(dir),
           enabled: !off.has(manifest.id),
@@ -375,7 +377,9 @@ export class PluginManager {
             ? { reason: this.#blocked.get(manifest.id) }
             : status?.state === 'failed'
               ? { reason: status.reason }
-              : {}),
+              : status?.state === 'crashed'
+                ? { restartIn: status.restartIn }
+                : {}),
           settings: this.settingsOf(manifest.id),
           credentials: this.credentialsInfo(manifest.id),
           processes: this.#o.processes.list(manifest.id),
@@ -387,6 +391,7 @@ export class PluginManager {
         }
       }),
       problems: this.#problems,
+      allowsUnlisted: this.#o.allowUnlisted ?? false,
     }
   }
 

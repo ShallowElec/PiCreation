@@ -13,6 +13,7 @@
  * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away.
  */
 import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
@@ -39,7 +40,7 @@ export type ShellMessage = { type: 'shutdown' }
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--allow-unlisted-plugins] [--plugin-permissions enforce|audit|off] [--plugin-catalog <url|path>]
-  [--backend <id>] [--fake-agent] [--app-version <version>]
+  [--plugin-catalog-key <public-key.pem>] [--backend <id>] [--fake-agent] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel plugins consent --data <dir> <id>
@@ -105,6 +106,7 @@ const { values } = parseArgs({
     // A plugin's process reaches only what its capabilities declare; `audit` and `off` are for developing a plugin.
     'plugin-permissions': { type: 'string', default: 'enforce' },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
+    'plugin-catalog-key': { type: 'string' },
     backend: { type: 'string' },
     'fake-agent': { type: 'boolean', default: false },
     'app-version': { type: 'string' },
@@ -141,6 +143,7 @@ try {
     allowUnlistedPlugins: values['allow-unlisted-plugins'],
     pluginPermissions: permissions,
     pluginCatalog: values['plugin-catalog'],
+    ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),
     version: values['app-version'] ?? version,
     ...(values.backend ? { backend: values.backend } : {}),
     ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),

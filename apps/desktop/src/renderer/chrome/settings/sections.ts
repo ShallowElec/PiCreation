@@ -104,7 +104,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'plugins',
     group: '扩展',
     name: '插件',
-    intro: '为 PiCreation 增加后端、引擎与功能。可从文件夹或压缩包安装，安装后立即加载。',
+    intro: '为 PiCreation 增加后端、引擎与功能。从插件目录安装，确认它要用的权限后运行。',
     Component: PluginList,
   },
   { id: 'storage', group: '应用', name: '存储', intro: '项目文件的存放位置。', Component: Storage },
