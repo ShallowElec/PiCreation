@@ -146,8 +146,9 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
 const doc = () => session.bus.document
 
 /**
- * A canvas to tidy, made by the person: `a` feeds `b`, `c` lies loose, and frame `f` holds `d` and `e`. Looked at in
- * that order, they are p1–p5 and f1.
+ * A canvas to tidy, made by the person: `a` feeds `b`, `c` lies loose, and frame `f` holds `d` and `e`. Looked at with
+ * canvas_view on `page(2000)`, which shows all but the frame's pictures, they are p1 = `c`, p2 = `a` and p3 = `b`, top
+ * to bottom, and f1, while `d` and `e` stay unread.
  */
 function untidy(user: (command: string, args: unknown) => { id: string }): Record<string, string> {
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 8, height: 8 }]
@@ -158,6 +159,8 @@ function untidy(user: (command: string, args: unknown) => { id: string }): Recor
   user('edge.connect', { from: { node: id.a, port: OUT }, to: { node: id.b, port: 'reference' } })
   return { ...id, f: f.id }
 }
+/** A page showing the canvas from its origin, `width` across. */
+const page = (width: number): ClientView => ({ viewport: { x: 0, y: 0, width, height: 1800, zoom: 1 }, selection: [], focused: true })
 const picture = (id: string) => readImage(doc().nodes[id])
 const pictureIds = () => Object.values(doc().nodes).flatMap((n) => (n.type === IMAGE ? [n.id] : []))
 
@@ -352,11 +355,12 @@ describe('edit tools', () => {
   it.each<[string, string[], (id: Record<string, string>) => TidyTarget]>([
     ['pictures', ['p1', 'p2', 'p3'], (id) => ({ ids: [id.a!, id.b!, id.c!] })],
     ['what is in a frame given alone', ['f1'], (id) => ({ frame: id.f! })],
-    ['pictures and a frame with what is in it', ['p1', 'p3', 'f1'], (id) => ({ ids: [id.a!, id.c!, id.f!] })],
+    ['pictures and a frame with what is in it', ['p1', 'p2', 'f1'], (id) => ({ ids: [id.a!, id.c!, id.f!] })],
   ])('tidies %s to where the canvas tidies them, though the agent has read only the frame of what is in it', async (_, items, target) => {
-    const { call, user } = await setup()
+    const { call, user, views } = await setup()
     const id = untidy(user)
-    await call('look', { unread: [id.d, id.e] })
+    views.report('tab', page(2000))
+    await call('canvas_view', {})
     const before = doc()
     const moves = tidyMoves(before, target(id))!
     expect(moves.length).toBeGreaterThan(0)
@@ -366,21 +370,23 @@ describe('edit tools', () => {
   })
 
   it('refuses to tidy a frame whose pictures, tidied, would not fit in it, and moves nothing', async () => {
-    const { call, user } = await setup()
+    const { call, user, views } = await setup()
     const id = untidy(user)
     // Too narrow for the two side by side, too short for one under the other.
     user('node.move', { moves: [{ id: id.d, position: { x: 2150, y: 150 } }] })
     user('node.setParams', { id: id.f, params: { w: 600, h: 460 } })
-    await call('look', {})
+    views.report('tab', page(3600))
+    await call('canvas_view', {})
     const before = doc()
     expect(await call('arrange', { items: ['f1'], tidy: true })).toEqual({ isError: true, text: expect.stringContaining('Not tidied') })
     expect(doc().nodes).toBe(before.nodes)
   })
 
   it('refuses to tidy a frame when the person has moved a picture in it since the agent looked', async () => {
-    const { call, user } = await setup()
+    const { call, user, views } = await setup()
     const id = untidy(user)
-    await call('look', { unread: [id.d, id.e] })
+    views.report('tab', page(2000))
+    await call('canvas_view', {})
     user('node.move', { moves: [{ id: id.d, position: { x: 2550, y: 400 } }] })
     const before = doc()
     const result = await call('arrange', { items: ['f1'], tidy: true })
