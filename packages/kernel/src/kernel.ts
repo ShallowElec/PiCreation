@@ -6,8 +6,8 @@
  * (`routes/<domain>.ts`), so a new domain adds a line here rather than code.
  */
 import { SKILLS_DIR } from '@picreation/agent/skills'
-import type { LogLevel } from '@picreation/plugin-api'
-import { SYSTEM_PROMPT } from '@picreation/agent'
+import type { LoginProvider, LogLevel } from '@picreation/plugin-api'
+import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -120,6 +120,8 @@ export interface KernelOptions {
   version: string
   /** The backend to use whatever the user picked last, as tests do with `fake`. */
   backend?: string
+  /** The built-in agent's models instead of those of the login providers, as tests do with a scripted one. */
+  agentModels?(providers: readonly LoginProvider[]): AgentModels
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless the shell has a keychain to offer. */
   secrets?: SecretStore
   /**
@@ -464,6 +466,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const agent = new AgentService({
     open: () => session,
     secrets: plugins.agentSecrets(),
+    ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
     dispatcher,
     plans,

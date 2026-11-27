@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest'
-import { PROTOCOL } from '@picreation/kernel/shared/api'
+import type { Actor } from '@picreation/core'
+import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
+import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
 import { start } from './bridge'
-import { onPluginEvent } from './store'
+import { onPluginEvent, Store } from './store'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -42,4 +44,26 @@ it('a plugin’s event reaches only the listeners of that plugin and topic', asy
   }
   FakeSource.last?.fire('plugin', { plugin: 'test.a', topic: 't', payload: { done: 1 } })
   expect(heard).toEqual([['test.a', 't', { done: 1 }]])
+})
+
+it('outlines the pictures the agent writes while a turn runs, and none once no turn runs', () => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const write = (rev: number, actor: Actor, id: string) =>
+    store.update({
+      broadcast: {
+        rev,
+        actor,
+        command: 'node.add',
+        changes: [{ table: 'nodes', id, after: { id, type: 'image', position: { x: 0, y: 0 }, params: {} } }],
+      },
+      history: {},
+    })
+  const agent: AgentState = { providers: [], running: [{ turn: 't' } as AgentTurn], receipts: [] }
+  write(1, 'agent:builtin', 'before the turn')
+  store.set({ agent })
+  write(2, 'agent:builtin', 'by the agent')
+  write(3, 'user', 'by the person')
+  expect([...store.state.agentTouched]).toEqual(['by the agent'])
+  store.set({ agent: { ...agent, running: [] } })
+  expect(store.state.agentTouched.size).toBe(0)
 })

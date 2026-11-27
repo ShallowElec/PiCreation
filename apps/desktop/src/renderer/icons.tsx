@@ -93,6 +93,14 @@ export const Viewfinder = () => (
   </Icon>
 )
 
+/** A spark and a small one beside it: the built-in agent, outlined, so it reads apart from the filled star it unfolds from. */
+export const Spark = () => (
+  <Icon>
+    <path d="M10 3.5c.5 4 2.5 6 6.5 6.5-4 .5-6 2.5-6.5 6.5-.5-4-2.5-6-6.5-6.5 4-.5 6-2.5 6.5-6.5Z" />
+    <path d="M18.5 15v5M16 17.5h5" />
+  </Icon>
+)
+
 export const Search = () => (
   <Icon>
     <circle cx="10.5" cy="10.5" r="6" />
