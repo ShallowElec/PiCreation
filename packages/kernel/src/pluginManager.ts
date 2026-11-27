@@ -29,6 +29,7 @@ import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginAp
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
+import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
@@ -112,7 +113,7 @@ export interface PluginManagerOptions {
   /** The programs run for plugins, which stop with their plugin's process. */
   processes: ProcessSupervisor
   /** The Python environments the plugins declare, which their processes use through `context.python`. */
-  envs: PluginApiServices['envs']
+  envs: PluginApiServices['envs'] & Pick<PythonEnvs, 'uninstalled'>
   /** Where the plugins' `context.net` downloads and requests go. */
   network: PluginApiServices['net']
   net(): NetSettings
@@ -629,6 +630,7 @@ export class PluginManager {
       this.#hosts.delete(id)
       this.#closeGate(id)
       await this.#stopHost(id, host)
+      await this.#o.envs.uninstalled(id)
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()
       await this.#start()

@@ -421,6 +421,16 @@ export class PythonEnvs {
   }
 
   /**
+   * Deletes the environments of a plugin being uninstalled, with its folder: once no plugin declares them they are
+   * listed nowhere, so nobody could remove them later.
+   */
+  async uninstalled(plugin: string): Promise<void> {
+    const declared = [...this.#envs.values()].filter((env) => env.plugin === plugin)
+    await Promise.all(declared.map((env) => this.remove(plugin, env.spec.id)))
+    await rm(join(this.#deps.root, plugin), { recursive: true, force: true })
+  }
+
+  /**
    * Deletes the active environment and builds it again, keeping the previous one. When that fails it tries once more
    * with uv's cache refreshed: a stale or damaged cache entry is the known cause of an install that fails again where
    * it worked before.

@@ -148,7 +148,11 @@ it('offers the tool folders an enabled plugin declares', async () => {
   }
 })
 
-it('lists the Python environments a plugin declares, built from its lock', async () => {
+/**
+ * A kernel with one plugin, test.envs, that declares the Python environment `torch`; `prepare` is given its data folder
+ * before it starts.
+ */
+async function withEnvs(test: (kernel: Kernel, data: string) => Promise<void>, prepare: (data: string) => Promise<void> = async () => {}) {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const env = { id: 'torch', name: 'Torch 运行环境', project: 'python', python: '3.12', torch: true }
   const manifest = {
@@ -161,6 +165,7 @@ it('lists the Python environments a plugin declares, built from its lock', async
   }
   await cp(fileURLToPath(new URL('../test/fixtures/envs', import.meta.url)), join(dir, 'plugins/envs/python'), { recursive: true })
   await writeFile(join(dir, 'plugins/envs/manifest.json'), JSON.stringify(manifest))
+  await prepare(join(dir, 'data'))
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
@@ -169,16 +174,39 @@ it('lists the Python environments a plugin declares, built from its lock', async
     backend: 'fake',
   })
   try {
+    await test(kernel, join(dir, 'data'))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+it('lists the Python environments a plugin declares, built from its lock', () =>
+  withEnvs(async (kernel) => {
     await vi.waitFor(async () =>
       expect((await kernel.session()).envs).toEqual([
         { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
       ]),
     )
-  } finally {
-    await kernel.close()
-    await rm(dir, { recursive: true, force: true })
-  }
-})
+  }))
+
+it('deletes the Python environments of a plugin it uninstalls', () =>
+  withEnvs(
+    async (kernel, data) => {
+      await vi.waitFor(async () => expect((await kernel.session()).envs).toMatchObject([{ state: 'outdated' }]))
+      await kernel.removePlugin('test.envs')
+      expect(await readdir(join(data, 'envs'))).toEqual([])
+      await vi.waitFor(async () => expect((await kernel.session()).envs).toEqual([]))
+    },
+    async (data) => {
+      // An environment built earlier, from a lock the plugin has moved on from.
+      const built = join(data, 'envs/test.envs/torch-0123456789ab')
+      await mkdir(built, { recursive: true })
+      const marker = { key: 'k', lock: 'old', extra: null, python: '3.12', interpreter: process.execPath }
+      await writeFile(join(built, 'picreation.json'), JSON.stringify(marker))
+      await writeFile(join(data, 'envs/test.envs/torch.json'), JSON.stringify({ active: 'torch-0123456789ab' }))
+    },
+  ))
 
 it('records the app versions it ran as with their project format', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
