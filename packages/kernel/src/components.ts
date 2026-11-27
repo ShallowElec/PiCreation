@@ -255,6 +255,9 @@ export class Components {
     const e = await this.#provided(id)
     const s = e.status
     await (e.looked ?? this.#look(e))
+    // A failed look knows nothing of what is installed, and installing on it would download again what may be there.
+    if (s.unlooked) await this.#look(e)
+    if (s.unlooked) throw new Error(s.unlooked)
     // The app's download is given even when it does not fit: downloading it again would give the same.
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found

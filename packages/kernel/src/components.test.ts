@@ -360,13 +360,19 @@ describe('Components from plugins', () => {
 
   const FFMPEG = { id: 'ffmpeg', owner: 'acme.ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }
 
-  /** A component whose plugin answers `ours` with `answer.ours` as it is at each look, and nothing else. */
-  function answering(answer: { ours: unknown }): Components {
+  /**
+   * A component whose plugin answers `ours` with `answer.ours` as it is at each look, and nothing else; the methods it
+   * is asked go into `asked`.
+   */
+  function answering(answer: { ours: unknown }, asked: string[] = []): Components {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
     components.register(
       'ffmpeg',
       'acme.ffmpeg',
-      pluginRuntime(async (method) => (method === 'ours' ? answer.ours : null)),
+      pluginRuntime(async (method) => {
+        asked.push(method)
+        return method === 'ours' ? answer.ours : null
+      }),
     )
     return components
   }
@@ -387,6 +393,17 @@ describe('Components from plugins', () => {
     answer.ours = 'ffmpeg'
     await components.detect()
     expect(components.list().at(-1)).toEqual({ ...FFMPEG, state: 'missing', problem: expect.stringContaining('插件对 ours 的回答不对') })
+  })
+
+  it('need after a look that fails says why and does not download it again', async () => {
+    const answer: { ours: unknown } = { ours: { path: '/data/acme.ffmpeg/ffmpeg' } }
+    const asked: string[] = []
+    const components = answering(answer, asked)
+    await components.detect()
+    answer.ours = 'ffmpeg'
+    await components.detect()
+    await expect(components.need('ffmpeg')).rejects.toThrow('插件对 ours 的回答不对')
+    expect(asked).not.toContain('install')
   })
 })
 
