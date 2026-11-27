@@ -195,6 +195,10 @@ async function start(
     execute: () => {
       throw new Error('no plugin here edits a document')
     },
+    read: () => {
+      throw new Error('no plugin here reads the document')
+    },
+    effectOf: () => undefined,
     agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),

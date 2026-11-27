@@ -100,8 +100,9 @@ export type HostMessage =
   | { type: 'result'; call: number; ok: false; error: string; missing?: true }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a
-   * notification, which gets no answer; the kernel logs it under the plugin if it fails.
+   * notification, which gets no answer; the kernel logs it under the plugin if it fails. `call` is the `invoke` the
+   * plugin's code was answering when it made the call, so what one handler edits is one step of the document's history.
    */
-  | { type: 'api'; request?: number; method: string; args: unknown[] }
+  | { type: 'api'; request?: number; call?: number; method: string; args: unknown[] }
   /** Something for the plugin's pages under `topic`, which the kernel checks, throttles and puts on the `plugin` channel. */
   | { type: 'emit'; topic: string; payload: unknown }

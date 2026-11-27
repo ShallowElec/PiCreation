@@ -373,7 +373,18 @@ describe('unused files', () => {
 })
 
 describe('a plugin command', () => {
-  /** A kernel with plugin test.notes, whose command addNote adds a node; resolves once the plugin runs. */
+  /** Resolves once plugin test.notes runs. */
+  const notesRunning = (kernel: Kernel) =>
+    new Promise<void>((resolve) =>
+      kernel.on('plugins', ({ plugins }) => {
+        if (plugins.some((p) => p.id === 'test.notes' && p.state === 'active')) resolve()
+      }),
+    )
+
+  /**
+   * A kernel with plugin test.notes, whose command addNote adds a node and addPair adds two; resolves once the plugin
+   * runs.
+   */
   async function withNotes(dir: string) {
     const manifest = {
       schemaVersion: 2,
@@ -383,11 +394,17 @@ describe('a plugin command', () => {
       engines: { '@picreation/plugin-api': `^${API_VERSION}` },
       host: 'host.mjs',
       capabilities: { project: { access: 'write', reason: '添加便签' } },
-      contributes: { commands: [{ id: 'addNote', title: '添加便签', effect: 'edit' }] },
+      contributes: {
+        commands: [
+          { id: 'addNote', title: '添加便签', effect: 'edit' },
+          { id: 'addPair', title: '添加两张便签', effect: 'edit' },
+        ],
+      },
     }
     const host = `export function activate(context) {
-      context.commands.register('addNote', () =>
-        context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: {} }))
+      const note = () => context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: {} })
+      context.commands.register('addNote', note)
+      context.commands.register('addPair', async () => { await note(); await note() })
     }`
     await mkdir(join(dir, 'plugins/notes'), { recursive: true })
     await writeFile(join(dir, 'plugins/notes/manifest.json'), JSON.stringify(manifest))
@@ -399,13 +416,41 @@ describe('a plugin command', () => {
       version: '1.2.3',
       backend: 'fake',
     })
-    await new Promise<void>((resolve) =>
-      kernel.on('plugins', ({ plugins }) => {
-        if (plugins.some((p) => p.id === 'test.notes' && p.state === 'active')) resolve()
-      }),
-    )
+    await notesRunning(kernel)
     return kernel
   }
+
+  it('undoes what one run of it edits as one step', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      await kernel.runPluginCommand('test.notes.addPair')
+      expect(Object.keys((await kernel.session()).document.nodes)).toHaveLength(2)
+      await kernel.undo()
+      expect((await kernel.session()).document.nodes).toEqual({})
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a run after its plugin was turned off and on out of the step of a run before', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      await kernel.runPluginCommand('test.notes.addNote')
+      await kernel.enablePlugin('test.notes', false)
+      const running = notesRunning(kernel)
+      await kernel.enablePlugin('test.notes', true)
+      await running
+      await kernel.runPluginCommand('test.notes.addNote')
+      await kernel.undo()
+      expect(Object.keys((await kernel.session()).document.nodes)).toHaveLength(1)
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 
   it('records the edits its handler makes under the plugin', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))

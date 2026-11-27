@@ -6,6 +6,7 @@ import type {
   Backend,
   ComponentId,
   Credentials,
+  DocumentSnapshot,
   DownloadInfo,
   DownloadQueue,
   Drawn,
@@ -26,6 +27,7 @@ import type {
   StepCall,
   StepRunContext,
 } from '@picreation/plugin-api'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
 import { codec, writePicture } from '../codec.ts'
@@ -57,6 +59,8 @@ const send = (message: HostMessage) => process.send?.(message)
 const targets = new Map<string, TargetHandler>()
 const calls = new Map<number, AbortController>()
 const requests = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
+/** The kernel's `invoke` the code running now answers, carried across its awaits, for the facade calls it makes. */
+const answering = new AsyncLocalStorage<number>()
 let nextRequest = 1
 let settings: Record<string, unknown> = {}
 const settingsListeners = new Set<() => void>()
@@ -73,17 +77,23 @@ const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const unsupported = (target: string, method: string) => new Error(`${target} 不支持 ${method}`)
 
+/** The `call` of a facade call made now: the invoke being answered, if any. */
+const during = () => {
+  const call = answering.getStore()
+  return call === undefined ? {} : { call }
+}
+
 /** Calls the kernel's facade and settles with its reply. */
 function request(method: string, ...args: unknown[]): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const request = nextRequest++
     requests.set(request, { resolve, reject })
-    send({ type: 'api', request, method, args })
+    send({ type: 'api', request, ...during(), method, args })
   })
 }
 
 /** Tells the kernel's facade something that needs no answer; the kernel logs it if it fails. */
-const notify = (method: string, ...args: unknown[]) => send({ type: 'api', method, args })
+const notify = (method: string, ...args: unknown[]) => send({ type: 'api', ...during(), method, args })
 
 const processes = processClient({ request, notify })
 const net = netClient({ request, notify })
@@ -337,7 +347,10 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         })
       },
     },
-    document: { execute: (command, args) => request('document.execute', command, args) },
+    document: {
+      read: () => request('document.read') as Promise<DocumentSnapshot>,
+      execute: (command, args, options) => request('document.execute', command, args, ...(options ? [options] : [])),
+    },
     handle: (method, fn) => {
       const target = `ui:${method}`
       if (targets.has(target)) throw new Error(`${method} is already handled`)
@@ -416,7 +429,7 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
       return
     }
     const progress = (kind: ProgressKind, value: unknown) => send({ type: 'progress', call, kind, value })
-    const value = await handler(method, args, { signal: abort.signal, progress })
+    const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress }))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
     send({ type: 'result', call, ok: false, error: messageOf(error) })

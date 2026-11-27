@@ -23,6 +23,11 @@ export const INVOKE_TIMEOUT_MS = 60_000
  * the kernel runs from source in tests, which Node runs by stripping its types.
  */
 const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
+/**
+ * Numbers every host's calls, rather than each its own: a call names the turn its edits are undone in, and a plugin
+ * turned off and on again must not join a turn it began before.
+ */
+let nextCall = 1
 
 export interface HostEvents {
   /**
@@ -38,8 +43,8 @@ export interface HostEvents {
   log(source: string, level: LogLevel, message: string): void
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
   shared(): SharedState
-  /** The plugin calls the kernel's facade (pluginApi.ts). */
-  api(plugin: string, method: string, args: unknown[]): Promise<unknown>
+  /** The plugin calls the kernel's facade (pluginApi.ts), while answering the kernel's `invoke` `call` if one is given. */
+  api(plugin: string, method: string, args: unknown[], call?: number): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
   /** The plugin's process exited, stopped or crashed; the programs run for it end with it. */
@@ -93,7 +98,6 @@ export class PluginHost {
   #child: ChildProcess | undefined
   #restart: NodeJS.Timeout | undefined
   #quitting = false
-  #nextCall = 1
 
   constructor(plugin: HostedPlugin, name: string, events: HostEvents) {
     this.#plugin = plugin
@@ -152,7 +156,7 @@ export class PluginHost {
     args: unknown[],
     { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS }: InvokeOptions = {},
   ): Promise<unknown> {
-    const call = this.#nextCall++
+    const call = nextCall++
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(signal.reason as Error)
@@ -250,11 +254,13 @@ export class PluginHost {
   /**
    * Hands a call of the plugin's to the facade, and answers the process it came from, unless that is gone by then: a
    * restarted process numbers its requests anew, so the answer would settle another request. A failure is logged under
-   * the plugin as well, since a notification has nobody else to tell.
+   * the plugin as well, since a notification has nobody else to tell. The call it was made in counts only while the
+   * kernel still waits for that call's answer.
    */
-  #api(from: ChildProcess, { request, method, args }: Extract<HostMessage, { type: 'api' }>): void {
+  #api(from: ChildProcess, { request, call, method, args }: Extract<HostMessage, { type: 'api' }>): void {
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
-    this.#events.api(this.#plugin.id, method, args).then(
+    const during = call !== undefined && this.#pending.has(call) ? call : undefined
+    this.#events.api(this.#plugin.id, method, args, during).then(
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)

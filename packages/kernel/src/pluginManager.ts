@@ -139,6 +139,9 @@ export interface PluginManagerOptions {
   net(): NetSettings
   /** Runs a command a plugin sends on the open project's document. */
   execute(invocation: Invocation): Outcome
+  /** The open project's document as a plugin reads it, and what a command does to it. */
+  read: PluginApiServices['read']
+  effectOf: PluginApiServices['effectOf']
   /** The agent tool calls under way, whose commands a plugin sends as part of the call. */
   agentTools: PluginApiServices['agentTools']
   /** The plugins or where one stands changed. */
@@ -191,6 +194,8 @@ export class PluginManager {
       queue,
       steps,
       execute,
+      read: options.read,
+      effectOf: options.effectOf,
       processes,
       envs,
       net: network,
@@ -204,7 +209,7 @@ export class PluginManager {
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
-      api: async (plugin, method, args) => api.call(this.#caller(plugin), method, args),
+      api: async (plugin, method, args, call) => api.call(this.#caller(plugin, call), method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
       // A crash too: the programs and transfers of a process that is gone are nobody's, and a restarted one starts its own.
       exited: (plugin) => {
@@ -453,11 +458,21 @@ export class PluginManager {
     await this.#o.processes.stopOwner(id)
   }
 
-  /** Who a call from `plugin`'s process comes from, as the kernel knows the plugin, never as the process says. */
-  #caller(plugin: string): PluginCaller {
+  /**
+   * Who a call from `plugin`'s process comes from, as the kernel knows the plugin, never as the process says, and in
+   * the turn of the kernel's call `call` it was made in, if any.
+   */
+  #caller(plugin: string, call?: number): PluginCaller {
     const found = this.#found.find((p) => p.manifest.id === plugin)
     if (!found) throw new KernelError('not-found', `no plugin ${plugin}`)
-    return { id: plugin, actor: `plugin:${plugin}`, dir: found.dir, capabilities: this.#o.contributions.capabilitiesOf(plugin) }
+    const capabilities = this.#o.contributions.capabilitiesOf(plugin)
+    return {
+      id: plugin,
+      actor: `plugin:${plugin}`,
+      dir: found.dir,
+      capabilities,
+      ...(call === undefined ? {} : { turn: `plugin:${plugin}:${call}` }),
+    }
   }
 
   /**
