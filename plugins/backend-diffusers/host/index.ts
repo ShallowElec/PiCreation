@@ -1,21 +1,24 @@
 /**
- * Makes pictures with Hugging Face diffusers on the local GPU, and with the same server cuts out a picture's subject
- * (BiRefNet), selects an object (SAM 2.1) and edits a picture as an instruction says (Qwen-Image-Edit), each when its
- * weights are in the library. The Python environment is the manifest's `diffusers` one, which the kernel builds from
- * python/uv.lock when the user installs it in settings; the models come from the app's model library. The server
- * (python/server.py) starts at the first run and keeps the last model loaded, so only a change of model loads again,
- * until another runtime needs the GPU (`context.gpu`); runs take turns with theirs.
+ * Makes pictures and videos with Hugging Face diffusers on the local GPU, and with the same server cuts out a picture's
+ * subject (BiRefNet), selects an object (SAM 2.1) and edits a picture as an instruction says (Qwen-Image-Edit), each
+ * when its weights are in the library. The Python environment is the manifest's `diffusers` one, which the kernel
+ * builds from python/uv.lock when the user installs it in settings; the models come from the app's model library. The
+ * server (python/server.py) starts at the first run and keeps the last model loaded, so only a change of model loads
+ * again, until another runtime needs the GPU (`context.gpu`); runs take turns with theirs.
  */
 import { join } from 'node:path'
 import type { Backend, BackendCatalog, Capability, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
-import { choicesFrom, RULES, type Found } from './models.ts'
-import { estimate, explain, progressOf, serverCall, type ServerCall } from './request.ts'
+import { choicesFrom, RULES, videoFolders, type Found } from './models.ts'
+import { estimate, explain, progressOf, serverCall, videoCall, type ServerCall } from './request.ts'
 import { Server, ServerError } from './server.ts'
+import { readFolder, videoRow, type VideoRow } from './video.ts'
 
 /** The id of the Python environment the manifest declares. */
 const ENV = 'diffusers'
-/** The file a request's picture is written to, in its folder. */
+/** The files a request's picture, or its video and the video's first frame, are written to, in its folder. */
 const PICTURE = 'picture.png'
+const VIDEO = 'video.mp4'
+const POSTER = 'poster.png'
 const CAPABILITIES: Capability[] = ['text-to-image', 'image-to-image', 'inpaint']
 const SAMPLERS = ['euler', 'euler_a', 'dpmpp_2m', 'dpmpp_2m_sde', 'ddim', 'unipc']
 const SCHEDULERS = ['normal', 'karras']
@@ -30,6 +33,14 @@ interface Hello {
   torch: string
   diffusers: string
   device: string | null
+}
+
+/** What the server answers a run with; a cut-out and a mask have no seed. */
+interface Answer {
+  seed?: number
+  width: number
+  height: number
+  reserved: number
 }
 
 export function activate(context: PluginContext): void {
@@ -48,6 +59,10 @@ class DiffusersBackend implements Backend {
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
   #found: Found = choicesFrom([])
+  /** The pipelines of the library's video folders as last read, by path, with the folder's time of change then. */
+  readonly #videos = new Map<string, { modified: number; row: VideoRow | null }>()
+  /** Counts the looks at the library, so a read of video folders that a later look overtook shows nothing. */
+  #finds = 0
   /** Why the environment gives no Python, in the kernel's words, which say where in settings to fix it. */
   #unready: string | undefined = '正在检查 Diffusers 运行环境'
   /** Counts the looks at the environment, so an answer that a later look overtook is dropped. */
@@ -74,8 +89,36 @@ class DiffusersBackend implements Backend {
     this.#changed()
   }
 
+  /**
+   * Lists the library's models at once, and again once the configs of the video folders new or changed since the last
+   * look are read; a folder whose configs cannot be read is not offered, and the log says why.
+   */
   find(): void {
-    this.#found = choicesFrom(this.#context.models.list())
+    const look = ++this.#finds
+    const entries = this.#context.models.list()
+    const folders = videoFolders(entries)
+    const paths = new Set(folders.map((m) => m.path))
+    for (const path of this.#videos.keys()) if (!paths.has(path)) this.#videos.delete(path)
+    const unread = folders.filter((m) => this.#videos.get(m.path)?.modified !== m.modified)
+    this.#show(entries)
+    if (!unread.length) return
+    const read = async (m: (typeof unread)[number]) => {
+      const row = await readFolder(m.path).then(
+        (config) => (config ? videoRow(config) : null),
+        (error: unknown) => {
+          this.#context.log(`无法读取视频模型 ${m.path} 的配置：${error instanceof Error ? error.message : String(error)}`, 'warn')
+          return null
+        },
+      )
+      this.#videos.set(m.path, { modified: m.modified, row })
+    }
+    void Promise.all(unread.map(read)).then(() => {
+      if (look === this.#finds) this.#show(entries)
+    })
+  }
+
+  #show(entries: ReturnType<PluginContext['models']['list']>): void {
+    this.#found = choicesFrom(entries, new Map([...this.#videos].map(([path, { row }]) => [path, row])))
     this.#changed()
   }
 
@@ -84,7 +127,7 @@ class DiffusersBackend implements Backend {
     if (platform) return platform
     if (this.#unready) return this.#unready
     if (!this.#found.models.length)
-      return '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5 或 SDXL 的模型文件，或 SD 1.5、SDXL、SD 3、Flux 的 diffusers 文件夹'
+      return '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5 或 SDXL 的模型文件，或 SD 1.5、SDXL、SD 3、Flux、Wan、LTX-Video、HunyuanVideo、CogVideoX 的 diffusers 文件夹'
     return undefined
   }
 
@@ -93,7 +136,7 @@ class DiffusersBackend implements Backend {
     return {
       ready: !problem,
       ...(problem ? { problem } : {}),
-      note: '使用本机显卡通过 Hugging Face diffusers 生成图片，也能去背景、选择物体和按描述修改图片。',
+      note: '使用本机显卡通过 Hugging Face diffusers 生成图片和视频，也能去背景、选择物体和按描述修改图片。',
       models: this.#found.models,
       capabilities: CAPABILITIES,
       vaes: [],
@@ -163,37 +206,53 @@ class DiffusersBackend implements Backend {
   }
 
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
-    if (r.kind !== 'image') throw new Error('Diffusers 本地引擎只能生成图片')
+    if (r.kind === 'video') return this.#video(r, job)
+    if (r.kind !== 'image') throw new Error('Diffusers 本地引擎只能生成图片和视频')
     const file = join(r.dir, PICTURE)
-    const call = serverCall(r, this.#found.sources, file)
+    const made = await this.#run<Answer>(r, serverCall(r, this.#found.sources, file), 'image', job)
+    return {
+      outputs: [{ kind: 'image', file, mime: 'image/png', width: made.width, height: made.height }],
+      ...(made.seed === undefined ? {} : { seed: made.seed }),
+    }
+  }
+
+  async #video(r: GenerateRequest, job: JobContext): Promise<Made> {
+    const [output, poster] = [join(r.dir, VIDEO), join(r.dir, POSTER)]
+    // Made before ffmpeg is fetched, which may download it, so a request that cannot run says so first.
+    const call = videoCall(r, this.#found.sources, { output, poster })
+    const ffmpeg = await this.#context.components.need('ffmpeg')
+    const made = await this.#run<Answer & { frames: number; fps: number }>(r, { ...call, params: { ...call.params, ffmpeg } }, 'video', job)
+    const { width, height, frames, fps } = made
+    return {
+      outputs: [{ kind: 'video', file: output, mime: 'video/mp4', width, height, duration: frames / fps, fps, poster }],
+      ...(made.seed === undefined ? {} : { seed: made.seed }),
+    }
+  }
+
+  /** Runs `call` for `r` in this plugin's turn on the GPU. */
+  async #run<T extends Answer>(r: GenerateRequest, call: ServerCall, kind: 'image' | 'video', job: JobContext): Promise<T> {
     const label = this.#found.models.find((m) => m.id === r.model)?.name ?? r.model
     // The turn starts before the server does, as its first look at the GPU already takes memory there.
-    const bytes = estimate(this.#found.sources.get(r.model)!.size, 'image')
+    const bytes = estimate(this.#found.sources.get(r.model)!.size, kind)
     const lease = await this.#context.gpu.acquire({ bytes, label, signal: job.signal })
     try {
-      return await this.#make(call, file, job)
+      return await this.#make<T>(call, job)
     } finally {
       lease.release()
     }
   }
 
-  async #make({ method, params }: ServerCall, file: string, { signal, progress }: JobContext): Promise<Made> {
+  async #make<T extends Answer>({ method, params }: ServerCall, { signal, progress }: JobContext): Promise<T> {
     const server = await this.#ready()
     if (signal.aborted) throw signal.reason
-    // A cut-out and a mask have no seed.
-    const started = server.request<{ seed?: number; width: number; height: number; reserved: number }>(method, params, (event) =>
-      progress(progressOf(event)),
-    )
+    const started = server.request<T>(method, params, (event) => progress(progressOf(event)))
     const cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)
     signal.addEventListener('abort', cancel, { once: true })
     try {
       const made = await started
       // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
       this.#context.gpu.holding(made.reserved)
-      return {
-        outputs: [{ kind: 'image', file, mime: 'image/png', width: made.width, height: made.height }],
-        ...(made.seed === undefined ? {} : { seed: made.seed }),
-      }
+      return made
     } catch (error) {
       if (signal.aborted) throw signal.reason
       throw error instanceof ServerError ? new Error(explain(error.code, error.message)) : error

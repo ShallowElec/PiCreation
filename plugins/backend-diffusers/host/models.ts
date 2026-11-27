@@ -1,10 +1,12 @@
 /**
  * The models the diffusers server can load, among the app's model library: image models of the families it runs, as a
  * diffusers folder (model_index.json) or, for SD 1.5 and SDXL, a single checkpoint file, which diffusers'
- * `from_single_file` reads; the LoRAs for those families; and the weights of the models that do one task on a picture,
- * BiRefNet to cut out its subject and SAM 2.1 to select an object, which this plugin's classifier rules name.
+ * `from_single_file` reads; video models as diffusers folders of the pipelines in video.ts; the LoRAs for the image
+ * families; and the weights of the models that do one task on a picture, BiRefNet to cut out its subject and SAM 2.1
+ * to select an object, which this plugin's classifier rules name.
  */
 import type { Capability, Choice, ClassifierRule, Limits, ModelChoice, ModelEntry } from '@picreation/plugin-api'
+import type { VideoRow } from './video.ts'
 
 interface Family {
   /** How the user reads it. */
@@ -73,6 +75,8 @@ export interface Source {
   architecture: string
   /** Bytes on disk; a folder's files together. */
   size: number
+  /** A video folder's pipeline. */
+  video?: VideoRow
 }
 
 export interface Found {
@@ -84,6 +88,26 @@ export interface Found {
 
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`
 const mib = (bytes: number) => `${Math.round(bytes / 2 ** 20)} MB`
+
+/** The library's video folders, whose pipelines `choicesFrom` needs read from their configs. */
+export const videoFolders = (entries: ModelEntry[]): ModelEntry[] => entries.filter((m) => m.kind === 'video' && m.format === 'folder')
+
+/**
+ * A video folder's choice. Its note says that a model too big for the GPU still runs, as the server then loads it in
+ * groups of layers, slower.
+ */
+function videoChoice(m: ModelEntry, row: VideoRow): ModelChoice {
+  return {
+    id: m.path,
+    name: m.card.name,
+    tiers: ['standard'],
+    note: [row.name, gib(m.size), '显存不足时自动分批加载'].join(' · '),
+    capabilities: row.capabilities,
+    limits: row.limits,
+    file: m.path,
+    ...(m.architecture ? { family: m.architecture } : {}),
+  }
+}
 
 /** The choice `m` is, when the server can load it. */
 function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } | { lora: Choice } | null {
@@ -113,9 +137,16 @@ function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } |
   return null
 }
 
-export function choicesFrom(entries: ModelEntry[]): Found {
+/** The choices among `entries`; a video folder is one once its pipeline is read, which `videos` holds by path. */
+export function choicesFrom(entries: ModelEntry[], videos: ReadonlyMap<string, VideoRow | null> = new Map()): Found {
   const found: Found = { models: [], loras: [], sources: new Map() }
   for (const m of entries) {
+    const video = m.kind === 'video' && m.format === 'folder' ? videos.get(m.path) : undefined
+    if (video) {
+      found.models.push(videoChoice(m, video))
+      found.sources.set(m.path, { path: m.path, architecture: m.architecture ?? '', size: m.size, video })
+      continue
+    }
     const choice = m.architecture ? choiceOf(m, m.architecture) : null
     if (!choice) continue
     if ('model' in choice) found.models.push(choice.model)
