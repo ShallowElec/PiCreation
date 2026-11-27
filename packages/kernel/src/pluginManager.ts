@@ -467,7 +467,11 @@ export class PluginManager {
       await this.#trust.revoke(manifest.id)
       this.#listed.delete(manifest.id)
       await rm(dir, { recursive: true, force: true })
-      this.#o.logs.add('kernel', 'info', `removed ${manifest.id} ${manifest.version} from ${dir}: the app now comes with this version or a newer one`)
+      this.#o.logs.add(
+        'kernel',
+        'info',
+        `removed ${manifest.id} ${manifest.version} from ${dir}: the app now comes with this version or a newer one`,
+      )
     } catch (error) {
       this.#o.logs.add('kernel', 'warn', `could not remove ${dir}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -939,7 +943,9 @@ export class PluginManager {
       // Absent while it waits for consent, is off or has no host code: then nothing of it runs that could fail.
       const status = await this.#hosts.get(id)?.settled(SETTLE_MS)
       if (status && status.state !== 'active')
-        throw new Error(`新版本没有启动：${status.state === 'failed' ? status.reason : status.state === 'crashed' ? '进程意外退出' : '启动超时'}`)
+        throw new Error(
+          `新版本没有启动：${status.state === 'failed' ? status.reason : status.state === 'crashed' ? '进程意外退出' : '启动超时'}`,
+        )
     } catch (error) {
       const started = this.#hosts.get(id)
       this.#hosts.delete(id)

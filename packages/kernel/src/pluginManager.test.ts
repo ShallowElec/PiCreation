@@ -702,7 +702,12 @@ describe('PluginManager', () => {
       it.each([
         ['not installed', async () => {}, [], { update: false, added: ALL }],
         ['installed at an older version', installed, [], { installed: '1.0.0', update: true, added: ['process'] }],
-        ['installed, its newer version blocked', installed, BLOCKED, { installed: '1.0.0', update: false, added: ['process'], blocked: '含恶意代码' }],
+        [
+          'installed, its newer version blocked',
+          installed,
+          BLOCKED,
+          { installed: '1.0.0', update: false, added: ['process'], blocked: '含恶意代码' },
+        ],
         ['in a --plugins folder', inPluginsFolder, [], { installed: '1.0.0', update: false, added: ALL }],
       ])('the catalog lists version 2.0.0 of a plugin %s with whether it updates and what it adds', async (_, setup, blocked, listed) => {
         const { plugins, catalog } = await start({})

@@ -80,16 +80,21 @@ describe('discoverPlugins', () => {
     ['higher', 'installed', '1.1.0'],
     ['the same', 'built-in', '1.0.0'],
     ['lower', 'built-in', '0.9.0'],
-  ])('an installed copy of a built-in plugin with a %s version puts the %s copy in use, with no problem reported', async (_, used, version) => {
-    await plugin('built-in', 'a', manifest('test.a'))
-    await plugin('installed', 'test.a', { ...manifest('test.a'), version })
-    const updates = { bundled: join(root, 'built-in'), installed: join(root, 'installed') }
-    const { plugins, problems, shadowed, superseded } = await discoverPlugins([updates.bundled, updates.installed], updates)
-    expect(plugins.map((p) => relative(root, p.dir))).toEqual([used === 'installed' ? join('installed', 'test.a') : join('built-in', 'a')])
-    expect(shadowed.map((p) => relative(root, p.dir))).toEqual(used === 'installed' ? [join('built-in', 'a')] : [])
-    expect(superseded.map((p) => relative(root, p.dir))).toEqual(used === 'installed' ? [] : [join('installed', 'test.a')])
-    expect(problems).toEqual([])
-  })
+  ])(
+    'an installed copy of a built-in plugin with a %s version puts the %s copy in use, with no problem reported',
+    async (_, used, version) => {
+      await plugin('built-in', 'a', manifest('test.a'))
+      await plugin('installed', 'test.a', { ...manifest('test.a'), version })
+      const updates = { bundled: join(root, 'built-in'), installed: join(root, 'installed') }
+      const { plugins, problems, shadowed, superseded } = await discoverPlugins([updates.bundled, updates.installed], updates)
+      expect(plugins.map((p) => relative(root, p.dir))).toEqual([
+        used === 'installed' ? join('installed', 'test.a') : join('built-in', 'a'),
+      ])
+      expect(shadowed.map((p) => relative(root, p.dir))).toEqual(used === 'installed' ? [join('built-in', 'a')] : [])
+      expect(superseded.map((p) => relative(root, p.dir))).toEqual(used === 'installed' ? [] : [join('installed', 'test.a')])
+      expect(problems).toEqual([])
+    },
+  )
 
   it('refuses a page module that is missing from the plugin folder', async () => {
     await plugin('one', 'no-ui', { ...manifest('test.no-ui'), ui: 'ui/index.js' })

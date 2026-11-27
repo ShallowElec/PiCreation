@@ -145,7 +145,10 @@ export class PluginCatalog {
       await writeAtomic(this.#o.file, bytes)
     } catch (error) {
       // Its block list applies all the same until the kernel stops; only the next start goes without it.
-      this.#o.log('error', `could not keep the plugin catalog in ${this.#o.file}: ${error instanceof Error ? error.message : String(error)}`)
+      this.#o.log(
+        'error',
+        `could not keep the plugin catalog in ${this.#o.file}: ${error instanceof Error ? error.message : String(error)}`,
+      )
     }
     this.#catalog = next
     this.#o.changed()
