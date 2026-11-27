@@ -1,12 +1,14 @@
 import type { Actor, Effect } from '@picreation/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { Ask } from '../ask'
+import type { AskRequest } from '../shared/ask'
 import type { Principal, Scope as TokenScope } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import type { Dispatcher, Scope } from '../tools/dispatcher'
 import { ToolRegistry, type CallerContext, type ToolResult } from '../tools/registry'
-import { mcpHandler, mcpRefusal } from './server'
-import { agent, modern, NO_SKILLS } from './testing'
+import { mcpHandler, mcpRefusal, type Mcp } from './server'
+import { agent, modern, NO_SKILLS, testServer } from './testing'
 
 interface Called {
   name: string
@@ -181,6 +183,158 @@ describe('the MCP server', () => {
     expect(await legacy(mcp, agent(['view']), 'tools/call', call)).toEqual([
       expect.objectContaining({ method: 'notifications/progress', params: { progressToken: 'p', progress: 1, message: 'half way' } }),
       expect.objectContaining({ result: expect.objectContaining({ content: [{ type: 'text', text: 'done' }] }) }),
+    ])
+  })
+})
+
+describe('asking the person in the agent’s client', () => {
+  const spend: AskRequest = {
+    title: '外部 Agent想生成「灯塔」',
+    message: '预计花费 ¥2.00，超出了允许它花的额度。',
+    fields: { count: { type: 'number', title: '张数', min: 1, max: 4, integer: true, default: 1 } },
+    accept: '允许生成',
+    danger: true,
+    origin: { kind: 'external', label: '外部 Agent' },
+  }
+  const FORMS = { elicitation: { form: {} } }
+
+  /** A server whose one tool asks `spend` with no page open, and runs only on a yes, reporting that it started. */
+  function asking() {
+    const asks = new Ask({ present: () => false, emit: () => undefined })
+    const ran: unknown[] = []
+    const mcp = testServer({
+      dispatcher: {
+        call: async (_name, _args, caller) => {
+          const answer = await asks.ask(spend, caller.signal, caller.via)
+          if (answer.action !== 'accept') return { text: `did not run: ${answer.action}`, isError: true }
+          ran.push(answer.values)
+          caller.progress('started')
+          return { text: 'started' }
+        },
+        taskTurn: () => 'turn',
+      },
+    })
+    return { mcp, ran, asks }
+  }
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  /** Lets what a settled question set going run to its end. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+  const allowed = agent(['view', 'edit', 'run'], { elicit: true })
+  const render = { name: 'render', arguments: {} }
+
+  /** Calls render as `principal` and gives the question it was answered with, as the client got it. */
+  async function question(mcp: Mcp, principal = allowed, call: Record<string, unknown> = render) {
+    const { body } = await modern(mcp, principal, 'tools/call', call, FORMS)
+    const result = body.result as {
+      resultType: string
+      requestState: string
+      inputRequests: Record<string, { method: string; params: { message: string; requestedSchema: object } }>
+    }
+    const [[key, request]] = Object.entries(result.inputRequests) as [[string, (typeof result.inputRequests)[string]]]
+    return { result, key, request }
+  }
+
+  it('asks a client that takes forms, for a token that allows it, and runs the call with the values of its yes', async () => {
+    const { mcp, ran } = asking()
+    const { result, key, request } = await question(mcp)
+    expect(result.resultType).toBe('input_required')
+    expect(request).toMatchObject({
+      method: 'elicitation/create',
+      params: { message: expect.stringContaining('预计花费 ¥2.00') as string },
+    })
+    expect(ran).toEqual([])
+    const again = { ...render, requestState: result.requestState, inputResponses: { [key]: { action: 'accept', content: { count: 3 } } } }
+    const { body } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect(body.result).toMatchObject({ content: [{ type: 'text', text: 'started' }] })
+    expect(ran).toEqual([{ count: 3 }])
+  })
+
+  it('runs nothing when the person declines in the client, and says so to the model', async () => {
+    const { mcp, ran } = asking()
+    const { result, key } = await question(mcp)
+    const again = { ...render, requestState: result.requestState, inputResponses: { [key]: { action: 'decline' } } }
+    const { body } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ isError: true, content: [{ type: 'text', text: 'did not run: decline' }] }),
+      [],
+    ])
+  })
+
+  it.each<[string, Principal, object]>([
+    ['a token that does not allow it', agent(['view', 'edit', 'run']), FORMS],
+    ['a client that takes no forms', allowed, {}],
+  ])('fails closed for %s: with no page, the question is unavailable at once', async (_, principal, capabilities) => {
+    const { mcp, ran } = asking()
+    const { body } = await modern(mcp, principal, 'tools/call', render, capabilities)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ isError: true, content: [{ type: 'text', text: 'did not run: unavailable' }] }),
+      [],
+    ])
+  })
+
+  it.each([
+    ['state it never gave', () => 'made-up', allowed],
+    ['another agent’s state', (state: string) => state, { ...allowed, id: 'a2' }],
+  ])('answers a call sent again with %s by saying it is over, answering nothing', async (_, stateOf, principal) => {
+    const { mcp, ran } = asking()
+    const { result, key } = await question(mcp)
+    const again = { ...render, requestState: stateOf(result.requestState), inputResponses: { [key]: { action: 'accept', content: {} } } }
+    const { body } = await modern(mcp, principal, 'tools/call', again, FORMS)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ isError: true, content: [{ type: 'text', text: expect.stringContaining('is over') as string }] }),
+      [],
+    ])
+  })
+
+  it.each<[string, () => Principal, (mcp: Mcp) => void]>([
+    ['is revoked', () => allowed, (mcp) => mcp.revoke(allowed.id)],
+    ['expires', () => ({ ...allowed, expiresAt: Date.now() + 60_000 }), () => vi.advanceTimersByTime(60_000)],
+  ])(
+    'ends a call held on its question once its token %s: no page is shown the question, and the tool never runs',
+    async (_, principal, end) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const { mcp, ran, asks } = asking()
+      await question(mcp, principal())
+      expect(asks.pending()).toHaveLength(1)
+      end(mcp)
+      expect(asks.pending()).toEqual([])
+      await settle()
+      expect(ran).toEqual([])
+    },
+  )
+
+  it.each<[string, number, string]>([
+    ['within a minute', 0, 'started'],
+    ['a minute later', 60_000, 'is over'],
+  ])('keeps a call a page answered for its client for a minute, then forgets it (back %s)', async (_, later, text) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { mcp, ran, asks } = asking()
+    const { result, key } = await question(mcp)
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: { count: 2 } }, 'tab')
+    await settle()
+    vi.advanceTimersByTime(later)
+    const again = { ...render, requestState: result.requestState, inputResponses: { [key]: { action: 'accept', content: { count: 3 } } } }
+    const { body } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ content: [{ type: 'text', text: expect.stringContaining(text) as string }] }),
+      [{ count: 2 }],
+    ])
+  })
+
+  it('sends the progress a call makes after it asked to the request that answered, by that request’s token', async () => {
+    const { mcp } = asking()
+    const { result, key } = await question(mcp, allowed, { ...render, _meta: { progressToken: 'first' } })
+    const again = {
+      ...render,
+      _meta: { progressToken: 'again' },
+      requestState: result.requestState,
+      inputResponses: { [key]: { action: 'accept', content: { count: 1 } } },
+    }
+    const { notifications } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect(notifications).toEqual([
+      expect.objectContaining({ method: 'notifications/progress', params: { progressToken: 'again', progress: 1, message: 'started' } }),
     ])
   })
 })

@@ -6,6 +6,7 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { AskVia } from '../ask'
 import type { Session } from '../session'
 import type { SpendRequest } from '../spend'
 import type { AskRequest } from '../shared/ask'
@@ -30,6 +31,8 @@ export interface CallerContext {
    * started, the dispatcher gives the call the task's label.
    */
   turnLabel?: string
+  /** How to ask the person when no page can, such as the MCP client of an agent whose token allows it; none for no way. */
+  via?: AskVia
   signal: AbortSignal
   progress(text: string): void
 }
@@ -46,7 +49,7 @@ export interface ToolContext extends CallerContext {
    * Starts runs through the budget gate as the caller, in its turn, weighed against its allowance; only a `run` call
    * may. Refuses with the reason when the person says no.
    */
-  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn'>): Promise<{ grant?: string }>
+  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn' | 'via' | 'signal'>): Promise<{ grant?: string }>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
 }
