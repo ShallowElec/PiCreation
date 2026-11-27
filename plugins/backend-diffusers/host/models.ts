@@ -17,6 +17,8 @@ const SINGLE_FILES = new Set(['sd1', 'sdxl'])
 export interface Source {
   path: string
   architecture: string
+  /** Bytes on disk; a folder's files together. */
+  size: number
 }
 
 export interface Found {
@@ -40,7 +42,7 @@ export function choicesFrom(entries: ModelEntry[]): Found {
     else if (m.kind === 'lora' && m.format === 'safetensors')
       found.loras.push({ id: m.path, name: m.card.name, note: `${family} · ${mib(m.size)}`, ...identity })
     else continue
-    found.sources.set(m.path, { path: m.path, architecture: m.architecture! })
+    found.sources.set(m.path, { path: m.path, architecture: m.architecture!, size: m.size })
   }
   return found
 }

@@ -30,6 +30,8 @@ export interface FakeComfy {
   queue: { queue_running: unknown[][]; queue_pending: unknown[][] }
   /** `/object_info/<node>` answers. */
   nodes: Record<string, unknown>
+  /** What `/system_stats` answers. */
+  stats: Record<string, unknown>
   /** `/view` answers, by file name. */
   files: Record<string, Uint8Array>
   /** Called with every request before it is answered, so a test can change what the answer will be. */
@@ -72,6 +74,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
     history: {},
     queue: { queue_running: [], queue_pending: [] },
     nodes: {},
+    stats: { devices: [{ type: 'cuda', torch_vram_total: 0 }] },
     files: {},
     before: () => {},
     play: () => {},
@@ -94,6 +97,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
       if (r.method === 'GET' && route === 'object_info') return json({ [rest!]: fake.nodes[rest!] })
       if (r.method === 'GET' && route === 'history') return json(fake.history[rest!] ? { [rest!]: fake.history[rest!] } : {})
       if (r.method === 'GET' && route === 'queue') return json(fake.queue)
+      if (r.method === 'GET' && route === 'system_stats') return json(fake.stats)
       if (r.method === 'GET' && route === 'view') return res.writeHead(200).end(fake.files[r.query.get('filename')!])
       if (r.method === 'POST' && route === 'upload') {
         const image = r.form?.get('image') as File

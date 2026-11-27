@@ -65,6 +65,7 @@ export class Engine {
       args: [],
       ...(components.length ? { components } : {}),
       stop: { line: SHUTDOWN },
+      gpu: true,
     })
     // Events go to the client's onEvent, not to a request's own listener, which hears them only until the request is
     // answered: a generation is answered as soon as it is accepted, and its progress and `done` come after.

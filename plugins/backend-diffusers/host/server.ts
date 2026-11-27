@@ -59,6 +59,7 @@ export class Server {
         net: ['huggingface'],
         log: { stderr: 'python' },
         stop: { line: SHUTDOWN },
+        gpu: true,
       }),
     )
     try {
