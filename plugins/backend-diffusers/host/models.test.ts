@@ -35,8 +35,20 @@ describe('the models the server can load', () => {
     ['an SDXL LoRA file', { architecture: 'sdxl', kind: 'lora' }, true],
     ['a LoRA of no known family', { kind: 'lora' }, false],
     ['a MOSS-Image LoRA', { architecture: 'moss-image', kind: 'lora' }, false],
+    ['a Qwen-Image LoRA, for Qwen-Image-Edit', { architecture: 'qwen-image', kind: 'lora' }, true],
   ])('offers %s as a LoRA: %s', (_, rest, offered) => {
     expect(choicesFrom([entry(rest)]).loras.length).toBe(offered ? 1 : 0)
+  })
+
+  it.each<[string, Partial<ModelEntry>, string[]]>([
+    ['BiRefNet weights', { kind: 'other', architecture: 'birefnet' }, ['remove-background']],
+    ['SAM 2.1 weights', { kind: 'other', architecture: 'sam2' }, ['segment']],
+    ['a Qwen-Image-Edit diffusers folder', { architecture: 'qwen-image-edit', format: 'folder' }, ['instruct-edit']],
+    ['a Qwen-Image-Edit transformer file', { architecture: 'qwen-image-edit' }, []],
+    ['pickled BiRefNet weights', { kind: 'other', architecture: 'birefnet', format: 'ckpt' }, []],
+    ['an SDXL checkpoint, which draws as the catalog says', { architecture: 'sdxl' }, []],
+  ])('a task is offered only when its weights are in the library: %s', (_, rest, tasks) => {
+    expect(choicesFrom([entry(rest)]).models.flatMap((m) => m.capabilities ?? [])).toEqual(tasks)
   })
 
   it('names the file and family of each model and LoRA, so the app can tell their hashes', () => {

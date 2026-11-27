@@ -1,13 +1,15 @@
 /**
- * Makes pictures with Hugging Face diffusers on the local GPU. The Python environment is the manifest's `diffusers`
- * one, which the kernel builds from python/uv.lock when the user installs it in settings; the models come from the
- * app's model library. The server (python/server.py) starts at the first run and keeps the last model loaded, so only
- * a change of model loads again, until another runtime needs the GPU (`context.gpu`); runs take turns with theirs.
+ * Makes pictures with Hugging Face diffusers on the local GPU, and with the same server cuts out a picture's subject
+ * (BiRefNet), selects an object (SAM 2.1) and edits a picture as an instruction says (Qwen-Image-Edit), each when its
+ * weights are in the library. The Python environment is the manifest's `diffusers` one, which the kernel builds from
+ * python/uv.lock when the user installs it in settings; the models come from the app's model library. The server
+ * (python/server.py) starts at the first run and keeps the last model loaded, so only a change of model loads again,
+ * until another runtime needs the GPU (`context.gpu`); runs take turns with theirs.
  */
 import { join } from 'node:path'
 import type { Backend, BackendCatalog, Capability, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
-import { choicesFrom, type Found } from './models.ts'
-import { estimate, explain, progressOf, serverParams } from './request.ts'
+import { choicesFrom, RULES, type Found } from './models.ts'
+import { estimate, explain, progressOf, serverCall, type ServerCall } from './request.ts'
 import { Server, ServerError } from './server.ts'
 
 /** The id of the Python environment the manifest declares. */
@@ -33,6 +35,7 @@ interface Hello {
 export function activate(context: PluginContext): void {
   const backend = new DiffusersBackend(context)
   context.backends.register(backend)
+  for (const rule of RULES) context.models.classify(rule)
   context.models.onChange(() => backend.find())
   context.python.onChange(ENV, () => void backend.envChanged())
   context.gpu.onReclaim(() => backend.free())
@@ -90,7 +93,7 @@ class DiffusersBackend implements Backend {
     return {
       ready: !problem,
       ...(problem ? { problem } : {}),
-      note: '使用本机显卡通过 Hugging Face diffusers 生成图片。',
+      note: '使用本机显卡通过 Hugging Face diffusers 生成图片，也能去背景、选择物体和按描述修改图片。',
       models: this.#found.models,
       capabilities: CAPABILITIES,
       vaes: [],
@@ -162,22 +165,23 @@ class DiffusersBackend implements Backend {
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     if (r.kind !== 'image') throw new Error('Diffusers 本地引擎只能生成图片')
     const file = join(r.dir, PICTURE)
-    const params = serverParams(r, this.#found.sources, file)
+    const call = serverCall(r, this.#found.sources, file)
     const label = this.#found.models.find((m) => m.id === r.model)?.name ?? r.model
     // The turn starts before the server does, as its first look at the GPU already takes memory there.
     const bytes = estimate(this.#found.sources.get(r.model)!.size, 'image')
     const lease = await this.#context.gpu.acquire({ bytes, label, signal: job.signal })
     try {
-      return await this.#make(params, file, job)
+      return await this.#make(call, file, job)
     } finally {
       lease.release()
     }
   }
 
-  async #make(params: Record<string, unknown>, file: string, { signal, progress }: JobContext): Promise<Made> {
+  async #make({ method, params }: ServerCall, file: string, { signal, progress }: JobContext): Promise<Made> {
     const server = await this.#ready()
     if (signal.aborted) throw signal.reason
-    const started = server.request<{ seed: number; width: number; height: number; reserved: number }>('generate', params, (event) =>
+    // A cut-out and a mask have no seed.
+    const started = server.request<{ seed?: number; width: number; height: number; reserved: number }>(method, params, (event) =>
       progress(progressOf(event)),
     )
     const cancel = () => void server.request('cancel', { id: started.id }).catch(() => undefined)
@@ -186,7 +190,10 @@ class DiffusersBackend implements Backend {
       const made = await started
       // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
       this.#context.gpu.holding(made.reserved)
-      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: made.width, height: made.height }], seed: made.seed }
+      return {
+        outputs: [{ kind: 'image', file, mime: 'image/png', width: made.width, height: made.height }],
+        ...(made.seed === undefined ? {} : { seed: made.seed }),
+      }
     } catch (error) {
       if (signal.aborted) throw signal.reason
       throw error instanceof ServerError ? new Error(explain(error.code, error.message)) : error

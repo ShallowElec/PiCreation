@@ -23,6 +23,22 @@
         "name": "Diffusers 本地引擎"
       }
     ],
+    "modelFamilies": [
+      {
+        "id": "qwen-image",
+        "name": "Qwen-Image",
+        "kind": "image",
+        "diffusersClass": "QwenImage",
+        "signature": ["transformer_blocks.", "img_mlp.", "txt_mlp."]
+      },
+      {
+        "id": "qwen-image-edit",
+        "name": "Qwen-Image-Edit",
+        "kind": "image",
+        "diffusersClass": "QwenImageEdit",
+        "before": "qwen-image"
+      }
+    ],
     "pythonEnvs": [
       {
         "id": "diffusers",

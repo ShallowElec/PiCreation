@@ -6,22 +6,29 @@ The protocol is one JSON object per line: requests `{id, method, params}` on std
 whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
 closes, which the kernel does when it stops the server and when it is gone itself.
 
-Methods: `hello`; `generate`, one at a time, answered when the picture is written with the GPU memory the process
-keeps (`reserved`, bytes); `unload`, which lets go of the model and its memory, answered once it is free, after the
-`generate` running if there is one; `cancel {id}`; `shutdown`. A
-`generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `preview` rewrites
-that PNG now and then while it samples, and its progress event then says `preview: true`. `loras` are `{path, strength}`
-for the model's family; a LoRA stays loaded while runs name it and is unloaded by the first that does not.
+Methods: `hello`; `generate`, `remove_background` and `segment`, one at a time, each answered when its picture is
+written with the GPU memory the process keeps (`reserved`, bytes); `unload`, which lets go of the model and its memory,
+answered once it is free, after the run going on if there is one; `cancel {id}`; `shutdown`. A `generate` with `init`
+redraws that picture, with `mask` too only where the mask is white; one with `reference` changes that picture as the
+prompt says, on a model that edits by instruction; one with `preview` rewrites that PNG now and then while it samples,
+and its progress event then says `preview: true`. `loras` are `{path, strength}` for the model's family; a LoRA stays
+loaded while runs name it and is unloaded by the first that does not. `remove_background` cuts the subject of `input`
+out onto transparency with a BiRefNet model; `segment` writes a mask, white on the object, of what `points`
+(`{x, y, include}` in the picture's pixels) pick out of `input` with a SAM 2 model.
 """
 
 import ctypes
+import functools
 import gc
+import hashlib
+import importlib.util
 import inspect
 import json
 import os
 import random
 import sys
 import threading
+import time
 import traceback
 
 # The protocol gets its own copy of stdout; fd 1 then points at stderr, so stray prints never break a line.
@@ -32,8 +39,12 @@ sys.stdout = sys.stderr
 import warnings  # noqa: E402
 
 import diffusers  # noqa: E402
+import numpy  # noqa: E402
 import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
+import transformers  # noqa: E402
 from PIL import Image  # noqa: E402
+from safetensors.torch import load_file  # noqa: E402
 
 # Progress shows in the app, not as bars in the log; deprecation notices are for whoever upgrades the lock, not the user.
 diffusers.utils.logging.disable_progress_bar()
@@ -61,14 +72,20 @@ class Cancelled(Exception):
     pass
 
 
-# The pipeline per family, and the precision it runs at: SD 1.5 and SDXL were trained for half precision, SD3 and Flux
-# for bfloat16, whose range their activations need.
+DEVICE = "cuda"
+
+# The pipeline per family, and the precision it runs at: SD 1.5 and SDXL were trained for half precision, SD3, Flux and
+# Qwen-Image for bfloat16, whose range their activations need.
 FAMILIES = {
     "sd1": ("StableDiffusionPipeline", torch.float16),
     "sdxl": ("StableDiffusionXLPipeline", torch.float16),
     "sd3": ("StableDiffusion3Pipeline", torch.bfloat16),
     "flux": ("FluxPipeline", torch.bfloat16),
+    "qwen-image-edit": ("DiffusionPipeline", torch.bfloat16),
 }
+# Families that change a picture as an instruction says rather than draw from noise. Their folders load as the pipeline
+# their model_index.json names, which takes the picture as a reference; a text-to-image pipeline would drop that.
+EDITS = {"qwen-image-edit"}
 
 # The app's sampler names and the diffusers schedulers they are; only the UNet families (SD 1.5, SDXL) can swap them.
 SAMPLERS = {
@@ -95,6 +112,15 @@ PREVIEWS = 12
 # What a run needs on the GPU besides the weights: activations and the VAE's decode at about 1 MP.
 HEADROOM = 3 * 2**30
 
+# SAM 2 and BiRefNet see a picture at this size, normalised as ImageNet's pictures, as they were trained.
+TASK_SIZE = 1024
+IMAGENET = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+# A picture's SAM 2 embedding, by model and picture file hash, is kept this long after its last use, so each further
+# click on the picture decodes a mask in milliseconds instead of analysing it again; at most this many are kept, as each
+# holds about 17 MB of GPU memory.
+EMBEDDING_SECONDS = 600
+EMBEDDINGS = 8
+
 
 class Loaded:
     key = None
@@ -103,6 +129,8 @@ class Loaded:
     # The LoRAs loaded into the pipeline, by path, with the adapter name each has there, and the names given so far.
     loras = {}
     adapters = 0
+    # SAM 2 embeddings of pictures: (model key, file hash) to [embeddings, when last used].
+    embeddings = {}
 
 
 loaded = Loaded()
@@ -126,6 +154,7 @@ def tidy():
 def unload():
     loaded.key = loaded.pipe = loaded.scheduler = None
     loaded.loras = {}
+    loaded.embeddings = {}
     # An offloaded pipeline is held in cycles by its hooks; only a collection frees its memory.
     gc.collect()
     tidy()
@@ -152,28 +181,59 @@ def place(pipe):
     print(f"loaded {sum(sizes) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
 
+@functools.cache
+def vendored(name):
+    """A module of ours beside this file: the server runs isolated (-I), so its folder is not on the module path."""
+    spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_pipeline(model):
+    architecture, path = model["architecture"], model["path"]
+    family = FAMILIES.get(architecture)
+    if not family:
+        raise Failure("model", f"unsupported family {architecture}")
+    cls, dtype = getattr(diffusers, family[0]), family[1]
+    if not os.path.isdir(path):
+        pipe = cls.from_single_file(path, torch_dtype=dtype)
+    elif architecture in EDITS:
+        pipe = cls.from_pretrained(path, torch_dtype=dtype)
+    else:
+        pipe = diffusers.AutoPipelineForText2Image.from_pretrained(path, torch_dtype=dtype)
+    place(pipe)
+    return pipe
+
+
+def load_birefnet(model):
+    birefnet = vendored("birefnet").from_state_dict(load_file(model["path"]))
+    return birefnet.to(DEVICE, torch.float16 if DEVICE == "cuda" else torch.float32)
+
+
+def load_sam2(model):
+    # transformers reads SAM 2's config.json beside its weights, as Hugging Face's sam2.1 repositories hold them.
+    path = model["path"]
+    return transformers.Sam2Model.from_pretrained(path if os.path.isdir(path) else os.path.dirname(path)).to(DEVICE).eval()
+
+
+# The models that do one task on a picture, by family; the others are diffusers pipelines.
+TASK_MODELS = {"birefnet": load_birefnet, "sam2": load_sam2}
+
+
 def load(model, rid):
     key = (model["path"], model["architecture"])
     if loaded.key == key:
         return loaded.pipe
     send({"id": rid, "event": "progress", "phase": "load"})
     unload()
-    family = FAMILIES.get(model["architecture"])
-    if not family:
-        raise Failure("model", f"unsupported family {model['architecture']}")
-    cls, dtype = getattr(diffusers, family[0]), family[1]
-    path = model["path"]
     try:
-        if os.path.isdir(path):
-            pipe = diffusers.AutoPipelineForText2Image.from_pretrained(path, torch_dtype=dtype)
-        else:
-            pipe = cls.from_single_file(path, torch_dtype=dtype)
+        pipe = TASK_MODELS.get(model["architecture"], load_pipeline)(model)
     except torch.cuda.OutOfMemoryError:
         raise
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         raise Failure("model", str(error)) from error
-    place(pipe)
-    loaded.key, loaded.pipe, loaded.scheduler = key, pipe, pipe.scheduler
+    loaded.key, loaded.pipe, loaded.scheduler = key, pipe, getattr(pipe, "scheduler", None)
     return pipe
 
 
@@ -229,7 +289,9 @@ def generate(rid, p):
     use_loras(base, p.get("loras", []))
     # Redrawing and inpainting run the same models through another pipeline, sharing them rather than loading again.
     pipe = (
-        diffusers.AutoPipelineForInpainting.from_pipe(base)
+        base
+        if family in EDITS
+        else diffusers.AutoPipelineForInpainting.from_pipe(base)
         if p.get("mask")
         else diffusers.AutoPipelineForImage2Image.from_pipe(base)
         if p.get("init")
@@ -239,8 +301,8 @@ def generate(rid, p):
     pipe.set_progress_bar_config(disable=True)
     seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
     # Sizes go down to the grid the VAE and the transformer work on: 8 pixels, 16 for SD3's 2×2 patches of latents and
-    # Flux's packed latents.
-    grid = 16 if family in ("sd3", "flux") else 8
+    # Flux's and Qwen-Image's packed latents.
+    grid = 16 if family in ("sd3", "flux", "qwen-image-edit") else 8
     width, height = p["width"] // grid * grid, p["height"] // grid * grid
     preview = p.get("preview") if family in PREVIEW else None
     every = max(1, -(-p["steps"] // PREVIEWS))
@@ -275,6 +337,12 @@ def generate(rid, p):
         args["strength"] = p["init"]["strength"]
     if p.get("mask"):
         args["mask_image"] = Image.open(p["mask"]).convert("L").resize((width, height), Image.Resampling.LANCZOS)
+    if family in EDITS:
+        args["image"] = Image.open(p["reference"]).convert("RGB")
+        # Qwen-Image-Edit is guided by true classifier-free guidance, which it runs only when given a negative prompt.
+        args["true_cfg_scale"] = p["cfg"]
+        args["negative_prompt"] = p.get("negative") or " "
+        args["guidance_scale"] = None
     # Flux takes no negative prompt in its distilled guidance; each pipeline gets only what it accepts.
     accepted = inspect.signature(pipe.__call__).parameters
     try:
@@ -289,6 +357,112 @@ def generate(rid, p):
     return {"seed": seed, "width": image.width, "height": image.height}
 
 
+def picture_tensor(path):
+    """The picture at `path` as RGB on the device, 1 × 3 × height × width in 0–1."""
+    picture = Image.open(path).convert("RGB")
+    return torch.from_numpy(numpy.array(picture)).to(DEVICE).permute(2, 0, 1).unsqueeze(0).float().div(255)
+
+
+def model_input(picture):
+    """`picture` as SAM 2 and BiRefNet take it: at their size, normalised."""
+    x = F.interpolate(picture, size=(TASK_SIZE, TASK_SIZE), mode="bilinear", align_corners=False, antialias=True)
+    mean, std = (torch.tensor(v, device=x.device).view(1, 3, 1, 1) for v in IMAGENET)
+    return (x - mean) / std
+
+
+def box_blur(x, radius):
+    """The mean over a square 2 × radius + 1 wide, one dimension at a time, the edges repeated beyond the picture."""
+    side = 2 * radius + 1
+    x = F.avg_pool2d(F.pad(x, (radius, radius, 0, 0), mode="replicate"), (1, side), stride=1)
+    return F.avg_pool2d(F.pad(x, (0, 0, radius, radius), mode="replicate"), (side, 1), stride=1)
+
+
+def blur_fusion(picture, fg, bg, alpha, radius):
+    blurred_alpha = box_blur(alpha, radius)
+    blurred_fg = box_blur(fg * alpha, radius) / (blurred_alpha + 1e-5)
+    blurred_bg = box_blur(bg * (1 - alpha), radius) / (1 - blurred_alpha + 1e-5)
+    fg = blurred_fg + alpha * (picture - alpha * blurred_fg - (1 - alpha) * blurred_bg)
+    return fg.clamp(0, 1), blurred_bg
+
+
+def foreground(picture, alpha):
+    """
+    The subject's own colours where the matte is partly transparent, as in hair: the picture there mixes them with the
+    background's, which would show as a fringe on a new background. Approximate fast foreground colour estimation (Forte
+    and Pitié, 2021), as BiRefNet's authors use it: a wide pass, then a narrow one from its estimates.
+    """
+    fg, bg = blur_fusion(picture, picture, picture, alpha, 90)
+    return blur_fusion(picture, fg, bg, alpha, 6)[0]
+
+
+def remove_background(rid, p):
+    model = load(p["model"], rid)
+    picture = picture_tensor(p["input"])
+    if running["cancel"]:
+        raise Cancelled()
+    with torch.inference_mode():
+        logits = model(model_input(picture).to(next(model.parameters()).dtype))
+        alpha = F.interpolate(logits.float().sigmoid(), size=picture.shape[2:], mode="bilinear", align_corners=False).clamp(0, 1)
+        rgba = torch.cat([foreground(picture, alpha), alpha], dim=1)
+    pixels = rgba[0].permute(1, 2, 0).mul(255).round().byte().cpu().numpy()
+    Image.fromarray(pixels, "RGBA").save(p["output"])
+    return {"width": pixels.shape[1], "height": pixels.shape[0]}
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(2**20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def embeddings_of(model, picture, path):
+    """The SAM 2 embedding of the picture at `path`, analysed now unless a recent click on the same file left it."""
+    now = time.monotonic()
+    kept = loaded.embeddings
+    for key in [key for key, (_, used) in kept.items() if now - used > EMBEDDING_SECONDS]:
+        del kept[key]
+    key = (loaded.key, file_hash(path))
+    if key not in kept:
+        while len(kept) >= EMBEDDINGS:
+            del kept[min(kept, key=lambda k: kept[k][1])]
+        kept[key] = [model.get_image_embeddings(model_input(picture)), now]
+    kept[key][1] = now
+    return kept[key][0]
+
+
+def segment(rid, p):
+    model = load(p["model"], rid)
+    picture = picture_tensor(p["input"])
+    height, width = picture.shape[2:]
+    points = p["points"]
+    if running["cancel"]:
+        raise Cancelled()
+    with torch.inference_mode():
+        embeddings = embeddings_of(model, picture, p["input"])
+        scale = torch.tensor([TASK_SIZE / width, TASK_SIZE / height], device=DEVICE)
+        coords = torch.tensor([[point["x"], point["y"]] for point in points], device=DEVICE, dtype=torch.float32) * scale
+        labels = torch.tensor([1 if point["include"] else 0 for point in points], device=DEVICE, dtype=torch.int64)
+        # One click may mean a part or the whole, so SAM then offers three masks and its best guess is kept; more clicks
+        # settle it, and SAM's authors ask for a single mask then.
+        out = model(
+            image_embeddings=embeddings,
+            input_points=coords.view(1, 1, -1, 2),
+            input_labels=labels.view(1, 1, -1),
+            multimask_output=len(points) == 1,
+        )
+        best = out.iou_scores[0, 0].argmax()
+        logits = out.pred_masks[0, 0, best].float().view(1, 1, *out.pred_masks.shape[-2:])
+        mask = F.interpolate(logits, size=(height, width), mode="bilinear", align_corners=False)[0, 0] > 0
+    Image.fromarray(mask.byte().mul(255).cpu().numpy(), "L").save(p["output"])
+    return {"width": width, "height": height}
+
+
+# The requests that use the GPU: one runs at a time, and each answers once its picture is written.
+RUNS = {"generate": generate, "remove_background": remove_background, "segment": segment}
+
+
 def hello():
     cuda = torch.cuda.is_available()
     return {
@@ -299,10 +473,10 @@ def hello():
     }
 
 
-def made(rid, p):
-    """The answer to a generate: what it made, or why it did not."""
+def made(task, rid, p):
+    """The answer to a run: what it made, or why it did not."""
     try:
-        return {"result": generate(rid, p)}
+        return {"result": task(rid, p)}
     except Cancelled:
         return {"error": {"code": "cancelled", "message": "cancelled"}}
     except torch.cuda.OutOfMemoryError as error:
@@ -314,8 +488,8 @@ def made(rid, p):
         return {"error": {"code": "error", "message": f"{type(error).__name__}: {error}"}}
 
 
-def run(rid, p):
-    answer = made(rid, p)
+def run(task, rid, p):
+    answer = made(task, rid, p)
     tidy()
     with running_lock:
         running["id"] = None
@@ -336,7 +510,7 @@ def main():
         rid, method, params = request["id"], request["method"], request.get("params") or {}
         if method == "hello":
             send({"id": rid, "result": hello()})
-        elif method == "generate":
+        elif method in RUNS:
             if running["id"] is not None:
                 send({"id": rid, "error": {"code": "busy", "message": "another picture is being made"}})
                 continue
@@ -344,7 +518,7 @@ def main():
                 send({"id": rid, "error": {"code": "no_gpu", "message": "PyTorch cannot reach a CUDA GPU"}})
                 continue
             running.update(id=rid, cancel=False)
-            threading.Thread(target=run, args=(rid, params), daemon=True).start()
+            threading.Thread(target=run, args=(RUNS[method], rid, params), daemon=True).start()
         elif method == "unload":
             with running_lock:
                 deferred = running["id"] is not None
