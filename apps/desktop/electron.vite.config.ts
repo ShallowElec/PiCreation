@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
+import { sharedModules } from './sharedModules'
 
 // In development the page comes from the dev server, which passes the kernel's routes on to the kernel main starts on
 // this port; electron-vite hands its environment to Electron, so main reads the port from there.
@@ -19,7 +20,7 @@ export default defineConfig({
     },
   },
   renderer: {
-    plugins: [react()],
+    plugins: [react(), sharedModules()],
     // The kernel serves pictures under /assets, so the page's own files go elsewhere. The share page is a page of its
     // own, which the kernel serves to share links.
     build: {

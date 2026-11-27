@@ -2,9 +2,10 @@
  * The settings sections, in navigation order: the app's, a component file plus one entry here each, then the ones
  * plugins declare (`settingsSections`). The card builds its navigation and pages from these alone.
  */
-import { createElement, useMemo, type ReactNode } from 'react'
+import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { About } from './About'
@@ -114,12 +115,21 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
 
 type Sections = [SectionDef, ...SectionDef[]]
 
-/** The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names. */
+/**
+ * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
+ * the component of its page module it names.
+ */
 export function sectionsOf(entries: readonly Contribution[]): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
-    const { name, group, intro, fields = [] } = e.data
-    const Component = ({ store }: { store: Store }) => createElement(PluginSection, { store, plugin: e.plugin, fields })
+    const { name, group, intro, fields = [], component } = e.data
+    const Component = ({ store }: { store: Store }) =>
+      createElement(
+        Fragment,
+        null,
+        createElement(PluginSection, { store, plugin: e.plugin, fields }),
+        component && createElement(PluginMount, { store, plugin: e.plugin, component }),
+      )
     return [{ id: contributionId(e), group, name, intro, Component }]
   })
   return [...SECTIONS, ...declared]

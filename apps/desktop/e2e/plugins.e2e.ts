@@ -1,6 +1,8 @@
+import { cpSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect } from '@playwright/test'
-import { launch as launchApp, test } from './app'
+import { expect, type Page } from '@playwright/test'
+import { launch as launchApp, makePicture, newHome, node, test } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
 /** Launches the app with extra plugin folders and collects what the main process logs. */
@@ -98,6 +100,82 @@ test("a plugin's command runs from its item in the star's row and from its key, 
     await window.getByRole('button', { name: '便签', exact: true }).click()
     await expect(window.locator('.settings-page:not(.leaving) .settings-head h2')).toHaveText('便签')
     await expect(window.getByText('便签文件')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+/** Opens a section of the settings by its name in the navigation, and answers the page that shows it. */
+async function openSettings(window: Page, section: string) {
+  await window.locator('.canvas').waitFor()
+  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '设置', exact: true }).click()
+  await window.getByRole('button', { name: section, exact: true }).click()
+  return window.locator('.settings-page:not(.leaving)')
+}
+
+test('a plugin component with hooks renders and calls its host', async () => {
+  const { app, lines } = await launch(fixtures('plugins'))
+  try {
+    const window = await app.firstWindow()
+    const page = await openSettings(window, '计数器')
+    await expect.poll(() => lines).toContain('[kernel] activated plugin test.ui')
+    const add = page.getByRole('button', { name: /^加一/ })
+    await add.click()
+    await expect(add).toHaveText('加一（1）')
+    await expect(page.getByText('插件进程答：2')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a crashing plugin component is contained', async () => {
+  const { app, lines } = await launch(fixtures('plugins'))
+  try {
+    const window = await app.firstWindow()
+    const page = await openSettings(window, '出错的界面')
+    const failed = page.locator('.plugin-failed')
+    await expect(failed).toContainText('插件「界面插件」的界面出错了')
+    await expect(failed).toContainText('this component always fails')
+    await expect.poll(() => lines).toContain('[test.ui] page: Broken: this component always fails')
+    // Loading it once more is tried in earnest, and fails as before.
+    await failed.getByRole('button', { name: '重新加载' }).click()
+    await expect(page.locator('.plugin-failed')).toContainText('this component always fails')
+    // The rest of the page keeps working: the plugin's other component, and the canvas behind the settings.
+    await window.getByRole('button', { name: '计数器', exact: true }).click()
+    await expect(window.locator('.settings-page:not(.leaving)').getByRole('button', { name: '加一（0）' })).toBeVisible()
+    await window.keyboard.press('Escape')
+    // Folded, the star's row no longer takes the first click on the canvas.
+    await window.getByRole('button', { name: '菜单', expanded: true }).click()
+    await makePicture(window, [0.5, 0.5], '雪山')
+    await expect(node(window, '雪山')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a new version of a plugin replaces its page module', async () => {
+  const parent = newHome()
+  const folder = join(parent, 'ui-good')
+  cpSync(fixtures('plugins/ui-good'), folder, { recursive: true })
+  const { app } = await launch(parent)
+  try {
+    const window = await app.firstWindow()
+    const page = await openSettings(window, '计数器')
+    await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
+    const manifest = join(folder, 'manifest.json')
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('"version": "1.0.0"', '"version": "1.0.1"'))
+    const ui = join(folder, 'ui', 'index.js')
+    writeFileSync(ui, readFileSync(ui, 'utf8').replace('`加一（${count}）`', '`再加一（${count}）`'))
+    // Turned off and on again, the plugin is read afresh from its folder.
+    await window.getByRole('button', { name: '插件', exact: true }).click()
+    const row = window.locator('.plugin', { hasText: '界面插件' })
+    await row.getByRole('radio', { name: '停用', exact: true }).click()
+    await expect(row).toContainText('已停用')
+    await row.getByRole('radio', { name: '启用', exact: true }).click()
+    await expect(row).toContainText('v1.0.1')
+    await window.getByRole('button', { name: '计数器', exact: true }).click()
+    await expect(window.locator('.settings-page:not(.leaving)').getByRole('button', { name: '再加一（0）' })).toBeVisible()
   } finally {
     await app.close()
   }

@@ -588,6 +588,13 @@ describe('plugin page modules', () => {
     await backendReady
     expect(await statusOf('/plugins/acme.ui-panel/ui/index.js', {})).toBe(401)
   })
+
+  it("a page's error in a plugin's module goes to that plugin's own log file, and only a plugin's id names a file", async () => {
+    expect((await call('pluginLog', 'acme.ui-panel', 'Panel: it failed')).status).toBe(200)
+    expect((await call('pluginLog', '../outside', 'it failed')).status).toBe(404)
+    const file = join(dir, 'data', 'logs', 'plugins', 'acme.ui-panel.log')
+    await expect.poll(() => readFile(file, 'utf8').catch(() => '')).toContain('[acme.ui-panel] page: Panel: it failed')
+  })
 })
 
 describe('tokens and their scopes', () => {

@@ -4,5 +4,13 @@
     "types": ["node", "electron-vite/node"],
     "resolveJsonModule": true
   },
-  "include": ["src/main", "src/preload", "src/shared", "electron.vite.config.ts", "playwright.config.ts"]
+  "include": [
+    "src/main",
+    "src/preload",
+    "src/shared",
+    "electron.vite.config.ts",
+    "sharedModules.ts",
+    "sharedModules.test.ts",
+    "playwright.config.ts"
+  ]
 }
