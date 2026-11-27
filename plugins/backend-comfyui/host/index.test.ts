@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { localGpu } from '@picreation/kernel/testing'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { JobContext, JobState, PluginContext, Progress } from '@picreation/plugin-api'
-import { inputPicture, png, requestFor } from '@picreation/provider-kit/testing'
+import { inputPicture, mp4, png, requestFor } from '@picreation/provider-kit/testing'
 import { fakeComfy, playsOut, type FakeComfy } from '../test/fakeComfy.ts'
 import { ComfyBackend, type Runner } from './index.ts'
 import type { Listed, NodePack, PackRef } from './nodes.ts'
@@ -18,6 +18,14 @@ let gpu = localGpu()
 /** What the backend asked the user, and the answer it gets. */
 let questions: Question[]
 let yes: boolean
+let processes: ReturnType<typeof localProcesses>
+/** A fake FFmpeg, as the kernel's `ffmpeg` component gives it. */
+let ffmpeg: string
+beforeAll(async () => {
+  ffmpeg = join(await mkdtemp(join(tmpdir(), 'picreation-ffmpeg-')), 'ffmpeg')
+  await copyFile(new URL('../test/fake-ffmpeg.mjs', import.meta.url), ffmpeg)
+  await chmod(ffmpeg, 0o755)
+})
 beforeEach(async () => {
   fake = await fakeComfy()
   gpu = localGpu()
@@ -37,8 +45,12 @@ beforeEach(async () => {
   logs = []
   questions = []
   yes = false
+  processes = localProcesses((message) => logs.push(message))
 })
-afterEach(() => fake.close())
+afterEach(async () => {
+  await fake.close()
+  await processes.close()
+})
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
 
@@ -52,6 +64,8 @@ const backendOn = async (url: string | undefined, workflows: string[] = [], mana
         questions.push(question)
         return yes
       },
+      process: processes,
+      components: { need: async (id) => (id === 'ffmpeg' ? ffmpeg : Promise.reject(new Error(`no ${id} here`))) },
       log: (message) => logs.push(message),
     },
     managed,
@@ -195,7 +209,7 @@ describe('the ComfyUI backend', () => {
       void backend.refresh()
       playsOut(fake, OUTPUT)(queued)
     }
-    expect(backend.catalog()).toMatchObject({ ready: true, note: `使用 ${fake.url} 上的 ComfyUI 生成图片。` })
+    expect(backend.catalog()).toMatchObject({ ready: true, note: `使用 ${fake.url} 上的 ComfyUI 生成图片和视频。` })
     const { context, submitted } = job()
     await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), { ...context, credentials: {} })
     expect(asked).toEqual([true, true, false])
@@ -568,5 +582,82 @@ describe('the node packs a workflow lacks', () => {
     await vi.waitFor(() => expect(packItems(backend)[0]?.state).toBe('installed'))
     await backend.library!.remove('node:comfyui-videohelpersuite')
     expect(packs.removed).toEqual(['comfyui-videohelpersuite'])
+  })
+})
+
+describe('a workflow that saves a video', () => {
+  const fixture = async (name: string) =>
+    JSON.parse(await readFile(new URL(`../test/fixtures/${name}.json`, import.meta.url), 'utf8')) as Graph
+
+  /** The backend with fixture `name` saved as a workflow whose node classes ComfyUI has, and its model id. */
+  async function videoOn(name: string) {
+    const graph = await fixture(name)
+    for (const { class_type } of Object.values(graph)) fake.nodes[class_type] ??= {}
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, `${name}.json`), JSON.stringify(graph))
+    return { backend: await backendOn(fake.url, [folder]), model: `workflow:${join(folder, `${name}.json`)}` }
+  }
+  const video = { kind: 'video', duration: 5, fps: 16, width: 832, height: 480 } as const
+
+  it.each([
+    ['ComfyUI’s SaveVideo', { images: [{ filename: 'ComfyUI_00001_.mp4', subfolder: 'video', type: 'output' }], animated: [true] }],
+    [
+      'VideoHelperSuite’s VHS_VideoCombine',
+      { gifs: [{ filename: 'ComfyUI_00001_.mp4', subfolder: '', type: 'output', format: 'video/h264-mp4', frame_rate: 16 }] },
+    ],
+  ])('returns the video %s saved, with its first frame as a poster in the request folder', async (_, saved) => {
+    fake.files['ComfyUI_00001_.mp4'] = mp4()
+    fake.play = playsOut(fake, { '50': saved })
+    const { backend, model } = await videoOn('wan-t2v')
+    const request = await requestFor({ model, ...video })
+    const made = await backend.generate(request, job().context)
+    const poster = join(request.dir, '1-ComfyUI_00001_.jpg')
+    expect(made.outputs).toEqual([{ ...video, file: join(request.dir, '1-ComfyUI_00001_.mp4'), mime: 'video/mp4', poster }])
+    expect(await readFile(poster)).toEqual(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(mp4())]))
+  })
+
+  it('offers no model for a workflow that saves its video only as a GIF, and says which format the app takes', async () => {
+    const graph = await fixture('wan-t2v')
+    graph['50'] = { class_type: 'VHS_VideoCombine', inputs: { images: ['8', 0], frame_rate: 16, format: 'image/gif', loop_count: 0 } }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'wan-gif.json'), JSON.stringify(graph))
+    const backend = await backendOn(fake.url, [folder])
+    expect(backend.catalog().models.map((m) => m.id)).not.toContain(`workflow:${join(folder, 'wan-gif.json')}`)
+    expect(logs).toContainEqual(expect.stringContaining('format 改为 video/h264-mp4 或 video/webm'))
+  })
+
+  it('returns a video without a poster when FFmpeg cannot read it', async () => {
+    fake.files['ComfyUI_00001_.webm'] = Buffer.from('broken webm')
+    fake.play = playsOut(fake, { '50': { images: [{ filename: 'ComfyUI_00001_.webm', subfolder: '', type: 'output' }], animated: [true] } })
+    const { backend, model } = await videoOn('wan-t2v')
+    const made = await backend.generate(await requestFor({ model, ...video }), job().context)
+    expect(made.outputs.map(({ kind, mime, ...o }) => [kind, mime, 'poster' in o])).toEqual([['video', 'video/webm', false]])
+    expect(logs).toContainEqual(expect.stringContaining('FFmpeg made no poster of 1-ComfyUI_00001_.webm'))
+  })
+
+  it('uploads the first and last frames into the LoadImage nodes that feed the start and end images', async () => {
+    fake.files['ComfyUI_00001_.mp4'] = mp4()
+    fake.play = playsOut(fake, {
+      '75': { images: [{ filename: 'ComfyUI_00001_.mp4', subfolder: 'video', type: 'output' }], animated: [true] },
+    })
+    const { backend, model } = await videoOn('wan-flf2v')
+    await backend.generate(
+      await requestFor({ model, ...video, firstFrame: await inputPicture(), lastFrame: await inputPicture() }),
+      job().context,
+    )
+    const uploads = fake.received.filter((r) => r.path === '/upload/image').map((r) => `picreation/${(r.form?.get('image') as File).name}`)
+    const graph = fake.queued[0]!.graph
+    expect([graph['72']?.inputs['image'], graph['52']?.inputs['image']]).toEqual(uploads)
+  })
+
+  it.each([
+    ['only a first frame', 'firstFrame', '这个工作流需要一张尾帧'],
+    ['only a last frame', 'lastFrame', '这个工作流需要一张首帧'],
+  ])('refuses a request with %s on a workflow that loads both, and uploads and queues nothing', async (_, given, reason) => {
+    const { backend, model } = await videoOn('wan-flf2v')
+    const request = await requestFor({ model, ...video, [given]: await inputPicture() })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.path === '/upload/image')).toEqual([])
+    expect(fake.queued).toEqual([])
   })
 })
