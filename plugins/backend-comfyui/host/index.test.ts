@@ -639,4 +639,15 @@ describe('a workflow that saves a video', () => {
     const graph = fake.queued[0]!.graph
     expect([graph['72']?.inputs['image'], graph['52']?.inputs['image']]).toEqual(uploads)
   })
+
+  it.each([
+    ['only a first frame', 'firstFrame', '这个工作流需要一张尾帧'],
+    ['only a last frame', 'lastFrame', '这个工作流需要一张首帧'],
+  ])('refuses a request with %s on a workflow that loads both, and uploads and queues nothing', async (_, given, reason) => {
+    const { backend, model } = await videoOn('wan-flf2v')
+    const request = await requestFor({ model, ...video, [given]: await inputPicture() })
+    await expect(backend.generate(request, job().context)).rejects.toThrow(reason)
+    expect(fake.received.filter((r) => r.path === '/upload/image')).toEqual([])
+    expect(fake.queued).toEqual([])
+  })
 })

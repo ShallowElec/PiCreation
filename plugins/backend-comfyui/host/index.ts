@@ -31,7 +31,18 @@ import type {
 import { Comfy, type Image, type Queued } from './client.ts'
 import { ENV, Managed } from './managed.ts'
 import type { Nodes } from './nodes.ts'
-import { builtIn, capabilitiesOf, fill, isGraph, usesOf, type Asked, type Graph, type Uploaded, type Use } from './workflows.ts'
+import {
+  builtIn,
+  capabilitiesOf,
+  fill,
+  frameLacking,
+  isGraph,
+  usesOf,
+  type Asked,
+  type Graph,
+  type Uploaded,
+  type Use,
+} from './workflows.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:8188'
 /** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
@@ -589,6 +600,8 @@ export class ComfyBackend implements Backend {
     const gone = kept?.managed && kept.server !== address.url
     if (gone) this.#host.log(`the ComfyUI ${kept.prompt} was queued on has started again since; running it again`, 'info')
     const workflow = this.#workflowOf(r.model)
+    const lacksFrame = workflow && r.kind === 'video' ? frameLacking(await this.#read(workflow.path), r) : undefined
+    if (lacksFrame) throw new Error(lacksFrame)
     // Checked against the server it is about to go to: one started again since has the packs installed meanwhile.
     if (workflow && (!kept || gone)) {
       const lacking = this.#lacking(workflow.path, await this.#need(this.#comfy(address.url), this.#workflows, address.managed))

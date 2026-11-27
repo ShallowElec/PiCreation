@@ -179,6 +179,16 @@ function loaderOf(graph: Graph, inputs: string[]): string | undefined {
 }
 
 /**
+ * Why a video workflow cannot run without a frame the request leaves out, if it cannot: its LoadImage would keep the
+ * file named when the workflow was exported, so the video would start or end on a picture nobody chose.
+ */
+export function frameLacking(graph: Graph, r: Pick<GenerateRequest, 'firstFrame' | 'lastFrame'>): string | undefined {
+  if (!r.firstFrame && loaderOf(graph, FIRST_FRAME)) return '这个工作流需要一张首帧'
+  if (!r.lastFrame && loaderOf(graph, LAST_FRAME)) return '这个工作流需要一张尾帧'
+  return undefined
+}
+
+/**
  * The frame count nearest `frames` that a latent video node packing `stride` frames into each latent frame takes: a
  * multiple of the stride plus one, as these models' VAEs encode the first frame on its own.
  */
