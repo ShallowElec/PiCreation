@@ -36,6 +36,7 @@ import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
 import { netClient } from './net.ts'
 import { processClient } from './process.ts'
+import { pythonClient } from './python.ts'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, StepRunScope, Topics } from './protocol.ts'
 
 /** A plugin whose activation never settles is reported as failed rather than left starting. */
@@ -86,6 +87,7 @@ const notify = (method: string, ...args: unknown[]) => send({ type: 'api', metho
 
 const processes = processClient({ request, notify })
 const net = netClient({ request, notify })
+const python = pythonClient(request)
 
 /** Settles whoever waits for a download that ended. */
 function settle(id: string): void {
@@ -132,6 +134,7 @@ const topics: { [T in keyof Topics]: (payload: Topics[T]) => void } = {
   },
   ...processes.topics,
   ...net.topics,
+  ...python.topics,
 }
 
 function receive<T extends keyof Topics>(topic: T, payload: Topics[T]): void {
@@ -295,6 +298,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     dataDir: plugin.dataDir,
     components: { need, env: componentsEnv },
     gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
+    python: python.service,
     models: modelsFor(),
     downloads: downloadsFor(plugin.id),
     net: net.service,

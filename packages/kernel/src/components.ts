@@ -100,15 +100,23 @@ export class Components {
 
   /** The runtime's path: found on the machine, downloaded earlier, or downloaded now. */
   async need(id: ComponentId): Promise<string> {
+    return (await this.found(id)).path
+  }
+
+  /**
+   * What `need` gives, with its version. When `fits` refuses both the app's download and the one found on the machine,
+   * e.g. a Python of another version than a lock is made for, the app's own is downloaded and given instead.
+   */
+  async found(id: ComponentId, fits: (found: Found) => boolean = () => true): Promise<Found> {
     const s = this.#statusOf(id)
     await (this.#detected ?? this.detect())
-    const found = s.ours ?? s.system
-    if (found && !s.job) return found.path
+    // The app's download is given even when it does not fit: downloading it again would give the same.
+    const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
+    if (found && !s.job) return found
     if (s.unusable) throw new Error(s.unusable.reason)
     await this.install(id)
-    const path = s.ours?.path
-    if (!path) throw new Error(s.problem ?? `${id} 没有装好`)
-    return path
+    if (!s.ours) throw new Error(s.problem ?? `${id} 没有装好`)
+    return s.ours
   }
 
   /** Downloads it (again, for an update); resolves when done, and says why it failed in the state as well. */

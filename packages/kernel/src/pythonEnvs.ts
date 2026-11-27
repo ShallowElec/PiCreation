@@ -18,7 +18,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { GpuDevice } from '@picreation/plugin-api'
+import type { Contributions } from './contributions'
 import { torchBuild } from './gpu/torch'
+import type { EnvInfo } from './shared/api'
 
 export interface EnvSpec {
   /** Lower-case letters, digits and dashes; it names folders. */
@@ -33,23 +35,6 @@ export interface EnvSpec {
   torch: boolean
 }
 
-export interface EnvInfo {
-  plugin: string
-  id: string
-  name: string
-  note?: string
-  /**
-   * `ready`: python() gives its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
-   * to by the user, or the Python it was made from is gone.
-   */
-  state: 'absent' | 'installing' | 'ready' | 'outdated' | 'failed'
-  progress?: { fraction: number; phase: string }
-  /** Why the last install failed. */
-  problem?: string
-  /** A previous ready environment is kept, so rollback can go back to it. */
-  previous: boolean
-}
-
 /** Starts a program with exactly these variables; tests start a fake uv instead. */
 export type Spawner = (command: string, args: string[], env: Record<string, string>) => ChildProcess
 
@@ -58,8 +43,8 @@ export interface EnvDeps {
   root: string
   /** uv's cache, shared by every environment and on the same disk as `root`, so uv links files instead of copying. */
   cache: string
-  /** The app's Python (the `python` component) and its version, e.g. '3.12.7'. */
-  python(): Promise<{ path: string; version: string }>
+  /** The app's Python (the `python` component) for a major and minor version such as '3.12', and its full version. */
+  python(minor: string): Promise<{ path: string; version: string }>
   /** The `uv` component. */
   uv(): Promise<string>
   net: {
@@ -71,6 +56,8 @@ export interface EnvDeps {
   gpu: { devices(): Promise<GpuDevice[]> }
   spawn?: Spawner
   changed(list: EnvInfo[]): void
+  /** A line for the app's log about an environment a plugin declares that cannot be used. */
+  warn(message: string): void
 }
 
 interface Marker {
@@ -241,10 +228,22 @@ function partition(exported: string, locked: Map<string, string>): Map<string, s
   return groups
 }
 
+/** Why `info`'s environment gives a plugin no Python, in words for the user that say where to fix it. */
+export function unready({ name, state, problem }: EnvInfo): string {
+  if (state === 'installing') return `运行环境「${name}」正在安装，装好后才能使用`
+  if (state === 'outdated') return `运行环境「${name}」已过期：请在「设置 › 组件」中更新「${name}」`
+  if (state === 'failed') return `运行环境「${name}」没有装好（${problem}）：请在「设置 › 组件」中修复「${name}」`
+  return `未安装运行环境：请在「设置 › 组件」中安装「${name}」`
+}
+
 export class PythonEnvs {
   readonly #deps: EnvDeps
   readonly #spawn: Spawner
   readonly #envs = new Map<string, Env>()
+  /** The last `read`; the next waits for it, so two never declare at once. */
+  #reading: Promise<void> = Promise.resolve()
+  /** The app is quitting: no install, repair, remove or rollback starts any more. */
+  #closed = false
 
   constructor(deps: EnvDeps) {
     this.#deps = deps
@@ -274,26 +273,75 @@ export class PythonEnvs {
       env.spec = spec
       env.project = join(pluginDir, spec.project)
       this.#envs.set(key, env)
-      await this.#scan(env)
+      // Work under way knows best which directories there are; a new lock is all a second look could add.
+      if (env.pending) env.lock = await this.#lockOf(env)
+      else {
+        // In the queue, so an install asked for meanwhile does not start a directory this look takes as unfinished.
+        const scan = env.queue.then(() => this.#scan(env))
+        env.queue = scan.catch(() => undefined)
+        await scan
+      }
     }
     this.#emit()
   }
 
+  /**
+   * Declares the environments of every plugin found, turned on or off, so that a turned-off plugin's can still be
+   * removed. One whose project is not in its plugin's folder, through links too, or has no lock is left out and logged;
+   * the others are declared all the same. One no plugin declares any more is forgotten, unless work on it is under way.
+   */
+  read(index: Pick<Contributions, 'list' | 'fileOf'>): Promise<void> {
+    const declared = index.list('pythonEnvs')
+    const reading = this.#reading.then(async () => {
+      const kept = new Set<string>()
+      for (const { plugin, id, data } of declared) {
+        try {
+          const project = await index.fileOf(plugin, data.project)
+          if (project === undefined) throw new Error(`${data.project} is not a folder inside the plugin's folder`)
+          // `fileOf` resolved the project already, so it is the folder the spec's project is relative to.
+          await this.declare(plugin, [{ id, ...data, project: '.' }], project)
+          kept.add(`${plugin}/${id}`)
+        } catch (error) {
+          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${message(error)}`)
+        }
+      }
+      for (const [key, env] of this.#envs) if (!kept.has(key) && !env.pending) this.#envs.delete(key)
+      this.#emit()
+    })
+    // The next read waits for this one however it ends; how it ended reaches this one's caller.
+    this.#reading = reading.catch(() => undefined)
+    return reading
+  }
+
+  /**
+   * Resolves once the last `read` has declared what it read: a plugin that starts as its declarations are indexed asks
+   * for its environment before they are.
+   */
+  settled(): Promise<void> {
+    return this.#reading
+  }
+
+  async #lockOf(env: Env): Promise<string> {
+    return sha256(await readFile(join(env.project, 'uv.lock')))
+  }
+
   async #scan(env: Env): Promise<void> {
     const folder = this.#folder(env)
-    env.lock = sha256(await readFile(join(env.project, 'uv.lock')))
-    env.pointer = (await readJson<Pointer>(this.#pointerFile(env))) ?? {}
-    env.markers.clear()
-    env.lost.clear()
+    const lock = await this.#lockOf(env)
+    const pointer = (await readJson<Pointer>(this.#pointerFile(env))) ?? {}
+    const markers = new Map<string, Marker>()
+    const lost = new Set<string>()
     for (const name of await entries(folder)) {
-      if (!isEnvDir(env.spec.id, name) || name === env.job?.dir) continue
+      if (!isEnvDir(env.spec.id, name)) continue
       const marker = await readJson<Marker>(join(folder, name, MARKER))
       if (!marker) await rm(join(folder, name), { recursive: true, force: true })
-      else if (name === env.pointer.active || name === env.pointer.previous) {
-        env.markers.set(name, marker)
-        if (!(await exists(marker.interpreter))) env.lost.add(name)
+      else if (name === pointer.active || name === pointer.previous) {
+        markers.set(name, marker)
+        if (!(await exists(marker.interpreter))) lost.add(name)
       }
     }
+    // All at once after the last wait: a plugin asking for its Python meanwhile is given the one it had, not none.
+    Object.assign(env, { lock, pointer, markers, lost })
   }
 
   list(): EnvInfo[] {
@@ -373,6 +421,16 @@ export class PythonEnvs {
   }
 
   /**
+   * Deletes the environments of a plugin being uninstalled, with its folder: once no plugin declares them they are
+   * listed nowhere, so nobody could remove them later.
+   */
+  async uninstalled(plugin: string): Promise<void> {
+    const declared = [...this.#envs.values()].filter((env) => env.plugin === plugin)
+    await Promise.all(declared.map((env) => this.remove(plugin, env.spec.id)))
+    await rm(join(this.#deps.root, plugin), { recursive: true, force: true })
+  }
+
+  /**
    * Deletes the active environment and builds it again, keeping the previous one. When that fails it tries once more
    * with uv's cache refreshed: a stale or damaged cache entry is the known cause of an install that fails again where
    * it worked before.
@@ -408,12 +466,27 @@ export class PythonEnvs {
   }
 
   /**
+   * Stops every install and waits for the work asked for to end: uv is a program of its own, which would go on writing
+   * into an environment after the app has quit, and the next start would delete that directory under it.
+   */
+  async close(): Promise<void> {
+    this.#closed = true
+    for (const env of this.#envs.values()) this.cancel(env.plugin, env.spec.id)
+    await Promise.all([...this.#envs.values()].map((env) => env.queue))
+  }
+
+  /**
    * Runs `work` once every install, repair, remove and rollback asked for before it on this environment has ended: two
    * of them at once would build into, or delete, the same directory.
    */
   #queue(env: Env, work: () => Promise<void>): Promise<void> {
     env.pending++
-    const turn = env.queue.then(work).finally(() => env.pending--)
+    const turn = env.queue
+      .then(() => {
+        if (this.#closed) throw new Error('应用正在退出')
+        return work()
+      })
+      .finally(() => env.pending--)
     // The next one waits for this one however it ends; how it ended reaches this one's caller through `turn`.
     env.queue = turn.catch(() => undefined)
     return turn
@@ -447,7 +520,7 @@ export class PythonEnvs {
     const lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
     env.lock = sha256(lock)
     const extra = spec.torch ? await this.#torchExtra(env) : null
-    const found = await this.#deps.python()
+    const found = await this.#deps.python(spec.python)
     const version = /^\d+\.\d+/.exec(found.version)?.[0]
     if (version !== spec.python)
       throw new Error(`${spec.name}需要 Python ${spec.python}，应用找到的是 Python ${found.version}（${found.path}）`)

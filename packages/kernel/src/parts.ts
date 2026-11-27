@@ -15,6 +15,7 @@ import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { Remote } from './remote'
 import type { Projects } from './projects'
+import type { PythonEnvs } from './pythonEnvs'
 import type { Session } from './session'
 import type { Shares } from './shares'
 import type { SiteRegistry } from './sites/registry'
@@ -41,6 +42,8 @@ export interface KernelParts {
   openProject(dir: string, name: string): Promise<void>
   logs: Logs
   components: Components
+  /** The Python environments the plugins declare. */
+  envs: PythonEnvs
   backends: Backends
   library: ModelLibrary
   queue: Downloads

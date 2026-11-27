@@ -17,6 +17,8 @@ import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
 import type { Topics } from './plugin-host/protocol'
 import { processSpecSchema, runSpecSchema, type ProcessOwner, type ProcessSupervisor } from './processes'
+import { unready, type PythonEnvs } from './pythonEnvs'
+import type { EnvInfo } from './shared/api'
 import { absolutePath } from './shared/rpc'
 
 export interface PluginCaller {
@@ -91,10 +93,12 @@ export interface PluginApiServices {
   execute(invocation: Invocation): Outcome
   /** The programs run for plugins (`context.process`). */
   processes: ProcessSupervisor
+  /** The plugins' Python environments (`context.python`); a plugin reaches only its own, by their ids. */
+  envs: Pick<PythonEnvs, 'settled' | 'list' | 'python' | 'install'>
   /** Where plugins' downloads and requests (`context.net`) go, with the kernel's own. */
   net: Pick<Net, 'download' | 'fetch' | 'env' | 'resolve'>
   /** Tells `plugin`'s process what one of its programs did, or how far one of its downloads got. */
-  tell<T extends 'process.line' | 'process.state' | 'net.progress'>(plugin: string, topic: T, payload: Topics[T]): void
+  tell<T extends 'process.line' | 'process.state' | 'net.progress' | 'python.changed'>(plugin: string, topic: T, payload: Topics[T]): void
 }
 
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
@@ -188,6 +192,8 @@ function inside(dir: string, path: string): boolean {
 export function pluginApi(s: PluginApiServices): PluginApi & {
   /** The plugin's process is gone: its downloads and requests under way are called off, as nobody waits for them. */
   exited(plugin: string): void
+  /** The environments moved on: each plugin whose environment now gives another Python, or none, is told. */
+  envs(list: EnvInfo[]): void
 } {
   const declared = (plugin: string, backend: string) => {
     if (!s.declares(plugin, backend)) throw new PluginApiError('refused', `插件没有声明后端 ${backend}`)
@@ -196,6 +202,14 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
   const running = (plugin: string, run: string) => {
     if (!s.steps.running(plugin, run)) throw new PluginApiError('refused', '这次编辑已经结束，或者不属于这个插件')
   }
+  const ownEnv = async (plugin: string, env: string) => {
+    await s.envs.settled()
+    const info = s.envs.list().find((e) => e.plugin === plugin && e.id === env)
+    if (!info) throw new PluginApiError('not-found', `插件没有声明运行环境 ${env}`)
+    return info
+  }
+  /** The Python each environment gave its plugin when last looked at or asked for, by `<plugin>/<id>`. */
+  const served = new Map<string, string | null>()
   const supervised = (plugin: string, handle: string) => {
     const program = s.processes.get(plugin, handle)
     if (!program) throw new PluginApiError('not-found', `插件没有进程 ${handle}`)
@@ -368,6 +382,27 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       args: z.tuple([handleSchema, z.string()]),
       run: ({ id }, [handle, line]) => supervised(id, handle).write(line),
     },
+    'python.install': {
+      capability: needsProcess,
+      args: z.tuple([z.string()]),
+      run: async ({ id }, [env]) => {
+        await ownEnv(id, env)
+        await s.envs.install(id, env)
+        // A failed install resolves all the same and says why in the environment's state, which the plugin hears here.
+        if (s.envs.python(id, env) === null) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
+      },
+    },
+    'python.ready': {
+      capability: needsProcess,
+      args: z.tuple([z.string()]),
+      run: async ({ id }, [env]) => {
+        const info = await ownEnv(id, env)
+        const python = s.envs.python(id, env)
+        if (python === null) throw new PluginApiError('refused', unready(info))
+        served.set(`${id}/${env}`, python)
+        return python
+      },
+    },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
     // Listing a file makes the library, and every backend that reads it, read the file.
     'models.register': {
@@ -385,6 +420,16 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     call: (caller, method, args) => api.call(caller, method, args),
     exited: (plugin) => {
       for (const abort of transfers.get(plugin)?.values() ?? []) abort.abort()
+    },
+    envs: (list) => {
+      for (const { plugin, id } of list) {
+        const key = `${plugin}/${id}`
+        const python = s.envs.python(plugin, id)
+        const before = served.get(key)
+        served.set(key, python)
+        // One never looked at before was given to no plugin, so no server can be running with it.
+        if (before !== undefined && before !== python) s.tell(plugin, 'python.changed', { id })
+      }
     },
   }
 }

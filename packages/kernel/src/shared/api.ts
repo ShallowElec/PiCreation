@@ -32,6 +32,7 @@ import { logsCalls } from './calls/logs'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
+import { runtimesCalls } from './calls/runtimes'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
@@ -264,6 +265,24 @@ export interface ComponentInfo {
   problem?: string
 }
 
+/** A Python environment a plugin declares (`pythonEnvs`), which the kernel builds from the plugin's lock. */
+export interface EnvInfo {
+  plugin: string
+  id: string
+  name: string
+  note?: string
+  /**
+   * `ready`: the plugin gets its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
+   * to by the user, or the Python it was made from is gone.
+   */
+  state: 'absent' | 'installing' | 'ready' | 'outdated' | 'failed'
+  progress?: { fraction: number; phase: string }
+  /** Why the last install failed. */
+  problem?: string
+  /** A previous ready environment is kept, so rollback can go back to it. */
+  previous: boolean
+}
+
 /** Facts about the app and where it keeps things, for the settings card. */
 export interface AppInfo {
   name: string
@@ -397,6 +416,7 @@ export interface Session {
   plugins: Plugins
   contributions: ContributionsState
   components: ComponentInfo[]
+  envs: EnvInfo[]
   models: ModelsState
   downloads: DownloadsState
   /** The questions waiting for an answer, as on `asks`. */
@@ -459,6 +479,7 @@ export const CALLS = {
   ...documentCalls,
   ...assetsCalls,
   ...projectCalls,
+  ...runtimesCalls,
   ...bundleCalls,
   ...backendsCalls,
   ...pluginsCalls,
@@ -498,6 +519,8 @@ export const EVENTS = {
   /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
   contributions: event<ContributionsState>('view'),
   components: event<ComponentInfo[]>('view'),
+  /** The plugins' Python environments, after one was declared or moved on, and by the percent while one installs. */
+  envs: event<EnvInfo[]>('view'),
   /** Another project was opened; the session is a new one. */
   project: event<null>('view'),
   /** How far an export to a folder is. */

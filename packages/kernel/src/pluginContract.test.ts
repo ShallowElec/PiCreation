@@ -16,6 +16,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { activatePlugin } from './plugin-host/activate'
 import { netClient } from './plugin-host/net'
 import { processClient } from './plugin-host/process'
+import { pythonClient } from './plugin-host/python'
 import { pluginApi } from './pluginApi'
 import { discoverPlugins, type FoundPlugin } from './plugins'
 import { ProcessSupervisor } from './processes'
@@ -90,6 +91,20 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     execute: () => ({ ok: true, result: null, rev: 0 }),
     agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
     processes: supervisor,
+    // The environments the manifest declares, as built: one it does not declare is refused, as in the app.
+    envs: {
+      settled: async () => {},
+      list: () =>
+        (manifest.contributes?.pythonEnvs ?? []).map(({ id, name }) => ({
+          plugin: manifest.id,
+          id,
+          name,
+          state: 'ready',
+          previous: false,
+        })),
+      python: (_, id) => join(dataDir, 'envs', id, 'bin', 'python'),
+      install: async () => {},
+    },
     net: { download: offline, fetch: offline, env: offline, resolve: offline },
     tell: () => {},
   })
@@ -153,6 +168,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
       },
     },
     gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
+    python: pythonClient(request).service,
     models: {
       dir: join(dataDir, 'models'),
       list: () => [],

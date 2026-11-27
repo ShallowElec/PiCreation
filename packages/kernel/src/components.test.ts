@@ -1,6 +1,6 @@
 import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ComponentInfo } from './shared/api'
 import { Components } from './components'
@@ -151,6 +151,27 @@ describe('Components', () => {
   it('gives what it found on the machine without downloading anything', async () => {
     const components = new Components(root, fakeNet(), () => {}, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
     expect(await components.need('uv')).toBe('/usr/bin/uv')
+  })
+
+  it('downloads its own Python when the one on the machine is of another version than asked for', async () => {
+    const own = join(root, 'python/cpython-3.12.7-linux-x86_64-gnu/bin/python3')
+    const m = machine(['/usr/bin/uv'], {
+      '/usr/bin/uv --version': 'uv 0.9.7',
+      '/usr/bin/uv python find --system >=3.10': '/usr/bin/python3.14\n',
+      '/usr/bin/python3.14 --version': 'Python 3.14.10',
+      [`${own} --version`]: 'Python 3.12.7',
+    })
+    const install = `/usr/bin/uv python install 3.12 --install-dir ${join(root, 'python')} --no-bin`
+    const answer = m.run
+    m.run = async (command, args, options) => {
+      if ([command, ...args].join(' ') !== install) return answer(command, args, options)
+      await mkdir(dirname(own), { recursive: true })
+      await writeFile(own, '')
+      return ''
+    }
+    const components = new Components(root, fakeNet(), () => {}, m)
+    const python = await components.found('python', (found) => !!found.version?.startsWith('3.12.'))
+    expect(python).toEqual({ path: own, version: '3.12.7' })
   })
 
   it('asks the driver again when it looks again, so an updated driver counts', async () => {

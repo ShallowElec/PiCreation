@@ -83,6 +83,21 @@ export interface PluginServices {
     /** The machine's GPUs, [] without one; rejects in words for the user when the driver does not answer. */
     devices(): Promise<GpuDevice[]>
   }
+  /**
+   * The Python environments the manifest declares under `pythonEnvs`, by their ids, which the kernel builds from the
+   * plugin's lock; the user installs, repairs and rolls them back in settings.
+   */
+  readonly python: {
+    /** The environment's Python; rejects in words for the user while it is not installed, outdated or failed. */
+    ready(id: string): Promise<string>
+    /** Builds it for the plugin's lock, when it is not built yet; rejects with why it failed. */
+    install(id: string): Promise<void>
+    /**
+     * Calls `listener` once the Python `ready` gives has changed: installed, removed, repaired or rolled back. A server
+     * started with the old one is to be stopped. Returns how to stop listening.
+     */
+    onChange(id: string, listener: () => void): () => void
+  }
   readonly models: ModelLibrary
   /** Big downloads, which the user sees in the queue and can pause; `net.download` is for small ones the plugin waits on. */
   readonly downloads: DownloadQueue

@@ -29,10 +29,11 @@ import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginAp
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
+import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
-import type { Contribution, CredentialInfo, LibraryMethod, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
+import type { Contribution, CredentialInfo, EnvInfo, LibraryMethod, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
 import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
@@ -111,6 +112,8 @@ export interface PluginManagerOptions {
   steps: StepRuns
   /** The programs run for plugins, which stop with their plugin's process. */
   processes: ProcessSupervisor
+  /** The Python environments the plugins declare, which their processes use through `context.python`. */
+  envs: PluginApiServices['envs'] & Pick<PythonEnvs, 'uninstalled'>
   /** Where the plugins' `context.net` downloads and requests go. */
   network: PluginApiServices['net']
   net(): NetSettings
@@ -131,6 +134,7 @@ export class PluginManager {
   /** The process of each plugin with host code that is on, by plugin id. */
   readonly #hosts = new Map<string, PluginHost>()
   readonly #events: HostEvents
+  readonly #api: ReturnType<typeof pluginApi>
   /** Carries each backend's calls to its plugin's process. */
   readonly #calls: BackendCalls
   #declared: DeclaredBackend[] = []
@@ -148,7 +152,7 @@ export class PluginManager {
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    const { dataDir, agentTools, logs, components, gpu, backends, library, queue, steps, execute, processes, network } = options
+    const { dataDir, agentTools, logs, components, gpu, backends, library, queue, steps, execute, processes, network, envs } = options
     const api = pluginApi({
       dataDir,
       agentTools,
@@ -160,10 +164,12 @@ export class PluginManager {
       steps,
       execute,
       processes,
+      envs,
       net: network,
       tell: (plugin, topic, payload) => this.#hosts.get(plugin)?.event(topic, payload),
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
+    this.#api = api
     this.#events = {
       catalog: (backend, catalog) => backends.catalog(backend, catalog),
       library: (backend, state) => backends.library(backend, state),
@@ -461,6 +467,11 @@ export class PluginManager {
     for (const host of this.#hosts.values()) host.event('downloads', downloads)
   }
 
+  /** The Python environments changed; a plugin whose environment gives another Python hears of it. */
+  envs(list: EnvInfo[]): void {
+    this.#api.envs(list)
+  }
+
   /** The plugin command a key or a menu entry names by its global id; the app's own commands run in the page. */
   command(id: string): Contribution<'commands'> {
     const entry = this.#o.contributions.list('commands').find((c) => c.plugin !== APP && contributionId(c) === id)
@@ -619,6 +630,7 @@ export class PluginManager {
       this.#hosts.delete(id)
       this.#closeGate(id)
       await this.#stopHost(id, host)
+      await this.#o.envs.uninstalled(id)
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()
       await this.#start()

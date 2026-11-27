@@ -34,6 +34,7 @@ import { PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
+import { PythonEnvs } from './pythonEnvs'
 import { Remote, type Listener } from './remote'
 import { bindCalls } from './routes'
 import { assetsRoutes, importImage } from './routes/assets'
@@ -53,6 +54,7 @@ import { logsRoutes } from './routes/logs'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
+import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
@@ -185,6 +187,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     mirrorRules.read(contributions)
     network.rulesChanged()
     sites.read(contributions)
+    envs
+      .read(contributions)
+      .catch((error: unknown) =>
+        logs.add('kernel', 'error', `could not read the Python environments: ${error instanceof Error ? error.message : String(error)}`),
+      )
   })
   const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
@@ -206,6 +213,26 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
   const components = new Components(join(dataDir, 'components'), network, (list) => emit('components', list), thisMachine, gpu)
+  // The uv cache sits by the environments on one disk, so uv links each package into every environment that has it.
+  const envs = new PythonEnvs({
+    root: join(dataDir, 'envs'),
+    cache: join(dataDir, 'components', 'uv-cache'),
+    // A system Python of another version than the lock is made for cannot build it, so the app's own is used then.
+    python: async (minor) => {
+      const { path, version } = await components.found('python', (found) => !!found.version?.startsWith(`${minor}.`))
+      if (!version) throw new Error(`无法确认 Python 的版本（${path}）`)
+      return { path, version }
+    },
+    uv: () => components.need('uv'),
+    // The indexes are named on each install from `mirrors`, so the mirrors' own variables are left out.
+    net: { env: () => network.env([]), mirrors: (index) => network.mirrors(index) },
+    gpu,
+    changed: (list) => {
+      emit('envs', list)
+      plugins.envs(list)
+    },
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
 
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
@@ -280,6 +307,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     contributions,
     steps,
     processes,
+    envs,
     network,
     net,
     execute: (invocation) => current().bus.execute(invocation),
@@ -385,6 +413,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     logs,
     components,
+    envs,
     backends,
     library,
     queue,
@@ -419,6 +448,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
+    ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
@@ -487,6 +517,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await updates.close()
       await library.close()
       await closing
+      await envs.close()
       await logs.close()
     },
   }
