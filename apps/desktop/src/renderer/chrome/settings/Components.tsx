@@ -1,6 +1,8 @@
 import type { ComponentInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
+import { EnvRows } from './EnvRows'
+import { GpuPanel } from './GpuPanel'
 import { bytes, Foot, Group } from './primitives'
 
 /** One runtime the app provides: whether this machine has it, the one the app downloaded, or neither, and what to do. */
@@ -61,15 +63,23 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
   )
 }
 
-/** The runtimes plugins share, in two groups: tools for Python, and NVIDIA's CUDA libraries. */
+/**
+ * What the local runtimes run on: who holds the GPU, the Python environments plugins declare, and the runtimes the
+ * app provides in two groups, tools for Python and NVIDIA's CUDA libraries.
+ */
 export function ComponentList({ store }: { store: Store }) {
   const components = useStore(store, (s) => s.components)
+  const gpu = useStore(store, (s) => s.gpu)
+  const envs = useStore(store, (s) => s.envs)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
   const groups = [
     { label: 'Python 工具', list: components.filter((c) => c.id === 'uv' || c.id === 'python') },
     { label: 'CUDA 库', list: components.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
   ]
   return (
     <>
+      <GpuPanel gpu={gpu} />
+      <EnvRows envs={envs} plugins={plugins} />
       {groups.map(
         (g) =>
           g.list.length > 0 && (
