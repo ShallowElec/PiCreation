@@ -8,7 +8,9 @@
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
  * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
- * files beside it are `GET /plugins/<id>[@<tag>]/ui/<path>`, the files `Kernel.pluginFile` allows.
+ * files beside it are `GET /plugins/<id>[@<tag>]/ui/<path>`, the files `Kernel.pluginFile` allows. The skills
+ * external agents are offered over MCP are also files, `GET /skills/<skill>/<path>`, for clients that install skills as
+ * files.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
  * `GET /events?client=<id>`; it counts as there while that stream is open.
@@ -55,6 +57,7 @@ import type { TlsFiles } from './shared/admin'
 import type { PendingAsk } from './shared/ask'
 import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
+import { ASSET_TYPES } from './shared/image'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
 
@@ -121,14 +124,9 @@ const TYPES: Record<string, string> = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.md': 'text/markdown; charset=utf-8',
   '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
+  ...ASSET_TYPES,
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 }
@@ -703,7 +701,11 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     if (!get) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
     const scope =
-      first === 'library' ? 'manage' : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins'].includes(first ?? '') ? 'view' : null
+      first === 'library'
+        ? 'manage'
+        : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins', 'skills'].includes(first ?? '')
+          ? 'view'
+          : null
     if (scope && !allowed(res, principal, scope)) return
     if (pathname === '/events') return events(req, res, url.searchParams.get('client'), principal)
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
@@ -724,6 +726,14 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
       return thumb(res, key && asset && isThumbWidth(width) ? await kernel.libraryThumbnail(key, asset, width) : null)
     }
     if (first === 'plugins' && rest) return pluginFile(res, rest)
+    // The skills MCP offers, as files to install into an agent's client by hand.
+    if (first === 'skills' && rest) {
+      const bytes = await kernel.skillFile(rest)
+      if (!bytes) return fail(res, 404, 'no such skill file')
+      return res
+        .writeHead(200, { 'content-type': TYPES[extname(rest)] ?? 'application/octet-stream', 'cache-control': 'no-cache' })
+        .end(bytes)
+    }
     if (first === 'previews' && rest) {
       const png = kernel.preview(decodeURIComponent(rest))
       if (!png) return fail(res, 404, 'no preview')
