@@ -4,10 +4,14 @@
   "version": "0.1.0",
   "description": "把模型网站页面上的模型发送到 PiCreation 的模型库。",
   "minimum_chrome_version": "126",
+  "icons": { "64": "icon.png" },
   "action": {
     "default_title": "发送到 PiCreation",
     "default_popup": "popup.html"
   },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "options_ui": { "page": "options.html" },
   "permissions": ["activeTab", "scripting", "storage"],
+  "optional_permissions": ["cookies", "downloads", "notifications"],
   "optional_host_permissions": ["http://*/*", "https://*/*"]
 }

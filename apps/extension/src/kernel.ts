@@ -1,7 +1,7 @@
 /**
  * The kernel the extension is paired with: its address and the token a pairing code got, kept in the extension's own
- * storage, and the calls of the `sites` scope, the only ones that token may make. No cookie goes to the kernel: the
- * token is the extension's only credential there, and the site's login stays in the browser.
+ * storage, and the calls of the `sites` scope, the only ones that token may make. The token is the extension's only
+ * credential there; a site's login goes along with a download only as the user agreed for that site (`consent.ts`).
  */
 import type { sitesCalls } from '@picreation/kernel/shared/calls/sites'
 import type { ClientCalls } from '@picreation/kernel/shared/rpc'
@@ -24,7 +24,7 @@ export class Unpaired extends Error {
   }
 }
 
-type SiteCalls = Pick<ClientCalls<typeof sitesCalls>, 'siteRules' | 'siteStep' | 'downloadModel'>
+type SiteCalls = Pick<ClientCalls<typeof sitesCalls>, 'siteRules' | 'siteStep' | 'downloadModel' | 'captureDownload'>
 
 const PAIRING = 'pairing'
 const RULES = 'siteRules'
@@ -46,7 +46,8 @@ function kernelOrigin(address: string): string {
 }
 
 /** The name the app lists the extension under among the paired devices. */
-const deviceName = () => (/\bEdg\//.test(navigator.userAgent) ? 'Edge 扩展' : 'Chrome 扩展')
+const deviceName = () =>
+  /\bFirefox\//.test(navigator.userAgent) ? 'Firefox 扩展' : /\bEdg\//.test(navigator.userAgent) ? 'Edge 扩展' : 'Chrome 扩展'
 
 /** Posts `body` as JSON to the kernel at `origin`; the answer, or an error that says why the kernel refused it. */
 async function post(origin: string, path: string, body: unknown, token?: string): Promise<unknown> {
@@ -105,19 +106,32 @@ export function kernel(paired: Pairing): SiteCalls {
     siteRules: () => call('siteRules', []),
     siteStep: (...args) => call('siteStep', args),
     downloadModel: (...args) => call('downloadModel', args),
+    captureDownload: (...args) => call('captureDownload', args),
   }
 }
 
-/**
- * The site whose hosts `page` is on, or undefined. The kernel's list is kept for an hour; a page of no site in it asks
- * again, so a site whose plugin was just turned on is found at once.
- */
-export async function siteOf(paired: Pairing, page: string): Promise<SiteShellRule | undefined> {
+/** The sites of the kernel of `paired` as kept, unless older than an hour or kept for another kernel. */
+async function keptRules(paired: Pairing): Promise<SiteShellRule[] | undefined> {
   const kept = (await chrome.storage.local.get(RULES))[RULES] as { address: string; at: number; rules: SiteShellRule[] } | undefined
-  const fresh = kept?.address === paired.address && Date.now() - kept.at < RULES_TTL_MS
-  const found = fresh ? kept.rules.find((r) => onHosts(page, r.hosts)) : undefined
-  if (found) return found
+  return kept?.address === paired.address && Date.now() - kept.at < RULES_TTL_MS ? kept.rules : undefined
+}
+
+async function askRules(paired: Pairing): Promise<SiteShellRule[]> {
   const rules = await kernel(paired).siteRules()
   await chrome.storage.local.set({ [RULES]: { address: paired.address, at: Date.now(), rules } })
-  return rules.find((r) => onHosts(page, r.hosts))
+  return rules
+}
+
+/** The sites of the kernel of `paired`, asked for at most once an hour, as for every download the browser starts. */
+export async function siteRules(paired: Pairing): Promise<SiteShellRule[]> {
+  return (await keptRules(paired)) ?? askRules(paired)
+}
+
+/**
+ * The site whose hosts `page` is on, or undefined. A page of no site in the kept list asks again, so a site whose
+ * plugin was just turned on is found at once.
+ */
+export async function siteOf(paired: Pairing, page: string): Promise<SiteShellRule | undefined> {
+  const found = (await keptRules(paired))?.find((r) => onHosts(page, r.hosts))
+  return found ?? (await askRules(paired)).find((r) => onHosts(page, r.hosts))
 }
