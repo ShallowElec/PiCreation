@@ -60,7 +60,7 @@ const LAUNCH =
   "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
 
 /** Where each kind of model in the app's library goes among ComfyUI's model folders. */
-const FOLDERS: Partial<Record<ModelKind, string[]>> = {
+export const FOLDERS: Partial<Record<ModelKind, string[]>> = {
   model: ['checkpoints', 'diffusion_models'],
   video: ['diffusion_models'],
   'text-encoder': ['text_encoders'],
@@ -112,6 +112,9 @@ export function libraryFile(models: ModelEntry[], folder: string, name: string):
   }
   return undefined
 }
+
+/** ComfyUI's base folder in the plugin's data folder, its own `models/` among the folders it reads models from. */
+export const WORK = 'work'
 
 const exists = (path: string) =>
   access(path).then(
@@ -624,7 +627,7 @@ export class Managed implements Library {
   }
 
   #supervise(tag: string, env: string, profile: string, python: string, paths: string): Server {
-    const work = join(this.#services.dataDir, 'work')
+    const work = join(this.#services.dataDir, WORK)
     const yaml = join(this.#services.dataDir, 'extra_model_paths.yaml')
     const program = this.#services.process.supervise({
       name: 'ComfyUI',

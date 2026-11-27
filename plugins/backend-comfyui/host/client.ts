@@ -1,5 +1,6 @@
 /**
- * ComfyUI's HTTP and websocket API (its `server.py`): which nodes it has and what one takes (`/object_info`), uploading an input picture,
+ * ComfyUI's HTTP and websocket API (its `server.py`): which nodes it has and what one takes (`/object_info`), the
+ * workflow templates it serves (`/templates`), uploading an input picture,
  * queueing a workflow (`/prompt`) under an id of our own, following it on the websocket of the client that queued it,
  * reading what it made (`/history`, `/view`), and calling it off (`/queue`, `/interrupt`).
  */
@@ -7,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { CancelSignal, Progress } from '@picreation/plugin-api'
+import { choicesOf, type NodeInfo, type ObjectInfo } from './editor.ts'
 import type { Graph } from './workflows.ts'
 
 /** A file a workflow made, a picture or a video, where the server keeps it. */
@@ -49,9 +51,16 @@ export class Comfy {
 
   /** Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. */
   async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await this.#fetch(path, body, signal)
+    const text = await response.text()
+    if (!response.ok) throw new Error(`ComfyUI 返回 HTTP ${response.status}：${explain(text)}`)
+    return (text ? JSON.parse(text) : null) as T
+  }
+
+  async #fetch(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     const init =
       body === undefined ? {} : body instanceof FormData ? { method: 'POST', body } : { method: 'POST', body: JSON.stringify(body) }
-    const response = await fetch(`${this.base}${path}`, {
+    return fetch(`${this.base}${path}`, {
       ...init,
       ...(body === undefined || body instanceof FormData ? {} : { headers: { 'content-type': 'application/json' } }),
       ...(signal ? { signal } : {}),
@@ -59,29 +68,33 @@ export class Comfy {
       if (signal?.aborted) throw error
       throw new Error(`无法连接到 ${this.base} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`)
     })
-    const text = await response.text()
-    if (!response.ok) throw new Error(`ComfyUI 返回 HTTP ${response.status}：${explain(text)}`)
-    return (text ? JSON.parse(text) : null) as T
   }
 
   /** The choices a node's input offers, such as the checkpoints CheckpointLoaderSimple can load. */
   async options(node: string, inputs: string[], signal?: AbortSignal): Promise<string[][]> {
-    const info = await this.json<Record<string, { input?: { required?: Record<string, unknown[]> } }>>(
-      `/object_info/${node}`,
-      undefined,
-      signal,
-    )
-    return inputs.map((input) => {
-      const spec = info[node]?.input?.required?.[input]
-      // Older nodes list the choices first; nodes written for ComfyUI's newer schema say COMBO and give them as options.
-      const options = Array.isArray(spec?.[0]) ? spec[0] : spec?.[0] === 'COMBO' ? (spec[1] as { options?: unknown })?.options : []
-      return Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string') : []
-    })
+    const info = await this.json<Record<string, NodeInfo>>(`/object_info/${node}`, undefined, signal)
+    return inputs.map((input) => choicesOf(info[node]?.input?.required?.[input]) ?? [])
   }
 
-  /** The node classes the server has: its own and those of the custom node packs it loaded. */
-  async classes(signal?: AbortSignal): Promise<Set<string>> {
-    return new Set(Object.keys((await this.json<Record<string, unknown> | null>('/object_info', undefined, signal)) ?? {}))
+  /**
+   * What the server says of each node class it has, its own and those of the custom node packs it loaded; or of the
+   * `classes` named only, which it answers sooner.
+   */
+  async objectInfo(signal?: AbortSignal, classes?: string[]): Promise<ObjectInfo> {
+    if (!classes) return (await this.json<ObjectInfo | null>('/object_info', undefined, signal)) ?? {}
+    const each = await Promise.all(
+      classes.map((type) => this.json<ObjectInfo>(`/object_info/${encodeURIComponent(type)}`, undefined, signal)),
+    )
+    return Object.assign({}, ...each) as ObjectInfo
+  }
+
+  /** A file of the workflow templates the server serves, as JSON; null when it has no such file, or no templates. */
+  async template(file: string, signal?: AbortSignal): Promise<unknown> {
+    const response = await this.#fetch(`/templates/${file}`, undefined, signal)
+    if (response.status === 404) return null
+    const text = await response.text()
+    if (!response.ok) throw new Error(`ComfyUI 返回 HTTP ${response.status}：${explain(text)}`)
+    return JSON.parse(text) as unknown
   }
 
   /** Uploads an input picture under a name of its own; resolves with the name LoadImage takes. */
