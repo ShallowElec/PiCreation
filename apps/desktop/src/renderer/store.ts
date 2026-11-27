@@ -65,6 +65,13 @@ export interface State {
   online: boolean
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
+  /**
+   * What the search in the ✦ row looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
+   * search is closed. A view setting, not saved.
+   */
+  search: string
+  /** The search to open, or to type into again, from elsewhere on the page, as ⌘F does; false once done. */
+  openSearch: boolean
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
   library: boolean
   /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
@@ -148,6 +155,8 @@ export class Store {
       updates,
       online: true,
       onlyLiked: false,
+      search: '',
+      openSearch: false,
       library: false,
       settingsAt: null,
       openLogs: false,

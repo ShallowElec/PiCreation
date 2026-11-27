@@ -79,6 +79,8 @@ interface Props {
   quiet: boolean
   /** The flash that says "here" (navigation.ts), while this picture has one. */
   pulse: Pulse | null
+  /** A search is open that does not find it: it steps back, so what it finds stands out. */
+  dimmed: boolean
 }
 
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
@@ -191,6 +193,7 @@ function ImageNodeView({
   show,
   quiet,
   pulse,
+  dimmed,
 }: Props) {
   // Opened or edited on its own, a picture is looked at closely and shows its full file. A block takes the smallest
   // thumbnail whatever the screen's density: at that size it only has to say which picture it is.
@@ -261,7 +264,7 @@ function ImageNodeView({
   })
 
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}`,
     'data-node': node.id,
     style,
     onPointerEnter: () => setHovered(true),

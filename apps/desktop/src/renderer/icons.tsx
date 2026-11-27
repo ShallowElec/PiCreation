@@ -85,7 +85,15 @@ export const Redo = () => (
   </Icon>
 )
 
-export const Zoom = () => (
+/** A camera's viewfinder: the view, where the camera is and where it can go. The magnifier is the search's. */
+export const Viewfinder = () => (
+  <Icon>
+    <path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15" />
+    <circle cx="12" cy="12" r="1.6" />
+  </Icon>
+)
+
+export const Search = () => (
   <Icon>
     <circle cx="10.5" cy="10.5" r="6" />
     <path d="m15 15 5 5" />

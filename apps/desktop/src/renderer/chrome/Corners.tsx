@@ -1,15 +1,14 @@
 /**
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
- * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the queue, models,
- * the model sites, downloads while there are any, the log and settings, and what plugins place in menu `star.row`;
- * most open a small panel above the row. The row is that menu's entries in the contributions index, the app's first
- * (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the star while
- * pictures are being made or have failed, or while a question waits for an answer in its card (ask/AskCard.tsx). The
- * first page of a project just imported shows above the row what it lacks (ImportNotice.tsx).
+ * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the search, the
+ * queue, models, the model sites, downloads while there are any, the log and settings, and what plugins place in menu
+ * `star.row`; most open a small panel above the row. The row is that menu's entries in the contributions index, the
+ * app's first (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the
+ * star while pictures are being made or have failed, or while a question waits for an answer in its card
+ * (ask/AskCard.tsx). The first page of a project just imported shows above the row what it lacks (ImportNotice.tsx).
  */
-import { motion } from '@picreation/starry'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readFrame } from '@picreation/kernel/shared/frame'
@@ -33,13 +32,15 @@ import { useKeymap, useMenu } from '../registry'
 import { useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
+import { Flyout } from './Flyout'
 import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
+import { SearchPanel } from './SearchPanel'
 import { SettingsCard } from './settings/SettingsCard'
 import { SitesFlyout } from './SitesFlyout'
 
 /** The panels, each by the command of the row item that opens it. */
-type Panel = 'queue' | 'zoomMenu' | 'logs' | 'sites'
+type Panel = 'queue' | 'zoomMenu' | 'search' | 'logs' | 'sites'
 
 interface RowItem {
   key: string
@@ -92,6 +93,16 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel('logs')
     store.set({ openLogs: false })
   }, [openLogs, store])
+  const searchField = useRef<HTMLInputElement>(null)
+  const openSearch = useStore(store, (s) => s.openSearch)
+  useEffect(() => {
+    if (!openSearch) return
+    setUnfolded(true)
+    setPanel('search')
+    // Already open, the field takes the keys again; opening, it takes them once it is there.
+    searchField.current?.focus()
+    store.set({ openSearch: false })
+  }, [openSearch, store])
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
@@ -134,7 +145,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     // Shown only while they can go somewhere, as a browser's arrows would be greyed out.
     ...(canBack && { back: { label: `后退 ${keyOf('back')}`, icon: <icon.ArrowBack />, onClick: () => navigation.back() } }),
     ...(canForward && { forward: { label: `前进 ${keyOf('forward')}`, icon: <icon.ArrowForward />, onClick: () => navigation.forward() } }),
-    zoomMenu: { label: `视图 ${zoom}%`, icon: <icon.Zoom />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
+    zoomMenu: { label: `视图 ${zoom}%`, icon: <icon.Viewfinder />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
+    search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     onlyLiked: {
       label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
       icon: <icon.Heart filled={onlyLiked} />,
@@ -237,22 +249,34 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           </button>
         )}
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-          {row.map((item, i) => (
-            <button
-              key={item.key}
-              className={`icon-button${item.on ? ' on' : ''}`}
-              style={{ '--i': i } as CSSProperties}
-              aria-label={item.label}
-              data-tip={item.label}
-              aria-expanded={item.on}
-              disabled={item.disabled}
-              tabIndex={unfolded ? undefined : -1}
-              onClick={item.onClick}
-            >
-              {item.icon}
-              {item.mark && <span className="mark">{item.mark}</span>}
-            </button>
-          ))}
+          {row.map((item, i) =>
+            item.key === 'search' && panel === 'search' && !carded ? (
+              <SearchPanel
+                key={item.key}
+                store={store}
+                navigation={navigation}
+                close={close}
+                label={item.label}
+                field={searchField}
+                style={{ '--i': i } as CSSProperties}
+              />
+            ) : (
+              <button
+                key={item.key}
+                className={`icon-button${item.on ? ' on' : ''}`}
+                style={{ '--i': i } as CSSProperties}
+                aria-label={item.label}
+                data-tip={item.label}
+                aria-expanded={item.on}
+                disabled={item.disabled}
+                tabIndex={unfolded ? undefined : -1}
+                onClick={item.onClick}
+              >
+                {item.icon}
+                {item.mark && <span className="mark">{item.mark}</span>}
+              </button>
+            ),
+          )}
         </div>
         {/* A question's card takes the place above the row where the panels open. */}
         {!carded && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
@@ -288,39 +312,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       </Mount>
       <Toasts />
     </>
-  )
-}
-
-/** A panel that unfolds above the row of icons and folds away on Escape or a click elsewhere. */
-function Flyout({ close, children, size }: { close: () => void; children: ReactNode; size?: 'wide' | 'log' }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const spec = motion.flyout
-    ref.current?.animate(
-      [
-        { ...spec.closed, opacity: 0 },
-        { opacity: 1, transform: 'none', clipPath: 'inset(0 0 0 0 round 12px)' },
-      ],
-      spec.enter,
-    )
-  }, [])
-  useEffect(() => {
-    const outside = (e: PointerEvent) => {
-      const corner = ref.current?.parentElement
-      if (corner && !corner.contains(e.target as Node)) close()
-    }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && close()
-    window.addEventListener('pointerdown', outside, true)
-    window.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('pointerdown', outside, true)
-      window.removeEventListener('keydown', key)
-    }
-  }, [close])
-  return (
-    <div ref={ref} className={`flyout${size ? ` ${size}` : ''}`}>
-      {children}
-    </div>
   )
 }
 

@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
+import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
@@ -205,6 +206,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current || reviewRef.current ? 'scene' : null,
   })
   const pulsed = useView(view, (v) => v.pulsed)
+  const hits = useSearchHits(store)
+  const found = useMemo(() => hits && new Set(hits.map((h) => h.node)), [hits])
   const mapPictures = useMemo(
     () => scene.map.pictures.map((p) => ({ ...p, state: blockState(runs.get(p.id), selected.has(p.id)) })),
     [scene.map.pictures, runs, selected],
@@ -392,6 +395,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 ghost={ghost}
                 quiet={quiet}
                 pulsed={pulsed}
+                found={found}
               />
             </Mount>
             <Mount id="canvas.world.adornments" store={store} tray={markTray}>
