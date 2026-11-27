@@ -16,6 +16,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { IMAGE, readImage, type Recipe } from '../shared/image'
 import { SpendGate } from '../spend'
 import { Dispatcher, Plans } from './dispatcher'
+import { editTools } from './edit'
 import { editPicture } from './editPicture'
 import { ToolRegistry } from './registry'
 
@@ -108,13 +109,17 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** edit_picture over one made picture, p1, which the agent has looked at; the person answers questions with `answers`. */
+/**
+ * edit_picture and edit_steps over two made pictures, p1 and p2, which the agent has looked at; the person answers
+ * questions with `answers`.
+ */
 async function setup(answers: AskAnswer['action'][] = []) {
+  let records = 0
   session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
     backends,
     { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
-    () => 'id',
+    () => `id${++records}`,
     await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
     new Grants(),
     new NodeTypes([]),
@@ -122,9 +127,11 @@ async function setup(answers: AskAnswer['action'][] = []) {
   )
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }]
   const params = { name: '灯塔', recipe, results, current: 0, size: 200, steps: [], outputs: {} }
-  const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
-  if (!outcome.ok) throw new Error(outcome.message)
-  const node = (outcome.result as { id: string }).id
+  const nodes = [0, 300].map((x) => {
+    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  })
   const asked: AskRequest[] = []
   const ask = async (request: AskRequest): Promise<AskAnswer> => {
     asked.push(request)
@@ -135,17 +142,20 @@ async function setup(answers: AskAnswer['action'][] = []) {
   registry.register({
     name: 'look',
     title: '查看',
-    description: 'Shows the picture.',
+    description: 'Shows the pictures.',
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
     async run(_args, ctx) {
-      ctx.handles.saw([node], ctx.session.bus.rev)
-      return { text: ctx.handles.of('p', node) }
+      ctx.handles.saw(nodes, ctx.session.bus.rev)
+      return { text: nodes.map((id) => ctx.handles.of('p', id)).join(', ') }
     },
   })
   let ids = 0
-  editPicture({ registry, steps: () => steps, newId: () => `step-${++ids}` }).sync()
+  const newId = () => `step-${++ids}`
+  editPicture({ registry, steps: () => steps, newId }).sync()
+  const views = { of: unused, active: unused, command: unused }
+  for (const tool of editTools({ views, catalog: unused, newRecipe: unused, newId, steps: () => steps })) registry.register(tool)
   const spend = new SpendGate({ session: () => session, budget: () => null, ask })
   const dispatcher = new Dispatcher({
     registry,
@@ -157,12 +167,20 @@ async function setup(answers: AskAnswer['action'][] = []) {
     error: (message) => expect.fail(message),
     newId: unused,
   })
-  const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
-  const call = (args: unknown) => dispatcher.call('edit_picture', args, caller, { audience: 'builtin', tier: 'run' })
-  await dispatcher.call('look', {}, caller, { audience: 'builtin', tier: 'run' })
-  const picture = () => readImage(session.bus.document.nodes[node])
+  const caller = (turn: string) => ({
+    actor: 'agent:a' as Actor,
+    turn,
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+  })
+  const callTool = (tool: string, args: unknown, turn = 't1') =>
+    dispatcher.call(tool, args, caller(turn), { audience: 'builtin', tier: 'run' })
+  const call = (args: unknown, turn = 't1') => callTool('edit_picture', args, turn)
+  await callTool('look', {})
+  const picture = (index = 0) => readImage(session.bus.document.nodes[nodes[index]!])
   const queued = () => session.runs.states().map((r) => r.node)
-  return { call, asked, picture, queued }
+  return { call, callTool, asked, picture, queued }
 }
 
 describe('edit_picture', () => {
@@ -177,14 +195,46 @@ describe('edit_picture', () => {
     expect(picture()?.steps).toEqual([])
   })
 
-  it.each([
-    ['a setting outside its field’s range', { step: 'acme.steps:upscale', settings: { strength: 0.9 } }, /strength/],
-    ['a painted area', { step: 'acme.steps:inpaint', settings: { mask: `${'b'.repeat(64)}.png` } }, /the person paints mask/],
-  ])('refuses %s with the reason, changing nothing', async (_, add, reason) => {
+  it('refuses a setting outside its field’s range with the reason, changing nothing', async () => {
     const { call, picture } = await setup()
-    const result = await call({ picture: 'p1', add: [add] })
-    expect(result).toMatchObject({ isError: true, text: expect.stringMatching(reason) })
+    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale', settings: { strength: 0.9 } }] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('strength') })
     expect(picture()?.steps).toEqual([])
+  })
+
+  const mask = { mask: `${'b'.repeat(64)}.png` }
+  it.each([
+    ['edit_picture adding a step', 'edit_picture', { picture: 'p1', add: [{ step: 'acme.steps:inpaint', settings: mask }] }],
+    ['edit_steps adding a step', 'edit_steps', { item: 'p1', ops: [{ add: 'inpaint', settings: mask }] }],
+    ['edit_steps changing a step', 'edit_steps', { item: 'p1', ops: [{ change: 1, settings: mask }] }],
+  ])('refuses a painted area from %s with the reason, changing nothing', async (_, tool, args) => {
+    const { call, callTool, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:inpaint' }] })
+    const before = picture()?.steps
+    const result = await callTool(tool, args)
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('the person paints mask on the picture') })
+    expect(picture()?.steps).toEqual(before)
+  })
+
+  it('takes out the steps named by their handles, and undoing the turn puts them back', async () => {
+    const { call, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }, { step: 'acme.steps:inpaint' }] })
+    const both = picture()?.steps
+    const result = await call({ picture: 'p1', remove: ['s1'] }, 't2')
+    expect(result.text).toMatch(/^p1 edit steps, in order:\ns2 acme.steps:inpaint /)
+    expect(picture()?.steps.map((s) => s.id)).toEqual(['step-2'])
+    expect(session.bus.undoTurn('t2', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(picture()?.steps).toEqual(both)
+  })
+
+  it('refuses to take out a step of another picture, changing nothing', async () => {
+    const { call, picture } = await setup()
+    await call({ picture: 'p2', add: [{ step: 'acme.steps:upscale' }] })
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    const [first, second] = [picture(0)?.steps, picture(1)?.steps]
+    const result = await call({ picture: 'p1', remove: ['s1'] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('s1 is no step of p1') })
+    expect([picture(0)?.steps, picture(1)?.steps]).toEqual([first, second])
   })
 
   it.each([

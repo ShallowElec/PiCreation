@@ -5,7 +5,7 @@
  * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
  */
 import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
-import { settingsSchema, stepKind } from '@picreation/plugin-api'
+import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contribution } from '../shared/api'
 import { FRAME, frameAround, readFrame } from '../shared/frame'
@@ -234,7 +234,11 @@ function contributionNamed(name: string, offered: Contribution<'editSteps'>[]): 
   )
 }
 
-/** `step` with `changes` laid over its settings, checked against its kind's fields; refused in words that name it. */
+/**
+ * `step` with `changes` laid over its settings, checked against its kind's fields; refused in words that name it. A
+ * setting that holds a file of the project, such as a painted mask, is refused too: only the person makes one, on the
+ * picture, and every agent write of step settings comes through here.
+ */
 export function changedStep(
   step: Step,
   kind: Contribution<'editSteps'> | undefined,
@@ -243,6 +247,12 @@ export function changedStep(
 ): Step {
   if (!changes) return step
   if (!kind) throw new KernelError('invalid', `Step ${at} (${step.kind}): its plugin is missing or off, so its settings cannot change.`)
+  const painted = assetFields(kind.data).filter((key) => key in changes)
+  if (painted.length)
+    throw new KernelError(
+      'invalid',
+      `Step ${at} (${step.kind}): the person paints ${painted.join(', ')} on the picture, so it cannot be set here. Leave it out.`,
+    )
   const parsed = settingsSchema(kind.data).safeParse({ ...step.settings, ...changes })
   if (!parsed.success) throw new KernelError('invalid', `Step ${at} (${step.kind}): ${z.prettifyError(parsed.error)}`)
   return { ...step, settings: parsed.data as Step['settings'] }

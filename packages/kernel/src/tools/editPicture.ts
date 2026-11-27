@@ -96,12 +96,6 @@ function toolOf(offered: Contribution<'editSteps'>[], newId: () => string): Tool
         const added = add.map(({ step, settings }, i): Step => {
           const kind = offered.find((c) => kindOf(c) === step)
           if (!kind) throw new Error(`edit_picture was offered ${step} but has no contribution for it`)
-          const painted = assetFields(kind.data).filter((key) => settings && key in settings)
-          if (painted.length)
-            throw new KernelError(
-              'invalid',
-              `${step}: the person paints ${painted.join(', ')} on the picture, so it cannot be set here. Add the step without it.`,
-            )
           const fresh = { id: newId(), on: true, kind: step, version: kind.data.version, settings: kind.data.defaults }
           return changedStep(fresh, kind, settings, kept.length + i + 1)
         })
