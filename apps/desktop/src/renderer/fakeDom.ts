@@ -59,6 +59,16 @@ class FakeNode {
     this.childNodes = []
     if (text) this.appendChild(new FakeNode('#text', text))
   }
+  // Nothing is laid out or drawn: an element is an empty box at the page's corner that takes the pointer, and a canvas
+  // ignores what it is told to draw and saves as an empty PNG.
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 0, height: 0 }
+  }
+  setPointerCapture = () => undefined
+  getContext = () => new Proxy({}, { get: () => () => undefined })
+  toBlob(done: (blob: Blob) => void) {
+    done(new Blob([], { type: 'image/png' }))
+  }
 }
 
 /** `first` mounted on the fake DOM: rendered again with `show`, its text, and its buttons by the names they are read out by. */
@@ -72,10 +82,8 @@ export function mount(first: ReactNode) {
   const page = new FakeNode('DIV')
   const root = createRoot(page as unknown as HTMLElement)
   const show = (node: ReactNode) => act(() => root.render(node))
-  const buttons = (node = page): FakeNode[] => [
-    ...(node.nodeName === 'BUTTON' ? [node] : []),
-    ...node.childNodes.flatMap((n) => buttons(n)),
-  ]
+  const elements = (node = page): FakeNode[] => [node, ...node.childNodes.flatMap((n) => elements(n))]
+  const buttons = () => elements().filter((n) => n.nodeName === 'BUTTON')
   const name = (button: FakeNode) => button.attrs['aria-label'] ?? button.textContent
   const said = () => buttons().map(name)
   const text = () => page.textContent
@@ -84,8 +92,14 @@ export function mount(first: ReactNode) {
       const target = buttons().find((b) => name(b) === label)
       for (const listener of page.listeners.click ?? []) listener({ type: 'click', target, timeStamp: 0 })
     })
+  /** Sends input event `type`, a pointer's for instance, with `init` to the element of class `name`, as the page would. */
+  const fire = (type: string, name: string, init: object = {}) =>
+    act(async () => {
+      const target = elements().find((n) => n.attrs.class?.split(' ').includes(name))
+      for (const listener of page.listeners[type] ?? []) listener({ type, target, timeStamp: 0, ...init })
+    })
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   show(first)
-  return { show, said, text, click, settle }
+  return { show, said, text, click, fire, settle }
 }

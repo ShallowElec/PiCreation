@@ -1,10 +1,20 @@
+import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
+import type { Step } from '@picreation/kernel/shared/steps'
+import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { EditTool } from './EditLayer'
 import { mergeObject, polygonMask } from './MaskTool'
 
-// The page in a browser, which has no shell: the page's modules read the window and location at import.
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const path = (...xy: number[]) => Array.from({ length: xy.length / 2 }, (_, i) => ({ x: xy[2 * i]!, y: xy[2 * i + 1]! }))
@@ -37,4 +47,51 @@ it.each([
   const rgba = (...v: number[]) => Uint8ClampedArray.from(v.flatMap((x) => [x, x, x, 255]))
   const merged = mergeObject(rgba(255, 255, 0, 0), rgba(255, 0, 255, 0), subtract)
   expect([0, 1, 2, 3].map((i) => merged[i * 4])).toEqual(values)
+})
+
+it('a setting of the step changed while a brush stroke’s mask is stored is kept when the mask arrives', async () => {
+  const picture = `${'a'.repeat(64)}.png`
+  const mask = `${'b'.repeat(64)}.png`
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area: null, count: 1 } } as Step
+  const doc = (settings: Step['settings']) => ({
+    nodes: {
+      p: {
+        id: 'p',
+        type: IMAGE,
+        position: { x: 0, y: 0 },
+        params: {
+          name: 'p',
+          recipe: null,
+          results: [{ asset: picture, width: 4, height: 4 }],
+          current: 0,
+          size: 260,
+          steps: [{ ...step, settings }],
+        },
+      },
+    },
+    edges: {},
+  })
+  const store = new Store({ document: doc(step.settings), rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'x',
+    enabled: true,
+    data: { settings: { area: { type: 'mask', title: '' } } },
+  }
+  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
+  let stored: (asset: string) => void = () => undefined
+  vi.spyOn(api, 'importImage').mockReturnValue(new Promise((resolve) => (stored = resolve)))
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const frame = { asset: picture, width: 4, height: 4 }
+  const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame }))
+  await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
+  // The kernel's word of another change to the step, made while the mask was on its way to the project.
+  await page.settle(() => store.set({ doc: doc({ area: null, count: 4 }) }))
+  await page.settle(() => stored(mask))
+  expect(execute).toHaveBeenCalledExactlyOnceWith({
+    command: 'image.setSteps',
+    args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 4 } }] },
+  })
 })
