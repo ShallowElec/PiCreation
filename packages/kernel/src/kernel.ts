@@ -56,7 +56,7 @@ import { documentRoutes } from './routes/document'
 import { askRoutes } from './routes/ask'
 import { accessRoutes } from './routes/access'
 import { adminRoutes } from './routes/admin'
-import { ADMIN_CALLS, type TlsFiles } from './shared/admin'
+import { ADMIN_CALLS, type McpLaunch, type TlsFiles } from './shared/admin'
 import type { Principal, Scope } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
@@ -134,6 +134,11 @@ export interface KernelOptions {
    * is turned on; `serve` does it. Without it remote access cannot be turned on.
    */
   listen?(kernel: Kernel, host: string, port: number, tls: TlsFiles | null): Promise<Listener>
+  /**
+   * How an external agent's MCP client reaches this kernel once it is served, which an agent's token is made with so
+   * the settings can show configs that work as copied; asked for only by a call of the admin channel.
+   */
+  mcpLaunch?: () => McpLaunch
 }
 
 export interface Kernel extends Api {
@@ -622,7 +627,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { calls, dispatch } = bindCalls(CALLS, handlers)
   const admin = bindCalls(
     ADMIN_CALLS,
-    adminRoutes(parts, async () => session?.project.saved()),
+    adminRoutes(parts, async () => session?.project.saved(), options.mcpLaunch),
   )
 
   const kernel: Kernel = {

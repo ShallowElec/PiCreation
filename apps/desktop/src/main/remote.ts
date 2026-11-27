@@ -108,14 +108,21 @@ export function security(admin: Admin, window: () => BrowserWindow | null): Shel
         throw new Error(`令牌的名字最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
       }
       const allowance = request.limits?.allowance
-      const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '没有花费上限。'
+      // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
+      const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
       const detail = [
         `名字：${request.name}`,
-        `持有令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}令牌只显示这一次。`,
+        `持有令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}`,
+        // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
+        ...(request.limits?.elicit
+          ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有令牌的客户端在它自己的界面里确认。']
+          : []),
+        '令牌只显示这一次。',
       ].join('\n\n')
       if (!(await confirm('创建 Agent 令牌？', detail))) return null
-      const { token } = await admin('tokens.create', request)
-      return { token }
+      // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
+      const { token, mcp } = await admin('tokens.create', request)
+      return { token, ...(mcp && { mcp }) }
     },
     async consentPlugin(id) {
       // The kernel says what the plugin declares now; nothing from the page goes into the dialog but the id it names.

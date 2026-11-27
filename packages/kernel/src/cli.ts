@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
@@ -123,6 +124,7 @@ const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32)
 delete process.env['PICREATION_TOKEN']
 const dataDir = resolve(values.data)
 const secret = adminSecret()
+const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 
 let kernel: Kernel
 let server: Server
@@ -145,6 +147,9 @@ try {
     // The network gets the same web UI and no admin channel, which only this machine may use.
     listen: (served, host, port, remoteTls) =>
       serve(served, { host, port, ...(remoteTls ? { tls: remoteTls } : {}), ...(values.web ? { webRoot: resolve(values.web) } : {}) }),
+    // Asked for by the admin channel, which `server` below serves, so it listens by then. This process's own Node and
+    // file, both absolute, run the stdio proxy whatever started the kernel, a shell or a person at a terminal.
+    mcpLaunch: () => ({ url: mcpUrl(server), node: process.execPath, cli: fileURLToPath(import.meta.url), dataDir }),
   })
   server = await serve(kernel, {
     host: values.host,
@@ -154,7 +159,7 @@ try {
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
   })
   unpublish = await publishAdmin(dataDir, server.port, tls !== null, secret)
-  unpublishMcp = await publishMcp(dataDir, new URL('mcp', server.url).href)
+  unpublishMcp = await publishMcp(dataDir, mcpUrl(server))
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)

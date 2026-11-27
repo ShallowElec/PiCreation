@@ -5,7 +5,7 @@
  * machine, so the paths it picks are paths the kernel can open.
  */
 import type { Preferences } from '@picreation/kernel/shared/api'
-import type { RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
+import type { McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
 
 /** Where updating stands. A build run from source (development) does not update. */
@@ -81,8 +81,11 @@ export interface Shell {
     setRemote(change: Partial<RemoteSettings>): Promise<RemoteState>
     /** A one-time code a device types at one of `urls`; null when the user cancels. */
     pair(request: PairRequest): Promise<{ code: string; expiresAt: number; urls: string[] } | null>
-    /** A token for an external agent, shown in this answer only; null when the user cancels. */
-    createToken(request: AgentTokenRequest): Promise<{ token: string } | null>
+    /**
+     * A token for an external agent, shown in this answer only, with how its MCP client reaches the kernel; null when
+     * the user cancels.
+     */
+    createToken(request: AgentTokenRequest): Promise<{ token: string; mcp?: McpLaunch } | null>
     /** Lets installed plugin `id` run with what it declares, which the dialog lists; whether the user allowed it. */
     consentPlugin(id: string): Promise<boolean>
   }
