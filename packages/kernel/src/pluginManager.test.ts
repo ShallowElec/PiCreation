@@ -87,6 +87,13 @@ export function activate(context) {
   context.handle('read', (path) => readFileSync(path, 'utf8'))
 }`
 
+/** PICKS, which asks for the GPUs as it activates, so a test can act while the process starts. */
+const HOLDS = `import { readFileSync } from 'node:fs'
+export async function activate(context) {
+  await context.gpu.devices()
+  context.handle('read', (path) => readFileSync(path, 'utf8'))
+}`
+
 /**
  * Handles `add`, `send`, `burst` and `flood` for the page, and handled `gone` only until it stopped. `send(kind, topic)`
  * emits `topic` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more, `deep`
@@ -534,13 +541,13 @@ export function activate(context) {
 
   describe('paths picked in a plugin’s own settings, under enforce', () => {
     /** Folders `a` and `b` outside every folder the plugin is given, each with a workflow file, and the manager. */
-    async function picking() {
+    async function picking(sources = { picks: PICKS }, options: Partial<PluginManagerOptions> = {}) {
       const outside = join(dir, 'outside')
       for (const name of ['a', 'b']) {
         await mkdir(join(outside, name), { recursive: true })
         await writeFile(join(outside, name, 'w.json'), name)
       }
-      const started = await start({ picks: PICKS }, { permissions: 'enforce' })
+      const started = await start(sources, { permissions: 'enforce', ...options })
       /** Picks `folders` as the person does, and waits for the process to start with them. */
       const pick = async (...folders: string[]) => {
         await started.plugins.saveSetting('test.picks', 'workflows', folders)
@@ -571,6 +578,27 @@ export function activate(context) {
       await pick(b)
       expect(await read(join(b, 'w.json'))).toBe('b')
       await expect(read(join(a, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(a, 'w.json')}`)
+    })
+
+    it('takes away a folder removed while the process restarts for the removal before it', { timeout: 20_000 }, async () => {
+      let starts = 0
+      /** Runs as the next process activates, inside the restart that started it. */
+      let during: (() => Promise<void>) | undefined
+      const devices = async () => {
+        starts++
+        const run = during
+        during = undefined
+        await run?.()
+        return []
+      }
+      const { pick, read, a, b, plugins } = await picking({ picks: HOLDS }, { gpu: { devices } })
+      await pick(a, b)
+      during = () => plugins.saveSetting('test.picks', 'workflows', [])
+      await plugins.saveSetting('test.picks', 'workflows', [b])
+      // Started at load, with a and b, with b, and with neither.
+      await expect.poll(() => starts, { timeout: 10_000 }).toBe(4)
+      await plugins.settled('test.picks')
+      await expect(read(join(b, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(b, 'w.json')}`)
     })
 
     it('does not grant a folder picked inside the kernel’s data folder, and logs why', async () => {
