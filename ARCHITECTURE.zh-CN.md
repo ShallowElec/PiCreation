@@ -194,7 +194,7 @@ Agent 对 PiCreation 的了解来自 `picreation` skill（`packages/agent/skills
 
 内核的 Agent 服务（`packages/kernel/src/agentService.ts`）为页面运行内置 Agent，系统提示用上面那份：
 
-- `agentPrompt(text)` 在发起调用的页面的对话里开始一轮，立即返回这一轮的 id；这个页面的一轮还在进行时，这段话用来补充指示。没有登录任何提供方时拒绝，提示「先在设置里登录一个模型提供方」。提供方取 `preferences.agent.provider` 指定的那个，没有指定就取第一个已登录的；`model` 为 null 时用这个提供方最新的模型，`effort` 是低、中、高之一。
+- `agentPrompt(text)` 在发起调用的页面的对话里开始一轮，立即返回这一轮的 id；这个页面的一轮还在进行时，这段话用来补充指示。client id 只是调用方自己报的，所以页面由 client id 和令牌的持有者一起确定：另一个持有者在同一个 client id 下有一轮在进行时，`agentPrompt` 被拒绝；`agentAbort` 和 `agentNew` 只作用于调用方自己的轮次和对话。没有登录任何提供方时，`agentPrompt` 也被拒绝，提示「先在设置里登录一个模型提供方」。提供方取 `preferences.agent.provider` 指定的那个，没有指定就取第一个已登录的；`model` 为 null 时用这个提供方最新的模型，`effort` 是低、中、高之一。
 - 一轮以 `agent:builtin` 的身份通过派发器调用工具，受众是 `builtin`，层级和 `manage` 以发起页面的令牌为限。它的写入带着轮次 id 和标签 `Agent：` 加提示的前 20 个字，所以撤销时作为一步、用这个名字；一轮结束时总线结束这一轮。它的第一次调用是为该页面执行的 `canvas_view`，结果的文字就是这一轮的 `<canvas>` 画布说明。工具调用时如果发现打开的已是另一个项目，这一轮就停止。
 - 模型的每次回复作为这一轮的 `llm` 条目记进账本；订阅计费的记为 0，billing 为 `plan`。运行中的一轮每多一条账本条目，服务就分别对照两道上限检查一次，因为两种货币之间没有汇率可换：模型调用对照 `preferences.agent.turnCap`（美元，默认 1），这一轮在已批准计划的币种里花的全部费用对照计划的上限。到达任一上限就停止这一轮，回执记为 `capped`。停止一轮时，还会结束它在该页面上等待回答的、来源为 `agent` 或 `plan` 的询问，因为花费闸门没有把这一轮的中止信号传给这些询问。
 - `agentLogin(provider, type)` 运行 pi 的登录流程，把其中的提问变成发给发起页面的询问，只有带 `manage` 的令牌能回答：密钥、选项或粘贴的跳转网址，每个询问都带上登录流程此前给出的链接和说明。用户拒绝的询问，或以其他方式结束的询问，都会停止登录；流程自己收回的询问除外，比如浏览器的回调先到了。另外还有 `agentLogout`、`agentAbort` 和 `agentNew`（新对话）。
