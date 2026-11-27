@@ -73,6 +73,7 @@ import { thumbnails } from './thumbs'
 import { Dispatcher, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { PluginTools } from './tools/pluginTools'
+import { Drafts, providerTools } from './tools/provider'
 import { registerReadTools } from './tools/read'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
@@ -309,6 +310,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args, options) => plugins.invoke(plugin, target, method, args, options),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
+  const providers = providerTools({ net: network, drafts: new Drafts() })
+  tools.register(providers.readDocs)
+  tools.register(providers.draftProvider)
   const dispatcher = new Dispatcher({
     registry: tools,
     session: current,
