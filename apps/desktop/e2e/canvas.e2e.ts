@@ -272,6 +272,34 @@ test('inverting the mask while an object is being found drops the answer and sto
   }
 })
 
+test('a redraw that makes three variants shows the first, a click shows another on its card, and undo and → go between them', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { status, click } = await objectMode(window)
+    await click(0.5, 0.5)
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    const panel = window.locator('.step-panel')
+    await panel.locator('.field', { hasText: '张数' }).getByRole('radio', { name: '3' }).click()
+    await panel.getByRole('button', { name: '运行', exact: true }).click()
+    await expect(status).toHaveText('已是最新', { timeout: 15_000 })
+    const variants = panel.getByRole('radiogroup', { name: '变体' }).getByRole('radio')
+    await expect(variants).toHaveCount(3)
+    const checked = () => variants.evaluateAll((els) => els.map((el) => el.getAttribute('aria-checked') === 'true'))
+    await expect.poll(checked).toEqual([true, false, false])
+    const card = window.locator('.timeline-steps .step-card:not(.base) .step-face img')
+    await variants.nth(1).click()
+    await expect.poll(checked).toEqual([false, true, false])
+    await expect(card).toHaveAttribute('src', (await variants.nth(1).locator('img').getAttribute('src'))!)
+    await window.keyboard.press('Control+z')
+    await expect.poll(checked).toEqual([true, false, false])
+    await window.keyboard.press('ArrowRight')
+    await expect.poll(checked).toEqual([false, true, false])
+  } finally {
+    await app.close()
+  }
+})
+
 test('undo brings back a deleted picture', async () => {
   const app = await launch()
   try {

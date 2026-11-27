@@ -10,11 +10,12 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
-import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { chain, staleSteps, type Link, type Output, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { BeforeAfter, CancelButton, IconButton, RunButton } from '../icons'
+import { isTyping } from '../keys'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
@@ -679,10 +680,31 @@ function StepPanel({
     check?.costs.length ? check.costs.map(money).join(' + ') : undefined,
     check?.note,
   ].filter(Boolean)
+  const variants = link.output?.variants ?? []
+  // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
+  const shownVariant = variants.findIndex((v) => v.asset === link.output?.asset)
+  const choose = (i: number) => {
+    if (i !== shownVariant) void act.chooseVariant(id, step.id, i)
+  }
+  // ←/→ go through the variants while the panel has the focus, except in a field, where they move the caret or the value.
+  const cycle = (e: React.KeyboardEvent) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+    if (!by || variants.length < 2 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isTyping(e.target)) return
+    if (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'slider') return
+    e.preventDefault()
+    e.stopPropagation()
+    choose((Math.max(0, shownVariant) + by + variants.length) % variants.length)
+  }
   return (
-    <div className={`step-panel${kind ? '' : ' missing'}`} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
+    <div
+      className={`step-panel${kind ? '' : ' missing'}`}
+      style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}
+      tabIndex={-1}
+      onKeyDown={cycle}
+    >
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
+        {variants.length > 1 && <VariantStrip variants={variants} shown={shownVariant} onChoose={choose} />}
         {kind ? (
           <StepSettings
             store={store}
@@ -710,6 +732,39 @@ function StepPanel({
           !link.fresh && step.on && !blocker && <RunButton label="运行" onClick={onRun} />
         )}
       </div>
+    </div>
+  )
+}
+
+/** The variants the step's last run made, to choose the one it shows: click one, or ←/→ while the panel has the focus. */
+function VariantStrip({
+  variants,
+  shown,
+  onChoose,
+}: {
+  variants: NonNullable<Output['variants']>
+  shown: number
+  onChoose(i: number): void
+}) {
+  return (
+    <div className="step-variants" role="radiogroup" aria-label="变体">
+      {variants.map((v, i) => {
+        const still = stillOf(v)
+        const label = [`变体 ${i + 1}`, v.seed !== undefined && `种子 ${v.seed}`].filter(Boolean).join(' · ')
+        return (
+          <button
+            key={i}
+            className={i === shown ? 'on' : undefined}
+            role="radio"
+            aria-checked={i === shown}
+            aria-label={label}
+            title={`${label} ←/→`}
+            onClick={() => onChoose(i)}
+          >
+            {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="step-empty" />}
+          </button>
+        )
+      })}
     </div>
   )
 }

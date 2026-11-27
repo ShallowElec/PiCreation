@@ -90,6 +90,9 @@ export async function setSteps(store: Store, id: string, steps: Step[]): Promise
   await send('image.setSteps', { id, steps })
 }
 
+/** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
+export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
+
 /** Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. */
 export async function rewire(store: Store, edge: string, to: string, role: Role): Promise<void> {
   const from = store.state.doc.edges[edge]?.from.node
