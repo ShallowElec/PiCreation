@@ -1,4 +1,6 @@
+import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { CatalogPlugin, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -41,11 +43,30 @@ const entry = (patch: Partial<CatalogPlugin> = {}): CatalogPlugin => ({
   ...patch,
 })
 
-/** The plugins section for `plugins`, the kernel answering `catalog`, once it has. */
-async function section(plugins: PluginInfo[], catalog: PluginCatalogInfo = { plugins: [] }, allowsUnlisted = false) {
+const OWNER: Scope[] = ['view', 'edit', 'run', 'manage']
+
+/**
+ * The plugins section for `plugins`, the kernel answering `catalog`, once it has, on a page whose token holds `scopes`,
+ * with `agent` as the agent's state.
+ */
+async function section(
+  plugins: PluginInfo[],
+  catalog: PluginCatalogInfo = { plugins: [] },
+  allowsUnlisted = false,
+  { scopes = OWNER, agent = null }: { scopes?: Scope[]; agent?: AgentState | null } = {},
+) {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(catalog)
-  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], plugins: { plugins, problems: [], allowsUnlisted } }
-  const shown = mount(<PluginList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    plugins: { plugins, problems: [], allowsUnlisted },
+    principal: { name: '我', kind: 'user', scopes },
+    preferences: { agent: { turnCap: { amount: 1, currency: 'USD' } } },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ agent })
+  const shown = mount(<PluginList store={store} />)
   await shown.settle()
   return shown
 }
@@ -88,4 +109,38 @@ it('the catalog’s plugins not on this machine are offered to install, except a
   })
   expect(shown.said().filter((s) => s === '安装')).toHaveLength(1)
   expect(shown.text()).toContain('已封禁：会删除文件')
+})
+
+const agent = (loggedIn: boolean): AgentState => ({
+  providers: [
+    {
+      id: 'anthropic',
+      name: 'Anthropic',
+      auth: ['api_key'],
+      billing: 'metered',
+      loggedIn: loggedIn ? 'api_key' : null,
+      models: [],
+      latest: null,
+    },
+  ],
+  running: [],
+  receipts: [],
+})
+const REPAIR = { repair: { docs: 'https://docs.pix.example', errors: ['平台拒绝了这个请求（HTTP 404）'] } }
+
+it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | null }, string | undefined]>([
+  ['a page that manages plugins, with a provider logged in', REPAIR, { agent: agent(true) }, '让 Agent 修复（预计不超过 US$1.00）'],
+  [
+    'beside a repair waiting for consent, to propose another',
+    { ...REPAIR, update: '0.1.1' },
+    { agent: agent(true) },
+    '让 Agent 修复（预计不超过 US$1.00）',
+  ],
+  ['with no provider logged in, as the way to log in', REPAIR, { agent: agent(false) }, '先登录模型提供方，再让 Agent 修复'],
+  ['no page that may not manage plugins', REPAIR, { scopes: ['view', 'edit', 'run'], agent: agent(true) }, undefined],
+  ['no page without the agent', REPAIR, {}, undefined],
+])('a plugin that needs repair offers the agent’s repair to %s', async (_, patch, page, offered) => {
+  const shown = await section([plugin(patch)], { plugins: [] }, false, page)
+  expect(shown.text()).toContain('需要修复：平台拒绝了这个请求（HTTP 404）')
+  expect(shown.said().find((s) => s.includes('修复'))).toBe(offered)
 })

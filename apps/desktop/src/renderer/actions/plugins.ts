@@ -1,8 +1,10 @@
 /**
  * Getting a plugin from the plugin catalog, for a card that stands in for it or for settings: whether the catalog offers
- * it, installing or updating it from there, and the user's consent before it runs.
+ * it, installing or updating it from there, and the user's consent before it runs; and having the agent repair a
+ * provider plugin an agent wrote.
  */
 import type { CatalogPlugin, PluginCatalogInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import { repairPrompt, type Failing } from '../agent/repair'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import type { Store } from '../store'
@@ -55,10 +57,25 @@ function listed(store: Store, id: string, version?: string): Promise<PluginInfo>
   })
 }
 
-/** Asks the user, in the shell's native dialog, to let installed plugin `plugin` run; a browser has no such dialog. */
-export async function allowPlugin(plugin: Pick<PluginInfo, 'id' | 'name'>): Promise<void> {
+/**
+ * Asks the user, in the shell's native dialog, to let installed plugin `plugin` run, or the new version waiting for it
+ * replace it; a browser has no such dialog.
+ */
+export async function allowPlugin(plugin: Pick<PluginInfo, 'id' | 'name' | 'update'>): Promise<void> {
   try {
-    if (await shell?.security.consentPlugin(plugin.id)) toast(`已允许「${plugin.name}」运行`)
+    if (await shell?.security.consentPlugin(plugin.id))
+      toast(plugin.update ? `已把「${plugin.name}」更新到 ${plugin.update}` : `已允许「${plugin.name}」运行`)
+  } catch (error) {
+    failed(error)
+  }
+}
+
+/** Starts the agent's turn that repairs `plugin`, and opens the agent's line, where the turn shows as it runs. */
+export async function repairPlugin(store: Store, plugin: Failing): Promise<void> {
+  const text = repairPrompt(plugin)
+  try {
+    const { turn } = await api.agentPrompt(text)
+    store.set({ agentPrompts: [{ turn, text }, ...store.state.agentPrompts], openAgent: true })
   } catch (error) {
     failed(error)
   }

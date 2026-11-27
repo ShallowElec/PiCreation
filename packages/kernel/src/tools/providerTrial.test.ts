@@ -1,8 +1,9 @@
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readManifest } from '@picreation/plugin-api'
+import { readProvider } from '@picreation/provider-kit/definition'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Health } from '../net/health'
@@ -15,7 +16,7 @@ import { Grants } from '../permissions'
 import { Dispatcher, Plans } from './dispatcher'
 import { Handles } from './handles'
 import { Drafts, providerTools } from './provider'
-import { providerTrialTools } from './providerTrial'
+import { definitionChanges, providerTrialTools } from './providerTrial'
 import { ToolRegistry } from './registry'
 
 const DNS: Record<string, string[]> = {
@@ -89,6 +90,7 @@ async function setup(
   answer: AskValues | AskAnswer['action'] = { 'credentials.apiKey': 'sk-1', cap: 0.1 },
   taken = { plugins: [] as string[], backends: [] as string[] },
   more: Record<string, unknown> = {},
+  generated?: { dir: string; version: string; staged?: string },
 ) {
   const sent: Sent[] = []
   const fetcher: typeof fetch = async (input, init) => {
@@ -114,6 +116,7 @@ async function setup(
     return typeof answer === 'string' ? ({ action: answer } as AskAnswer) : { action: 'accept', values: answer }
   }
   const installed: string[] = []
+  const staged: { dir: string; changes: string[] }[] = []
   const saved: [string, string, string][] = []
   const drafts = new Drafts()
   const handles = new Handles()
@@ -128,6 +131,12 @@ async function setup(
         const copy = join(dir, 'installed', String(installed.length))
         await cp(from, copy, { recursive: true })
         installed.push(copy)
+      },
+      generated: (id) => (id === 'agent.pix' ? generated : undefined),
+      stage: async (from, changes) => {
+        const copy = join(dir, 'staged', String(staged.length))
+        await cp(from, copy, { recursive: true })
+        staged.push({ dir: copy, changes })
       },
       saveCredential: async (...args) => {
         saved.push(args)
@@ -148,8 +157,9 @@ async function setup(
   const ctx = { signal: new AbortController().signal, client: 'tab-1', handles, progress: () => undefined, session: { project } }
   const id = handles.id('d', 'd1', 'draft')
   const trial = (cap?: unknown) => tools.trialProvider.run(tools.trialProvider.input.parse({ draft: id, ...(cap ? { cap } : {}) }), ctx)
-  const install = () => tools.proposeProviderInstall.run(tools.proposeProviderInstall.input.parse({ draft: id, name: 'Pix AI' }))
-  return { sent, questions, installed, saved, tools, trial, install, project }
+  const install = (update?: boolean) =>
+    tools.proposeProviderInstall.run(tools.proposeProviderInstall.input.parse({ draft: id, name: 'Pix AI', update }))
+  return { sent, questions, installed, staged, saved, tools, trial, install, project }
 }
 
 const submitted = (sent: Sent[]) => sent.filter((s) => s.url === SUBMIT).map((s) => s.json)
@@ -359,6 +369,41 @@ describe('propose_provider_install', () => {
     expect(registered).toEqual([{ backend: 'pix' }])
   })
 
+  /** Plugin agent.pix as installed at `version`, its definition the draft's with `more`, and `staged` waiting. */
+  async function installedAt(version: string, more: Record<string, unknown>, staged?: string) {
+    const at = join(dir, 'installed-pix')
+    await mkdir(at, { recursive: true })
+    const read = readProvider(definition([model('pix-1')], more))
+    await writeFile(join(at, 'provider.json'), JSON.stringify(read.ok && read.definition))
+    return { dir: at, version, ...(staged ? { staged } : {}) }
+  }
+
+  it.each([
+    ['the version installed', '0.1.0', undefined, '0.1.1'],
+    ['a repair already waiting', '0.1.0', '0.1.1', '0.1.2'],
+  ])('proposes a repair one patch above %s, waiting with what it changes', async (_, version, waiting, wanted) => {
+    const generated = await installedAt(version, { currency: 'CNY' }, waiting)
+    const { trial, install, installed, staged, saved } = await setup(undefined, answers(), undefined, undefined, {}, generated)
+    await trial()
+    expect((await install(true)).isError).toBeUndefined()
+    const read = readManifest(JSON.parse(await readFile(join(staged[0]?.dir ?? '', 'manifest.json'), 'utf8')))
+    expect(read.ok && read.manifest).toMatchObject({ id: 'agent.pix', version: wanted, meta: { generatedBy: 'agent' } })
+    expect(staged[0]?.changes).toEqual(['改动 currency："CNY" → "USD"'])
+    expect(installed).toEqual([])
+    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1']])
+  })
+
+  it.each([
+    ['no plugin of its id that an agent wrote', undefined, 'No plugin agent.pix'],
+    ['a draft that changes nothing', {}, 'has already'],
+  ])('proposes no repair for %s', async (_, more, why) => {
+    const generated = more && (await installedAt('0.1.0', more))
+    const { trial, install, staged } = await setup(undefined, answers(), undefined, undefined, {}, generated)
+    await trial()
+    expect((await install(true)).text).toContain(why)
+    expect(staged).toEqual([])
+  })
+
   it('saves the key the trial worked with for the plugin it installs', async () => {
     const { trial, install, saved } = await setup()
     await trial()
@@ -366,6 +411,17 @@ describe('propose_provider_install', () => {
     await install()
     expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1']])
   })
+})
+
+it('lists what a repair changes in a definition, a line a value, the models by their ids', () => {
+  const before = { baseUrl: 'https://a.example', models: [{ id: 'm1', price: [{ amount: 0.04 }] }, { id: 'm2' }] }
+  const after = { baseUrl: 'https://b.example', models: [{ id: 'm1', price: [{ amount: 0.05 }] }], note: 'v2' }
+  expect(definitionChanges(before, after)).toEqual([
+    '改动 baseUrl："https://a.example" → "https://b.example"',
+    '改动 models[m1].price[0].amount：0.04 → 0.05',
+    '删除 models[m2].id："m2"',
+    '新增 note："v2"',
+  ])
 })
 
 it.each(['trial_provider', 'propose_provider_install'])(

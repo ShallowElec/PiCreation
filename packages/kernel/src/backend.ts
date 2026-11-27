@@ -25,12 +25,15 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
+import { outsideDefinition } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PipelineInfo, PluginSetting } from './shared/api'
 import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryFor, familyOf } from './shared/models'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
+import { masked } from './masked'
+import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
 import {
   engineLimits,
@@ -135,6 +138,8 @@ export interface DeclaredBackend {
   plugin: string
   /** The version of the plugin, which each result it makes records. */
   version: string
+  /** Its plugin was written by an agent from a platform's docs, so its errors count towards a repair (providerHealth.ts). */
+  generated?: boolean
 }
 
 /** The active backend, ready to take a request. */
@@ -296,8 +301,6 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
 const ABSOLUTE = /^(?:\/(?!\/)|~[\\/]|[A-Za-z]:[\\/]|\\\\)/
 /** An id that names a path after a prefix of its own, such as ComfyUI's `workflow:/home/…/flux.json`. */
 const PREFIXED = /^([A-Za-z][\w+.-]*:)(.*)$/s
-/** A saved credential shorter than this is not looked for: it would match ordinary words and numbers. */
-const SECRET_MIN = 4
 
 /**
  * `value` as a page may show it: every string that is a path, alone or after an id's prefix, cut to its file name,
@@ -310,9 +313,7 @@ function redacted(value: unknown, secrets: string[], keep: ReadonlySet<string>):
     if (keep.has(value)) return value
     const name = (path: string) => path.split(/[\\/]/).findLast((part) => part !== '') ?? ''
     const [, prefix = '', rest = ''] = PREFIXED.exec(value) ?? []
-    let shown = ABSOLUTE.test(value) ? name(value) : ABSOLUTE.test(rest) ? `${prefix}${name(rest)}` : value
-    for (const secret of secrets) if (secret.length >= SECRET_MIN) shown = shown.replaceAll(secret, '••••')
-    return shown
+    return masked(ABSOLUTE.test(value) ? name(value) : ABSOLUTE.test(rest) ? `${prefix}${name(rest)}` : value, secrets)
   }
   if (Array.isArray(value)) return value.map((v) => redacted(v, secrets, keep))
   if (typeof value !== 'object' || value === null) return value
@@ -364,6 +365,7 @@ export class Backends {
   #calls: BackendCalls | null = null
   #active: string
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
+  readonly #health: Pick<ProviderHealth, 'record'> | undefined
 
   constructor(
     active: string,
@@ -371,12 +373,14 @@ export class Backends {
     credentials: (plugin: string) => PluginCredentials,
     changed: (info: BackendInfo) => void,
     requests: Pick<RequestFolders, 'root' | 'folder'>,
+    health?: Pick<ProviderHealth, 'record'>,
   ) {
     this.#active = active
     this.#settings = settings
     this.#credentials = credentials
     this.#changed = changed
     this.#requests = requests
+    this.#health = health
   }
 
   /** The backends the plugins declare, and how to reach them, once the plugins are found. */
@@ -747,7 +751,7 @@ export class Backends {
         out,
       )
       const made = validOutputs(
-        await ready.calls.generate(ready.backend, request, {
+        await this.#request(ready.backend, ready.calls, request, {
           credentials: ready.credentials,
           signal,
           // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to keep.
@@ -884,7 +888,7 @@ export class Backends {
         const started = Date.now()
         let last = 0
         const state = i === hooks.from?.index ? hooks.from.state : undefined
-        const made = await calls.generate(backend, request, {
+        const made = await this.#request(backend, calls, request, {
           credentials,
           signal,
           ...(state === undefined ? {} : { state }),
@@ -930,7 +934,7 @@ export class Backends {
       if (mask) await writeFile(join(dir, 'mask.png'), await codec.encode(mask))
       await mkdir(request.dir)
       const made = validOutputs(
-        await calls.generate(backend, request, {
+        await this.#request(backend, calls, request, {
           credentials,
           signal,
           // An edit step runs again after a restart rather than being picked up, so there is nothing to keep.
@@ -944,6 +948,26 @@ export class Backends {
       return { bitmap: await codec.read(picture.file), seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }
     } finally {
       await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * One request to `backend`, counted towards a repair when an agent wrote its plugin. A request cancelled, refused for
+   * its content, short of money or of a connection, or sent too often says nothing about the definition, so it counts
+   * neither way. What the platform said is kept with the plugin's credentials masked: the page shows it, and a repair
+   * hands it to the agent's model.
+   */
+  async #request(backend: string, calls: BackendCalls, request: GenerateRequest, call: Call): Promise<Made> {
+    const declared = this.#declared.find((d) => d.id === backend)
+    const record = declared?.generated ? this.#health?.record.bind(this.#health, declared.plugin, declared.version) : undefined
+    try {
+      const made = await calls.generate(backend, request, call)
+      record?.()
+      return made
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (record && !call.signal.aborted && !outsideDefinition(message)) record(masked(message, Object.values(call.credentials)))
+      throw error
     }
   }
 

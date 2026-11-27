@@ -150,10 +150,10 @@ it('once allowed, hands the page the agent token and how its MCP client reaches 
   })
 })
 
-it('once allowed, lets the plugin run with only its id, after listing what its new version adds', async () => {
+it('once allowed, lets only the version it described run, after listing what that version adds', async () => {
   ask.mockResolvedValue(ALLOW)
   const { access, made } = calls(OFF)
   expect(await access.consentPlugin('acme.tool')).toBe(true)
   expect(shown()).toBe('在本机运行程序（运行程序）\n\n未经目录审查')
-  expect(made).toEqual([['plugins.consent', { id: 'acme.tool' }]])
+  expect(made).toEqual([['plugins.consent', { id: 'acme.tool', version: '2.0.0' }]])
 })

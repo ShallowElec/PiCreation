@@ -126,9 +126,10 @@ export function security(admin: Admin, window: () => BrowserWindow | null): Shel
     },
     async consentPlugin(id) {
       // The kernel says what the plugin declares now; nothing from the page goes into the dialog but the id it names.
-      const { question, lines } = consentText(await admin('plugins.pending', { id: String(id) }))
+      const pending = await admin('plugins.pending', { id: String(id) })
+      const { question, lines } = consentText(pending)
       if (!(await confirm(question, lines.join('\n\n')))) return false
-      await admin('plugins.consent', { id: String(id) })
+      await admin('plugins.consent', { id: String(id), version: pending.plugin.version })
       return true
     },
   }

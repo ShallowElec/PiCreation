@@ -213,10 +213,12 @@ export async function pluginsCommand(
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { data: { type: 'string' } } })
   const [command, id, ...extra] = positionals
   if (command !== 'consent' || !id || extra.length || !values.data) throw new Error(PLUGINS_USAGE)
-  const { question, lines } = consentText(await adminCall(values.data, 'plugins.pending', { id }))
+  const pending = await adminCall(values.data, 'plugins.pending', { id })
+  const { question, lines } = consentText(pending)
   print(question)
   for (const text of lines) print(`  ${text}`)
-  if ((await ask('输入 y 允许，其他任何输入取消：')).trim().toLowerCase() !== 'y') return print('已取消，插件保持停用。')
-  await adminCall(values.data, 'plugins.consent', { id })
+  if ((await ask('输入 y 允许，其他任何输入取消：')).trim().toLowerCase() !== 'y')
+    return print(pending.update ? '已取消，继续使用现在的版本。' : '已取消，插件保持停用。')
+  await adminCall(values.data, 'plugins.consent', { id, version: pending.plugin.version })
   print('已允许，插件正在启动。')
 }
