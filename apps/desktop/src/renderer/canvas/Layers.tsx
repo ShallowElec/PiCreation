@@ -36,6 +36,7 @@ import { cardTransform, depthScale, LAYER_WIDTH, PERSPECTIVE, PULLED, type Point
 import { Chip, Choice, Field, MenuItem, Slider } from './controls'
 import { flowLines, PipelineView } from './PipelineView'
 import { runLabel, statusOf } from './RecipeBar'
+import { RunStatus } from './RunStatus'
 
 /** The layers from the top of the stack down; the picture itself is the top one. Each card has a hue of its own. */
 const LAYERS = [
@@ -522,7 +523,12 @@ export function useCardContent(
     ),
     foot: (
       <>
-        <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
+        <RunStatus
+          status={status}
+          run={run}
+          className="bar-status"
+          {...(mayRun ? { onFix: (index: number) => void act.applyFix(id, index) } : {})}
+        />
         {mayRun &&
           (busy ? (
             <CancelButton onClick={() => void api.cancel(id)} />

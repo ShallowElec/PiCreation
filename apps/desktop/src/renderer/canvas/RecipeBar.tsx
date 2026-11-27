@@ -44,6 +44,7 @@ import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
 import { CatalogInstall } from './MissingNode'
+import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
 
 const SIZES = [
@@ -105,6 +106,9 @@ interface BarProps {
   inputs: InputChip[]
   results?: ReactNode
   status: { text: string; bad: boolean } | null
+  /** The picture's run, whose memory and fixes show beside the status; `onFix` makes one, for a page that may run. */
+  run?: RunState
+  onFix?: (index: number) => void
   actions: ReactNode
   lastSeed?: number
   /** Opens a plugin's settings, to fill in what its backend needs. */
@@ -245,6 +249,8 @@ function Bar({
   inputs,
   results,
   status,
+  run,
+  onFix,
   actions,
   lastSeed,
   onKeys,
@@ -479,7 +485,7 @@ function Bar({
         {sweep?.on && sweep.fields}
       </fieldset>
       <div className="bar-foot">
-        <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
+        <RunStatus status={status} run={run} className="bar-status" {...(onFix ? { onFix } : {})} />
         <div className="bar-actions">{actions}</div>
       </div>
       {details}
@@ -858,6 +864,8 @@ export function NodeBar({
           ? { text: `缺：${needs.map(needName).join('、')}`, bad: true }
           : withCheck(statusOf(run, fresh), check, busy, p.recipe.count)
       }
+      run={run}
+      {...(mayRun ? { onFix: (index: number) => void act.applyFix(id, index) } : {})}
       lastSeed={result?.made?.seed}
       readOnly={!mayEdit}
       sweep={{

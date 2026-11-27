@@ -628,9 +628,23 @@ button:disabled {
 }
 
 .below .status,
-.bar-status {
+.bar-status,
+.run-vram {
   font-size: 12px;
   color: var(--sr-warn);
+}
+
+/* A status with the run's memory and fixes after it; in a bar, a long failure puts the fixes on a line of their own. */
+.run-status {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.bar-foot .run-status,
+.pulled-foot .run-status {
+  flex-wrap: wrap;
 }
 
 .below .status.bad,

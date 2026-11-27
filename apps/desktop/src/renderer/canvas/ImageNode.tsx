@@ -19,7 +19,6 @@ import {
   type ImageParams,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { gb } from '@picreation/kernel/shared/gpu'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '@picreation/kernel/shared/roles'
@@ -30,22 +29,13 @@ import { STATUS_GAP } from './geometry'
 import type { Lod } from './lod'
 import type { Pulse } from './view'
 import { runLabel, statusOf } from './RecipeBar'
+import { RunStatus } from './RunStatus'
 
 export interface NodeActions {
   run(id: string): void
   cancel(id: string): void
   /** Makes fix `index` of those the picture's failed run lists, and runs it again. */
   fix(id: string, index: number): void
-}
-
-/** From this share of the GPU's memory in use, a run is near running out, so its card says how near. */
-const VRAM_SHOWN = 0.8
-
-/** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */
-export function vramLine(run: RunState | undefined): string | null {
-  const vram = run?.state === 'running' ? run.vram : undefined
-  if (!vram || vram.usedBytes < VRAM_SHOWN * vram.totalBytes) return null
-  return `显存 ${(vram.usedBytes / 2 ** 30).toFixed(1)} / ${gb(vram.totalBytes)}`
 }
 
 /** What the status line under a picture says, or null when it shows none: only a recipe has runs to report on. */
@@ -263,7 +253,6 @@ function ImageNodeView({
   const currentLiked = !!p.results[p.current]?.liked
   const older = lod === 'full' ? p.results.filter((_, i) => i !== p.current).slice(-PEEK) : []
   const said = statusLine(p, run, freshness)
-  const vram = vramLine(run)
   const style = {
     transform: `translate(${rect.x}px, ${rect.y}px)`,
     width: rect.w,
@@ -370,14 +359,7 @@ function ImageNodeView({
       {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
         <div className="below" style={{ top: rect.h + STATUS_GAP }}>
-          <span className={`status${said.bad ? ' bad' : ''}`}>{said.text}</span>
-          {vram && <span className="status">{vram}</span>}
-          {run?.state === 'failed' &&
-            run.fixes?.map((fix, i) => (
-              <button key={i} className="chip" onClick={() => actions.fix(node.id, i)}>
-                {fix.label}
-              </button>
-            ))}
+          <RunStatus status={said} run={run} className="status" onFix={(i) => actions.fix(node.id, i)} />
           {busy ? (
             <CancelButton small onClick={() => actions.cancel(node.id)} />
           ) : (
