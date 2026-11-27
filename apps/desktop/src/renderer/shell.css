@@ -3911,6 +3911,51 @@ input.frame-name {
   box-shadow: 0 40px 90px oklch(0.06 0.008 60 / 0.6);
 }
 
+/* It takes the focus only so ←/→ reach its variants; a click on it is not a field to mark. */
+.step-panel:focus {
+  outline: none;
+}
+
+/* The variants of the step's last run; the one shown is ringed in the step's colour, as its card is. */
+.step-variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.step-variants button {
+  width: 60px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  overflow: hidden;
+  background: none;
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity var(--sr-quick);
+}
+
+.step-variants button:hover,
+.step-variants button.on {
+  opacity: 1;
+}
+
+.step-variants button.on {
+  box-shadow:
+    0 0 0 2px oklch(0.8 0.11 var(--hue)),
+    0 0 16px oklch(0.8 0.11 var(--hue) / 0.45);
+}
+
+.step-variants img,
+.step-variants .step-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+}
+
 .step-panel h3 {
   margin: 0;
   padding: 22px 24px 4px;
