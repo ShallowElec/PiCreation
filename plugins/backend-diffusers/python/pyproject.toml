@@ -1,6 +1,6 @@
-# The Python environment the diffusers server runs in. uv.lock pins every package with its hashes; the plugin installs
-# it with `uv sync --frozen --extra <cuda>` into its data folder, the extra picking PyTorch's build for the NVIDIA
-# driver (cu130 needs driver 580 or newer and Turing or newer; cu126 runs on older drivers and GPUs).
+# The Python environment the diffusers server runs in, the manifest's `diffusers` one. uv.lock pins every package with
+# its hashes; the kernel builds the environment from it with the extra that picks PyTorch's build for the machine's
+# NVIDIA driver and GPU (cu130 needs driver 580 or newer and Turing or newer; cu126 runs on older drivers and GPUs).
 [project]
 name = "picreation-diffusers"
 version = "0.1.0"
