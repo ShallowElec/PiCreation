@@ -7,6 +7,7 @@ import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation
 import { membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
 import { bounds, cardRect, orderGroups } from './layout'
+import { VIEW } from './savedView'
 
 /** The space between tidied pictures, in world units. */
 const GAP = 48
@@ -105,9 +106,9 @@ const middleIn = (r: Rect, box: Rect) => {
 /** What can be tidied: some nodes, the pictures in one frame, or the whole canvas. */
 export type TidyTarget = { ids: readonly string[] } | { frame: string } | 'canvas'
 
-/** Where a node other than a frame is drawn, as the canvas draws it (renderer/canvas/hooks/useScene.ts). */
+/** Where a node other than a frame is drawn, as the canvas draws it (renderer/canvas/hooks/useScene.ts); a saved view is not. */
 const drawn = (node: NodeRecord): Rect | null => {
-  if (readFrame(node)) return null
+  if (readFrame(node) || node.type === VIEW) return null
   const p = readImage(node)
   return p ? nodeRect(node, p) : cardRect(node)
 }

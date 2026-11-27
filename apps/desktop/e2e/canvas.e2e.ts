@@ -1,5 +1,5 @@
 import { expect, type Page, type Route } from '@playwright/test'
-import { launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
+import { cameraOf, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
@@ -602,6 +602,64 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
   }
 })
 
+test('a view saved from the view panel comes back with Alt+1 after a pan, shows nowhere on the canvas, stays after a restart, and renaming and deleting it undo', async () => {
+  const home = newHome()
+  const first = await launch(home)
+  /** The saved views listed in the open view panel. */
+  const saved = (window: Page) => window.locator('.saved-view .item')
+  const openViewPanel = async (window: Page) => {
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: /^视图/ }).click()
+  }
+  try {
+    const window = await first.firstWindow()
+    await makePicture(window, [0.5, 0.5], '灯塔')
+    await expect(node(window, '灯塔')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await openViewPanel(window)
+    await window.getByRole('button', { name: '保存当前视图' }).click()
+    await expect(saved(window)).toHaveCount(1)
+    await expect(saved(window).locator('span')).toHaveText('视图 1')
+    await window.keyboard.press('Escape')
+    const camera = () => cameraOf(window)
+    const before = await camera()
+    await window.mouse.move(150, 500)
+    await window.mouse.down({ button: 'right' })
+    await window.mouse.move(450, 650, { steps: 4 })
+    await window.mouse.up({ button: 'right' })
+    await expect.poll(async () => (await camera()).x - before.x).toBeGreaterThanOrEqual(250)
+    await window.keyboard.press('Alt+1')
+    await expect
+      .poll(async () => {
+        const c = await camera()
+        return Math.max(Math.abs(c.x - before.x), Math.abs(c.y - before.y), Math.abs(c.z - before.z) * 1000)
+      })
+      .toBeLessThan(1)
+    await expect(window.locator('.missing-node')).toHaveCount(0)
+  } finally {
+    await first.close()
+  }
+  const second = await launch(home)
+  try {
+    const window = await second.firstWindow()
+    await expect(node(window, '灯塔')).toBeVisible()
+    await openViewPanel(window)
+    await expect(saved(window).locator('span')).toHaveText(['视图 1'])
+    await window.getByRole('button', { name: '重命名' }).click()
+    await window.getByRole('textbox', { name: '视图名称' }).fill('海边')
+    await window.keyboard.press('Enter')
+    await expect(saved(window).locator('span')).toHaveText(['海边'])
+    await window.getByRole('button', { name: '删除视图' }).click()
+    await expect(saved(window)).toHaveCount(0)
+    await window.keyboard.press('Control+z')
+    await expect(saved(window).locator('span')).toHaveText(['海边'])
+    await window.keyboard.press('Control+z')
+    await expect(saved(window).locator('span')).toHaveText(['视图 1'])
+  } finally {
+    await second.close()
+  }
+})
+
 test('Ctrl+F finds a picture by a word of its description, Enter glides there and flashes it, and Escape lets the others back', async () => {
   const app = await launch()
   try {
@@ -648,11 +706,7 @@ test('the minimap starts folded with one picture, M unfolds it, dragging its vie
     await window.keyboard.press('m')
     const area = window.locator('.minimap-view')
     await expect(area).toBeVisible()
-    const camera = () =>
-      window.locator('.world').evaluate((world: HTMLElement) => {
-        const [x = 0, y = 0, z = 1] = (/translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(world.style.transform) ?? []).slice(1).map(Number)
-        return { x, y, z }
-      })
+    const camera = () => cameraOf(window)
     const before = await camera()
     const box = await area.boundingBox()
     if (!box) throw new Error('the minimap shows no view')

@@ -76,6 +76,7 @@ describe('matchKey', () => {
     ['[ while editing', press('['), on('canvas', 'selection', 'edit'), 'stepEarlier'],
     ['\\ while editing', press('\\'), on('canvas', 'selection', 'edit'), 'compareStep'],
     ['⌥← while editing, which stays with the camera', press('ArrowLeft', { altKey: true }), on('canvas', 'selection', 'edit'), 'back'],
+    ['⌥3, which types £ on a Mac', press('£', { code: 'Digit3', altKey: true }), on('canvas'), 'savedView'],
     ['B on a mask step', press('b'), on('canvas', 'selection', 'edit', 'mask'), 'maskBrush'],
     ['Shift+L on a mask step', press('L', { shiftKey: true }), on('canvas', 'selection', 'edit', 'mask'), 'maskLasso'],
     ['L on a mask step, which still likes the picture', press('l'), on('canvas', 'selection', 'edit', 'mask'), 'like'],

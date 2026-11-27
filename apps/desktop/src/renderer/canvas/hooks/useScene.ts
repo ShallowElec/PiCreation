@@ -8,6 +8,7 @@ import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
 import type { MapFrame } from '../minimapModel'
+import { onCanvas } from '../nodeTypes'
 import { createIndex, type SpatialIndex } from '../spatial'
 import { useView, type View } from '../view'
 
@@ -81,7 +82,10 @@ export function useScene(
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
   const cards = useMemo(
-    () => Object.values(doc.nodes).flatMap((node) => (byId.has(node.id) || readFrame(node) ? [] : [{ node, rect: cardRect(node) }])),
+    () =>
+      Object.values(doc.nodes).flatMap((node) =>
+        byId.has(node.id) || readFrame(node) || !onCanvas(node.type) ? [] : [{ node, rect: cardRect(node) }],
+      ),
     [doc, byId],
   )
   const cardById = useMemo(() => new Map(cards.map((c) => [c.node.id, c])), [cards])

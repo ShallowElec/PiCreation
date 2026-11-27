@@ -167,6 +167,13 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
 
 export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
 
+/** The canvas's camera, from the world's transform: where the world's origin is on screen, and the zoom. */
+export const cameraOf = (window: Page) =>
+  window.locator('.world').evaluate((world: HTMLElement) => {
+    const [x = 0, y = 0, z = 1] = (/translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(world.style.transform) ?? []).slice(1).map(Number)
+    return { x, y, z }
+  })
+
 /**
  * The options for a wait on a picture whose run was queued behind another's. Runs go one at a time, so it lands after
  * both; on a loaded machine one fake run takes 2–2.6 s, and two outlast the 5 s an expect waits by default.
