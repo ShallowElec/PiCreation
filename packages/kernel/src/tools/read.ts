@@ -65,12 +65,12 @@ const intersects = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
  * direction overrides become one space, so a name cannot forge lines a model would take for the kernel's own, and it
  * is cut to `max` characters, so a name cannot crowd out the rest.
  */
-const excerpt = (text: string, max = 60) => {
+export const excerpt = (text: string, max = 60) => {
   const chars = [...text.replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()]
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
-const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+export const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** The characters `lines` take, joined one to a line. */
 const size = (lines: string[]) => lines.reduce((n, line) => n + line.length + 1, 0)
 /** As many of `lines`, from the first, as fit in `room` characters. */

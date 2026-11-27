@@ -35,12 +35,39 @@ export interface ApprovedPlan {
   destructive: string[]
 }
 
+/**
+ * The plans the person approved, each for one actor's turn in one project. Only the tool that asks the person about a
+ * plan is handed this, so no other tool can approve one for itself.
+ */
+export class Plans {
+  readonly #plans = new WeakMap<Session, Map<string, ApprovedPlan>>()
+
+  /** Makes `plan` the one `actor`'s turn goes by in `session`, in place of any approved before. */
+  approve(session: Session, actor: Actor, plan: ApprovedPlan): void {
+    const plans = this.#plans.get(session) ?? new Map<string, ApprovedPlan>()
+    this.#plans.set(session, plans)
+    plans.set(key(actor, plan.turn), plan)
+  }
+
+  /** Takes back the plan of `actor`'s `turn`, as when the person declines a new one for it. */
+  withdraw(session: Session, actor: Actor, turn: string): void {
+    this.#plans.get(session)?.delete(key(actor, turn))
+  }
+
+  of(session: Session, actor: Actor, turn: string): ApprovedPlan | undefined {
+    return this.#plans.get(session)?.get(key(actor, turn))
+  }
+}
+
+const key = (actor: Actor, turn: string) => `${actor}\n${turn}`
+
 export interface DispatcherOptions {
   registry: ToolRegistry
   /** The open project's session; throws when none is open. */
   session(): Session
   /** The grants the session's bus checks. */
   grants: Grants
+  plans: Plans
   spend: Pick<SpendGate, 'run'>
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
@@ -80,10 +107,13 @@ export class Dispatcher {
     this.#options = options
   }
 
-  /** Calls tool `name` with `rawArgs` as the model gave them. Never rejects: whatever goes wrong is an error result. */
-  async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, plan?: ApprovedPlan): Promise<ToolResult> {
+  /**
+   * Calls tool `name` with `rawArgs` as the model gave them. A plan approved for the caller's turn takes the place of the
+   * scope's allowance. Never rejects: whatever goes wrong is an error result.
+   */
+  async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
     try {
-      return await this.#call(name, rawArgs, caller, scope, plan)
+      return await this.#call(name, rawArgs, caller, scope)
     } catch (error) {
       if (error instanceof KernelError) return { text: error.message, isError: true }
       const message = error instanceof Error ? error.message : String(error)
@@ -92,7 +122,7 @@ export class Dispatcher {
     }
   }
 
-  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, plan: ApprovedPlan | undefined): Promise<ToolResult> {
+  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
     const { registry, grants } = this.#options
     const def = registry.get(name)
     if (!def || !registry.list(scope.audience).includes(def)) {
@@ -112,6 +142,10 @@ export class Dispatcher {
     const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles))
     if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
     const args = parsed.data
+    const plan = caller.turn === undefined ? undefined : this.#options.plans.of(session, caller.actor, caller.turn)
+    // What the person approved for the turn, less what the turn has spent: the ledger has its runs that are over and its
+    // model calls, and the gate adds what the actor's runs under way will still cost.
+    const allowance: Allowance | undefined = plan ? { cap: plan.cap, used: () => session.ledger.turn(plan.turn).total } : scope.allowance
     let approved = false
     const tasks = this.#tasks.get(session) ?? new Map<string, string>()
     this.#tasks.set(session, tasks)
@@ -136,15 +170,14 @@ export class Dispatcher {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
         return this.#options.spend.run(
           { ...request, actor: caller.actor, ...turnOf(caller), ...(caller.client ? { client: caller.client } : {}) },
-          scope.allowance,
+          allowance,
         )
       },
     }
     const targets = def.targets?.(args, ctx) ?? []
     if (def.effect === 'destructive') {
       // A tool that names no targets is approved for nothing in particular, so it always asks.
-      const planned =
-        plan !== undefined && plan.turn === caller.turn && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
+      const planned = plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
       if (!planned) {
         const answer = await this.#ask(def, question(def, targets, caller.actor, session), targets, caller)
         if (answer.action !== 'accept')
@@ -249,15 +282,16 @@ function question(def: ToolDef, targets: string[], actor: Actor, session: Sessio
  */
 function cap(def: ToolDef, schema: JsonSchema, args: unknown, result: ToolResult): ToolResult {
   const images = result.images ?? []
+  const most = def.maxImages ?? MAX_IMAGES
   const left: string[] = []
   if (result.text.length > MAX_TEXT) left.push(`${result.text.length - MAX_TEXT} more characters`)
-  if (images.length > MAX_IMAGES) left.push(`${images.length - MAX_IMAGES} more images`)
+  if (images.length > most) left.push(`${images.length - most} more images`)
   if (!left.length) return result
   const page = typeof args === 'object' && args !== null && 'page' in args && typeof args.page === 'number' ? args.page : 1
   const next = schema.properties?.page ? `again with page: ${page + 1} for the rest` : 'again asking for less'
   return {
     ...result,
     text: `${result.text.slice(0, MAX_TEXT)}\n[Cut short: ${left.join(' and ')} left out. Call ${def.name} ${next}.]`,
-    ...(result.images ? { images: images.slice(0, MAX_IMAGES) } : {}),
+    ...(result.images ? { images: images.slice(0, most) } : {}),
   }
 }

@@ -14,7 +14,7 @@ import type { RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { SpendGate, type Spending } from '../spend'
-import { Dispatcher, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
 import { handle } from './handles'
 import { ToolRegistry } from './registry'
 
@@ -144,18 +144,22 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5) {
   const registry = new ToolRegistry()
   const ran: string[] = []
   register(registry, ran)
+  const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
     session: () => session,
     grants,
+    plans,
     spend: new SpendGate({ session: () => spending, budget: () => null, ask }),
     ask,
     error: (message) => errors.push(message),
     newId: unused,
   })
   const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
-  const call = (name: string, args: unknown, scope: Partial<Scope> = {}, plan?: ApprovedPlan) =>
-    dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run', allowance: { cap: usd(1), used: () => [] }, ...scope }, plan)
+  const call = (name: string, args: unknown, scope: Partial<Scope> = {}, plan?: ApprovedPlan) => {
+    if (plan) plans.approve(session, caller.actor, plan)
+    return dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run', allowance: { cap: usd(1), used: () => [] }, ...scope })
+  }
   // The model knows the pictures by the handles a read tool gave it.
   await call('look', {})
   ran.length = 0

@@ -16,7 +16,7 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { Dispatcher, type ApprovedPlan, type Tier } from './dispatcher'
+import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
 
@@ -109,10 +109,12 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
   })
   tools.sync()
   const asked: AskRequest[] = []
+  const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
     session: () => session,
     grants,
+    plans,
     spend: { run: unused },
     ask: async (request) => {
       asked.push(request)
@@ -129,8 +131,10 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
     signal: new AbortController().signal,
     progress: () => undefined,
   }
-  const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) =>
-    dispatcher.call(name, args, caller, { audience: 'builtin', tier }, plan)
+  const call = (name: string, args: unknown, tier: Tier = 'run', plan?: ApprovedPlan) => {
+    if (plan) plans.approve(session, caller.actor, plan)
+    return dispatcher.call(name, args, caller, { audience: 'builtin', tier })
+  }
   await call('look', {})
   return { pictures, registry, warnings, asked, call }
 }
