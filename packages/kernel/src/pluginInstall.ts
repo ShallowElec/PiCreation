@@ -18,6 +18,21 @@ async function pluginRoot(dir: string): Promise<string> {
   throw new Error('里面没有找到 manifest.json')
 }
 
+/** The manifest of the plugin folder `root`; throws, saying why, when it cannot be used. */
+async function manifestOf(root: string): Promise<Manifest> {
+  const json: unknown = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
+  const result = readManifest(json)
+  if (!result.ok) throw new Error(`这不是能用的插件：${result.reason}`)
+  return result.manifest
+}
+
+/** Unpacks the plugin archive at `archive` into `into`: the plugin folder inside, and its manifest, checked. */
+export async function unpackPlugin(archive: string, into: string): Promise<{ root: string; manifest: Manifest }> {
+  await extract(archive, into)
+  const root = await pluginRoot(into)
+  return { root, manifest: await manifestOf(root) }
+}
+
 /** Whether `path` is `dir` or inside it, through any symlinks; nothing is inside a folder that is not there. */
 async function isInside(path: string, dir: string): Promise<boolean> {
   const real = await realpath(path)
@@ -44,15 +59,9 @@ export async function installPlugin(
     throw new KernelError('refused', '不能从模型库文件夹安装插件')
   const staging = await mkdtemp(join(tmpdir(), 'picreation-plugin-'))
   try {
-    let root = source
-    if ((await stat(source)).isFile()) {
-      await extract(source, staging)
-      root = await pluginRoot(staging)
-    }
-    const json: unknown = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'))
-    const result = readManifest(json)
-    if (!result.ok) throw new Error(`这不是能用的插件：${result.reason}`)
-    const { manifest } = result
+    const { root, manifest } = (await stat(source)).isFile()
+      ? await unpackPlugin(source, staging)
+      : { root: source, manifest: await manifestOf(source) }
     if (taken.has(manifest.id)) throw new Error(`已经有一个内置插件叫 ${manifest.id}`)
     const target = join(into, manifest.id)
     await rm(target, { recursive: true, force: true })

@@ -4,7 +4,7 @@
  * capability but runs with the user's rights. Only `grant` adds a record, and only the admin channel's
  * `plugins.consent` calls that, after the user confirmed natively or in a terminal; `revoke` drops one when the plugin
  * is removed. Built-in plugins and `--plugins` folders are trusted without a record: the plugin manager never asks
- * this about them.
+ * this about them, only about a catalog copy that replaces a built-in one.
  */
 import { readFile } from 'node:fs/promises'
 import { addedCapabilities, capabilitiesSchema, capabilityLines, type CapabilityLine, type Manifest } from '@picreation/plugin-api'
@@ -61,10 +61,12 @@ export class Trust {
    * What the user must allow before `manifest`'s plugin runs, or null when their consent stands: every capability
    * and its host code when nothing was allowed yet (no capabilities for a plugin that declares none, which still
    * runs), and afterwards only what the manifest adds to what was allowed, host code among it. A narrower manifest
-   * keeps the consent.
+   * keeps the consent. `bundled` is the built-in plugin a newer copy from the catalog replaces: what it declares
+   * counts as allowed until the user allows the copy.
    */
-  needsConsent(manifest: Manifest): Asked | null {
-    const record = this.#loaded()[manifest.id]
+  needsConsent(manifest: Pick<Manifest, 'id' | 'capabilities' | 'host'>, bundled?: Pick<Manifest, 'capabilities' | 'host'>): Asked | null {
+    const record =
+      this.#loaded()[manifest.id] ?? (bundled && { capabilities: bundled.capabilities ?? {}, host: bundled.host !== undefined })
     const capabilities = manifest.capabilities ?? {}
     const host = manifest.host !== undefined
     if (!record) return { capabilities: capabilityLines(capabilities), host }

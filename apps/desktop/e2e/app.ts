@@ -89,6 +89,12 @@ function display(): Promise<string> {
 const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM_HINT']
 
 /**
+ * Where a test's kernel reads the plugin catalog: a file in its home that is not there unless the test writes it, so no
+ * test asks the published catalog on the network.
+ */
+const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
+
+/**
  * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
  * It records no trace, so scripts outside a test can use it too; tests use `launch`.
  */
@@ -100,7 +106,14 @@ export async function start(home = newHome(), env: Record<string, string> = {}) 
   }
   return electron.launch({
     args: [appDir],
-    env: { ...base, PICREATION_HOME: home, PICREATION_MOCK_STEP_MS: '0', PICREATION_BACKEND: 'fake', ...env },
+    env: {
+      ...base,
+      PICREATION_HOME: home,
+      PICREATION_MOCK_STEP_MS: '0',
+      PICREATION_BACKEND: 'fake',
+      PICREATION_PLUGIN_CATALOG: catalogIn(home),
+      ...env,
+    },
   })
 }
 
@@ -119,6 +132,7 @@ export function startKernel(home: string, args: string[] = []): Promise<{ kernel
       join(workspace, 'packages/kernel/dist/cli.js'),
       ...['--data', join(home, 'user-data'), '--projects', join(home, 'projects')],
       ...['--web', join(workspace, 'apps/desktop/out/renderer'), '--builtin-plugins', join(workspace, 'plugins'), '--backend', 'fake'],
+      ...['--plugin-catalog', catalogIn(home)],
       ...args,
     ],
     { env: { ...process.env, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] },

@@ -3,6 +3,7 @@ import type { Broadcast, Invocation, ProjectDocument } from '@picreation/core'
 import type {
   BackendCatalog,
   Capability,
+  CapabilityLine,
   ComponentId,
   ContributionData,
   Cost,
@@ -199,9 +200,10 @@ export interface PluginInfo {
   /**
    * `off` is turned off by the user; `crashed` waits to restart after its process exited, and `struck` is left off
    * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code);
-   * `needs-consent` was installed, or updated to allow more, and runs nothing until the user allows it natively.
+   * `needs-consent` was installed, or updated to allow more, and runs nothing until the user allows it natively;
+   * `blocked` is a version the plugin catalog blocks, which runs nothing and cannot be turned on, `reason` saying why.
    */
-  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'needs-consent'
+  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'needs-consent' | 'blocked'
   reason?: string
   settings: PluginSetting[]
   credentials: CredentialInfo[]
@@ -228,6 +230,31 @@ export interface Plugins {
   plugins: PluginInfo[]
   /** Folders that look like plugins but cannot be used, or declarations of theirs that were left out, and why. */
   problems: { dir: string; reason: string }[]
+}
+
+/** A plugin the plugin catalog offers, against the copy on this machine. */
+export interface CatalogPlugin {
+  id: string
+  name: string
+  version: string
+  license?: string
+  /** Of its archive, in bytes. */
+  size: number
+  capabilities: CapabilityLine[]
+  /** The version on this machine, built in or installed. */
+  installed?: string
+  /** The catalog's version is newer than the one installed, and not blocked; never for a `--plugins` copy. */
+  update: boolean
+  /** What installing or updating to the catalog's version asks the user to allow beyond what they allowed. */
+  added: CapabilityLine[]
+  /** Why the catalog's version is blocked. */
+  blocked?: string
+}
+
+export interface PluginCatalogInfo {
+  plugins: CatalogPlugin[]
+  /** When the catalog in use was made; absent while none was read. */
+  generated?: string
 }
 
 /** What a plugin emitted for its pages with `context.events.emit(topic, payload)`. */

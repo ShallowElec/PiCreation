@@ -18,6 +18,7 @@ const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   off: '已停用',
   idle: '无需运行',
   'needs-consent': '需要确认后才能运行',
+  blocked: '已被插件目录封禁',
 }
 
 /**
@@ -56,7 +57,7 @@ export function PluginList({ store }: { store: Store }) {
                     {p.name}
                     <span className="badge">{p.builtIn ? '内置' : `v${p.version}`}</span>
                   </span>
-                  <small className={p.state === 'failed' || p.state === 'struck' || p.state === 'needs-consent' ? 'bad' : ''}>
+                  <small className={['failed', 'struck', 'needs-consent', 'blocked'].includes(p.state) ? 'bad' : ''}>
                     {[PLUGIN_STATE[p.state], p.reason, p.builtIn ? `v${p.version}` : p.id].filter(Boolean).join(' · ')}
                   </small>
                   <span className="links">

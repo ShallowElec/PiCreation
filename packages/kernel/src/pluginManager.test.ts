@@ -1,4 +1,6 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
@@ -13,6 +15,7 @@ import { EditSteps } from './editSteps'
 import { Logs } from './logs'
 import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
+import { PluginCatalog, type CatalogEntry } from './pluginCatalog'
 import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
@@ -121,7 +124,7 @@ export function activate(context) {
 async function start(
   sources = BACKENDS,
   options: Partial<PluginManagerOptions> = {},
-): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[] }> {
+): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[]; catalog: PluginCatalog }> {
   for (const [name, source] of Object.entries(sources)) {
     await mkdir(join(dir, 'plugins', name), { recursive: true })
     const manifest = {
@@ -156,6 +159,14 @@ async function start(
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const net = new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} })
   const components = new Components(join(data, 'components'), net, () => {})
+  const catalog = new PluginCatalog({
+    file: join(data, 'catalog.json'),
+    source: join(dir, 'published', 'catalog.json'),
+    publicKey: CATALOG_KEY.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+    net,
+    log: (level, message) => logs.add('kernel', level, message),
+    changed: () => void plugins?.load(),
+  })
   plugins = new PluginManager({
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
@@ -202,12 +213,40 @@ async function start(
     agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
+    catalog,
     ...options,
   })
   await plugins.load()
   const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
   await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
-  return { plugins, calls: attach.mock.lastCall![1], logs, events }
+  return { plugins, calls: attach.mock.lastCall![1], logs, events, catalog }
+}
+
+const CATALOG_KEY = generateKeyPairSync('ed25519')
+/** Catalogs published so far, so that each is made after the one before. */
+let published = 0
+
+/**
+ * Packs each plugin folder of `folders` beside a catalog, signed with CATALOG_KEY, that lists it as `edit` changes its
+ * entry and blocks `blocked`.
+ */
+async function publish(folders: string[], { blocked = [] as unknown[], edit = (entry: CatalogEntry) => entry } = {}): Promise<void> {
+  const out = join(dir, 'published')
+  await mkdir(out, { recursive: true })
+  const plugins: CatalogEntry[] = []
+  for (const folder of folders) {
+    const manifest = JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8')) as CatalogEntry
+    const name = `${manifest.id}-${manifest.version}.tar.gz`
+    execFileSync('tar', ['-czf', join(out, name), '-C', folder, '.'])
+    const bytes = await readFile(join(out, name))
+    const { id, version, capabilities } = manifest
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    plugins.push(edit({ id, name: manifest.name, version, capabilities, size: bytes.length, sha256, url: name }))
+  }
+  const generated = new Date(Date.UTC(2026, 0, 1) + ++published * 1000).toISOString()
+  const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, generated, plugins, blocked }))
+  await writeFile(join(out, 'catalog.json.sig'), sign(null, bytes, CATALOG_KEY.privateKey).toString('base64'))
+  await writeFile(join(out, 'catalog.json'), bytes)
 }
 
 function states(): Record<string, string> {
@@ -577,6 +616,161 @@ describe('PluginManager', () => {
       expect(plugins.pending('acme.tool').notices).not.toContain('允许后，插件会拿到已保存的凭据：API 密钥')
       await plugins.saveCredential('acme.tool', 'apiKey', 'sk-1')
       expect(plugins.pending('acme.tool').notices).toContain('允许后，插件会拿到已保存的凭据：API 密钥')
+    })
+
+    describe('from the catalog', () => {
+      it('a catalog plugin installs without the startup flag and waits for consent, not marked unreviewed', async () => {
+        const { plugins, catalog } = await start({})
+        await publish([await source('1.0.0', NET)])
+        await catalog.refresh()
+        expect(await plugins.installFromCatalog('acme.tool')).toBe('工具')
+        expect(stateOf()).toBe('needs-consent')
+        expect(plugins.pending('acme.tool').notices).not.toContain('未经目录审查')
+        await plugins.consent('acme.tool')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      })
+
+      it.each([
+        ['an archive whose SHA-256 is not the catalog’s', (e: CatalogEntry) => ({ ...e, sha256: '0'.repeat(64) }), 'SHA-256'],
+        ['another version than the catalog lists', (e: CatalogEntry) => ({ ...e, version: '1.0.1' }), '插件目录里列的是'],
+        ['other capabilities than the catalog lists', (e: CatalogEntry) => ({ ...e, capabilities: WIDER }), '权限'],
+      ])('%s installs nothing', async (_, edit, message) => {
+        const { plugins, catalog } = await start({})
+        await publish([await source('1.0.0', NET)], { edit })
+        await catalog.refresh()
+        await expect(plugins.installFromCatalog('acme.tool')).rejects.toThrow(message)
+        expect(stateOf()).toBeUndefined()
+        expect(await readdir(join(dir, 'data', 'installed-plugins')).catch(() => [])).toEqual([])
+        expect(await readdir(join(dir, 'data', 'plugin-staging'))).toEqual([])
+      })
+
+      it.each([
+        ['the same capabilities runs at once', NET, 'active'],
+        ['more capabilities waits for consent', WIDER, 'needs-consent'],
+      ])('an update asking for %s', async (_, capabilities, state) => {
+        const { plugins, catalog } = await start({})
+        await publish([await source('1.0.0', NET)])
+        await catalog.refresh()
+        await plugins.installFromCatalog('acme.tool')
+        await plugins.consent('acme.tool')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+        await publish([await source('2.0.0', capabilities)])
+        await catalog.refresh()
+        await plugins.updatePlugin('acme.tool')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe(state)
+        expect(plugins.info().plugins.find((p) => p.id === 'acme.tool')?.version).toBe('2.0.0')
+      })
+
+      it.each([
+        ['lacks the host file its manifest names', (at: string) => rm(join(at, 'host.mjs')), 'host host.mjs does not exist'],
+        [
+          'fails to activate',
+          (at: string) => writeFile(join(at, 'host.mjs'), `export function activate() { throw new Error('坏了') }`),
+          '新版本没有启动',
+        ],
+      ])('an update that %s leaves the previous version in place and running', async (_, breakIt, message) => {
+        const { plugins, catalog } = await start({})
+        await publish([await source('1.0.0', NET)])
+        await catalog.refresh()
+        await plugins.installFromCatalog('acme.tool')
+        await plugins.consent('acme.tool')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+        const broken = await source('2.0.0', NET)
+        await breakIt(broken)
+        await publish([broken])
+        await catalog.refresh()
+        await expect(plugins.updatePlugin('acme.tool')).rejects.toThrow(message)
+        expect(plugins.info().plugins.find((p) => p.id === 'acme.tool')?.version).toBe('1.0.0')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+        expect(await plugins.pluginCall('acme.tool', 'ping', [])).toBe('pong')
+      })
+
+      /** Installs acme.tool 1.0.0, declaring NET, from the catalog, and allows it. */
+      const installed = async (plugins: PluginManager, catalog: PluginCatalog) => {
+        await publish([await source('1.0.0', NET)])
+        await catalog.refresh()
+        await plugins.installFromCatalog('acme.tool')
+        await plugins.consent('acme.tool')
+      }
+      const inPluginsFolder = async (plugins: PluginManager) => {
+        await cp(await source('1.0.0', NET), join(dir, 'plugins', 'tool'), { recursive: true })
+        await plugins.load()
+      }
+      const BLOCKED = [{ id: 'acme.tool', versions: '2.0.0', reason: '含恶意代码' }]
+      const ALL = ['net', 'process', 'ui']
+
+      it.each([
+        ['not installed', async () => {}, [], { update: false, added: ALL }],
+        ['installed at an older version', installed, [], { installed: '1.0.0', update: true, added: ['process'] }],
+        [
+          'installed, its newer version blocked',
+          installed,
+          BLOCKED,
+          { installed: '1.0.0', update: false, added: ['process'], blocked: '含恶意代码' },
+        ],
+        ['in a --plugins folder', inPluginsFolder, [], { installed: '1.0.0', update: false, added: ALL }],
+      ])('the catalog lists version 2.0.0 of a plugin %s with whether it updates and what it adds', async (_, setup, blocked, listed) => {
+        const { plugins, catalog } = await start({})
+        await setup(plugins, catalog)
+        await publish([await source('2.0.0', WIDER)], { blocked })
+        await catalog.refresh()
+        const entry = plugins.catalog().plugins.find((p) => p.id === 'acme.tool')
+        expect(entry?.version).toBe('2.0.0')
+        const { installed: version, update, added, blocked: reason } = entry!
+        expect({ installed: version, update, added: added.map((l) => l.key).sort(), blocked: reason }).toEqual(listed)
+      })
+
+      it('a blocked plugin is stopped and cannot be turned on, and the others keep running', async () => {
+        const { plugins, calls, catalog } = await start(BACKENDS, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
+        const pid = await pidOf(calls)
+        await publish([], { blocked: [{ id: 'test.a', versions: '^1.0.0', reason: '含恶意代码' }] })
+        await catalog.refresh()
+        await expect.poll(() => states()['test.a'], { timeout: 10_000 }).toBe('blocked')
+        expect(plugins.running('test.a')).toBe(false)
+        expect(plugins.info().plugins.find((p) => p.id === 'test.a')?.reason).toBe('含恶意代码')
+        await expect(plugins.enable('test.a', true)).rejects.toMatchObject({ code: 'refused' })
+        expect(states()['test.a']).toBe('blocked')
+        expect(await pidOf(calls)).toBe(pid)
+      })
+
+      it('a newer catalog copy of a built-in plugin is used, and removing it brings back the bundled one', async () => {
+        const { plugins, catalog } = await start({ b: WAITS_FOR_MODELS }, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
+        const newer = join(dir, 'src', 'b')
+        await cp(join(dir, 'plugins', 'b'), newer, { recursive: true })
+        const manifest = JSON.parse(await readFile(join(newer, 'manifest.json'), 'utf8')) as Record<string, unknown>
+        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0' }))
+        await publish([newer])
+        await catalog.refresh()
+        await plugins.updatePlugin('test.b')
+        const b = () => plugins.info().plugins.find((p) => p.id === 'test.b')
+        await expect.poll(() => b()?.state, { timeout: 10_000 }).toBe('active')
+        expect(b()).toMatchObject({ version: '1.1.0', builtIn: false })
+        await plugins.remove('test.b')
+        await expect.poll(() => b()?.state, { timeout: 10_000 }).toBe('active')
+        expect(b()).toMatchObject({ version: '1.0.0', builtIn: true })
+      })
+
+      it('a catalog copy of a built-in plugin goes, with its consent, once the app comes with that version', async () => {
+        const { plugins, catalog, logs } = await start({ b: WAITS_FOR_MODELS }, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
+        const bundled = join(dir, 'plugins', 'b', 'manifest.json')
+        const newer = join(dir, 'src', 'b')
+        await cp(join(dir, 'plugins', 'b'), newer, { recursive: true })
+        const manifest = JSON.parse(await readFile(bundled, 'utf8')) as Record<string, unknown>
+        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0', capabilities: WIDER }))
+        await publish([newer])
+        await catalog.refresh()
+        await plugins.updatePlugin('test.b')
+        await plugins.consent('test.b')
+        const b = () => plugins.info().plugins.find((p) => p.id === 'test.b')
+        await expect.poll(() => b()?.state, { timeout: 10_000 }).toBe('active')
+        await writeFile(bundled, JSON.stringify({ ...manifest, version: '1.1.0' }))
+        await plugins.load()
+        expect(b()).toMatchObject({ version: '1.1.0', builtIn: true })
+        await expect(access(join(dir, 'data', 'installed-plugins', 'test.b'))).rejects.toMatchObject({ code: 'ENOENT' })
+        const records = JSON.parse(await readFile(join(dir, 'data', 'trust.json'), 'utf8')) as Record<string, unknown>
+        expect(records).not.toHaveProperty('test.b')
+        expect(logs.state().entries.filter((e) => e.level === 'warn')).toEqual([])
+      })
     })
 
     it.each([
