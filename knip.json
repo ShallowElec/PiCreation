@@ -6,7 +6,7 @@
       "ignoreBinaries": ["Xvfb"]
     },
     "apps/extension": {
-      "entry": ["src/popup.ts"]
+      "entry": ["src/popup.ts", "src/options.ts", "src/background.ts"]
     },
     "packages/agent": {
       "entry": ["**/*.test.ts"]

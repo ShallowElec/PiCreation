@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>发送到 PiCreation 的选项</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #e8e2d6;
+        --quiet: #a59f94;
+        --ground: #0e0c0a;
+        --raised: #1b1814;
+      }
+      body {
+        margin: 0;
+        background: var(--ground);
+        color: var(--ink);
+        font:
+          13px/1.6 system-ui,
+          sans-serif;
+      }
+      main {
+        padding: 14px 16px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+        color: var(--quiet);
+      }
+      ul {
+        display: grid;
+        gap: 6px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        border: 0;
+        border-radius: 6px;
+        background: var(--raised);
+        padding: 4px 10px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>记住的登录信息选择</h1>
+      <div id="decisions"></div>
+    </main>
+    <script type="module">
+      import { mount } from './options.ts'
+      void mount(document.querySelector('#decisions'))
+    </script>
+  </body>
+</html>
