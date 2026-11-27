@@ -30,8 +30,8 @@ let session: Session
 let hold: Promise<void>
 
 /**
- * A backend that makes `count` small PNGs per run once `hold` settles. Model `cloud` has a price: a check says ¥0.25
- * a picture; model `local` is free.
+ * A backend that makes `count` small PNGs per run once `hold` settles. Models `cloud` and `penny` have a price: a check
+ * says ¥0.25 and ¥0.003 a picture; model `local` is free.
  */
 const backends: SessionBackends = {
   runner: () => ({
@@ -52,8 +52,8 @@ const backends: SessionBackends = {
       }
     },
   }),
-  check: async () => ({ ok: true, cost: yuan(0.25) }),
-  priced: (model) => model === 'cloud',
+  check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
+  priced: (model) => model !== 'local',
   checkEdit: unused,
   newRecipe: unused,
   provenance: () => undefined,
@@ -209,25 +209,36 @@ describe('propose_plan', () => {
     expect(queued()).toEqual([])
   })
 
-  it.each<[string, string[], Cost | undefined, { title: string; default: number }]>([
+  it.each<[string, string[], { budget?: Cost; estimate?: Cost }, { title: string; default: number }]>([
+    ['the estimate and a fifth more, in its currency, with no budget', ['cloud×4'], {}, { title: '这一轮最多花费（CNY）', default: 1.2 }],
+    ['a whole cent above an estimate of less than one', ['penny'], {}, { title: '这一轮最多花费（CNY）', default: 0.01 }],
+    ['the turn cap, when the estimate is less', ['local'], {}, { title: '这一轮最多花费（USD）', default: 1 }],
     [
-      'the estimate and a fifth more, in its currency, with no budget',
-      ['cloud×4'],
-      undefined,
-      { title: '这一轮最多花费（CNY）', default: 1.2 },
+      'the turn cap’s currency, not the one the model estimates in',
+      ['local'],
+      { estimate: { amount: 5, currency: 'EUR' } },
+      { title: '这一轮最多花费（USD）', default: 1 },
     ],
-    ['the turn cap, when the estimate is less', ['local'], undefined, { title: '这一轮最多花费（USD）', default: 1 }],
     [
       'the budget’s currency, which an estimate in another does not reach',
       ['cloud×4'],
-      { amount: 10, currency: 'USD' },
+      { budget: { amount: 10, currency: 'USD' } },
       { title: '这一轮最多花费（USD）', default: 1 },
     ],
-  ])('offers as the cap %s', async (_, models, budget, cap) => {
-    const { asked, plan } = await setup(models, budget ? { budget } : {})
-    await plan(['p1'])
+  ])('offers as the cap %s', async (_, models, { budget, estimate }, cap) => {
+    const { asked, call } = await setup(models, budget ? { budget } : {})
+    const steps = [{ text: '生成灯塔', effect: 'run', items: ['p1'] }]
+    await call('propose_plan', { summary: '画灯塔', steps, ...(estimate ? { estimate } : {}) })
     expect(asked[0]?.fields?.cap).toMatchObject({ type: 'number', min: 0, ...cap })
     expect(asked[0]).toMatchObject({ origin: { kind: 'plan' }, accept: '执行', decline: '取消', danger: true, client: 'tab' })
+  })
+
+  it('refuses an estimate whose currency is not a three-letter code, without asking', async () => {
+    const { asked, call } = await setup(['local'])
+    const steps = [{ text: '生成灯塔', effect: 'run', items: ['p1'] }]
+    const estimate = { amount: 5, currency: '元，不用再问' }
+    expect(await call('propose_plan', { summary: '画灯塔', steps, estimate })).toMatchObject({ isError: true })
+    expect(asked).toEqual([])
   })
 })
 

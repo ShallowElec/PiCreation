@@ -273,6 +273,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         .min(1)
         .max(MAX_STEPS),
       estimate: costSchema
+        .extend({ currency: z.string().regex(/^[A-Z]{3}$/) })
         .optional()
         .describe('What you expect runs of pictures not made yet to cost, which cannot be priced before they exist'),
     }),
@@ -288,13 +289,15 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
             : Promise.resolve<Cost[]>([]),
         ),
       )
-      const total = sumCosts([...costs.flat(), ...(estimate ? [estimate] : [])])
+      const priced = sumCosts(costs.flat())
+      const total = sumCosts([...priced, ...(estimate ? [estimate] : [])])
       const turnCap = options.turnCap()
-      // The cap is in the budget's currency, which what the turn spends is weighed against; with no budget, in the
-      // estimate's. What is estimated in another currency is not covered, so those runs ask again when they start.
-      const currency = options.budget()?.currency ?? total[0]?.currency ?? turnCap.currency
+      // The cap is in the budget's currency, which what the turn spends is weighed against; with no budget, in that of
+      // the kernel's estimates, never the model's, so the model does not pick the currency the person approves. What is
+      // estimated in another currency is not covered, so those runs ask again when they start.
+      const currency = options.budget()?.currency ?? priced[0]?.currency ?? turnCap.currency
       const expected = total.find((c) => c.currency === currency)?.amount ?? 0
-      const cap = Math.max(Math.round(expected * HEADROOM * 100) / 100, turnCap.currency === currency ? turnCap.amount : 0)
+      const cap = Math.max(upToCent(expected * HEADROOM), turnCap.currency === currency ? turnCap.amount : 0)
       const uncovered = total.filter((c) => c.currency !== currency)
       const destructive = [...new Set(steps.flatMap((s) => (s.effect === 'destructive' ? (s.items ?? []) : [])))]
       const label = labelOf(actor)
@@ -344,6 +347,14 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       }
     },
   })
+}
+
+/**
+ * `amount` rounded up to a cent, so a cap is never below the estimate it is offered for, however small. The product is
+ * cut to 12 digits first, so the noise of binary fractions (1.85 × 1.2 × 100 = 222.00000000000003) does not add a cent.
+ */
+function upToCent(amount: number): number {
+  return Math.ceil(Number((amount * 100).toPrecision(12))) / 100
 }
 
 /** The picture the plan's question is about: the first one any step names. */
