@@ -4097,8 +4097,9 @@ input.frame-name {
 }
 
 .review-slot.current {
-  outline: 2px solid oklch(0.975 0.014 85 / 0.85);
-  outline-offset: 3px;
+  box-shadow:
+    0 0 36px oklch(0.975 0.014 85 / 0.42),
+    0 30px 90px oklch(0.04 0.006 60 / 0.7);
 }
 
 .review-slot img,
