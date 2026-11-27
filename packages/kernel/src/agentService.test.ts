@@ -64,7 +64,9 @@ const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =
 /**
  * A service over a project with fixture tools: `canvas_view` reads, `add_note` adds a note under the caller's turn,
  * `pay` puts 2 CNY for a run of the turn in the ledger, `ask_page` asks the turn's page as the spend gate does, without
- * the turn's signal. `reply` answers each question as it is asked.
+ * the turn's signal, and `hold` waits for `release`, taking no signal as the spend gate's weighing does, then pays as
+ * `pay` does. `reply`
+ * answers each question as it is asked.
  */
 async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => AskReply } = {}) {
   const grants = new Grants()
@@ -146,6 +148,29 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
       return { text: answer.action }
     },
   })
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  registry.register({
+    name: 'hold',
+    title: '等待',
+    description: 'Waits.',
+    effect: 'read',
+    input: none,
+    source: 'builtin',
+    async run(_args, ctx) {
+      await held
+      await ctx.session.ledger.add({
+        at: 0,
+        actor: ctx.actor,
+        turn: ctx.turn,
+        kind: 'run',
+        title: '生成',
+        cost: [{ amount: 2, currency: 'CNY' }],
+        estimated: false,
+      })
+      return { text: 'paid' }
+    },
+  })
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
@@ -179,7 +204,7 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
     await expect.poll(find).toBeDefined()
     return (await find())!
   }
-  return { agent, session: opened, asks, asked, plans, receipt }
+  return { agent, session: opened, asks, asked, plans, receipt, release }
 }
 
 describe('AgentService', () => {
@@ -235,6 +260,33 @@ describe('AgentService', () => {
     agent.abort({ client: 'tab' })
     expect(asks.pending()).toEqual([])
     expect((await receipt(turn)).outcome).toBe('aborted')
+  })
+
+  it('stopping a page stops every turn it runs, the one before its 新对话 included', async () => {
+    const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
+    const { agent, asks, receipt, release } = await setup({ models })
+    const before = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(async () => (await agent.state()).running.map((r) => r.status)).toEqual(['等待'])
+    agent.reset({ client: 'tab' })
+    const after = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    agent.abort({ client: 'tab' })
+    release()
+    expect([(await receipt(before.turn)).outcome, (await receipt(after.turn)).outcome]).toEqual(['aborted', 'aborted'])
+  })
+
+  it('a turn stopped by 新对话 that spends to its cap afterwards leaves the next turn and its questions alone', async () => {
+    const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
+    const { agent, session, asks, plans, receipt, release } = await setup({ models })
+    plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: { amount: 2, currency: 'CNY' }, destructive: [] })
+    const before = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(async () => (await agent.state()).running.map((r) => r.status)).toEqual(['等待'])
+    agent.reset({ client: 'tab' })
+    await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    release()
+    expect((await receipt(before.turn)).outcome).toBe('aborted')
+    expect(asks.pending()).toHaveLength(1)
   })
 
   it.each<[string, (agent: AgentService, other: Principal) => Promise<unknown>]>([

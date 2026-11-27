@@ -277,10 +277,12 @@ export class AgentService {
     return { turn: running.turn }
   }
 
-  /** Stops the turn of the calling page, if one runs, with the questions it put to that page. */
+  /**
+   * Stops the turns of the calling page with the questions they put to that page: after 新对话 the turn before it may
+   * still be ending while a new one runs.
+   */
   abort(caller: CallContext = {}): void {
-    const running = [...this.#turns.values()].find((r) => isOf(r, caller))
-    if (running) this.#stop(running)
+    for (const running of this.#turns.values()) if (isOf(running, caller)) this.#stop(running)
   }
 
   /** Starts the conversation of the calling page over, stopping its turn. */
@@ -559,7 +561,8 @@ export class AgentService {
     session.ledger.listen((entry) => {
       if (entry.turn === undefined) return
       const running = this.#turns.get(entry.turn)
-      if (running && !running.capped && this.#reached(running)) {
+      // A turn stopped already, as by 新对话, is not stopped again: its page's questions may be those of the next turn.
+      if (running && !running.stop.signal.aborted && this.#reached(running)) {
         running.capped = true
         this.#stop(running)
       }
