@@ -277,13 +277,15 @@ export class ComfyBackend implements Backend {
   }
 
   /**
-   * What `workflows` need of the ComfyUI `comfy` that it lacks: the node classes it has are read once for the server and
-   * the workflows' classes, and each class missing is matched to the pack the editor recorded for it, else, on the
-   * plugin's own ComfyUI, where packs can be installed, to the one the Registry knows.
+   * What `workflows` need of the ComfyUI `comfy` that it lacks: each class missing is matched to the pack the editor
+   * recorded for it, else, on the plugin's own ComfyUI, where packs can be installed, to the one the Registry knows. The
+   * node classes the server has are read again only while it lacks some, as a ComfyUI given the packs and started again
+   * keeps its address; a class it lacked before keeps the pack found for it, so the Registry is asked once.
    */
   async #need(comfy: Comfy, workflows: Workflow[], managed: boolean): Promise<Needs> {
     const key = JSON.stringify([comfy.base, managed, workflows.map((w) => [w.path, w.uses])])
-    if (this.#needs?.key === key) return this.#needs
+    const before = this.#needs?.key === key ? this.#needs : null
+    if (before && !before.missing.size) return before
     const classes = await comfy.classes(AbortSignal.timeout(LIST_TIMEOUT_MS))
     const missing = new Map<string, string[]>()
     const packs = new Map<string, { id: string; name: string; version: string }>()
@@ -296,9 +298,11 @@ export class ComfyBackend implements Backend {
         )
       for (const { type, pack } of lacks) if (pack) packs.set(type, { ...pack, name: pack.id })
     }
-    let unreached = false
+    const asked = new Set(before ? [...before.missing.values()].flat() : [])
+    for (const [type, pack] of before?.packs ?? []) if (!packs.has(type)) packs.set(type, pack)
+    let unreached = !!before?.unreached
     const nodes = managed ? this.#runner?.nodes : undefined
-    const unknown = new Set([...missing.values()].flat().filter((type) => !packs.has(type)))
+    const unknown = new Set([...missing.values()].flat().filter((type) => !packs.has(type) && !asked.has(type)))
     await Promise.all(
       [...unknown].map(async (type) => {
         const found = await nodes?.find(type).catch((error: unknown) => {

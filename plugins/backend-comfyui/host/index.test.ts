@@ -529,6 +529,23 @@ describe('the node packs a workflow lacks', () => {
     }
   })
 
+  it('runs the workflow once the user’s own ComfyUI started again at the same address with the pack', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    const path = join(folder, 'Video.json')
+    await writeFile(path, JSON.stringify(API))
+    const backend = await backendOn(fake.url, [folder])
+    const model = `workflow:${path}`
+    expect(backend.catalog().models.find((m) => m.id === model)?.note).toBe(
+      `缺少节点：VHS_VideoCombine — 请在 ${fake.url} 上的 ComfyUI 中安装`,
+    )
+    fake.nodes = { ...fake.nodes, VHS_VideoCombine: {} }
+    fake.play = playsOut(fake, OUTPUT)
+    await backend.generate(await requestFor({ model }), job().context)
+    expect(nodes(fake.queued[0]?.graph, 'VHS_VideoCombine')).toHaveLength(1)
+    await backend.refresh()
+    expect(backend.catalog().models.find((m) => m.id === model)?.note).toBe('工作流')
+  })
+
   it('removes an installed pack from the same list', async () => {
     const { backend, packs } = await lacking(API)
     yes = true
