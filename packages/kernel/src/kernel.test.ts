@@ -383,7 +383,7 @@ describe('a plugin command', () => {
 
   /**
    * A kernel with plugin test.notes, whose command addNote adds a node and addPair adds two; resolves once the plugin
-   * runs.
+   * runs. Command start adds a node and another once command release has run.
    */
   async function withNotes(dir: string) {
     const manifest = {
@@ -398,6 +398,8 @@ describe('a plugin command', () => {
         commands: [
           { id: 'addNote', title: '添加便签', effect: 'edit' },
           { id: 'addPair', title: '添加两张便签', effect: 'edit' },
+          { id: 'start', title: '先添加一张便签', effect: 'edit' },
+          { id: 'release', title: '再添加一张便签', effect: 'edit' },
         ],
       },
     }
@@ -405,6 +407,10 @@ describe('a plugin command', () => {
       const note = () => context.document.execute('node.create', { type: 'note', position: { x: 0, y: 0 }, params: {} })
       context.commands.register('addNote', note)
       context.commands.register('addPair', async () => { await note(); await note() })
+      let release
+      const later = new Promise((resolve) => { release = resolve })
+      context.commands.register('start', async () => { await note(); later.then(note) })
+      context.commands.register('release', () => release())
     }`
     await mkdir(join(dir, 'plugins/notes'), { recursive: true })
     await writeFile(join(dir, 'plugins/notes/manifest.json'), JSON.stringify(manifest))
@@ -444,6 +450,23 @@ describe('a plugin command', () => {
       await kernel.enablePlugin('test.notes', true)
       await running
       await kernel.runPluginCommand('test.notes.addNote')
+      await kernel.undo()
+      expect(Object.keys((await kernel.session()).document.nodes)).toHaveLength(1)
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps an edit made after its run has ended out of the step of that run', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withNotes(dir)
+    try {
+      await kernel.runPluginCommand('test.notes.start')
+      const late = new Promise<void>((resolve) => kernel.on('update', () => resolve()))
+      await kernel.runPluginCommand('test.notes.release')
+      await late
+      expect(Object.keys((await kernel.session()).document.nodes)).toHaveLength(2)
       await kernel.undo()
       expect(Object.keys((await kernel.session()).document.nodes)).toHaveLength(1)
     } finally {
