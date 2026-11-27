@@ -19,6 +19,8 @@ interface Family {
   limits?: Limits
   /** The family of the LoRAs it takes, when they are made for the model it was trained from. */
   loras?: string
+  /** What memory it needs, when it is more than a graphics card holds. */
+  needs?: string
 }
 
 const MP = 2 ** 20
@@ -29,12 +31,15 @@ const FAMILIES: Record<string, Family> = {
   sdxl: { name: 'SDXL', single: true },
   sd3: { name: 'SD 3' },
   flux: { name: 'Flux' },
-  // Its pipeline draws at about a megapixel by default; past about three, edits lose detail and drift.
+  // Its pipeline draws at about a megapixel by default; past about three, edits lose detail and drift. The server loads
+  // its folders in bfloat16 only, 54 GB of weights, which offloading keeps in system memory; the 38 GB transformer plus
+  // the server's 3 GB of headroom must fit in free GPU memory, or it runs layer by layer.
   'qwen-image-edit': {
     name: 'Qwen-Image-Edit',
     capabilities: ['instruct-edit'],
     limits: { pixels: { native: MP, max: 3 * MP } },
     loras: 'qwen-image',
+    needs: '需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢',
   },
 }
 
@@ -86,11 +91,10 @@ function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } |
   const family = FAMILIES[architecture]
   const task = TASK_MODELS[architecture]
   if (m.kind === 'model' && family && (m.format === 'folder' || (m.format === 'safetensors' && family.single))) {
-    const { capabilities, limits } = family
+    const { capabilities, limits, needs } = family
     const offers = { ...(capabilities ? { capabilities } : {}), ...(limits ? { limits } : {}) }
-    return {
-      model: { id: m.path, name: m.card.name, tiers: ['standard'], note: `${family.name} · ${gib(m.size)}`, ...offers, ...identity },
-    }
+    const note = [family.name, gib(m.size), ...(needs ? [needs] : [])].join(' · ')
+    return { model: { id: m.path, name: m.card.name, tiers: ['standard'], note, ...offers, ...identity } }
   }
   if (task && m.format === 'safetensors')
     return {

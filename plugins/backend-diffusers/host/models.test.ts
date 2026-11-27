@@ -103,4 +103,9 @@ describe('the models the server can load', () => {
     const [model] = choicesFrom([entry({ architecture: 'sdxl', card: { name: 'SDXL Turbo' } })]).models
     expect(model).toMatchObject({ id: '/m', name: 'SDXL Turbo', note: 'SDXL · 2.0 GB' })
   })
+
+  it('says what memory Qwen-Image-Edit needs, which is more than a graphics card holds', () => {
+    const [model] = choicesFrom([entry({ architecture: 'qwen-image-edit', format: 'folder', size: 54 * 2 ** 30 })]).models
+    expect(model!.note).toBe('Qwen-Image-Edit · 54.0 GB · 需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢')
+  })
 })
