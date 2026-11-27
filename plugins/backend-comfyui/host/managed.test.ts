@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { ModelEntry, ModelKind, ModelFormat } from '@picreation/plugin-api'
 import { ComfyBackend } from './index.ts'
-import { ENV, libraryFile, Managed, modelPaths, RELEASE, type Services } from './managed.ts'
+import { CHANNEL, ENV, LATEST, libraryFile, Managed, modelPaths, RELEASE, type Services } from './managed.ts'
 
 const sh = promisify(execFile)
 const entry = (path: string, kind: ModelKind, format: ModelFormat = 'safetensors', copies: string[] = []): ModelEntry => ({
@@ -94,7 +95,17 @@ interface Setup {
   startTimeoutMs?: number
   /** Holds the release's download until it resolves. */
   downloaded?: Promise<void>
+  /** The setting 版本 the user chose. */
+  channel?: 'stable' | 'preview'
 }
+
+/** The newest release the fake GitHub names, and its engine in the library. */
+const LATEST_TAG = 'v0.46.0'
+const PREVIEW = `comfyui:${LATEST_TAG}`
+const sha256 = async (file: string) =>
+  createHash('sha256')
+    .update(await readFile(file))
+    .digest('hex')
 
 /** Marks a release unpacked in the data folder, as an install of an earlier plugin left it. */
 async function unpacked(data: string, tag: string) {
@@ -126,7 +137,20 @@ async function prepared(setup: Setup = {}) {
     listeners: [] as (() => void)[],
     /** The environments asked for, and those derived. */
     asked: [] as string[],
-    derived: [] as { name: string; requirements: string[]; keep?: string[] }[],
+    derived: [] as { name: string; requirements: string[]; keep?: string[]; unpin?: string[] }[],
+    /** uv's reason when derived requirements cannot be resolved with the pins. */
+    conflict: undefined as string | undefined,
+  }
+  const github = { status: 200 }
+  /** The SHA-256 of each release archive downloaded, in order. */
+  const archives: string[] = []
+  const settings = {
+    values: { channel: setup.channel } as Record<string, unknown>,
+    listeners: [] as (() => void)[],
+    set(key: string, value: unknown) {
+      settings.values[key] = value
+      for (const listener of settings.listeners) listener()
+    },
   }
   // A node pack as the Registry packs it, which every download gives.
   const pack = join(dir, 'pack')
@@ -145,7 +169,7 @@ async function prepared(setup: Setup = {}) {
         return id === ENV || id.startsWith(`${ENV}+`) ? python : ''
       },
       install: async (id) => void env.installs.push(id),
-      derive: async (_, extra) => (env.derived.push(extra), { added: [] }),
+      derive: async (_, extra) => (env.derived.push(extra), env.conflict ? { conflict: env.conflict } : { added: [] }),
       onChange: (_, listener) => {
         env.listeners.push(listener)
         return () => {}
@@ -153,20 +177,29 @@ async function prepared(setup: Setup = {}) {
     },
     process: processes,
     net: {
-      fetch: async () => {
-        const answer = { downloadUrl: 'https://cdn.comfy.org/pack/node.zip' }
-        return { status: 200, headers: {}, body: new Uint8Array(), text: () => JSON.stringify(answer), json: () => answer as never }
+      fetch: async (url) => {
+        const latest = url === LATEST
+        const answer = latest ? { tag_name: LATEST_TAG } : { downloadUrl: 'https://cdn.comfy.org/pack/node.zip' }
+        const status = latest ? github.status : 200
+        return { status, headers: {}, body: new Uint8Array(), text: () => JSON.stringify(answer), json: () => answer as never }
       },
       download: async (_, file) => void (await mkdir(dirname(file), { recursive: true }), await sh('tar', ['-czf', file, '-C', pack, '.'])),
       env: async () => ({}),
       resolve: async (url) => url,
     },
-    settings: { get: () => undefined, onChange: () => () => {} },
+    settings: {
+      get: (key) => settings.values[key],
+      onChange: (listener) => {
+        settings.listeners.push(listener)
+        return () => {}
+      },
+    },
     downloads: {
       enqueue: async (wanted) => {
         asked.push(wanted)
         await mkdir(join(data, 'comfyui', '.downloads'), { recursive: true })
         await sh('tar', ['-czf', join(data, wanted.file), '-C', join(root, 'release'), '.'])
+        archives.push(await sha256(join(data, wanted.file)))
         return 'download'
       },
       finished: async () => setup.downloaded,
@@ -189,16 +222,23 @@ async function prepared(setup: Setup = {}) {
   managed = new Managed(services, setup)
   const work = join(data, 'work')
   const releases = join(data, 'comfyui', 'releases')
-  return { managed, services, data, work, asked, logs, library, env, releases, target: join(releases, RELEASE.tag) }
+  const target = join(releases, RELEASE.tag)
+  return { managed, services, data, work, asked, logs, library, env, releases, target, release, github, archives, settings }
 }
 
-/** Installs the pinned release and waits until it is the one in use. */
-async function install(runner: Managed) {
+/** Installs the release of engine `id`, the pinned one unless said, and waits until it is the one in use. */
+async function install(runner: Managed, id = 'comfyui') {
   const done = new Promise<void>((resolve) =>
-    runner.onChange(() => runner.state().items.some((i) => i.id === 'comfyui' && i.state === 'installed' && i.active) && resolve()),
+    runner.onChange(() => runner.state().items.some((i) => i.id === id && i.state === 'installed' && i.active) && resolve()),
   )
-  runner.download('comfyui')
+  runner.download(id)
   await done
+}
+
+/** Switches to the preview channel and waits until its release is offered. */
+async function preview(ready: Awaited<ReturnType<typeof prepared>>) {
+  ready.settings.set(CHANNEL, 'preview')
+  await expect.poll(() => ready.managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({ recommended: true })
 }
 
 /** The same, installed. */
@@ -298,7 +338,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(await managed.url(false)).toBe(url)
     expect(await managed.url(true)).not.toBe(url)
     const { profile } = managed.nodes.state()
-    expect(env.derived).toEqual([{ name: profile, requirements: ['imageio>=2'], keep: ['empty'] }])
+    expect(env.derived).toEqual([{ name: profile, requirements: ['imageio>=2'], keep: [] }])
     expect(env.asked.at(-1)).toBe(`${ENV}+${profile}`)
     expect(await readFile(join(work, 'paths.yaml'), 'utf8')).toContain(join(data, 'comfyui', 'nodes', profile))
   })
@@ -528,5 +568,106 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     const again = new Managed(ready.services)
     await again.start()
     expect(inUse(again)).toEqual(['comfyui:v0.1.0'])
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview channel', () => {
+  it('installs the newest release from its tag archive, marked unverified, in an environment derived for its requirements', async () => {
+    const ready = await prepared({ channel: 'preview' })
+    const { managed, asked, env, releases, work } = ready
+    await writeFile(join(ready.release, 'requirements.txt'), 'comfyui-frontend-package==1.60.0\ntorch\ntorchvision\nnumpy>=1.25.0\n')
+    await managed.start()
+    await expect.poll(() => managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({ state: 'available', recommended: true })
+    await install(managed, PREVIEW)
+    expect(asked).toEqual([expect.not.objectContaining({ sha256: expect.anything() as unknown })])
+    expect(asked).toMatchObject([{ urls: [`https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/${LATEST_TAG}.tar.gz`] }])
+    // PyTorch stays the build ComfyUI's environment has for this machine.
+    expect(env.derived).toMatchObject([
+      { requirements: ['comfyui-frontend-package==1.60.0', 'numpy>=1.25.0'], unpin: ['comfyui-frontend-package', 'numpy'] },
+    ])
+    await mkdir(work, { recursive: true })
+    await managed.url(true)
+    expect(await readFile(join(work, 'cwd'), 'utf8')).toBe(join(releases, LATEST_TAG))
+    expect(env.asked.at(-1)).toBe(`${ENV}+${env.derived[0]!.name}`)
+    expect(managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({
+      state: 'installed',
+      active: true,
+      note: `预览版 ${LATEST_TAG}：未经 PiCreation 验证`,
+    })
+  })
+
+  it('checks a preview downloaded again against the SHA-256 its archive had the first time', async () => {
+    const ready = await installed()
+    await preview(ready)
+    await install(ready.managed, PREVIEW)
+    await ready.managed.remove(PREVIEW)
+    await install(ready.managed, PREVIEW)
+    expect(ready.asked.at(-1)).toMatchObject({ sha256: ready.archives[1] })
+  })
+
+  it('refuses a preview whose requirements conflict with ComfyUI’s environment with uv’s reason, keeping the release in use', async () => {
+    const ready = await installed()
+    const { managed, env, releases } = ready
+    const url = await managed.url(true)
+    await writeFile(join(ready.release, 'requirements.txt'), 'comfyui-frontend-package==1.60.0\n')
+    env.conflict =
+      'Because you require comfyui-frontend-package==1.60.0 and torch==2.14.1+cu130, we can conclude that your requirements are unsatisfiable.'
+    await preview(ready)
+    managed.download(PREVIEW)
+    await expect.poll(() => managed.state().items.find((i) => i.id === PREVIEW)?.state).toBe('failed')
+    expect(managed.state().items.find((i) => i.id === PREVIEW)?.problem).toContain(env.conflict)
+    expect(inUse(managed)).toEqual(['comfyui'])
+    expect(await managed.url(true)).toBe(url)
+    expect(await readdir(releases)).toEqual([RELEASE.tag])
+  })
+
+  it('starts the pinned release again once switched back to stable, keeping the preview to go back to', async () => {
+    const ready = await installed()
+    const { managed, releases, work, target } = ready
+    await preview(ready)
+    await install(managed, PREVIEW)
+    await managed.url(true)
+    ready.settings.set(CHANNEL, 'stable')
+    await expect.poll(() => inUse(managed)).toEqual(['comfyui'])
+    await managed.url(true)
+    expect(await readFile(join(work, 'cwd'), 'utf8')).toBe(target)
+    expect(await readdir(releases)).toContain(LATEST_TAG)
+  })
+
+  /** Leaves `tag` as a preview install left it: unpacked, its archive's SHA-256 and requirements recorded. */
+  async function previewed(data: string, tag: string, sha256: string) {
+    await unpacked(data, tag)
+    const releases = { [tag]: { sha256, requirements: ['numpy>=1.25.0'] } }
+    await writeFile(join(data, 'comfyui', 'previews.json'), JSON.stringify({ releases }))
+  }
+
+  it('runs a preview of the tag the plugin now pins, whose archive had the pinned SHA-256, in ComfyUI’s environment', async () => {
+    const ready = await prepared()
+    await previewed(ready.data, RELEASE.tag, RELEASE.sha256)
+    await ready.managed.start()
+    await mkdir(ready.work, { recursive: true })
+    await ready.managed.url(true)
+    expect(ready.env.asked.at(-1)).toBe(ENV)
+    expect(ready.env.derived).toEqual([])
+    expect(ready.managed.state().items).toMatchObject([{ id: 'comfyui', state: 'installed', active: true }])
+  })
+
+  it('downloads the pinned release again over a preview of its tag whose archive had another SHA-256', async () => {
+    const ready = await prepared()
+    await previewed(ready.data, RELEASE.tag, 'a'.repeat(64))
+    await ready.managed.start()
+    expect(ready.managed.state().items).toMatchObject([{ id: 'comfyui', state: 'available' }])
+    await install(ready.managed)
+    expect(ready.asked).toMatchObject([{ urls: [RELEASE.url], sha256: RELEASE.sha256 }])
+    await mkdir(ready.work, { recursive: true })
+    await ready.managed.url(true)
+    expect(ready.env.asked.at(-1)).toBe(ENV)
+  })
+
+  it('says the newest release could not be looked up', async () => {
+    const ready = await prepared({ channel: 'preview' })
+    ready.github.status = 503
+    await ready.managed.start()
+    await expect.poll(() => ready.managed.state().problem).toBe('没能查到 ComfyUI 的最新版本，显示的是上次查到的')
   })
 })
