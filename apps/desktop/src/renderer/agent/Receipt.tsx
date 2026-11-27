@@ -11,6 +11,7 @@ import { readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { client } from '../bridge'
 import * as icon from '../icons'
+import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { costsText, receiptLine } from './receipt'
 import { repairEstimate, type Failing } from './repair'
@@ -35,7 +36,7 @@ export function RepairLink({ store, plugin }: { store: Store; plugin: Failing })
   if (!offered) return null
   if (signedOut)
     return (
-      <button className="link" onClick={() => store.set({ settingsAt: { section: 'agent' } })}>
+      <button className="link" onClick={() => store.set({ place: placeAt('agent') })}>
         先登录模型提供方，再让 Agent 修复
       </button>
     )

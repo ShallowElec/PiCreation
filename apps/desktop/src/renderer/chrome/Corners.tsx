@@ -2,9 +2,11 @@
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
  * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups, saved views), the
- * search, the agent, the queue, models, the model sites, downloads while there are any, the log and settings, who else
- * has the project open while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row,
- * and the agent's line (agent/PromptLine.tsx) takes the row's place. The row is that menu's entries in the
+ * search, the agent, the queue, the four places beside the canvas (the model library, engines and platforms, plugins,
+ * settings; places/Stage.tsx), the model sites, downloads while there are any, the log, who else has the project open
+ * while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row, and the agent's
+ * line (agent/PromptLine.tsx) takes the row's place. In a place the star leads back to the canvas, and so does any item
+ * that acts on the canvas, before it acts. The row is that menu's entries in the
  * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
  * stays visible folded: the way back out of depth, and a mark on the star while pictures are being made or have
  * failed, while a question waits for an answer in its card (ask/AskCard.tsx), or while a provider plugin an agent wrote
@@ -29,6 +31,7 @@ import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
 import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
+import { CANVAS, PLACE_NAMES, placeAt } from '../places/places'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
@@ -42,7 +45,6 @@ import { Flyout } from './Flyout'
 import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
 import { SearchPanel } from './SearchPanel'
-import { SettingsCard } from './settings/SettingsCard'
 import { SitesFlyout } from './SitesFlyout'
 
 /** The panels, each by the command of the row item that opens it. */
@@ -64,6 +66,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
   const [carded, setCarded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
+  const [agentOpen, setAgentOpen] = useState(false)
   const [imported, setImported] = useState(act.importedReport)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
@@ -84,26 +87,23 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair || p.update))
   const starTip = asking ? '菜单 · 有询问等待回答' : repair ? '菜单 · 有插件需要处理' : '菜单'
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
-  const [card, setCard] = useState<string | null>(null)
   const backend = useStore(store, (s) => s.backend)
-  const openCard = (section: string) => {
-    setPanel(null)
-    setCard(section)
-  }
+  const place = useStore(store, (s) => s.place.place)
+  const away = place !== 'canvas'
+  const go = (section: string) => store.set({ place: placeAt(section) })
   const close = () => setPanel(null)
-  const settingsAt = useStore(store, (s) => s.settingsAt)
+  // A panel or the agent's line is about the canvas, which a place slides out of view.
   useEffect(() => {
-    if (!settingsAt) return
+    if (!away) return
     setPanel(null)
-    setCard(settingsAt.section)
-  }, [settingsAt])
+    setAgentOpen(false)
+  }, [away])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (!openLogs) return
     setPanel('logs')
     store.set({ openLogs: false })
   }, [openLogs, store])
-  const [agentOpen, setAgentOpen] = useState(false)
   const closeAgent = useCallback(() => setAgentOpen(false), [])
   const agentField = useRef<HTMLInputElement>(null)
   const openAgent = useStore(store, (s) => s.openAgent)
@@ -204,20 +204,26 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.Export />,
       onClick: (e) => openDelivery(store, 'export', 'liked', e.currentTarget),
     },
-    models: {
-      label: backend.ready ? '引擎与模型' : `引擎与模型 · ${backend.problem ?? '不可用'}`,
-      icon: <icon.Models />,
-      // Without an engine nothing runs, so that is where it opens until one is in use.
-      onClick: () => openCard(backend.library?.items.some((i) => i.kind === 'engine' && i.active) === false ? 'engine' : 'models'),
-      on: card === 'models' || card === 'engine',
+    models: { label: PLACE_NAMES.models, icon: <icon.Models />, onClick: () => go('models'), on: place === 'models' },
+    engines: {
+      label: backend.ready ? PLACE_NAMES.engines : `${PLACE_NAMES.engines} · ${backend.problem ?? '不可用'}`,
+      icon: <icon.Engine />,
+      onClick: () => go('engine'),
+      on: place === 'engines',
       ...(backend.ready ? {} : { mark: '!' }),
+    },
+    plugins: {
+      label: repair ? `${PLACE_NAMES.plugins} · 有插件需要处理` : PLACE_NAMES.plugins,
+      icon: <icon.Plugin />,
+      onClick: () => go('plugins'),
+      on: place === 'plugins',
+      ...(repair ? { mark: '!' } : {}),
     },
     sites: { label: '模型网站', icon: <icon.Globe />, onClick: () => toggle('sites'), on: panel === 'sites' },
     downloads: {
       label: downloading ? `下载 · ${downloading} 项进行中` : stalled ? '下载 · 有任务失败' : '下载',
       icon: <icon.Download />,
-      onClick: () => openCard('downloads'),
-      on: card === 'downloads',
+      onClick: () => go('downloads'),
       ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
     },
     logs: {
@@ -232,13 +238,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.People />,
       mark: String(present.length),
     },
-    settings: {
-      label: repair ? '设置 · 有插件需要处理' : '设置',
-      icon: <icon.Settings />,
-      onClick: () => openCard(repair ? 'plugins' : 'general'),
-      on: card !== null && card !== 'models' && card !== 'engine' && card !== 'downloads',
-      ...(repair ? { mark: '!' } : {}),
-    },
+    settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => go('general'), on: place === 'settings' },
   }
   const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
     const id = contributionId(command)
@@ -270,9 +270,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         <button
           className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair ? ' marked' : ''}`}
           aria-expanded={unfolded}
-          aria-label={starTip}
-          data-tip={unfolded ? undefined : starTip}
+          aria-label={away ? '回到画布' : starTip}
+          data-tip={away ? '回到画布 Esc' : unfolded ? undefined : starTip}
           onClick={() => {
+            if (away) return store.set({ place: CANVAS })
             setUnfolded(!unfolded)
             setPanel(null)
             setAgentOpen(false)
@@ -280,7 +281,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         >
           <icon.Star size={22} />
         </button>
-        {open && (
+        {open && !away && (
           <button className="icon-button" aria-label="回到画布" data-tip="回到画布 Esc" onClick={() => view.closeDepth()}>
             <icon.Back />
           </button>
@@ -290,7 +291,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           open={agentOpen}
           close={closeAgent}
           field={agentField}
-          covered={carded || panel !== null || imported !== null}
+          covered={carded || panel !== null || imported !== null || away}
         />
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
           {row.map((item, i) =>
@@ -314,7 +315,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
                 aria-expanded={item.on}
                 disabled={item.disabled}
                 tabIndex={unfolded ? undefined : -1}
-                onClick={item.onClick}
+                onClick={(e) => {
+                  if (away && !PLACE_ITEMS.has(item.key)) store.set({ place: CANVAS })
+                  item.onClick?.(e)
+                }}
               >
                 {item.icon}
                 {item.mark && <span className="mark">{item.mark}</span>}
@@ -336,19 +340,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           </Flyout>
         )}
         {/* It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. */}
-        {!carded && !panel && imported && <ImportNotice report={imported} close={() => setImported(null)} />}
+        {!carded && !panel && !away && imported && <ImportNotice report={imported} close={() => setImported(null)} />}
       </div>
-      {card && (
-        <SettingsCard
-          store={store}
-          section={card}
-          onSection={setCard}
-          onClose={() => {
-            setCard(null)
-            store.set({ settingsAt: null })
-          }}
-        />
-      )}
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>
@@ -358,6 +351,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     </>
   )
 }
+
+/** The row's items that open a place, or a section of one; every other acts on the canvas. */
+const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'downloads'])
 
 function Item({
   children,

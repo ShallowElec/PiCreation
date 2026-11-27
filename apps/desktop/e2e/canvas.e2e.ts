@@ -500,7 +500,7 @@ test('zoomed out to half, a picture still offers its port, and a line dragged on
   }
 })
 
-test('the settings card unfolds from the star, keeps a change after a restart, and folds away with Escape', async () => {
+test('settings open from the star, keep a change after a restart, and leave with Escape', async () => {
   const home = newHome()
   const first = await launch(home)
   try {
@@ -512,7 +512,7 @@ test('the settings card unfolds from the star, keeps a change after a restart, a
     await window.locator('.pref', { hasText: '星空背景' }).getByRole('radio', { name: '隐藏' }).click()
     await expect(window.locator('canvas.sky')).toHaveCount(0)
     await window.keyboard.press('Escape')
-    await expect(window.locator('.settings')).toHaveCount(0)
+    await expect(window.locator('.place')).toHaveCount(0)
   } finally {
     await first.close()
   }
@@ -538,7 +538,7 @@ test('with the 3D view off, a picture keeps its details in tabs under its bar, a
       .getByRole('radio', { name: '关', exact: true })
       .click()
     await window.keyboard.press('Escape')
-    await expect(window.locator('.settings')).toHaveCount(0)
+    await expect(window.locator('.place')).toHaveCount(0)
     await makePicture(window, [0.5, 0.3], '海边')
     await node(window, '海边').click()
     await expect(window.getByRole('tab')).toHaveText([/^采样/, /^LoRA/, /^模型/, /^输入/, /^流程/])

@@ -1,6 +1,7 @@
 /**
  * The settings sections, in navigation order: the app's, a component file plus one entry here each, then the ones
- * plugins declare (`settingsSections`). The card builds its navigation and pages from these alone.
+ * plugins declare (`settingsSections`). Each belongs to one of the places beside the canvas (places/places.ts), which
+ * builds its section list and pages from these alone.
  */
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
@@ -33,7 +34,7 @@ import { Storage } from './Storage'
 export const GROUPS = ['偏好设置', '生成', '扩展', '应用']
 
 export interface SectionDef {
-  /** What `settingsAt` names to open the section: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
+  /** What `placeAt` names to open the section: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
   id: string
   group: string
   name: string
@@ -94,18 +95,18 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: Agent,
   },
   {
-    id: 'external-agents',
-    group: '扩展',
-    name: '外部 Agent',
-    intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
-    Component: ExternalAgents,
-  },
-  {
     id: 'plugins',
     group: '扩展',
     name: '插件',
     intro: '为 PiCreation 增加后端、引擎与功能。从插件目录安装，确认它要用的权限后运行。',
     Component: PluginList,
+  },
+  {
+    id: 'external-agents',
+    group: '扩展',
+    name: '外部 Agent',
+    intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
+    Component: ExternalAgents,
   },
   { id: 'storage', group: '应用', name: '存储', intro: '项目文件的存放位置。', Component: Storage },
   {
@@ -165,8 +166,3 @@ export function useSections(store: Store): Sections {
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
 export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
-
-/** The section with this id; an unknown id opens the first section rather than an empty card. */
-export function sectionOf(sections: Sections, id: string): SectionDef {
-  return sections.find((s) => s.id === id) ?? sections[0]
-}

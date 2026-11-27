@@ -1,5 +1,5 @@
 /**
- * What holds the keyboard over the canvas: the settings and delivery cards, the file browser, a question. The canvas's
+ * What holds the keyboard over the canvas: a place beside it, the delivery card, the file browser, a question. The canvas's
  * keys rest while anything holds it. These open over each other and close in any order, so each takes back only its
  * own hold, and Escape belongs to one of them at a time.
  */

@@ -1,41 +1,68 @@
-import { expect, test } from '@playwright/test'
-import { launch } from './app'
+import { expect } from '@playwright/test'
+import { cameraOf, launch, test } from './app'
 
-/** Every section of the settings card, in the order its side list shows them. */
-const SECTIONS = [
-  '通用',
-  '外观与动画',
-  '新建图片',
-  '快捷键',
-  '引擎',
-  '模型',
-  '下载',
-  '网站',
-  '运行环境',
-  'Agent',
-  '外部 Agent',
-  '插件',
-  '存储',
-  '分享',
-  '远程访问',
-  '关于与更新',
+/** Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them. */
+const PLACES: [string, string[]][] = [
+  ['模型库', ['模型', '下载', '网站']],
+  ['引擎与平台', ['引擎', '运行环境']],
+  ['插件', ['插件', '外部 Agent']],
+  ['设置', ['通用', '外观与动画', '新建图片', '快捷键', 'Agent', '存储', '分享', '远程访问', '关于与更新']],
 ]
 
-test('every settings section opens from its entry and shows its heading', async () => {
+test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     await window.getByRole('button', { name: '菜单' }).click()
-    await window.getByRole('button', { name: '设置', exact: true }).click()
-    const card = window.getByRole('dialog', { name: '设置' })
-    await expect(card.locator('nav').getByRole('button')).toHaveText(SECTIONS)
-    for (const name of SECTIONS) {
-      await test.step(name, async () => {
-        await card.locator('nav').getByRole('button', { name, exact: true }).click()
-        await expect(card.getByRole('heading', { level: 2, name, exact: true })).toBeVisible()
+    for (const [place, sections] of PLACES) {
+      await test.step(place, async () => {
+        await window.locator('.unfold').getByRole('button', { name: place, exact: true }).click()
+        const page = window.getByRole('region', { name: place })
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(place)
+        await expect(page.locator('nav').getByRole('button')).toHaveText(sections)
+        for (const name of sections) {
+          await page.locator('nav').getByRole('button', { name, exact: true }).click()
+          await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible()
+        }
       })
     }
+  } finally {
+    await app.close()
+  }
+})
+
+test('settings slide the canvas off the window with nothing laid over it, and Escape slides it back as it was', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const canvas = window.locator('.canvas')
+    await canvas.waitFor()
+    const [w = 0, h = 0] = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move(w / 2, h / 2)
+    await window.mouse.wheel(0, -200)
+    // The wheel's zoom eases in; the camera is where it ends once two looks apart find it in the same place.
+    let camera = await cameraOf(window)
+    await expect
+      .poll(async () => {
+        const before = camera
+        camera = await cameraOf(window)
+        return before.z !== 1 && JSON.stringify(camera) === JSON.stringify(before)
+      })
+      .toBe(true)
+
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await expect.poll(() => place.boundingBox()).toEqual({ x: 0, y: 0, width: w, height: h })
+    const box = await canvas.boundingBox()
+    expect(box && box.x + box.width).toBeLessThanOrEqual(0)
+    await expect(window.locator('.settings-scrim')).toHaveCount(0)
+
+    await window.keyboard.press('Escape')
+    await expect(place).toHaveCount(0)
+    await expect.poll(() => canvas.boundingBox()).toEqual({ x: 0, y: 0, width: w, height: h })
+    expect(await cameraOf(window)).toEqual(camera)
   } finally {
     await app.close()
   }

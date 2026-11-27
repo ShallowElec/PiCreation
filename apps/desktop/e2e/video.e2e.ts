@@ -126,18 +126,17 @@ test('interpolating a video doubles its frame rate', async () => {
   }
 })
 
-/** Sets each project's budget to `amount` yuan in settings, and closes them. */
+/** Sets each project's budget to `amount` yuan in 引擎与平台, and goes back to the canvas. */
 async function setBudget(window: Page, amount: string) {
   await window.locator('.canvas').waitFor()
   await window.getByRole('button', { name: '菜单' }).click()
-  await window.getByRole('button', { name: '设置', exact: true }).click()
-  await window.getByRole('button', { name: '引擎', exact: true }).click()
+  await window.getByRole('button', { name: '引擎与平台', exact: true }).click()
   const budget = window.locator('.pref', { hasText: '项目预算' })
   await budget.getByRole('radio', { name: 'CNY' }).click()
   await budget.getByLabel('预算金额').fill(amount)
   await budget.getByLabel('预算金额').press('Enter')
   await window.keyboard.press('Escape')
-  await expect(window.locator('.settings')).toHaveCount(0)
+  await expect(window.locator('.place')).toHaveCount(0)
 }
 
 test('asks before a new video that would take the project past its budget with another under way, and queues it once told to', async () => {

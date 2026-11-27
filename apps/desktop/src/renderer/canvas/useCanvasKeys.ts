@@ -68,7 +68,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const k = latest.current
-      // Settings or the comparison over the canvas: the keys are theirs.
+      // A place, a card or the comparison holds the keys while it shows.
       if (covered() || k.comparing) return
       const binding = matchKey(e, k.context, k.keymap)
       const app = binding?.plugin === APP

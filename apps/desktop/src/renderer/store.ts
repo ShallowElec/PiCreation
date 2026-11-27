@@ -28,6 +28,7 @@ import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/a
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, client, onConnection, start } from './bridge'
+import { CANVAS, type Where } from './places/places'
 import { shell } from './shell'
 import { toast } from './toast'
 
@@ -77,8 +78,8 @@ export interface State {
   openSearch: boolean
   /** The user asked for the library, the sky of every project above the open one; the canvas flies there and back. */
   library: boolean
-  /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
-  settingsAt: { section: string; plugin?: string } | null
+  /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
+  place: Where
   /** The plugins the page is installing from the plugin catalog, until the kernel answers; see `installFromCatalog`. */
   installing: ReadonlySet<string>
   /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
@@ -190,7 +191,7 @@ export class Store {
       search: '',
       openSearch: false,
       library: false,
-      settingsAt: null,
+      place: CANVAS,
       installing: new Set(),
       openLogs: false,
       focus: NO_FOCUS,

@@ -8,6 +8,7 @@ import { View } from './canvas/view'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
 import { motionOff, setMotion } from './motion'
+import { Stage } from './places/Stage'
 import { keepPluginModules } from './plugins/load'
 import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
@@ -18,7 +19,9 @@ function App({ store }: { store: Store }) {
   const online = useStore(store, (s) => s.online)
   return (
     <>
-      <Canvas store={store} view={view} navigation={navigation} />
+      <Stage store={store}>
+        <Canvas store={store} view={view} navigation={navigation} />
+      </Stage>
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser />
       {!online && <p className="offline">与内核的连接断开了，正在重连…</p>}

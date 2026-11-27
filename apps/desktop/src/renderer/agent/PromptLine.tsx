@@ -11,6 +11,7 @@ import * as act from '../actions'
 import { api, client } from '../bridge'
 import { isEnter } from '../keys'
 import { duration } from '../motion'
+import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
 import { ReceiptCard } from './Receipt'
 import { shownReceipt, spendText, walk } from './receipt'
@@ -89,7 +90,7 @@ export function PromptLine({
                 className="link"
                 onClick={() => {
                   close()
-                  store.set({ settingsAt: { section: 'agent' } })
+                  store.set({ place: placeAt('agent') })
                 }}
               >
                 去设置

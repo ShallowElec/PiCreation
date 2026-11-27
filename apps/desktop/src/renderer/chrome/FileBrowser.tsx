@@ -101,7 +101,7 @@ function Browser({ request }: { request: Request }) {
     if (el) el.scrollLeft = el.scrollWidth
   }, [folder])
 
-  // While open, the browser owns the keyboard: Escape cancels, and nothing reaches the canvas or the card under it.
+  // While open, the browser owns the keyboard: Escape cancels, and nothing reaches the canvas or the place it opened from.
   useEffect(() => {
     const release = holdModal('files')
     const key = (e: KeyboardEvent) => {
