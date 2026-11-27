@@ -652,6 +652,25 @@ describe('tokens and their scopes', () => {
     expect([got, (body as { code?: string } | null)?.code]).toEqual([status, code])
   })
 
+  // Past the scope check, calls on a site or an offer the kernel does not have answer as such, never forbidden.
+  it.each([
+    ['siteRules', [], true],
+    ['siteStep', ['acme', 'https://acme.invalid/m/1', {}], true],
+    ['siteOffer', ['https://acme.invalid/m/1'], true],
+    ['downloadModel', [{ offer: 'o', files: ['f'] }], true],
+    ['captureDownload', [{ site: 'acme', page: 'p', url: 'u', filename: 'f' }], true],
+    ['session', [], false],
+    ['saveCredential', ['acme.keys-only', 'token', 'x'], false],
+    ['installPlugin', ['/nowhere'], false],
+    ['reproduceExample', ['o', 0], false],
+    ['clearSiteLogin', ['acme'], false],
+    ['devices', [], false],
+  ] as const)('a sites-scoped token reaches only the sites calls: %s', async (name, args, reaches) => {
+    const { token } = await makeToken(['sites'])
+    const { body } = await callAs(token, name, ...args)
+    expect((body as { code?: string } | null)?.code === 'forbidden').toBe(!reaches)
+  })
+
   it('lets a viewer load pictures and events, but not upload one', async () => {
     const { token } = await makeToken([...ROLES.viewer])
     const { id } = (await (await fetch(`${base}/assets`, { method: 'POST', headers: auth, body: PNG })).json()) as { id: string }
@@ -930,6 +949,7 @@ describe('the MCP endpoint', () => {
 describe('pairing a device', () => {
   const HOUR = 60 * 60 * 1000
   const html = { accept: 'text/html' }
+  const EXTENSION = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
   /** Posts `code` from the pairing page's form, a digit to a box, as a browser does. */
   const post = (code: string, at = base) => {
     const form = new URLSearchParams([...code].map((digit) => ['code', digit]))
@@ -961,6 +981,45 @@ describe('pairing a device', () => {
     expect(session.principal).toEqual({ name: '我的手机', kind: 'device', scopes: ['view'] })
     expect((await post(code)).status).toBe(400)
   })
+
+  it('gives the browser extension, posting the code as JSON from its origin, a token of the code’s scopes', async () => {
+    const { code } = (await kernel.admin('pair.start', [{ scopes: ['sites'], ttlMs: null }])) as { code: string }
+    const pairing = (origin: string) =>
+      fetch(`${base}/pair`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ code, name: '浏览器扩展' }),
+      })
+    const res = await pairing(EXTENSION)
+    const { token, expiresAt } = (await res.json()) as { token: string; expiresAt: number | null }
+    expect([res.status, res.headers.get('access-control-allow-origin'), res.headers.get('set-cookie'), expiresAt]).toEqual([
+      200,
+      EXTENSION,
+      null,
+      null,
+    ])
+    expect([(await callAs(token, 'siteRules')).status, (await callAs(token, 'session')).status]).toEqual([200, 403])
+    expect((await pairing(EXTENSION)).status).toBe(400)
+  })
+
+  it.each([
+    [EXTENSION, '/pair', true],
+    [EXTENSION, '/rpc/siteStep', true],
+    ['moz-extension://0b8c5e2a-3f1d-4c7e-9a61-2d4f8e0b7c13', '/rpc/downloadModel', true],
+    [EXTENSION, '/rpc/saveCredential', false],
+    [EXTENSION, '/rpc/session', false],
+    ['https://civitai.com', '/rpc/siteStep', false],
+    ['https://civitai.com', '/pair', false],
+  ])(
+    'lets a browser extension, and no site, read pairing and the sites calls across origins: %s asking %s',
+    async (origin, path, allowed) => {
+      const res = await fetch(`${base}${path}`, {
+        method: 'OPTIONS',
+        headers: { origin, 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization, content-type' },
+      })
+      expect(res.headers.get('access-control-allow-origin')).toBe(allowed ? origin : null)
+    },
+  )
 
   it('limits pairing attempts per address to 10 a minute', async () => {
     const own = await serve(kernel, { host: '127.0.0.1', port: 0 })

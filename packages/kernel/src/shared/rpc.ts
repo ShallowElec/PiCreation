@@ -3,7 +3,7 @@
  * client, the kernel's handlers, the HTTP routes and the checking of arguments all follow from that one definition.
  */
 import { z } from 'zod'
-import type { Principal, Scope } from './auth'
+import type { Needs, Principal } from './auth'
 
 /** Why a call failed, from a closed set a client can act on; each stands for one HTTP status. */
 export type ErrorCode = 'invalid' | 'forbidden' | 'not-found' | 'conflict' | 'refused' | 'unavailable' | 'internal'
@@ -43,7 +43,7 @@ type Schemas = readonly z.ZodType[]
 
 export interface CallDef<A extends Schemas = Schemas, R = unknown> {
   /** What the caller's token must allow; required, so no call is left open by forgetting it. */
-  readonly scope: Scope
+  readonly scope: Needs
   readonly args: z.ZodTuple<A, null>
   /** Never set: it carries the result's type. */
   readonly result?: R
@@ -71,7 +71,7 @@ export type Handlers<T extends CallTable> = {
  * `call('manage', z.string(), absolutePath('项目文件夹')).returns<void>()`: a call that needs the scope `manage`, takes
  * two arguments and answers nothing.
  */
-export function call<const A extends Schemas>(scope: Scope, ...args: A): { returns<R = void>(): CallDef<A, R> } {
+export function call<const A extends Schemas>(scope: Needs, ...args: A): { returns<R = void>(): CallDef<A, R> } {
   // z.tuple's overloads want a non-empty literal tuple or []; any list of schemas makes the same tuple.
   const schema = z.tuple(args as unknown as [z.ZodType]) as unknown as z.ZodTuple<A, null>
   return { returns: () => ({ scope, args: schema }) }

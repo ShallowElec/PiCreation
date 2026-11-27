@@ -25,7 +25,9 @@
  *
  * A browser that opens `/` without a working token is shown 输入配对码: the six digits of a code made at the kernel's
  * machine (`Principals.startPairing`) and a device name, posted as a form to `POST /pair`, which redeems the code, sets
- * the cookie for the device's token and sends the browser on to `/`. Each address may try 10 codes a minute.
+ * the cookie for the device's token and sends the browser on to `/`. Each address may try 10 codes a minute. A program
+ * posts `{ code, name }` as JSON instead and is answered `{ token, expiresAt }`: the browser extension pairs so, from
+ * its own origin, which is let read `/pair` and the calls of the `sites` scope across origins, and nothing else.
  *
  * The admin channel, `POST /admin/<name>`, takes no token but the admin secret, and only from this machine (see
  * `admin.ts`). External agents' MCP, `/mcp`, takes an agent's token and nothing else, also only from this machine (see
@@ -51,7 +53,7 @@ import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
 import type { PendingAsk } from './shared/ask'
-import { CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
+import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
@@ -88,6 +90,15 @@ const EXPIRY_SWEEP_MS = 60_000
 /** How many codes one address may try at `/pair` in a minute, on top of the five wrong ones that void a code. */
 const PAIR_TRIES = 10
 const PAIR_WINDOW_MS = 60_000
+
+/** A browser extension's own pages, in Chrome and Edge or in Firefox. */
+const EXTENSION_ORIGIN = /^(?:chrome|moz)-extension:\/\/[a-z0-9-]+$/
+/** The calls the browser extension's token may make: those that take the `sites` scope. */
+const SITES_CALLS = new Set(
+  Object.entries(CALLS)
+    .filter(([, { scope }]) => (typeof scope === 'string' ? [scope] : scope).includes('sites'))
+    .map(([name]) => name),
+)
 /**
  * How long the certificate files must stay unchanged before they are loaded: a renewal writes the certificate and the
  * key one after the other, and loading between the two would pair the new certificate with the old key.
@@ -191,6 +202,26 @@ box.addEventListener('keydown',(e)=>{if(e.key==='Backspace'&&!box.value&&i)boxes
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
     })
     .end(page)
+}
+
+/**
+ * The code and device name a pairing posts: from a pairing page's form, a digit to a box, or as a program's JSON
+ * `{ code, name? }`; null when the JSON is not that.
+ */
+function pairingOf(text: string, asJson: boolean): { code: string; name: string } | null {
+  if (!asJson) {
+    const form = new URLSearchParams(text)
+    return { code: form.getAll('code').join(''), name: form.get('name') ?? '' }
+  }
+  let sent: { code?: unknown; name?: unknown } | null
+  try {
+    sent = JSON.parse(text) as typeof sent
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+  const { code, name = '' } = sent ?? {}
+  return typeof code === 'string' && typeof name === 'string' ? { code, name } : null
 }
 
 /** Whether `address` may try one more pairing code: each may try `limit` in every window of `windowMs`. */
@@ -361,17 +392,25 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/${tls ? '; Secure' : ''}${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
 
   const mayTry = attemptLimit(PAIR_TRIES, PAIR_WINDOW_MS)
-  /** Redeems the code a pairing page posted and lets the browser in as the device it names. */
+  /**
+   * Redeems a pairing code. A pairing page's form lets the browser in as the device it names, by the cookie; a program,
+   * such as the browser extension, posts JSON and is given the token itself, as it calls with `Authorization` and keeps
+   * no cookie of the kernel's.
+   */
   async function pair(req: IncomingMessage, res: ServerResponse) {
-    if (!mayTry(req.socket.remoteAddress ?? '')) return pairingPage(req, res, 429, TOO_MANY)
-    const form = new URLSearchParams((await body(req, 4096)).toString('utf8'))
-    const code = form.getAll('code').join('')
+    const program = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json'
+    const turnAway = (status: number, why: string) =>
+      program ? failCall(res, status, status === 429 ? 'refused' : 'invalid', why) : pairingPage(req, res, status, why)
+    if (!mayTry(req.socket.remoteAddress ?? '')) return turnAway(429, TOO_MANY)
+    const sent = pairingOf((await body(req, 4096)).toString('utf8'), program)
+    if (!sent) return failCall(res, 400, 'invalid', 'a pairing is { code, name? }')
     // Control characters would break the lines the device list is printed in.
-    const name = (form.get('name') ?? '').replace(/\p{C}/gu, ' ').trim().slice(0, 40) || platform(req.headers['user-agent'])
+    const name = sent.name.replace(/\p{C}/gu, ' ').trim().slice(0, 40) || platform(req.headers['user-agent'])
     // A code that is not six digits cannot be one, and is no guess at one either.
-    const redeemed = /^\d{6}$/.test(code) ? await kernel.redeem(code, name) : null
-    if (!redeemed) return pairingPage(req, res, 400, WRONG_CODE)
+    const redeemed = /^\d{6}$/.test(sent.code) ? await kernel.redeem(sent.code, name) : null
+    if (!redeemed) return turnAway(400, WRONG_CODE)
     const { expiresAt } = redeemed.principal
+    if (program) return json(res, 200, { token: redeemed.token, expiresAt })
     const maxAgeS = expiresAt === null ? COOKIE_MAX_S : Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
     res.writeHead(303, { location: '/', 'set-cookie': setCookie(redeemed.token, maxAgeS) }).end()
   }
@@ -604,6 +643,22 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     if (get && pathname === '/hello')
       return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
     const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
+    // The browser extension calls from its own origin. With the host permission it asks for, the browser lets it read
+    // the answers anyway; without it, these headers do, for pairing and the calls its token may make and nothing else.
+    // No site's page is let in: the origin must be an extension's, and no cookie is ever allowed along.
+    const origin = req.headers.origin
+    if (origin && EXTENSION_ORIGIN.test(origin) && (pathname === '/pair' || (first === 'rpc' && SITES_CALLS.has(rest ?? '')))) {
+      res.setHeader('access-control-allow-origin', origin)
+      res.setHeader('vary', 'origin')
+      if (req.method === 'OPTIONS')
+        return res
+          .writeHead(204, {
+            'access-control-allow-methods': 'POST',
+            'access-control-allow-headers': 'authorization, content-type',
+            'access-control-max-age': '600',
+          })
+          .end()
+    }
     if (first === 'admin') {
       if (!adminSecret || req.method !== 'POST' || !rest) return fail(res, 404, 'not found')
       if (!acceptsAdmin(req.socket.remoteAddress, req.headers.authorization, adminSecret))

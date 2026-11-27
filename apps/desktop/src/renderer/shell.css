@@ -1900,6 +1900,40 @@ input.number {
   font-weight: 600;
 }
 
+/* The title with 连接浏览器扩展 at its end, whose tooltip opens below it to the left: above or centred, the panel's
+   edges would cut it off. */
+.flyout .sites-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.flyout .sites-head [data-tip]::after {
+  left: auto;
+  right: 0;
+  top: calc(100% + 6px);
+  bottom: auto;
+  transform: translateY(-4px);
+}
+
+.flyout .sites-head [data-tip]:hover::after {
+  transform: none;
+}
+
+.flyout .extension {
+  margin-bottom: 10px;
+}
+
+.flyout .extension .path {
+  padding: 0;
+}
+
+.flyout .extension .paired {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .flyout .site-address {
   margin-bottom: 6px;
   padding: 7px 10px;
