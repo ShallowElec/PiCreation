@@ -16,7 +16,7 @@ import { IMAGE, type ImageParams, type Recipe, type Result } from '../shared/ima
 import type { ClientView } from '../shared/view'
 import { SpendGate } from '../spend'
 import { Views } from '../views'
-import { Dispatcher } from './dispatcher'
+import { Dispatcher, Plans } from './dispatcher'
 import { registerReadTools } from './read'
 import { ToolRegistry } from './registry'
 
@@ -144,6 +144,7 @@ function tools(view?: ClientView, models = info) {
     registry,
     session: () => session,
     grants: new Grants(),
+    plans: new Plans(),
     spend: { run: unused },
     ask: unused,
     error: unused,

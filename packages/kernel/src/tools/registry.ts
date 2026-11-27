@@ -85,6 +85,8 @@ export interface ToolDef<A = unknown> {
    * `manage` is asked about it.
    */
   manage?: boolean
+  /** The most images a result of it may hold; 2 when left out, as more crowd a model's context. */
+  maxImages?: number
   /** The node ids the call acts on, which a destructive call is approved for by the turn's plan or by asking. */
   targets?(args: A, ctx: ToolContext): string[]
   /**

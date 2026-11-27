@@ -37,10 +37,15 @@ export interface RunHooks {
 interface Job {
   node: string
   run: Run
+  /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
+  seq: number
   origin?: RunOrigin
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
 }
+
+/** Where one run is: waiting, under way, ended with an error, or over, having made what it made or been cancelled. */
+export type RunPlace = { state: 'queued' | 'running' | 'over' } | { state: 'failed'; message: string }
 
 interface Running {
   job: Job
@@ -55,7 +60,11 @@ interface Running {
 export class RunQueue {
   readonly #hooks: RunHooks
   readonly #waiting: Job[] = []
-  readonly #failed = new Map<string, string>()
+  readonly #failed = new Map<string, { message: string; seq: number }>()
+  /** The newest run queued for each node, kept once it ends. */
+  readonly #latest = new Map<string, number>()
+  readonly #listeners = new Set<() => void>()
+  #seq = 0
   #running: Running | null = null
 
   constructor(hooks: RunHooks) {
@@ -77,7 +86,7 @@ export class RunQueue {
       })
     }
     for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })
-    for (const [node, message] of this.#failed) states.push({ node, state: 'failed', message })
+    for (const [node, { message }] of this.#failed) states.push({ node, state: 'failed', message })
     return states
   }
 
@@ -91,9 +100,10 @@ export class RunQueue {
     for (const node of nodes) {
       if (this.#has(node)) continue
       this.#failed.delete(node)
+      const seq = this.#next(node)
       const run = this.#hooks.job(node, kind, origin)
-      if (typeof run === 'string') this.#failed.set(node, run)
-      else this.#waiting.push({ node, run, ...(origin ? { origin } : {}) })
+      if (typeof run === 'string') this.#failed.set(node, { message: run, seq })
+      else this.#waiting.push({ node, run, seq, ...(origin ? { origin } : {}) })
     }
     this.#changed()
     this.#pump()
@@ -102,7 +112,7 @@ export class RunQueue {
   /** Queues a run made elsewhere, such as one picked up after a restart, unless the node already has one. */
   add(node: string, run: Run, origin?: RunOrigin): void {
     if (this.#has(node)) return
-    this.#waiting.push({ node, run, ...(origin ? { origin } : {}) })
+    this.#waiting.push({ node, run, seq: this.#next(node), ...(origin ? { origin } : {}) })
     this.#changed()
     this.#pump()
   }
@@ -131,6 +141,31 @@ export class RunQueue {
     return this.#running?.job.node === node ? this.#running.job.origin : this.#waiting.find((j) => j.node === node)?.origin
   }
 
+  /** The number of the newest run queued for `node`, whether or not it has ended; undefined while it never had one. */
+  latest(node: string): number | undefined {
+    return this.#latest.get(node)
+  }
+
+  /** Where run `seq` of `node`, as `latest` numbered it, is now. */
+  where(node: string, seq: number): RunPlace {
+    if (this.#running?.job.node === node && this.#running.job.seq === seq) return { state: 'running' }
+    if (this.#waiting.some((j) => j.node === node && j.seq === seq)) return { state: 'queued' }
+    const failed = this.#failed.get(node)
+    return failed?.seq === seq ? { state: 'failed', message: failed.message } : { state: 'over' }
+  }
+
+  /** Calls `listener` after every change to the runs, until the returned function is called. */
+  listen(listener: () => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  #next(node: string): number {
+    const seq = ++this.#seq
+    this.#latest.set(node, seq)
+    return seq
+  }
+
   #jobOf(run: Run): Job | undefined {
     return this.#running?.job.run === run ? this.#running.job : this.#waiting.find((j) => j.run === run)
   }
@@ -155,6 +190,7 @@ export class RunQueue {
 
   #changed(): void {
     this.#hooks.changed(this.states())
+    for (const listener of this.#listeners) listener()
   }
 
   #pump(): void {
@@ -177,7 +213,8 @@ export class RunQueue {
     running.ended = job
       .run(running.abort.signal, progress, preview)
       .catch((error: unknown) => {
-        if (!running.abort.signal.aborted) this.#failed.set(job.node, error instanceof Error ? error.message : String(error))
+        if (!running.abort.signal.aborted)
+          this.#failed.set(job.node, { message: error instanceof Error ? error.message : String(error), seq: job.seq })
       })
       .finally(() => {
         this.#running = null
