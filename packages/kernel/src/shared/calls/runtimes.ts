@@ -1,9 +1,9 @@
 /**
  * Calls on the Python environments plugins declare, each named by its plugin and its id; `envs` says where each stands.
- * And on the GPU the local runtimes share, which `gpu` shows.
+ * And on the GPU the local runtimes share, which `gpu` shows, and the fixes the kernel offers when a run fails on it.
  */
 import { z } from 'zod'
-import { call, type CallTable } from '../rpc'
+import { call, nodeId, type CallTable } from '../rpc'
 
 // Any ids: the kernel answers an environment it does not have as not found.
 const env = [z.string(), z.string()] as const
@@ -21,4 +21,10 @@ export const runtimesCalls = {
   envRollback: call('manage', ...env).returns(),
   /** Asks the plugin's runtime to free the GPU memory it holds now; one that does not within 30 s has its GPU programs stopped. */
   gpuFree: call('manage', z.string()).returns(),
+  /**
+   * Makes fix `index` of those the node's failed run lists (`RunState.fixes`) and starts the picture again, asking past
+   * the budget as `run` does. A recipe fix is the caller's edit, one undo step, and needs `edit`; freeing another
+   * runtime's memory or changing a plugin's setting needs `manage`.
+   */
+  applyFix: call('run', nodeId, z.int().nonnegative()).returns(),
 } satisfies CallTable

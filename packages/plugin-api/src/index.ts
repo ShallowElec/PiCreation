@@ -17,9 +17,11 @@ export type {
   MediaKind,
   ModelChoice,
   Output,
+  PluginFix,
   Price,
   Progress,
   RequestDescription,
+  RunError,
 } from './backend'
 export { addedCapabilities, allowsHost, capabilitiesSchema, capabilityLines, type Capabilities, type CapabilityLine } from './capabilities'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'

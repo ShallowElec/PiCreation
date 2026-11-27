@@ -11,7 +11,7 @@ written with the GPU memory the process keeps (`reserved`, bytes); `unload`, whi
 answered once it is free, after the run going on if there is one; `cancel {id}`; `shutdown`. A `generate` with `init`
 redraws that picture, with `mask` too only where the mask is white; one with `reference` changes that picture as the
 prompt says, on a model that edits by instruction; one with `preview` rewrites that PNG now and then while it samples,
-and its progress event then says `preview: true`. `loras` are `{path, strength}` for the model's family; a LoRA stays
+and its progress event then says `preview: true`; its `vram` (`auto`, `low`, `lowest`) is how its model is placed. `loras` are `{path, strength}` for the model's family; a LoRA stays
 loaded while runs name it and is unloaded by the first that does not. `remove_background` cuts the subject of `input`
 out onto transparency with a BiRefNet model; `segment` writes a mask, white on the object, of what `points`
 (`{x, y, include}` in the picture's pixels) pick out of `input` with a SAM 2 model.
@@ -164,14 +164,17 @@ def module_bytes(module):
     return sum(p.numel() * p.element_size() for p in module.parameters())
 
 
-def place(pipe):
-    """Keeps the whole pipeline on the GPU when it fits beside what is in use; else each model in turn, else layer by layer."""
+def place(pipe, vram):
+    """
+    Keeps the whole pipeline on the GPU when it fits beside what is in use; else each model in turn, else layer by layer.
+    The user's `vram` setting rules out the faster ways: `low` keeps at most one model on the GPU, `lowest` one layer.
+    """
     free, _ = torch.cuda.mem_get_info()
     sizes = [module_bytes(m) for m in pipe.components.values() if isinstance(m, torch.nn.Module)]
-    if sum(sizes) + HEADROOM < free:
+    if vram == "auto" and sum(sizes) + HEADROOM < free:
         pipe.to("cuda")
         how = "on the GPU"
-    elif max(sizes) + HEADROOM < free:
+    elif vram != "lowest" and max(sizes) + HEADROOM < free:
         pipe.enable_model_cpu_offload()
         how = "with model CPU offload"
     else:
@@ -190,7 +193,7 @@ def vendored(name):
     return module
 
 
-def load_pipeline(model):
+def load_pipeline(model, vram):
     architecture, path = model["architecture"], model["path"]
     family = FAMILIES.get(architecture)
     if not family:
@@ -202,7 +205,7 @@ def load_pipeline(model):
         pipe = cls.from_pretrained(path, torch_dtype=dtype)
     else:
         pipe = diffusers.AutoPipelineForText2Image.from_pretrained(path, torch_dtype=dtype)
-    place(pipe)
+    place(pipe, vram)
     return pipe
 
 
@@ -264,14 +267,16 @@ def load_sam2(model):
 TASK_MODELS = {"birefnet": load_birefnet, "sam2": load_sam2}
 
 
-def load(model, rid):
-    key = (model["path"], model["architecture"])
+def load(model, rid, vram="auto"):
+    # A model placed for another mode is loaded again, so a lower mode chosen after running out of memory takes effect.
+    key = (model["path"], model["architecture"], vram)
     if loaded.key == key:
         return loaded.pipe
     send({"id": rid, "event": "progress", "phase": "load"})
     unload()
+    task = TASK_MODELS.get(model["architecture"])
     try:
-        pipe = TASK_MODELS.get(model["architecture"], load_pipeline)(model)
+        pipe = task(model) if task else load_pipeline(model, vram)
     except torch.cuda.OutOfMemoryError:
         raise
     except (OSError, ValueError, KeyError, RuntimeError) as error:
@@ -325,7 +330,7 @@ def write_preview(latents, family, path):
 
 
 def generate(rid, p):
-    base = load(p["model"], rid)
+    base = load(p["model"], rid, p.get("vram", "auto"))
     if running["cancel"]:
         raise Cancelled()
     family = p["model"]["architecture"]

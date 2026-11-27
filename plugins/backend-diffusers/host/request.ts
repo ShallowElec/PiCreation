@@ -1,6 +1,6 @@
 /** The app's request in the diffusers server's terms, and what the server says back in the app's. */
 import { basename } from 'node:path'
-import type { Capability, GenerateRequest, JobState, Progress } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, JobState, PluginFix, Progress, RunError } from '@picreation/plugin-api'
 import { loraFamily, type Source } from './models.ts'
 import type { ServerEvent } from './server.ts'
 import { videoShape } from './video.ts'
@@ -147,9 +147,34 @@ export function progressOf(event: ServerEvent): Progress {
   return { phase: name, ...(fraction !== undefined ? { fraction } : {}), ...(preview === true ? { preview: true } : {}) }
 }
 
+/**
+ * The `vram` setting's modes, each with the next that needs less memory as the fix for running out of it; the server
+ * places the models as each says (python/server.py `place`).
+ */
+const LOWER = {
+  auto: { label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' },
+  low: { label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' },
+  lowest: undefined,
+} satisfies Record<string, PluginFix | undefined>
+export type VramMode = keyof typeof LOWER
+
+/** The `vram` setting as the user set it; `auto` until they do. */
+export const vramMode = (value: unknown): VramMode =>
+  typeof value === 'string' && Object.hasOwn(LOWER, value) ? (value as VramMode) : 'auto'
+
+/**
+ * A server error as the run fails with it: in words for the user, with its code, and when the GPU ran out of memory
+ * with the next `vram` mode as its fix, unless the run had the one that needs least already. The app adds its own
+ * fixes for running out of memory, such as a smaller size.
+ */
+export function runError(code: string, message: string, vram: VramMode): RunError {
+  const lower = code === 'out_of_memory' ? LOWER[vram] : undefined
+  return Object.assign(new Error(explain(code, message)), { code, fixes: lower ? [lower] : [] })
+}
+
 /** A server error in words for the user; the server's message stays for the details. */
-export function explain(code: string, message: string): string {
-  if (code === 'out_of_memory') return `显存不足：请减小尺寸，或关闭其他占用显卡的程序后重试（${message}）`
+function explain(code: string, message: string): string {
+  if (code === 'out_of_memory') return `显存不足（${message}）`
   if (code === 'model') return `无法加载模型：${message}`
   if (code === 'lora') return `无法加载 LoRA：${message}`
   if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 组件」中修复「Diffusers 运行环境」'
