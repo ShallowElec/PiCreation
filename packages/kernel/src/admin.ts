@@ -12,7 +12,7 @@ import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeAtomic } from './project'
-import type { ADMIN_CALLS } from './shared/admin'
+import type { ADMIN_CALLS, TokenRequest } from './shared/admin'
 import { ROLES, SCOPES, type Principal, type Scope } from './shared/auth'
 import type { ClientCalls } from './shared/rpc'
 
@@ -109,8 +109,19 @@ const line = (p: Principal) =>
   ].join('\t')
 
 const TOKENS_USAGE = `picreation-kernel tokens create --data <dir> --name <name> --role editor|viewer --expires <n>d|<n>h|never
+picreation-kernel tokens create --data <dir> --name <name> --kind agent --scopes view[,edit[,run]] [--allowance <amount><currency>] --expires <n>d|<n>h|never
 picreation-kernel tokens list --data <dir>
 picreation-kernel tokens revoke --data <dir> <id>`
+
+/** The scopes of an agent's three tiers, reading, editing and running too: a token with others has no tier at `/mcp`. */
+const AGENT_SCOPES = ['view', 'view,edit', 'view,edit,run']
+
+/** `5CNY` or `0.5USD`, what an agent may spend without asking, as a cost. */
+function allowance(text: string): NonNullable<TokenRequest['limits']>['allowance'] {
+  const [, amount, currency] = /^(\d+(?:\.\d+)?)([A-Z]{3})$/.exec(text) ?? []
+  if (!amount || !currency) throw new Error(`--allowance takes an amount and a currency code, such as 5CNY or 0.5USD; not ${text}`)
+  return { amount: Number(amount), currency }
+}
 
 /**
  * `picreation-kernel tokens …` against the kernel running on `--data`; `print` gets each line of output. `create`
@@ -120,19 +131,33 @@ export async function tokensCommand(argv: string[], print: (line: string) => voi
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { data: { type: 'string' }, name: { type: 'string' }, role: { type: 'string' }, expires: { type: 'string' } },
+    options: {
+      data: { type: 'string' },
+      name: { type: 'string' },
+      role: { type: 'string' },
+      kind: { type: 'string' },
+      scopes: { type: 'string' },
+      allowance: { type: 'string' },
+      expires: { type: 'string' },
+    },
   })
   const [command, id, ...extra] = positionals
-  const { data, name, role, expires } = values
+  const { data, name, role, kind, scopes, expires } = values
   if (!data || extra.length) throw new Error(TOKENS_USAGE)
   if (command === 'create') {
-    if (!name || (role !== 'editor' && role !== 'viewer') || !expires || id !== undefined) throw new Error(TOKENS_USAGE)
-    const { token } = await adminCall(data, 'tokens.create', {
-      name,
-      kind: 'person',
-      scopes: [...ROLES[role]],
-      ttlMs: expiry(expires),
-    })
+    if (!name || !expires || id !== undefined) throw new Error(TOKENS_USAGE)
+    const ttlMs = expiry(expires)
+    let request: TokenRequest
+    if (kind === 'agent') {
+      if (role !== undefined || scopes === undefined || !AGENT_SCOPES.includes(scopes)) throw new Error(TOKENS_USAGE)
+      const cap = values.allowance === undefined ? undefined : allowance(values.allowance)
+      request = { name, kind, scopes: scopes.split(',') as Scope[], ttlMs, ...(cap ? { limits: { allowance: cap } } : {}) }
+    } else {
+      if (kind !== undefined || scopes !== undefined || values.allowance !== undefined || (role !== 'editor' && role !== 'viewer'))
+        throw new Error(TOKENS_USAGE)
+      request = { name, kind: 'person', scopes: [...ROLES[role]], ttlMs }
+    }
+    const { token } = await adminCall(data, 'tokens.create', request)
     return print(token)
   }
   if (command === 'list' && id === undefined) {
