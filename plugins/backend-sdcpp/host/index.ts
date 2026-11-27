@@ -23,7 +23,8 @@ import type {
 } from '@picreation/plugin-api'
 import { SdClient, type Job } from './client.ts'
 import { Engines, supervise, type Server } from './engine.ts'
-import { choicesFrom, type Found, type Model } from './models.ts'
+import { readHeader, type Header } from './header.ts'
+import { choicesFrom, wantsHeader, type Found, type Model } from './models.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Submission } from './request.ts'
 
 const NO_ENGINE = '未安装引擎：请在「设置 › 引擎」中下载推荐版本'
@@ -58,9 +59,9 @@ interface Running {
 export function activate(context: PluginContext): void {
   const backend = new SdcppBackend(context)
   context.backends.register(backend)
-  context.models.onChange(() => backend.find())
+  context.models.onChange(() => void backend.find())
   context.gpu.onReclaim(() => backend.free())
-  backend.find()
+  void backend.find()
   void backend.start()
 }
 
@@ -80,6 +81,11 @@ class SdcppBackend implements Backend {
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
   #found: Found = choicesFrom([])
+  /** The latest look through the library, which a check or a run waits for, so a model just imported is known. */
+  #finding: Promise<void> = Promise.resolve()
+  #finds = 0
+  /** The headers read, by path, of the file's size and time then. */
+  readonly #headers = new Map<string, { size: number; modified: number; header: Header | null }>()
   #running: Running | null = null
   #version: string | undefined
   #problem: string | undefined = '正在启动引擎'
@@ -101,9 +107,35 @@ class SdcppBackend implements Backend {
     })
   }
 
-  find(): void {
-    this.#found = choicesFrom(this.#context.models.list())
-    this.#changed()
+  /** Works out the models from the library, reading the headers of files not read before or changed since. */
+  find(): Promise<void> {
+    const seen = ++this.#finds
+    this.#finding = (async () => {
+      const entries = this.#context.models.list()
+      const headers = new Map<string, Header>()
+      // One file after another: a scan of a large library would otherwise hold every file's first megabytes at once.
+      for (const m of entries.filter(wantsHeader)) {
+        const header = await this.#header(m.path, m.format, m.size, m.modified)
+        if (header) headers.set(m.path, header)
+      }
+      for (const path of this.#headers.keys()) if (!entries.some((m) => m.path === path)) this.#headers.delete(path)
+      if (seen !== this.#finds) return
+      this.#found = choicesFrom(entries, headers)
+      this.#changed()
+    })()
+    return this.#finding
+  }
+
+  /** The header of a library file; one that cannot be read is logged and the file told apart by its name instead. */
+  async #header(path: string, format: 'gguf' | 'safetensors', size: number, modified: number): Promise<Header | null> {
+    const known = this.#headers.get(path)
+    if (known?.size === size && known.modified === modified) return known.header
+    const header = await readHeader(path, format).catch((error: Error) => {
+      this.#context.log(`无法读取模型文件头 ${path}：${error.message}`, 'warn')
+      return null
+    })
+    this.#headers.set(path, { size, modified, header })
+    return header
   }
 
   catalog(): BackendCatalog {
@@ -208,18 +240,27 @@ class SdcppBackend implements Backend {
   /** Why `r` cannot run on `model`, in words for the user. */
   #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
     if (!model) return '未找到该模型的文件'
+    if (model.unsupported) return `stable-diffusion.cpp 后端暂不支持 ${model.unsupported}`
     if (model.missing.length) return `缺少 ${model.missing.join('、')}：请在「设置 › 模型」中下载或导入`
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
     return undefined
   }
 
+  /** The runs of the models found, once the latest look through the library has ended, or one begun while waiting. */
+  async #known(): Promise<Found['runs']> {
+    for (let finding = this.#finding; ; finding = this.#finding) {
+      await finding
+      if (finding === this.#finding) return this.#found.runs
+    }
+  }
+
   async check(r: GenerateRequest): Promise<CheckResult> {
-    const reason = this.#unrunnable(r, this.#found.runs.get(r.model))
+    const reason = this.#unrunnable(r, (await this.#known()).get(r.model))
     return reason ? { ok: false, reason } : { ok: true }
   }
 
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
-    const model = this.#found.runs.get(r.model)
+    const model = (await this.#known()).get(r.model)
     const reason = this.#unrunnable(r, model)
     if (reason) throw new Error(reason)
     return after(this.#runs, () => {

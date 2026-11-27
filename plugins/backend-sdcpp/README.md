@@ -12,9 +12,16 @@ Once installed, the build in use starts with the plugin, and again when another 
 
 The models are the app's model library's, used where they are:
 
-- a whole checkpoint of SD 1.5, SDXL or SD 3 (safetensors or GGUF) runs on its own, as `--model`;
-- a Flux diffusion model runs with CLIP-L, T5-XXL and the Flux VAE, and a Wan 2.1 one with UMT5-XXL and the Wan 2.1 VAE, as `--diffusion-model` beside `--clip_l`, `--t5xxl` and `--vae`. The parts are taken from the library by kind and family, and by file name where the library cannot tell them apart (CLIP-L from CLIP-G, T5-XXL from UMT5, the Wan 2.1 VAE from the Wan 2.2 one, and GGUF files, which it does not open). A model whose parts are not all there is listed with 缺少 and the parts it lacks, and its runs are refused saying so;
-- a GGUF file of no family the library knows runs as a whole checkpoint, under the user's name for it.
+- a whole checkpoint of SD 1.5, SDXL or SD 3 (safetensors, or GGUF as sd.cpp converts it) runs on its own, as `--model`;
+- a Flux.1 diffusion model runs with CLIP-L, T5-XXL and the Flux VAE, and a Wan text-to-video one (2.1's 1.3B and 14B) with UMT5-XXL and the Wan 2.1 VAE, as `--diffusion-model` beside `--clip_l`, `--t5xxl` and `--vae`. The parts are taken from the library by kind and family, and by file name where the library cannot tell them apart (CLIP-L from CLIP-G, T5-XXL from UMT5, the Wan 2.1 VAE from the Wan 2.2 one). A model whose parts are not all there is listed with 缺少 and the parts it lacks, and its runs are refused saying so.
+
+The library does not open GGUF files, so the plugin reads their header itself (`host/header.ts`, up to 8 MB of it): ComfyUI-GGUF's converter names the family under `general.architecture` (`flux`, `wan`, `sd3`, `sdxl`, `sd1`), and a file without it is taken for Flux or Wan when its name says so, else for a whole checkpoint, as sd.cpp's own conversions are, under the user's name for it. A Wan GGUF in a folder of picture models, such as ComfyUI's `unet/`, makes videos all the same. A header that cannot be read is logged, and the file told apart by its name.
+
+The plugin also reads the tensors' names and shapes, of GGUF and safetensors files alike, to tell apart what shares a family's names but does not run as above. Each is listed with 暂不支持 and what it is, and refused:
+
+- a file of SD 1.5, SDXL or SD 3 without its text encoder (`cond_stage_model.`, `conditioner.`, `text_encoders.`), such as SD 3.5's own files and every ComfyUI-GGUF file of these families;
+- Wan's image-to-video models (`img_emb`, or 36 input channels in `patch_embedding`), VACE (`vace_` blocks), 2.2 TI2V 5B (48 input channels) and 2.2 A14B's experts (by name only, as they match 2.1's 14B);
+- Chroma and Flux.2 (`double_blocks` without `vector_in`, as they take no CLIP-L), Flux Fill (384 input channels in `img_in`), Depth and Canny (128), and Kontext (by name only, as it matches Flux.1 dev).
 
 sd-server's API selects a model only among files under its `--model-dir` folders, sorted by kind into folders such as `checkpoints/` and `vae/`, and refuses links that lead outside them, while the library's files are wherever the user keeps them. So a run of a model other than the server's starts the server again with that model's files as its options, which take any path; runs of the same model reuse it. Runs take turns, since one would otherwise restart the server under another.
 
@@ -36,5 +43,6 @@ Not settled:
 - Not yet run with real models: SDXL, Flux Q8 GGUF and Wan 2.1 1.3B are to be timed on an RTX 4090 Laptop GPU (16 GB), with their peak GPU memory.
 - Whether starting the server again for each change of model costs more than loading the model, and whether a run's first job reports the load as `preparing`, is not measured.
 - LoRAs are not offered: the API takes them only from one `--lora-model-dir`.
-- Image-to-video, Wan 2.2 (TI2V 5B's own VAE, A14B's two experts), SD 3.5's separate text encoders, Flux Kontext's reference pictures and the other families sd.cpp runs are not offered.
+- Image-to-video, Wan 2.2 (TI2V 5B's own VAE, A14B's two experts), SD 3.5's separate text encoders, Flux Kontext's reference pictures and the other families sd.cpp runs are not offered; the ones above that share a family's names are listed as not supported, the other families not at all.
+- What a GGUF header names is not given back to the library, so other backends and 设置 › 模型 still see a GGUF file by its folder only.
 - Whether the release's builds encode WebM is not known; without it, a video goes through FFmpeg.

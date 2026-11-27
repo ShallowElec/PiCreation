@@ -1,10 +1,12 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { access, chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { localGpu, localProcesses, type LocalGpu } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext, ProcessSpec, Supervised } from '@picreation/plugin-api'
+import { gguf } from './fixtures.ts'
 import { activate } from './index.ts'
 
 const FAKE_SERVER = fileURLToPath(new URL('../test/fake-server.mjs', import.meta.url))
@@ -41,7 +43,18 @@ const entry = (path: string, rest: Partial<ModelEntry>): ModelEntry => ({
 })
 
 const SDXL = entry('/sdxl.safetensors', { architecture: 'sdxl' })
-const FLUX = entry('/flux1-dev-Q8_0.gguf', { format: 'gguf', architecture: 'flux' })
+/**
+ * A Flux GGUF file as ComfyUI-GGUF writes one, in ComfyUI's folder of diffusion models: the library opens no GGUF file,
+ * so the folder is all it knows of it, and its name says nothing either.
+ */
+const MODELS = mkdtempSync(join(tmpdir(), 'sdcpp-models-'))
+afterAll(() => rm(MODELS, { recursive: true, force: true }))
+mkdirSync(join(MODELS, 'diffusion_models'))
+writeFileSync(
+  join(MODELS, 'diffusion_models', 'model-Q8_0.gguf'),
+  gguf({ 'general.architecture': 'flux' }, { 'vector_in.in_layer.weight': [3072, 768] }),
+)
+const FLUX = entry(join(MODELS, 'diffusion_models', 'model-Q8_0.gguf'), { format: 'gguf' })
 const CLIP_L = entry('/clip_l.safetensors', { kind: 'text-encoder', architecture: 'clip' })
 const T5XXL = entry('/t5xxl_fp16.safetensors', { kind: 'text-encoder', architecture: 't5' })
 const AE = entry('/ae.safetensors', { kind: 'vae' })
@@ -156,7 +169,7 @@ describe('runs', () => {
   it.each<[string, ModelEntry[], string[]]>([
     ['an SDXL checkpoint', [SDXL], ['--model', SDXL.path]],
     [
-      'a Flux GGUF with its parts',
+      'a Flux GGUF that only its header names, with its parts',
       [FLUX, CLIP_L, T5XXL, AE],
       ['--diffusion-model', FLUX.path, '--clip_l', CLIP_L.path, '--t5xxl', T5XXL.path, '--vae', AE.path],
     ],
