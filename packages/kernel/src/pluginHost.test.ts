@@ -1,16 +1,17 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BackendCatalog } from '@picreation/plugin-api'
+import type { BackendCatalog, Capabilities } from '@picreation/plugin-api'
 import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type PluginApiServices } from './pluginApi'
-import { PluginHost, type HostEvents } from './pluginHost'
+import { HOST_READS, PluginHost, type HostEvents, type ProcessPermissions } from './pluginHost'
+import { permissionFlags } from './pluginPermissions'
 import { DEFAULT_NET } from './workspace'
 
 let dir: string
@@ -48,7 +49,12 @@ const reports =
   }
 
 /** Starts a host for a plugin whose host entry is `source`. */
-async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugin> = {}): Promise<PluginHost> {
+async function start(
+  source: string,
+  on: HostEvents,
+  plugin: Partial<HostedPlugin> = {},
+  permissions?: ProcessPermissions,
+): Promise<PluginHost> {
   const entry = join(dir, 'plugin.mjs')
   await writeFile(entry, source)
   host = new PluginHost(
@@ -70,6 +76,7 @@ async function start(source: string, on: HostEvents, plugin: Partial<HostedPlugi
     },
     'Test',
     on,
+    permissions,
   )
   return host
 }
@@ -357,6 +364,99 @@ export function activate(context) {
     answers[0]!('first')
     answers[1]!('second')
     await expect.poll(() => said, { timeout: 10_000 }).toEqual(['got second'])
+  })
+
+  describe('permission audit', () => {
+    let outside: string
+    beforeEach(async () => {
+      outside = await mkdtemp(join(tmpdir(), 'picreation-outside-'))
+    })
+    afterEach(() => rm(outside, { recursive: true, force: true }))
+
+    /**
+     * The audit lines naming the test's folders, of a plugin whose activate runs `body`, with `outside` as the path
+     * outside its own folders and the flags of `capabilities` with `models` as the library's folders.
+     */
+    async function audited(body: string, capabilities: Capabilities = {}, models: string[] = []): Promise<string[]> {
+      const said: string[] = []
+      const source = `import { readFileSync } from 'node:fs'
+export function activate() { const outside = ${JSON.stringify(outside)}; ${body} }`
+      const flags = permissionFlags(capabilities, { plugin: dir, host: HOST_READS, data: dir, models, toolFolders: [] })
+      const host = await start(source, events({ log: auditLines(said) }), {}, { mode: 'audit', flags: () => flags })
+      // Its process reports what it touched before it says it activated, over one channel, so all of it is in by then.
+      expect(await host.settled(10_000)).toEqual({ state: 'active' })
+      return said.filter((line) => line.includes(outside) || line.includes(dir))
+    }
+
+    /** Takes the audit lines the kernel logs into `said`. */
+    const auditLines =
+      (said: string[]): HostEvents['log'] =>
+      (from, level, line) =>
+        from === 'kernel' && level === 'warn' && line.startsWith('permission audit:') && said.push(line)
+
+    it('reports an access outside the allowed folders once', async () => {
+      await Promise.all(['a.txt', 'b.txt'].map((name) => writeFile(join(outside, name), '')))
+      await writeFile(join(dir, 'inside.txt'), '')
+      // Two reads of one file and one of another beside it are one access of that folder; its own folder is no access.
+      const lines = await audited(`
+  for (const name of ['a.txt', 'a.txt', 'b.txt']) readFileSync(outside + '/' + name)
+  readFileSync(${JSON.stringify(join(dir, 'inside.txt'))})`)
+      expect(lines).toEqual([`permission audit: test.c FileSystemRead ${join(outside, 'a.txt')}`])
+    })
+
+    it('allows a declared folder that does not exist yet when the process starts', async () => {
+      const library = join(outside, 'models')
+      const lines = await audited(
+        `try { readFileSync(${JSON.stringify(join(library, 'model.json'))}) } catch {}`,
+        { fs: { read: ['models'], reason: '读取模型' } },
+        [library],
+      )
+      expect(lines).toEqual([])
+    })
+
+    it('does not report what the plugin host reads and loads itself, whatever the plugin', async () => {
+      const said: string[] = []
+      const flags = permissionFlags({}, { plugin: dir, host: HOST_READS, data: dir, models: [], toolFolders: [] })
+      const host = await start(
+        'export function activate() {}',
+        events({ log: auditLines(said) }),
+        {},
+        { mode: 'audit', flags: () => flags },
+      )
+      expect(await host.settled(10_000)).toEqual({ state: 'active' })
+      // Sharp, the packages it needs, the Node binary it reads to tell the C library, and its addon.
+      expect(said.filter((line) => /sharp|@img|detect-libc|semver|\/proc\/self\/exe| Addon /.test(line))).toEqual([])
+    })
+
+    it('allows a restarted process the tool folders found after the first start', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const tool = join(outside, 'ComfyUI', 'models')
+      await mkdir(tool, { recursive: true })
+      await writeFile(join(tool, 'model.json'), '')
+      const first = join(dir, 'first')
+      // The first process exits before it reads anything; the one restarted after it reads the tool's folder.
+      const source = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+export function activate() {
+  if (!existsSync(${JSON.stringify(first)})) {
+    writeFileSync(${JSON.stringify(first)}, '')
+    process.exit(3)
+  }
+  readFileSync(${JSON.stringify(join(tool, 'model.json'))})
+}`
+      const found: string[] = []
+      const flags = () =>
+        permissionFlags(
+          { fs: { read: ['tool-folders'], reason: '读取模型' } },
+          { plugin: dir, host: HOST_READS, data: dir, models: [], toolFolders: found },
+        )
+      const said: string[] = []
+      const host = await start(source, events({ log: auditLines(said) }), {}, { mode: 'audit', flags })
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('crashed')
+      found.push(tool)
+      vi.advanceTimersByTime(1_000)
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      expect(said.filter((line) => line.includes(outside))).toEqual([])
+    })
   })
 
   describe('context.net', () => {

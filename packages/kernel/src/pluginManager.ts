@@ -32,8 +32,9 @@ import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
-import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
+import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
+import { permissionFlags, type PluginPermissions } from './pluginPermissions'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
@@ -148,6 +149,8 @@ export interface PluginManagerOptions {
   pluginDirs?: string[]
   /** Installs plugins from a folder or an archive, not only from the plugin catalog (`--allow-unlisted-plugins`). */
   allowUnlisted?: boolean
+  /** How plugins' processes run under Node's permission model (`--plugin-permissions`); `off` when left out. */
+  permissions?: PluginPermissions
   /** What plugins install and update from, and its block list. */
   catalog: Pick<PluginCatalog, 'entries' | 'entry' | 'blocked' | 'download' | 'generated'>
   /** Where plugins' credentials are kept. */
@@ -490,9 +493,9 @@ export class PluginManager {
       .list('backends', { enabled: true })
       .map(({ id, data, plugin, version }) => ({ id, name: data.name, plugin, version }))
     const wanted = new Map(
-      this.#found.flatMap(({ manifest, entry }) =>
+      this.#found.flatMap(({ manifest, entry, dir }) =>
         entry && !off.has(manifest.id) && !this.#pending.has(manifest.id) && !this.#blocked.has(manifest.id)
-          ? [[manifest.id, { entry, name: manifest.name }] as const]
+          ? [[manifest.id, { entry, dir, name: manifest.name }] as const]
           : [],
       ),
     )
@@ -507,7 +510,9 @@ export class PluginManager {
     const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
     await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
     if (this.#stopped) return
-    for (const [id, { entry, name }] of starting) {
+    const mode = this.#o.permissions ?? 'off'
+    for (const [id, { entry, dir, name }] of starting) {
+      const capabilities = contributions.capabilitiesOf(id)
       const plugin = {
         id,
         entry,
@@ -539,9 +544,20 @@ export class PluginManager {
           .list('components', { enabled: true })
           .filter((c) => c.plugin === id)
           .map((c) => c.id),
-        env: contributions.capabilitiesOf(id).env?.names ?? [],
+        env: capabilities.env?.names ?? [],
       }
-      this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
+      // Read at each start of the process, as the library finds other tools' folders after the plugins have started.
+      const flags = () => {
+        const { folders, found } = this.#o.library.state()
+        return permissionFlags(capabilities, {
+          plugin: dir,
+          host: HOST_READS,
+          data: plugin.dataDir,
+          models: folders.map((f) => f.path),
+          toolFolders: found.map((f) => f.path),
+        })
+      }
+      this.#hosts.set(id, new PluginHost(plugin, name, this.#events, { mode, flags }))
     }
     backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())
