@@ -38,7 +38,7 @@ export interface NodeLock {
   previous?: NodeLock
 }
 
-/** A Comfy Registry pack as the Registry lists it, at its newest version. */
+/** A Comfy Registry pack as the Registry lists it, at the version to install. */
 export interface Listed {
   id: string
   name: string
@@ -90,6 +90,11 @@ interface RegistryNode {
 }
 
 const VERSION = /^[\w.+-]{1,64}$/
+/**
+ * A version as the Registry numbers them, the only kind its install endpoint takes; ComfyUI's editor records a commit
+ * hash in its place for a pack installed from git or as nightly.
+ */
+const SEMVER = /^\d+\.\d+\.\d+$/
 
 const isListed = (value: Partial<Listed> | null): value is Listed =>
   typeof value?.id === 'string' &&
@@ -330,14 +335,23 @@ export class Nodes {
     return listed
   }
 
-  /** The Registry's pack `id` as it lists it now, to name it and its publisher before it is installed. */
-  async listing(id: string): Promise<Listed> {
+  /**
+   * The Registry's pack `id` as it lists it now, to name it and its publisher before it is installed: at `recorded`, the
+   * version a workflow was made with, when the Registry has that version and it is active and not deprecated, else at
+   * its newest.
+   */
+  async listing(id: string, recorded?: string): Promise<Listed> {
     if (!FOLDER.test(id)) throw new Error(`「${id}」不是 Comfy Registry 上的节点包`)
     const answer = await this.#services.net.fetch(`${REGISTRY}/nodes/${id}`)
     if (answer.status !== 200) throw new Error(`Comfy Registry 上没有节点包「${id}」（HTTP ${answer.status}）`)
     const listed = listingOf(answer.json<RegistryNode | null>())
     if (!listed) throw new Error(`Comfy Registry 已不提供节点包「${id}」`)
-    return listed
+    if (!recorded || recorded === listed.version || !SEMVER.test(recorded)) return listed
+    const version = await this.#services.net.fetch(`${REGISTRY}/nodes/${id}/versions/${recorded}`)
+    if (version.status === 404) return listed
+    if (version.status !== 200) throw new Error(`Comfy Registry 返回 HTTP ${version.status}`)
+    const { status, deprecated } = version.json<{ status?: unknown; deprecated?: unknown } | null>() ?? {}
+    return status === 'NodeVersionStatusActive' && deprecated !== true ? { ...listed, version: recorded } : listed
   }
 
   /** The packs found before; a file that is not JSON is only logged, as what it held is looked up again. */

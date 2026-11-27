@@ -84,7 +84,11 @@ const packsOn = (registry: Record<string, Listed> = {}) => {
       installed = installed.filter((p) => p.id !== id)
     },
     find: async (type) => registry[type] ?? null,
-    listing: async (id) => Object.values(registry).find((l) => l.id === id) ?? { id, name: id, version: '9.9.9', publisher: 'Kosinkadink' },
+    // Of the versions the workflows here record, the Registry offers 1.7.4 only.
+    listing: async (id, recorded) => ({
+      ...(Object.values(registry).find((l) => l.id === id) ?? { id, name: id, version: '9.9.9', publisher: 'Kosinkadink' }),
+      ...(recorded === '1.7.4' ? { version: recorded } : {}),
+    }),
   }
   return { nodes, added, removed }
 }
@@ -456,6 +460,12 @@ describe('the node packs a workflow lacks', () => {
     ],
     links: [],
   }
+  const HASHED = {
+    ...EDITOR,
+    nodes: EDITOR.nodes.map((n) =>
+      n.id === 9 ? { ...n, properties: { ...n.properties, ver: '5f3c0e1d9a7b2c4e6f8091a2b3c4d5e6f7a8b9c0' } } : n,
+    ),
+  }
 
   /** The backend on its own ComfyUI with `workflow` saved as Video.json, the packs it has, and the workflow's path. */
   async function lacking(workflow: unknown, address?: () => string) {
@@ -470,18 +480,23 @@ describe('the node packs a workflow lacks', () => {
   const packItems = (backend: ComfyBackend) => backend.library!.state().items.filter((i) => i.kind === 'node')
 
   it.each([
-    ['API', API, { name: 'ComfyUI-VideoHelperSuite', version: '1.7.9' }],
-    // The editor's record is the version the workflow was made with, so the Registry is not asked; a bypassed node does not run.
-    ['editor', EDITOR, { name: 'comfyui-videohelpersuite', version: '1.7.4' }],
-  ])('offers the pack of a node class a workflow in %s format lacks, at the version to install', async (_, workflow, { name, version }) => {
-    const { backend, packs } = await lacking(workflow)
-    expect(packItems(backend)).toEqual([
-      { id: 'node:comfyui-videohelpersuite', kind: 'node', name, note: '工作流「Video」需要', state: 'available' },
-    ])
-    yes = true
-    backend.library!.download('node:comfyui-videohelpersuite')
-    await vi.waitFor(() => expect(packs.added).toEqual([{ source: 'registry', id: 'comfyui-videohelpersuite', version }]))
-  })
+    ['in API format', API, { name: 'ComfyUI-VideoHelperSuite', version: '1.7.9' }],
+    // The editor's record is the version the workflow was made with, so it is the one installed; a bypassed node does not run.
+    ['in the editor’s format', EDITOR, { name: 'comfyui-videohelpersuite', version: '1.7.4' }],
+    // The editor records a commit hash for a pack installed from git or as nightly, which is no Registry version.
+    ['in the editor’s format with a commit hash for its version', HASHED, { name: 'comfyui-videohelpersuite', version: '1.7.9' }],
+  ])(
+    'offers the pack of a node class a workflow lacks, at the version to install, for a workflow %s',
+    async (_, workflow, { name, version }) => {
+      const { backend, packs } = await lacking(workflow)
+      expect(packItems(backend)).toEqual([
+        { id: 'node:comfyui-videohelpersuite', kind: 'node', name, note: '工作流「Video」需要', state: 'available' },
+      ])
+      yes = true
+      backend.library!.download('node:comfyui-videohelpersuite')
+      await vi.waitFor(() => expect(packs.added).toEqual([{ source: 'registry', id: 'comfyui-videohelpersuite', version }]))
+    },
+  )
 
   it('names what a workflow lacks on its model and runs nothing of it', async () => {
     const { backend, model } = await lacking(API)

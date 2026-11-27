@@ -77,7 +77,10 @@ interface Needs {
   managed: boolean
   /** By workflow path, the node classes it uses that the server has not. */
   missing: Map<string, string[]>
-  /** By node class missing, the Registry pack that provides it and the version to install. */
+  /**
+   * By node class missing, the Registry pack that provides it, and the version the editor recorded, else the newest; one
+   * recorded is installed only if the Registry still offers it (see Nodes.listing).
+   */
   packs: Map<string, { id: string; name: string; version: string }>
   /** The Registry could not be asked about some of them. */
   unreached: boolean
@@ -367,7 +370,10 @@ export class ComfyBackend implements Backend {
     return [...items.values()]
   }
 
-  /** By Registry id, the packs the workflows need, at the version to install, with the workflows' names. */
+  /**
+   * By Registry id, the packs the workflows need, at the version the editor recorded or the Registry's newest, with the
+   * workflows' names.
+   */
   #wanted(): Map<string, { name: string; version: string; workflows: string[] }> {
     const wanted = new Map<string, { name: string; version: string; workflows: string[] }>()
     const needs = this.#needs
@@ -401,16 +407,16 @@ export class ComfyBackend implements Backend {
     }
     try {
       step('等待确认')
-      const { name, publisher } = await nodes.listing(id)
+      const { name, version, publisher } = await nodes.listing(id, wanted.version)
       const yes = await this.#host.ask({
-        title: `安装节点包「${name}」${wanted.version}？`,
+        title: `安装节点包「${name}」${version}？`,
         message: `节点包是 Python 代码，会以你的权限运行。来源：Comfy Registry${publisher ? `（发布者 ${publisher}）` : ''}`,
         accept: '安装',
         decline: '取消',
       })
       if (yes) {
         step('正在安装')
-        await nodes.add({ source: 'registry', id, version: wanted.version })
+        await nodes.add({ source: 'registry', id, version })
       }
       this.#installs.delete(id)
     } catch (error) {
