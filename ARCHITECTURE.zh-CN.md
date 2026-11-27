@@ -11,6 +11,7 @@
 | 路径                    | 包名                       | 内容                                                                                                                                                                                                                    |
 | ----------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/desktop`          | `@picreation/desktop`      | Electron 外壳和网页界面。主进程启动内核，打开一个沙箱化的窗口显示内核提供的页面；preload（`src/preload/`）补上只有桌面应用才有的能力。渲染进程（React）就是画布，由内核同样提供给窗口和浏览器。                         |
+| `apps/extension`        | `@picreation/extension`    | Chrome 和 Edge 的浏览器扩展（Manifest V3）：在弹出窗口里把浏览器中网站页面上的模型发送到内核的下载队列。                                                                                                                |
 | `packages/kernel`       | `@picreation/kernel`       | 内核：一个 Node 进程，持有打开的项目及其命令总线，运行生成，为每个带 host 代码的插件启动一个进程，并通过 HTTP 提供这一切。`src/shared/` 放页面也要用的类型和纯函数。                                                    |
 | `packages/agent`        | `@picreation/agent`        | 内置 Agent，运行在内核里：pi 的模型（`@earendil-works/pi-ai`），加上插件声明的登录方式，凭据存在内核的密钥库；它的对话跑在 pi 的 Agent 循环（`@earendil-works/pi-agent-core`）上。内核运行它（`src/agentService.ts`）。 |
 | `packages/core`         | `@picreation/core`         | 项目文档、所有修改都要经过的命令总线，以及撤销。纯 TypeScript；由内核运行。                                                                                                                                             |
@@ -20,7 +21,7 @@
 
 ## 进程
 
-进程有：外壳、内核，以及每个带 host 代码的插件各一个进程。
+进程有：外壳、内核，以及每个带 host 代码的插件各一个进程。浏览器扩展是桌面应用和浏览器之外的第三种客户端（见下文配对一段的末尾）。
 
 内核（`packages/kernel`）就是应用本身。`createKernel(options)`（`src/kernel.ts`）打开项目，返回一个对象，带有 `Api`（`src/shared/api.ts`）的调用和事件；测试在进程内直接调用它。`serve`（`src/http.ts`）把它放到 HTTP 上，这是其他一切访问它的唯一途径：
 
@@ -38,7 +39,7 @@
 
 没有哪个页面调用能生成令牌，这是管理通道的事（`src/admin.ts`，调用定义在 `src/shared/admin.ts`）：`POST /admin/<名字>`，参数是 JSON 数组，只接受来自本机回环地址、带 `Authorization: Admin <secret>` 的请求；secret 每次启动重新生成，写在 `<数据目录>/admin.secret`（只有本用户能读），旁边是 `<数据目录>/kernel.json`，内容为 `{ port, pid }`；正常退出时两者都删掉。它的调用有 `tokens.create { name, kind, scopes, ttlMs, limits? }`（`limits` 只用于 Agent），返回 `{ principal, token }`，以及 `tokens.list`、`tokens.revoke { id }`、`pair.start`、`remote.get`、`remote.set`、`plugins.pending { id }`、`plugins.consent { id }`（见[插件](#插件)）和 `projects.downgrade { to, force? }`。只有启动令牌打不开它，因为页面和插件的页面代码都持有启动令牌。
 
-设备靠配对拿到令牌，而不是由人转交。`pair.start { role, ttlMs }`（或 `{ scopes, ttlMs }`；`scopes: ['sites']` 是浏览器扩展用的）生成一个六位配对码：只能用一次，五分钟内有效，输错五次作废；配对码只存在内存里，重启后全部作废。它返回 `{ code, expiresAt, urls }`。浏览器打开 `/` 时没有可用的令牌，会看到「输入配对码」页面：六个数字框和设备名称（默认是浏览器报出的平台），以表单提交到 `POST /pair`。配对码正确时，生成一个 `device` 类的令牌，作用域和有效期都按配对码定，设置同样有效期的 cookie（永不过期的令牌用 400 天，这是浏览器保存 cookie 的上限），再把浏览器转到 `/`。程序（比如浏览器扩展）改为以 JSON 提交 `{ code, name }`，得到 `{ token, expiresAt }`，不设 cookie。每个地址每分钟最多尝试 10 次。来自 `chrome-extension://` 或 `moz-extension://` 源的请求，可以跨源读取 `/pair` 和 `sites` 调用的回答（CORS，不带凭据），其他的都不行。「模型网站」面板里的「连接浏览器扩展」显示让扩展保存的地址：应用的内核每次启动都换一个端口，所以开启远程访问时显示网络监听的固定端口（监听所有地址时用本机回环地址），否则显示页面自己的地址，并注明下次启动后会变。它经壳子生成作用域为 `sites`、永不过期的配对码（浏览器里改为显示 CLI 命令），并列出已配对的扩展，可以「断开」。
+设备靠配对拿到令牌，而不是由人转交。`pair.start { role, ttlMs }`（或 `{ scopes, ttlMs }`；`scopes: ['sites']` 是浏览器扩展用的）生成一个六位配对码：只能用一次，五分钟内有效，输错五次作废；配对码只存在内存里，重启后全部作废。它返回 `{ code, expiresAt, urls }`。浏览器打开 `/` 时没有可用的令牌，会看到「输入配对码」页面：六个数字框和设备名称（默认是浏览器报出的平台），以表单提交到 `POST /pair`。配对码正确时，生成一个 `device` 类的令牌，作用域和有效期都按配对码定，设置同样有效期的 cookie（永不过期的令牌用 400 天，这是浏览器保存 cookie 的上限），再把浏览器转到 `/`。程序（比如浏览器扩展）改为以 JSON 提交 `{ code, name }`，得到 `{ token, expiresAt }`，不设 cookie。每个地址每分钟最多尝试 10 次。来自 `chrome-extension://` 或 `moz-extension://` 源的请求，可以跨源读取 `/pair` 和 `sites` 调用的回答（CORS，不带凭据），其他的都不行。「模型网站」面板里的「连接浏览器扩展」显示让扩展保存的地址：应用的内核每次启动都换一个端口，所以开启远程访问时显示网络监听的固定端口（监听所有地址时用本机回环地址），否则显示页面自己的地址，并注明下次启动后会变。它经壳子生成作用域为 `sites`、永不过期的配对码（浏览器里改为显示 CLI 命令），并列出已配对的扩展，可以「断开」。扩展（`apps/extension`）在弹出窗口里提交配对码，只向浏览器申请内核这个源的访问权限，把令牌存在扩展自己的存储里，遇到 401 就丢掉令牌并显示「需要重新配对」。其他失败显示时都带「重新配对」，它打开配对界面并填好保存的地址，因为应用的内核可能已经换了端口；保存的配对一直保留，直到新的配对成功。当前标签页是 `siteRules` 里某个网站的页面时（网站列表保存一小时，页面不属于其中任何网站时重新获取），它运行 `siteStep` 循环：每个请求都在标签页里、扩展的隔离环境中发出，因此带着用户在该网站的会话，回答最多读 8 MiB；点击的文件或文件组用 `downloadModel` 加入队列。它不读取任何 cookie，也不向内核发送任何 cookie：网站的不发，内核自己的也不发（同一个浏览器打开过内核页面时会保存这个 cookie）。
 
 远程访问在 `src/remote.ts`。`<数据目录>/remote.json` 内容为 `{ enabled, host, port, tls }`，说明内核是否同时对网络提供服务；只有 `remote.set` 会写它。`--host` 和 `--port` 上的监听始终不变。打开远程访问会在它的 host 和 port 上（默认是所有地址、端口 47600）再开一个监听，提供同样的调用、页面和配对，但没有管理通道；改 host 或 port 会把它移过去（监听不了的地址会被拒绝，保留原来的监听），关掉远程访问会关闭它和它的事件流，这些都不用重启内核。不符合 schema 的 `remote.json` 在启动时被拒绝并记进日志，网络访问保持关闭。`remote.get` 返回这些设置，其中 `enabled` 只在监听开着时为真，这时还有 `urls`：本机每个非内部网络地址一个，不含 IPv6 链路本地地址。`tls` 为 `{ cert, key }`（PEM 文件的绝对路径）时，网络监听使用 HTTPS，cookie 另加 Secure，`urls` 以 `https` 开头；为 `null` 时是普通 HTTP。内核不生成证书。它监视这两个文件所在的文件夹（续期时新文件会被重命名覆盖旧文件），在最后一次改动 1 秒后换上新的证书和私钥，不用重启；加载不了的一对会以 `kernel` 的名义记一条错误日志，继续使用原来的。
 
@@ -245,6 +246,7 @@ manifest 在 `capabilities` 里声明插件在运行自己的代码之外还需�
 | `packages/kernel`            | `@picreation/core`、`@picreation/plugin-api`、`@picreation/provider-kit` 和 `@picreation/agent`；不依赖 Electron                                                                                 |
 | `packages/kernel/src/shared` | `@picreation/core` 和 `@picreation/plugin-api`；不依赖 Node，也不 import `shared/` 以外的内核代码                                                                                                |
 | `plugins/*`                  | `@picreation/plugin-api`，界面部分可以用 `@picreation/starry`；测试还可以用 `@picreation/provider-kit`，网站插件的测试还可以用内核的网站解释器（`@picreation/kernel/sites/kit`、`shared/sites`） |
+| `apps/extension`             | 不依赖 Electron 和 Node；内核只能用 `@picreation/kernel/shared/*`，其余走 HTTP                                                                                                                   |
 | `apps/desktop/src/renderer`  | 不依赖 Electron 和 Node；内核只能用 `@picreation/kernel/shared/*`，其余走 HTTP；不 import 主进程或 preload 的代码                                                                                |
 
 ## 工具链
