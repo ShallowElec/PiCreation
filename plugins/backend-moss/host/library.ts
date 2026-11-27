@@ -11,18 +11,16 @@ import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DownloadInfo, Library, LibraryItem, LibraryState, LogLevel, PluginServices } from '@picreation/plugin-api'
-import { CATALOG_URL, newest, probeSources, readCatalog, urlOf, type Catalog, type CatalogItem, type Source } from './catalog.ts'
+import { CATALOG_URL, newest, readCatalog, urlsOf, type Catalog, type CatalogItem } from './catalog.ts'
 import { install, latestRelease, newer, machineOf, recommend, serverIn, variantName, variantOf, type Os, type Release } from './engines.ts'
 
 const RELEASE_CHECK_MS = 6 * 3600_000
 
-export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models' | 'archive' | 'gpu'> {
+export interface LibraryHooks extends Pick<PluginServices, 'downloads' | 'models' | 'archive' | 'gpu' | 'net'> {
   /** Starts a newly unpacked moss-server and asks it what it is; rejects when it does not answer as one. */
   test(server: string): Promise<void>
   /** The engine to use changed; resolves once the old one is stopped. */
   engineChanged(): Promise<void>
-  /** The download source the user picked: auto, huggingface, hf-mirror or modelscope. */
-  source(): unknown
   log(message: string, level: LogLevel): void
 }
 
@@ -51,7 +49,6 @@ const readJson = (path: string) =>
     .catch(() => null)
 
 const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running' || d.state === 'paused'
-const SOURCE_NAMES: Record<Source, string> = { huggingface: 'Hugging Face', 'hf-mirror': 'hf-mirror', modelscope: '魔搭 ModelScope' }
 
 export class MossLibrary implements Library {
   readonly #dir: string
@@ -70,8 +67,6 @@ export class MossLibrary implements Library {
   /** Why an install failed after its download, or why a download could not be asked for. */
   readonly #failed = new Map<string, string>()
   #problem: string | undefined
-  /** Which download sources answer, fastest first; probed once a session. */
-  #sources: Promise<Source[]> | null = null
 
   constructor(dataDir: string, hooks: LibraryHooks) {
     this.#dir = dataDir
@@ -295,19 +290,18 @@ export class MossLibrary implements Library {
     const item = this.#catalog.items.find((i) => i.id === id)
     if (!item) throw new Error('列表中已没有此项')
     for (const owner of this.#plan(item)) {
-      const sources = await this.#sourcesFor(owner)
       for (const file of owner.files) {
         if (this.#present.has(this.#fileOf(owner, file.path))) continue
         const one = owner.files.length === 1 && !owner.hidden
         await this.#hooks.downloads.enqueue({
-          urls: sources.map((s) => urlOf(owner, file, s)).filter((u): u is string => !!u),
+          urls: urlsOf(owner, file),
           file: [owner.repo.replace('/', '--'), ...file.path.split('/')].join('/'),
           into: 'models',
           name: one ? owner.name : `${owner.name} · ${file.path}`,
           size: file.size,
           sha256: file.sha256,
           model: {
-            site: SOURCE_NAMES[sources[0] ?? 'huggingface'],
+            site: 'Hugging Face',
             page: `https://huggingface.co/${owner.repo}`,
             // A file that is a model of its own says what it is; a bundle's parts are listed with their folder.
             ...(one
@@ -321,15 +315,6 @@ export class MossLibrary implements Library {
         })
       }
     }
-  }
-
-  /** The sources to fetch `item` from: the one the user picked, else those that answer, fastest first. */
-  async #sourcesFor(item: CatalogItem): Promise<Source[]> {
-    const picked = this.#hooks.source()
-    if ((picked === 'huggingface' || picked === 'hf-mirror' || picked === 'modelscope') && (picked !== 'modelscope' || item.modelscope))
-      return [picked]
-    this.#sources ??= probeSources()
-    return (await this.#sources).filter((s) => s !== 'modelscope' || item.modelscope)
   }
 
   cancel(id: string): void {
@@ -379,9 +364,9 @@ export class MossLibrary implements Library {
   /** Fetches the model list; says why not when it cannot. */
   async #checkCatalog(): Promise<string | undefined> {
     try {
-      const response = await fetch(CATALOG_URL, { signal: AbortSignal.timeout(15_000) })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const fetched = readCatalog(await response.json())
+      const response = await this.#hooks.net.fetch(CATALOG_URL)
+      if (response.status < 200 || response.status > 299) throw new Error(`HTTP ${response.status}`)
+      const fetched = readCatalog(response.json())
       if (!fetched) throw new Error('not a catalog')
       await writeAtomic(join(this.#dir, 'catalog.json'), JSON.stringify(fetched))
       this.#catalog = newest(this.#catalog, fetched) ?? fetched
@@ -400,7 +385,7 @@ export class MossLibrary implements Library {
   /** Fetches the latest engine release, which marks older installed builds as `update`. */
   async #checkRelease(): Promise<string | undefined> {
     try {
-      const release = await latestRelease(AbortSignal.timeout(15_000))
+      const release = await latestRelease(this.#hooks.net)
       this.#saved.release = { tag: release.tag, assets: release.assets.filter((a) => variantOf(a.name, this.#os)) }
       await this.#save()
       this.#changed()

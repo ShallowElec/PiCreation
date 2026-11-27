@@ -91,21 +91,24 @@ export function machineOf(os: Os, devices: GpuDevice[]): Machine {
     : { os }
 }
 
-/** The latest release, with each asset's SHA-256 from GitHub's digest or else the release's SHA256SUMS. */
-export async function latestRelease(signal: AbortSignal): Promise<Release> {
-  const response = await fetch(RELEASES, { headers: { accept: 'application/vnd.github+json' }, signal })
-  if (!response.ok) throw new Error(`GitHub 返回 HTTP ${response.status}`)
-  const body = (await response.json()) as {
+/**
+ * The latest release, with each asset's SHA-256 from GitHub's digest or else the release's SHA256SUMS. Both come from
+ * GitHub itself (`net.fetch` asks the origin), since the hashes are what a mirror's copy of an asset is checked against.
+ */
+export async function latestRelease(net: PluginServices['net']): Promise<Release> {
+  const response = await net.fetch(RELEASES, { headers: { accept: 'application/vnd.github+json' } })
+  if (response.status < 200 || response.status > 299) throw new Error(`GitHub 返回 HTTP ${response.status}`)
+  const body = response.json<{
     tag_name: string
     assets: { name: string; browser_download_url: string; size: number; digest?: string | null }[]
-  }
+  }>()
   const assets: Asset[] = body.assets.map((a) => {
     const sha256 = /^sha256:([a-f0-9]{64})$/.exec(a.digest ?? '')?.[1]
     return { name: a.name, url: a.browser_download_url, size: a.size, ...(sha256 ? { sha256 } : {}) }
   })
   const sums = assets.find((a) => a.name === 'SHA256SUMS')
   if (sums && assets.some((a) => !a.sha256)) {
-    const text = await (await fetch(sums.url, { signal })).text()
+    const text = (await net.fetch(sums.url)).text()
     for (const line of text.split(/\r?\n/)) {
       const [hash, name] = line.trim().split(/\s+\*?/)
       const asset = assets.find((a) => a.name === name)

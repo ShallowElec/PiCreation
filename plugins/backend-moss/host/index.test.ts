@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localProcesses } from '@picreation/kernel/testing'
 import type { Backend, ModelEntry, PluginContext, ProcessService, Supervised } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { activate } from './index.ts'
 
 /** A moss-server that knows no file it inspects, and exits when it is asked to inspect one named `crash`. */
@@ -26,13 +26,10 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'moss-backend-'))
   await writeFile(join(dir, 'moss-server.cjs'), SERVER)
   await chmod(join(dir, 'moss-server.cjs'), 0o755)
-  // The library looks for a newer catalog and engine release online; these tests are offline.
-  vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')))
 })
 afterEach(async () => {
   await processes.close()
   processes = localProcesses(() => {})
-  vi.unstubAllGlobals()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -76,6 +73,8 @@ function backend(models: ModelEntry[]): { backend: Backend; listed: Set<Supervis
     models: { dir, list: () => models, onChange: () => () => {}, classify: () => {}, register: () => Promise.resolve() },
     downloads: { list: () => [], onProgress: () => () => {} },
     gpu: { devices: () => Promise.resolve([]) },
+    // The library looks for a newer catalog and engine release online; these tests are offline.
+    net: { fetch: () => Promise.reject(new Error('offline')) },
     process,
   } as unknown as PluginContext)
   return { backend: registered!, listed }
