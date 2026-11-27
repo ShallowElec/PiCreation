@@ -288,6 +288,21 @@ it('leaves no environment behind when an install is cancelled', async () => {
   expect(await readdir(join(home, 'envs', PLUGIN))).toEqual([])
 })
 
+it('stops the install under way and the repair asked for after it when it closes, leaving no uv running and no directory', async () => {
+  let started!: () => void
+  const downloading = new Promise<void>((resolve) => (started = resolve))
+  const { envs, declare } = make({ hang: true, started: (child) => child.stderr!.once('data', () => started()) })
+  await declare()
+  const installing = envs.install(PLUGIN, 'diffusers')
+  await downloading
+  const refused = expect(envs.repair(PLUGIN, 'diffusers')).rejects.toThrow('应用正在退出')
+  await envs.close()
+  expect(children.filter((child) => child.exitCode === null && child.signalCode === null)).toEqual([])
+  expect(await readdir(join(home, 'envs', PLUGIN))).toEqual([])
+  await installing
+  await refused
+})
+
 it('deletes the directory of an install that did not finish when it starts', async () => {
   const unfinished = join(home, 'envs', PLUGIN, 'diffusers-0123456789ab')
   await mkdir(join(unfinished, 'bin'), { recursive: true })

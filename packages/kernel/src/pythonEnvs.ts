@@ -242,6 +242,8 @@ export class PythonEnvs {
   readonly #envs = new Map<string, Env>()
   /** The last `read`; the next waits for it, so two never declare at once. */
   #reading: Promise<void> = Promise.resolve()
+  /** The app is quitting: no install, repair, remove or rollback starts any more. */
+  #closed = false
 
   constructor(deps: EnvDeps) {
     this.#deps = deps
@@ -454,12 +456,27 @@ export class PythonEnvs {
   }
 
   /**
+   * Stops every install and waits for the work asked for to end: uv is a program of its own, which would go on writing
+   * into an environment after the app has quit, and the next start would delete that directory under it.
+   */
+  async close(): Promise<void> {
+    this.#closed = true
+    for (const env of this.#envs.values()) this.cancel(env.plugin, env.spec.id)
+    await Promise.all([...this.#envs.values()].map((env) => env.queue))
+  }
+
+  /**
    * Runs `work` once every install, repair, remove and rollback asked for before it on this environment has ended: two
    * of them at once would build into, or delete, the same directory.
    */
   #queue(env: Env, work: () => Promise<void>): Promise<void> {
     env.pending++
-    const turn = env.queue.then(work).finally(() => env.pending--)
+    const turn = env.queue
+      .then(() => {
+        if (this.#closed) throw new Error('应用正在退出')
+        return work()
+      })
+      .finally(() => env.pending--)
     // The next one waits for this one however it ends; how it ended reaches this one's caller through `turn`.
     env.queue = turn.catch(() => undefined)
     return turn

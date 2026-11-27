@@ -517,6 +517,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await updates.close()
       await library.close()
       await closing
+      await envs.close()
       await logs.close()
     },
   }
