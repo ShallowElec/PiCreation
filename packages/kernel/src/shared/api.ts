@@ -309,7 +309,7 @@ export interface ComponentInfo {
   /** The program, or for a library the folder that holds it. */
   path?: string
   version?: string
-  /** For FFmpeg: the encoders the build in use has, by FFmpeg's names (libsvtav1, libvpx-vp9, libx264…). */
+  /** For FFmpeg: the encoders the build in use has, by FFmpeg's names (libsvtav1, libvpx-vp9, libx264…); absent when its list did not come. */
   encoders?: string[]
   latest?: string
   /** Bytes to download, when known. */

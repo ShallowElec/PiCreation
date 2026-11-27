@@ -74,7 +74,7 @@ export const thisMachine: Machine = {
 export interface Found {
   path: string
   version?: string
-  /** For FFmpeg: the encoders this build has, by FFmpeg's names, so a consumer picks one it can use. */
+  /** For FFmpeg: the encoders this build has, by FFmpeg's names, so a consumer picks one it can use; absent when unknown. */
   encoders?: string[]
 }
 
@@ -292,8 +292,10 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
   const check = async (path: string): Promise<Found | null> => {
     const v = /^ffmpeg version n?(\d+)\.(\d+)(?:\.(\d+))?/m.exec((await m.run(path, ['-version'])) ?? '')
     if (!v || Number(v[1]) < MIN_FFMPEG || !(await m.exists(join(dirname(path), exe(m, 'ffprobe'))))) return null
-    const encoders = encodersOf((await m.run(path, ['-hide_banner', '-encoders'])) ?? '')
-    return { path, version: v.slice(1).filter(Boolean).join('.'), encoders }
+    const version = v.slice(1).filter(Boolean).join('.')
+    // A list that did not come (a timeout, a crash) is unknown, not empty, so it is left out rather than read as none.
+    const listed = await m.run(path, ['-hide_banner', '-encoders'])
+    return listed === null ? { path, version } : { path, version, encoders: encodersOf(listed) }
   }
   return {
     id: 'ffmpeg',

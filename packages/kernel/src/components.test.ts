@@ -439,10 +439,19 @@ describe('FFmpeg', () => {
     expect((await states(m))['ffmpeg']).toEqual(expected)
   })
 
-  it('records the encoders of the ffmpeg in use', async () => {
-    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([FFMPEG, '/usr/bin/ffprobe'], answersOf(FFMPEG, '7.1.2')))
+  it.each<[string, Record<string, string>, string[] | undefined]>([
+    ['records the encoders the ffmpeg in use lists', answersOf(FFMPEG, '7.1.2'), ['libsvtav1', 'libvpx-vp9', 'aac']],
+    [
+      'leaves the encoders out, rather than empty, when the ffmpeg in use gives no list',
+      { [`${FFMPEG} -version`]: answersOf(FFMPEG, '7.1.2')[`${FFMPEG} -version`]! },
+      undefined,
+    ],
+  ])('%s', async (_, answers, encoders) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([FFMPEG, '/usr/bin/ffprobe'], answers))
     await components.detect()
-    expect(components.list().find((c) => c.id === 'ffmpeg')?.encoders).toEqual(['libsvtav1', 'libvpx-vp9', 'aac'])
+    const ffmpeg = components.list().find((c) => c.id === 'ffmpeg')
+    expect(ffmpeg).toMatchObject({ state: 'system', path: FFMPEG })
+    expect(ffmpeg?.encoders).toEqual(encoders)
   })
 
   /** BtbN's archive layout: one folder with bin/ (ffmpeg, ffprobe, ffplay) and doc/, here with `.exe` names or not. */
