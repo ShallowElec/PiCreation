@@ -22,7 +22,9 @@ export function fauxAgentModels(responses: FauxResponseStep[], o: { cost?: numbe
   const none = () => Promise.reject(new Error('the faux provider has no login'))
   return {
     skipped: [],
-    status: async () => [{ id: 'faux', name: 'Faux', auth: ['api_key'], billing, loggedIn: 'api_key' }],
+    status: async () => [
+      { id: 'faux', name: 'Faux', auth: ['api_key'], billing, loggedIn: 'api_key', models: ['faux-opus'], latest: 'faux-opus' },
+    ],
     login: none,
     logout: none,
     resolve: async () => faux.getModel(),

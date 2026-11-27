@@ -8,7 +8,7 @@ import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { LibraryRow } from './libraryRow'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
-import { Foot, Group, Row, usePreferences } from './primitives'
+import { Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 
 /** When the list of downloads was refreshed, or why it could not be, with a way to check again. */
 function Refreshed({ library }: { library: LibraryState }) {
@@ -132,14 +132,9 @@ function Spend({ store }: { store: Store }) {
           aria-label="预算金额"
           onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
           onBlur={(e) => {
-            // A Chinese input method types full-width digits and full stops.
-            const text = e.currentTarget.value
-              .trim()
-              .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
-              .replace(/[。．]/g, '.')
-            const amount = Number(text)
-            if (!text) save({ budget: null })
-            else if (Number.isFinite(amount) && amount > 0) save({ budget: { amount, currency } })
+            const amount = typedAmount(e.currentTarget.value)
+            if (amount === null) save({ budget: null })
+            else if (amount !== undefined) save({ budget: { amount, currency } })
             else e.currentTarget.value = String(budget?.amount ?? '')
           }}
         />
