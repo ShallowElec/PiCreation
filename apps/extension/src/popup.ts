@@ -4,25 +4,33 @@
  * `send` without the page, and drawn by `mount`.
  */
 import type { SiteFileGroup, SiteFileOffer, SiteOffer } from '@picreation/kernel/shared/sites'
-import { kernel, pair, pairing, siteOf, Unpaired } from './kernel'
+import { kernel, pair, pairing, type Pairing, siteOf, Unpaired } from './kernel'
 import { lookUp } from './tab'
 
 /** A file of an offer by its id, or one of its groups whole. */
 export type Choice = { file: string } | { group: string }
 
+/** `repair`, on a failure while paired, is the kept kernel's address, which pairing again starts from. */
 export type View =
-  { kind: 'pair'; address: string; note?: string } | { kind: 'note'; text: string } | { kind: 'offer'; offer: SiteOffer; note?: string }
+  | { kind: 'pair'; address: string; note?: string }
+  | { kind: 'note'; text: string; repair?: string }
+  | { kind: 'offer'; offer: SiteOffer; note?: string; repair?: string }
 
 const NOT_A_MODEL: View = { kind: 'note', text: '这个页面不是已知网站的模型页' }
 
-/** Pairing again on a refused token; any other failure shown, in the offer's place when there is one. */
-async function shown(work: () => Promise<View>, offer?: SiteOffer): Promise<View> {
+/**
+ * Pairing again on a refused token; any other failure shown, in the offer's place when there is one, with a way to
+ * pair again, since the kernel may have moved: the app's takes a new port at each launch unless remote access is on.
+ * The kept pairing stays until a new one is made.
+ */
+async function shown(paired: Pairing, work: () => Promise<View>, offer?: SiteOffer): Promise<View> {
   try {
     return await work()
   } catch (error) {
     if (error instanceof Unpaired) return { kind: 'pair', address: error.address, note: error.message }
     const text = error instanceof Error ? error.message : String(error)
-    return offer ? { kind: 'offer', offer, note: text } : { kind: 'note', text }
+    const repair = paired.address
+    return offer ? { kind: 'offer', offer, note: text, repair } : { kind: 'note', text, repair }
   }
 }
 
@@ -30,7 +38,7 @@ async function shown(work: () => Promise<View>, offer?: SiteOffer): Promise<View
 export async function opened(): Promise<View> {
   const paired = await pairing()
   if (!paired) return { kind: 'pair', address: '' }
-  return shown(async () => {
+  return shown(paired, async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
     const page = tab?.url
     if (tab?.id === undefined || !page) return NOT_A_MODEL
@@ -61,11 +69,15 @@ export async function pairWith(address: string, code: string): Promise<View> {
 export async function send(offer: SiteOffer, choice: Choice): Promise<View> {
   const paired = await pairing()
   if (!paired) return { kind: 'pair', address: '' }
-  return shown(async () => {
-    const chosen = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
-    const { queued } = await kernel(paired).downloadModel({ offer: offer.id, ...chosen })
-    return { kind: 'offer', offer, note: queued.length ? '已加入下载队列' : '模型库中已有' }
-  }, offer)
+  return shown(
+    paired,
+    async () => {
+      const chosen = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
+      const { queued } = await kernel(paired).downloadModel({ offer: offer.id, ...chosen })
+      return { kind: 'offer', offer, note: queued.length ? '已加入下载队列' : '模型库中已有' }
+    },
+    offer,
+  )
 }
 
 const bytes = (n: number | undefined) =>
@@ -92,8 +104,22 @@ export function mount(root: HTMLElement): void {
     return button
   }
 
+  /** The note of `view`, with the button that pairs again from the kept address when it has one. */
+  function note(view: Exclude<View, { kind: 'pair' }>, text = ''): HTMLElement {
+    const said = element('p', text, 'note')
+    if (view.repair === undefined) return said
+    const address = view.repair
+    const again = element('button', '↻', 'icon')
+    again.title = '重新配对'
+    again.setAttribute('aria-label', '重新配对')
+    again.addEventListener('click', () => root.replaceChildren(...render({ kind: 'pair', address })))
+    const row = element('div', '', 'fault')
+    row.append(said, again)
+    return row
+  }
+
   function render(view: View): HTMLElement[] {
-    if (view.kind === 'note') return [element('p', view.text)]
+    if (view.kind === 'note') return [note(view, view.text)]
     if (view.kind === 'offer') {
       const { offer } = view
       const pick = (choice: Choice) => {
@@ -104,7 +130,7 @@ export function mount(root: HTMLElement): void {
         element('h1', offer.card.name),
         ...offer.groups.map((g) => item(`整个文件夹 · ${g.name}`, groupDetail(g), () => pick({ group: g.id }))),
         ...offer.files.map((f) => item(f.name, fileDetail(f), () => pick({ file: f.id }))),
-        element('p', view.note ?? '', 'note'),
+        note(view, view.note),
       ]
     }
     const form = element('form')

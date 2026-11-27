@@ -127,3 +127,15 @@ it('asks to pair again after a 401', async () => {
   expect(view).toEqual({ kind: 'pair', address: KERNEL, note: '需要重新配对' })
   expect(stored.pairing).toBeUndefined()
 })
+
+it('offers to pair again at the kept address when the kernel cannot be reached', async () => {
+  paired()
+  answers['/rpc/siteRules'] = () => {
+    throw new TypeError('Failed to fetch')
+  }
+
+  const view = await opened()
+
+  expect(view).toEqual({ kind: 'note', text: `连不上 ${KERNEL}：Failed to fetch`, repair: KERNEL })
+  expect(stored.pairing).toEqual({ address: KERNEL, token: 'pc_ext_secret' })
+})
