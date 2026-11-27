@@ -476,6 +476,20 @@ export class PluginManager {
     return file && UI_FILES.has(extname(file)) ? file : null
   }
 
+  /**
+   * The actor plugin `plugin`'s page components edit the document as: while the page may load its module, and only
+   * with `project.access: write`, which its process needs to edit too.
+   */
+  pageActor(plugin: string): `plugin:${string}` {
+    const found = this.#found.find((p) => p.manifest.id === plugin)
+    if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
+    const { name } = found.manifest
+    if (!this.#uiFolder(found)) throw new KernelError('refused', `插件「${name}」的界面现在不能使用`)
+    const { actor, capabilities } = this.#caller(plugin)
+    if (capabilities.project?.access !== 'write') throw new KernelError('refused', `插件「${name}」未声明能力「project.access: write」`)
+    return actor
+  }
+
   /** The name the plugin's manifest gives it, for the user; its id when it is not found. */
   name(plugin: string): string {
     return this.#found.find((p) => p.manifest.id === plugin)?.manifest.name ?? plugin

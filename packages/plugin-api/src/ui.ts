@@ -15,8 +15,9 @@ export interface PluginUiApi {
    */
   on(topic: string, listener: (payload: Json) => void): () => void
   /**
-   * Runs a document command, such as `node.create`, as the person at the page, and resolves with its result; it
-   * rejects with why when the command is refused or fails, which the page also tells the person.
+   * Runs a document command, such as `node.create`, as the plugin (`plugin:<id>`, which needs `project.access: write`)
+   * and resolves with its result; it rejects with why when the command is refused or fails, which the page also tells
+   * the person.
    */
   execute(command: string, args?: Json): Promise<unknown>
 }

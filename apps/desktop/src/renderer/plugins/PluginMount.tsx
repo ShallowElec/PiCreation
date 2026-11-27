@@ -43,7 +43,7 @@ function uiApi(plugin: string): PluginUiApi {
     on: (topic, listener) => onPluginEvent(plugin, topic, listener),
     execute: async (command, args?: Json) => {
       // `send` has told the person what went wrong; the plugin hears it as the call failing.
-      const outcome = await send(command, args)
+      const outcome = await send(command, args, plugin)
       if (!outcome.ok) throw new Error(outcome.message)
       return outcome.result
     },
