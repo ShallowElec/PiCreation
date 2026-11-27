@@ -59,7 +59,7 @@ beforeAll(async () => {
       id: 'acme.keys-only',
       version: '0.1.0',
       name: '只有凭据',
-      engines: { '@picreation/plugin-api': '^0.5.0' },
+      engines: { '@picreation/plugin-api': '^0.6.0' },
       contributes: { credentials: { token: { type: 'secret', title: '令牌' } } },
     }),
   )
@@ -72,7 +72,7 @@ beforeAll(async () => {
       id: 'acme.rules-only',
       version: '0.1.0',
       name: '只有镜像规则',
-      engines: { '@picreation/plugin-api': '^0.5.0' },
+      engines: { '@picreation/plugin-api': '^0.6.0' },
       contributes: { mirrors: ['rules.json'] },
     }),
   )
@@ -89,7 +89,7 @@ beforeAll(async () => {
       id: 'acme.commands-only',
       version: '0.1.0',
       name: '只有命令',
-      engines: { '@picreation/plugin-api': '^0.5.0' },
+      engines: { '@picreation/plugin-api': '^0.6.0' },
       contributes: {
         commands: [
           { id: 'peek', title: '查看', effect: 'read' },
@@ -117,7 +117,7 @@ beforeAll(async () => {
         id: `acme.${name}`,
         version: '0.1.0',
         name: '面板',
-        engines: { '@picreation/plugin-api': '^0.5.0' },
+        engines: { '@picreation/plugin-api': '^0.6.0' },
         ui: 'ui/index.js',
         capabilities: {
           project: { access, reason: '在画布上添加便签' },

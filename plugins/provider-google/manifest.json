@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "Google Gemini",
-  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
   "capabilities": {
     "net": { "hosts": ["generativelanguage.googleapis.com"], "reason": "调用 Gemini 的接口" },
     "spend": { "reason": "按次付费生成图片或视频" }

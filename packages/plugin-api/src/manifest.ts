@@ -7,7 +7,7 @@ import { insidePlugin } from './contributions/kind'
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
  * caret range pins the minor (`satisfiesCaret`), so an additive change bumps the patch and a breaking one the minor.
  */
-export const API_VERSION = '0.5.0'
+export const API_VERSION = '0.6.0'
 
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const caretRange = /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/

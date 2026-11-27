@@ -44,7 +44,7 @@ async function plugin(id: string, file: unknown, enabled = true) {
     id,
     version: '0.1.0',
     name: id,
-    engines: { '@picreation/plugin-api': '^0.5.0' },
+    engines: { '@picreation/plugin-api': '^0.6.0' },
     contributes: { mirrors: ['mirrors.json'] },
   }
   return { manifest, dir: at, builtIn: false, enabled }

@@ -122,7 +122,7 @@ describe('ModelLibrary', () => {
         id: 'test.mochi',
         version: '0.1.0',
         name: 'Mochi',
-        engines: { '@picreation/plugin-api': '^0.5.0' },
+        engines: { '@picreation/plugin-api': '^0.6.0' },
         contributes: mochi,
       } satisfies Manifest,
       builtIn: false,

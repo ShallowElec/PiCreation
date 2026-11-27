@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "name": "印章插件",
   "license": "Apache-2.0",
-  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
   "capabilities": { "project": { "access": "read", "reason": "读取图片的名字" } },
   "host": "host.ts"
 }

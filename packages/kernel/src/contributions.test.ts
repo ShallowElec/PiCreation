@@ -8,7 +8,7 @@ const manifest = (id: string, contributes: Contributes): Manifest => ({
   id,
   version: '0.1.0',
   name: id,
-  engines: { '@picreation/plugin-api': '^0.5.0' },
+  engines: { '@picreation/plugin-api': '^0.6.0' },
   contributes,
 })
 const plugin = (id: string, contributes: Contributes, enabled = true) => ({ manifest: manifest(id, contributes), builtIn: false, enabled })
