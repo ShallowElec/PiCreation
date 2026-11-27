@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fit, fitInto, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
+import { centreIn, fit, fitInto, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
 
 describe('zoomAt', () => {
   it('keeps the world point under the cursor where it is', () => {
@@ -104,5 +104,21 @@ describe('fitInto', () => {
     const [x0, y0] = [picture.x - border.left, picture.y - border.top]
     const [x1, y1] = [picture.x + picture.w + border.right, picture.y + picture.h + border.bottom]
     expect([inside(cam, x0, y0), inside(cam, x1, y0), inside(cam, x0, y1), inside(cam, x1, y1)]).toEqual([true, true, true, true])
+  })
+})
+
+describe('centreIn', () => {
+  // A phone's room above its docked bar.
+  const area = { x: 16, y: 16, w: 358, h: 300 }
+
+  it.each([
+    ['keeps the zoom of a picture that fits', { x: 0, y: 0, w: 200, h: 150 }, 1.2],
+    ['zooms out until a large picture fits', { x: 0, y: 0, w: 1000, h: 600 }, 0.358],
+  ])('centres the picture in the room and %s', (_, rect, z) => {
+    const cam = centreIn({ x: -500, y: 900, z: 1.2 }, rect, area)
+    expect(cam.z).toBeCloseTo(z)
+    const middle = toScreen(cam, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 })
+    expect(middle.x).toBeCloseTo(area.x + area.w / 2)
+    expect(middle.y).toBeCloseTo(area.y + area.h / 2)
   })
 })

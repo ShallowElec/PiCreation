@@ -2673,12 +2673,11 @@ input.number {
   }
 }
 
-/* The light behind the chosen item; it glides from item to item (SettingsCard.tsx). */
+/* The light behind the chosen item; it glides from item to item, and takes each one's size (SettingsCard.tsx). */
 .settings-nav-mark {
   position: absolute;
   top: 0;
-  left: 18px;
-  right: 18px;
+  left: 0;
   border-radius: 10px;
   background: oklch(0.975 0.014 85 / 0.085);
   pointer-events: none;
@@ -5266,4 +5265,162 @@ input.frame-name {
 :root[data-motion='off'] .drop-glow {
   animation: none;
   transition: none;
+}
+
+/* ---- a phone's screen, or a window as small; narrow.ts draws the same line for the script ---- */
+
+@media (width < 640px), (height < 500px) {
+  /* Along the bottom, inside what the phone's own bars leave: the star's strip, and the recipe bar docked above it. */
+  :root {
+    --strip-bottom: calc(env(safe-area-inset-bottom) + 12px);
+    --dock-bottom: calc(var(--strip-bottom) + 52px);
+    --dock-left: calc(env(safe-area-inset-left) + 8px);
+    --dock-right: calc(env(safe-area-inset-right) + 8px);
+  }
+
+  .bar-dock {
+    position: absolute;
+    left: var(--dock-left);
+    right: var(--dock-right);
+    bottom: var(--dock-bottom);
+  }
+
+  .bar-dock .bar {
+    box-sizing: border-box;
+    width: auto;
+    margin-top: 0;
+  }
+
+  /* Its menus open upwards, into the room above it. */
+  .bar-dock .menu {
+    top: auto;
+    bottom: calc(100% + 6px);
+    max-height: 50dvh;
+    overflow-y: auto;
+  }
+
+  /* A tab's settings scroll inside the bar, so the picture above it stays in sight. */
+  .bar-dock .detail-body {
+    max-height: 30dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* A finger needs 44 px to hit what it aims at. */
+  .bar-dock :is(.chip, .detail-tab, .menu-item, .bar-results button),
+  .selection-bar .menu-item,
+  .settings-nav button {
+    min-height: 44px;
+  }
+
+  .bar-dock .icon-button,
+  .bar-dock .icon-button.small,
+  .selection-bar .icon-button,
+  .unfold .icon-button,
+  .settings-close .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .bar-dock .bar-results button {
+    min-width: 44px;
+  }
+
+  .corner {
+    left: calc(env(safe-area-inset-left) + 12px);
+    right: calc(env(safe-area-inset-right) + 12px);
+    bottom: var(--strip-bottom);
+    /* The agent's line takes the rest of the strip beside the star. */
+    --agent-width: calc(100vw - 74px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  }
+
+  /* More icons than the screen is wide: the row scrolls sideways, settling an icon at a time. Its padding keeps room
+     for the marks on the icons, which the scrolling would otherwise cut. */
+  .unfold {
+    flex: 1;
+    min-width: 0;
+    margin-block: -8px;
+    padding-block: 8px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .unfold > * {
+    flex: none;
+    scroll-snap-align: start;
+  }
+
+  /* Panels open across the screen, above the row. */
+  .corner .flyout,
+  .corner .flyout.wide,
+  .corner .flyout.log,
+  .corner .flyout.receipt,
+  .flyout.ask {
+    position: fixed;
+    left: var(--dock-left);
+    right: var(--dock-right);
+    bottom: var(--dock-bottom);
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    max-height: calc(100dvh - var(--dock-bottom) - env(safe-area-inset-top) - 16px);
+  }
+
+  .settings-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  /* The sections are a row across the top, on the card's own tone, scrolled sideways; it stops short of the close
+     button. */
+  .settings-nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    background: none;
+    margin-right: calc(env(safe-area-inset-right) + 60px);
+    padding: calc(env(safe-area-inset-top) + 8px) 8px 8px calc(env(safe-area-inset-left) + 8px);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+  }
+
+  .settings-nav h2,
+  .settings-nav-group h3 {
+    display: none;
+  }
+
+  .settings-nav-group {
+    flex: none;
+    flex-direction: row;
+  }
+
+  .settings-nav button {
+    padding-block: 0;
+    white-space: nowrap;
+  }
+
+  .settings-close {
+    top: calc(env(safe-area-inset-top) + 8px);
+    right: calc(env(safe-area-inset-right) + 8px);
+  }
+
+  .settings-page {
+    padding: 24px calc(env(safe-area-inset-right) + 16px) 48px calc(env(safe-area-inset-left) + 16px);
+  }
+
+  .pref {
+    gap: 10px 16px;
+    padding: 14px 16px;
+  }
+
+  .deliver-card {
+    box-sizing: border-box;
+    width: 100vw;
+    padding-inline: calc(env(safe-area-inset-left) + 16px) calc(env(safe-area-inset-right) + 16px);
+  }
 }

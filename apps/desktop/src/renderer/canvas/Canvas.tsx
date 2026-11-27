@@ -13,6 +13,7 @@ import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
+import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
 import { intersects } from './geometry'
@@ -59,6 +60,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
+  /** Where a phone's recipe bar is docked, along the bottom of the screen, out of the camera's reach. */
+  const [dock, setDock] = useState<HTMLDivElement | null>(null)
+  const narrow = useNarrow()
   const skyRef = useRef<HTMLCanvasElement>(null)
 
   const editState = useEditing()
@@ -156,7 +160,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     items,
     byId,
     solo,
-    drafting: draft !== null,
+    ghost,
     still: gesture === null,
     setSelection,
     startDraft,
@@ -165,6 +169,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom } = edit
 
   const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer, layers })
+  // A window that turns into a phone's shows the details as the bar's tabs, so a stack open in depth folds back.
+  useEffect(() => {
+    if (narrow) view.closeDepth()
+  }, [narrow, view])
 
   useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
 
@@ -440,11 +448,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 compare={compareSelected}
                 tidy={tidySelected}
                 review={(id) => reviewing.commands.open([id])}
+                dock={narrow ? dock : null}
               />
             </Mount>
           </>
         )}
       </div>
+      <div ref={setDock} className="bar-dock" />
       <ScreenLayer
         store={store}
         view={view}
@@ -454,7 +464,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         depth={!!openNode}
         drafting={draft !== null}
         navigation={navigation}
-        showMinimap={!projects.shown}
+        showMinimap={!projects.shown && !narrow}
         mapPictures={mapPictures}
         mapFrames={scene.map.frames}
         editing={editing}

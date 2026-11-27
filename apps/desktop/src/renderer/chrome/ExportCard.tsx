@@ -26,6 +26,7 @@ import { Choice, NumberField, Slider } from '../canvas/controls'
 import { CancelButton, Copy, IconButton } from '../icons'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
+import { isNarrow } from '../narrow'
 import { sparkleOutline } from '../sparkle'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
@@ -119,7 +120,9 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     if (!el) return
     const from = request.from ?? new DOMRect(innerWidth / 2, innerHeight - 40, 0, 0)
     const { width, height } = el.getBoundingClientRect()
-    const left = Math.min(Math.max(EDGE, from.x + from.width / 2 - width / 2), innerWidth - width - EDGE)
+    // A phone's card is as wide as the screen (shell.css), edge to edge.
+    const side = isNarrow() ? 0 : EDGE
+    const left = Math.min(Math.max(side, from.x + from.width / 2 - width / 2), innerWidth - width - side)
     if (from.top - GAP - height >= EDGE) el.style.bottom = `${innerHeight - from.top + GAP}px`
     else el.style.top = `${Math.min(from.bottom + GAP, innerHeight - height - EDGE)}px`
     el.style.left = `${left}px`
