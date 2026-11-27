@@ -120,7 +120,19 @@ async function prepared(setup: Setup = {}) {
   const data = join(dir, 'data')
   const asked: unknown[] = []
   const logs: string[] = []
-  const env = { installs: [] as string[], problem: undefined as string | undefined, listeners: [] as (() => void)[] }
+  const env = {
+    installs: [] as string[],
+    problem: undefined as string | undefined,
+    listeners: [] as (() => void)[],
+    /** The environments asked for, and those derived. */
+    asked: [] as string[],
+    derived: [] as { name: string; requirements: string[]; keep?: string[] }[],
+  }
+  // A node pack as the Registry packs it, which every download gives.
+  const pack = join(dir, 'pack')
+  await mkdir(pack)
+  await writeFile(join(pack, '__init__.py'), '')
+  await writeFile(join(pack, 'requirements.txt'), 'imageio>=2\n')
   const root = dir
   processes = localProcesses((message) => logs.push(message))
   const services: Services = {
@@ -129,15 +141,27 @@ async function prepared(setup: Setup = {}) {
     python: {
       ready: async (id) => {
         if (env.problem) throw new Error(env.problem)
-        return id === ENV ? python : ''
+        env.asked.push(id)
+        return id === ENV || id.startsWith(`${ENV}+`) ? python : ''
       },
       install: async (id) => void env.installs.push(id),
+      derive: async (_, extra) => (env.derived.push(extra), { added: [] }),
       onChange: (_, listener) => {
         env.listeners.push(listener)
         return () => {}
       },
     },
     process: processes,
+    net: {
+      fetch: async () => {
+        const answer = { downloadUrl: 'https://cdn.comfy.org/pack/node.zip' }
+        return { status: 200, headers: {}, body: new Uint8Array(), text: () => JSON.stringify(answer), json: () => answer as never }
+      },
+      download: async (_, file) => void (await mkdir(dirname(file), { recursive: true }), await sh('tar', ['-czf', file, '-C', pack, '.'])),
+      env: async () => ({}),
+      resolve: async (url) => url,
+    },
+    settings: { get: () => undefined, onChange: () => () => {} },
     downloads: {
       enqueue: async (wanted) => {
         asked.push(wanted)
@@ -265,6 +289,31 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(again).not.toBe(url)
     expect(await readFile(join(work, 'paths.yaml'), 'utf8')).toContain('/more/loras')
     expect(await fetch(`${url}/system_stats`).catch(() => null)).toBeNull()
+  })
+
+  it('starts again with node packs added only while no run is under way, in the environment derived for them', async () => {
+    const { managed, work, env, data } = await installed()
+    const url = await managed.url(true)
+    await managed.nodes.add({ source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' })
+    expect(await managed.url(false)).toBe(url)
+    expect(await managed.url(true)).not.toBe(url)
+    const { profile } = managed.nodes.state()
+    expect(env.derived).toEqual([{ name: profile, requirements: ['imageio>=2'], keep: ['empty'] }])
+    expect(env.asked.at(-1)).toBe(`${ENV}+${profile}`)
+    expect(await readFile(join(work, 'paths.yaml'), 'utf8')).toContain(join(data, 'comfyui', 'nodes', profile))
+  })
+
+  it('keeps the node packs and their environment a busy ComfyUI runs from through two more changes', async () => {
+    const { managed, env } = await installed()
+    await managed.nodes.add({ source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' })
+    const url = await managed.url(true)
+    const running = managed.nodes.folder()
+    const { profile } = managed.nodes.state()
+    await managed.nodes.add({ source: 'registry', id: 'comfyui-kjnodes', version: '1.1.0' })
+    await managed.nodes.remove('comfyui-videohelpersuite')
+    expect(await managed.url(false)).toBe(url)
+    expect(await readdir(running)).toEqual(['comfyui-videohelpersuite'])
+    expect(env.derived.map((d) => d.keep)).toEqual([[], [profile], [profile]])
   })
 
   it('offers a checkpoint put into a new folder of the library, starting ComfyUI again on a refresh', async () => {

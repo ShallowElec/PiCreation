@@ -15,6 +15,8 @@ export function pythonClient(request: (method: string, ...args: unknown[]) => Pr
       install: async (id) => {
         await request('python.install', id)
       },
+      derive: async (base, extra) =>
+        (await request('python.derive', base, extra)) as Awaited<ReturnType<PluginServices['python']['derive']>>,
       onChange: (id, listener) => {
         const own = listeners.get(id) ?? new Set()
         listeners.set(id, own.add(listener))

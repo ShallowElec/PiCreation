@@ -116,6 +116,7 @@ async function backend(env: Env): Promise<Backend> {
         return env.python
       },
       install: () => Promise.resolve(),
+      derive: () => Promise.resolve({ added: [] }),
       onChange: (_, listener) => {
         env.change = listener
         return () => {}
