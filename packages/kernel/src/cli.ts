@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
+import { fakeAgentModels } from './fakeAgent'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { mcpCommand, publishMcp } from './mcp/stdio'
@@ -38,7 +39,7 @@ export type ShellMessage = { type: 'shutdown' }
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--allow-unlisted-plugins] [--plugin-permissions off|audit] [--plugin-catalog <url|path>] [--backend <id>]
-  [--app-version <version>]
+  [--fake-agent] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel plugins consent --data <dir> <id>
@@ -105,6 +106,7 @@ const { values } = parseArgs({
     'plugin-permissions': { type: 'string', default: 'audit' },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
     backend: { type: 'string' },
+    'fake-agent': { type: 'boolean', default: false },
     'app-version': { type: 'string' },
   },
 })
@@ -141,6 +143,7 @@ try {
     pluginCatalog: values['plugin-catalog'],
     version: values['app-version'] ?? version,
     ...(values.backend ? { backend: values.backend } : {}),
+    ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),
     token,
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),

@@ -2,6 +2,7 @@
 import type { Outcome, ProjectDocument, Undone } from '@picreation/core'
 import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import type { Preferences } from '@picreation/kernel/shared/api'
+import type { UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
@@ -162,16 +163,26 @@ export function tidy(doc: ProjectDocument, target: TidyTarget): void {
 }
 
 /**
- * Undoes the newest step and tells what it left alone: the person's later edits it kept, or why it did not happen.
- * Saying no to the kernel's question first is the person's own choice, so that needs no word.
+ * Tells what an undo left alone: the person's later edits it kept, or why it did not happen. Saying no to the kernel's
+ * question first is the person's own choice, so that needs no word. Returns whether it undid a step.
  */
-export async function undo(): Promise<void> {
-  const outcome = await api.undo().catch(failed)
-  if (!outcome) return
+function undone(outcome: UndoOutcome | void): boolean {
+  if (!outcome) return false
   if (outcome.ok) {
     const { label, kept } = outcome.result as Undone
     if (kept > 0) toast(`已撤销「${label}」，你之后改过的 ${kept} 处保留了`)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
+  return outcome.ok
+}
+
+/** Undoes the newest step. */
+export async function undo(): Promise<void> {
+  undone(await api.undo().catch(failed))
+}
+
+/** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
+export async function undoTurn(turn: string): Promise<boolean> {
+  return undone(await api.undoTurn(turn).catch(failed))
 }
 
 export async function redo(): Promise<void> {

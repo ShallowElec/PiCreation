@@ -2,13 +2,13 @@
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
  * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the search, the
- * queue, models, the model sites, downloads while there are any, the log and settings, and what plugins place in menu
- * `star.row`; most open a small panel above the row. The row is that menu's entries in the contributions index, the
- * app's first (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the
+ * agent, the queue, models, the model sites, downloads while there are any, the log and settings, and what plugins place
+ * in menu `star.row`; most open a small panel above the row, and the agent's line (agent/PromptLine.tsx) takes the
+ * row's place. The row is that menu's entries in the contributions index, the app's first (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the
  * star while pictures are being made or have failed, or while a question waits for an answer in its card
  * (ask/AskCard.tsx). The first page of a project just imported shows above the row what it lacks (ImportNotice.tsx).
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readFrame } from '@picreation/kernel/shared/frame'
@@ -17,6 +17,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { tidyMoves } from '@picreation/kernel/shared/tidy'
 import { api, client } from '../bridge'
 import * as act from '../actions'
+import { PromptLine } from '../agent/PromptLine'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { fit, toWorld, zoomAt } from '../canvas/camera'
@@ -93,6 +94,24 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setPanel('logs')
     store.set({ openLogs: false })
   }, [openLogs, store])
+  const [agentOpen, setAgentOpen] = useState(false)
+  const closeAgent = useCallback(() => setAgentOpen(false), [])
+  const agentField = useRef<HTMLInputElement>(null)
+  const openAgent = useStore(store, (s) => s.openAgent)
+  const openLine = useCallback(() => {
+    // The line grows where the row unfolds, so the row folds back first.
+    setUnfolded(false)
+    setPanel(null)
+    setAgentOpen(true)
+  }, [])
+  useEffect(() => {
+    if (!openAgent) return
+    openLine()
+    // Already open, the field takes the keys again; opening, it takes them once it is there.
+    agentField.current?.focus()
+    store.set({ openAgent: false })
+  }, [openAgent, openLine, store])
+  const agentRunning = useStore(store, (s) => s.agent?.running.some((t) => t.client === client) ?? false)
   const searchField = useRef<HTMLInputElement>(null)
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
@@ -147,6 +166,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     ...(canForward && { forward: { label: `前进 ${keyOf('forward')}`, icon: <icon.ArrowForward />, onClick: () => navigation.forward() } }),
     zoomMenu: { label: `视图 ${zoom}%`, icon: <icon.Viewfinder />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
+    agent: { label: `让 Agent 做（${keyOf('agent')}）`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
     onlyLiked: {
       label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
       icon: <icon.Heart filled={onlyLiked} />,
@@ -232,13 +252,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     <>
       <div ref={setCorner} className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active ? ' busy' : ''}${updates.state === 'ready' || asking ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking ? ' marked' : ''}`}
           aria-expanded={unfolded}
           aria-label={asking ? '菜单 · 有询问等待回答' : '菜单'}
           data-tip={unfolded ? undefined : asking ? '菜单 · 有询问等待回答' : '菜单'}
           onClick={() => {
             setUnfolded(!unfolded)
             setPanel(null)
+            setAgentOpen(false)
           }}
         >
           <icon.Star size={22} />
@@ -248,6 +269,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             <icon.Back />
           </button>
         )}
+        <PromptLine
+          store={store}
+          open={agentOpen}
+          close={closeAgent}
+          field={agentField}
+          covered={carded || panel !== null || imported !== null}
+        />
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
           {row.map((item, i) =>
             item.key === 'search' && panel === 'search' && !carded ? (

@@ -1,0 +1,175 @@
+/**
+ * The built-in agent on the canvas, with no panel of its own: one line that grows out of the ✦ along the bottom edge,
+ * where the row would unfold. Enter sends its words to the agent (`agentPrompt`). While this page's turn runs, the
+ * line says what the turn does and what it spent against its cap beside ■ 停止, and Enter steers the turn. ↑ and ↓
+ * bring back earlier prompts with their receipts, and Escape folds the line back into the star. The newest turn's
+ * receipt sits above the line (Receipt.tsx); one that stopped or failed stays there with the line folded, until
+ * dismissed. With no provider logged in, the line says so and leads to the Agent settings.
+ */
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import * as act from '../actions'
+import { api, client } from '../bridge'
+import { isEnter } from '../keys'
+import { duration } from '../motion'
+import { useStore, type Store } from '../store'
+import { ReceiptCard } from './Receipt'
+import { shownReceipt, spendText, walk } from './receipt'
+
+const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
+
+export function PromptLine({
+  store,
+  open,
+  close,
+  field,
+  covered,
+}: {
+  store: Store
+  open: boolean
+  close(): void
+  /** The field, which / puts the keys back in while the line is open. */
+  field: RefObject<HTMLInputElement | null>
+  /** Something else holds the place above the row, such as a question or a panel, so the receipt waits. */
+  covered: boolean
+}) {
+  const agent = useStore(store, (s) => s.agent)
+  const prompts = useStore(store, (s) => s.agentPrompts)
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
+  const [undone, setUndone] = useState<ReadonlySet<string>>(new Set())
+  // The line stays while it folds back, after it was closed.
+  const [shown, setShown] = useState(open)
+  if (open && !shown) setShown(true)
+  const gone = useCallback(() => setShown(false), [])
+  const [at, setAt] = useState(-1)
+  const [draft, setDraft] = useState('')
+  const running = agent?.running.find((t) => t.client === client)
+  const receipt = agent && shownReceipt({ receipts: agent.receipts, prompts, at, open, running: running !== undefined, dismissed })
+  const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
+  const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
+
+  const send = () => {
+    const words = text.trim()
+    if (!words) return
+    api.agentPrompt(words).then(({ turn }) => {
+      store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
+      setDraft('')
+      setAt(-1)
+    }, act.failed)
+  }
+  const keys = (e: KeyboardEvent<HTMLInputElement>) => {
+    // An input method's keys pick its candidates.
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      setAt(walk(at, e.key === 'ArrowUp' ? 1 : -1, prompts.length))
+    } else if (isEnter(e)) send()
+  }
+
+  return (
+    <>
+      {receipt && !covered && (
+        <ReceiptCard
+          key={receipt.turn}
+          store={store}
+          receipt={receipt}
+          undone={undone.has(receipt.turn)}
+          onUndo={() => void act.undoTurn(receipt.turn).then((done) => done && setUndone((u) => new Set(u).add(receipt.turn)))}
+          onDismiss={() => {
+            setAt(-1)
+            setDismissed((d) => new Set(d).add(receipt.turn))
+          }}
+        />
+      )}
+      {shown && (
+        <Line closing={!open} onGone={gone} onEscape={close}>
+          {signedOut ? (
+            <p className="agent-note">
+              先登录一个模型提供方
+              <button
+                className="link"
+                onClick={() => {
+                  close()
+                  store.set({ settingsAt: { section: 'agent' } })
+                }}
+              >
+                去设置
+              </button>
+            </p>
+          ) : (
+            <input
+              ref={field}
+              className="agent-field"
+              value={text}
+              placeholder={running ? '补充一句，Agent 会接着做…' : '一句话告诉 Agent 要做什么…'}
+              aria-label="让 Agent 做"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => {
+                setAt(-1)
+                setDraft(e.target.value)
+              }}
+              onKeyDown={keys}
+            />
+          )}
+          {running && (
+            <>
+              <span className="agent-status">{running.status}</span>
+              <span className="agent-spend" data-tip="这一轮模型的花费 / 每轮上限">
+                {spendText(running)}
+              </span>
+              <button className="pill" onClick={() => void api.agentAbort().catch(act.failed)}>
+                ■ 停止
+              </button>
+            </>
+          )}
+        </Line>
+      )}
+    </>
+  )
+}
+
+/**
+ * The line itself, which grows out of the star when it opens and goes back into it when it closes, then calls `onGone`;
+ * opened again on the way, it grows back out from where it is.
+ */
+function Line({ closing, onGone, onEscape, children }: { closing: boolean; onGone(): void; onEscape(): void; children: ReactNode }) {
+  const line = useRef<HTMLDivElement>(null)
+  const growing = useRef<Animation | null>(null)
+  useLayoutEffect(() => {
+    const el = line.current
+    if (!el) return
+    growing.current = el.animate(
+      [
+        { clipPath: 'inset(0 100% 0 0 round 12px)', transform: 'translateX(-12px)' },
+        { clipPath: 'inset(0 0 0 0 round 12px)', transform: 'none' },
+      ],
+      { ...GROW, duration: duration('unfold', GROW.duration), fill: 'both' },
+    )
+    el.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true })
+  }, [])
+  useLayoutEffect(() => {
+    const animation = growing.current
+    if (!animation) {
+      if (closing) onGone()
+      return
+    }
+    if (closing !== animation.playbackRate < 0) animation.reverse()
+    animation.onfinish = closing ? onGone : null
+  }, [closing, onGone])
+  return (
+    <div
+      ref={line}
+      className="agent-line"
+      inert={closing}
+      onKeyDown={(e) => {
+        // Escape while an input method composes takes back what it composes.
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+        // Only the line folds: on the canvas, Escape would also let go of the selection.
+        e.stopPropagation()
+        onEscape()
+      }}
+    >
+      {children}
+    </div>
+  )
+}

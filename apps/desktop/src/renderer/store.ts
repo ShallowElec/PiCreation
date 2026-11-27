@@ -22,6 +22,7 @@ import type {
   Settings,
   Update,
 } from '@picreation/kernel/shared/api'
+import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
@@ -82,6 +83,19 @@ export interface State {
   openLogs: boolean
   /** What the canvas is in, as the canvas last drew; a `when` is tested against it (registry.ts `whenContext`). */
   focus: Focus
+  /** The built-in agent's providers, turns and receipts; null until the kernel has told, and for a token that may not edit. */
+  agent: AgentState | null
+  /** The pictures the agent has written to while a turn of it runs, which wear its contour; empty once none runs. */
+  agentTouched: ReadonlySet<string>
+  /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
+  agentPrompts: readonly SentPrompt[]
+  /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
+  openAgent: boolean
+}
+
+export interface SentPrompt {
+  turn: string
+  text: string
 }
 
 export interface Focus {
@@ -99,6 +113,9 @@ export interface Focus {
 }
 
 const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false, mask: false, review: false }
+const NONE: ReadonlySet<string> = new Set()
+/** Who the built-in agent is in a broadcast (the kernel's agentService.ts). */
+const AGENT = 'agent:builtin'
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
@@ -116,6 +133,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   downloads: (downloads) => ({ downloads }),
   asks: (asks) => ({ asks }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
+  agent: (agent) => ({ agent }),
 }
 
 /** Hands each kept channel's part of the state to `apply`, as it arrives. */
@@ -125,6 +143,12 @@ function keepSlices(apply: (patch: Partial<State>) => void): void {
     if (slice) api.on(channel, (payload) => apply(slice(payload)))
   }
   for (const channel of Object.keys(SLICES) as Channel[]) keep(channel)
+}
+
+/** `before` with the pictures `broadcast` changed. */
+function touched(before: ReadonlySet<string>, broadcast: Broadcast): ReadonlySet<string> {
+  const ids = broadcast.changes.flatMap((c) => (c.table === 'nodes' ? [c.id] : []))
+  return ids.every((id) => before.has(id)) ? before : new Set([...before, ...ids])
 }
 
 /** The document after one broadcast: each changed record takes its new value or goes. */
@@ -166,6 +190,10 @@ export class Store {
       installing: new Set(),
       openLogs: false,
       focus: NO_FOCUS,
+      agent: null,
+      agentTouched: NONE,
+      agentPrompts: [],
+      openAgent: false,
     }
   }
 
@@ -180,6 +208,8 @@ export class Store {
 
   set(patch: Partial<State>): void {
     this.#state = { ...this.#state, ...patch }
+    // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
+    if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE
     for (const listener of this.#listeners) listener()
   }
 
@@ -190,7 +220,25 @@ export class Store {
     }
     const { broadcast, history } = update
     if (broadcast.rev <= this.#state.rev) return
-    this.set({ doc: applyBroadcast(this.#state.doc, broadcast), rev: broadcast.rev, history })
+    this.set({
+      doc: applyBroadcast(this.#state.doc, broadcast),
+      rev: broadcast.rev,
+      history,
+      ...(broadcast.actor === AGENT && this.#state.agent?.running.length
+        ? { agentTouched: touched(this.#state.agentTouched, broadcast) }
+        : {}),
+    })
+  }
+
+  /**
+   * Asks the kernel what the agent does, which the session leaves out. A state pushed on the channel meanwhile is newer
+   * and stays. A token that may not edit hears nothing of the agent.
+   */
+  async takeAgent(): Promise<void> {
+    if (!this.#state.principal.scopes.includes('edit')) return
+    const before = this.#state.agent
+    const agent = await api.agentState()
+    if (this.#state.agent === before) this.set({ agent })
   }
 
   /**
@@ -217,6 +265,8 @@ export class Store {
     sent = 0
     try {
       this.set(fromSession(await api.session()))
+      // Missed with the rest while the connection was lost.
+      void this.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
     } finally {
       const held = this.#held
       this.#held = null
@@ -269,6 +319,7 @@ export async function connect(): Promise<Store> {
     () => void api.rescanModels().catch((error: unknown) => console.error('[models] could not rescan:', error)),
   )
   store = ready
+  void ready.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
   return ready
 }
 

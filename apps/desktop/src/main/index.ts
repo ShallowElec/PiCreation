@@ -140,6 +140,8 @@ async function startKernel(token: string): Promise<number> {
     // Tests read their own catalog, not the published one.
     ...(process.env['PICREATION_PLUGIN_CATALOG'] ? ['--plugin-catalog', process.env['PICREATION_PLUGIN_CATALOG']] : []),
     ...(backend ? ['--backend', backend] : []),
+    // Tests run the agent on a scripted model, as they run pictures on the fake backend.
+    ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...['--app-version', app.getVersion()],
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.

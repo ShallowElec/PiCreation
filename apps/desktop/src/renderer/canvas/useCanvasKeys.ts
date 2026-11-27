@@ -240,6 +240,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       forward: () => navigation.forward(),
       search: () => store.set({ openSearch: true }),
+      // Kept from the field it opens, which would otherwise get the slash.
+      agent: (e) => {
+        e.preventDefault()
+        store.set({ openAgent: true })
+      },
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
       zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),
