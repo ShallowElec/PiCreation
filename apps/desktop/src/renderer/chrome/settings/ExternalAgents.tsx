@@ -186,7 +186,7 @@ function Created({ name, token, mcp, onDone }: { name: string; token: string; mc
         <>
           <Copyable
             label="stdio 配置"
-            note="推荐。客户端自己启动 PiCreation 的连接程序，应用重新打开后照常可用；使用时 PiCreation 需要在运行。"
+            note="推荐。客户端自己启动 PiCreation 的连接程序，内核换了端口也能连上；使用时 PiCreation 需要在运行。Linux 的 AppImage 和没有移进「应用程序」文件夹的 macOS 应用，每次打开时路径都会变，应用重新打开后这份配置会失效。"
             text={stdioConfig(mcp, token)}
           />
           <Copyable
