@@ -7,7 +7,7 @@
   "engines": { "@picreation/plugin-api": "^0.5.0" },
   "host": "host/index.ts",
   "capabilities": {
-    "process": { "reason": "用 FFmpeg 读取视频信息、剪切视频和生成封面" }
+    "process": { "reason": "用 FFmpeg 读取视频信息、剪切和拼接视频、配上声音和生成封面" }
   },
   "contributes": {
     "editSteps": [
@@ -24,6 +24,98 @@
         },
         "defaults": { "range": null },
         "agent": { "description": "Keep only part of a video, between two times." }
+      },
+      {
+        "id": "interpolate",
+        "name": "插帧",
+        "description": "在帧之间补出新的帧，让动作更流畅",
+        "hue": 190,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["video-interpolate"],
+        "settings": {
+          "multiplier": {
+            "type": "choice",
+            "title": "帧率",
+            "options": [
+              { "value": 2, "title": "2 倍" },
+              { "value": 4, "title": "4 倍" }
+            ]
+          }
+        },
+        "defaults": { "multiplier": 2 },
+        "agent": { "description": "Add frames between a video's frames, multiplying its frame rate by 2 or 4." }
+      },
+      {
+        "id": "upscale",
+        "name": "视频放大",
+        "description": "把视频放大到 2 倍或 4 倍，补出细节",
+        "hue": 250,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["video-upscale"],
+        "settings": {
+          "factor": {
+            "type": "choice",
+            "title": "倍数",
+            "options": [
+              { "value": 2, "title": "2 倍" },
+              { "value": 4, "title": "4 倍" }
+            ]
+          }
+        },
+        "defaults": { "factor": 2 },
+        "agent": { "description": "Enlarge a video 2 or 4 times, adding detail." }
+      },
+      {
+        "id": "extend",
+        "name": "续写",
+        "description": "让视频按描述继续播几秒",
+        "hue": 130,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["video-extend"],
+        "settings": {
+          "prompt": { "type": "text", "title": "接下来", "placeholder": "留空则顺着画面继续" },
+          "seconds": {
+            "type": "choice",
+            "title": "时长",
+            "options": [
+              { "value": 2, "title": "2 秒" },
+              { "value": 4, "title": "4 秒" },
+              { "value": 5, "title": "5 秒" },
+              { "value": 10, "title": "10 秒" }
+            ]
+          }
+        },
+        "defaults": { "prompt": "", "seconds": 5 },
+        "agent": { "description": "Continue a video for a few more seconds, as the prompt says what happens next." }
+      },
+      {
+        "id": "soundtrack",
+        "name": "配乐配音",
+        "description": "按画面配上音效或音乐，或者朗读一段文字",
+        "hue": 320,
+        "version": 1,
+        "media": ["video"],
+        "needs": [],
+        "settings": {
+          "mode": {
+            "type": "choice",
+            "title": "声音",
+            "options": [
+              { "value": "sound", "title": "音效/配乐" },
+              { "value": "voice", "title": "配音" }
+            ]
+          },
+          "prompt": { "type": "text", "title": "声音描述", "placeholder": "音效/配乐时使用，例如：海浪和远处的汽笛" },
+          "text": { "type": "text", "title": "朗读文字", "placeholder": "配音时朗读的文字" },
+          "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与新的声音混合；关闭则只留新的声音" }
+        },
+        "defaults": { "mode": "sound", "prompt": "", "text": "", "keep": true },
+        "agent": {
+          "description": "Give a video sound: effects or music that fit the picture, from a prompt (mode sound), or a voice reading the text (mode voice); mixed over the original sound when keep is on, else replacing it."
+        }
       }
     ]
   }

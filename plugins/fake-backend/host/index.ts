@@ -3,7 +3,8 @@
  * LoRAs, takes every kind of input (it mixes its scene into a PNG picture to redraw, within the mask, and ignores the
  * others), pretends each sampling step takes PICREATION_MOCK_STEP_MS, previews the picture at a quarter, half and three
  * quarters of the steps, fails a request over 4 MP the way a real engine runs out of memory, and logs each picture it
- * draws. Its picture models also cut a subject out, select an object and edit by instruction (`tasks.ts`).
+ * draws. Its picture models also cut a subject out, select an object and edit by instruction (`tasks.ts`), and
+ * interpolate, enlarge and continue its own videos and give them sound (`video.ts`).
  *
  * Its video model behaves like a provider's: a request is submitted as a job that takes 30 steps' time, polled until it
  * is done and charged for, and can be picked up from its state after a restart. The pretend provider keeps nothing, so
@@ -28,6 +29,7 @@ import { encodeMp4 } from './mp4.ts'
 import { paint } from './paint.ts'
 import { encodePng } from './png.ts'
 import { runTask, TASKS } from './tasks.ts'
+import { runVideoTask, sweep, VIDEO_TASKS } from './video.ts'
 
 /** Megapixels per picture the stand-in accepts. */
 const BUDGET_MP = 4
@@ -64,7 +66,7 @@ const catalog = (jobSeconds: number): BackendCatalog => ({
       prices: ['high', 'turbo'].map((tier) => ({ tier, per: 'second' as const, amount: PRICE.perSecond, currency: PRICE.currency })),
     },
   ],
-  capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'references', 'control', ...TASKS],
+  capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'references', 'control', ...TASKS, ...VIDEO_TASKS],
   vaes: [{ id: 'clear', name: '清透' }],
   loras: [
     { id: 'film', name: '胶片' },
@@ -121,7 +123,7 @@ export function activate(context: PluginContext): void {
     catalog: () => catalog(jobMs / 1000),
     onCatalog: () => () => {},
     check: async (r) => {
-      if (r.task && TASKS.includes(r.task)) return { ok: true }
+      if (r.task && [...TASKS, ...VIDEO_TASKS].includes(r.task)) return { ok: true }
       if (r.kind === 'video') return { ok: true, seconds: jobMs / 1000, cost: priceOf(r) }
       return overBudget(r)
         ? { ok: false, reason: `显存不足：${r.width}×${r.height} 超过 ${BUDGET_MP} MP` }
@@ -134,6 +136,7 @@ export function activate(context: PluginContext): void {
     resume: (r, state, job) => collect(r, videoJob(state), job),
     async generate(r, job) {
       if (r.task && TASKS.includes(r.task)) return runTask(r)
+      if (r.task && VIDEO_TASKS.includes(r.task)) return runVideoTask(r)
       const seed = r.seed ?? Math.floor(Math.random() * 2 ** 31)
       if (r.kind === 'video') {
         const submitted: VideoJob = { id: randomUUID(), seed, ready: Date.now() + jobMs }
@@ -177,23 +180,12 @@ export function activate(context: PluginContext): void {
 
 /**
  * The frames of a video: from its first frame (the picture given, else the painted scene) to its last (the picture
- * given, else the first), with a band of light sweeping across, so it visibly moves and can be scrubbed.
+ * given, else the first).
  */
 async function videoFrames(r: GenerateRequest, seed: number, count: number): Promise<Uint8Array[]> {
   const first = (r.firstFrame && (await readSized(r.firstFrame, r.width, r.height))) || paint(r, seed)
   const last = (r.lastFrame && (await readSized(r.lastFrame, r.width, r.height))) || first
-  return Array.from({ length: count }, (_, f) => {
-    const t = f / (count - 1)
-    const out = new Uint8Array(first.length)
-    for (let y = 0; y < r.height; y++)
-      for (let x = 0; x < r.width; x++) {
-        const light = 70 * Math.exp(-((x / r.width - t) ** 2) / 0.004)
-        const i = (y * r.width + x) * 4
-        for (let c = 0; c < 3; c++) out[i + c] = Math.min(255, (first[i + c] ?? 0) * (1 - t) + (last[i + c] ?? 0) * t + light)
-        out[i + 3] = 255
-      }
-    return out
-  })
+  return sweep(first, last, r.width, r.height, count)
 }
 
 /**

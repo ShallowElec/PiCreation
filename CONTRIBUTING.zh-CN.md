@@ -22,7 +22,7 @@
 
 ## 准备环境
 
-需要 Node（版本见 `.nvmrc`，内核至少需要这个版本）和 pnpm。运行 `pnpm install`，用 `pnpm dev` 打开应用。开 PR 前运行 `pnpm check`，改了应用的话再运行 `pnpm build && pnpm test:e2e`。阶段分支合回 `main` 之前，维护者按[检查点表单](.github/ISSUE_TEMPLATE/checkpoint.yml)检查 CI 覆盖不到的部分，比如安装包、真实显卡、其他系统、手机和审查用的截图。
+需要 Node（版本见 `.nvmrc`，内核至少需要这个版本）和 pnpm。运行 `pnpm install`，用 `pnpm dev` 打开应用。开 PR 前运行 `pnpm check`，改了应用的话再运行 `pnpm build && pnpm test:e2e`；视频的测试需要 PATH 上有 FFmpeg 6 或更高版本及 ffprobe。阶段分支合回 `main` 之前，维护者按[检查点表单](.github/ISSUE_TEMPLATE/checkpoint.yml)检查 CI 覆盖不到的部分，比如安装包、真实显卡、其他系统、手机和审查用的截图。
 
 ## 改动怎么进入 `main`
 
