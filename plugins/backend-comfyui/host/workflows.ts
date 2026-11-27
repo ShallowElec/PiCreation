@@ -153,6 +153,18 @@ const savesVideo = (graph: Graph) =>
   )
 
 /**
+ * Why a workflow is offered as no model, if it is not: one whose only saver is a VideoHelperSuite GIF would run as a
+ * picture model, sample a whole video on the GPU and then fail, as the app takes neither GIFs as pictures nor as videos.
+ */
+export function whyNotOffered(graph: Graph): string | undefined {
+  const nodes = Object.values(graph)
+  const gif = nodes.some(({ class_type, inputs }) => class_type === 'VHS_VideoCombine' && inputs['format'] === 'image/gif')
+  if (!gif || savesVideo(graph) || nodes.some(({ class_type }) => class_type === 'SaveImage' || class_type === 'PreviewImage'))
+    return undefined
+  return '工作流只保存 GIF：应用只收 MP4 和 WebM 视频，请把 VHS_VideoCombine 的 format 改为 video/h264-mp4 或 video/webm'
+}
+
+/**
  * The inputs a video's first picture goes to, and its last: by name, or by class and name where a node names it otherwise
  * (WanImageToVideo and WanFirstLastFrameToVideo `start_image` and `end_image`, LTXVImgToVideo `image`).
  */

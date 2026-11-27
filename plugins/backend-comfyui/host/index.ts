@@ -38,6 +38,7 @@ import {
   frameLacking,
   isGraph,
   usesOf,
+  whyNotOffered,
   type Asked,
   type Graph,
   type Uploaded,
@@ -478,12 +479,14 @@ export class ComfyBackend implements Backend {
           })
         if (json === undefined) continue
         const workflow = { path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
-        if (isGraph(json)) found.push({ ...workflow, capabilities: capabilitiesOf(json) })
-        else {
-          skip(path, notApi(path))
-          // One saved from the editor is no model, but the packs it needs can be installed already.
-          if (workflow.uses.length) found.push(workflow)
+        const why = isGraph(json) ? whyNotOffered(json) : notApi(path)
+        if (isGraph(json) && !why) {
+          found.push({ ...workflow, capabilities: capabilitiesOf(json) })
+          continue
         }
+        skip(path, why!)
+        // One that is no model, such as one saved from the editor, can still have its packs installed already.
+        if (workflow.uses.length) found.push(workflow)
       }
     }
     return found

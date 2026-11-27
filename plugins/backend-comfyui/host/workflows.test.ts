@@ -45,11 +45,6 @@ const LTX_I2V: Graph = {
   '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['1', 2] } },
   '10': { class_type: 'SaveWEBM', inputs: { images: ['9', 0], filename_prefix: 'ComfyUI', codec: 'vp9', fps: 24, crf: 32 } },
 }
-/** Wan text to video saving a GIF through VideoHelperSuite, which the app does not take as a video. */
-const WAN_GIF: Graph = {
-  ...WAN_T2V,
-  '50': { class_type: 'VHS_VideoCombine', inputs: { images: ['8', 0], frame_rate: 16, format: 'image/gif', loop_count: 0 } },
-}
 
 const asked = (r: Partial<Asked> = {}): Asked => ({
   prompt: 'a lighthouse at dusk',
@@ -69,7 +64,6 @@ describe('a workflow in API format', () => {
     ['Wan text to video', WAN_T2V, ['text-to-video']],
     ['Wan first and last frame to video', WAN_FLF2V, ['image-to-video', 'last-frame']],
     ['LTX-Video image to video', LTX_I2V, ['image-to-video']],
-    ['a video saved as a GIF', WAN_GIF, ['text-to-image']],
   ])('offers what %s can do', (_, graph, capabilities) => {
     expect(capabilitiesOf(graph)).toEqual(capabilities)
   })

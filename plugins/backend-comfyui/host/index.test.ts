@@ -616,6 +616,16 @@ describe('a workflow that saves a video', () => {
     expect(await readFile(poster)).toEqual(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(mp4())]))
   })
 
+  it('offers no model for a workflow that saves its video only as a GIF, and says which format the app takes', async () => {
+    const graph = await fixture('wan-t2v')
+    graph['50'] = { class_type: 'VHS_VideoCombine', inputs: { images: ['8', 0], frame_rate: 16, format: 'image/gif', loop_count: 0 } }
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    await writeFile(join(folder, 'wan-gif.json'), JSON.stringify(graph))
+    const backend = await backendOn(fake.url, [folder])
+    expect(backend.catalog().models.map((m) => m.id)).not.toContain(`workflow:${join(folder, 'wan-gif.json')}`)
+    expect(logs).toContainEqual(expect.stringContaining('format 改为 video/h264-mp4 或 video/webm'))
+  })
+
   it('returns a video without a poster when FFmpeg cannot read it', async () => {
     fake.files['ComfyUI_00001_.webm'] = Buffer.from('broken webm')
     fake.play = playsOut(fake, { '50': { images: [{ filename: 'ComfyUI_00001_.webm', subfolder: '', type: 'output' }], animated: [true] } })
