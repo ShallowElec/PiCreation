@@ -11,14 +11,14 @@ const declared = (plugin: string, id: string, name: string, enabled = true): Con
   id,
   data: { name, version: 1 },
 })
-const plugin = (id: string, name: string, enabled: boolean): PluginInfo => ({
+const plugin = (id: string, name: string, enabled: boolean, state: PluginInfo['state'] = enabled ? 'idle' : 'off'): PluginInfo => ({
   id,
   name,
   version: '1.0.0',
   dir: `/plugins/${id}`,
   builtIn: false,
   enabled,
-  state: enabled ? 'idle' : 'off',
+  state,
   settings: [],
   credentials: [],
   processes: [],
@@ -42,6 +42,13 @@ describe('resolveNodeType', () => {
       [declared('someone.notes', 'note', '便签', false)],
       [plugin('someone.notes', '便签本', false)],
       { kind: 'off', title: '便签', plugin: 'someone.notes', name: '便签本' },
+    ],
+    [
+      'a type of a plugin that waits for consent',
+      'someone.notes/note',
+      [declared('someone.notes', 'note', '便签', false)],
+      [plugin('someone.notes', '便签本', true, 'needs-consent')],
+      { kind: 'consent', title: '便签', plugin: 'someone.notes', name: '便签本' },
     ],
     [
       'a type of a plugin not installed',

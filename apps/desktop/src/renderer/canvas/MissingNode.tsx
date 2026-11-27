@@ -3,10 +3,11 @@
  * failed. It says which, offers the way out, and is selected, moved and deleted like a picture.
  */
 import type { NodeRecord } from '@picreation/core'
-import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import type { Store } from '../store'
+import { Consent } from '../chrome/settings/Plugins'
+import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import type { NodeTypeView } from './nodeTypes'
 
@@ -16,6 +17,8 @@ const say = (view: NodeTypeView): string => {
       return `缺少插件「${view.plugin}」`
     case 'off':
       return `插件「${view.name}」已停用`
+    case 'consent':
+      return `插件「${view.name}」需要确认后才能运行`
     case 'undrawn':
       return `插件「${view.name}」未提供界面`
     case 'builtin':
@@ -46,11 +49,8 @@ export function MissingNode({
         <strong>{view.title}</strong>
         <span>{say(view)}</span>
         <span className="missing-actions">
-          {view.kind === 'missing' && (
-            <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins' } })}>
-              去安装
-            </button>
-          )}
+          {view.kind === 'missing' && <CatalogInstall store={store} plugin={view.plugin} />}
+          {view.kind === 'consent' && <Consent plugin={{ id: view.plugin, name: view.name }} />}
           {view.kind === 'off' && (
             <button className="link" onClick={() => void api.enablePlugin(view.plugin, true).catch(act.failed)}>
               启用
@@ -62,6 +62,30 @@ export function MissingNode({
         </span>
       </div>
     </div>
+  )
+}
+
+/**
+ * How a card for missing plugin `plugin` gets it: 去安装 from the plugin catalog, what installing it has reached, or why
+ * the catalog cannot provide it. Nothing shows until the catalog answers, so no button shows that would do nothing.
+ */
+export function CatalogInstall({ store, plugin }: { store: Store; plugin: string }) {
+  const installing = useStore(store, (s) => s.installing.has(plugin))
+  const [offer, setOffer] = useState<act.CatalogOffer | null>(null)
+  useEffect(() => {
+    let current = true
+    void act.catalogOffer(plugin).then((found) => current && setOffer(found))
+    return () => {
+      current = false
+    }
+  }, [plugin])
+  if (installing) return <span className="quiet">正在安装…</span>
+  if (!offer) return null
+  if (!offer.installable) return <span className="quiet">{offer.why}</span>
+  return (
+    <button className="link" onClick={() => void act.installFromCatalog(store, plugin)}>
+      去安装
+    </button>
   )
 }
 

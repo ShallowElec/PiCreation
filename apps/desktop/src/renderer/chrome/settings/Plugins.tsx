@@ -25,12 +25,10 @@ const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
  * How the user allows a plugin that waits for consent: a native dialog the shell opens, or, in a browser, which no
  * page may let grant it, the command to run where the kernel runs.
  */
-function Consent({ plugin }: { plugin: PluginInfo }) {
+export function Consent({ plugin }: { plugin: Pick<PluginInfo, 'id' | 'name'> }) {
   if (!shell) return <span className="path">在运行内核的电脑上执行 picreation-kernel plugins consent --data &lt;dir&gt; {plugin.id}</span>
-  const security = shell.security
-  const allow = () => void security.consentPlugin(plugin.id).then((allowed) => allowed && toast(`已允许「${plugin.name}」运行`), act.failed)
   return (
-    <button className="link" onClick={allow}>
+    <button className="link" onClick={() => void act.allowPlugin(plugin)}>
       需要确认…
     </button>
   )

@@ -20,6 +20,7 @@ import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
+import { CatalogInstall } from './MissingNode'
 import { StepSettings, useBrush, type Sides } from './StepForm'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -667,9 +668,7 @@ function StepPanel({
           <>
             <p className="quiet">这一步来自插件「{pluginOf(step.kind)}」，本机没有安装。安装后，它的设置和结果都还在。</p>
             <span className="links">
-              <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins' } })}>
-                去安装
-              </button>
+              <CatalogInstall store={store} plugin={pluginOf(step.kind)} />
               <button className="link" onClick={onRemove}>
                 删除
               </button>
