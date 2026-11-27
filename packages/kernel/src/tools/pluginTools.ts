@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Effect, Outcome } from '@picreation/core'
 import { z } from 'zod'
-import { NoTarget, type InvokeOptions } from '../pluginHost'
+import { INVOKE_TIMEOUT_MS, NoTarget, type InvokeOptions } from '../pluginHost'
 import type { Contribution } from '../shared/api'
 import { KernelError } from '../shared/rpc'
 import { markedIds } from './handles'
@@ -177,6 +177,8 @@ export class PluginTools {
     let answer: unknown
     try {
       answer = await this.#o.invoke(plugin, `agentTool:${id}`, 'run', [args, call], {
+        // A tool call holds up the agent's turn, so it gets the usual limit; long work belongs in a run or edit step.
+        timeoutMs: INVOKE_TIMEOUT_MS,
         signal: ctx.signal,
         progress: (kind, value) => {
           if (kind === 'progress' && typeof value === 'string') ctx.progress(value)

@@ -71,5 +71,5 @@ export interface AgentToolResult {
   isError?: boolean
 }
 
-/** Runs a tool with arguments that were checked against its input schema. */
+/** Runs a tool with arguments that were checked against its input schema; the app gives up on it after 60 s. */
 export type AgentToolHandler = (args: Json, context: AgentToolContext) => Promise<AgentToolResult>
