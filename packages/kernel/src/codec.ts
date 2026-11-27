@@ -11,15 +11,16 @@ async function pixels(image: Sharp): Promise<Bitmap> {
   return { width: info.width, height: info.height, data: new Uint8Array(data.buffer, data.byteOffset, data.length) }
 }
 
-export const codec: Codec = {
-  read: (path) => pixels(sharp(path)),
-  encode: async (bitmap) => new Uint8Array(await raw(bitmap).png().toBuffer()),
-  resize: (bitmap, width, height) => pixels(raw(bitmap).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
-}
-
 /** Writes `bitmap` to `path`, in the format its extension names, such as .png or .webp. */
 export async function writePicture(bitmap: Bitmap, path: string): Promise<void> {
   await raw(bitmap).toFile(path)
+}
+
+export const codec: Codec & { write: typeof writePicture } = {
+  read: (path) => pixels(sharp(path)),
+  encode: async (bitmap) => new Uint8Array(await raw(bitmap).png().toBuffer()),
+  resize: (bitmap, width, height) => pixels(raw(bitmap).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
+  write: writePicture,
 }
 
 /** A picture file's size as it shows, turned as its EXIF says. */

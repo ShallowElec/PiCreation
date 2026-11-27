@@ -19,20 +19,24 @@ import { PluginCatalog, type CatalogEntry } from './pluginCatalog'
 import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
+import { RequestFolders } from './requestFolders'
 import type { SecretStore, Secrets } from './secrets'
 import type { PluginEvent } from './shared/api'
 import { DEFAULT_NET, Workspace } from './workspace'
 
 let dir: string
 let plugins: PluginManager | undefined
+let requests: RequestFolders
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-plugins-'))
+  requests = await RequestFolders.create()
 })
 afterEach(async () => {
   vi.useRealTimers()
   await plugins?.stop()
   plugins = undefined
   await rm(dir, { recursive: true, force: true })
+  await requests.close()
 })
 
 const CATALOG = '({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] })'
@@ -161,6 +165,7 @@ async function start(
     () => [],
     () => ({ fields: [], values: {} }),
     () => {},
+    requests,
   )
   const attach = vi.spyOn(backends, 'attach')
   const logs = new Logs(() => {})
@@ -182,7 +187,8 @@ async function start(
   plugins = new PluginManager({
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
-    projects: () => [join(dir, 'projects')],
+    project: () => join(dir, 'projects', 'p'),
+    requests,
     vault: { load: async () => ({}), save: async () => {} },
     prefs,
     logs,
@@ -199,7 +205,14 @@ async function start(
     ),
     queue: new Downloads(join(data, 'downloads.json'), { changed: () => {}, finished: async () => {}, error: () => {} }, net),
     contributions,
-    steps: new EditSteps({ contributions, invoke: () => Promise.reject(new Error('not used')), backends, codec, assetPath: () => null }),
+    steps: new EditSteps({
+      contributions,
+      invoke: () => Promise.reject(new Error('not used')),
+      backends,
+      codec,
+      assetPath: () => null,
+      requests,
+    }),
     processes: new ProcessSupervisor({
       log: (source, level, message) => logs.add(source, level, message),
       net,

@@ -23,6 +23,7 @@ import { unready, type PythonEnvs } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { absolutePath } from './shared/rpc'
+import { sizeBlocker } from './shared/steps'
 
 export interface PluginCaller {
   id: string
@@ -159,6 +160,12 @@ const taskSchema = z.strictObject({
   duration: z.number().positive().optional(),
   seed: seed.optional(),
 })
+/** Decoded pixels an edit step hands the kernel to encode or resize (`Bitmap`). */
+const bitmapSchema = z
+  .strictObject({ width: z.int().positive(), height: z.int().positive(), data: z.instanceof(Uint8Array) })
+  .refine((b) => sizeBlocker(b) === null && b.data.length === b.width * b.height * 4, {
+    message: '像素数据和尺寸不符，或者图片太大',
+  })
 /** How a command the bus would not run is told to the plugin; the rest are `refused`. */
 const OUTCOME_CODE: Partial<Record<Extract<Outcome, { ok: false }>['code'], RefusalCode>> = {
   unknown_command: 'not-found',
@@ -398,6 +405,29 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       run: ({ id }, [run, task, request]) => {
         running(id, run)
         return s.steps.engine(id, run, task, request)
+      },
+    },
+    'edit.image.read': {
+      args: z.tuple([z.string(), z.string().min(1)]),
+      run: ({ id }, [run, path]) => {
+        running(id, run)
+        return s.steps.read(id, run, path)
+      },
+    },
+    'edit.image.resize': {
+      args: z.tuple([z.string(), bitmapSchema, z.int().positive(), z.int().positive()]),
+      run: ({ id }, [run, bitmap, width, height]) => {
+        running(id, run)
+        const blocker = sizeBlocker({ width, height })
+        if (blocker) throw new PluginApiError('invalid', blocker)
+        return s.steps.resize(id, run, bitmap, width, height)
+      },
+    },
+    'edit.image.write': {
+      args: z.tuple([z.string(), bitmapSchema, z.string().min(1)]),
+      run: ({ id }, [run, bitmap, path]) => {
+        running(id, run)
+        return s.steps.write(id, run, bitmap, path)
       },
     },
     'edit.redraw': {

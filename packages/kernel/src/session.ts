@@ -3,7 +3,9 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
-import { rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { builtinCommands, CommandBus, type Actor, type Effect, type Outcome } from '@picreation/core'
 import type { History, PipelineInfo, Request, RunState, Update } from './shared/api'
 import type { ObjectPoint } from './shared/calls/document'
@@ -36,7 +38,6 @@ import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
-import { requestFolder } from './requestFolders'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
 import { KernelError } from './shared/rpc'
 
@@ -262,7 +263,7 @@ export class Session {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
     const { width, height } = await pictureSize(path)
-    const dir = await requestFolder('segment')
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
     try {
       const made = await this.#backends.task(
         {

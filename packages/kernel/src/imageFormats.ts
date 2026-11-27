@@ -4,18 +4,20 @@
  * take it (the built-in ones are `plugins/formats-basic`). Writers and readers run in their plugin's process and
  * exchange files by path; the kernel only picks them and puts a written file in place.
  */
-import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ExportMeta } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
-import { requestFolder } from './requestFolders'
+import type { RequestFolders } from './requestFolders'
+import type { Contribution } from './shared/api'
 
 export interface ImageFormatsDeps {
   contributions: Pick<Contributions, 'list'>
   /** Calls `method` of a target that plugin `plugin` registered in its process. */
   invoke(plugin: string, target: string, method: string, args: unknown[]): Promise<unknown>
   warn(message: string): void
+  /** Where an exporter's call gets its folder, in its plugin's folder of calls. */
+  requests: Pick<RequestFolders, 'folder'>
 }
 
 export class ImageFormats {
@@ -31,19 +33,20 @@ export class ImageFormats {
 
   /**
    * Rewrites the picture in `file`, of type `mime`, with `meta` inside; leaves it as it is when no exporter takes the
-   * type. The exporter writes a file beside it, which replaces it only once whole, so a writer that fails midway leaves
-   * the picture as it was.
+   * type. The exporter writes the file it makes beside a copy, which replaces the picture only once whole, so a writer
+   * that fails midway leaves the picture as it was. The file must be on the file system of the folders of calls, as
+   * the outputs of a backend are.
    */
   async embedFile(file: string, mime: string, meta: ExportMeta): Promise<void> {
     const exporter = this.#exporterFor(mime)
-    if (!exporter) return
-    const to = `${file}.${randomUUID()}.tmp`
-    try {
-      await this.#d.invoke(exporter.plugin, `exporter:${exporter.id}`, 'embed', [file, to, mime, meta])
-      await rename(to, file)
-    } finally {
-      await rm(to, { force: true })
-    }
+    if (exporter)
+      await this.#through(
+        exporter,
+        mime,
+        meta,
+        (picture) => copyFile(file, picture),
+        (written) => rename(written, file),
+      )
   }
 
   /**
@@ -71,13 +74,35 @@ export class ImageFormats {
 
   /** `bytes`, a picture of type `mime`, with `meta` inside; the same bytes when no exporter takes the type. */
   async embed(bytes: Uint8Array, mime: string, meta: ExportMeta): Promise<Uint8Array> {
-    if (!this.#exporterFor(mime)) return bytes
-    const dir = await requestFolder('embed')
+    const exporter = this.#exporterFor(mime)
+    if (!exporter) return bytes
+    return this.#through(
+      exporter,
+      mime,
+      meta,
+      (picture) => writeFile(picture, bytes),
+      (written) => readFile(written),
+    )
+  }
+
+  /**
+   * Runs `exporter` in a folder of its plugin's calls, as its plugin may read and write no other: `put` writes the
+   * picture there, and `take` takes what the exporter wrote before the folder goes.
+   */
+  async #through<T>(
+    exporter: Contribution<'exporters'>,
+    mime: string,
+    meta: ExportMeta,
+    put: (picture: string) => Promise<void>,
+    take: (written: string) => Promise<T>,
+  ): Promise<T> {
+    const dir = await this.#d.requests.folder(exporter.plugin, 'embed')
     try {
-      const file = join(dir, 'picture')
-      await writeFile(file, bytes)
-      await this.embedFile(file, mime, meta)
-      return await readFile(file)
+      const picture = join(dir, 'picture')
+      const written = join(dir, 'embedded')
+      await put(picture)
+      await this.#d.invoke(exporter.plugin, `exporter:${exporter.id}`, 'embed', [picture, written, mime, meta])
+      return await take(written)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

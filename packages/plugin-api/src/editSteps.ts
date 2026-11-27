@@ -2,8 +2,8 @@
  * Edit steps: what a plugin's host code implements for each step its manifest declares under `contributes.editSteps`.
  * A step reads one picture or video (the output of the step before it) and writes one or more variants of its own into
  * a folder the app gives it; the user picks one. The app owns the timeline, the panel and the overlay tools; a runner
- * only plans and runs. Pixels never cross the process boundary: files are exchanged by path, and `image` decodes and
- * encodes them in the plugin's own process.
+ * only plans and runs. Files are exchanged by path; `image` has the app decode, encode and resize pixels, so a plugin's
+ * process needs no native code of its own.
  */
 import type { CancelSignal, Cost, JobState, Made, Progress } from './backend'
 
@@ -116,6 +116,7 @@ export interface StepRunContext {
   progress(p: Progress): void
   /** An empty folder of this run's own; outputs are written here. */
   readonly dir: string
+  /** Pictures the run may read: its input, the files its settings name and those in `dir`, where alone it writes. */
   readonly image: {
     read(path: string): Promise<Bitmap>
     /** Encodes by the path's extension. */

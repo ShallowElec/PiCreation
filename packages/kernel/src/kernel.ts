@@ -45,6 +45,7 @@ import { PrefsStore } from './prefs'
 import { Projects } from './projects'
 import { PythonEnvs } from './pythonEnvs'
 import { Remote, type Listener } from './remote'
+import { RequestFolders } from './requestFolders'
 import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
 import { assetsRoutes, importImage } from './routes/assets'
@@ -212,6 +213,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   let session: Session | null = null
+  const requests = await RequestFolders.create()
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
@@ -241,6 +243,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (plugin) => plugins.settingsOf(plugin),
     (plugin) => plugins.credentialsOf(plugin),
     (info) => emit('backend', info),
+    requests,
   )
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(backends.info().models)
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
@@ -290,6 +293,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       emit('models', { ...state, updates: updates.current() })
       backends.libraryModels(state.models)
       plugins.models(library.dir, state.models)
+      // Its folders are what plugins that declare them may read.
+      plugins.renew()
     },
     (message) => logs.add('kernel', 'warn', message),
     contributions,
@@ -328,11 +333,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     backends,
     codec,
     assetPath: (asset) => session?.project.assetPath(asset) ?? null,
+    requests,
   })
   const formats = new ImageFormats({
     contributions,
     invoke: (plugin, target, method, args) => plugins.invoke(plugin, target, method, args),
     warn: (message) => logs.add('kernel', 'warn', message),
+    requests,
   })
   const processes = new ProcessSupervisor({
     log: (source, level, message) => logs.add(source, level, message),
@@ -379,7 +386,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
-    projects: () => [workspace.projects, ...(session ? [session.project.dir] : [])],
+    project: () => session?.project.dir ?? null,
+    requests,
     catalog,
     vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
     prefs,
@@ -550,6 +558,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A switch that finished meanwhile has its session closed rather than left running.
     const other = session
     session = opened
+    // Its folder is what plugins that take its pictures may read, and no longer the one open before.
+    plugins.renew()
     await other?.close()
     await projects.opened(dir)
   }
@@ -695,6 +705,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await library.close()
       await closing
       await envs.close()
+      await requests.close()
       await logs.close()
     },
   }

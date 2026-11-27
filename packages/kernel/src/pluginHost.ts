@@ -1,13 +1,11 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, extname, join, sep } from 'node:path'
+import { dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel } from '@picreation/plugin-api'
 import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError } from './pluginApi'
-import type { PluginPermissions } from './pluginPermissions'
+import { allows, type PluginPermissions } from './pluginPermissions'
 import { pluginEnvironment } from './processes'
 import { KernelError } from './shared/rpc'
 
@@ -19,6 +17,12 @@ const BACKOFF_MS = 1_000
 const MAX_BACKOFF_MS = 60_000
 /** A stopping plugin's `deactivate` gets 5 s in its process; this leaves as long again for the process to exit. */
 const STOP_GRACE_MS = 10_000
+/**
+ * How long a starting plugin has to activate: before the copy an update replaced comes back, before a component it
+ * declares counts as not provided, and before the calls that wait for a renewed process go on. Its process gives
+ * activation 10 s (plugin-host's ACTIVATE_TIMEOUT_MS), on top of starting Node and loading the plugin.
+ */
+export const SETTLE_MS = 30_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
 /**
@@ -33,43 +37,13 @@ const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLTo
 const AUDIT = new URL(`./plugin-host/audit${extname(fileURLToPath(import.meta.url))}`, import.meta.url).href
 
 /**
- * The folders of the packages `names` as a module at `from` loads them, and of what they need in turn, each both where
- * Node looks it up and where it really is: Node checks the path a module is read by, and pnpm links one to the other.
- */
-function packageFolders(from: string, names: readonly string[], found = new Set<string>()): Set<string> {
-  const { paths } = createRequire(from).resolve
-  for (const name of names) {
-    const dir = paths(name)
-      ?.map((parent) => join(parent, name))
-      .find((path) => existsSync(join(path, 'package.json')))
-    // An optional dependency for another platform is not installed, and one the package needs fails it as it loads.
-    if (!dir) continue
-    const real = realpathSync(dir)
-    const seen = found.has(real)
-    found.add(dir).add(real)
-    if (seen) continue
-    const { dependencies = {}, optionalDependencies = {} } = JSON.parse(readFileSync(join(real, 'package.json'), 'utf8')) as {
-      dependencies?: Record<string, string>
-      optionalDependencies?: Record<string, string>
-    }
-    packageFolders(join(real, 'package.json'), Object.keys({ ...dependencies, ...optionalDependencies }), found)
-  }
-  return found
-}
-
-/** The packages the plugin host loads that the bundle leaves out: sharp, with its native code. */
-const HOST_PACKAGES = [...packageFolders(fileURLToPath(import.meta.url), ['sharp'])]
-/**
  * What the plugin host reads whatever the plugin, so that what is audited is the plugin's own: the kernel's code, which
- * the bundle keeps beside the CLI and so beside this module, the packages it loads, and the Node binary, which sharp
- * reads on Linux to tell glibc from musl. Run from source, as only the kernel's tests run it, the host loads the
- * workspace's packages from the repository too, which the bundle takes in.
+ * the bundle keeps beside the CLI and so beside this module, with the packages it loads. Run from source, as only the
+ * kernel's tests run it, the host loads the workspace's packages from the repository, which the bundle takes in.
  */
 export const HOST_READS: readonly string[] = [
   dirname(fileURLToPath(import.meta.url)),
-  ...HOST_PACKAGES,
   ...(extname(fileURLToPath(import.meta.url)) === '.ts' ? [fileURLToPath(new URL('../../..', import.meta.url))] : []),
-  ...(process.platform === 'linux' ? ['/proc/self/exe'] : []),
 ]
 /** What Node denies, by its name for it, as the user reads it. */
 const ACCESS: Record<string, string> = {
@@ -122,7 +96,8 @@ export interface InvokeOptions {
 
 /**
  * How a plugin's process runs under Node's permission model, with the flags `permissionFlags` derives for it, asked
- * anew at each start, so a process restarted after a crash is allowed the folders the library has found by then.
+ * anew at each start and `renew`, so a process restarted after a crash is allowed the folders the library has found by
+ * then.
  */
 export interface ProcessPermissions {
   mode: PluginPermissions
@@ -148,8 +123,8 @@ interface Pending {
 /**
  * One plugin's process: starts it, activates the plugin in it, restarts it after a crash, carries the kernel's calls to
  * the targets the plugin registers, and hands the plugin's calls to the kernel's facade. A process of its own keeps a
- * plugin's crash, or an endless loop, away from the others; it is not a security boundary, since the process has the
- * user's rights.
+ * plugin's crash, or an endless loop, away from the others; what the process may reach is for its permission flags to
+ * say (`ProcessPermissions`), and renewed as those change.
  */
 export class PluginHost {
   readonly #plugin: HostedPlugin
@@ -168,8 +143,15 @@ export class PluginHost {
   readonly #permissions: ProcessPermissions
   /** The flags the running process was started with. */
   #flags: readonly string[] = []
-  /** The running process is being replaced by one with the flags derived now; see #denied. */
-  #renewing = false
+  /** The flags derived now differ from the running process's, which starts again with them once no call is under way. */
+  #stale = false
+  /** While the running process is replaced by one with the flags derived now: settles once the new one has. */
+  #renewal: Promise<void> | undefined
+  #renewed: (() => void) | undefined
+  /** The running process is on its way out, to be replaced. */
+  #leaving = false
+  /** The process asked to exit last, and when it is gone. */
+  #halting: { child: ChildProcess; gone: Promise<void> } | undefined
 
   constructor(plugin: HostedPlugin, name: string, events: HostEvents, permissions: ProcessPermissions = { mode: 'off', flags: () => [] }) {
     this.#plugin = plugin
@@ -212,14 +194,67 @@ export class PluginHost {
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
     this.#drop(new Error(reason))
+    // The calls waiting for a new process are sent now, to none, and rejected.
+    this.#endRenewal()
+    return this.#halt()
+  }
+
+  /**
+   * Starts the process again with the flags derived now, when they differ from those it runs with, such as after the
+   * user imported a model folder or opened a project: at once when no call is under way, else once the last one ends,
+   * so a call does not reach for what only the new flags allow and is denied. A process that is not running starts
+   * with them anyway.
+   */
+  renew(): void {
+    if (this.#permissions.mode === 'off' || this.#quitting || this.#renewal || !this.#child?.connected) return
+    // A plugin that failed stays as it is until the user turns it on again.
+    if (this.#status.state !== 'active' && this.#status.state !== 'starting') return
+    if (this.#permissions.flags().join('\0') === this.#flags.join('\0')) return
+    this.#stale = true
+    this.#renewIfIdle()
+  }
+
+  #renewIfIdle(): void {
+    if (!this.#stale || this.#pending.size > 0 || this.#renewal || this.#quitting) return
+    this.#stale = false
+    // One that crashed meanwhile is started again with the flags derived then anyway.
+    if (this.#child?.connected) this.#replace()
+  }
+
+  /**
+   * Replaces the running process by one with the flags derived now, which is no crash; calls asked for meanwhile wait
+   * for the new one. Those still under way, if any, are rejected with `reason`.
+   */
+  #replace(reason = '插件进程正在按新的权限重启'): void {
+    this.#events.log('kernel', 'info', `plugin ${this.#plugin.id} starts again with the flags derived now`)
+    this.#renewal = new Promise((resolve) => (this.#renewed = resolve))
+    this.#leaving = true
+    this.#drop(new Error(reason))
+    this.#setStatus({ state: 'starting' })
+    void this.#halt()
+  }
+
+  /** Ends the renewal: the calls that waited for it go on. */
+  #endRenewal(): void {
+    const renewed = this.#renewed
+    this.#renewal = undefined
+    this.#renewed = undefined
+    renewed?.()
+  }
+
+  /** Has the running process run its `deactivate` and exit, or kills it after STOP_GRACE_MS; resolves once it is gone. */
+  #halt(): Promise<void> {
     const child = this.#child
     if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+    // A stop while a renewal halts the process waits for that, rather than have its deactivate run twice.
+    if (this.#halting?.child === child) return this.#halting.gone
     const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()))
     if (child.connected) child.send({ type: 'deactivate' } satisfies KernelMessage)
     else child.kill()
     // A process that does not exit, such as one stuck in a synchronous loop, cannot run its deactivate either.
     const kill = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS)
-    return gone.finally(() => clearTimeout(kill))
+    this.#halting = { child, gone: gone.finally(() => clearTimeout(kill)) }
+    return this.#halting.gone
   }
 
   /**
@@ -242,12 +277,29 @@ export class PluginHost {
     this.#send({ type: 'event', topic: 'credentials', payload: credentials })
   }
 
-  /** Calls `method` of a target the plugin registered, such as `check` of `backend:moss`, and settles with its result. */
-  invoke(
+  /**
+   * Calls `method` of a target the plugin registered, such as `check` of `backend:moss`, and settles with its result.
+   * While the process starts again with new flags, the call waits for the new one.
+   */
+  invoke(target: string, method: string, args: unknown[], options: InvokeOptions = {}): Promise<unknown> {
+    const renewal = this.#renewal
+    if (!renewal) return this.#invoke(target, method, args, options)
+    const { signal } = options
+    return new Promise<void>((resolve, reject) => {
+      const abort = () => reject(signal?.reason as Error)
+      signal?.addEventListener('abort', abort, { once: true })
+      void renewal.then(() => {
+        signal?.removeEventListener('abort', abort)
+        resolve()
+      })
+    }).then(() => this.invoke(target, method, args, options))
+  }
+
+  #invoke(
     target: string,
     method: string,
     args: unknown[],
-    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS }: InvokeOptions = {},
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS }: InvokeOptions,
   ): Promise<unknown> {
     const call = nextCall++
     return new Promise((resolve, reject) => {
@@ -255,8 +307,9 @@ export class PluginHost {
         reject(signal.reason as Error)
         return
       }
-      // A call sent nowhere would never be answered, nor rejected by the next crash or stop.
-      if (!this.#child?.connected) {
+      // A call sent nowhere would never be answered, nor rejected by the next crash or stop; nor would one sent to a
+      // process being stopped, such as a call that waited for a renewal the stop ended.
+      if (this.#quitting || !this.#child?.connected) {
         reject(new Error('插件没有在运行'))
         return
       }
@@ -280,6 +333,7 @@ export class PluginHost {
           // A cancelled call ends as cancelled, whatever the plugin said on its way out.
           if (signal?.aborted) reject(signal.reason as Error)
           else settle(v)
+          this.#renewIfIdle()
         }
       this.#pending.set(call, { resolve: done(resolve), reject: done(reject), ...(progress ? { progress } : {}) })
       this.#send({ type: 'invoke', call, target, method, args })
@@ -314,7 +368,7 @@ export class PluginHost {
     // A process being stopped still runs its deactivate, and its backends are already gone; what it reports now would
     // bring them back, or queue work, for a plugin that is off; one being replaced speaks for a process about to go.
     // Only their log lines and what they touched still count.
-    if ((this.#quitting || this.#renewing || from !== this.#child) && message.type !== 'log' && message.type !== 'audit') return
+    if ((this.#quitting || this.#leaving || from !== this.#child) && message.type !== 'log' && message.type !== 'audit') return
     const { id } = this.#plugin
     switch (message.type) {
       case 'status':
@@ -342,8 +396,6 @@ export class PluginHost {
         this.#events.emit(id, message.topic, message.payload)
         break
       case 'audit':
-        // The host loads sharp's addon to decode pictures for a plugin's edit steps; it is the host's need, not the plugin's.
-        if (message.scope === 'addon' && HOST_PACKAGES.some((dir) => message.resource.startsWith(dir + sep))) break
         if (this.#permissions.mode === 'enforce') this.#denied(from, message)
         else this.#events.log('kernel', 'warn', `permission audit: ${id} ${message.permission} ${message.resource}`)
         break
@@ -377,18 +429,15 @@ export class PluginHost {
   }
 
   /**
-   * Takes what the process was denied in enforce mode. Its flags are derived as it starts, so when they would be other
-   * ones now, such as after the user imported a model folder, the process starts again with them, which is no crash;
-   * one denied what its plugin's flags still do not allow is stopped and failed, saying what it reached for.
+   * Takes what the process was denied in enforce mode. A process whose call reached for what the flags derived now
+   * allow, before `renew` could replace it, such as a folder imported while a call was under way, starts again with
+   * them, which is no crash; one denied what they do not allow either is stopped and failed, saying what it reached for.
    */
   #denied(from: ChildProcess, { permission, resource }: Extract<HostMessage, { type: 'audit' }>): void {
-    const { id } = this.#plugin
-    this.#events.log('kernel', 'error', `permission denied: ${id} ${permission} ${resource}`)
-    if (this.#quitting || from !== this.#child || this.#renewing) return
-    if (this.#permissions.flags().join('\0') !== this.#flags.join('\0')) {
-      this.#events.log('kernel', 'info', `plugin ${id} starts again with the folders its flags allow now`)
-      this.#renewing = true
-      from.kill()
+    this.#events.log('kernel', 'error', `permission denied: ${this.#plugin.id} ${permission} ${resource}`)
+    if (this.#quitting || from !== this.#child || this.#leaving) return
+    if (allows(this.#permissions.flags(), permission, resource)) {
+      this.#replace()
       return
     }
     const reason = `插件「${this.#name}」没有声明的访问：${ACCESS[permission] ?? permission} ${resource}`
@@ -414,11 +463,10 @@ export class PluginHost {
 
   #exited(code: number | string): void {
     if (this.#quitting) return
-    if (this.#renewing) {
-      this.#renewing = false
-      this.#drop(new Error('插件进程正在按新的权限重启'))
-      this.#setStatus({ state: 'starting' })
+    if (this.#leaving) {
+      this.#leaving = false
       this.#start()
+      void this.settled(SETTLE_MS).then(() => this.#endRenewal())
       return
     }
     const now = Date.now()
