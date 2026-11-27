@@ -1,6 +1,6 @@
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { explain, progressOf, serverParams } from './request.ts'
+import { estimate, explain, progressOf, serverParams } from './request.ts'
 
 const request: GenerateRequest = {
   kind: 'image',
@@ -21,9 +21,9 @@ const request: GenerateRequest = {
   dir: '/out',
 }
 const sources = new Map([
-  ['/m.safetensors', { path: '/m.safetensors', architecture: 'sd1' }],
-  ['/sd1-lora.safetensors', { path: '/sd1-lora.safetensors', architecture: 'sd1' }],
-  ['/sdxl-lora.safetensors', { path: '/sdxl-lora.safetensors', architecture: 'sdxl' }],
+  ['/m.safetensors', { path: '/m.safetensors', architecture: 'sd1', size: 1 }],
+  ['/sd1-lora.safetensors', { path: '/sd1-lora.safetensors', architecture: 'sd1', size: 1 }],
+  ['/sdxl-lora.safetensors', { path: '/sdxl-lora.safetensors', architecture: 'sdxl', size: 1 }],
 ])
 
 describe('the app’s request, in the server’s terms', () => {
@@ -39,6 +39,17 @@ describe('the app’s request, in the server’s terms', () => {
       loras: [{ path: '/sd1-lora.safetensors', strength: 0.8 }],
     })
     expect(() => serverParams(lora('/sdxl-lora.safetensors'), sources, '/out/p.png')).toThrow('与模型不是同一系列')
+  })
+})
+
+describe('the GPU memory a run asks for', () => {
+  const GiB = 2 ** 30
+  it.each([
+    ['an SDXL file', 6.5 * GiB, 'image', 9.5 * GiB],
+    ['a Flux folder', 31 * GiB, 'image', 34 * GiB],
+    ['a video folder, whose frames need more room', 16 * GiB, 'video', 22 * GiB],
+  ] as const)('is the size on disk of %s and the room the run needs besides', (_, size, kind, bytes) => {
+    expect(estimate(size, kind)).toBe(bytes)
   })
 })
 

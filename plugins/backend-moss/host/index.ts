@@ -22,7 +22,7 @@ import type {
 import { Engine, EngineError, type EngineEvent } from './engine.ts'
 import { MossLibrary } from './library.ts'
 import { BUNDLE, choicesFrom, fromLibrary, type Found, type Inspected } from './models.ts'
-import { engineParams, explainError, phaseName } from './request.ts'
+import { engineParams, explainError, phaseName, type EngineParams } from './request.ts'
 
 /** The protocol this plugin speaks (MossInfer's docs/server-protocol.md). */
 const PROTOCOL = 2
@@ -129,6 +129,8 @@ class MossBackend implements Backend {
   #generation = 0
   /** Bumped by every scan, so a scan started after another wins. */
   #scans = 0
+  /** Settles when the run under way has ended, however it ended. */
+  #run: Promise<void> = Promise.resolve()
 
   constructor(context: PluginContext) {
     this.#context = context
@@ -149,6 +151,24 @@ class MossBackend implements Backend {
       engineChanged: () => this.restart(),
       log: (message, level) => context.log(message, level),
     })
+    context.gpu.onReclaim(() => this.#free())
+  }
+
+  /**
+   * Another runtime needs the GPU: the engine frees its memory once the run under way, which it would not free during,
+   * has ended. With `release` it keeps the model it loaded, whose weights it then uploads again from RAM; else it
+   * unloads it, and the next run loads it again.
+   */
+  async #free(): Promise<void> {
+    await this.#run
+    const engine = this.#engine
+    if (!engine?.alive) return
+    if (this.#loaded !== null && this.#hello?.capabilities['release']) {
+      await engine.request('release')
+      return
+    }
+    this.#loaded = null
+    await engine.request('unload')
   }
 
   catalog(): BackendCatalog {
@@ -354,9 +374,25 @@ class MossBackend implements Backend {
     }
   }
 
-  async generate(r: GenerateRequest, { signal, progress }: JobContext): Promise<Made> {
+  async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
+    const params = this.#params(r)
+    const label = this.#found.models.find((m) => m.id === r.model)?.name ?? r.model
+    const lease = await this.#context.gpu.acquire({ label, signal: job.signal })
+    const made = this.#make(r, params, job)
+    // Only waited on: how the run ended is its caller's to hear.
+    this.#run = made.then(
+      () => {},
+      () => {},
+    )
+    try {
+      return await made
+    } finally {
+      lease.release()
+    }
+  }
+
+  async #make(r: GenerateRequest, { load, generate }: EngineParams, { signal, progress }: JobContext): Promise<Made> {
     const engine = await this.#ready()
-    const { load, generate } = this.#params(r)
     const output = { kind: 'image', file: join(r.dir, PICTURE), mime: 'image/png', width: r.width, height: r.height } as const
     const loadKey = JSON.stringify(load)
     if (this.#loaded !== loadKey) {

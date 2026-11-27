@@ -6,7 +6,9 @@ The protocol is one JSON object per line: requests `{id, method, params}` on std
 whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
 closes, which the kernel does when it stops the server and when it is gone itself.
 
-Methods: `hello`; `generate`, one at a time, answered when the picture is written; `cancel {id}`; `shutdown`. A
+Methods: `hello`; `generate`, one at a time, answered when the picture is written with the GPU memory the process
+keeps (`reserved`, bytes); `unload`, which lets go of the model and its memory, answered once it is free, after the
+`generate` running if there is one; `cancel {id}`; `shutdown`. A
 `generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `preview` rewrites
 that PNG now and then while it samples, and its progress event then says `preview: true`. `loras` are `{path, strength}`
 for the model's family; a LoRA stays loaded while runs name it and is unloaded by the first that does not.
@@ -104,10 +106,29 @@ class Loaded:
 
 
 loaded = Loaded()
-running = {"id": None, "cancel": False}
+# `unloads` are the ids of the unload requests that came while a generate ran, answered once it has ended; the lock
+# keeps one from arriving between the run's end and its look at them, where it would never be answered.
+running = {"id": None, "cancel": False, "unloads": []}
+running_lock = threading.Lock()
 # CPU offload copies the weights back to the CPU after every run, and glibc keeps the freed copies: without handing them
 # back, the process grows by a model's size each run until the system's out-of-memory killer stops it.
 trim = getattr(ctypes.CDLL(None), "malloc_trim", None) if sys.platform == "linux" else None
+
+
+def tidy():
+    """Hands back what the last run freed: the allocator's cached GPU blocks, and the C heap's pages."""
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    if trim:
+        trim(0)
+
+
+def unload():
+    loaded.key = loaded.pipe = loaded.scheduler = None
+    loaded.loras = {}
+    # An offloaded pipeline is held in cycles by its hooks; only a collection frees its memory.
+    gc.collect()
+    tidy()
 
 
 def module_bytes(module):
@@ -136,11 +157,7 @@ def load(model, rid):
     if loaded.key == key:
         return loaded.pipe
     send({"id": rid, "event": "progress", "phase": "load"})
-    loaded.key = loaded.pipe = loaded.scheduler = None
-    loaded.loras = {}
-    # An offloaded pipeline is held in cycles by its hooks; only a collection frees its memory before the next loads.
-    gc.collect()
-    torch.cuda.empty_cache()
+    unload()
     family = FAMILIES.get(model["architecture"])
     if not family:
         raise Failure("model", f"unsupported family {model['architecture']}")
@@ -282,24 +299,35 @@ def hello():
     }
 
 
-def run(rid, p):
+def made(rid, p):
+    """The answer to a generate: what it made, or why it did not."""
     try:
-        send({"id": rid, "result": generate(rid, p)})
+        return {"result": generate(rid, p)}
     except Cancelled:
-        send({"id": rid, "error": {"code": "cancelled", "message": "cancelled"}})
+        return {"error": {"code": "cancelled", "message": "cancelled"}}
     except torch.cuda.OutOfMemoryError as error:
-        send({"id": rid, "error": {"code": "out_of_memory", "message": str(error).splitlines()[0]}})
+        return {"error": {"code": "out_of_memory", "message": str(error).splitlines()[0]}}
     except Failure as error:
-        send({"id": rid, "error": {"code": error.code, "message": str(error)}})
+        return {"error": {"code": error.code, "message": str(error)}}
     except Exception as error:  # noqa: BLE001 - whatever failed, the caller is waiting for this request's answer
         traceback.print_exc()
-        send({"id": rid, "error": {"code": "error", "message": f"{type(error).__name__}: {error}"}})
-    finally:
+        return {"error": {"code": "error", "message": f"{type(error).__name__}: {error}"}}
+
+
+def run(rid, p):
+    answer = made(rid, p)
+    tidy()
+    with running_lock:
         running["id"] = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        if trim:
-            trim(0)
+        unloads, running["unloads"] = running["unloads"], []
+    if unloads:
+        unload()
+    # Measured after the tidy and any unload, so it is what the process keeps until the next run.
+    if "result" in answer:
+        answer["result"]["reserved"] = torch.cuda.memory_reserved()
+    send({"id": rid, **answer})
+    for uid in unloads:
+        send({"id": uid, "result": {}})
 
 
 def main():
@@ -317,6 +345,14 @@ def main():
                 continue
             running.update(id=rid, cancel=False)
             threading.Thread(target=run, args=(rid, params), daemon=True).start()
+        elif method == "unload":
+            with running_lock:
+                deferred = running["id"] is not None
+                if deferred:
+                    running["unloads"].append(rid)
+            if not deferred:
+                unload()
+                send({"id": rid, "result": {}})
         elif method == "cancel":
             if running["id"] == params.get("id"):
                 running["cancel"] = True

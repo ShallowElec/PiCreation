@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { ModelEntry, ModelKind, ModelFormat } from '@picreation/plugin-api'
 import { ComfyBackend } from './index.ts'
 import { ENV, libraryFile, Managed, modelPaths, RELEASE, type Services } from './managed.ts'
@@ -218,6 +218,7 @@ const backendOn = (runner: Managed) =>
     {
       credentials: { get: () => undefined, onChange: () => () => {} },
       settings: { get: () => undefined, onChange: () => () => {} },
+      gpu: localGpu(),
       log: () => {},
     },
     runner,

@@ -434,6 +434,7 @@ export class Managed implements Library {
       restart: RESTART,
       // Sampling progress bars are redrawn on every step; the rest is worth keeping.
       log: { stderr: 'python', skip: '%|' },
+      gpu: true,
     })
     // One stopped on request is not down.
     program.onExit((error) => {

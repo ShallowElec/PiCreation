@@ -1,15 +1,16 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { localProcesses } from '@picreation/kernel/testing'
+import { localGpu, localProcesses } from '@picreation/kernel/testing'
 import type { Backend, GenerateRequest, JobContext, ModelEntry, PluginContext } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { activate } from './index.ts'
 
 /**
  * The environment's Python, as a fake diffusers server: it notes each start, with its environment's folder, and each
- * shutdown in notes.txt beside the environments (the kernel passes it none of the test's variables), makes a picture,
- * or exits when the description says `crash`.
+ * shutdown and unload in notes.txt beside the environments (the kernel passes it none of the test's variables). It
+ * makes a picture after one step, keeping 5 bytes of GPU memory, exits when the description says `crash`, and samples
+ * until cancelled when it says `wait`.
  */
 const FAKE_PYTHON = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -17,12 +18,23 @@ const path = require('node:path')
 const note = (line) => fs.appendFileSync(path.join(__dirname, '..', '..', 'notes.txt'), line + '\\n')
 note('start ' + path.basename(path.dirname(__dirname)))
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+let waiting = null
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (method === 'hello') send({ id, result: { torch: '2', diffusers: '0', device: 'fake' } })
   if (method === 'generate') {
     if (params.prompt === 'crash') process.exit(1)
-    send({ id, result: { seed: 9, width: params.width, height: params.height } })
+    send({ id, event: 'progress', phase: 'sample', step: 1, steps: 2 })
+    if (params.prompt === 'wait') waiting = id
+    else send({ id, result: { seed: 9, width: params.width, height: params.height, reserved: 5 } })
+  }
+  if (method === 'cancel') {
+    send({ id, result: {} })
+    if (params.id === waiting) send({ id: waiting, error: { code: 'cancelled', message: 'cancelled' } })
+  }
+  if (method === 'unload') {
+    note('unload')
+    send({ id, result: {} })
   }
   if (method === 'shutdown') {
     note('shutdown')
@@ -35,12 +47,14 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
 let dir = ''
 let notes = ''
 let processes = localProcesses(() => {})
+let gpu = localGpu()
 /** The Python of one of the two environments a test can give: env-a, or env-b once it changed. */
 const pythonIn = (env: string) => join(dir, env, 'bin', 'python')
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'diffusers-backend-'))
   notes = join(dir, 'notes.txt')
+  gpu = localGpu()
   for (const env of ['env-a', 'env-b']) {
     await mkdir(join(dir, env, 'bin'), { recursive: true })
     await writeFile(pythonIn(env), FAKE_PYTHON)
@@ -95,6 +109,7 @@ async function backend(env: Env): Promise<Backend> {
     backends: { register: (b) => (registered = b) },
     models: { dir, list: () => [MODEL], find: () => [], onChange: () => () => {}, register: () => Promise.resolve(), classify: () => {} },
     process: processes,
+    gpu,
     python: {
       ready: async () => {
         if (env.python instanceof Error) throw env.python
@@ -114,7 +129,12 @@ async function backend(env: Env): Promise<Backend> {
   return b
 }
 
-const job = (): JobContext => ({ signal: new AbortController().signal, credentials: {}, progress: () => {}, submitted: () => {} })
+const job = (signal = new AbortController().signal, progress: JobContext['progress'] = () => {}): JobContext => ({
+  signal,
+  credentials: {},
+  progress,
+  submitted: () => {},
+})
 const request = (prompt: string): GenerateRequest => ({
   kind: 'image',
   prompt,
@@ -184,5 +204,54 @@ describe('the diffusers backend', () => {
     expect(await noted()).toEqual(['start env-a', 'shutdown'])
     await b.generate(request('a fox'), job())
     expect(await noted()).toEqual(['start env-a', 'shutdown', 'start env-b'])
+  })
+
+  it.each([
+    ['makes the picture', 'a fox', 'made'],
+    ['the server crashes', 'crash', '已退出'],
+    ['the run is cancelled', 'wait', 'called off'],
+  ])('has its turn on the GPU only while the run is under way, when %s', async (_, prompt, outcome) => {
+    const b = await backend(installed())
+    const cancel = new AbortController()
+    const during: boolean[] = []
+    const progress = () => {
+      during.push(gpu.leased())
+      cancel.abort(new Error('called off'))
+    }
+    const signal = prompt === 'wait' ? cancel.signal : new AbortController().signal
+    const ended = await b.generate(request(prompt), job(signal, progress)).then(
+      () => 'made',
+      (error: Error) => error.message,
+    )
+    expect(ended).toContain(outcome)
+    expect(during).toEqual(prompt === 'crash' ? [] : [true])
+    expect(gpu.leased()).toBe(false)
+  })
+
+  it('called off while it waits for its turn, rejects with the reason and starts nothing', async () => {
+    const b = await backend(installed())
+    const other = await gpu.occupy()
+    const cancel = new AbortController()
+    const waiting = b.generate(request('a fox'), job(cancel.signal))
+    cancel.abort(new Error('called off'))
+    await expect(waiting).rejects.toThrow('called off')
+    other.release()
+    expect(gpu.leased()).toBe(false)
+    expect(await noted()).toEqual([])
+  })
+
+  it('unloads its model when another runtime needs the GPU, and then says it holds nothing', async () => {
+    const b = await backend(installed())
+    await b.generate(request('a fox'), job())
+    expect(gpu.reported()).toBe(5)
+    await gpu.free()
+    expect(await noted()).toEqual(['start env-a', 'unload'])
+    expect(gpu.reported()).toBe(0)
+  })
+
+  it('frees nothing, and starts no server, when asked to free memory before any run', async () => {
+    await backend(installed())
+    await gpu.free()
+    expect(await noted()).toEqual([])
   })
 })
