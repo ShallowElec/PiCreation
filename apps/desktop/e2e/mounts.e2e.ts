@@ -7,7 +7,7 @@ test('a piece of the canvas that fails while drawing goes away alone, leaving a 
     const window = await app.firstWindow()
     const errors: string[] = []
     window.on('console', (message) => void (message.type() === 'error' && errors.push(message.text())))
-    // The minimap draws into its canvas element once it shows; making that fail breaks the minimap and nothing else.
+    // The minimap draws into its canvas elements once it unfolds; making that fail breaks the minimap and nothing else.
     await window.evaluate(() => {
       const getContext = HTMLCanvasElement.prototype.getContext
       HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: Parameters<typeof getContext>) {
@@ -17,7 +17,8 @@ test('a piece of the canvas that fails while drawing goes away alone, leaving a 
     })
     await makePicture(window, [0.5, 0.5], '雪山')
     await expect(node(window, '雪山')).toBeVisible()
-    // The minimap came with the first picture and is gone once it failed; the picture stays.
+    await window.getByRole('button', { name: /^展开小地图/ }).click()
+    // The minimap, unfolded, is gone once it failed, with its button; the picture stays.
     await expect(window.locator('.minimap')).toHaveCount(0)
     await expect(node(window, '雪山')).toBeVisible()
     await expect.poll(() => errors.some((e) => e.includes('[mount canvas.screen.corner]'))).toBe(true)

@@ -7,6 +7,7 @@ import { editFrame } from '../EditLayer'
 import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
+import type { MapFrame } from '../minimapModel'
 import { createIndex, type SpatialIndex } from '../spatial'
 import { useView, type View } from '../view'
 
@@ -50,7 +51,8 @@ export interface Scene {
   comparable: string[]
   /** The part of the world in view and some way around it: what is drawn. */
   near: Rect
-  map: { pictures: Rect[]; frames: Rect[]; selected: Rect[] }
+  /** What the minimap draws: the pictures and cards not folded away, and the frames. */
+  map: { pictures: { id: string; rect: Rect; liked: boolean }[]; frames: MapFrame[] }
 }
 
 /**
@@ -119,13 +121,15 @@ export function useScene(
     const y = -view.camera.y / z - reach / 2
     return { x, y, w: view.viewport.w / z + reach, h: view.viewport.h / z + reach }
   }, [region, view])
-  const mapPictures = useMemo(() => [...items, ...cards].filter((i) => !hidden.has(i.node.id)).map((i) => i.rect), [items, cards, hidden])
-  const mapFrames = useMemo(() => frames.map((f) => f.box), [frames])
-  // Selected pictures stand out on the map; a selected frame would cover its pictures, so it does not.
-  const mapSelected = useMemo(
-    () => [...selected].flatMap((id) => (hidden.has(id) ? [] : (byId.get(id)?.rect ?? cardById.get(id)?.rect ?? []))),
-    [selected, byId, cardById, hidden],
+  const mapPictures = useMemo(
+    () =>
+      [
+        ...items.map((i) => ({ id: i.node.id, rect: i.rect, liked: !!i.p.results[i.p.current]?.liked })),
+        ...cards.map((c) => ({ id: c.node.id, rect: c.rect, liked: false })),
+      ].filter((i) => !hidden.has(i.id)),
+    [items, cards, hidden],
   )
+  const mapFrames = useMemo(() => frames.map((f) => ({ id: f.node.id, box: f.box, name: f.f.name })), [frames])
   const only = selected.size === 1 ? [...selected][0] : undefined
   const comparable = useMemo(() => comparableOf(selected, byId), [selected, byId])
 
@@ -144,6 +148,6 @@ export function useScene(
     soloFrame: only && frameById.has(only) ? only : null,
     comparable,
     near,
-    map: { pictures: mapPictures, frames: mapFrames, selected: mapSelected },
+    map: { pictures: mapPictures, frames: mapFrames },
   }
 }

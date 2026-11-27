@@ -15,6 +15,7 @@ import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { incoming } from './incoming'
 import type { LibraryState } from './library/Library'
+import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
 import type { View } from './view'
 
@@ -193,6 +194,10 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       previousGroup: () => navigation.group(-1),
       back: () => navigation.back(),
       tidy: () => t.tidy(),
+      minimap: () => {
+        const shown = mapShown(store.state.preferences.minimap, scene.map, view.viewport)
+        act.savePreferences(store, { minimap: shown ? 'hidden' : 'shown' })
+      },
       forward: () => navigation.forward(),
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
       zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),

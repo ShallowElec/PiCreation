@@ -92,6 +92,14 @@ export const Zoom = () => (
   </Icon>
 )
 
+/** A folded paper map: the minimap, folded away or open. */
+export const Minimap = () => (
+  <Icon>
+    <path d="M9 4.5 3.5 6.5v13l5.5-2 6 2 5.5-2v-13l-5.5 2-6-2Z" />
+    <path d="M9 4.5v13M15 6.5v13" />
+  </Icon>
+)
+
 export const Queue = () => (
   <Icon>
     <path d="M5 6.5h14M5 12h14M5 17.5h8" />

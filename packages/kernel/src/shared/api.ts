@@ -152,8 +152,11 @@ export interface Preferences {
   wheel: 'zoom' | 'pan'
   /** The star field behind the canvas. */
   sky: boolean
-  /** The small map of the whole canvas in the bottom-right corner. */
-  minimap: boolean
+  /**
+   * The small map of the whole canvas in the bottom-right corner, open or folded to a button; `auto` opens it once the
+   * content no longer fits the window at half size.
+   */
+  minimap: 'auto' | 'shown' | 'hidden'
   /** How fast everything moves; `off` puts things in place at once, `system` is off when the system asks for less motion. */
   motion: 'system' | 'off' | 'slow' | 'normal' | 'fast'
   /** Opening a picture tilts the camera into its stack of detail cards; without it, the details unfold under the recipe bar. */

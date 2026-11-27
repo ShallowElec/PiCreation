@@ -4,7 +4,7 @@
  * follows phones: a finger on empty space pans, two pinch, a double tap is a double-click and a long press the right
  * button. Every gesture has a key or a visible control too.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
@@ -22,6 +22,7 @@ import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer } from './layers/NodesLayer'
 import { ScreenLayer } from './layers/ScreenLayer'
+import { blockState } from './minimapModel'
 import { Mount } from './Mount'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
@@ -84,7 +85,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [openNode, byId, view])
   /** The zoom in half steps, for choosing the width of a picture's thumbnail, or its full file. */
   const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.camera.z) * 2) / 2))
-  const showMinimap = useStore(store, (s) => s.preferences.minimap)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
 
   const { draft, draftRef, ghost, changeDraft, cancelDraft, startDraft, finishDraft, picks, setPicks, runModels, runPicture } = useDraft({
@@ -196,6 +196,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     covered: () => (projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current ? 'scene' : null),
   })
   const pulsed = useView(view, (v) => v.pulsed)
+  const mapPictures = useMemo(
+    () => scene.map.pictures.map((p) => ({ ...p, state: blockState(runs.get(p.id), selected.has(p.id)) })),
+    [scene.map.pictures, runs, selected],
+  )
 
   /** Makes a sweep grid beside picture `id`, then glides to it with its frame selected, whose bar runs it again. */
   const sweep = (id: string, cells: Cell[], title: string) =>
@@ -419,10 +423,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         empty={items.length === 0 && cards.length === 0 && !projects.shown}
         depth={!!openNode}
         drafting={draft !== null}
-        showMinimap={showMinimap && !projects.shown}
-        mapPictures={scene.map.pictures}
+        navigation={navigation}
+        showMinimap={!projects.shown}
+        mapPictures={mapPictures}
         mapFrames={scene.map.frames}
-        mapSelected={scene.map.selected}
         editing={editing}
         onStep={chooseStep}
         exitEdit={exitEdit}
