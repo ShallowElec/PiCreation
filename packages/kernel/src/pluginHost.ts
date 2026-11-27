@@ -1,5 +1,7 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { dirname, extname } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, extname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel } from '@picreation/plugin-api'
 import { nothing } from './backend'
@@ -26,8 +28,44 @@ export const INVOKE_TIMEOUT_MS = 60_000
 const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 /** What an audited process preloads, beside the entry; a file URL, as `--import` reads a Windows drive letter as a scheme. */
 const AUDIT = new URL(`./plugin-host/audit${extname(fileURLToPath(import.meta.url))}`, import.meta.url).href
-/** The kernel's code a plugin's process runs: the bundle keeps its chunks beside the CLI, and so beside this module. */
-export const HOST_CODE = dirname(fileURLToPath(import.meta.url))
+
+/**
+ * The folders of the packages `names` as a module at `from` loads them, and of what they need in turn, each both where
+ * Node looks it up and where it really is: Node checks the path a module is read by, and pnpm links one to the other.
+ */
+function packageFolders(from: string, names: readonly string[], found = new Set<string>()): Set<string> {
+  const { paths } = createRequire(from).resolve
+  for (const name of names) {
+    const dir = paths(name)
+      ?.map((parent) => join(parent, name))
+      .find((path) => existsSync(join(path, 'package.json')))
+    // An optional dependency for another platform is not installed, and one the package needs fails it as it loads.
+    if (!dir) continue
+    const real = realpathSync(dir)
+    const seen = found.has(real)
+    found.add(dir).add(real)
+    if (seen) continue
+    const { dependencies = {}, optionalDependencies = {} } = JSON.parse(readFileSync(join(real, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
+    }
+    packageFolders(join(real, 'package.json'), Object.keys({ ...dependencies, ...optionalDependencies }), found)
+  }
+  return found
+}
+
+/** The packages the plugin host loads that the bundle leaves out: sharp, with its native code. */
+const HOST_PACKAGES = [...packageFolders(fileURLToPath(import.meta.url), ['sharp'])]
+/**
+ * What the plugin host reads whatever the plugin, so that what is audited is the plugin's own: the kernel's code, which
+ * the bundle keeps beside the CLI and so beside this module, the packages it loads, and the Node binary, which sharp
+ * reads on Linux to tell glibc from musl.
+ */
+export const HOST_READS: readonly string[] = [
+  dirname(fileURLToPath(import.meta.url)),
+  ...HOST_PACKAGES,
+  ...(process.platform === 'linux' ? ['/proc/self/exe'] : []),
+]
 /**
  * Numbers every host's calls, rather than each its own: a call names the turn its edits are undone in, and a plugin
  * turned off and on again must not join a turn it began before.
@@ -69,10 +107,13 @@ export interface InvokeOptions {
   timeoutMs?: number | null
 }
 
-/** How a plugin's process runs under Node's permission model, with the flags `permissionFlags` derived for it. */
+/**
+ * How a plugin's process runs under Node's permission model, with the flags `permissionFlags` derives for it, asked
+ * anew at each start, so a process restarted after a crash is allowed the folders the library has found by then.
+ */
 export interface ProcessPermissions {
   mode: PluginPermissions
-  flags: readonly string[]
+  flags: () => readonly string[]
 }
 
 /** Where a plugin given to its host stands. */
@@ -111,17 +152,13 @@ export class PluginHost {
   #child: ChildProcess | undefined
   #restart: NodeJS.Timeout | undefined
   #quitting = false
-  readonly #execArgv: string[]
+  readonly #permissions: ProcessPermissions
 
-  constructor(plugin: HostedPlugin, name: string, events: HostEvents, { mode, flags }: ProcessPermissions = { mode: 'off', flags: [] }) {
+  constructor(plugin: HostedPlugin, name: string, events: HostEvents, permissions: ProcessPermissions = { mode: 'off', flags: () => [] }) {
     this.#plugin = plugin
     this.#name = name
     this.#events = events
-    // The kernel's own flags first, as a fork inherits them when given none, such as those a test runner adds.
-    this.#execArgv = [
-      ...process.execArgv,
-      ...(mode === 'audit' ? ['--permission-audit', '--import', AUDIT, ...flags] : mode === 'enforce' ? ['--permission', ...flags] : []),
-    ]
+    this.#permissions = permissions
     this.#start()
   }
 
@@ -237,8 +274,11 @@ export class PluginHost {
 
   #start(): void {
     this.#restart = undefined
+    const { mode, flags } = this.#permissions
+    // The kernel's own flags first, as a fork inherits them when given none, such as those a test runner adds.
+    const execArgv = [...process.execArgv, ...(mode === 'audit' ? ['--permission-audit', '--import', AUDIT, ...flags()] : [])]
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
-    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment(this.#plugin.env), execArgv: this.#execArgv })
+    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment(this.#plugin.env), execArgv })
     this.#child = child
     child.on('message', (message: HostMessage) => this.#receive(child, message))
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
@@ -281,6 +321,8 @@ export class PluginHost {
         this.#events.emit(id, message.topic, message.payload)
         break
       case 'audit':
+        // The host loads sharp's addon in every process, whatever the plugin; it is the host's need, not the plugin's.
+        if (message.scope === 'addon' && HOST_PACKAGES.some((dir) => message.resource.startsWith(dir + sep))) break
         this.#events.log('kernel', 'warn', `permission audit: ${id} ${message.permission} ${message.resource}`)
         break
       case 'result': {

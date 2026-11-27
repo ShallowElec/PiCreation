@@ -32,7 +32,7 @@ import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
-import { HOST_CODE, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
+import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
 import { permissionFlags, type PluginPermissions } from './pluginPermissions'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
@@ -511,7 +511,6 @@ export class PluginManager {
     await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
     if (this.#stopped) return
     const mode = this.#o.permissions ?? 'off'
-    const folders = this.#o.library.state()
     for (const [id, { entry, dir, name }] of starting) {
       const capabilities = contributions.capabilitiesOf(id)
       const plugin = {
@@ -547,13 +546,17 @@ export class PluginManager {
           .map((c) => c.id),
         env: capabilities.env?.names ?? [],
       }
-      const flags = permissionFlags(capabilities, {
-        plugin: dir,
-        host: HOST_CODE,
-        data: plugin.dataDir,
-        models: folders.folders.map((f) => f.path),
-        toolFolders: folders.found.map((f) => f.path),
-      })
+      // Read at each start of the process, as the library finds other tools' folders after the plugins have started.
+      const flags = () => {
+        const { folders, found } = this.#o.library.state()
+        return permissionFlags(capabilities, {
+          plugin: dir,
+          host: HOST_READS,
+          data: plugin.dataDir,
+          models: folders.map((f) => f.path),
+          toolFolders: found.map((f) => f.path),
+        })
+      }
       this.#hosts.set(id, new PluginHost(plugin, name, this.#events, { mode, flags }))
     }
     backends.attach(this.#declared, this.#calls)

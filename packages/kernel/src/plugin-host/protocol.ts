@@ -110,6 +110,7 @@ export type HostMessage =
   | { type: 'emit'; topic: string; payload: unknown }
   /**
    * In audit mode, an access the process's permission flags do not allow, the first of its kind: `scope` is Node's
-   * `node:permission-model:<scope>` channel, such as `fs` or `child`, and `resource` what was accessed.
+   * `node:permission-model:<scope>` channel, such as `fs` or `child`, and `resource` what was accessed, for an addon
+   * the module that loads it.
    */
   | { type: 'audit'; scope: string; permission: string; resource: string }

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { permissionFlags, type PermissionPaths } from './pluginPermissions'
 
 const R = '测试'
-const paths: PermissionPaths = { plugin: '/p', host: '/k', data: '/d', models: ['/m', '/i'], toolFolders: ['/t'] }
+const paths: PermissionPaths = { plugin: '/p', host: ['/k'], data: '/d', models: ['/m', '/i'], toolFolders: ['/t'] }
 const read = (dir: string) => `--allow-fs-read=${join(dir, '*')}`
 const own = [read('/p'), read('/k'), read('/d')]
 const write = `--allow-fs-write=${join('/d', '*')}`

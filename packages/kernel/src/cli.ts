@@ -36,7 +36,7 @@ export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--allow-unlisted-plugins] [--plugin-permissions off|audit|enforce] [--plugin-catalog <url|path>] [--backend <id>]
+  [--allow-unlisted-plugins] [--plugin-permissions off|audit] [--plugin-catalog <url|path>] [--backend <id>]
   [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
@@ -100,7 +100,7 @@ const { values } = parseArgs({
     'builtin-plugins': { type: 'string' },
     plugins: { type: 'string', multiple: true, default: [] },
     'allow-unlisted-plugins': { type: 'boolean', default: false },
-    // Audit while the built-in plugins still start programs themselves, which enforcing would deny.
+    // Auditing denies nothing, and the log shows what each plugin's process touches beyond what it declared.
     'plugin-permissions': { type: 'string', default: 'audit' },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
     backend: { type: 'string' },

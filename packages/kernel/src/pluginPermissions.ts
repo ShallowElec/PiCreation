@@ -1,6 +1,6 @@
 /**
- * How a plugin's process runs under Node's permission model: `off`, `audit`, which denies nothing but reports what
- * the process touches beyond the folders derived from its capabilities, or `enforce`, which denies it. Only the CLI
+ * How a plugin's process runs under Node's permission model: `off`, or `audit`, which denies nothing but reports what
+ * the process touches beyond the folders derived from its capabilities. Only the CLI
  * sets it, never a pref, an RPC or a plugin, since what it guards must not be able to switch it off. It covers the
  * plugin's own Node process, not the programs the kernel runs for it, and Node calls it a seat belt rather than a
  * sandbox: open file descriptors and symlinks get around it.
@@ -8,15 +8,15 @@
 import { join } from 'node:path'
 import type { Capabilities } from '@picreation/plugin-api'
 
-export const PLUGIN_PERMISSIONS = ['off', 'audit', 'enforce'] as const
+export const PLUGIN_PERMISSIONS = ['off', 'audit'] as const
 export type PluginPermissions = (typeof PLUGIN_PERMISSIONS)[number]
 
 /** The folders a plugin's flags are made of. */
 export interface PermissionPaths {
   /** The plugin's own folder, with its code. */
   plugin: string
-  /** The kernel's code the plugin's process runs: the plugin host and the chunks it imports. */
-  host: string
+  /** What the plugin host reads whatever the plugin: the kernel's code and the packages it loads beside it. */
+  host: readonly string[]
   /** The plugin's data folder, the only one it writes. */
   data: string
   /** The model library's folders, its own and those the user imported, as models are read where they are. */
@@ -40,7 +40,7 @@ const inside = (path: string) => join(path, '*')
 export function permissionFlags(capabilities: Capabilities, paths: PermissionPaths): string[] {
   const read = [
     paths.plugin,
-    paths.host,
+    ...paths.host,
     paths.data,
     ...(capabilities.fs?.read.includes('models') ? paths.models : []),
     ...(capabilities.fs?.read.includes('tool-folders') ? paths.toolFolders : []),
