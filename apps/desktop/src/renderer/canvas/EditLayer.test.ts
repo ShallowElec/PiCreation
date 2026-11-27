@@ -181,17 +181,21 @@ it('a step whose tasks a ready backend offers, or that needs none, is available'
   expect(availability([removal, free], offering('remove-background')).size).toBe(0)
 })
 
+/** A step already on a video. */
+const trimmed = { id: 't', on: true, kind: 'test.steps:x', version: 1, settings: {} } as Step
+
 /** Steps of a plugin that edit `media`, turned on or off. */
 const editing = (media: 'image' | 'video', enabled = true): StepKinds =>
   new Map([['test.steps:x', { enabled, data: { media: [media] } } as unknown as Contribution<'editSteps'>]])
 
 it.each([
-  ['a picture, with no step for it', 'image', editing('video', false), true],
-  ['a video, with no step for videos', 'video', editing('image'), false],
-  ['a video, with a step for videos', 'video', editing('video'), true],
-  ['a video, whose plugin with a step for videos is off', 'video', editing('video', false), false],
-  ['a sound, with a step for videos', 'audio', editing('video'), false],
-] as const)('%s can be edited on its own: %s', (_, kind, kinds, can) => {
+  ['a picture, with no step for it', 'image', editing('video', false), [], true],
+  ['a video, with no step for videos', 'video', editing('image'), [], false],
+  ['a video, with a step for videos', 'video', editing('video'), [], true],
+  ['a video, whose plugin with a step for videos is off', 'video', editing('video', false), [], false],
+  ['a video with a step, whose plugin is off', 'video', editing('video', false), [trimmed], true],
+  ['a sound, with a step for videos', 'audio', editing('video'), [], false],
+] as const)('%s can be edited on its own: %s', (_, kind, kinds, steps, can) => {
   const result = {
     ...(kind === 'image' ? {} : { kind }),
     asset: `${'1'.repeat(64)}.${{ image: 'png', video: 'mp4', audio: 'mp3' }[kind]}`,
@@ -202,7 +206,7 @@ it.each([
     id: 'p',
     type: IMAGE,
     position: { x: 0, y: 0 },
-    params: { name: 'p', recipe: null, results: [result], current: 0, size: 260 },
+    params: { name: 'p', recipe: null, results: [result], current: 0, size: 260, steps },
   })
   expect(p && editable(p, kinds)).toBe(can)
 })

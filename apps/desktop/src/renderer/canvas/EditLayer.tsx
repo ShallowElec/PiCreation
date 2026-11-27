@@ -80,14 +80,15 @@ export interface Frame {
 }
 
 /**
- * Whether picture `p` can be edited on its own: a picture always, a video once a plugin turned on offers a step that
- * edits video, a sound never.
+ * Whether picture `p` can be edited on its own: a picture always, a sound never, a video once a plugin turned on offers
+ * a step that edits video or once it has steps, so a step whose plugin is off or gone can still be reached and deleted.
  */
 export function editable(p: ImageParams, kinds: StepKinds): boolean {
   const base = currentResult(p)
   const media = base ? kindOf(base) : 'image'
   if (media === 'image') return true
-  return media === 'video' && [...kinds.values()].some((c) => c.enabled && c.data.media.includes('video'))
+  if (media !== 'video') return false
+  return p.steps.length > 0 || [...kinds.values()].some((c) => c.enabled && c.data.media.includes('video'))
 }
 
 type Tool = 'mask' | 'pad' | 'crop' | 'trim'
