@@ -107,6 +107,7 @@ export function encodersOf(lines: string[]): string[] {
   return legend < 0 ? [] : lines.slice(legend + 1).flatMap((l) => /^ [VAS][.A-Z]{5} +(\S+)/.exec(l)?.[1] ?? [])
 }
 
+/** Listed again on each run: the kernel records the list with the component, but `components.need` gives only its path. */
 export async function encoders(f: Ffmpeg, signal: CancelSignal): Promise<string[]> {
   return encodersOf(await exec(f, 'ffmpeg', ['-hide_banner', '-encoders'], { signal }))
 }
