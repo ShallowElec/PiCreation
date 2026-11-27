@@ -9,10 +9,7 @@
   },
   "capabilities": {
     "net": {
-      "hosts": [
-        "*.huggingface.co",
-        "*.hf.co"
-      ],
+      "hosts": ["*.huggingface.co", "*.hf.co"],
       "reason": "下载单文件模型所需的配置"
     },
     "process": { "reason": "在 Python 环境中运行 Diffusers" },
