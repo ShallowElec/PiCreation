@@ -99,7 +99,7 @@ function Balance() {
 }
 
 /**
- * What the current project has spent, the part of it the agents' calls to language models cost, and the budget a run
+ * What the current project has spent, the part of it spent outside runs (calls to language models and platform trials), and the budget a run
  * that would go past asks first against. Amounts are kept per currency: there are no exchange rates to add them up by.
  */
 function Spend({ store }: { store: Store }) {
@@ -113,12 +113,12 @@ function Spend({ store }: { store: Store }) {
   const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')
   const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
   return (
-    <Group title="费用" note="每次生成和模型对话都记录花费；不同币种分别累计，不做换算。">
+    <Group title="费用" note="每次生成、模型对话和平台试用都记录花费；不同币种分别累计，不做换算。">
       <Row label="本项目已花费">
         <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
       </Row>
       {llm.length > 0 && (
-        <Row label="其中模型对话">
+        <Row label="其中模型对话和平台试用">
           <span>{llm.map(money).join(' + ')}</span>
         </Row>
       )}

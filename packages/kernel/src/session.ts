@@ -71,7 +71,7 @@ export interface SessionBackends {
 export interface SessionEvents {
   update(update: Update): void
   runs(runs: RunState[]): void
-  /** What the project's calls to language models have cost, after the ledger recorded another. */
+  /** What the project spent outside runs, after the ledger recorded another cost of a model call or a tool. */
   llmSpent(total: Cost[]): void
   /** A save or a subscriber failed; the change itself stands. */
   error(error: unknown): void
@@ -146,7 +146,7 @@ export class Session {
       }),
     })
     this.#keepError = events.error
-    ledger.listen(open((entry) => entry.kind === 'llm' && events.llmSpent(ledger.llmTotal())))
+    ledger.listen(open((entry) => entry.kind !== 'run' && entry.cost.length > 0 && events.llmSpent(ledger.outsideRuns())))
     const update = open(events.update)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
