@@ -157,7 +157,7 @@ async function start(
       id: `test.${name}`,
       version: '1.0.0',
       name: `test.${name}`,
-      engines: { '@picreation/plugin-api': '^0.5.0' },
+      engines: { '@picreation/plugin-api': '^0.6.0' },
       host: 'host.mjs',
       contributes:
         name in BACKENDS
@@ -655,7 +655,7 @@ export function activate(context) {
         id: 'acme.tool',
         version,
         name: '工具',
-        engines: { '@picreation/plugin-api': '^0.5.0' },
+        engines: { '@picreation/plugin-api': '^0.6.0' },
         ...(host ? { host: 'host.mjs' } : {}),
         ui: 'ui/index.js',
         capabilities: { ...capabilities, ui: { reason: '显示面板' } },

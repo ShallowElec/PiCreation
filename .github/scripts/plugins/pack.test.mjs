@@ -8,7 +8,7 @@ import { pack } from './pack.mjs'
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519')
 const manifest = (version = '1.0.0') =>
-  JSON.stringify({ schemaVersion: 2, id: 'acme.tool', version, name: '工具', engines: { '@picreation/plugin-api': '^0.5.0' } })
+  JSON.stringify({ schemaVersion: 2, id: 'acme.tool', version, name: '工具', engines: { '@picreation/plugin-api': '^0.6.0' } })
 
 let dir
 beforeEach(async () => {
@@ -55,7 +55,7 @@ it('the way archives are written has not changed', async () => {
   // version must then be bumped, or the next publish refuses them all.
   await packInto('out')
   const zip = await readFile(join(dir, 'out/acme.tool-1.0.0.zip'))
-  expect(createHash('sha256').update(zip).digest('hex')).toBe('1ee2d663248636a4c14200930208ba0317ebf445a6f698fb61ae6c5b380001c7')
+  expect(createHash('sha256').update(zip).digest('hex')).toBe('e35397619f1eca6dc575982680321aea46e3b7e4833685db4bba9758f2ae7008')
 })
 
 it('tests and node_modules are left out', async () => {
@@ -96,7 +96,7 @@ it('lists each plugin with the hash and size of its archive', async () => {
       id: 'acme.tool',
       name: '工具',
       version: '1.0.0',
-      engines: { '@picreation/plugin-api': '^0.5.0' },
+      engines: { '@picreation/plugin-api': '^0.6.0' },
       size: zip.length,
       sha256: createHash('sha256').update(zip).digest('hex'),
       url: 'https://example.com/plugins/acme.tool-1.0.0.zip',

@@ -21,7 +21,7 @@ function index(on = true): Contributions {
     id: 'acme.sox',
     version: '1.0.0',
     name: 'SoX 工具',
-    engines: { '@picreation/plugin-api': '^0.5.0' },
+    engines: { '@picreation/plugin-api': '^0.6.0' },
     contributes: { components },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled: on }])
