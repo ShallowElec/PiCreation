@@ -1,0 +1,15 @@
+{
+  "name": "@picreation/plugin-step-background",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The edit step that cuts the subject out of a picture, onto transparency or a plain background.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}
