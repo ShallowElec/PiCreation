@@ -11,15 +11,9 @@
     "net": {
       "hosts": [
         "*.huggingface.co",
-        "*.hf.co",
-        "*.pypi.org",
-        "*.pythonhosted.org",
-        "download.pytorch.org",
-        "download-r2.pytorch.org",
-        "*.github.com",
-        "*.githubusercontent.com"
+        "*.hf.co"
       ],
-      "reason": "安装 Python 环境及其依赖，并下载单文件模型所需的配置"
+      "reason": "下载单文件模型所需的配置"
     },
     "process": { "reason": "在 Python 环境中运行 Diffusers" },
     "fs": { "read": ["models"], "reason": "加载模型库中的模型" }
