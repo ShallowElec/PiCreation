@@ -29,7 +29,7 @@
  *
  * The admin channel, `POST /admin/<name>`, takes no token but the admin secret, and only from this machine (see
  * `admin.ts`). External agents' MCP, `/mcp`, takes an agent's token and nothing else, also only from this machine (see
- * `mcp/server.ts`).
+ * `mcp/server.ts`), and an agent's token opens nothing else: every other route answers it 401.
  *
  * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
@@ -102,6 +102,7 @@ const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
+const MCP_ONLY = 'Agent 令牌只能用于 /mcp'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -611,7 +612,9 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     if (pathname === '/mcp') return mcp(req, res)
     const given = url.searchParams.get('token')
     if (get && pathname === '/' && given !== null) {
-      if (!kernel.authenticate(given)) return refuse(req, res, BAD_TOKEN)
+      const principal = kernel.authenticate(given)
+      if (!principal) return refuse(req, res, BAD_TOKEN)
+      if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
       res.writeHead(302, { location: '/', 'set-cookie': setCookie(given) }).end()
       return
     }
@@ -626,6 +629,9 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
         return pairingPage(req, res, 200, token === undefined ? undefined : BAD_TOKEN)
       return refuse(req, res, token === undefined ? NO_TOKEN : BAD_TOKEN)
     }
+    // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
+    // channel, and do so from any machine the kernel listens to.
+    if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return

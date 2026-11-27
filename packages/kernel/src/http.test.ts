@@ -693,58 +693,6 @@ describe('tokens and their scopes', () => {
     }
   })
 
-  it(
-    'asks the person before an agent’s token starts a priced run, with no budget set, and starts nothing on no',
-    { timeout: 20_000 },
-    async () => {
-      const backend = await backendReady
-      const still = picture('雨夜', backend)
-      const params = { ...still, recipe: fitRecipe({ ...still.recipe!, output: 'video', duration: 2, fps: 8 }, backend) }
-      const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
-      const id = (created.body as { result: { id: string } }).result.id
-      const request = { name: '外部 Agent', kind: 'agent', scopes: ['view', 'edit', 'run'], ttlMs: null }
-      const { token } = (await kernel.admin('tokens.create', [request])) as { token: string }
-      const page = await openStream('tab-c')
-      try {
-        const run = callAs(token, 'run', [id])
-        const [shown] = await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
-        expect(shown).toMatchObject({ origin: { kind: 'external', node: id }, accept: '允许生成' })
-        const answer = {
-          method: 'POST',
-          headers: { ...auth, [CLIENT_HEADER]: 'tab-c' },
-          body: JSON.stringify([shown?.id, { action: 'decline' }]),
-        }
-        expect((await fetch(`${base}/rpc/answerAsk`, answer)).status).toBe(200)
-        expect(await run).toMatchObject({ status: 422, body: { code: 'refused' } })
-        expect(((await call('session')).body as Session).runs.find((r) => r.node === id)).toBeUndefined()
-      } finally {
-        await page.close()
-      }
-    },
-  )
-
-  it('starts a priced run of an agent’s token within its allowance without asking', { timeout: 20_000 }, async () => {
-    const backend = await backendReady
-    const still = picture('雨夜', backend)
-    const params = { ...still, recipe: fitRecipe({ ...still.recipe!, output: 'video', duration: 2, fps: 8 }, backend) }
-    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
-    const id = (created.body as { result: { id: string } }).result.id
-    const request = {
-      name: '外部 Agent',
-      kind: 'agent',
-      scopes: ['view', 'edit', 'run'],
-      ttlMs: null,
-      limits: { allowance: { amount: 5, currency: 'CNY' } },
-    }
-    const { token } = (await kernel.admin('tokens.create', [request])) as { token: string }
-    try {
-      // With no page to ask, a run that had to ask would be refused.
-      expect(await callAs(token, 'run', [id])).toMatchObject({ status: 200 })
-    } finally {
-      await call('cancel', id)
-    }
-  })
-
   it('closes the event stream of a revoked token, and refuses the token from then on', async () => {
     const { principal, token } = await makeToken([...ROLES.viewer])
     const stream = await openStream(undefined, token)
@@ -859,6 +807,37 @@ describe('the MCP endpoint', () => {
     ],
   ])('answers %s with %i', async (_, status, headers) => {
     expect((await post(await headers(), 'tools/list')).status).toBe(status)
+  })
+
+  it.each<[string, (token: string) => [string, RequestInit]]>([
+    [
+      'an answer to its own question',
+      (token) => [
+        `${base}/rpc/answerAsk`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, [CLIENT_HEADER]: 'tab-mcp' },
+          body: JSON.stringify(['ask', { action: 'accept' }]),
+        },
+      ],
+    ],
+    [
+      'a command past the dispatcher',
+      (token) => [
+        `${base}/rpc/execute`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          body: JSON.stringify([{ command: 'node.delete', args: { ids: ['n1'] } }]),
+        },
+      ],
+    ],
+    ['the event stream', (token) => [`${base}/events?client=tab-mcp`, { headers: { authorization: `Bearer ${token}` } }]],
+    ['the page’s cookie', (token) => [`${base}/?token=${token}`, { headers: { accept: 'text/html' }, redirect: 'manual' }]],
+  ])('refuses an agent’s token everywhere but /mcp: %s', async (_, to) => {
+    const { token } = await agentToken(['view', 'edit', 'run'])
+    const res = await fetch(...to(token))
+    expect([res.status, res.headers.get('set-cookie')]).toEqual([401, null])
   })
 
   it('refuses a read-only agent an edit tool without running it', async () => {
