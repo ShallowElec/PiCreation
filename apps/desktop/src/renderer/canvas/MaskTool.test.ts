@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { EditTool } from './EditLayer'
+import { EditBar, EditTool } from './EditLayer'
 import { mergeObject, polygonMask } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -49,7 +49,39 @@ it.each([
   expect([0, 1, 2, 3].map((i) => merged[i * 4])).toEqual(values)
 })
 
-it('a setting of the step changed while a brush stroke’s mask is stored is kept when the mask arrives', async () => {
+const none = () => undefined
+
+it.each([
+  [
+    'a brush stroke’s mask',
+    async (store: Store, picture: string) => {
+      const frame = { asset: picture, width: 4, height: 4 }
+      const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame }))
+      await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+      await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
+      return page
+    },
+  ],
+  [
+    'the mask 反选 inverted',
+    async (store: Store) => {
+      // The pixels the inverted mask is made of, which the fake DOM's canvas takes and ignores.
+      vi.stubGlobal(
+        'ImageData',
+        class {
+          data: Uint8ClampedArray
+          constructor(width: number, height: number) {
+            this.data = new Uint8ClampedArray(width * height * 4)
+          }
+        },
+      )
+      vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+      const page = mount(createElement(EditBar, { store, id: 'p', step: 's', onStep: none, onHold: none, onExit: none }))
+      await page.click('反选')
+      return page
+    },
+  ],
+])('a setting of the step changed while %s is stored is kept when the mask arrives', async (_, start) => {
   const picture = `${'a'.repeat(64)}.png`
   const mask = `${'b'.repeat(64)}.png`
   const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area: null, count: 1 } } as Step
@@ -71,22 +103,28 @@ it('a setting of the step changed while a brush stroke’s mask is stored is kep
     },
     edges: {},
   })
-  const store = new Store({ document: doc(step.settings), rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const session = { document: doc(step.settings), rev: 0, runs: [], backend: { models: [], backends: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
   const kind = {
     kind: 'editSteps',
     plugin: 'test.steps',
     id: 'x',
     enabled: true,
-    data: { settings: { area: { type: 'mask', title: '' } } },
+    data: {
+      name: 'x',
+      hue: 0,
+      version: 1,
+      media: ['image'],
+      needs: [],
+      defaults: step.settings,
+      settings: { area: { type: 'mask', title: '' } },
+    },
   }
   store.set({ contributions: { entries: [kind as unknown as Contribution] } })
   let stored: (asset: string) => void = () => undefined
   vi.spyOn(api, 'importImage').mockReturnValue(new Promise((resolve) => (stored = resolve)))
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
-  const frame = { asset: picture, width: 4, height: 4 }
-  const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame }))
-  await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
-  await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
+  const page = await start(store, picture)
   // The kernel's word of another change to the step, made while the mask was on its way to the project.
   await page.settle(() => store.set({ doc: doc({ area: null, count: 4 }) }))
   await page.settle(() => stored(mask))

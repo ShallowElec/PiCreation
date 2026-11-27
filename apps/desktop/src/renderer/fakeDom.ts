@@ -14,7 +14,12 @@ class FakeNode {
   parentNode: FakeNode | null = null
   attrs: Record<string, string> = {}
   listeners: Record<string, ((event: object) => void)[]> = {}
-  style: Record<string, string> = {}
+  // React sets a custom property, such as a panel's `--hue`, through `setProperty`.
+  style: Record<string, unknown> = {
+    setProperty(this: Record<string, unknown>, name: string, value: string) {
+      this[name] = value
+    },
+  }
   readonly nodeName: string
   readonly nodeType: number
   nodeValue: string
