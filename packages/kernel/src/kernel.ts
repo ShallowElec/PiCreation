@@ -5,6 +5,7 @@
  * This file only assembles: it builds the parts once and serves the calls from one route module per domain
  * (`routes/<domain>.ts`), so a new domain adds a line here rather than code.
  */
+import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { LogLevel } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT } from '@picreation/agent'
 import { mkdir } from 'node:fs/promises'
@@ -28,6 +29,7 @@ import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
 import { mcpHandler } from './mcp/server'
+import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
 import { Net } from './net/service'
@@ -157,6 +159,8 @@ export interface Kernel extends Api {
   onRevoke(listener: (id: string) => void): () => void
   /** Answers a request to `/mcp` of the agent `principal`, whose token `serve` has checked (see `mcp/server.ts`). */
   mcp(request: Request, principal: Principal): Promise<Response>
+  /** A file of the skills agents are offered over MCP, for `GET /skills/<path>`; see `Skills.file`. */
+  skillFile(path: string): Promise<Uint8Array | null>
   /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
   log(level: LogLevel, message: string): void
   /**
@@ -410,12 +414,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))
     tools.register(tool)
+  const skills = skillsIn(SKILLS_DIR, (message) => logs.add('kernel', 'warn', message))
   const mcp = mcpHandler({
     version,
     registry: tools,
     dispatcher,
     client: () => views.active()?.client,
     spent: (actor) => current().ledger.spent(actor),
+    assetPath: (id) => session?.project.assetPath(id) ?? null,
+    skills,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
@@ -584,6 +591,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     redeem: (code, name) => principals.redeem(code, name),
     onRevoke: (listener) => principals.onRevoke(listener),
     mcp: (request, principal) => mcp.fetch(request, principal),
+    skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close() {

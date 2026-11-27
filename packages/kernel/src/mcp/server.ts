@@ -1,6 +1,7 @@
 /**
  * The kernel's MCP server: the registry's tools for the `mcp` audience, called through the dispatcher as the agent
- * whose token the request carries. The SDK speaks both protocol eras, 2026-07-28 and the stateless 2025-11-25 one, so
+ * whose token the request carries, the open project's files as resources (`resources.ts`) and the app's skills
+ * (`skills.ts`). The SDK speaks both protocol eras, 2026-07-28 and the stateless 2025-11-25 one, so
  * each request is answered by a server made for it and nothing is kept between requests but the dispatcher's handles
  * and tasks. Who may reach it is decided before: `mcpRefusal` here, the token in `http.ts`.
  */
@@ -10,7 +11,7 @@ import {
   createMcpHandler,
   localhostAllowedHostnames,
   localhostAllowedOrigins,
-  Server,
+  McpServer,
   validateHostHeader,
   validateOriginHeader,
   type CallToolResult,
@@ -20,7 +21,9 @@ import { isLoopback } from '../admin'
 import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
-import type { JsonSchema, ToolDef, ToolRegistry } from '../tools/registry'
+import type { JsonSchema, ToolDef, ToolRegistry, ToolResult } from '../tools/registry'
+import { assetType, assetUri, serveAssets } from './resources'
+import type { Skills } from './skills'
 
 export interface McpOptions {
   /** The app's version, which the server names itself with. */
@@ -31,6 +34,10 @@ export interface McpOptions {
   client(): string | undefined
   /** What `actor` has spent in the open project, its runs under way included, which its allowance is weighed against. */
   spent(actor: Actor): Cost[]
+  /** The file of one of the open project's assets, which `picreation://asset/<id>` reads; null for anything else. */
+  assetPath(id: string): string | null
+  /** The skills agents are offered, `skill://picreation/…` among them. */
+  skills: Skills
   /** Hears a request the SDK refused or an error it met outside a call, for the log. */
   warn(message: string): void
 }
@@ -79,16 +86,35 @@ function listed(def: ToolDef, schema: JsonSchema): Tool {
   }
 }
 
+/**
+ * A tool's result as MCP content: its text, then each picture as the small copy the model looks at, followed by a link
+ * to the full file when it is a project file, which the agent reads with `resources/read` only when it needs it.
+ */
+const content = (result: ToolResult): CallToolResult['content'] => [
+  { type: 'text', text: result.text },
+  ...(result.images ?? []).flatMap(({ asset, mime, data }) => [
+    // For the model: a client that shows results to the person in its chat has the link for that.
+    { type: 'image' as const, data, mimeType: mime, annotations: { audience: ['assistant' as const] } },
+    ...(asset === undefined ? [] : [{ type: 'resource_link' as const, uri: assetUri(asset), name: asset, mimeType: assetType(asset) }]),
+  ]),
+]
+
 const NO_VIEW = '这个 Agent 令牌不能查看项目'
 
 export function mcpHandler(options: McpOptions): Mcp {
   const { registry, dispatcher } = options
 
-  function serverFor(principal: Principal, tier: Tier): Server {
+  async function serverFor(principal: Principal, tier: Tier): Promise<McpServer> {
     const actor: Actor = `external:${principal.id}`
     const cap = principal.limits?.allowance
     const scope: Scope = { audience: 'mcp', tier, ...(cap ? { allowance: { cap, used: () => options.spent(actor) } } : {}) }
-    const server = new Server({ name: 'picreation', version: options.version }, { capabilities: { tools: {} } })
+    // A server answers one request and is gone, so it never tells a client that a list changed: the client lists again.
+    const mcp = new McpServer(
+      { name: 'picreation', version: options.version },
+      { capabilities: { tools: { listChanged: false }, resources: { listChanged: false } } },
+    )
+    // The tools by hand, as the registry has them in JSON Schema already and the dispatcher checks their input.
+    const { server } = mcp
     server.setRequestHandler('tools/list', () => ({
       tools: registry.list('mcp').map((def) => listed(def, registry.schema(def))),
     }))
@@ -127,15 +153,11 @@ export function mcpHandler(options: McpOptions): Mcp {
         },
         scope,
       )
-      return {
-        content: [
-          { type: 'text', text: result.text },
-          ...(result.images ?? []).map(({ mime, data }) => ({ type: 'image' as const, data, mimeType: mime })),
-        ],
-        ...(result.isError ? { isError: true } : {}),
-      }
+      return { content: content(result), ...(result.isError ? { isError: true } : {}) }
     })
-    return server
+    serveAssets(mcp, options.assetPath)
+    await options.skills.attach(mcp)
+    return mcp
   }
 
   const handler = createMcpHandler(

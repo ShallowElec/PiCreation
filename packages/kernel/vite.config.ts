@@ -1,5 +1,8 @@
 // Builds the kernel to plain JavaScript for Node: the CLI and the plugin host process, everything bundled but sharp,
 // whose native code is installed beside the bundle.
+import { cp } from 'node:fs/promises'
+import { join } from 'node:path'
+import { SKILLS_DIR } from '@picreation/agent/skills'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
@@ -16,4 +19,13 @@ export default defineConfig({
     },
   },
   ssr: { noExternal: true, external: ['sharp'] },
+  plugins: [
+    {
+      // The skills MCP serves are read as files at run time, from `skills/` beside the bundled code that names them.
+      name: 'copy-skills',
+      async writeBundle({ dir }) {
+        await cp(SKILLS_DIR, join(dir ?? 'dist', 'skills'), { recursive: true })
+      },
+    },
+  ],
 })

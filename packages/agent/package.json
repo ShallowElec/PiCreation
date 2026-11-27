@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./skills": "./skills.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

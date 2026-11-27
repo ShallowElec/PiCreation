@@ -5,6 +5,7 @@ import { get } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -397,6 +398,17 @@ describe('the HTTP layer', () => {
     expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/webp'])
     expect((await thumb('0123456789abcdef', id)).status).toBe(404)
     expect((await thumb(listed!.key, 'project.json')).status).toBe(404)
+  })
+
+  it('serves the skills MCP offers as files with the token, and no other file', async () => {
+    const skill = await fetch(`${base}/skills/picreation/SKILL.md`, { headers: auth })
+    expect([skill.status, skill.headers.get('content-type'), await skill.text()]).toEqual([
+      200,
+      'text/markdown; charset=utf-8',
+      await readFile(join(SKILLS_DIR, 'picreation', 'SKILL.md'), 'utf8'),
+    ])
+    expect((await fetch(`${base}/skills/picreation/SKILL.md`)).status).toBe(401)
+    expect((await fetch(`${base}/skills/picreation/nothing.md`, { headers: auth })).status).toBe(404)
   })
 
   it('lets a page in by the token in its address, with a cookie its pictures and events carry too', async () => {
