@@ -1,7 +1,7 @@
 /**
  * fal.ai: the models and calls are in provider.json. The hooks say what the definition cannot: Wan takes a video's
  * length as a frame count, RIFE the frames to add between two rather than the multiplier, SAM 2 a click as a label of
- * 1 or 0, and FLUX answers a picture its safety check flagged with a black picture rather than an error, which is
+ * 1 or 0, MMAudio a length of 1 to 30 s and a seed below 65536, and FLUX answers a picture its safety check flagged with a black picture rather than an error, which is
  * dropped so the run reports the refusal.
  */
 import type { Json, PluginContext, ProviderHooks } from '@picreation/plugin-api'
@@ -19,6 +19,9 @@ export const hooks: ProviderHooks = {
     const more: Record<string, unknown> = {}
     // Wan makes 4n + 1 frames: 81 at 16 fps are its five seconds.
     if (request.duration && request.fps) more['frames'] = Math.round(request.duration * request.fps) + 1
+    // MMAudio refuses a length outside 1–30 s or a seed outside 0–65535 with a 422, after the video is uploaded.
+    if (request.duration !== undefined) more['soundLength'] = Math.min(30, Math.max(1, request.duration))
+    if (request.seed !== null) more['soundSeed'] = request.seed % 65536
     const multiplier = request.params?.['multiplier']
     if (typeof multiplier === 'number') more['between'] = multiplier - 1
     const points = request.params?.['points']

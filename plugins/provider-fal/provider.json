@@ -311,8 +311,8 @@
           "video_url": "{{media.0.url}}",
           "prompt": "{{prompt}}",
           "negative_prompt": "{{negative}}",
-          "seed": "{{seed}}",
-          "duration": "{{duration}}"
+          "seed": "{{soundSeed}}",
+          "duration": "{{soundLength}}"
         }
       },
       "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },

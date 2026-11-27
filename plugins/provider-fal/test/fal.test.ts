@@ -159,6 +159,15 @@ describe('fal.ai', () => {
       { prompt: 'a lighthouse at dusk', seed: 7, duration: 5 },
       'video_url',
     ],
+    [
+      'video-to-audio',
+      'fal-ai/mmaudio-v2',
+      { kind: 'video', duration: 45, seed: 65543 },
+      resultVideo,
+      'video',
+      { prompt: 'a lighthouse at dusk', seed: 7, duration: 30 },
+      'video_url',
+    ],
   ])('a %s request becomes the documented request body', async (task, model, request, result, kind, body, input) => {
     const backend = await fal({ ...queue(model, result), ...uploads })
     const file = kind === 'video' ? await inputPicture(1, 1, mp4()) : await inputPicture()
