@@ -6,14 +6,18 @@ The protocol is one JSON object per line: requests `{id, method, params}` on std
 so whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
 closes, which the kernel does when it stops the server and when it is gone itself.
 
-Methods: `hello`; `generate`, `remove_background` and `segment`, one at a time, each answered when its picture is
-written with the GPU memory the process keeps (`reserved`, bytes); `unload`, which lets go of the model and its memory,
-answered once it is free, after the run going on if there is one; `cancel {id}`; `shutdown`. A `generate` with `init`
-redraws that picture, with `mask` too only where the mask is white; one with `reference` changes that picture as the
-prompt says, on a model that edits by instruction; one with `preview` rewrites that PNG now and then while it samples,
-and its progress event then says `preview: true`; its `vram` (`auto`, `low`, `lowest`) is how its model may be placed,
-and its `out_of_memory` error's `data.placed` (`gpu`, `model`, `sequential`) how it was. `loras` are `{path, strength}`
-for the model's family; a LoRA stays loaded while runs name it and is unloaded by the first that does not.
+Methods: `hello`; `generate`, `generate_video`, `remove_background` and `segment`, one at a time, each answered when its
+picture or video is written with the GPU memory the process keeps (`reserved`, bytes); `unload`, which lets go of the
+model and its memory, answered once it is free, after the run going on if there is one; `cancel {id}`; `shutdown`. A
+`generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `reference` changes
+that picture as the prompt says, on a model that edits by instruction; one with `preview` rewrites that PNG now and then
+while it samples, and its progress event then says `preview: true`; its `vram` (`auto`, `low`, `lowest`) is how its
+model may be placed, and its `out_of_memory` error's `data.placed` (`gpu`, `model`, `sequential`, `group`) how it was.
+`loras` are `{path, strength}` for the model's family; a LoRA stays loaded while runs name it and is unloaded by the
+first that does not. `generate_video` takes `preview` (Wan's middle frame) and `vram` as `generate` does, loads
+`model.path` as the diffusers pipeline class `model.cls`, starts from the picture `first` and ends on `last` when given,
+encodes `frames` frames at `fps` to `output` (MP4) with the FFmpeg at `ffmpeg`, writes the first frame to `poster`, and
+answers with the seed, size, frames and fps it made.
 `remove_background` cuts the subject of `input` out onto transparency with a BiRefNet model; `segment` writes a mask,
 white on the object, of what `points` (`{x, y, include}` in the picture's pixels) pick out of `input` with a SAM 2
 model.
@@ -28,6 +32,8 @@ import inspect
 import json
 import os
 import random
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -42,9 +48,12 @@ import warnings  # noqa: E402
 
 import diffusers  # noqa: E402
 import numpy  # noqa: E402
+import psutil  # noqa: E402
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 import transformers  # noqa: E402
+from diffusers.hooks import apply_group_offloading  # noqa: E402
+from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition  # noqa: E402
 from PIL import Image  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
 
@@ -107,12 +116,45 @@ PREVIEW = {
         [[0.3651, 0.4232, 0.4341], [-0.2533, -0.0042, 0.1068], [0.1076, 0.1111, -0.0362], [-0.3165, -0.2492, -0.2188]],
         [0.1084, -0.0175, -0.0011],
     ),
+    # Wan 2.1's 16-channel latents, which Wan 2.2's 14B models share; TI2V 5B's 48 channels have no factors here.
+    "wan": (
+        [
+            [-0.1299, -0.1692, 0.2932],
+            [0.0671, 0.0406, 0.0442],
+            [0.3568, 0.2548, 0.1747],
+            [0.0372, 0.2344, 0.1420],
+            [0.0313, 0.0189, -0.0328],
+            [0.0296, -0.0956, -0.0665],
+            [-0.3477, -0.4059, -0.2925],
+            [0.0166, 0.1902, 0.1975],
+            [-0.0412, 0.0267, -0.1364],
+            [-0.1293, 0.0740, 0.1636],
+            [0.0680, 0.3019, 0.1128],
+            [0.0032, 0.0581, 0.0639],
+            [-0.1251, 0.0927, 0.1699],
+            [0.0060, -0.0633, 0.0005],
+            [0.3477, 0.2275, 0.2950],
+            [0.1984, 0.0913, 0.1861],
+        ],
+        [-0.1835, -0.0868, -0.3360],
+    ),
 }
 # About a dozen previews a run: each copies the latents off the GPU and writes a PNG while the GPU waits.
 PREVIEWS = 12
 
-# What a run needs on the GPU besides the weights: activations and the VAE's decode at about 1 MP.
+# What a run needs on the GPU besides the weights: activations and the VAE's decode at about 1 MP, for a picture and for
+# every frame of a video, whose VAE decodes in tiles.
 HEADROOM = 3 * 2**30
+VIDEO_HEADROOM = 6 * 2**30
+
+# The video encoders to write with, best first, with settings that keep the picture close to the frames, as the steps-video
+# plugin picks them: H.264 only where the machine's FFmpeg has libx264, which the app's LGPL build leaves out; that build
+# has SVT-AV1 and libvpx, which MP4 holds as well.
+ENCODERS = [
+    ("libx264", ["-crf", "18", "-preset", "medium"]),
+    ("libsvtav1", ["-crf", "24", "-preset", "8"]),
+    ("libvpx-vp9", ["-crf", "24", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]),
+]
 
 # SAM 2 and BiRefNet see a picture at this size, normalised as ImageNet's pictures, as they were trained.
 TASK_SIZE = 1024
@@ -190,6 +232,41 @@ def place(pipe, vram):
     print(f"loaded {sum(sizes) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
 
+def place_video(pipe, vram):
+    """
+    As `place`, but where no model fits, video models, which compute far more per weight than picture models, stream
+    their layers in groups instead of one by one, as diffusers' memory guide advises: the transformers layer by layer,
+    overlapping each copy with the layer before when the system memory holds the pinned copies that takes, the text
+    and image encoders a few blocks at a time, the VAE whole on the GPU.
+    """
+    free, _ = torch.cuda.mem_get_info()
+    modules = {name: m for name, m in pipe.components.items() if isinstance(m, torch.nn.Module)}
+    sizes = {name: module_bytes(m) for name, m in modules.items()}
+    if vram == "auto" and sum(sizes.values()) + VIDEO_HEADROOM < free:
+        loaded.placed, how = "gpu", "on the GPU"
+        pipe.to("cuda")
+    elif vram != "lowest" and max(sizes.values()) + VIDEO_HEADROOM < free:
+        loaded.placed, how = "model", "with model CPU offload"
+        pipe.enable_model_cpu_offload()
+    else:
+        # Wan 2.2's A14B models have two transformers, one for the noisy steps and one for the rest.
+        denoisers = [name for name in modules if name.startswith("transformer")]
+        stream = psutil.virtual_memory().available >= 2 * sum(sizes[name] for name in denoisers)
+        loaded.placed, how = "group", f"with group offload{' on a stream' if stream else ''}"
+        cuda, cpu = torch.device("cuda"), torch.device("cpu")
+        for name, module in modules.items():
+            if name in denoisers:
+                module.enable_group_offload(onload_device=cuda, offload_device=cpu, offload_type="leaf_level", use_stream=stream)
+            elif name == "vae":
+                module.to(cuda)
+            else:
+                apply_group_offloading(
+                    module, onload_device=cuda, offload_device=cpu, offload_type="block_level", num_blocks_per_group=4
+                )
+    pipe.vae.enable_tiling()
+    print(f"loaded {sum(sizes.values()) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
+
+
 @functools.cache
 def vendored(name):
     """A module of ours beside this file: the server runs isolated (-I), so its folder is not on the module path."""
@@ -212,6 +289,22 @@ def load_pipeline(model, vram):
     else:
         pipe = diffusers.AutoPipelineForText2Image.from_pretrained(path, torch_dtype=dtype)
     place(pipe, vram)
+    return pipe
+
+
+def load_video(model, vram):
+    path, name = model["path"], model["cls"]
+    cls = getattr(diffusers, name, None)
+    if cls is None:
+        raise Failure("model", f"unsupported pipeline {name}")
+    # The folder loads as the class asked for, which may not be its own: the text-to-video folder of a model that also
+    # starts from a picture loads as its image-to-video pipeline.
+    extra = {}
+    if name.startswith("Wan"):
+        # Wan's VAE decodes in float32, as the diffusers Wan docs load it, for the quality of its frames.
+        extra["vae"] = diffusers.AutoencoderKLWan.from_pretrained(path, subfolder="vae", torch_dtype=torch.float32)
+    pipe = cls.from_pretrained(path, torch_dtype=torch.bfloat16, **extra)
+    place_video(pipe, vram)
     return pipe
 
 
@@ -274,15 +367,17 @@ TASK_MODELS = {"birefnet": load_birefnet, "sam2": load_sam2}
 
 
 def load(model, rid, vram="auto"):
-    # A model placed for another mode is loaded again, so a lower mode chosen after running out of memory takes effect.
-    key = (model["path"], model["architecture"], vram)
+    # A video model is named by the pipeline class to load it as, the others by their family. A model placed for another
+    # mode is loaded again, so a lower mode chosen after running out of memory takes effect.
+    video = "cls" in model
+    key = (model["path"], model["cls"] if video else model["architecture"], vram)
     if loaded.key == key:
         return loaded.pipe
     send({"id": rid, "event": "progress", "phase": "load"})
     unload()
-    task = TASK_MODELS.get(model["architecture"])
+    task = None if video else TASK_MODELS.get(model["architecture"])
     try:
-        pipe = task(model) if task else load_pipeline(model, vram)
+        pipe = load_video(model, vram) if video else task(model) if task else load_pipeline(model, vram)
     except torch.cuda.OutOfMemoryError:
         raise
     except (OSError, ValueError, KeyError, RuntimeError) as error:
@@ -326,9 +421,10 @@ def use_loras(pipe, loras):
         pipe.set_adapters([loaded.loras[lora["path"]] for lora in loras], [lora["strength"] for lora in loras])
 
 
-def write_preview(latents, family, path):
+def write_preview(latent, family, path):
+    """A look at one picture's latents, channels × height × width, as a PNG at `path`."""
     factors, bias = PREVIEW[family]
-    rgb = torch.einsum("chw,cr->hwr", latents[0].float().cpu(), torch.tensor(factors)) + torch.tensor(bias)
+    rgb = torch.einsum("chw,cr->hwr", latent.float().cpu(), torch.tensor(factors)) + torch.tensor(bias)
     temp = f"{path}.part.png"
     Image.fromarray(((rgb + 1) / 2).clamp(0, 1).mul(255).byte().numpy()).save(temp)
     # The app reads the file as soon as it hears of it; a rename never shows it half written.
@@ -369,7 +465,7 @@ def generate(rid, p):
         if preview and step + 1 < total and (step + 1) % every == 0:
             # A preview is a nicety: one that cannot be written leaves the run to go on without it.
             try:
-                write_preview(tensors["latents"], family, preview)
+                write_preview(tensors["latents"][0], family, preview)
                 event["preview"] = True
             except OSError as error:
                 print(f"preview not written: {error}", file=sys.stderr)
@@ -409,6 +505,129 @@ def generate(rid, p):
             base.maybe_free_model_hooks()
     image.save(p["output"])
     return {"seed": seed, "width": image.width, "height": image.height}
+
+
+def flow_shift(config, shift):
+    """The scheduler options that set its flow shift: Wan's UniPC names it `flow_shift`, flow-matching Euler `shift`."""
+    if shift is None:
+        return {}
+    return {"flow_shift": shift} if "flow_shift" in config else {"shift": shift}
+
+
+@functools.cache
+def encoder(ffmpeg):
+    """The first of ENCODERS that the FFmpeg at `ffmpeg` has, as its arguments; its list starts after a line of dashes."""
+    listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True).stdout
+    rows = re.split(r"^ -+$", listed, maxsplit=1, flags=re.MULTILINE)[-1]
+    names = set(re.findall(r"^ V\S{5} +(\S+)", rows, flags=re.MULTILINE))
+    for name, options in ENCODERS:
+        if name in names:
+            return ["-c:v", name, *options]
+    raise Failure("encode", f"FFmpeg has none of the video encoders {', '.join(name for name, _ in ENCODERS)}")
+
+
+def encode(rid, video, fps, p):
+    """Streams the frames, height × width × RGB in 0–1, to FFmpeg, which writes an MP4 that plays while it loads."""
+    send({"id": rid, "event": "progress", "phase": "encode"})
+    height, width = video.shape[1:3]
+    command = [
+        *[p["ffmpeg"], "-hide_banner", "-loglevel", "error", "-y"],
+        *["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(fps), "-i", "-"],
+        *[*encoder(p["ffmpeg"]), "-pix_fmt", "yuv420p", "-movflags", "+faststart", p["output"]],
+    ]
+    # SVT-AV1 prints its banner and settings to stderr past -loglevel, which would fill the app's log on every video.
+    ffmpeg = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env={**os.environ, "SVT_LOG": "1"})
+    try:
+        for frame in video:
+            if running["cancel"]:
+                raise Cancelled()
+            ffmpeg.stdin.write(pixels(frame).tobytes())
+        ffmpeg.stdin.close()
+        code = ffmpeg.wait()
+    except OSError:
+        # FFmpeg stops reading when it fails; its exit code says so, and the log why.
+        code = ffmpeg.wait()
+    except Cancelled:
+        ffmpeg.kill()
+        ffmpeg.wait()
+        raise
+    if code != 0:
+        raise Failure("encode", f"FFmpeg could not encode the video (exit code {code})")
+
+
+def pixels(frame):
+    """A frame in 0–1 as 8-bit RGB."""
+    return numpy.ascontiguousarray((frame * 255).round().clip(0, 255).astype(numpy.uint8))
+
+
+def generate_video(rid, p):
+    model = p["model"]
+    pipe = load(model, rid, p.get("vram", "auto"))
+    if running["cancel"]:
+        raise Cancelled()
+    pipe.set_progress_bar_config(disable=True)
+    seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
+    frames, fps = p["frames"], p["fps"]
+    # A scheduler of the run's own, with the request's flow shift and steps that tell their progress and cancel: the
+    # HunyuanVideo-1.5 pipelines take no step callback, but every pipeline steps its scheduler once a step.
+    config = loaded.scheduler.config
+    scheduler = type(loaded.scheduler).from_config(config, **flow_shift(config, p.get("flow_shift")))
+    sample = scheduler.step
+    preview = p.get("preview") if model["cls"].startswith("Wan") else None
+    every = max(1, -(-p["steps"] // PREVIEWS))
+    done = 0
+
+    def step(*args, **kwargs):
+        nonlocal done
+        if running["cancel"]:
+            raise Cancelled()
+        stepped = sample(*args, **kwargs)
+        done, total = done + 1, len(scheduler.timesteps)
+        event = {"id": rid, "event": "progress", "phase": "decode" if done >= total else "sample", "step": done, "steps": total}
+        latents = stepped[0]
+        # Its middle frame; only Wan 2.1's latents, batch × channels × frames × height × width, have factors.
+        if preview and done < total and done % every == 0 and latents.ndim == 5 and latents.shape[1] == len(PREVIEW["wan"][0]):
+            try:
+                write_preview(latents[0, :, latents.shape[2] // 2], "wan", preview)
+                event["preview"] = True
+            except OSError as error:
+                print(f"preview not written: {error}", file=sys.stderr)
+        send(event)
+        return stepped
+
+    scheduler.step = step
+    pipe.scheduler = scheduler
+    first, last = (Image.open(p[k]).convert("RGB") if p.get(k) else None for k in ("first", "last"))
+    args = {
+        "prompt": p["prompt"],
+        "negative_prompt": p.get("negative") or None,
+        "num_inference_steps": p["steps"],
+        "guidance_scale": p["cfg"],
+        "width": p["width"],
+        "height": p["height"],
+        "num_frames": frames,
+        "frame_rate": fps,
+        "generator": torch.Generator("cpu").manual_seed(seed),
+        "output_type": "np",
+    }
+    if model["cls"] == "LTXConditionPipeline":
+        # LTX's condition pipeline takes its pictures as conditions on the frames they become.
+        pictures = [(0, first), (frames - 1, last)]
+        args["conditions"] = [LTXVideoCondition(image=image, frame_index=index) for index, image in pictures if image] or None
+    else:
+        args["image"], args["last_image"] = first, last
+    # HunyuanVideo-1.5's image-to-video pipeline takes its size from the picture; each pipeline gets only what it accepts.
+    accepted = inspect.signature(pipe.__call__).parameters
+    try:
+        video = pipe(**{k: v for k, v in args.items() if k in accepted and v is not None}).frames[0]
+    except BaseException:
+        # A pipeline puts its offloaded models back only when it ends, so one cancelled or out of memory would leave its
+        # last model on the GPU.
+        pipe.maybe_free_model_hooks()
+        raise
+    Image.fromarray(pixels(video[0])).save(p["poster"])
+    encode(rid, video, fps, p)
+    return {"seed": seed, "width": video.shape[2], "height": video.shape[1], "frames": len(video), "fps": fps}
 
 
 def picture_tensor(path):
@@ -514,7 +733,7 @@ def segment(rid, p):
 
 
 # The requests that use the GPU: one runs at a time, and each answers once its picture is written.
-RUNS = {"generate": generate, "remove_background": remove_background, "segment": segment}
+RUNS = {"generate": generate, "generate_video": generate_video, "remove_background": remove_background, "segment": segment}
 
 
 def hello():
@@ -524,6 +743,7 @@ def hello():
         "diffusers": diffusers.__version__,
         "device": torch.cuda.get_device_name(0) if cuda else None,
         "vram": torch.cuda.get_device_properties(0).total_memory if cuda else 0,
+        "video": True,
     }
 
 
