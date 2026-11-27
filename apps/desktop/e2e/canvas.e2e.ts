@@ -688,6 +688,29 @@ test('the review grid shows every result, and a like given there shows on the ca
   }
 })
 
+test('the wheel over a review leaves the canvas behind it where it was', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    const picture = node(window, '雾中灯塔')
+    const before = await picture.boundingBox()
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '检阅' })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move((size[0] ?? 0) / 2, (size[1] ?? 0) / 2)
+    for (let i = 0; i < 3; i++) await window.mouse.wheel(0, 100)
+    await window.keyboard.press('Escape')
+    await expect(review).toHaveCount(0)
+    const after = await picture.boundingBox()
+    expect(after?.width).toBeCloseTo(before?.width ?? 0, 0)
+    expect(after?.x).toBeCloseTo(before?.x ?? 0, 0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a recipe made with a second model too lands as two pictures, which compare side by side by model once made', async () => {
   const app = await launch()
   try {
