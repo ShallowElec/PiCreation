@@ -1,4 +1,7 @@
-/** Calls on the Python environments plugins declare, each named by its plugin and its id; `envs` says where each stands. */
+/**
+ * Calls on the Python environments plugins declare, each named by its plugin and its id; `envs` says where each stands.
+ * And on the GPU the local runtimes share, which `gpu` shows.
+ */
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
 
@@ -16,4 +19,6 @@ export const runtimesCalls = {
   envRepair: call('manage', ...env).returns(),
   /** Goes back to the previous one, which stays in use when the plugin's lock moves on. */
   envRollback: call('manage', ...env).returns(),
+  /** Asks the plugin's runtime to free the GPU memory it holds now; one that does not within 30 s has its GPU programs stopped. */
+  gpuFree: call('manage', z.string()).returns(),
 } satisfies CallTable

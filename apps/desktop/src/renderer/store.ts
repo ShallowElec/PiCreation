@@ -13,6 +13,7 @@ import type {
   ContributionsState,
   EnvInfo,
   Events,
+  GpuState,
   History,
   Plugins,
   Preferences,
@@ -49,6 +50,8 @@ export interface State {
   components: ComponentInfo[]
   /** The Python environments the plugins declare, which the kernel builds. */
   envs: EnvInfo[]
+  /** Who holds the GPU's memory: our local runtimes and the other programs. */
+  gpu: GpuState
   /** The app's model library: every model file and folder it downloaded or was pointed at. */
   models: ModelsState
   downloads: DownloadsState
@@ -95,6 +98,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   contributions: (contributions) => ({ contributions }),
   components: (components) => ({ components }),
   envs: (envs) => ({ envs }),
+  gpu: (gpu) => ({ gpu }),
   models: (models) => ({ models }),
   downloads: (downloads) => ({ downloads }),
   asks: (asks) => ({ asks }),
