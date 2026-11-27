@@ -110,12 +110,28 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
 
 it.each([
   ['its allowance', { allowance: { amount: 5, currency: 'USD' } }, '花费上限为 5 USD'],
-  ['that it has none', undefined, '没有花费上限'],
+  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
   const { access } = calls(OFF)
   await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view', 'run'], ttlDays: 1, ...(limits && { limits }) })
   expect(shown()).toContain(words)
+})
+
+it.each([
+  ['says', true],
+  ['does not say', false],
+])('asking for an agent token %s that its client may confirm in its own window, as it was asked', async (_, elicit) => {
+  ask.mockResolvedValue(CANCEL)
+  const { access } = calls(OFF)
+  await access.createToken({
+    name: 'Claude',
+    kind: 'agent',
+    scopes: ['view', 'edit'],
+    ttlDays: null,
+    ...(elicit && { limits: { elicit } }),
+  })
+  expect(shown().includes('客户端在它自己的界面里确认')).toBe(elicit)
 })
 
 it('once allowed, asks the kernel for a code that lasts the days given', async () => {
