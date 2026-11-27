@@ -12,8 +12,9 @@ import {
 } from 'react'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { isNarrow } from '../../narrow'
 import type { Store } from '../../store'
-import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
+import { centreIn, fitInto, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, moveStep, padOf, type StepKinds } from '../EditLayer'
 import { besides } from '../geometry'
 import type { NodeActions } from '../ImageNode'
@@ -24,6 +25,9 @@ import type { DraftState } from './useDraft'
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
+/** Room, in px, kept around a picture brought above the docked bar on a phone, and the least room worth bringing it to. */
+const NARROW_MARGIN = 16
+const NARROW_ROOM = 96
 
 /**
  * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
@@ -71,8 +75,8 @@ interface EditMode {
   byId: ReadonlyMap<string, Picture>
   /** The one selected picture, if what is selected is one picture. */
   solo: string | null
-  /** A new picture is being written. */
-  drafting: boolean
+  /** Where the new picture being written will be, while one is. */
+  ghost: Rect | null
   /** No press is going on. */
   still: boolean
   setSelection(ids: ReadonlySet<string>): void
@@ -83,7 +87,7 @@ interface EditMode {
 
 /** What a picture can be asked to do from its card and its bar: run, vary, open its depth, be edited or drawn from. */
 export function useEditMode(m: EditMode) {
-  const { store, view, state, rootRef, itemsRef, items, byId, solo, drafting, still, setSelection, startDraft, steps } = m
+  const { store, view, state, rootRef, itemsRef, items, byId, solo, ghost, still, setSelection, startDraft, steps } = m
   const { editing, editingRef, setEditing } = state
 
   const actions: NodeActions = useMemo(
@@ -103,7 +107,8 @@ export function useEditMode(m: EditMode) {
   const openDepth = useCallback(
     (id: string) => {
       if (!readImage(store.state.doc.nodes[id])?.recipe) return
-      if (store.state.preferences.depthView) view.openDepth(id, 1)
+      // A phone's screen has no room for the stack beside its cards, so there the details are always the bar's tabs.
+      if (store.state.preferences.depthView && !isNarrow()) view.openDepth(id, 1)
       else setDetails((d) => ({ id, tab: d.id === id ? (d.tab ?? 1) : 1 }))
     },
     [store, view],
@@ -184,13 +189,22 @@ export function useEditMode(m: EditMode) {
   // ends, and later pans are the user's. A bar taller than the window keeps its top in sight.
   const barChecked = useRef<string | null>(null)
   useLayoutEffect(() => {
-    const key = drafting ? 'draft' : solo === null ? null : `${solo}:${details.id === solo ? details.tab : null}`
+    const key = ghost ? 'draft' : solo === null ? null : `${solo}:${details.id === solo ? details.tab : null}`
     if (key === null) barChecked.current = null
     if (barChecked.current === key) return
     const bar = rootRef.current?.querySelector('.bar')?.getBoundingClientRect()
     if (!bar) return
     barChecked.current = key
     const { w, h } = view.viewport
+    if (isNarrow()) {
+      // Docked at the bottom, the bar is always in sight and covers what is under it: what it belongs to comes to the
+      // middle of the room above it instead. A bar that leaves almost no room, with a detail tab open on a short
+      // screen, leaves the camera be: fitting the picture in a sliver would shrink it to a speck.
+      const rect = ghost ?? (solo ? byId.get(solo)?.rect : undefined)
+      const room = { x: NARROW_MARGIN, y: NARROW_MARGIN, w: w - 2 * NARROW_MARGIN, h: bar.top - 2 * NARROW_MARGIN }
+      if (rect && room.h >= NARROW_ROOM) view.glide(centreIn(view.camera, rect, room), 240)
+      return
+    }
     const margin = { side: 24, bottom: 64 }
     const dx = Math.max(0, bar.right - (w - margin.side)) || Math.min(0, bar.left - margin.side)
     // The minimap holds the bottom-right corner: a bar that reaches over it stops above it.
@@ -198,7 +212,7 @@ export function useEditMode(m: EditMode) {
     const floor = corner.w > 0 && bar.right - dx > w - corner.w ? h - corner.h - 12 : h - margin.bottom
     const dy = Math.min(Math.max(0, bar.bottom - floor), Math.max(0, bar.top - margin.side))
     if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
-  }, [solo, drafting, still, view, details, rootRef])
+  }, [solo, ghost, byId, still, view, details, rootRef])
 
   return { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
 }
