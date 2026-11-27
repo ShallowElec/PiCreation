@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -59,6 +59,30 @@ it.each([
   try {
     const made = (await kernel.admin('tokens.create', [{ name: 'Claude', kind, scopes: ['view'], ttlMs: null }])) as { mcp?: unknown }
     expect(made.mcp).toEqual(withLaunch ? launch : undefined)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  ['no backend is named', {}, false],
+  ['another backend is named', { backend: 'moss' }, false],
+  ['it is named', { backend: 'fake' }, true],
+])('comes with the demo backend only when it is named to use: %s', async (_, named, loaded) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    builtInPlugins: join(dir, 'plugins'),
+    version: '1.2.3',
+    ...named,
+  })
+  try {
+    const plugins = (await kernel.session()).plugins.plugins.map((p) => p.id)
+    expect(plugins.includes('picreation.fake-backend')).toBe(loaded)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

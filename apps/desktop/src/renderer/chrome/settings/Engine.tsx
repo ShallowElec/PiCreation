@@ -9,6 +9,7 @@ import { useStore, type Store } from '../../store'
 import { LibraryRow } from './libraryRow'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { Foot, Group, Row, typedAmount, usePreferences } from './primitives'
+import { SettingsText } from './sections'
 
 /** When the list of downloads was refreshed, or why it could not be, with a way to check again. */
 function Refreshed({ library }: { library: LibraryState }) {
@@ -44,7 +45,9 @@ export function Engine({ store }: { store: Store }) {
           </Row>
         )}
         <Row label="状态" note={backend.note}>
-          <span className={backend.ready ? 'ok' : 'bad'}>{backend.ready ? '可用' : (backend.problem ?? '不可用')}</span>
+          <span className={backend.ready ? 'ok' : 'bad'}>
+            {backend.ready ? '可用' : <SettingsText store={store} text={backend.problem ?? '不可用'} />}
+          </span>
           {backend.busy && <span className="quiet">{backend.busy}</span>}
         </Row>
       </Group>
@@ -75,7 +78,7 @@ export function Engine({ store }: { store: Store }) {
       {backend.settings.length > 0 && (
         <Group title="引擎设置">
           {backend.settings.map((setting) => (
-            <PluginSettingRow key={`${setting.plugin}/${setting.key}`} setting={setting} />
+            <PluginSettingRow key={`${setting.plugin}/${setting.key}`} store={store} setting={setting} />
           ))}
         </Group>
       )}

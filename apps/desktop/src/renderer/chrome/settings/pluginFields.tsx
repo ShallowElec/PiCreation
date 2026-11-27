@@ -10,6 +10,7 @@ import { Choice } from '../../canvas/controls'
 import { pickPath } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { Group, Row } from './primitives'
+import { SettingsText } from './sections'
 
 /**
  * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
@@ -55,13 +56,15 @@ export function CredentialRow({ c, detail }: { c: CredentialInfo; detail?: React
   )
 }
 
-export function PluginSettingRow({ setting }: { setting: PluginSetting }) {
+export function PluginSettingRow({ store, setting }: { store: Store; setting: PluginSetting }) {
+  // A description may name where something else is set, as a plugin's can only in words.
+  const note = setting.description && <SettingsText store={store} text={setting.description} />
   const save = (value: unknown) => void api.savePluginSetting(setting.plugin, setting.key, value).catch(act.failed)
   const pick = (kind: 'file' | 'folder') => pickPath(kind, setting.title).catch((e: unknown) => (act.failed(e), null))
   if (setting.type === 'file') {
     const path = typeof setting.value === 'string' ? setting.value : ''
     return (
-      <Row label={setting.title} note={setting.description} detail={<span className="path">{path || '自动查找'}</span>}>
+      <Row label={setting.title} note={note} detail={<span className="path">{path || '自动查找'}</span>}>
         <span className="links">
           <button className="link" onClick={() => void pick('file').then((p) => p && save(p))}>
             选择…
@@ -77,7 +80,7 @@ export function PluginSettingRow({ setting }: { setting: PluginSetting }) {
   }
   if (setting.type === 'choice') {
     return (
-      <Row label={setting.title} note={setting.description}>
+      <Row label={setting.title} note={note}>
         <Choice
           value={typeof setting.value === 'string' ? setting.value : ''}
           options={(setting.options ?? []).map((o) => ({ value: o.value, label: o.title }))}
@@ -90,7 +93,7 @@ export function PluginSettingRow({ setting }: { setting: PluginSetting }) {
   return (
     <Row
       label={setting.title}
-      note={setting.description}
+      note={note}
       detail={
         folders.length > 0 &&
         folders.map((folder) => (
@@ -118,7 +121,7 @@ export function PluginSection({ store, plugin, fields }: { store: Store; plugin:
     <Group>
       {fields.map((key) => {
         const setting = info.settings.find((s) => s.key === key)
-        if (setting) return <PluginSettingRow key={key} setting={setting} />
+        if (setting) return <PluginSettingRow key={key} store={store} setting={setting} />
         const c = info.credentials.find((c) => c.key === key)
         return c && <CredentialRow key={key} c={c} />
       })}

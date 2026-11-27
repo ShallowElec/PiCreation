@@ -10,6 +10,7 @@ import {
   modelBlocker,
   money,
   nameFromPrompt,
+  newPictureRecipe,
   offersFor,
   OUT,
   pastBudget,
@@ -293,6 +294,37 @@ describe('offersFor', () => {
     ['the active backend’s for a model no backend offers', 'gone', 'euler'],
   ])('are %s', (_, model, sampler) => {
     expect(offersFor(info, model).samplers).toEqual([sampler])
+  })
+})
+
+describe('newPictureRecipe', () => {
+  const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image' as const] })
+  const backend = (id: string, ready: boolean, missing?: string) => ({ id, name: id, plugin: id, ready, ...(missing ? { missing } : {}) })
+  /** `local` runs, `cloud` lacks its key and `starting` is not ready, each with two models but `local`. */
+  const info = (...backends: ReturnType<typeof backend>[]) =>
+    ({
+      id: 'local',
+      capabilities: [],
+      ...nothingOffered,
+      models: [model('sketch', 'local'), model('cloud-a', 'cloud'), model('slow-a', 'starting'), model('paint', 'local')],
+      backends: backends.map((b) => ({ ...b, offers: nothingOffered })),
+    }) as unknown as BackendInfo
+  const all = info(backend('local', true), backend('cloud', true, 'API 密钥'), backend('starting', false))
+  const settings = (model: string) => ({ model, tier: '', width: 1024, height: 768, count: 1 })
+
+  it.each([
+    ['the user’s default when it can run', all, 'paint', 'paint'],
+    ['the first that can run when the default’s platform has no key', all, 'cloud-a', 'sketch'],
+    ['the first that can run when the default’s backend is not ready', all, 'slow-a', 'sketch'],
+    ['the first that can run when the default is offered by none', all, 'gone', 'sketch'],
+    [
+      'none when no model can run, rather than the default',
+      info(backend('cloud', true, 'API 密钥'), backend('starting', false)),
+      'slow-a',
+      '',
+    ],
+  ])('starts on %s', (_, offered, chosen, picked) => {
+    expect(newPictureRecipe(settings(chosen), offered).model).toBe(picked)
   })
 })
 

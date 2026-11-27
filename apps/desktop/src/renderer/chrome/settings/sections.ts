@@ -6,6 +6,7 @@
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { placeAt } from '../../places/places'
 import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
@@ -166,3 +167,24 @@ export function useSections(store: Store): Sections {
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
 export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
+
+/** A settings path as a message names it, 「设置 › 引擎」, with the section's name captured. */
+const PATH = /「设置 › ([^」]+)」/
+
+/**
+ * `text` with each settings path it names as a link that opens the section of that name, the app's or a plugin's, in
+ * the place that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say without carrying
+ * links of their own. A name no section has stays text.
+ */
+export function SettingsText({ store, text }: { store: Store; text: string }): ReactNode {
+  const sections = useSections(store)
+  // Split by a pattern with one group, the names are every other part.
+  const parts = text.split(PATH).map((part, i) => {
+    if (i % 2 === 0) return part
+    const section = sections.find((s) => s.name === part)
+    if (!section) return `「设置 › ${part}」`
+    const open = () => store.set({ place: placeAt(section.id) })
+    return createElement(Fragment, null, '「', createElement('button', { className: 'link', onClick: open }, `设置 › ${part}`), '」')
+  })
+  return createElement(Fragment, null, ...parts)
+}

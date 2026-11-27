@@ -7,7 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { Offers } from './api'
+import type { BackendInfo, Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 
 export const IMAGE = 'image'
@@ -396,6 +396,20 @@ export function defaultRecipe(
     control: { adapter: '', kind: backend.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
     refs: [],
   }
+}
+
+/** The models of `info` that can run now: the backend that runs each is ready and has every credential it needs. */
+export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>
+  info.models.filter((m) => info.backends.some((b) => b.id === m.backend && b.ready && !b.missing))
+
+/**
+ * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default
+ * gives way to one that can, and the model is empty when none can rather than one that would fail or a stand-in's.
+ */
+export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], info: BackendInfo, prompt = ''): Recipe {
+  const models = runnableModels(info)
+  const model = models.some((m) => m.id === settings.model) ? settings.model : ''
+  return defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
 }
 
 /**

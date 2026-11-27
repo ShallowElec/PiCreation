@@ -31,6 +31,7 @@ import { sparkleOutline } from '../sparkle'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
+import { SettingsText } from './settings/sections'
 
 export type DeliveryKind = 'export' | 'sheet' | 'share'
 
@@ -531,9 +532,14 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           </Option>
         )}
         <p className="deliver-note">
-          {share
-            ? '打开链接的人只能浏览这些图片并标记喜欢，无法访问项目的其他内容。访问次数与喜欢可在 设置 › 分享 中查看，也可在那里撤销链接。'
-            : '链接只读：对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'}
+          {share ? (
+            <SettingsText
+              store={store}
+              text="打开链接的人只能浏览这些图片并标记喜欢，无法访问项目的其他内容。访问次数与喜欢可在「设置 › 分享」中查看，也可在那里撤销链接。"
+            />
+          ) : (
+            '链接只读：对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'
+          )}
         </p>
         {loopback && <p className="deliver-note warn">{LOOPBACK_NOTE}</p>}
       </div>

@@ -19,6 +19,22 @@ test('makes a picture where the user double-clicks, and still has it after a res
   }
 })
 
+test('a first run with nothing installed makes no picture, and a new picture says where to get a model', async () => {
+  // No backend named, as a user starts the app: the demo backend is not there to stand in.
+  const app = await launch(newHome(), { PICREATION_BACKEND: '' })
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.8], '雾中灯塔')
+    const bar = window.locator('.bar')
+    await expect(bar.getByRole('button', { name: '还没有可用的模型' })).toBeDisabled()
+    await expect(window.locator('.node')).toHaveCount(0)
+    await bar.getByRole('button', { name: '设置 › 引擎' }).click()
+    await expect(window.getByRole('dialog', { name: '设置' }).getByRole('heading', { level: 2, name: '引擎', exact: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a picture being made shows its previews under the noise, and the picture itself once it is made', async () => {
   const app = await launch(newHome(), { PICREATION_MOCK_STEP_MS: '80' })
   try {

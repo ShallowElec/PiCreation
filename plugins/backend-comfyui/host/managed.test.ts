@@ -311,7 +311,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
 
   it('starts no ComfyUI while its environment is not ready, and says why', async () => {
     const { managed, work, env } = await installed()
-    env.problem = '未安装运行环境：请在「设置 › 组件」中安装「ComfyUI 运行环境」'
+    env.problem = '未安装运行环境：请在「设置 › 运行环境」中安装「ComfyUI 运行环境」'
     await expect(managed.url(true)).rejects.toThrow(env.problem)
     expect(await starts(work).catch(() => 0)).toBe(0)
   })

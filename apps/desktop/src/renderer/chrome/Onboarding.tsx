@@ -2,15 +2,18 @@
  * The first run, drawn as a constellation in the middle of the empty canvas: one star per thing a first picture needs
  * (a graphics card the engines run on, an engine, a model, then the picture itself). The star being worked on glows,
  * a finished one lights up and the line runs on to the next; the action for the current star sits underneath.
- * Downloads go on in the background, so the canvas stays usable. Once the first picture is made the stars fade into
- * the sky. Backends that keep no library of their own (the demo one) need none of this.
+ * Downloads go on in the background, so the canvas stays usable. Once a backend has made the first picture the stars
+ * fade into the sky. Backends that keep no library of their own (the demo one) need none of this.
  */
 import { useEffect, useState } from 'react'
+import type { ProjectDocument } from '@picreation/core'
 import type { LibraryItem } from '@picreation/plugin-api'
+import { readImage, runnableModels } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { duration } from '../motion'
 import { sparkle } from '../sparkle'
 import { useStore, type Store } from '../store'
+import { SettingsText } from './settings/sections'
 
 type State = 'done' | 'current' | 'waiting' | 'blocked'
 
@@ -23,16 +26,20 @@ interface Step {
 
 const percent = (item: LibraryItem) => `${Math.round((item.progress?.fraction ?? 0) * 100)}%`
 
+/** Whether a backend has made a picture in `doc`: a picture brought in was made elsewhere, and is no first picture. */
+export const madeHere = (doc: ProjectDocument): boolean =>
+  Object.values(doc.nodes).some((n) => readImage(n)?.results.some((r) => r.made) ?? false)
+
 /** Where the four steps stand, from the backend's library, the runtimes and the document. */
-function useSteps(store: Store): { steps: Step[]; engine?: LibraryItem; model?: LibraryItem } | null {
+function useSteps(
+  store: Store,
+): { steps: Step[]; engine?: LibraryItem; model?: LibraryItem; downloading: boolean; problem?: string } | null {
   const backend = useStore(store, (s) => s.backend)
   const components = useStore(store, (s) => s.components)
   const doc = useStore(store, (s) => s.doc)
   const library = backend.library
   if (!library) return null
-  const made = Object.values(doc.nodes).some(
-    (n) => Array.isArray((n.params as { results?: unknown[] }).results) && (n.params as { results: unknown[] }).results.length > 0,
-  )
+  const made = madeHere(doc)
   const engines = library.items.filter((i) => i.kind === 'engine')
   const activeEngine = engines.find((i) => i.active)
   const engine = activeEngine ?? engines.find((i) => i.state === 'downloading') ?? engines.find((i) => i.recommended)
@@ -50,9 +57,10 @@ function useSteps(store: Store): { steps: Step[]; engine?: LibraryItem; model?: 
     : engine?.state === 'downloading'
       ? { name: '引擎', state: 'current', status: `下载中 ${percent(engine)}` }
       : { name: '引擎', state: gpu.state === 'done' ? 'current' : 'waiting', status: '未安装' }
-  const modelReady = backend.models.length > 0
-  const modelStep: Step = modelReady
-    ? { name: '模型', state: 'done', status: `${backend.models.length} 个可用` }
+  // A model counts once it can run: one whose engine is missing, or whose platform has no key, is not yet of use.
+  const usable = runnableModels(backend).length
+  const modelStep: Step = usable
+    ? { name: '模型', state: 'done', status: `${usable} 个可用` }
     : model?.state === 'downloading'
       ? { name: '模型', state: 'current', status: `下载中 ${percent(model)}` }
       : {
@@ -63,7 +71,14 @@ function useSteps(store: Store): { steps: Step[]; engine?: LibraryItem; model?: 
   const first: Step = made
     ? { name: '第一张图', state: 'done', status: '已生成' }
     : { name: '第一张图', state: backend.ready ? 'current' : 'waiting', status: backend.ready ? '可以开始' : '等待上一步' }
-  return { steps: [gpu, engineStep, modelStep, first], ...(engine ? { engine } : {}), ...(model ? { model } : {}) }
+  const downloading = library.items.some((i) => i.state === 'downloading')
+  return {
+    steps: [gpu, engineStep, modelStep, first],
+    ...(engine ? { engine } : {}),
+    ...(model ? { model } : {}),
+    downloading,
+    ...(library.problem ? { problem: library.problem } : {}),
+  }
 }
 
 const GAP = 190
@@ -92,7 +107,7 @@ export function Onboarding({ store, onFirstPicture, onDone }: { store: Store; on
   }, [all, gone, onDone])
 
   if (!found || gone) return null
-  const { steps, engine, model } = found
+  const { steps, engine, model, downloading, problem } = found
   const current = steps.find((s) => s.state === 'current' || s.state === 'blocked')
   const width = GAP * (steps.length - 1)
 
@@ -129,6 +144,12 @@ export function Onboarding({ store, onFirstPicture, onDone }: { store: Store; on
               安装推荐引擎{engine.size ? ` · ${Math.round(engine.size / 1e6)} MB` : ''}
             </button>
           )}
+          {/* No engine to offer, as when the list of releases could not be read: why, and where the engines are. */}
+          {current.name === '引擎' && !engine && (
+            <p className="onboarding-note">
+              <SettingsText store={store} text={`${problem ?? '没有可安装的引擎'}，可在「设置 › 引擎」中查看`} />
+            </p>
+          )}
           {current.name === '模型' && model && model.state !== 'downloading' && (
             <button className="pill primary" onClick={() => void act.library.download(model.id)}>
               下载推荐模型 · {model.name}
@@ -152,7 +173,7 @@ export function Onboarding({ store, onFirstPicture, onDone }: { store: Store; on
           )}
         </div>
       )}
-      {current && !fading && current.name !== '第一张图' && <p className="onboarding-note">下载在后台进行，期间可以继续使用画布。</p>}
+      {downloading && !fading && <p className="onboarding-note">下载在后台进行，期间可以继续使用画布。</p>}
     </div>
   )
 }

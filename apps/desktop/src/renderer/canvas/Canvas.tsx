@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
+import { madeHere } from '../chrome/Onboarding'
 import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
@@ -80,8 +81,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [onboarding, setOnboarding] = useState<boolean | null>(null)
   useEffect(() => {
     if (onboarding !== null || !library) return
-    const made = Object.values(store.state.doc.nodes).some((n) => (readImage(n)?.results.length ?? 0) > 0)
-    setOnboarding(!made)
+    setOnboarding(!madeHere(store.state.doc))
   }, [library, onboarding, store])
 
   const steps = useEditSteps(store)
