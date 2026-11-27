@@ -7,12 +7,13 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { toast } from '../toast'
 import type { Choice } from '../actions/sites'
-import { OfferFiles, SiteIcons } from './SitesFlyout'
+import type { Shell } from '../../shared/shell'
+import { ExtensionPairing, OfferFiles, SiteIcons } from './SitesFlyout'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
   vi.stubGlobal('window', {})
-  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:7860' })
 })
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -136,4 +137,18 @@ it('names the site whose window downloads the model of a capture page', async ()
   expect(await act.sites.look('https://civitai.com/models/9')).toMatchObject({
     capture: { site: { id: 'civitai' }, page: 'https://civitai.com/models/9' },
   })
+})
+
+it.each<[string, Shell['security'] | undefined, boolean]>([
+  ['in a browser, which has no shell, the command that makes a code instead of a button', undefined, false],
+  [
+    'in the desktop app, a button that makes a code through the shell',
+    { pair: vi.fn() } as Partial<Shell['security']> as Shell['security'],
+    true,
+  ],
+])('shows the kernel’s address to pair the browser extension with, and %s', (_, security, button) => {
+  const html = renderToStaticMarkup(<ExtensionPairing security={security} />)
+  expect(html).toContain('http://127.0.0.1:7860')
+  expect(html.includes('<button')).toBe(button)
+  expect(html.includes('picreation-kernel pair')).toBe(!button)
 })

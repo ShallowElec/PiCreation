@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises'
 import type { Effect } from '@picreation/core'
 import { writeAtomic } from './project'
 import type { TokenRequest } from './shared/admin'
-import { ROLES, type Principal, type Scope } from './shared/auth'
+import { ROLES, type Needs, type Principal, type Scope } from './shared/auth'
 import { KernelError } from './shared/rpc'
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
@@ -56,11 +56,13 @@ const MISSING: Record<Scope, string> = {
 }
 
 /** Why `principal` may not do what needs `scope`, or null when it may; an in-process caller, with none, may do anything. */
-export const refusal = (principal: Principal | undefined, scope: Scope): string | null =>
-  principal && !principal.scopes.includes(scope) ? MISSING[scope] : null
+export function refusal(principal: Principal | undefined, scope: Needs): string | null {
+  const [first, ...others] = typeof scope === 'string' ? [scope] : scope
+  return principal && ![first, ...others].some((s) => principal.scopes.includes(s)) ? MISSING[first] : null
+}
 
-/** Refuses with `forbidden` when `principal` lacks `scope`. */
-export function requireScope(principal: Principal | undefined, scope: Scope): void {
+/** Refuses with `forbidden` when `principal` holds none of `scope`. */
+export function requireScope(principal: Principal | undefined, scope: Needs): void {
   const why = refusal(principal, scope)
   if (why) throw new KernelError('forbidden', why)
 }

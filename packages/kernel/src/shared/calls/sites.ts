@@ -13,22 +13,24 @@ const cookieSchema = z
 
 export const sitesCalls = {
   /** The sites of the plugins turned on, as a shell needs them to keep a site's window on the site. */
-  siteRules: call('view').returns<SiteShellRule[]>(),
+  siteRules: call(['view', 'sites']).returns<SiteShellRule[]>(),
   /**
    * The next step on the page `url` of the site `site`, from the answers so far (none at first): requests to fetch with
    * the site's session, the offer once all are answered, or none. With the site's token saved, the kernel fetches the
    * requests itself and answers with the offer. `manage`, as the two calls below: the kernel fetches with the token
-   * the owner saved for the site, and `downloadModel` fills the download queue and the library.
+   * the owner saved for the site, and `downloadModel` fills the download queue and the library. Or `sites`, as for
+   * `siteRules`, `siteOffer`, `downloadModel` and `captureDownload`: the browser extension's token holds that scope
+   * only, and these five, which send a site's model page to the library, are all it may call.
    */
-  siteStep: call('manage', z.string(), z.string(), answersSchema).returns<SiteStep>(),
+  siteStep: call(['manage', 'sites'], z.string(), z.string(), answersSchema).returns<SiteStep>(),
   /** What the page `url` offers, the kernel fetching the site's API itself, as for a pasted link. */
-  siteOffer: call('manage', z.string()).returns<SiteStep>(),
+  siteOffer: call(['manage', 'sites'], z.string()).returns<SiteStep>(),
   /**
    * Downloads files of an offer into the library, by their ids, or one of its groups whole: never an address or a path
    * a caller names. `cookie` is the site's session cookies, sent only to the site when no token is saved for it.
    */
   downloadModel: call(
-    'manage',
+    ['manage', 'sites'],
     z
       .strictObject({
         offer: z.string(),
@@ -44,7 +46,7 @@ export const sitesCalls = {
    * page's model's folder under the site's, and never over a file already there. `cookie` as for `downloadModel`.
    */
   captureDownload: call(
-    'manage',
+    ['manage', 'sites'],
     z.strictObject({ site: z.string(), page: z.string(), url: z.string(), filename: z.string(), cookie: cookieSchema }),
   ).returns<ModelDownloadResult>(),
   /**

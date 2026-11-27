@@ -10,6 +10,12 @@ export type Scope = 'view' | 'edit' | 'run' | 'manage' | 'sites'
 
 export const SCOPES = ['view', 'edit', 'run', 'manage', 'sites'] as const satisfies readonly Scope[]
 
+/**
+ * What a call needs: one scope, or a list of which any one will do, such as `['manage', 'sites']` for a call the browser
+ * extension's narrow token may make too. The first in a list says why a token holding none is refused.
+ */
+export type Needs = Scope | readonly [Scope, ...Scope[]]
+
 /** The presets a person or device is given; an agent's token names its scopes one by one. */
 export const ROLES = {
   owner: ['view', 'edit', 'run', 'manage'],
