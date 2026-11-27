@@ -36,6 +36,29 @@ const setSteps = defineCommand({
   },
 })
 
+/**
+ * Shows another of the variants an edit step's last run made: its fields become the output's own, which is what the
+ * picture, the steps after it and every line leaving it read. What the run cost stays, since every variant was paid for.
+ */
+const chooseVariant = defineCommand({
+  id: 'image.chooseVariant',
+  title: '选择变体',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), step: z.string(), variant: z.int().min(0) }),
+  run(tx, { id, step, variant }) {
+    const node = tx.node(id)
+    const p = readImage(node)
+    if (!p) throw new CommandError('this node is not a picture')
+    const output = p.outputs[step]
+    const chosen = output?.variants?.[variant]
+    if (!output || !chosen) throw new CommandError(`this step's output has no variant ${variant}`)
+    const { seed, cost: _cost, ...media } = chosen
+    const { seed: _seed, ...made } = output.made
+    const next = { ...media, made: { ...made, ...(seed === undefined ? {} : { seed }) }, variants: output.variants }
+    tx.put('nodes', { ...node, params: { ...node.params, outputs: { ...p.outputs, [step]: next } } })
+  },
+})
+
 /** Likes or unlikes results of one or more pictures, as one undo step: liking a whole selection is one action. */
 const like = defineCommand({
   id: 'image.like',
@@ -100,4 +123,4 @@ const rewire = defineCommand({
   },
 })
 
-export const appCommands = [setRecipe, setSteps, paste, rewire, like]
+export const appCommands = [setRecipe, setSteps, chooseVariant, paste, rewire, like]

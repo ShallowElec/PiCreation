@@ -56,15 +56,20 @@ export function placed(copied: Copied, at: Point): Copied['nodes'] {
 /** Every picture file the copied pictures refer to, so they can be brought over from another project. */
 export function assetsOf(copied: Copied): string[] {
   const found = new Set<string>()
+  // A video's poster is a file of its own beside the video.
+  const add = (m: { asset?: unknown; poster?: unknown }) => {
+    for (const v of [m.asset, m.poster]) if (typeof v === 'string') found.add(v)
+  }
   for (const n of copied.nodes) {
-    const results = (n.params as { results?: { asset?: unknown }[] }).results ?? []
-    for (const r of results) if (typeof r.asset === 'string') found.add(r.asset)
-    // Edit steps keep files of their own: each step's output, and those their settings name, such as a painted mask.
+    const results = (n.params as { results?: { asset?: unknown; poster?: unknown }[] }).results ?? []
+    for (const r of results) add(r)
+    // Edit steps keep files of their own: each step's output and every variant its run made, which can be chosen as the
+    // output later, and those their settings name, such as a painted mask.
     const { outputs = {}, steps = [] } = n.params as {
-      outputs?: Record<string, { asset?: unknown }>
+      outputs?: Record<string, { asset?: unknown; poster?: unknown; variants?: { asset?: unknown; poster?: unknown }[] }>
       steps?: { settings?: Record<string, unknown> }[]
     }
-    for (const o of Object.values(outputs)) if (typeof o.asset === 'string') found.add(o.asset)
+    for (const o of Object.values(outputs)) for (const m of [o, ...(o.variants ?? [])]) add(m)
     for (const st of steps) for (const v of Object.values(st.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   return [...found]
