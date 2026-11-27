@@ -1,7 +1,7 @@
 import type { AgentModels } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
 import type { Cost, Kind } from '@picreation/plugin-api'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -44,15 +44,33 @@ const replySeeing =
     fauxAssistantMessage(JSON.stringify(context.messages).includes(text) ? `看到了：${text}` : '好')
 
 let dir: string
-let session: Session | undefined
+let sessions: Session[] = []
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-agent-'))
 })
 afterEach(async () => {
-  await session?.close()
-  session = undefined
+  await Promise.all(sessions.map((s) => s.close()))
+  sessions = []
   await rm(dir, { recursive: true, force: true })
 })
+
+/** A project opened in the folder `at`. */
+async function openSession(at: string, grants: Grants): Promise<Session> {
+  let ids = 0
+  await mkdir(at, { recursive: true })
+  const opened = new Session(
+    await Project.open(at, 'p', '0.1.0'),
+    backends,
+    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    () => `node-${++ids}`,
+    await KeptRuns.open(join(at, 'runs.json'), (e) => expect.fail(String(e))),
+    grants,
+    new NodeTypes([]),
+    await Ledger.open(join(at, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+  )
+  sessions.push(opened)
+  return opened
+}
 
 /** A response that calls the tools named, with their arguments. */
 const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =>
@@ -65,23 +83,12 @@ const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =
  * A service over a project with fixture tools: `canvas_view` reads, `add_note` adds a note under the caller's turn,
  * `pay` puts 2 CNY for a run of the turn in the ledger, `ask_page` asks the turn's page as the spend gate does, without
  * the turn's signal, and `hold` waits for `release`, taking no signal as the spend gate's weighing does, then pays as
- * `pay` does. `reply`
- * answers each question as it is asked.
+ * `pay` does. `reply` answers each question as it is asked; `use` opens another project in the first one's place.
  */
 async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => AskReply } = {}) {
   const grants = new Grants()
-  let ids = 0
-  const opened = new Session(
-    await Project.open(dir, 'p', '0.1.0'),
-    backends,
-    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
-    () => `node-${++ids}`,
-    await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
-    grants,
-    new NodeTypes([]),
-    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
-  )
-  session = opened
+  const opened = await openSession(dir, grants)
+  let current = opened
   const asked: PendingAsk[] = []
   const asks: Ask = new Ask({
     present: () => true,
@@ -174,7 +181,7 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
-    session: () => opened,
+    session: () => current,
     grants,
     plans,
     spend: { run: unused },
@@ -184,7 +191,7 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
   })
   let turns = 0
   const agent = new AgentService({
-    open: () => opened,
+    open: () => current,
     secrets: { get: async () => ({}), set: unused },
     models: () => o.models ?? fauxAgentModels([]),
     registry,
@@ -204,7 +211,10 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
     await expect.poll(find).toBeDefined()
     return (await find())!
   }
-  return { agent, session: opened, asks, asked, plans, receipt, release }
+  const use = (next: Session) => {
+    current = next
+  }
+  return { agent, session: opened, asks, asked, plans, receipt, release, use, grants }
 }
 
 describe('AgentService', () => {
@@ -250,6 +260,41 @@ describe('AgentService', () => {
     if (plan) plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: plan, destructive: [] })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect(await receipt(turn)).toMatchObject({ outcome: 'capped', message: expect.stringContaining('上限') })
+  })
+
+  it.each<[string, (asks: Ask) => Promise<void>]>([
+    ['before the agent has started it', async () => undefined],
+    ['while a tool of it runs', async (asks) => expect.poll(() => asks.pending()).toHaveLength(1)],
+  ])('a prompt of the page %s steers its running turn', async (_, when) => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), replySeeing('换成蓝色'), fauxAssistantMessage('不该到这里')])
+    const { agent, asks, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await when(asks)
+    expect(await agent.prompt('换成蓝色', { client: 'tab' })).toEqual({ turn })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: {} }, 'tab')
+    expect((await receipt(turn)).reply).toBe('看到了：换成蓝色')
+  })
+
+  it('a turn whose project was closed stops at its next tool call and leaves the project opened next alone', async () => {
+    let close = () => {}
+    const closing: FauxResponseStep = () => {
+      close()
+      return fauxAssistantMessage([fauxToolCall('add_note', { name: '灯塔' })], { stopReason: 'toolUse' })
+    }
+    const { agent, session, asks, grants, use, receipt } = await setup({
+      models: fauxAgentModels([closing, fauxAssistantMessage('不该到这里')]),
+    })
+    const next = await openSession(join(dir, 'next'), grants)
+    close = () => use(next)
+    // A question of the turn's page, which ends when the turn stops.
+    const question = asks.ask({ title: '要继续吗', accept: '继续', origin: { kind: 'agent', label: 'Agent' }, client: 'tab' })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await question).toEqual({ action: 'cancel' })
+    expect(next.bus.document.nodes).toEqual({})
+    use(session)
+    expect((await receipt(turn)).outcome).toBe('aborted')
+    expect(session.bus.document.nodes).toEqual({})
   })
 
   it('stopping a turn ends the questions it put to its page', async () => {
