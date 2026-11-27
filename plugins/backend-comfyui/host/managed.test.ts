@@ -283,6 +283,7 @@ const backendOn = (runner: Managed) =>
       credentials: { get: () => undefined, onChange: () => () => {} },
       settings: { get: () => undefined, onChange: () => () => {} },
       gpu: localGpu(),
+      ask: async () => false,
       log: () => {},
     },
     runner,

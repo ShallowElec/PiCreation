@@ -12,6 +12,7 @@ import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
 import type { EnvInfo } from './shared/api'
+import type { AskAnswer, AskRequest } from './shared/ask'
 import { GpuArbiter } from './gpu/arbiter'
 
 /** A caller from plugin `id`, in /plugins/<id>, that declares `capabilities`. */
@@ -49,6 +50,8 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     envs: untouched as PluginApiServices['envs'],
     net: untouched as PluginApiServices['net'],
     tell: () => {},
+    ask: untouched as PluginApiServices['ask'],
+    name: (plugin) => plugin,
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
     execute: () => {
       throw new Error('a refused call ran')
@@ -249,6 +252,49 @@ describe('context.gpu at the facade', () => {
     await api.call(runs('test.a'), 'gpu.release', ['l1'])
     await next
     expect(answered).toEqual(['test.a/l1', 'test.b/gone', 'test.c/l1'])
+  })
+})
+
+describe('context.ask at the facade', () => {
+  const QUESTION = { title: '安装节点包「X」1.0？', message: '节点包是 Python 代码', accept: '安装' }
+
+  it.each([
+    ['accept', true],
+    ['decline', false],
+    ['timeout', false],
+    ['unavailable', false],
+    ['cancel', false],
+  ] as const)('puts the question as the plugin’s to a page that may manage, and only %s says yes: %s', async (action, yes) => {
+    const asked: AskRequest[] = []
+    const ask = async (request: AskRequest): Promise<AskAnswer> => {
+      asked.push(request)
+      return action === 'accept' ? { action, values: {} } : { action }
+    }
+    const api = pluginApi(services({ ask, name: () => 'ComfyUI' }))
+    expect(await api.call(caller, 'ask', [QUESTION])).toBe(yes)
+    expect(asked).toEqual([{ ...QUESTION, origin: { kind: 'plugin', label: 'ComfyUI' }, scope: 'manage' }])
+  })
+
+  it.each([
+    ['says who asks', { ...QUESTION, origin: { kind: 'budget', label: '预算' } }],
+    ['breaks the card’s lines', { ...QUESTION, message: '第一行\n第二行' }],
+  ])('refuses a question that %s', async (_, question) => {
+    const api = pluginApi(services({ ask: untouched as PluginApiServices['ask'] }))
+    await expect(api.call(caller, 'ask', [question])).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it('calls off its plugin’s questions when the process exits', async () => {
+    let signal: AbortSignal | undefined
+    const ask = (_: AskRequest, given: AbortSignal) =>
+      new Promise<AskAnswer>((resolve) => {
+        signal = given
+        given.addEventListener('abort', () => resolve({ action: 'cancel' }))
+      })
+    const api = pluginApi(services({ ask }))
+    const answer = api.call(caller, 'ask', [QUESTION])
+    await vi.waitFor(() => expect(signal).toBeDefined())
+    api.exited(caller.id)
+    await expect(answer).resolves.toBe(false)
   })
 })
 

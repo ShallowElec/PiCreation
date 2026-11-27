@@ -11,7 +11,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { LogLevel, PluginContext } from '@picreation/plugin-api'
 
 export interface NodePack {
@@ -36,6 +36,14 @@ export interface NodeLock {
   packs: NodePack[]
   /** The lock before the last add or remove, to go back to; its profile is kept. */
   previous?: NodeLock
+}
+
+/** A Comfy Registry pack as the Registry lists it, at the version to install. */
+export interface Listed {
+  id: string
+  name: string
+  version: string
+  publisher?: string
 }
 
 /** A pack to add: a Registry pack at a version, or a GitHub repository (`owner/name`) at a full commit hash. */
@@ -72,6 +80,49 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 /** A name that is a folder of its own: not `.`, `..` or a path. */
 const FOLDER = /^[A-Za-z0-9][\w.-]{0,99}$/
 
+/** What is read of the Registry's answer for a pack (its `Node`). */
+interface RegistryNode {
+  id?: unknown
+  name?: unknown
+  status?: unknown
+  publisher?: { id?: unknown; name?: unknown }
+  latest_version?: { version?: unknown; status?: unknown; deprecated?: unknown }
+}
+
+const VERSION = /^[\w.+-]{1,64}$/
+/**
+ * A version as the Registry numbers them, the only kind its install endpoint takes; ComfyUI's editor records a commit
+ * hash in its place for a pack installed from git or as nightly.
+ */
+const SEMVER = /^\d+\.\d+\.\d+$/
+
+const isListed = (value: Partial<Listed> | null): value is Listed =>
+  typeof value?.id === 'string' &&
+  FOLDER.test(value.id) &&
+  typeof value.name === 'string' &&
+  typeof value.version === 'string' &&
+  VERSION.test(value.version) &&
+  (value.publisher === undefined || typeof value.publisher === 'string')
+
+/**
+ * `node` as listed, when it may be installed: neither it nor its newest version deleted, banned, flagged or pending, and
+ * that version not deprecated; undefined otherwise.
+ */
+function listingOf(node: RegistryNode | null): Listed | undefined {
+  const latest = node?.latest_version
+  const { id, name, status, publisher } = node ?? {}
+  if (typeof id !== 'string' || !FOLDER.test(id) || (status !== undefined && status !== 'NodeStatusActive')) return undefined
+  if (typeof latest?.version !== 'string' || !VERSION.test(latest.version) || latest.deprecated === true) return undefined
+  if (latest.status !== undefined && latest.status !== 'NodeVersionStatusActive') return undefined
+  const by = typeof publisher?.name === 'string' && publisher.name ? publisher.name : publisher?.id
+  return {
+    id,
+    name: typeof name === 'string' && name ? name : id,
+    version: latest.version,
+    ...(typeof by === 'string' ? { publisher: by } : {}),
+  }
+}
+
 /** JSON with every object's keys in order, so that the same lock always has the same profile. */
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
@@ -100,6 +151,14 @@ async function readOptional(file: string): Promise<string | undefined> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
   }
+}
+
+/** Writes `text` beside `file` and renames it over it, so a crash mid-write leaves the old file whole. */
+async function replace(file: string, text: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true })
+  const next = `${file}.${randomBytes(4).toString('hex')}`
+  await writeFile(next, text)
+  await rename(next, file)
 }
 
 const exists = (path: string) =>
@@ -152,6 +211,10 @@ export class Nodes {
   /** The profile the running ComfyUI loaded its packs from and the environment it runs in, if one runs. */
   readonly #running: () => { profile: string; env: string } | undefined
   #lock: NodeLock
+  /** By node class, the Registry pack found for it before, as `comfyui/registry.json` keeps them; read once. */
+  #found: Promise<Record<string, Listed>> | undefined
+  /** The last write of that file; the next waits for it, so an older one never lands over a newer one. */
+  #saving: Promise<void> = Promise.resolve()
   /** The last add or remove; the next waits for it, as both rebuild the profile from the lock. */
   #work: Promise<void> = Promise.resolve()
 
@@ -252,6 +315,59 @@ export class Nodes {
     })
   }
 
+  /**
+   * The Registry pack that provides node class `type`, at its newest version; null when the Registry has none that may
+   * be installed. A pack found is kept, so each class is looked up once; one not found is looked up again the next time,
+   * as it may be published since.
+   */
+  async find(type: string): Promise<Listed | null> {
+    const found = await (this.#found ??= this.#readFound())
+    if (found[type]) return found[type]
+    const answer = await this.#services.net.fetch(`${REGISTRY}/comfy-nodes/${encodeURIComponent(type)}/node`)
+    if (answer.status === 404) return null
+    if (answer.status !== 200) throw new Error(`Comfy Registry 返回 HTTP ${answer.status}`)
+    const listed = listingOf(answer.json<RegistryNode | null>())
+    if (!listed) return null
+    found[type] = listed
+    const file = join(this.#services.dataDir, 'comfyui', 'registry.json')
+    this.#saving = this.#saving.then(() => replace(file, JSON.stringify(found)))
+    await this.#saving
+    return listed
+  }
+
+  /**
+   * The Registry's pack `id` as it lists it now, to name it and its publisher before it is installed: at `recorded`, the
+   * version a workflow was made with, when the Registry has that version and it is active and not deprecated, else at
+   * its newest.
+   */
+  async listing(id: string, recorded?: string): Promise<Listed> {
+    if (!FOLDER.test(id)) throw new Error(`「${id}」不是 Comfy Registry 上的节点包`)
+    const answer = await this.#services.net.fetch(`${REGISTRY}/nodes/${id}`)
+    if (answer.status !== 200) throw new Error(`Comfy Registry 上没有节点包「${id}」（HTTP ${answer.status}）`)
+    const listed = listingOf(answer.json<RegistryNode | null>())
+    if (!listed) throw new Error(`Comfy Registry 已不提供节点包「${id}」`)
+    if (!recorded || recorded === listed.version || !SEMVER.test(recorded)) return listed
+    const version = await this.#services.net.fetch(`${REGISTRY}/nodes/${id}/versions/${recorded}`)
+    if (version.status === 404) return listed
+    if (version.status !== 200) throw new Error(`Comfy Registry 返回 HTTP ${version.status}`)
+    const { status, deprecated } = version.json<{ status?: unknown; deprecated?: unknown } | null>() ?? {}
+    return status === 'NodeVersionStatusActive' && deprecated !== true ? { ...listed, version: recorded } : listed
+  }
+
+  /** The packs found before; a file that is not JSON is only logged, as what it held is looked up again. */
+  async #readFound(): Promise<Record<string, Listed>> {
+    const file = join(this.#services.dataDir, 'comfyui', 'registry.json')
+    let saved: Record<string, Partial<Listed> | null> | null
+    try {
+      saved = JSON.parse((await readOptional(file)) ?? '{}') as typeof saved
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      this.#services.log(`${file} is not JSON, so its packs are looked up again: ${error.message}`, 'warn')
+      return {}
+    }
+    return Object.fromEntries(Object.entries(saved ?? {}).filter((entry): entry is [string, Listed] => isListed(entry[1])))
+  }
+
   #serial(work: () => Promise<void>): Promise<void> {
     const turn = this.#work.then(work)
     this.#work = turn.catch(() => undefined)
@@ -286,7 +402,7 @@ export class Nodes {
       if (!/^[0-9a-f]{40}$/.test(ref.commit)) throw new Error('从 GitHub 安装节点包要给出完整的提交哈希（40 位）')
       return { id: name, name, source: 'git', commit: ref.commit, url: `https://github.com/${owner}/${name}/archive/${ref.commit}.tar.gz` }
     }
-    if (!FOLDER.test(ref.id) || !/^[\w.+-]{1,64}$/.test(ref.version))
+    if (!FOLDER.test(ref.id) || !VERSION.test(ref.version))
       throw new Error(`「${ref.id}」${ref.version} 不是 Comfy Registry 上的节点包版本`)
     const answer = await this.#services.net.fetch(`${REGISTRY}/nodes/${ref.id}/install?version=${encodeURIComponent(ref.version)}`)
     if (answer.status !== 200) throw new Error(`Comfy Registry 上没有节点包「${ref.id}」的 ${ref.version} 版（HTTP ${answer.status}）`)

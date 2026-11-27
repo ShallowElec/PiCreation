@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stands in for the environment's python running ComfyUI in tests: answers /system_stats on the port it is given, and
-// /object_info with the .safetensors files in the checkpoints folders of its model paths file. It keeps the arguments
-// it was started with, the folder it was started in, that file and its pid in its base folder, so a test can see them.
+// /object_info (all of it, or one node's) with the .safetensors files in the checkpoints folders of its model paths
+// file. It keeps the arguments it was started with, the folder it was started in, that file and its pid in its base
+// folder, so a test can see them.
 // A file `exit` in that folder makes it end at once; a file `silent` makes it run without answering.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -51,6 +52,7 @@ else
   createServer((req, res) => {
     const node = /^\/object_info\/(\w+)$/.exec(req.url)?.[1]
     if (req.url === '/system_stats') return res.writeHead(200).end('{}')
+    if (req.url === '/object_info') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(nodes))
     if (node) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ [node]: nodes[node] }))
     res.writeHead(404).end()
   }).listen(Number(value('--port')), '127.0.0.1')

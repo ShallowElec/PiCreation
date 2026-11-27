@@ -178,6 +178,8 @@ export interface PluginManagerOptions {
   effectOf: PluginApiServices['effectOf']
   /** The agent tool calls under way, whose commands a plugin sends as part of the call. */
   agentTools: PluginApiServices['agentTools']
+  /** Puts a plugin's question to the person (`context.ask`). */
+  ask: PluginApiServices['ask']
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
@@ -243,6 +245,8 @@ export class PluginManager {
       envs,
       net: network,
       tell: (plugin, topic, payload) => this.#hosts.get(plugin)?.event(topic, payload),
+      ask: options.ask,
+      name: (plugin) => this.name(plugin),
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
     this.#api = api

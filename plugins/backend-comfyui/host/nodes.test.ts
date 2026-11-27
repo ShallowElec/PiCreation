@@ -197,3 +197,89 @@ it('derives the packs’ environment again before giving its Python when the ker
   expect(await nodes.python()).toBe(`/envs/${nodes.env()}/bin/python`)
   expect(derived.map((d) => d.name)).toEqual([nodes.state().profile, nodes.state().profile])
 })
+
+/**
+ * Nodes over a Registry that lists the packs `listed` gives by node class, and the versions `versions` gives by number,
+ * with the URLs it was asked.
+ */
+function registry(listed: Record<string, unknown>, versions: Record<string, unknown> = {}) {
+  const asked: string[] = []
+  const services = {
+    dataDir: join(dir, 'data'),
+    log: () => {},
+    net: {
+      fetch: async (url: string) => {
+        asked.push(url)
+        const [, type] = /\/comfy-nodes\/(.+)\/node$/.exec(url) ?? []
+        const [, id, version] = /\/nodes\/([^/]+)(?:\/versions\/(.+))?$/.exec(url) ?? []
+        const node = type
+          ? listed[decodeURIComponent(type)]
+          : version
+            ? versions[version]
+            : Object.values(listed).find((n) => (n as { id: string }).id === id)
+        const text = JSON.stringify(node ?? { error: 'not found' })
+        return { status: node ? 200 : 404, headers: {}, body: new Uint8Array(), text: () => text, json: () => JSON.parse(text) as never }
+      },
+    },
+  } as unknown as NodeServices
+  const nodes = () =>
+    new Nodes(
+      services,
+      'comfyui',
+      () => ({ tag: 'v0.45.0', requirements: [] }),
+      () => undefined,
+    )
+  return { nodes, asked }
+}
+
+const LISTED = {
+  id: 'comfyui-videohelpersuite',
+  name: 'ComfyUI-VideoHelperSuite',
+  status: 'NodeStatusActive',
+  publisher: { id: 'kosinkadink', name: 'Kosinkadink' },
+  latest_version: { version: '1.7.9', status: 'NodeVersionStatusActive', deprecated: false },
+}
+
+it('finds the pack of a node class at its newest version, asking the Registry once even after a restart', async () => {
+  const { nodes, asked } = registry({ VHS_VideoCombine: LISTED })
+  const found = { id: 'comfyui-videohelpersuite', name: 'ComfyUI-VideoHelperSuite', version: '1.7.9', publisher: 'Kosinkadink' }
+  expect(await nodes().find('VHS_VideoCombine')).toEqual(found)
+  expect(await nodes().find('VHS_VideoCombine')).toEqual(found)
+  expect(asked).toEqual(['https://api.comfy.org/comfy-nodes/VHS_VideoCombine/node'])
+})
+
+it.each([
+  ['the Registry has no pack with it', {}],
+  ['its pack is banned', { VHS_VideoCombine: { ...LISTED, status: 'NodeStatusBanned' } }],
+  [
+    'its newest version is flagged',
+    { VHS_VideoCombine: { ...LISTED, latest_version: { ...LISTED.latest_version, status: 'NodeVersionStatusFlagged' } } },
+  ],
+  ['its newest version is deprecated', { VHS_VideoCombine: { ...LISTED, latest_version: { ...LISTED.latest_version, deprecated: true } } }],
+])('finds no pack for a node class when %s, and asks again the next time', async (_, listed) => {
+  const { nodes, asked } = registry(listed)
+  const own = nodes()
+  expect(await own.find('VHS_VideoCombine')).toBeNull()
+  expect(await own.find('VHS_VideoCombine')).toBeNull()
+  expect(asked).toHaveLength(2)
+})
+
+it.each([
+  ['offers that version', '1.7.4', { '1.7.4': { version: '1.7.4', status: 'NodeVersionStatusActive', deprecated: false } }, '1.7.4'],
+  ['has no such version', '1.7.4', {}, '1.7.9'],
+  ['flagged that version', '1.7.4', { '1.7.4': { version: '1.7.4', status: 'NodeVersionStatusFlagged' } }, '1.7.9'],
+  ['deprecated that version', '1.7.4', { '1.7.4': { version: '1.7.4', status: 'NodeVersionStatusActive', deprecated: true } }, '1.7.9'],
+  // As the editor records for a pack installed from git or as nightly, which the Registry's install endpoint refuses.
+  ['numbers no version so', '5f3c0e1d9a7b2c4e6f8091a2b3c4d5e6f7a8b9c0', {}, '1.7.9'],
+])(
+  'lists a pack at the version a workflow recorded only when the Registry %s, else at its newest',
+  async (_, recorded, versions, version) => {
+    const { nodes } = registry({ VHS_VideoCombine: LISTED }, versions)
+    expect(await nodes().listing('comfyui-videohelpersuite', recorded)).toEqual({
+      id: 'comfyui-videohelpersuite',
+      name: 'ComfyUI-VideoHelperSuite',
+      version,
+      publisher: 'Kosinkadink',
+    })
+  },
+)

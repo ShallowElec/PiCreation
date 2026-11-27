@@ -51,7 +51,7 @@ function usage(models: ModelEntry[]): string {
 /** The app's model library: every model by kind, the folders it reads, and what the backend offers to download. */
 export function Models({ store }: { store: Store }) {
   const library = useStore(store, (s) => s.backend.library)
-  const offered = library?.items.filter((i) => i.kind !== 'engine') ?? []
+  const offered = library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? []
   const { models, folders, found, busy, updates } = useStore(store, (s) => s.models)
   const [query, setQuery] = useState('')
   const [checking, setChecking] = useState(false)

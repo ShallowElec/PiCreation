@@ -1,5 +1,5 @@
 /**
- * ComfyUI's HTTP and websocket API (its `server.py`): what a node takes (`/object_info`), uploading an input picture,
+ * ComfyUI's HTTP and websocket API (its `server.py`): which nodes it has and what one takes (`/object_info`), uploading an input picture,
  * queueing a workflow (`/prompt`) under an id of our own, following it on the websocket of the client that queued it,
  * reading what it made (`/history`, `/view`), and calling it off (`/queue`, `/interrupt`).
  */
@@ -76,6 +76,11 @@ export class Comfy {
       const options = Array.isArray(spec?.[0]) ? spec[0] : spec?.[0] === 'COMBO' ? (spec[1] as { options?: unknown })?.options : []
       return Array.isArray(options) ? options.filter((o): o is string => typeof o === 'string') : []
     })
+  }
+
+  /** The node classes the server has: its own and those of the custom node packs it loaded. */
+  async classes(signal?: AbortSignal): Promise<Set<string>> {
+    return new Set(Object.keys((await this.json<Record<string, unknown> | null>('/object_info', undefined, signal)) ?? {}))
   }
 
   /** Uploads an input picture under a name of its own; resolves with the name LoadImage takes. */

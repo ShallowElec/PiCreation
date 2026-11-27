@@ -332,6 +332,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     downloads: downloadsFor(plugin.id),
     net: net.service,
     archive: { extract: (archive, into) => extract(archive, into) },
+    ask: async (question) => (await request('ask', question)) === true,
     process: processes.service,
     providers: { define: (definition, hooks) => createProvider(definition, hooks) },
     settings: {

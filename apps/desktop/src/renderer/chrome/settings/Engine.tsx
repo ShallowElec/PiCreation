@@ -71,6 +71,7 @@ export function Engine({ store }: { store: Store }) {
           )}
         </Group>
       )}
+      {backend.library && <NodePacks library={backend.library} />}
       {backend.settings.length > 0 && (
         <Group title="引擎设置">
           {backend.settings.map((setting) => (
@@ -80,6 +81,21 @@ export function Engine({ store }: { store: Store }) {
       )}
       {backend.library && <Refreshed library={backend.library} />}
     </>
+  )
+}
+
+/** The engine's node packs: those installed, and those its workflows need, to install. */
+export function NodePacks({ library }: { library: LibraryState }) {
+  const packs = library.items.filter((i) => i.kind === 'node')
+  if (!packs.length) return null
+  return (
+    <Group title="节点包" note="节点包是 Python 代码，会以你的权限运行；安装前会先询问。">
+      <ul className="library">
+        {packs.map((item) => (
+          <LibraryRow key={item.id} item={item} />
+        ))}
+      </ul>
+    </Group>
   )
 }
 
