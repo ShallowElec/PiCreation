@@ -135,6 +135,12 @@ describe('the models the server can load', () => {
       })
     })
 
+    it('does not promise that loading in parts runs HunyuanVideo 1.5 on a small card', () => {
+      const hunyuan = videoRow({ index: { _class_name: 'HunyuanVideo15Pipeline' }, transformer: { target_size: 640 } })
+      const [model] = choicesFrom([folder({ architecture: 'hunyuan_video15' })], new Map([['/m', hunyuan]])).models
+      expect(model!.note).toBe('HunyuanVideo 1.5 · 2.0 GB · 所需显存随尺寸和时长迅速增加，分批加载也无法让小显存显卡运行')
+    })
+
     it.each<[string, ModelEntry, ReturnType<typeof videoRow> | undefined]>([
       ['whose configs are not read yet', folder(), undefined],
       ['whose pipeline is not one the server runs', folder(), null],

@@ -165,7 +165,7 @@ describe('what the server says, in the app’s terms', () => {
     ['sequential', []],
     [undefined, []],
   ])('fails a run out of memory placed %s with only a vram mode that rules that placement out as its fix', (placed, fixes) => {
-    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', placed)
+    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', { placed })
     expect(error).toMatchObject({ message: expect.stringMatching(/^显存不足/), code: 'out_of_memory', fixes })
   })
 
@@ -174,11 +174,20 @@ describe('what the server says, in the app’s terms', () => {
     ['lora', 'bad.safetensors: no such file', '无法加载 LoRA：bad.safetensors: no such file'],
     ['encode', 'FFmpeg could not encode the video (exit code 1)', '无法编码视频：FFmpeg could not encode the video (exit code 1)'],
   ])('says in Chinese what a %s failure stopped, keeping the server’s details', (code, message, words) => {
-    expect(runError(code, message, undefined).message).toBe(words)
+    expect(runError(code, message, {}).message).toBe(words)
   })
 
   it('offers no fix for a failure that is not running out of memory', () => {
-    expect(runError('lora', 'bad.safetensors: no such file', 'gpu')).toMatchObject({ code: 'lora', fixes: [] })
+    expect(runError('lora', 'bad.safetensors: no such file', { placed: 'gpu' })).toMatchObject({ code: 'lora', fixes: [] })
+  })
+
+  it('fails a video too large for the GPU however placed as out of memory, saying what it needs, with no vram mode', () => {
+    const data = { needed: 21.99 * 2 ** 30, total: 16 * 2 ** 30, width: 848, height: 480, frames: 121 }
+    expect(runError('too_large', 'needs about 22 GB of GPU memory', data)).toMatchObject({
+      message: '这个模型在 848×480、121 帧时需要约 22 GB 显存，这块显卡只有 16 GB',
+      code: 'out_of_memory',
+      fixes: [],
+    })
   })
 })
 

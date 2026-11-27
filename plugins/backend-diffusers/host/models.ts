@@ -94,14 +94,14 @@ export const videoFolders = (entries: ModelEntry[]): ModelEntry[] => entries.fil
 
 /**
  * A video folder's choice. Its note says that a model too big for the GPU still runs, as the server then loads it in
- * groups of layers, slower.
+ * groups of layers, slower, unless its row says what it needs instead.
  */
 function videoChoice(m: ModelEntry, row: VideoRow): ModelChoice {
   return {
     id: m.path,
     name: m.card.name,
     tiers: ['standard'],
-    note: [row.name, gib(m.size), '显存不足时自动分批加载'].join(' · '),
+    note: [row.name, gib(m.size), row.needs ?? '显存不足时自动分批加载'].join(' · '),
     capabilities: row.capabilities,
     limits: row.limits,
     file: m.path,
