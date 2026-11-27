@@ -195,6 +195,10 @@ export interface PluginInfo {
   id: string
   name: string
   version: string
+  /** Its licence, an SPDX expression, when its manifest gives one. */
+  license?: string
+  /** What its manifest declares it reaches, as the user reads it. */
+  capabilities: CapabilityLine[]
   /** Its folder, to open for the user. */
   dir: string
   /** Comes with the app; it can be turned off but not removed. */
@@ -208,6 +212,8 @@ export interface PluginInfo {
    */
   state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'needs-consent' | 'blocked'
   reason?: string
+  /** While `crashed`: in how many milliseconds, counted from when it crashed, its process starts again. */
+  restartIn?: number
   settings: PluginSetting[]
   credentials: CredentialInfo[]
   /** The programs the kernel keeps running for it (`context.process`). */
@@ -233,6 +239,8 @@ export interface Plugins {
   plugins: PluginInfo[]
   /** Folders that look like plugins but cannot be used, or declarations of theirs that were left out, and why. */
   problems: { dir: string; reason: string }[]
+  /** The kernel was started with `--allow-unlisted-plugins`, so `installPlugin` takes a folder or an archive. */
+  allowsUnlisted: boolean
 }
 
 /** A plugin the plugin catalog offers, against the copy on this machine. */

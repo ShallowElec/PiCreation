@@ -3173,6 +3173,34 @@ input.number {
   margin-top: 4px;
 }
 
+/* What a plugin reaches, beside its name: quiet icons, each saying what on hover. */
+.caps {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 10px;
+  vertical-align: -2px;
+}
+
+.cap {
+  position: relative;
+  display: inline-flex;
+  color: var(--sr-t4);
+}
+
+.cap:hover {
+  color: var(--sr-t2);
+}
+
+.cap svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* What an update asks for beyond what the user allowed, before they take it. */
+.library-text small.caps-added {
+  color: var(--sr-warn);
+}
+
 .plugin-settings {
   margin: 8px -22px -14px;
   padding: 4px 0 6px;

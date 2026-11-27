@@ -38,6 +38,7 @@ const plugin = (state: PluginInfo['state']): PluginInfo => ({
   settings: [],
   credentials: [],
   processes: [],
+  capabilities: [],
 })
 
 const storeWith = (plugins: PluginInfo[] = []) => {
@@ -104,7 +105,7 @@ it('a card that found no catalog yet offers the install once the page’s plugin
   await page.settle()
   expect(page.text()).toContain('还没有读到插件目录')
   catalog.mockResolvedValue(LISTED)
-  await page.settle(() => store.set({ plugins: { plugins: [], problems: [] } }))
+  await page.settle(() => store.set({ plugins: { plugins: [], problems: [], allowsUnlisted: false } }))
   expect(page.said()).toEqual(['去安装', '删除'])
 })
 

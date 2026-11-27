@@ -117,6 +117,11 @@ export interface KernelOptions {
    * the CLI always gives one, CATALOG_URL unless `--plugin-catalog` says otherwise.
    */
   pluginCatalog?: string
+  /**
+   * The PEM public key catalogs are checked with instead of the publisher's, as tests do with a catalog they sign.
+   * Whoever starts the kernel can already run unlisted code with `pluginDirs`, so this trusts no one more.
+   */
+  pluginCatalogKey?: string
   /** The app's version, written into every project saved and shown to the user. */
   version: string
   /** The backend to use whatever the user picked last, as tests do with `fake`. */
@@ -370,6 +375,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const catalog = new PluginCatalog({
     file: join(dataDir, 'catalog.json'),
     source: options.pluginCatalog ?? CATALOG_URL,
+    ...(options.pluginCatalogKey ? { publicKey: options.pluginCatalogKey } : {}),
     net: network,
     log: (level, message) => logs.add('kernel', level, message),
     // Its block list may stop plugins or let them run again.

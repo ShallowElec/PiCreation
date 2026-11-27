@@ -1,8 +1,8 @@
 /**
- * Getting a plugin that a card stands in for: whether the plugin catalog offers it, installing it from there, and the
- * user's consent before it runs.
+ * Getting a plugin from the plugin catalog, for a card that stands in for it or for settings: whether the catalog offers
+ * it, installing or updating it from there, and the user's consent before it runs.
  */
-import type { PluginCatalogInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import type { CatalogPlugin, PluginCatalogInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import type { Store } from '../store'
@@ -38,11 +38,14 @@ export async function catalogOffer(id: string): Promise<CatalogOffer> {
   }
 }
 
-/** Plugin `id` as the page's copy lists it, once it does: the kernel answers an install before its broadcast may arrive. */
-function listed(store: Store, id: string): Promise<PluginInfo> {
+/**
+ * Plugin `id` as the page's copy lists it, at `version` when given, once it does: the kernel answers an install before
+ * its broadcast may arrive.
+ */
+function listed(store: Store, id: string, version?: string): Promise<PluginInfo> {
   return new Promise((resolve) => {
     const look = () => {
-      const found = store.state.plugins.plugins.find((p) => p.id === id)
+      const found = store.state.plugins.plugins.find((p) => p.id === id && (version === undefined || p.version === version))
       if (!found) return
       stop()
       resolve(found)
@@ -62,18 +65,18 @@ export async function allowPlugin(plugin: Pick<PluginInfo, 'id' | 'name'>): Prom
 }
 
 /**
- * Installs plugin `id` from the catalog, shown as installing in `store` meanwhile, so every card of it says so. A new
- * plugin runs only once the user allows it: the desktop app asks at once; a browser's page may not, so the plugin's card
- * says how instead.
+ * Gets plugin `id` from the catalog with `get`, which answers its name, shown as installing in `store` meanwhile, so
+ * every card and row of it says so, until the page lists it at `version`. A plugin that then waits for consent runs only
+ * once the user allows it: the desktop app asks at once; a browser's page may not, so the plugin's row says how instead.
  */
-export async function installFromCatalog(store: Store, id: string): Promise<void> {
+async function fromCatalog(store: Store, id: string, get: () => Promise<string>, done: (name: string) => string, version?: string) {
   if (store.state.installing.has(id)) return
   store.set({ installing: new Set([...store.state.installing, id]) })
   let plugin: PluginInfo
   try {
-    toast(`已安装「${await api.installFromCatalog(id)}」`)
+    toast(done(await get()))
     // Installing until the page lists it, so that no card of it offers to install it again meanwhile.
-    plugin = await listed(store, id)
+    plugin = await listed(store, id, version)
   } catch (error) {
     failed(error)
     return
@@ -83,4 +86,26 @@ export async function installFromCatalog(store: Store, id: string): Promise<void
     store.set({ installing })
   }
   if (plugin.state === 'needs-consent') await allowPlugin(plugin)
+}
+
+/** Installs plugin `id` from the catalog; see `fromCatalog`. */
+export function installFromCatalog(store: Store, id: string): Promise<void> {
+  return fromCatalog(
+    store,
+    id,
+    () => api.installFromCatalog(id),
+    (name) => `已安装「${name}」`,
+  )
+}
+
+/** Updates plugin `entry.id` to the catalog's version; it asks for consent again only when that version asks for more. */
+export function updateFromCatalog(store: Store, entry: Pick<CatalogPlugin, 'id' | 'version'>): Promise<void> {
+  const { id, version } = entry
+  return fromCatalog(
+    store,
+    id,
+    () => api.updatePlugin(id),
+    (name) => `已将「${name}」更新到 v${version}`,
+    version,
+  )
 }
