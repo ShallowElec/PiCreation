@@ -6,16 +6,7 @@ import { KernelError } from '../shared/rpc'
 import type { Dispatcher, Scope } from '../tools/dispatcher'
 import { ToolRegistry, type CallerContext, type ToolResult } from '../tools/registry'
 import { mcpHandler, mcpRefusal } from './server'
-
-const agent = (scopes: TokenScope[], limits?: Principal['limits']): Principal => ({
-  id: 'a1',
-  name: '外部 Agent',
-  kind: 'agent',
-  scopes,
-  ...(limits ? { limits } : {}),
-  createdAt: 0,
-  expiresAt: null,
-})
+import { agent, modern, NO_SKILLS } from './testing'
 
 interface Called {
   name: string
@@ -64,35 +55,11 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
       spent.push(actor)
       return [{ amount: 1, currency: 'CNY' }]
     },
+    assetPath: () => null,
+    skills: NO_SKILLS,
     warn: () => undefined,
   })
   return { mcp, called, spent }
-}
-
-const ENVELOPE = {
-  'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-  'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
-  'io.modelcontextprotocol/clientCapabilities': {},
-}
-
-/** Sends one request of the 2026-07-28 protocol and reads its JSON answer. */
-async function modern(mcp: ReturnType<typeof setup>['mcp'], principal: Principal, method: string, params: object = {}) {
-  const name = 'name' in params ? { 'mcp-name': String(params.name) } : {}
-  const res = await mcp.fetch(
-    new Request('http://127.0.0.1/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2026-07-28',
-        'mcp-method': method,
-        ...name,
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: ENVELOPE } }),
-    }),
-    principal,
-  )
-  return { status: res.status, body: (await res.json()) as { result?: Record<string, unknown>; error?: unknown } }
 }
 
 /** Sends one request of the 2025-11-25 protocol and gives each message of the event stream it is answered with. */
@@ -110,14 +77,14 @@ async function legacy(mcp: ReturnType<typeof setup>['mcp'], principal: Principal
 }
 
 describe('the MCP server', () => {
-  it('answers a 2025-11-25 initialize, naming itself and offering tools', async () => {
+  it('answers a 2025-11-25 initialize, naming itself and offering tools and resources', async () => {
     const { mcp } = setup()
     const init = { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } }
     expect(await legacy(mcp, agent(['view']), 'initialize', init)).toEqual([
       expect.objectContaining({
         result: expect.objectContaining({
           protocolVersion: '2025-11-25',
-          capabilities: { tools: {} },
+          capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
           serverInfo: { name: 'picreation', version: '1.2.3' },
         }),
       }),
@@ -182,13 +149,24 @@ describe('the MCP server', () => {
     expect(called).toEqual([])
   })
 
-  it('gives a tool’s pictures and its errors as MCP content', async () => {
-    const { mcp } = setup(() => ({ text: 'no', images: [{ mime: 'image/webp', data: 'AAAA' }], isError: true }))
+  it('gives a tool’s pictures for the model, each project file linked to, and its errors as MCP content', async () => {
+    const asset = `${'a'.repeat(64)}.png`
+    const { mcp } = setup(() => ({
+      text: 'no',
+      images: [
+        { asset, mime: 'image/webp', data: 'AAAA' },
+        { mime: 'image/webp', data: 'BBBB' },
+      ],
+      isError: true,
+    }))
     const { body } = await modern(mcp, agent(['view']), 'tools/call', { name: 'look', arguments: {} })
+    const forModel = { audience: ['assistant'] }
     expect(body.result).toMatchObject({
       content: [
         { type: 'text', text: 'no' },
-        { type: 'image', mimeType: 'image/webp', data: 'AAAA' },
+        { type: 'image', mimeType: 'image/webp', data: 'AAAA', annotations: forModel },
+        { type: 'resource_link', uri: `picreation://asset/${asset}`, name: asset, mimeType: 'image/png' },
+        { type: 'image', mimeType: 'image/webp', data: 'BBBB', annotations: forModel },
       ],
       isError: true,
     })

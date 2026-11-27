@@ -127,6 +127,16 @@ export type Recipe = z.infer<typeof recipeSchema>
  * damaged project file can never become a path outside that folder.
  */
 export const ASSET_ID = /^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm|wav|mp3)$/
+/** The media type of an asset, by the extension its id ends in. */
+export const ASSET_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.wav': 'audio/wav',
+  '.mp3': 'audio/mpeg',
+} as const
 /** Whether an asset is a still picture, by its file type. */
 export const isPictureAsset = (asset: string): boolean => /\.(png|jpg|webp)$/.test(asset)
 const asset = z.string().regex(ASSET_ID)
