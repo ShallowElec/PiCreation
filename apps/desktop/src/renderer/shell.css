@@ -938,6 +938,16 @@ button:disabled {
   opacity: 0.45;
 }
 
+/* The fields of a recipe or a detail card, in one box that adds nothing to the layout. */
+fieldset.bar-fields {
+  display: contents;
+}
+
+/* A recipe the page may not edit stays readable: its fields are values there, not greyed-out controls. */
+.bar-fields:disabled :is(button, textarea, input) {
+  opacity: 1;
+}
+
 .menu {
   position: absolute;
   left: 0;
@@ -3597,6 +3607,14 @@ input.frame-name {
 .selection-bar .bar-status {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+/* A page that may not edit has nothing to wire, relabel or resize. */
+.canvas.read-only .node .port,
+.canvas.read-only .edge-chip,
+.canvas.read-only .edges .end,
+.canvas.read-only .frame-resize {
+  display: none;
 }
 
 /* ---- one picture, edited on its own ---- */

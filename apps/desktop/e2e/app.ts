@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -144,6 +144,16 @@ export function startKernel(home: string, args: string[] = []): Promise<{ kernel
     })
     kernel.once('exit', (code) => reject(new Error(`the kernel exited with ${code}`)))
   })
+}
+
+/**
+ * Makes a token of a person of `role` for the kernel `startKernel` runs in `home`, through its command line as its owner
+ * would, and returns it.
+ */
+export function personToken(home: string, role: 'editor' | 'viewer'): string {
+  const cli = join(workspace, 'packages/kernel/dist/cli.js')
+  const args = ['tokens', 'create', '--data', join(home, 'user-data'), '--name', '访客', '--role', role, '--expires', '1d']
+  return execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' }).trim()
 }
 
 /** Double-clicks empty canvas at a share of the window and writes a description in the new picture's bar. */

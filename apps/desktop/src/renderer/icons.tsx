@@ -146,6 +146,15 @@ export const Globe = () => (
   </Icon>
 )
 
+/** Who else has the project open. */
+export const People = () => (
+  <Icon>
+    <circle cx="9" cy="8.5" r="3" />
+    <path d="M3.5 19c.6-3.2 2.7-5 5.5-5s4.9 1.8 5.5 5" />
+    <path d="M15.5 5.8a3 3 0 0 1 0 5.4M17.5 14.4c1.6.7 2.6 2.3 3 4.6" />
+  </Icon>
+)
+
 export const Settings = () => (
   <Icon>
     <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />

@@ -55,7 +55,7 @@ import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
 import type { PendingAsk } from './shared/ask'
-import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
+import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
@@ -507,13 +507,19 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     res.write(': connected\n\n')
     const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
       kernel.on(channel, (payload) => {
-        // A question for a scope the page lacks is not shown to it, as it may not answer it.
-        const shown = channel === 'asks' ? shownTo(payload as PendingAsk[], principal) : payload
+        // A question for a scope the page lacks is not shown to it, as it may not answer it. A change names the steps
+        // this principal's own undo and redo would take, which for anyone but the owner are only their own.
+        const shown =
+          channel === 'asks'
+            ? shownTo(payload as PendingAsk[], principal)
+            : channel === 'update' && principal.kind !== 'owner'
+              ? { ...(payload as Update), history: kernel.historyOf(principal) }
+              : payload
         res.write(`event: ${channel}\ndata: ${JSON.stringify(shown)}\n\n`)
       }),
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
-    const disconnect = client ? kernel.connect(client, principal.scopes) : null
+    const disconnect = client ? kernel.connect(client, principal) : null
     track(res, principal)
     req.on('close', () => {
       clearInterval(beat)

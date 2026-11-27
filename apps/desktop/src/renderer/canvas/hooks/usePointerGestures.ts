@@ -2,7 +2,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { readImage, roles, type Role } from '@picreation/kernel/shared/image'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
-import type { Store } from '../../store'
+import { holds, type Store } from '../../store'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
 import { bounds, snap, spanned, type Guide } from '../geometry'
 import type { LibraryState } from '../library/Library'
@@ -160,9 +160,11 @@ export function usePointerGestures(input: Gestures) {
     if (e.button !== 0) return
     rootRef.current?.setPointerCapture(e.pointerId)
     setEdgeSelected(null)
+    // A page that may not edit selects and looks; nothing it presses moves, links or resizes.
+    const editable = holds(store.state, 'edit')
     const picked = target.closest('[data-edge-end]')?.getAttribute('data-edge-end')
     const pickedEdge = picked ? doc.edges[picked] : undefined
-    if (picked && pickedEdge) {
+    if (editable && picked && pickedEdge) {
       const role = roles.find((r) => r === pickedEdge.to.port) ?? 'reference'
       track({
         kind: 'link',
@@ -176,13 +178,13 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     const port = target.closest('[data-port]')?.getAttribute('data-port')
-    if (port) {
+    if (editable && port) {
       track({ kind: 'link', from: port, start: at, at: toWorld(view.camera, at), target: null, zone: 'reference' })
       return
     }
     const resize = target.closest('[data-frame-resize]')?.getAttribute('data-frame-resize')
     const sized = resize ? frameById.get(resize) : undefined
-    if (resize && sized) {
+    if (editable && resize && sized) {
       const from = { w: sized.f.w, h: sized.f.h }
       track({ kind: 'resize', id: resize, start: at, from, size: from })
       return
@@ -199,7 +201,7 @@ export function usePointerGestures(input: Gestures) {
       setSelection(ids)
       // A frame carries the pictures and cards in it.
       const moving = new Set([...ids].flatMap((i) => (frameById.has(i) ? [i, ...membersOfFrame(i)] : [i])))
-      if (ids.has(id)) {
+      if (editable && ids.has(id)) {
         track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })
         placed.lift(moving)
       }
@@ -342,7 +344,8 @@ export function usePointerGestures(input: Gestures) {
   const doubleClick = (e: React.MouseEvent) => {
     // The pointer was captured by the canvas on press, which retargets the click there; ask what is really under it.
     const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
-    if (target.closest(UI) || view.open) return
+    // Each of these makes or changes something, as editing a picture, a new one or a new project does.
+    if (target.closest(UI) || view.open || !holds(store.state, 'edit')) return
     if (editingRef.current) return
     if (projects.shown) {
       const dir = target.closest('[data-island]')?.getAttribute('data-island')

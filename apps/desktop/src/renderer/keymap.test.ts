@@ -48,7 +48,10 @@ const pressing = (chord: string): KeyEvent => {
   const [, mods = '', key = ''] = /^((?:(?:Mod|Shift|Alt)\+)*)(.+)$/.exec(chord) ?? []
   return press(key, { ...(mods.includes('Mod+') && MOD), shiftKey: mods.includes('Shift+'), altKey: mods.includes('Alt+') })
 }
-const on = (...contexts: string[]) => Object.fromEntries(contexts.map((c) => [c, true]))
+/** The owner's page in `contexts`, whose token holds every scope a key may need. */
+const on = (...contexts: string[]) =>
+  Object.fromEntries([...contexts, 'scope.view', 'scope.edit', 'scope.run', 'scope.manage'].map((c) => [c, true]))
+const viewing = (...contexts: string[]) => Object.fromEntries([...contexts, 'scope.view'].map((c) => [c, true]))
 
 describe('matchKey', () => {
   it.each([
@@ -91,6 +94,9 @@ describe('matchKey', () => {
     ['Delete in the library', press('Delete'), on('library')],
     ['N in review, which keeps the camera still', press('n'), on('review')],
     ["a plugin's key whose command's when is false", press('p'), on('canvas')],
+    ["Mod+Z on a viewer's page", press('z', MOD), viewing('canvas')],
+    ["Delete on a viewer's page", press('Delete'), viewing('canvas', 'selection')],
+    ["Mod+Enter on a viewer's page", press('Enter', MOD), viewing('canvas', 'selection')],
   ])('does not match a binding outside its context: %s', (_, event, contexts) => {
     expect(matchKey(event, contexts, NOTES)).toBeUndefined()
   })

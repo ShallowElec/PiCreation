@@ -12,7 +12,7 @@ import { Heart, IconButton } from '../icons'
 import { modelName } from '../labels'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
 
 /** How many pictures are compared at once. */
@@ -44,6 +44,7 @@ const WHOLE: Look = { scale: 1, cx: 0.5, cy: 0.5 }
 export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const [page, setPage] = useState(0)
   const [look, setLook] = useState<Look>(WHOLE)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -136,7 +137,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
       } else if (e.key === 'ArrowLeft' && page > 0) {
         setPage(page - 1)
         setLook(WHOLE)
-      } else if (e.key.toLowerCase() === 'l' && hovered) {
+      } else if (e.key.toLowerCase() === 'l' && hovered && mayEdit) {
         const s = shown.find((x) => x.id === hovered)
         if (s) void act.like(store, [s.id], !s.liked)
       } else if (e.key === '0') setLook(WHOLE)
@@ -145,7 +146,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  }, [close, hovered, page, pages, shown, store])
+  }, [close, hovered, mayEdit, page, pages, shown, store])
 
   /** Zooms all by `factor` about the point under the pointer in the slot it is over. */
   const wheel = (e: React.WheelEvent) => {
@@ -212,9 +213,11 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             <div className="compare-label" style={{ left: rect.x, top: rect.y + rect.h + 14, width: rect.w }}>
               <span>{s.name}</span>
               {s.madeBy && <span className="quiet-inline">{s.madeBy}</span>}
-              <IconButton label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
-                <Heart filled={s.liked} />
-              </IconButton>
+              {mayEdit && (
+                <IconButton label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
+                  <Heart filled={s.liked} />
+                </IconButton>
+              )}
             </div>
           </div>
         )

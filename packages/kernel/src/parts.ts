@@ -27,6 +27,7 @@ import type { SiteUpdates } from './sites/updates'
 import type { Dispatcher } from './tools/dispatcher'
 import type { ToolRegistry } from './tools/registry'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
+import type { CallContext } from './shared/rpc'
 import type { NetSettings } from './shared/models'
 import type { Views } from './views'
 import type { Workspace } from './workspace'
@@ -41,8 +42,8 @@ export interface KernelParts {
   projects: Projects
   /** The open project's session; throws KernelError('unavailable') when none is open. */
   current(): Session
-  /** Opens the project in `dir` in place of the open one, and tells the pages to load it. */
-  openProject(dir: string, name: string): Promise<void>
+  /** Opens the project in `dir` in place of the open one, and tells the pages to load it and who of `by`'s call opened it. */
+  openProject(dir: string, name: string, by: CallContext): Promise<void>
   logs: Logs
   components: Components
   /** The Python environments the plugins declare. */

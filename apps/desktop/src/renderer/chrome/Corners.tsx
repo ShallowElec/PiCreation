@@ -2,11 +2,13 @@
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
  * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the search, the
- * agent, the queue, models, the model sites, downloads while there are any, the log and settings, and what plugins place
- * in menu `star.row`; most open a small panel above the row, and the agent's line (agent/PromptLine.tsx) takes the
- * row's place. The row is that menu's entries in the contributions index, the app's first (APP_MENUS). What must never be missed stays visible folded: the way back out of depth, and a mark on the
- * star while pictures are being made or have failed, or while a question waits for an answer in its card
- * (ask/AskCard.tsx). The first page of a project just imported shows above the row what it lacks (ImportNotice.tsx).
+ * agent, the queue, models, the model sites, downloads while there are any, the log and settings, who else has the
+ * project open while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row,
+ * and the agent's line (agent/PromptLine.tsx) takes the row's place. The row is that menu's entries in the
+ * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
+ * stays visible folded: the way back out of depth, and a mark on the star while pictures are being made or have
+ * failed, or while a question waits for an answer in its card (ask/AskCard.tsx). The first page of a project just
+ * imported shows above the row what it lacks (ImportNotice.tsx).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
@@ -30,7 +32,7 @@ import * as icon from '../icons'
 import { chordText } from '../keymap'
 import { costText, MOD } from '../labels'
 import { useKeymap, useMenu } from '../registry'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
@@ -47,7 +49,8 @@ interface RowItem {
   key: string
   label: string
   icon: ReactNode
-  onClick(e: MouseEvent<HTMLButtonElement>): void
+  /** None for an item that only tells something, in its label. */
+  onClick?(e: MouseEvent<HTMLButtonElement>): void
   on?: boolean
   disabled?: boolean
   mark?: string
@@ -128,6 +131,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const downloads = useStore(store, (s) => s.downloads.downloads)
   const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running').length
   const stalled = downloads.some((d) => d.state === 'failed')
+  const present = useStore(store, (s) => s.clients)
   // How each of the app's commands in the row shows.
   const app: Partial<Record<AppCommand, Omit<RowItem, 'key'>>> = {
     library: {
@@ -216,6 +220,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       onClick: () => toggle('logs'),
       on: panel === 'logs',
       ...(unseenLogs ? { mark: unseenLogs > 99 ? '99+' : String(unseenLogs) } : {}),
+    },
+    presence: {
+      label: `在线 ${present.length} · ${present.map((p) => p.name).join('、')}`,
+      icon: <icon.People />,
+      mark: String(present.length),
     },
     settings: {
       label: '设置',
@@ -369,6 +378,7 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
   const llm = useStore(store, (s) => s.llmSpent)
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
   const spent = sumCosts([...projectCost(doc), ...llm])
   const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
@@ -402,11 +412,12 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
             </button>
             <span className={r.state === 'failed' ? 'bad' : 'quiet'}>{text}</span>
             {r.state === 'running' && <progress value={r.progress} />}
-            {r.state === 'failed' ? (
-              <button onClick={() => void act.run(store, [r.node])}>重试</button>
-            ) : (
-              <button onClick={() => void api.cancel(r.node)}>取消</button>
-            )}
+            {mayRun &&
+              (r.state === 'failed' ? (
+                <button onClick={() => void act.run(store, [r.node])}>重试</button>
+              ) : (
+                <button onClick={() => void api.cancel(r.node)}>取消</button>
+              ))}
           </div>
         )
       })}
@@ -436,6 +447,7 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
   const noGroups = groups ? undefined : '画布上还没有编组'
   const doc = useStore(store, (s) => s.doc)
   const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   return (
     <Flyout close={close}>
       <h3>缩放 {zoom}%</h3>
@@ -479,10 +491,14 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
       >
         前进
       </Item>
-      <hr />
-      <Item hint={keyOf('tidy')} onClick={() => act.tidy(doc, 'canvas')} disabled={tidied} tip={tidied ? '已经整理好了' : undefined}>
-        整理画布
-      </Item>
+      {mayEdit && (
+        <>
+          <hr />
+          <Item hint={keyOf('tidy')} onClick={() => act.tidy(doc, 'canvas')} disabled={tidied} tip={tidied ? '已经整理好了' : undefined}>
+            整理画布
+          </Item>
+        </>
+      )}
       <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
     </Flyout>
   )

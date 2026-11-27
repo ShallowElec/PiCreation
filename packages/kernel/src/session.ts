@@ -6,7 +6,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinCommands, CommandBus, type Effect, type Outcome } from '@picreation/core'
+import { builtinCommands, CommandBus, type Actor, type Effect, type Outcome } from '@picreation/core'
 import type { History, PipelineInfo, Request, RunState, Update } from './shared/api'
 import type { ObjectPoint } from './shared/calls/document'
 import {
@@ -164,8 +164,13 @@ export class Session {
     })
   }
 
-  history(): History {
-    return { undo: this.bus.undoLabel, redo: this.bus.redoLabel }
+  /**
+   * The steps `actor`'s undo and redo would take: the owner's are the newest of anyone's but the other people's at
+   * pages; anyone else's are only their own.
+   */
+  history(actor: Actor = 'user'): History {
+    if (actor === 'user') return { undo: this.bus.undoLabel, redo: this.bus.redoLabel }
+    return { undo: this.bus.undoLabelOf(actor), redo: this.bus.redoLabelOf(actor) }
   }
 
   /** What the command `id` does to the project, which decides the scope a page needs to send it; undefined for none such. */
@@ -173,9 +178,15 @@ export class Session {
     return EFFECTS.get(id)
   }
 
-  /** Runs a request from a page as the user. */
-  execute({ command, args, baseRev }: Request): Outcome {
-    return this.bus.execute({ command, args, actor: 'user', ...(baseRev === undefined ? {} : { baseRev }) })
+  /** Runs a request from a page as `actor` (`actorOf` its principal). */
+  execute({ command, args, baseRev }: Request, actor: Actor = 'user'): Outcome {
+    return this.bus.execute({ command, args, actor, ...(baseRev === undefined ? {} : { baseRev }) })
+  }
+
+  /** Redoes as `actor` what `history(actor)` names. */
+  redo(actor: Actor, baseRev?: number): Outcome {
+    const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
+    return actor === 'user' ? this.bus.redo(travel) : this.bus.redoByActor(actor, travel)
   }
 
   /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
