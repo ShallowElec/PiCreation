@@ -1,13 +1,15 @@
 /**
  * Settings: one large card that unfolds out of the star in the corner and folds back into it. The canvas stays behind
  * it, darkened, and takes no input while it is open. Sections on the left in a few titled groups, the chosen one on the
- * right; every change is saved as it is made. Changing section never cuts: the pages crossfade and the highlight in the
+ * right; on a phone the card fills the screen and the sections are a row across its top. Every change is saved as it is
+ * made. Changing section never cuts: the pages crossfade and the highlight in the
  * navigation glides to the chosen item.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CancelButton } from '../../icons'
 import { holdModal, ownsKeys } from '../../modal'
 import { duration } from '../../motion'
+import { useNarrow } from '../../narrow'
 import { sparkle, sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
 import { groupsOf, sectionOf, useSections, type SectionDef } from './sections'
@@ -136,26 +138,29 @@ export function SettingsCard({
     }
   }, [pages])
 
-  // The highlight behind the chosen item glides to it rather than jumping.
+  // The highlight behind the chosen item glides to it rather than jumping. On a phone the items are a row across the
+  // top that scrolls sideways, and the chosen one comes to its middle.
   const nav = useRef<HTMLElement>(null)
   const mark = useRef<HTMLSpanElement>(null)
-  const marked = useRef<number | null>(null)
+  const marked = useRef<Box | null>(null)
+  const narrow = useNarrow()
   useLayoutEffect(() => {
-    const button = nav.current?.querySelector<HTMLElement>('button[aria-current="true"]')
+    const n = nav.current
+    const button = n?.querySelector<HTMLElement>('button[aria-current="true"]')
     const m = mark.current
-    if (!button || !m) return
-    const to = button.offsetTop
-    m.style.height = `${button.offsetHeight}px`
-    m.style.transform = `translateY(${to}px)`
+    if (!n || !button || !m) return
+    const to = { x: button.offsetLeft, y: button.offsetTop, w: button.offsetWidth, h: button.offsetHeight }
+    const place = (b: Box) => ({ transform: `translate(${b.x}px, ${b.y}px)`, width: `${b.w}px`, height: `${b.h}px` })
+    Object.assign(m.style, place(to))
     const from = marked.current
     marked.current = to
-    if (from !== null && from !== to) {
-      m.animate([{ transform: `translateY(${from}px)` }, { transform: `translateY(${to}px)` }], {
-        duration: duration('unfold', TURN_MS + 40),
-        easing: UNFOLD.easing,
-      })
+    const ms = duration('unfold', TURN_MS + 40)
+    if (from && (from.x !== to.x || from.y !== to.y)) m.animate([place(from), place(to)], { duration: ms, easing: UNFOLD.easing })
+    if (n.scrollWidth > n.clientWidth) {
+      const left = to.x - (n.clientWidth - to.w) / 2
+      n.scrollTo({ left, behavior: from && ms ? 'smooth' : 'instant' })
     }
-  }, [current])
+  }, [current, narrow])
 
   return (
     <div className="settings">

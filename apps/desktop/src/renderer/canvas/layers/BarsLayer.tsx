@@ -1,4 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
@@ -46,6 +47,7 @@ export function BarsLayer({
   compare,
   tidy,
   review,
+  dock,
 }: {
   store: Store
   view: View
@@ -86,6 +88,8 @@ export function BarsLayer({
   tidy(): void
   /** Reviews the results of picture `id`. */
   review(id: string): void
+  /** On a phone, where the recipe bars go instead of under what they belong to: a strip along the screen's bottom. */
+  dock: HTMLElement | null
 }) {
   const soloRect = solo && !depth && !draft ? rectOf(solo) : null
   const edited = editing ? byId.get(editing.node) : undefined
@@ -96,15 +100,26 @@ export function BarsLayer({
   })
   const multipleBox = bounds(multiple.map((m) => m.rect))
   const quiet = still && !depth && !draft
+  /** A recipe bar under `rect` in the world, or in the dock, where it is the same wherever the camera is. */
+  const recipe = (rect: Rect, bar: ReactNode) =>
+    dock ? (
+      createPortal(bar, dock)
+    ) : (
+      <Anchor x={rect.x} y={rect.y + rect.h} w={rect.w}>
+        {bar}
+      </Anchor>
+    )
   return (
     <>
-      {draft && ghost && (
-        <Anchor x={ghost.x} y={ghost.y + ghost.h} w={ghost.w}>
-          <DraftBar store={store} draft={draft} change={changeDraft} create={finishDraft} cancel={cancelDraft} />
-        </Anchor>
-      )}
-      {solo && soloRect && still && (
-        <Anchor x={soloRect.x} y={soloRect.y + soloRect.h} w={soloRect.w}>
+      {draft &&
+        ghost &&
+        recipe(ghost, <DraftBar store={store} draft={draft} change={changeDraft} create={finishDraft} cancel={cancelDraft} />)}
+      {/* Docked, the bar is not where the gesture moves, so it stays put instead of leaving and coming back. */}
+      {solo &&
+        soloRect &&
+        (still || dock) &&
+        recipe(
+          soloRect,
           <NodeBar
             key={solo}
             store={store}
@@ -119,9 +134,8 @@ export function BarsLayer({
             onModels={(others) => runModels(solo, others)}
             onSweep={(cells, title) => sweep(solo, cells, title)}
             onReview={() => review(solo)}
-          />
-        </Anchor>
-      )}
+          />,
+        )}
       {/* Held up to compare, the picture shows without the tool that works on it. */}
       {editing && edited && !editing.held && (
         <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />

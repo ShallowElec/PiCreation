@@ -38,6 +38,7 @@ import { api } from '../bridge'
 import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
 import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
+import { useNarrow } from '../narrow'
 import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -705,7 +706,9 @@ export function NodeBar({
   /** Reviews the picture's results. */
   onReview(): void
 }) {
-  const depthView = useStore(store, (s) => s.preferences.depthView)
+  // A phone's screen has no room for the stack, so there the details are the bar's tabs whatever the preference says.
+  const narrow = useNarrow()
+  const depthView = useStore(store, (s) => s.preferences.depthView) && !narrow
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)

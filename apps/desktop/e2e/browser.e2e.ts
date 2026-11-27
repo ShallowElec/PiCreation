@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { devices, expect, test, type Locator, type Page } from '@playwright/test'
 import { makePicture, newHome, node, personToken, startKernel, TWO_RUNS } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
@@ -342,6 +342,142 @@ test.describe('on a touch screen', () => {
       await page.keyboard.type('雾中灯塔')
       await page.keyboard.press('Enter')
       await expect(node(page, '雾中灯塔')).toBeVisible()
+    } finally {
+      await close()
+    }
+  })
+})
+
+test.describe('on a phone', () => {
+  // The phone's screen, touch and mobile layout, in this file's Chrome: a device's own browser could only be chosen for
+  // the whole file.
+  const { defaultBrowserType: _, ...phone } = devices['iPhone 14']
+  test.use(phone)
+
+  test('on a phone the recipe bar sits at the bottom and the picture above it', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      // Low on the screen, where the bar docked at the bottom covers the new picture until the camera brings it up.
+      await makePicture(page, [0.5, 0.85], '雾中灯塔')
+      const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
+      await expect(picture).toBeVisible()
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      const screen = page.viewportSize()!
+      const bar = (await page.locator('.bar').boundingBox())!
+      expect(bar.x).toBeLessThanOrEqual(8)
+      expect(bar.x + bar.width).toBeGreaterThanOrEqual(screen.width - 8)
+      expect(bar.y + bar.height).toBeLessThanOrEqual(screen.height)
+      await expect
+        .poll(async () => {
+          const p = (await picture.boundingBox())!
+          return p.x >= 0 && p.x + p.width <= screen.width && p.y >= 0 && p.y + p.height <= bar.y
+        })
+        .toBe(true)
+    } finally {
+      await close()
+    }
+  })
+
+  test('on a phone a picture’s details open as tabs', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      const bar = page.locator('.bar')
+      // The 3D view is on, as it is by default, and the phone shows the tabs all the same.
+      await expect(bar.getByRole('tab').first()).toBeVisible()
+      await expect(bar.getByRole('button', { name: /^细节/ })).toHaveCount(0)
+      await page.keyboard.press('Enter')
+      await expect(bar.getByRole('tabpanel')).toBeVisible()
+      await expect(page.getByRole('button', { name: '回到画布' })).toHaveCount(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('on a phone every star-menu item is reachable', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await page.locator('.canvas').waitFor()
+      await page.getByRole('button', { name: '菜单' }).tap()
+      const row = page.locator('.unfold')
+      // More icons than fit across the screen: some are reached only by scrolling the row.
+      expect(await row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+      for (const item of await row.getByRole('button').all()) {
+        // As a finger would, the row is scrolled until the icon leads it, where the row settles.
+        await item.evaluate((el) => el.scrollIntoView({ inline: 'start' }))
+        await expect(item).toBeInViewport({ ratio: 1 })
+        const target = await item.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          // Nothing covers it: a finger on its middle lands on it.
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button')
+          return { side: Math.min(box.width, box.height), hit: hit === el }
+        })
+        expect(target.side).toBeGreaterThanOrEqual(44)
+        expect(target.hit).toBe(true)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test('on a phone settings fill the screen and every section is reachable', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await page.locator('.canvas').waitFor()
+      await page.getByRole('button', { name: '菜单' }).tap()
+      await page.getByRole('button', { name: '设置', exact: true }).tap()
+      const card = page.getByRole('dialog', { name: '设置' })
+      const screen = page.viewportSize()!
+      await expect.poll(() => card.boundingBox()).toEqual({ x: 0, y: 0, width: screen.width, height: screen.height })
+      const sections = card.locator('nav').getByRole('button')
+      expect(await sections.count()).toBeGreaterThan(1)
+      for (const section of await sections.all()) {
+        const name = (await section.textContent())!
+        await section.tap()
+        await expect(card.locator('.settings-page:not(.leaving) .settings-head h2')).toHaveText(name)
+      }
+    } finally {
+      await close()
+    }
+  })
+})
+
+test.describe('in a short window', () => {
+  // As short as a phone's screen turned sideways, so the recipe bar docks, while the pointer is a mouse.
+  test.use({ viewport: { width: 1200, height: 480 } })
+
+  test('in a short window the wheel scrolls a docked bar’s tab that does not fit', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      await page.keyboard.press('Enter')
+      const body = page.locator('.bar-dock .detail-body')
+      await expect(body).toBeVisible()
+      expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+      const box = (await body.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.wheel(0, 100)
+      await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    } finally {
+      await close()
+    }
+  })
+
+  test('in a short window the docked bar stays while the canvas is panned', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      const bar = page.locator('.bar-dock .bar')
+      // Marked, the bar tells whether it is the same element afterwards or one mounted again.
+      await bar.evaluate((el: HTMLElement) => (el.dataset.seen = 'yes'))
+      await page.mouse.move(40, 40)
+      await page.mouse.down({ button: 'right' })
+      await page.mouse.move(140, 90, { steps: 5 })
+      await expect(bar).toHaveAttribute('data-seen', 'yes')
+      await page.mouse.up({ button: 'right' })
     } finally {
       await close()
     }

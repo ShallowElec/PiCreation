@@ -84,6 +84,8 @@ export function mount(first: ReactNode) {
     createTextNode: (text: string) => new FakeNode('#text', text),
     addEventListener: () => undefined,
   })
+  // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
   const page = new FakeNode('DIV')
   const root = createRoot(page as unknown as HTMLElement)
   const show = (node: ReactNode) => act(() => root.render(node))
