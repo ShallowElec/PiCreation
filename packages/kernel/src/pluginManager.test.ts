@@ -400,8 +400,11 @@ describe('PluginManager', () => {
     const NET = { net: { hosts: ['api.example.com'], reason: '调用接口' } }
     const WIDER = { ...NET, process: { reason: '运行程序' } }
 
-    /** A folder of version `version` of plugin `acme.tool`, declaring `capabilities` and a page module; returns its path. */
-    async function source(version: string, capabilities: Capabilities): Promise<string> {
+    /**
+     * A folder of version `version` of plugin `acme.tool`, declaring `capabilities` and a page module, and with host
+     * code unless `host` is false; returns its path.
+     */
+    async function source(version: string, capabilities: Capabilities, host = true): Promise<string> {
       const at = join(dir, 'src', version)
       await mkdir(join(at, 'ui'), { recursive: true })
       const manifest = {
@@ -410,7 +413,7 @@ describe('PluginManager', () => {
         version,
         name: '工具',
         engines: { '@picreation/plugin-api': '^0.5.0' },
-        host: 'host.mjs',
+        ...(host ? { host: 'host.mjs' } : {}),
         ui: 'ui/index.js',
         capabilities: { ...capabilities, ui: { reason: '显示面板' } },
       }
@@ -451,6 +454,23 @@ describe('PluginManager', () => {
       expect(plugins.pending('acme.tool').added?.map((l) => l.key)).toEqual(['process'])
     })
 
+    it('an update that adds host code to a plugin allowed without it asks again', async () => {
+      const { plugins } = await start({}, { allowUnlisted: true })
+      await plugins.install(await source('1.0.0', NET, false))
+      await plugins.consent('acme.tool')
+      await plugins.install(await source('2.0.0', NET))
+      expect(stateOf()).toBe('needs-consent')
+      expect(plugins.pending('acme.tool')).toMatchObject({ added: [], addedHost: true })
+    })
+
+    it('a plugin removed and installed again waits for consent again', async () => {
+      const plugins = await allowed()
+      await plugins.remove('acme.tool')
+      await plugins.install(await source('1.0.0', NET))
+      expect(stateOf()).toBe('needs-consent')
+      expect(plugins.pending('acme.tool').added).toBeUndefined()
+    })
+
     it('an update that narrows capabilities keeps the consent', async () => {
       const plugins = await allowed()
       await plugins.install(await source('2.0.0', {}))
@@ -463,7 +483,7 @@ describe('PluginManager', () => {
       await plugins.consent('acme.tool')
       const records = JSON.parse(await readFile(join(dir, 'data', 'trust.json'), 'utf8')) as Record<string, unknown>
       expect(records).toEqual({
-        'acme.tool': { version: '1.0.0', capabilities: { ...NET, ui: { reason: '显示面板' } }, at: expect.any(Number) },
+        'acme.tool': { version: '1.0.0', capabilities: { ...NET, ui: { reason: '显示面板' } }, host: true, at: expect.any(Number) },
       })
     })
 

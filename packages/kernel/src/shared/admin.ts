@@ -61,6 +61,8 @@ export interface PendingConsent {
   capabilities: CapabilityLine[]
   /** What a new version adds to what the user allowed before; absent when nothing was allowed yet. */
   added?: CapabilityLine[]
+  /** With `added`: whether the new version brings host code where the version allowed before had none. */
+  addedHost?: boolean
   /** Fixed lines on what a plugin can do whatever it declares, and that no catalog review saw it. */
   notices: string[]
 }
@@ -69,13 +71,16 @@ export interface PendingConsent {
  * `pending` as the shell's native dialog and the CLI put it: a question, then one line per capability to allow (only
  * what was added, for a new version) and the notices.
  */
-export function consentText({ plugin, capabilities, added, notices }: PendingConsent): { question: string; lines: string[] } {
-  const asked = added ?? capabilities
+export function consentText({ plugin, capabilities, added, addedHost, notices }: PendingConsent): {
+  question: string
+  lines: string[]
+} {
+  const asked = [...(addedHost ? ['运行插件自带的代码'] : []), ...(added ?? capabilities).map((l) => `${l.text}（${l.reason}）`)]
   return {
     question: added
       ? `插件「${plugin.name}」${plugin.version}（${plugin.id}）需要更多权限，允许吗？`
       : `允许运行插件「${plugin.name}」${plugin.version}（${plugin.id}）？`,
-    lines: [...(asked.length ? asked.map((l) => `${l.text}（${l.reason}）`) : ['没有声明额外的能力']), ...notices],
+    lines: [...(asked.length ? asked : ['没有声明额外的能力']), ...notices],
   }
 }
 
@@ -92,11 +97,11 @@ export const ADMIN_CALLS = {
   'remote.get': call('manage').returns<RemoteState>(),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
   'remote.set': call('manage', remoteSettingsSchema.partial()).returns<RemoteState>(),
-  /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   /** What installed plugin `id` waits for the user to allow; refused when it waits for nothing. */
   'plugins.pending': call('manage', pluginId).returns<PendingConsent>(),
   /** Allows plugin `id` what its manifest declares now, never what the caller says, and starts it. */
   'plugins.consent': call('manage', pluginId).returns(),
+  /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('manage', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]
   >(),

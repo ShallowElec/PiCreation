@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { acceptsAdmin, adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { consentText } from './shared/admin'
 import type { Session } from './shared/api'
 
 it.each([
@@ -21,6 +22,12 @@ it.each([
   ['127.0.0.1', undefined, false],
 ])('accepts the admin channel only from loopback with the secret: %s with %s', (peer, authorization, accepted) => {
   expect(acceptsAdmin(peer, authorization, 's3cret')).toBe(accepted)
+})
+
+it('consent text for a new version that brings host code lists that first', () => {
+  const plugin = { id: 'acme.tool', name: '工具', version: '2.0.0' }
+  const notices = ['代码插件以你的权限运行，不是沙箱']
+  expect(consentText({ plugin, capabilities: [], added: [], addedHost: true, notices }).lines).toEqual(['运行插件自带的代码', ...notices])
 })
 
 describe('the tokens, pair and plugins CLI', () => {

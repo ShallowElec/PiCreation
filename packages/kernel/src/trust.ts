@@ -1,17 +1,28 @@
 /**
- * What the user allowed each plugin they installed: `<data>/trust.json`, `{[id]: {version, capabilities, at}}`, kept
- * apart from the preferences, which pages change. Only `grant` writes it, and only the admin channel's
- * `plugins.consent` calls that, after the user confirmed natively or in a terminal. Built-in plugins and `--plugins`
- * folders are trusted without a record: the plugin manager never asks this about them.
+ * What the user allowed each plugin they installed: `<data>/trust.json`, `{[id]: {version, capabilities, host, at}}`,
+ * kept apart from the preferences, which pages change. `host` says whether the user allowed host code, which is not a
+ * capability but runs with the user's rights. Only `grant` adds a record, and only the admin channel's
+ * `plugins.consent` calls that, after the user confirmed natively or in a terminal; `revoke` drops one when the plugin
+ * is removed. Built-in plugins and `--plugins` folders are trusted without a record: the plugin manager never asks
+ * this about them.
  */
 import { readFile } from 'node:fs/promises'
 import { addedCapabilities, capabilitiesSchema, capabilityLines, type CapabilityLine, type Manifest } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 
-const recordsSchema = z.record(z.string(), z.strictObject({ version: z.string(), capabilities: capabilitiesSchema, at: z.number() }))
+const recordsSchema = z.record(
+  z.string(),
+  z.strictObject({ version: z.string(), capabilities: capabilitiesSchema, host: z.boolean(), at: z.number() }),
+)
 
 type Records = z.output<typeof recordsSchema>
+
+/** What the user is asked to allow: capabilities, and whether the plugin's host code is asked for. */
+export interface Asked {
+  capabilities: CapabilityLine[]
+  host: boolean
+}
 
 export class Trust {
   readonly #file: string
@@ -48,15 +59,17 @@ export class Trust {
 
   /**
    * What the user must allow before `manifest`'s plugin runs, or null when their consent stands: every capability
-   * when nothing was allowed yet (empty for a plugin that declares none, which still runs code), and afterwards only
-   * what the manifest adds to what was allowed. A narrower manifest keeps the consent.
+   * and its host code when nothing was allowed yet (no capabilities for a plugin that declares none, which still
+   * runs), and afterwards only what the manifest adds to what was allowed, host code among it. A narrower manifest
+   * keeps the consent.
    */
-  needsConsent(manifest: Manifest): CapabilityLine[] | null {
+  needsConsent(manifest: Manifest): Asked | null {
     const record = this.#loaded()[manifest.id]
     const capabilities = manifest.capabilities ?? {}
-    if (!record) return capabilityLines(capabilities)
-    const added = capabilityLines(addedCapabilities(record.capabilities, capabilities))
-    return added.length ? added : null
+    const host = manifest.host !== undefined
+    if (!record) return { capabilities: capabilityLines(capabilities), host }
+    const added = { capabilities: capabilityLines(addedCapabilities(record.capabilities, capabilities)), host: host && !record.host }
+    return added.capabilities.length || added.host ? added : null
   }
 
   /** Whether the user allowed some version of plugin `id` before. */
@@ -64,9 +77,20 @@ export class Trust {
     return id in this.#loaded()
   }
 
-  /** Records that the user allowed `manifest`'s capabilities as they are now. */
+  /** Records that the user allowed `manifest`'s capabilities and host code as they are now. */
   async grant(manifest: Manifest, at = Date.now()): Promise<void> {
-    const next = { ...this.#loaded(), [manifest.id]: { version: manifest.version, capabilities: manifest.capabilities ?? {}, at } }
+    const record = { version: manifest.version, capabilities: manifest.capabilities ?? {}, host: manifest.host !== undefined, at }
+    await this.#write({ ...this.#loaded(), [manifest.id]: record })
+  }
+
+  /** Forgets what the user allowed plugin `id`, so a later install under that id, from whoever, is asked about anew. */
+  async revoke(id: string): Promise<void> {
+    if (!this.known(id)) return
+    const { [id]: _, ...rest } = this.#loaded()
+    await this.#write(rest)
+  }
+
+  async #write(next: Records): Promise<void> {
     await writeAtomic(this.#file, JSON.stringify(next, null, 2), 0o600)
     this.#records = next
   }

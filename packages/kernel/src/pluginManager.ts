@@ -41,7 +41,7 @@ import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
-import { Trust } from './trust'
+import { Trust, type Asked } from './trust'
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
 const MAX_EVENT_BYTES = 256 * 1024
@@ -167,7 +167,7 @@ export class PluginManager {
   readonly #gates = new Map<string, EventGate>()
   readonly #trust: Trust
   /** The installed plugins that wait for the user's consent, with what to allow, from the last look. */
-  #pending = new Map<string, CapabilityLine[]>()
+  #pending = new Map<string, Asked>()
 
   constructor(options: PluginManagerOptions) {
     this.#o = options
@@ -361,8 +361,8 @@ export class PluginManager {
     // Only what the user installed waits: built-in plugins come with the app, and `--plugins` folders are named at start.
     this.#pending = new Map(
       plugins.flatMap(({ manifest, dir }) => {
-        const lines = dirname(dir) === this.#installed ? this.#trust.needsConsent(manifest) : null
-        return lines ? [[manifest.id, lines] as const] : []
+        const asked = dirname(dir) === this.#installed ? this.#trust.needsConsent(manifest) : null
+        return asked ? [[manifest.id, asked] as const] : []
       }),
     )
     const off = new Set(prefs.value.disabledPlugins)
@@ -684,14 +684,14 @@ export class PluginManager {
    */
   pending(id: string): PendingConsent {
     const found = this.#found.find((p) => p.manifest.id === id)
-    const lines = this.#pending.get(id)
-    if (!found || !lines) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
+    const asked = this.#pending.get(id)
+    if (!found || !asked) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
     const { manifest } = found
     const shown = (all: CapabilityLine[]) => all.map((l) => ({ ...l, reason: plain(l.reason, 200) }))
     return {
       plugin: { id, name: plain(manifest.name, 64), version: manifest.version },
       capabilities: shown(capabilityLines(manifest.capabilities ?? {})),
-      ...(this.#trust.known(id) ? { added: shown(lines) } : {}),
+      ...(this.#trust.known(id) ? { added: shown(asked.capabilities), addedHost: asked.host } : {}),
       notices: [
         ...(manifest.host ? ['代码插件以你的权限运行，不是沙箱'] : []),
         ...(manifest.capabilities?.ui ? ['插件界面在页面里运行，拥有与应用相同的全部权限，远程连接的每个浏览器也会运行它'] : []),
@@ -726,6 +726,8 @@ export class PluginManager {
       this.#closeGate(id)
       await this.#stopHost(id, host)
       await this.#o.envs.uninstalled(id)
+      // Before the files go: should deleting fail, the plugin left behind waits for consent rather than keeping it.
+      await this.#trust.revoke(id)
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()
       await this.#start()
