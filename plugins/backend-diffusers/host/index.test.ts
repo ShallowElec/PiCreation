@@ -28,6 +28,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     if (params.prompt === 'wait') waiting = id
     else send({ id, result: { seed: 9, width: params.width, height: params.height, reserved: 5 } })
   }
+  if (method === 'generate_video') {
+    note('video ' + params.model.cls + ' ' + params.frames + ' ' + params.ffmpeg)
+    send({ id, result: { seed: 9, width: params.width, height: params.height, frames: params.frames, fps: params.fps, reserved: 5 } })
+  }
   if (method === 'cancel') {
     send({ id, result: {} })
     if (params.id === waiting) send({ id: waiting, error: { code: 'cancelled', message: 'cancelled' } })
@@ -99,17 +103,25 @@ const changed = (b: Backend) =>
     })
   })
 
-/** The backend the plugin registers with a context holding one SDXL model and `env`, once its catalog has looked at `env`. */
-async function backend(env: Env): Promise<Backend> {
+/**
+ * The backend the plugin registers with a context holding `library` (one SDXL model unless given) and `env`, once its
+ * catalog has looked at `env`.
+ */
+async function backend(env: Env, library: ModelEntry[] = [MODEL]): Promise<Backend> {
   let registered: Backend | null = null
   const context: Partial<PluginContext> = {
     id: 'picreation.backend-diffusers',
     dataDir: join(dir, 'data'),
     log: () => {},
     backends: { register: (b) => (registered = b) },
-    models: { dir, list: () => [MODEL], find: () => [], onChange: () => () => {}, register: () => Promise.resolve(), classify: () => {} },
+    models: { dir, list: () => library, find: () => [], onChange: () => () => {}, register: () => Promise.resolve(), classify: () => {} },
     process: processes,
     gpu,
+    components: {
+      need: (id) => Promise.resolve(`/components/${id}`),
+      env: () => Promise.resolve({}),
+      provide: () => {},
+    },
     python: {
       ready: async () => {
         if (env.python instanceof Error) throw env.python
@@ -154,6 +166,17 @@ const request = (prompt: string): GenerateRequest => ({
   height: 512,
   dir,
 })
+/** Resolves once the backend's catalog offers model `id`. */
+const offered = (b: Backend, id: string) =>
+  new Promise<void>((resolve) => {
+    const look = () => {
+      if (!b.catalog().models.some((m) => m.id === id)) return
+      off()
+      resolve()
+    }
+    const off = b.onCatalog(look)
+    look()
+  })
 const noted = async () => (await readFile(notes, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean)
 
 describe('the diffusers backend', () => {
@@ -254,5 +277,35 @@ describe('the diffusers backend', () => {
     await backend(installed())
     await gpu.free()
     expect(await noted()).toEqual([])
+  })
+
+  it('makes 5 s of a Wan folder into a video of 81 frames with its poster in the request folder, encoded with the app’s ffmpeg', async () => {
+    const wan = join(dir, 'wan')
+    await mkdir(wan)
+    await writeFile(join(wan, 'model_index.json'), JSON.stringify({ _class_name: 'WanPipeline' }))
+    const folder: ModelEntry = { ...MODEL, id: `path:${wan}`, path: wan, kind: 'video', architecture: 'wan', format: 'folder' }
+    const b = await backend(installed(), [MODEL, folder])
+    await offered(b, wan)
+    expect(b.catalog().models.find((m) => m.id === wan)).toMatchObject({ capabilities: ['text-to-video'], limits: { fps: [16] } })
+    const made = await b.generate(
+      { ...request('a ferret'), kind: 'video', model: wan, width: 832, height: 480, duration: 5, fps: 16 },
+      job(),
+    )
+    expect(made).toEqual({
+      seed: 9,
+      outputs: [
+        {
+          kind: 'video',
+          file: join(dir, 'video.mp4'),
+          mime: 'video/mp4',
+          width: 832,
+          height: 480,
+          duration: 81 / 16,
+          fps: 16,
+          poster: join(dir, 'poster.png'),
+        },
+      ],
+    })
+    expect(await noted()).toEqual(['start env-a', 'video WanPipeline 81 /components/ffmpeg'])
   })
 })

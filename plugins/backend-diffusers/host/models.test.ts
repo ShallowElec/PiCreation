@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { classifyModel } from '@picreation/kernel/testing'
 import type { ModelEntry, ModelFamily } from '@picreation/plugin-api'
 import { choicesFrom, RULES } from './models.ts'
+import { videoRow } from './video.ts'
 
 const entry = (rest: Partial<ModelEntry>): ModelEntry => ({
   id: 'path:/m',
@@ -107,5 +108,40 @@ describe('the models the server can load', () => {
   it('says what memory Qwen-Image-Edit needs, which is more than a graphics card holds', () => {
     const [model] = choicesFrom([entry({ architecture: 'qwen-image-edit', format: 'folder', size: 54 * 2 ** 30 })]).models
     expect(model!.note).toBe('Qwen-Image-Edit · 54.0 GB · 需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢')
+  })
+
+  describe('video folders', () => {
+    const wan = videoRow({ index: { _class_name: 'WanPipeline' }, transformer: { num_attention_heads: 12 } })
+    const folder = (rest: Partial<ModelEntry> = {}) => entry({ kind: 'video', format: 'folder', architecture: 'wan', ...rest })
+
+    it('offers a Wan 2.1 folder as a video model with its frame rate and sizes, saying it loads in parts when short of memory', () => {
+      const [model] = choicesFrom([folder()], new Map([['/m', wan]])).models
+      expect(model).toEqual({
+        id: '/m',
+        name: 'm',
+        tiers: ['standard'],
+        note: 'Wan 2.1 · 2.0 GB · 显存不足时自动分批加载',
+        capabilities: ['text-to-video'],
+        limits: {
+          sizes: [
+            { width: 832, height: 480 },
+            { width: 480, height: 832 },
+          ],
+          fps: [16],
+          durations: [1, 2, 3, 4, 5],
+        },
+        file: '/m',
+        family: 'wan',
+      })
+    })
+
+    it.each<[string, ModelEntry, ReturnType<typeof videoRow> | undefined]>([
+      ['whose configs are not read yet', folder(), undefined],
+      ['whose pipeline is not one the server runs', folder(), null],
+      ['as a single file', folder({ format: 'safetensors' }), wan],
+    ])('offers no video model %s', (_, m, row) => {
+      const videos = row === undefined ? new Map() : new Map([['/m', row]])
+      expect(choicesFrom([m], videos).models).toEqual([])
+    })
   })
 })
