@@ -9,6 +9,10 @@
  * - A picture past the most the model draws in one call goes in overlapping tiles, each starting from the tiles already
  *   put back and faded into them, so no seam shows.
  *
+ * An instruction edit (`instruct`) goes the same way to a model that changes a picture as words say: it gets the region
+ * as a reference picture rather than one to redraw from, so it never goes in tiles, and since such a model drifts in
+ * identity and tone even where nothing was asked, what it draws is blended back through the mask like a redraw.
+ *
  * The plan of engine calls is computed apart from running them, so an estimate counts exactly the calls a run makes.
  */
 import type { Cost, Limits, Progress } from '@picreation/plugin-api'
@@ -68,28 +72,53 @@ export function redrawPlan(input: Size, mask: Box | null, limits: EngineLimits):
     // nothing, and drawing it smaller loses the detail an upscale is for.
     return fits(size) ? [{ box, size }] : tiles(box, limits)
   }
+  const box = around(input, mask)
+  const scale = scaleOf(box, limits)
+  if (scale < MIN_SCALE) return tiles(box, limits)
+  return [{ box, size: drawnSize(box, scale, limits) }]
+}
+
+/** The part of a picture of `input`'s size an engine draws for `mask`: the mask's box and what surrounds it. */
+function around(input: Size, mask: Box): Box {
   // The engine sees what surrounds the mask, so what it draws fits in: a third of the region on each side, at least 64.
   const pad = Math.max(64, Math.round(Math.min(mask.width, mask.height) / 3))
   const [x, y] = [Math.max(0, mask.x - pad), Math.max(0, mask.y - pad)]
-  const box = {
+  return {
     x,
     y,
     width: Math.min(input.width, mask.x + mask.width + pad) - x,
     height: Math.min(input.height, mask.y + mask.height + pad) - y,
   }
+}
+
+/**
+ * How far `box` is scaled to be drawn in one call: toward the native size when it is smaller (4× at most), 1 while it
+ * is within the limits, and down to them when it is past.
+ */
+function scaleOf(box: Size, limits: EngineLimits): number {
   const area = box.width * box.height
-  const scale = Math.min(
+  return Math.min(
     Math.max(1, Math.min(MAX_SCALE, Math.sqrt(limits.native / area))),
     limits.maxSide / Math.max(box.width, box.height),
     Math.sqrt(limits.maxPixels / area),
   )
-  if (scale < MIN_SCALE) return tiles(box, limits)
+}
+
+/** `box` drawn at `scale`: at its own size rounded up onto the grid when it is not scaled and that fits, else see `scaledSize`. */
+function drawnSize(box: Size, scale: number, limits: EngineLimits): Size {
+  const onGrid = (n: number) => Math.max(limits.grid, Math.ceil(n / limits.grid) * limits.grid)
   const whole = { width: onGrid(box.width), height: onGrid(box.height) }
-  if (scale === 1 && fits(whole)) return [{ box, size: whole }]
+  const fits = whole.width <= limits.maxSide && whole.height <= limits.maxSide && whole.width * whole.height <= limits.maxPixels
+  return scale === 1 && fits ? whole : scaledSize(box, scale, limits)
+}
+
+/** `box` scaled by `scale` onto the grid: to the nearest size there, or the one below where that is past the limits. */
+function scaledSize(box: Size, scale: number, limits: EngineLimits): Size {
+  const fits = (s: Size) => s.width <= limits.maxSide && s.height <= limits.maxSide && s.width * s.height <= limits.maxPixels
   const round = (n: number) => Math.max(limits.grid, Math.round((n * scale) / limits.grid) * limits.grid)
   const floor = (n: number) => Math.max(limits.grid, Math.floor((n * scale) / limits.grid) * limits.grid)
   const size = { width: round(box.width), height: round(box.height) }
-  return [{ box, size: fits(size) ? size : { width: floor(box.width), height: floor(box.height) } }]
+  return fits(size) ? size : { width: floor(box.width), height: floor(box.height) }
 }
 
 /**
@@ -112,7 +141,7 @@ function tiles(area: Box, limits: EngineLimits): Pass[] {
 }
 
 /** The box of what `mask` redraws: its pixels that are not black. Null when it redraws nothing. */
-function maskBox(mask: Bitmap): Box | null {
+export function maskBox(mask: Bitmap): Box | null {
   let [left, top, right, bottom] = [mask.width, mask.height, -1, -1]
   for (let y = 0; y < mask.height; y++) {
     for (let x = 0; x < mask.width; x++) {
@@ -267,4 +296,105 @@ async function drawPass(
     top: overlap('y', 'height', 'x', 'width'),
   })
   return drawn
+}
+
+/** An instruction edit's one engine call, and when it draws the region smaller than it is, a note that says so. */
+export interface InstructPlan {
+  pass: Pass
+  note?: string
+}
+
+/**
+ * The engine call that edits a picture of `input`'s size as an instruction says: all of it when `mask` (the box of
+ * what the mask changes) is null, else that box and the context around it. A model with a list of `sizes` draws at the
+ * one nearest the region's shape, and of those the one nearest the size it would draw otherwise: the region scaled as
+ * a masked redraw scales it. Past the model's limits the region is drawn smaller rather than in tiles, as each tile's
+ * call would change what it shows by the words alone. A blocker instead when the picture is too large to make at all.
+ */
+export function instructPlan(input: Size, mask: Box | null, limits: EngineLimits, sizes: Size[] = []): InstructPlan | string {
+  const blocker = sizeBlocker(input)
+  if (blocker) return blocker
+  const box = mask ? around(input, mask) : { x: 0, y: 0, ...input }
+  const scale = scaleOf(box, limits)
+  const size = nearest(sizes, { width: box.width * scale, height: box.height * scale }) ?? drawnSize(box, scale, limits)
+  // Smaller than the region rounded down onto the grid is a real loss; a few pixels less is the grid's rounding.
+  const floor = (n: number) => Math.max(limits.grid, Math.floor(n / limits.grid) * limits.grid)
+  if (size.width * size.height >= floor(box.width) * floor(box.height)) return { pass: { box, size } }
+  return { pass: { box, size }, note: `模型一次画不了这么大，会按 ${size.width}×${size.height} 修改再放大回去，细节会少一些` }
+}
+
+/** Shapes within this much (as the log of their ratio) are one shape: a model's listed sizes are rounded to a grid. */
+const SAME_SHAPE = 0.01
+
+/** Of `sizes`, the one nearest `wanted`'s shape, and of those the nearest in pixels; undefined when there are none. */
+function nearest(sizes: Size[], wanted: Size): Size | undefined {
+  const shape = (s: Size) => Math.abs(Math.log(s.width / s.height / (wanted.width / wanted.height)))
+  const pixels = (s: Size) => Math.abs(Math.log((s.width * s.height) / (wanted.width * wanted.height)))
+  return sizes.reduce<Size | undefined>((best, s) => {
+    if (!best) return s
+    const d = shape(s) - shape(best)
+    return d < -SAME_SHAPE || (d <= SAME_SHAPE && pixels(s) < pixels(best)) ? s : best
+  }, undefined)
+}
+
+/**
+ * One call of a model that edits from an instruction: `reference` changed as `ask.prompt` says, asked for at `size`.
+ * The picture it answers may be of another size, as some models choose their own.
+ */
+export type InstructEngine = (
+  reference: Bitmap,
+  size: Size,
+  ask: Pick<EngineAsk, 'prompt' | 'seed'>,
+  progress: (p: Progress) => void,
+) => Promise<Redrawn>
+
+export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
+  input: Bitmap
+  /** What may change, white over black and `input`'s size, mixing between where gray; null lets all of it change. */
+  mask: Bitmap | null
+  /** How many different pictures to draw, each with the next seed; one when left out. */
+  count?: number
+}
+
+/** `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks; see `instructPlan`. */
+export async function instruct(
+  spec: InstructSpec,
+  tools: {
+    codec: Codec
+    engine: InstructEngine
+    limits: EngineLimits
+    sizes?: Size[]
+    progress(p: Progress & { fraction: number }): void
+  },
+): Promise<Redrawn[]> {
+  const { input, mask, count = 1 } = spec
+  if (mask && (mask.width !== input.width || mask.height !== input.height)) {
+    throw new Error(`遮罩是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
+  }
+  const painted = mask && maskBox(mask)
+  // A mask that lets nothing through changes nothing, as with a redraw.
+  if (mask && !painted) return Array.from({ length: count }, () => ({ bitmap: { ...input, data: new Uint8Array(input.data) } }))
+  const plan = instructPlan(input, painted, tools.limits, tools.sizes)
+  if (typeof plan === 'string') throw new Error(plan)
+  const { box, size } = plan.pass
+  const resize = (b: Bitmap, to: Size) =>
+    b.width === to.width && b.height === to.height ? Promise.resolve(b) : tools.codec.resize(b, to.width, to.height)
+  const kept = crop(input, box)
+  const reference = await resize(kept, size)
+  const blendMask = mask && crop(mask, box)
+  const variants: Redrawn[] = []
+  for (let i = 0; i < count; i++) {
+    const seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
+    const progress = (p: Progress) => tools.progress({ ...p, fraction: (i + Math.max(0, Math.min(1, p.fraction ?? 0))) / count })
+    const drawn = await tools.engine(reference, size, { prompt: spec.prompt, seed }, progress)
+    const back = await resize(drawn.bitmap, box)
+    let bitmap = back
+    if (blendMask) {
+      bitmap = { ...input, data: new Uint8Array(input.data) }
+      paste(bitmap, blend(kept, matchTone(kept, back, blendMask), blendMask), box, { left: 0, top: 0 })
+    }
+    const used = drawn.seed ?? seed
+    variants.push({ bitmap, ...(used === null ? {} : { seed: used }), ...(drawn.cost ? { cost: drawn.cost } : {}) })
+  }
+  return variants
 }

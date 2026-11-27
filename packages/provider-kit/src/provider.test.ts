@@ -183,6 +183,15 @@ describe('a provider definition', () => {
     expect(fake.received.map((r) => r.url.pathname)).toEqual(['/v1/cutout', '/v1/images'])
   })
 
+  it('an instruct-edit request sends the picture as a reference', async () => {
+    // A model that edits from an instruction but is not offered for following references in a generation.
+    const editor = { ...definition.models[0], uses: { 'instruct-edit': { operation: 'image' } } }
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': picture })
+    const backend = createProvider({ ...definition, models: [editor] }, {}, fake)
+    await runOn(backend, { model: 'pic', task: 'instruct-edit', references: [await inputPicture()] })
+    expect(fake.received[0]?.json).toMatchObject({ refs: [{ data: expect.stringMatching(/^data:image\/png;base64,/) as unknown }] })
+  })
+
   /** `definition` with a video upscale whose request carries the video and a `factor` of the request's own. */
   const upscaler = async (routes: Routes) => {
     const clip = { id: 'clip', name: 'Clip', params: { quality: 'high' }, uses: { 'video-upscale': { operation: 'upscale' } } }

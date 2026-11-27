@@ -3,7 +3,7 @@
 A backend for OpenAI's GPT Image models, `gpt-image-2.6-flare` (fast) and `gpt-image-2.6-sunburst` (precise editing), at the low, medium and high quality OpenAI offers. The definition is `provider.json`.
 
 - Making a picture: `POST https://api.openai.com/v1/images/generations` (JSON), answered at once with the picture as base64.
-- Redrawing, inpainting and following reference pictures: `POST /v1/images/edits` (multipart), with the picture to redraw first among `image[]` and the mask as a PNG that is transparent where the picture changes, which the kit makes from the app's mask.
+- Redrawing, inpainting, following reference pictures and editing a picture by an instruction: `POST /v1/images/edits` (multipart), with the picture to redraw first among `image[]` and the mask as a PNG that is transparent where the picture changes, which the kit makes from the app's mask.
 
 The cost recorded comes from the answer's `usage`: text input at $5, image input at $8 and output at $30 per million tokens. OpenAI publishes no price per picture for the 2.6 models, so the estimate before a run uses gpt-image-2's per-picture prices, the closest it publishes.
 

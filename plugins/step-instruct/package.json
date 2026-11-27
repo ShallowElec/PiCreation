@@ -1,0 +1,15 @@
+{
+  "name": "@picreation/plugin-step-instruct",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The edit step that changes a picture as an instruction says, all of it or only a painted region.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

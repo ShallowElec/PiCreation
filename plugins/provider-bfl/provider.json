@@ -25,9 +25,15 @@
           { "width": 2048, "height": 2048 }
         ]
       },
-      "price": [{ "first": 0.03, "amount": 0.015, "per": "megapixel" }],
+      "price": [
+        { "first": 0.045, "amount": 0.03, "per": "megapixel", "when": { "capability": "instruct-edit" } },
+        { "first": 0.03, "amount": 0.015, "per": "megapixel" }
+      ],
       "params": { "sized": true },
-      "uses": { "text-to-image": { "operation": "flux" } }
+      "uses": {
+        "text-to-image": { "operation": "flux" },
+        "instruct-edit": { "operation": "flux", "params": { "edit": true } }
+      }
     },
     {
       "id": "flux-pro-1.1",
@@ -52,8 +58,12 @@
       "note": "按描述修改一张输入图片",
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
-      "params": { "kontext": true },
-      "uses": { "image-to-image": { "operation": "flux" }, "references": { "operation": "flux" } }
+      "params": { "kontext": true, "edit": true },
+      "uses": {
+        "image-to-image": { "operation": "flux" },
+        "references": { "operation": "flux" },
+        "instruct-edit": { "operation": "flux" }
+      }
     },
     {
       "id": "flux-pro-1.0-fill",
@@ -74,7 +84,7 @@
           "seed": "{{seed}}",
           "width": { "$if": "params.sized", "then": "{{width}}" },
           "height": { "$if": "params.sized", "then": "{{height}}" },
-          "input_image": { "$if": "params.kontext", "then": "{{input.base64}}" },
+          "input_image": { "$if": "params.edit", "then": "{{input.base64}}" },
           "aspect_ratio": { "$if": "params.kontext", "then": "{{aspect}}" },
           "image": { "$if": "params.fill", "then": "{{init.base64}}" },
           "mask": { "$if": "params.fill", "then": "{{mask.base64}}" },

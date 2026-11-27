@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
-import { fakeProvider, inputPicture, png, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import { fakeProvider, inputPicture, png, requestFor, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
 import definition from '../provider.json' with { type: 'json' }
 import credits from './fixtures/credits.json' with { type: 'json' }
 import moderated from './fixtures/moderated.json' with { type: 'json' }
@@ -52,6 +52,30 @@ describe('Black Forest Labs', () => {
       image: expect.stringMatching(/^iVBOR/) as unknown,
       mask: expect.stringMatching(/^iVBOR/) as unknown,
     })
+  })
+
+  it.each([
+    ['FLUX.2 [pro], at the size asked', 'flux-2-pro', { width: 1344, height: 768 }],
+    ['Kontext [pro], at the shape asked', 'flux-kontext-pro', { aspect_ratio: '16:9' }],
+  ])('edits a picture by an instruction with %s, sending it as the input image', async (_, model, size) => {
+    const backend = await bfl(job(model))
+    await runOn(backend, { model, task: 'instruct-edit', width: 1344, height: 768, seed: 3, references: [await inputPicture()] })
+    expect(fake.received[0]?.json).toEqual({
+      prompt: 'a lighthouse at dusk',
+      seed: 3,
+      input_image: expect.stringMatching(/^iVBOR/) as unknown,
+      ...size,
+      output_format: 'png',
+    })
+  })
+
+  it.each([
+    ['1 MP', 1024, 1024, 0.045],
+    ['4 MP', 2048, 2048, 0.135],
+  ])('estimates a FLUX.2 [pro] instruct edit of %s with its input picture at the output size', async (_, width, height, amount) => {
+    const backend = await bfl({})
+    const request = await requestFor({ model: 'flux-2-pro', task: 'instruct-edit', width, height, references: [await inputPicture()] })
+    expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'USD' } })
   })
 
   it('sends requests to the region the credentials name', async () => {
