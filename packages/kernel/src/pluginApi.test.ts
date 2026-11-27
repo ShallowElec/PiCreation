@@ -337,23 +337,26 @@ describe('context.python at the facade', () => {
     let python: string | null = null
     let built = false
     const state = (): EnvInfo['state'] => (python ? 'ready' : problem && built ? 'failed' : 'absent')
+    const list = (): EnvInfo[] => [
+      {
+        plugin: 'test.a',
+        id: 'torch',
+        name: 'Torch 运行环境',
+        state: state(),
+        previous: false,
+        ...(built && problem ? { problem } : {}),
+      },
+    ]
     return {
       settled: async () => {},
-      list: (): EnvInfo[] => [
-        {
-          plugin: 'test.a',
-          id: 'torch',
-          name: 'Torch 运行环境',
-          state: state(),
-          previous: false,
-          ...(built && problem ? { problem } : {}),
-        },
-      ],
+      list,
+      info: (plugin: string, id: string) => list().find((e) => e.plugin === plugin && e.id === id),
       python: () => python,
       install: async () => {
         built = true
         if (!problem) python = PYTHON
       },
+      derive: async () => ({ added: [] }),
     }
   }
 

@@ -24,6 +24,15 @@
       }
     ],
     "settings": {
+      "nodeSources": {
+        "type": "choice",
+        "title": "节点包来源",
+        "description": "节点包都是 Python 代码，会以你的权限运行。Comfy Registry 上的节点包上架前经过扫描；GitHub 上的没有，只能按提交安装。",
+        "options": [
+          { "value": "registry", "title": "只用 Comfy Registry" },
+          { "value": "github", "title": "也允许 GitHub" }
+        ]
+      },
       "workflows": {
         "type": "folders",
         "title": "工作流文件夹",

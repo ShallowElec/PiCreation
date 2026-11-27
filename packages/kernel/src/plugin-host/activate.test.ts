@@ -30,7 +30,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   events: { emit: () => {} },
   components: { need: async () => '', env: async () => ({}) },
   gpu: { devices: async () => [], acquire: async () => ({ release: () => {} }), onReclaim: () => () => {}, holding: () => {} },
-  python: { ready: async () => '', install: async () => {}, onChange: () => () => {} },
+  python: { ready: async () => '', install: async () => {}, derive: async () => ({ added: [] }), onChange: () => () => {} },
   models: { dir, list: () => [], find: () => [], onChange: () => () => {}, register: async () => {}, classify: () => {} },
   downloads: { enqueue: async () => '', finished: async () => {}, list: () => [], onProgress: () => () => {}, cancel: () => {} },
   net: {

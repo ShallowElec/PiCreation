@@ -10,6 +10,12 @@
  * envs/<plugin>/<id>.json names the active one and the one before it, kept for rollback; older ones are deleted.
  * Every uv call shares one cache (uv links from it, so a second environment with PyTorch costs little disk) and the
  * app's one Python, and reads none of the user's uv settings.
+ *
+ * A plugin can derive an environment from one of its own with more requirements, such as ComfyUI's node packs: a
+ * project of the base's exact pins and the requirements is locked into <base>+<name>/ and built like any other, so the
+ * base is never changed and a requirement that would move one of its pins is refused with uv's reason. A derived
+ * environment lives only as long as the base environment it was locked from; the two derived last are kept, and those
+ * the plugin says a server of its still runs from.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -76,6 +82,8 @@ interface Pointer {
   previous?: string
   /** The user rolled back to `active`: it stays in use even when the plugin's lock has moved on since. */
   chosen?: boolean
+  /** The ids of the environments derived from `active`, the newest first. */
+  derived?: string[]
 }
 
 interface Job {
@@ -93,6 +101,8 @@ type Outcome = 'ready' | 'failed' | 'cancelled'
 interface Env {
   plugin: string
   spec: EnvSpec
+  /** The environment this one is derived from; the base's own folder holds its project. */
+  base?: Env
   project: string
   /** SHA-256 of the plugin's uv.lock as last read. */
   lock: string
@@ -112,11 +122,15 @@ interface Env {
 }
 
 const MARKER = 'picreation.json'
+/** The index uv resolves from unless a package's pin names another. */
+const PYPI = 'https://pypi.org/simple'
+/** How many derived environments of a base are kept besides those still run from: the new one and the one before. */
+const DERIVED_KEPT = 2
 const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
-const isEnvDir = (id: string, name: string) => new RegExp(`^${id}-[0-9a-f]{12}$`).test(name)
+const isEnvDir = (id: string, name: string) => name.startsWith(`${id}-`) && /^[0-9a-f]{12}$/.test(name.slice(id.length + 1))
 const pythonIn = (dir: string) => (process.platform === 'win32' ? join(dir, 'Scripts', 'python.exe') : join(dir, 'bin', 'python'))
 
 const defaultSpawn: Spawner = (command, args, env) => spawn(command, args, { env, windowsHide: true })
@@ -228,6 +242,67 @@ function partition(exported: string, locked: Map<string, string>): Map<string, s
   return groups
 }
 
+/** A pin of an export without its hashes: the derived lock records them anew, from whichever index serves the file. */
+const pinOf = (requirement: string) => requirement.replace(/\s+--hash=\S+/g, '').trim()
+
+/** TOML's basic strings take JSON's escapes. */
+const toml = (value: string) => JSON.stringify(value)
+
+/**
+ * The pyproject.toml of an environment derived from a base whose pins, by the index each is locked to, are `pinned`:
+ * those pins exactly, so nothing added can move one, and `requirements`. A pin from an index other than PyPI is taken
+ * only from that index, as PyPI has another build under the same name (PyTorch's CUDA builds). `url` is the address
+ * to resolve each index from.
+ */
+function derivedProject(python: string, pinned: Map<string, string[]>, requirements: string[], url: (index: string) => string): string {
+  const others = [...pinned.keys()].filter((index) => index !== PYPI)
+  const sources = new Map<string, string[]>()
+  for (const [i, index] of others.entries())
+    for (const pin of pinned.get(index)!) {
+      const name = normalize(/^[A-Za-z0-9][\w.-]*/.exec(pin)![0])
+      const marker = /;\s*(.+)$/.exec(pin)?.[1]
+      sources.set(name, [...(sources.get(name) ?? []), `{ index = "index-${i + 1}"${marker ? `, marker = ${toml(marker)}` : ''} }`])
+    }
+  const lines = [
+    '# Made by PiCreation: the pins of the environment this one is derived from, and the requirements added to them.',
+    '[project]',
+    'name = "picreation-derived"',
+    'version = "0"',
+    `requires-python = "==${python}.*"`,
+    'dependencies = [',
+    ...[...[...pinned.values()].flat(), ...requirements].map((requirement) => `  ${toml(requirement)},`),
+    ']',
+    '',
+    '[tool.uv]',
+    'package = false',
+    // For this machine only, where it is built: the base's pins are this machine's, so other platforms would fail.
+    `environments = [${toml(`sys_platform == '${process.platform}'`)}]`,
+    '',
+    '[tool.uv.sources]',
+    ...[...sources].map(([name, list]) => `${toml(name)} = [${list.join(', ')}]`),
+    '',
+    '[[tool.uv.index]]',
+    'name = "pypi"',
+    `url = ${toml(url(PYPI))}`,
+    'default = true',
+    ...others.flatMap((index, i) => ['', '[[tool.uv.index]]', `name = "index-${i + 1}"`, `url = ${toml(url(index))}`, 'explicit = true']),
+  ]
+  return `${lines.join('\n')}\n`
+}
+
+/** What uv said on failing, line by line, so that a resolution that has no answer can be told from a failed fetch. */
+class UvError extends Error {
+  readonly lines: string[]
+
+  constructor(command: string, lines: string[], code: number | null) {
+    super(`uv ${command} 失败：${lines.length ? lines.join(' ') : `代码 ${code}`}`)
+    this.lines = lines
+  }
+}
+
+/** What `derive` gives: the packages the requirements add to the base's, or why they cannot be added. */
+export type Derived = { added: { name: string; version: string }[] } | { conflict: string }
+
 /** Why `info`'s environment gives a plugin no Python, in words for the user that say where to fix it. */
 export function unready({ name, state, problem }: EnvInfo): string {
   if (state === 'installing') return `运行环境「${name}」正在安装，装好后才能使用`
@@ -240,6 +315,8 @@ export class PythonEnvs {
   readonly #deps: EnvDeps
   readonly #spawn: Spawner
   readonly #envs = new Map<string, Env>()
+  /** The environments derived from those in `#envs`, by `<plugin>/<base>+<name>`; settings do not list them. */
+  readonly #derived = new Map<string, Env>()
   /** The last `read`; the next waits for it, so two never declare at once. */
   #reading: Promise<void> = Promise.resolve()
   /** The app is quitting: no install, repair, remove or rollback starts any more. */
@@ -306,6 +383,8 @@ export class PythonEnvs {
         }
       }
       for (const [key, env] of this.#envs) if (!kept.has(key) && !env.pending) this.#envs.delete(key)
+      for (const [key, { plugin, base }] of this.#derived)
+        if (this.#envs.get(`${plugin}/${base!.spec.id}`) !== base) this.#derived.delete(key)
       this.#emit()
     })
     // The next read waits for this one however it ends; how it ended reaches this one's caller.
@@ -342,10 +421,59 @@ export class PythonEnvs {
     }
     // All at once after the last wait: a plugin asking for its Python meanwhile is given the one it had, not none.
     Object.assign(env, { lock, pointer, markers, lost })
+    if (env.base) return
+    for (const id of pointer.derived ?? []) {
+      const derived = this.#derivedOf(env, id)
+      if (await exists(join(derived.project, 'uv.lock'))) await this.#scan(derived)
+    }
+    await this.#prune(env)
+  }
+
+  /** The record of environment `id` derived from `base`, made when there is none. */
+  #derivedOf(base: Env, id: string): Env {
+    const key = `${base.plugin}/${id}`
+    const known = this.#derived.get(key)
+    if (known) return known
+    const { name, note, python } = base.spec
+    const env: Env = {
+      plugin: base.plugin,
+      spec: { id, name, ...(note ? { note } : {}), project: '.', python, torch: false },
+      base,
+      project: join(this.#folder(base), id),
+      lock: '',
+      pointer: {},
+      markers: new Map(),
+      lost: new Set(),
+      queue: Promise.resolve(),
+      pending: 0,
+    }
+    this.#derived.set(key, env)
+    return env
+  }
+
+  /**
+   * Deletes the environments derived from `base` that its pointer no longer keeps, with their projects: one derived
+   * from an environment that is no longer the active one pins what that one had.
+   */
+  async #prune(base: Env): Promise<void> {
+    const kept = new Set(base.pointer.derived ?? [])
+    for (const [key, env] of this.#derived) if (env.base === base && !kept.has(env.spec.id)) this.#derived.delete(key)
+    const folder = this.#folder(base)
+    for (const name of await entries(folder)) {
+      if (!name.startsWith(`${base.spec.id}+`)) continue
+      const id = name.replace(/\.json$/, '').replace(/-[0-9a-f]{12}$/, '')
+      if (!kept.has(id)) await rm(join(folder, name), { recursive: true, force: true })
+    }
   }
 
   list(): EnvInfo[] {
     return [...this.#envs.values()].map((env) => this.#info(env))
+  }
+
+  /** The state of environment `id` of `plugin`, derived ones too; undefined when it has none of that id. */
+  info(plugin: string, id: string): EnvInfo | undefined {
+    const env = this.#envs.get(`${plugin}/${id}`) ?? this.#derived.get(`${plugin}/${id}`)
+    return env && this.#info(env)
   }
 
   #info(env: Env): EnvInfo {
@@ -381,10 +509,112 @@ export class PythonEnvs {
     return !!marker && !env.lost.has(name) && marker.lock === env.lock && marker.python === env.spec.python
   }
 
-  /** The active environment's Python while its state is ready, else null. */
+  /** The active environment's Python while its state is ready, else null; a derived one's too. */
   python(plugin: string, id: string): string | null {
-    const env = this.#env(plugin, id)
+    const env = this.#derived.get(`${plugin}/${id}`) ?? this.#env(plugin, id)
     return this.#served(env) ? pythonIn(join(this.#folder(env), env.pointer.active!)) : null
+  }
+
+  /**
+   * Builds environment `<base>+<name>` of `plugin`: the base's pins with `requirements` added, which must not move any
+   * of them. One derived already from the same pins and requirements is not resolved or built again. The environments
+   * `<base>+<k>` for each `k` of `keep` are kept beside the two derived last: a server started from one runs on until
+   * it can be restarted. Resolves with the packages added, or with uv's reason when the requirements cannot be resolved
+   * with the pins, building nothing then; rejects while the base is not ready, or with why the build failed.
+   */
+  async derive(
+    plugin: string,
+    base: string,
+    { name, requirements, keep = [] }: { name: string; requirements: string[]; keep?: string[] },
+  ): Promise<Derived> {
+    const parent = this.#env(plugin, base)
+    if (!/^[a-z0-9]{1,32}$/.test(name)) throw new Error(`派生运行环境的名字「${name}」只能用小写字母和数字`)
+    const id = `${base}+${name}`
+    let derived: Derived = { added: [] }
+    // In the base's queue, so the base cannot be replaced while its pins are read and built on.
+    await this.#queue(parent, async () => {
+      if (!this.#served(parent)) throw new Error(unready(this.#info(parent)))
+      const env = this.#derivedOf(parent, id)
+      const conflict = await this.#resolve(parent, env, requirements)
+      if (conflict) {
+        if (!parent.pointer.derived?.includes(id)) this.#derived.delete(`${plugin}/${id}`)
+        derived = conflict
+        return
+      }
+      if ((await this.#start(env, false)) !== 'ready') throw new Error(env.problem ?? '已取消')
+      const held = new Set(keep.map((k) => `${base}+${k}`))
+      const others = (parent.pointer.derived ?? []).filter((other) => other !== id)
+      parent.pointer.derived = [id, ...others.filter((other, i) => i < DERIVED_KEPT - 1 || held.has(other))]
+      await writeJson(this.#pointerFile(parent), parent.pointer)
+      await this.#prune(parent)
+      const [before, after] = await Promise.all([parent.project, env.project].map((dir) => readFile(join(dir, 'uv.lock'), 'utf8')))
+      const had = registries(before!)
+      const added = [...registries(after!).keys()].filter((pin) => !had.has(pin)).map((pin) => pin.split('=='))
+      derived = { added: added.map(([name, version]) => ({ name: name!, version: version! })) }
+    })
+    return derived
+  }
+
+  /**
+   * Writes and locks the project of `env`, derived from `base`, unless it is the one locked before. The lock is resolved
+   * from each index's mirrors in turn, as Net ranks them, and recorded against the canonical indexes, so it installs as
+   * every other lock does. Resolves with uv's reason when the requirements cannot be resolved with the pins.
+   */
+  async #resolve(base: Env, env: Env, requirements: string[]): Promise<{ conflict: string } | undefined> {
+    const job: Job = { child: null, cancelled: false, fraction: 0, phase: '解析依赖', done: Promise.resolve('ready') }
+    env.job = job
+    try {
+      const marker = base.markers.get(base.pointer.active!)!
+      const { uv, vars } = await this.#tools()
+      const run = (args: string[]) => this.#uv(job, uv, args, vars)
+      const exported = await run([
+        ...['export', '--frozen', '--no-dev', '--no-emit-project', '--format', 'requirements-txt'],
+        ...(marker.extra ? ['--extra', marker.extra] : []),
+        ...['--project', base.project],
+      ])
+      const groups = partition(exported, registries(await readFile(join(base.project, 'uv.lock'), 'utf8')))
+      const pinned = new Map([...groups].map(([index, pins]) => [index, pins.map(pinOf)]))
+      const file = join(env.project, 'pyproject.toml')
+      const wanted = derivedProject(base.spec.python, pinned, requirements, (index) => index)
+      if ((await exists(join(env.project, 'uv.lock'))) && (await readFile(file, 'utf8')) === wanted) return undefined
+      await rm(env.project, { recursive: true, force: true })
+      await mkdir(env.project, { recursive: true })
+      const indexes = [...new Set([PYPI, ...pinned.keys()])]
+      const mirrors = new Map(await Promise.all(indexes.map(async (index) => [index, await this.#deps.net.mirrors(index)] as const)))
+      let failure: unknown
+      for (let i = 0; i < Math.max(...[...mirrors.values()].map((list) => list.length)); i++) {
+        const url = (index: string) => {
+          const list = mirrors.get(index)!
+          return list[Math.min(i, list.length - 1)] ?? index
+        }
+        await writeFile(file, derivedProject(base.spec.python, pinned, requirements, url))
+        try {
+          // Without --no-build, uv builds a source distribution to read its metadata, running the package's own code.
+          await run(['lock', '--no-build', '--python', marker.interpreter, '--project', env.project])
+        } catch (error) {
+          if (job.cancelled) throw error
+          if (error instanceof UvError && error.lines.some((line) => line.includes('No solution found'))) {
+            await rm(env.project, { recursive: true, force: true })
+            return { conflict: error.lines.join('\n') }
+          }
+          failure = error
+          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${message(error)}`)
+          continue
+        }
+        let lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
+        for (const index of indexes) {
+          const used = url(index).replace(/\/+$/, '')
+          if (used !== index) lock = lock.replaceAll(`"${used}"`, `"${index}"`).replaceAll(`"${used}/"`, `"${index}"`)
+        }
+        await writeFile(join(env.project, 'uv.lock'), lock)
+        await writeFile(file, wanted)
+        return undefined
+      }
+      await rm(env.project, { recursive: true, force: true })
+      throw failure
+    } finally {
+      delete env.job
+    }
   }
 
   /** Builds the environment for the plugin's lock; resolves when done, and says why it failed in the state. */
@@ -398,10 +628,13 @@ export class PythonEnvs {
 
   /** Stops a running install; what it had built is deleted. */
   cancel(plugin: string, id: string): void {
-    const job = this.#env(plugin, id).job
-    if (!job) return
-    job.cancelled = true
-    job.child?.kill()
+    const env = this.#env(plugin, id)
+    // An environment being derived from it is built in its turn, which this ends too.
+    for (const { job } of [env, ...[...this.#derived.values()].filter((derived) => derived.base === env)]) {
+      if (!job) continue
+      job.cancelled = true
+      job.child?.kill()
+    }
   }
 
   /** Deletes every directory of the environment, the previous one too. */
@@ -413,6 +646,7 @@ export class PythonEnvs {
       for (const name of await entries(folder)) if (isEnvDir(id, name)) await rm(join(folder, name), { recursive: true, force: true })
       await rm(this.#pointerFile(env), { force: true })
       env.pointer = {}
+      await this.#prune(env)
       env.markers.clear()
       env.lost.clear()
       delete env.problem
@@ -445,6 +679,7 @@ export class PythonEnvs {
       env.pointer = this.#usable(env, previous) ? { previous } : {}
       await mkdir(this.#folder(env), { recursive: true })
       await writeJson(this.#pointerFile(env), env.pointer)
+      await this.#prune(env)
       if ((await this.#start(env, false)) !== 'failed') return
       console.warn(`[envs] ${plugin}/${id} did not install again; trying once more with --refresh, past uv's cache`)
       await this.#start(env, true)
@@ -460,6 +695,7 @@ export class PythonEnvs {
       if (!this.#usable(env, previous)) throw new Error('没有可以回退到的上一个运行环境')
       env.pointer = { active: previous, ...(this.#usable(env, active) ? { previous: active } : {}), chosen: true }
       await writeJson(this.#pointerFile(env), env.pointer)
+      await this.#prune(env)
       delete env.problem
       this.#emit()
     })
@@ -535,15 +771,7 @@ export class PythonEnvs {
     job.dir = name
     await rm(dir, { recursive: true, force: true })
     await mkdir(this.#folder(env), { recursive: true })
-    const [uv, proxy] = await Promise.all([this.#deps.uv(), this.#deps.net.env()])
-    const inherited = Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith('UV_'))
-    const vars: Record<string, string> = {
-      ...(Object.fromEntries(inherited) as Record<string, string>),
-      ...proxy,
-      UV_NO_CONFIG: '1',
-      UV_CACHE_DIR: this.#deps.cache,
-      UV_PYTHON_DOWNLOADS: 'never',
-    }
+    const { uv, vars } = await this.#tools()
     const run = (args: string[], line?: (line: string) => void) => this.#uv(job, uv, args, vars, line)
     job.phase = '创建环境'
     this.#emit()
@@ -586,6 +814,20 @@ export class PythonEnvs {
     await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${message(error)}`))
   }
 
+  /** uv, and the variables every uv call runs with: the proxy, the shared cache, and none of the user's uv settings. */
+  async #tools(): Promise<{ uv: string; vars: Record<string, string> }> {
+    const [uv, proxy] = await Promise.all([this.#deps.uv(), this.#deps.net.env()])
+    const inherited = Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith('UV_'))
+    const vars: Record<string, string> = {
+      ...(Object.fromEntries(inherited) as Record<string, string>),
+      ...proxy,
+      UV_NO_CONFIG: '1',
+      UV_CACHE_DIR: this.#deps.cache,
+      UV_PYTHON_DOWNLOADS: 'never',
+    }
+    return { uv, vars }
+  }
+
   /** Installs from each index Net offers for `registry` in turn, until one serves every file. */
   async #fromMirrors(job: Job, registry: string, pip: (index: string, progress: SyncProgress) => Promise<string>) {
     let failure: unknown
@@ -614,8 +856,11 @@ export class PythonEnvs {
     const { active, previous } = env.pointer
     const kept =
       active !== name && this.#usable(env, active) ? active : previous !== name && this.#usable(env, previous) ? previous : undefined
-    env.pointer = { active: name, ...(kept ? { previous: kept } : {}) }
+    // The environments derived from the active one stay with it when it is the one built again.
+    const derived = active === name ? env.pointer.derived : undefined
+    env.pointer = { active: name, ...(kept ? { previous: kept } : {}), ...(derived ? { derived } : {}) }
     await writeJson(this.#pointerFile(env), env.pointer)
+    if (!env.base) await this.#prune(env)
     for (const old of env.markers.keys()) if (old !== kept) env.markers.delete(old)
     env.markers.set(name, marker)
     env.lost.delete(name)
@@ -636,7 +881,8 @@ export class PythonEnvs {
       onLine?.(line)
     })
     createInterface({ input: child.stderr! }).on('line', (line) => {
-      if (/^error:/.test(line) || (errors.length && /^\s/.test(line))) errors.push(line.trim())
+      // A resolution without an answer starts with `  × No solution found`, not with `error:`.
+      if (/^(error:|\s*×)/.test(line) || (errors.length && /^\s/.test(line))) errors.push(line.trim())
       onLine?.(line)
     })
     const code = await new Promise<number | null>((resolve, reject) => {
@@ -645,7 +891,7 @@ export class PythonEnvs {
     })
     job.child = null
     if (job.cancelled) throw new Error('已取消')
-    if (code !== 0) throw new Error(`uv ${args[0]} 失败：${errors.length ? errors.join(' ') : `代码 ${code}`}`)
+    if (code !== 0) throw new UvError(args[0]!, errors, code)
     return out
   }
 
