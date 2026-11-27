@@ -8,9 +8,13 @@ requires-python = ">=3.11"
 dependencies = [
   "accelerate>=1.16",
   "diffusers>=0.43",
+  # Wan's pipelines clean prompts with it, and its image-to-video one fails without it.
+  "ftfy>=6.3",
   "peft>=0.22",
   "pillow>=11",
   "protobuf>=5",
+  # The server reads the free system memory with it before it streams a video model's layers from there.
+  "psutil>=7",
   "safetensors>=0.8",
   "sentencepiece>=0.2",
   "transformers>=5.24",
