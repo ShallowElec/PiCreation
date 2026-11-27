@@ -24,7 +24,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued } from './client.ts'
-import { Managed } from './managed.ts'
+import { ENV, Managed } from './managed.ts'
 import { builtIn, capabilitiesOf, fill, isGraph, type Asked, type Graph, type Uploaded } from './workflows.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:8188'
@@ -178,7 +178,7 @@ export class ComfyBackend implements Backend {
       offers = { checkpoints: checkpoints!, samplers: samplers!, schedulers: schedulers!, loras: loras!, vaes: vaes! }
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
-      if (!saved && this.library?.state().items[0]?.state === 'available')
+      if (!saved && this.library?.state().items.every((i) => i.state === 'available'))
         problem = '未找到 ComfyUI：可在「设置 › 引擎」中安装由 PiCreation 运行的 ComfyUI，或在插件设置中填写已在运行的 ComfyUI 的地址'
     }
     const workflows = await this.#readWorkflows()
@@ -307,14 +307,17 @@ export function activate(context: PluginContext): void {
   context.backends.register(backend)
   context.credentials.onChange(() => void backend.refresh())
   context.settings.onChange(() => void backend.refresh())
-  // An install that finished or was removed changes which ComfyUI there is; its progress does not.
+  // An install that finished or was removed, or another release put in use, changes which ComfyUI there is; its
+  // progress does not.
   let installed = ''
   managed.onChange(() => {
-    const now = JSON.stringify(managed.state().items.map((i) => i.state === 'installed' || i.state === 'update'))
+    const now = JSON.stringify(managed.state().items.map((i) => [i.id, i.state === 'installed', !!i.active]))
     if (now === installed) return
     installed = now
     void backend.refresh()
   })
+  // Managed stops a ComfyUI of the Python replaced first, as it listens from before.
+  context.python.onChange(ENV, () => void backend.refresh())
   // Reading the install fails only into the engine's state, which says why.
   void managed.start()
   setInterval(() => void backend.refresh(), REFRESH_MS).unref()

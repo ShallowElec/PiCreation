@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Stands in for a venv's python running ComfyUI in tests: answers /system_stats on the port it is given, and
+// Stands in for the environment's python running ComfyUI in tests: answers /system_stats on the port it is given, and
 // /object_info with the .safetensors files in the checkpoints folders of its model paths file. It keeps the arguments
-// it was started with, that file and its pid in its base folder, so a test can see them. A file `exit` in that folder
-// makes it end at once; a file `silent` makes it run without answering.
+// it was started with, the folder it was started in, that file and its pid in its base folder, so a test can see them.
+// A file `exit` in that folder makes it end at once; a file `silent` makes it run without answering.
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ const args = process.argv.slice(2)
 const value = (flag) => args[args.indexOf(flag) + 1]
 const base = value('--base-directory')
 writeFileSync(join(base, 'argv.json'), JSON.stringify(args))
+writeFileSync(join(base, 'cwd'), process.cwd())
 // Notes when it starts while the one before it is still running.
 const before = existsSync(join(base, 'pid')) ? Number(readFileSync(join(base, 'pid'), 'utf8')) : 0
 try {
