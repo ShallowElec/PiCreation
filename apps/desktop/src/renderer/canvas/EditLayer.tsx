@@ -15,7 +15,6 @@ import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { BeforeAfter, CancelButton, IconButton, RunButton } from '../icons'
-import { isTyping } from '../keys'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
@@ -686,11 +685,12 @@ function StepPanel({
   const choose = (i: number) => {
     if (i !== shownVariant) void act.chooseVariant(id, step.id, i)
   }
-  // ←/→ go through the variants while the panel has the focus, except in a field, where they move the caret or the value.
+  // ←/→ go through the variants while the panel itself or the variant strip has the focus. Any other control in the
+  // panel, the app's or a plugin's, may take arrows for itself (a caret, a slider, a group of choices) and keeps them.
   const cycle = (e: React.KeyboardEvent) => {
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
-    if (!by || variants.length < 2 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isTyping(e.target)) return
-    if (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'slider') return
+    if (!by || variants.length < 2 || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    if (e.target !== e.currentTarget && !(e.target instanceof Element && e.target.closest('.step-variants'))) return
     e.preventDefault()
     e.stopPropagation()
     choose((Math.max(0, shownVariant) + by + variants.length) % variants.length)
@@ -736,7 +736,7 @@ function StepPanel({
   )
 }
 
-/** The variants the step's last run made, to choose the one it shows: click one, or ←/→ while the panel has the focus. */
+/** The variants the step's last run made, to choose the one it shows: click one, or ←/→ while the strip or the panel itself has the focus. */
 function VariantStrip({
   variants,
   shown,

@@ -272,7 +272,7 @@ test('inverting the mask while an object is being found drops the answer and sto
   }
 })
 
-test('a redraw that makes three variants shows the first, a click shows another on its card, and undo and → go between them', async () => {
+test('a redraw that makes three variants shows the first, a click shows another on its card, undo and → go between them, and → in another field leaves them', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -295,6 +295,12 @@ test('a redraw that makes three variants shows the first, a click shows another 
     await expect.poll(checked).toEqual([true, false, false])
     await window.keyboard.press('ArrowRight')
     await expect.poll(checked).toEqual([false, true, false])
+    // → in another control of the panel is that control's own: the undo that follows takes back the → above, not a
+    // choice made by this one.
+    await panel.locator('.field', { hasText: '张数' }).getByRole('radio', { name: '3' }).focus()
+    await window.keyboard.press('ArrowRight')
+    await window.keyboard.press('Control+z')
+    await expect.poll(checked).toEqual([true, false, false])
   } finally {
     await app.close()
   }
