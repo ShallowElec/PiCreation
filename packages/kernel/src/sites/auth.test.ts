@@ -190,10 +190,12 @@ describe('a site’s API token', () => {
 
   it('clearSiteLogin takes the token out of the site’s downloads kept in downloads.json', async () => {
     const { id, files } = await offer('https://gated.example/m/bad')
-    await kernel.downloadModel({ offer: id, files: [files[0]!.id] })
+    const { queued } = await kernel.downloadModel({ offer: id, files: [files[0]!.id] })
     const queue = join(dir, 'data', 'downloads.json')
+    // This download's own failure: the earlier tests' downloads, restarted without the token by the sign-out above,
+    // fail too, and one of them landing first would let the read below run before this download was saved.
     await vi.waitFor(async () =>
-      expect(JSON.parse(await readFile(queue, 'utf8'))).toContainEqual(expect.objectContaining({ state: 'failed' })),
+      expect(JSON.parse(await readFile(queue, 'utf8'))).toContainEqual(expect.objectContaining({ id: queued[0], state: 'failed' })),
     )
     expect(await readFile(queue, 'utf8')).toContain(TOKENS.gated)
     await kernel.clearSiteLogin('gated')
