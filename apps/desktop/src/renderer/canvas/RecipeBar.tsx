@@ -6,7 +6,7 @@
  * Details that are rarely touched live in the picture's depth layers instead.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { ModelEntry } from '@picreation/plugin-api'
+import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
@@ -28,10 +28,13 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { autoV2 } from '@picreation/kernel/shared/models'
+import { readiness, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
 import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
 import { shell } from '../shell'
@@ -39,6 +42,7 @@ import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
+import { CatalogInstall } from './MissingNode'
 import { SweepFields } from './SweepFields'
 
 const SIZES = [
@@ -476,6 +480,88 @@ function Bar({
   )
 }
 
+const NEED_KIND: Record<Need['kind'], string> = { model: '模型', lora: 'LoRA', vae: 'VAE', plugin: '插件' }
+const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
+/** The short hash A1111 and Civitai show, which tells the user which file is meant. */
+const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
+
+/**
+ * One thing a recipe lacks, with what gets it: a file a backend here offers taken into the recipe, one only a site may
+ * have found by its hash and queued, the plugin installed from the catalog, turned back on or allowed to run. What came
+ * of a lookup shows in the row, as the menu stays open.
+ */
+function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
+  const [note, setNote] = useState<string | null>(null)
+  const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
+  const get = async (ref: ModelRef) => {
+    setNote('查找中…')
+    setNote((await act.sites.fetchRef(ref)) ?? '正在下载')
+  }
+  const link = (label: string, onClick: () => void) => (
+    <button className="link" onClick={onClick}>
+      {label}
+    </button>
+  )
+  const quiet = (text: string) => <span className="quiet-inline">{text}</span>
+  const action =
+    need.kind === 'plugin' ? (
+      need.state === 'missing' ? (
+        <CatalogInstall store={store} plugin={need.id} />
+      ) : need.state === 'off' || need.state === 'struck' ? (
+        link('启用', () => void api.enablePlugin(need.id, true).catch(act.failed))
+      ) : need.state === 'needs-consent' ? (
+        <Consent plugin={need} />
+      ) : (
+        quiet(PLUGIN_STATE[need.state])
+      )
+    ) : need.here === 'offered' ? (
+      link('使用本机文件', onUse)
+    ) : need.here === 'library' ? (
+      quiet('本机已有，后端尚未提供')
+    ) : hash ? (
+      link('下载', () => void get(need.ref))
+    ) : (
+      quiet('没有记下哈希，无法查找')
+    )
+  return (
+    <div className="need-row">
+      <span>
+        {needName(need)}
+        {hash && <span className="quiet-inline">AutoV2 {hash}</span>}
+      </span>
+      {note ? quiet(note) : action}
+    </div>
+  )
+}
+
+/** A row's key, new once its need changes, so what came of a lookup gives way to what the need now takes. */
+const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind === 'plugin' ? need.state : need.here}`
+
+/**
+ * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu
+ * with what gets it. Nothing when the recipe names no model, which the bar's status already explains.
+ */
+function ReadinessChip({ store, state, onUse }: { store: Store; state: Readiness; onUse: () => void }) {
+  if (!state) return null
+  if ('ready' in state || 'checking' in state) {
+    return (
+      <span
+        className={`readiness${'ready' in state ? ' ready' : ''}`}
+        title={'ready' in state ? '配方用到的模型和插件本机都有' : '插件还在启动，稍后再看配方缺什么'}
+      >
+        {'ready' in state ? '就绪' : '检查中'}
+      </span>
+    )
+  }
+  return (
+    <span className="readiness">
+      <Chip label={`缺 ${state.needs.length} 项`} title="配方用到、本机还没有的模型和插件">
+        {() => state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} onUse={onUse} />)}
+      </Chip>
+    </span>
+  )
+}
+
 /**
  * The picture's details inside its bar, for when the 3D view is off: one tab per detail layer with its settings in
  * short, and the open tab's settings unfolded underneath.
@@ -610,6 +696,7 @@ export function NodeBar({
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
   const others = p?.recipe
@@ -623,11 +710,23 @@ export function NodeBar({
   const check = useCheck(store, id, others)
   const [renaming, setRenaming] = useState(false)
   const [sweeping, setSweeping] = useState(false)
+  // The picture a run was asked of while its recipe lacked something, whose bar then says what. The run still goes:
+  // while the backends start, a model they are about to offer is missing too, and the kernel keeps such a run.
+  const [askedRun, setAskedRun] = useState<string | null>(null)
   if (!p) return null
   const result = currentResult(p)
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const go = () => (others.length ? onModels(others) : void act.run(store, [id]))
+  const ready = p.recipe && readiness(p.recipe, backend, library, plugins, result?.made?.provenance)
+  const needs = ready && 'needs' in ready ? ready.needs : []
+  // Taken when the user asks, as one step to undo: a file showing up on its own does not change the recipe.
+  const fill = ready && 'needs' in ready ? ready.fill : undefined
+  const use = () => void (fill && act.setRecipe(store, id, fill))
+  const go = () => {
+    if (needs.length) setAskedRun(id)
+    if (others.length) onModels(others)
+    else void act.run(store, [id])
+  }
   // The desktop app drags a picture out with Alt; a browser saves it instead.
   const shown = shownResult(p)
   const save =
@@ -742,7 +841,11 @@ export function NodeBar({
       head={head}
       inputs={inputs}
       results={results}
-      status={withCheck(statusOf(run, fresh), check, busy, p.recipe.count)}
+      status={
+        askedRun === id && needs.length && !busy
+          ? { text: `缺：${needs.map(needName).join('、')}`, bad: true }
+          : withCheck(statusOf(run, fresh), check, busy, p.recipe.count)
+      }
       lastSeed={result?.made?.seed}
       sweep={{
         on: sweeping,
@@ -752,6 +855,7 @@ export function NodeBar({
       details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={
         <>
+          <ReadinessChip store={store} state={ready} onUse={use} />
           {save}
           {result && (
             <IconButton label={result.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [id], !result.liked)}>
