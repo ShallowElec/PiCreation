@@ -370,16 +370,18 @@ export interface Server {
 }
 
 /**
- * sd-server of `engine`, supervised by the kernel on a free loopback port, with `work` as its working folder and the
- * shared libraries its build loads. It gets a new API key every time, so other programs on this machine cannot use it; the key goes in a file
+ * sd-server of `engine`, supervised by the kernel on a free loopback port, with `work` as its working folder, the
+ * shared libraries its build loads and `args` after its own, such as the model to run. It gets a new API key every time, so other programs on this machine cannot use it; the key goes in a file
  * only this user reads, which keeps it off the command line. The file is written at once, not awaited, so of two
  * calls in a row the later one's key is the one on disk when its server starts. sd-server has no health route, and
- * `/` is the one route it answers without the key, so that is how the kernel knows it is up.
+ * `/` is the one route it answers without the key, so that is how the kernel knows it is up. A build other than the
+ * CPU one holds GPU memory, so the kernel may stop it when another runtime needs that.
  */
 export function supervise(
   processes: ProcessService,
   engine: Pick<Engine, 'dir' | 'variant'>,
   work: string,
+  args: string[] = [],
 ): { program: Supervised; ready(): Promise<Server> } {
   const key = randomBytes(32).toString('hex')
   const keyFile = join(work, 'api-key')
@@ -390,10 +392,11 @@ export function supervise(
   const program = processes.supervise({
     name: 'sd-server',
     command: serverIn(engine.dir),
-    args: ['--listen-ip', '127.0.0.1', '--listen-port', '{port}', '--api-key-file', keyFile, '--no-media-view'],
+    args: ['--listen-ip', '127.0.0.1', '--listen-port', '{port}', '--api-key-file', keyFile, '--no-media-view', ...args],
     cwd: work,
     ...(COMPONENTS[engine.variant] ? { components: COMPONENTS[engine.variant] } : {}),
     port: true,
+    gpu: engine.variant !== 'cpu',
     ready: { http: '/' },
     restart: {},
   })

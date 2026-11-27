@@ -1,8 +1,12 @@
 #!/usr/bin/env node
-// Stands in for sd-server in tests, as far as its startup goes: it listens on --listen-ip and --listen-port, answers
-// GET / to anyone and /sdcpp/v1/capabilities only with a key from --api-key-file, as Authorization: Bearer or
-// X-Api-Key. It writes the address it listens on to listening.json in its working folder.
-import { readFileSync, writeFileSync } from 'node:fs'
+// Stands in for sd-server in tests. It listens on --listen-ip and --listen-port, answers GET / to anyone and the rest
+// only with a key from --api-key-file, as Authorization: Bearer or X-Api-Key. In its working folder it writes the
+// address it listens on to listening.json, the arguments it was started with to args.json, and each request to the
+// native API to requests.jsonl; fake.json there, when a test writes one, gives the video formats its capabilities
+// list, and `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step. A job is done
+// at the first look, a picture as a PNG of the size asked, a video as the format asked; a job whose prompt is `wait`
+// samples until it is cancelled.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
 const args = process.argv.slice(2)
@@ -11,6 +15,24 @@ const keys = readFileSync(value('--api-key-file'), 'utf8')
   .split(/\r?\n/)
   .map((k) => k.trim())
   .filter(Boolean)
+writeFileSync('args.json', JSON.stringify(args))
+const fake = existsSync('fake.json') ? JSON.parse(readFileSync('fake.json', 'utf8')) : {}
+
+/** A PNG's signature and IHDR, which is all the plugin reads of one. */
+function png(width, height) {
+  const head = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head)
+  head.writeUInt32BE(13, 8)
+  head.write('IHDR', 12, 'latin1')
+  head.writeUInt32BE(width, 16)
+  head.writeUInt32BE(height, 20)
+  return head.toString('base64')
+}
+
+const MIME = { webm: 'video/webm', avi: 'video/x-msvideo' }
+const jobs = new Map()
+/** When each job called off stops. */
+const cancels = new Map()
 
 const server = createServer((req, res) => {
   const given = req.headers['x-api-key'] ?? /^bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]
@@ -19,11 +41,48 @@ const server = createServer((req, res) => {
     res.writeHead(401, { 'content-type': 'application/json' })
     return res.end(JSON.stringify({ error: { code: 401, message: 'Invalid API Key' } }))
   }
-  if (req.url === '/sdcpp/v1/capabilities') {
-    res.writeHead(200, { 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ current_mode: '', supported_modes: [], samplers: [] }))
-  }
-  res.writeHead(404).end()
+  let text = ''
+  req.on('data', (chunk) => (text += chunk))
+  req.on('end', () => {
+    appendFileSync(
+      'requests.jsonl',
+      JSON.stringify({ method: req.method, url: req.url, ...(text ? { body: JSON.parse(text) } : {}) }) + '\n',
+    )
+    const answer = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (req.url === '/sdcpp/v1/capabilities')
+      return answer(200, { preview_modes: ['none', 'proj'], output_formats_by_mode: { vid_gen: fake.videoFormats ?? ['webm', 'avi'] } })
+    const submitted = /^\/sdcpp\/v1\/(img_gen|vid_gen)$/.exec(req.url)
+    if (submitted) {
+      const body = JSON.parse(text)
+      const id = `job_${jobs.size + 1}`
+      const result =
+        submitted[1] === 'img_gen'
+          ? { output_format: 'png', images: [{ index: 0, b64_json: png(body.width, body.height) }] }
+          : {
+              output_format: body.output_format,
+              mime_type: MIME[body.output_format],
+              fps: body.fps,
+              frame_count: body.video_frames,
+              b64_json: Buffer.from(`fake ${body.output_format}`).toString('base64'),
+            }
+      jobs.set(
+        id,
+        body.prompt === 'wait'
+          ? { id, status: 'generating', progress: { stage: 'sampling', completed: 1, total: 2 } }
+          : { id, status: 'completed', result },
+      )
+      return answer(202, { id, kind: submitted[1], status: 'queued' })
+    }
+    const job = jobs.get(/^\/sdcpp\/v1\/jobs\/([^/]+)/.exec(req.url)?.[1])
+    if (!job) return answer(404, { error: 'job not found' })
+    if (req.url.endsWith('/cancel')) cancels.set(job, Date.now() + (fake.cancelMs ?? 0))
+    if (cancels.get(job) <= Date.now())
+      Object.assign(job, { status: 'cancelled', error: { code: 'cancelled', message: 'job cancelled by client' } })
+    answer(200, job)
+  })
 })
 server.listen(Number(value('--listen-port')), value('--listen-ip'), () => {
   writeFileSync('listening.json', JSON.stringify(server.address()))
