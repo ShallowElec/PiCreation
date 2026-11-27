@@ -47,7 +47,7 @@ import { askRoutes } from './routes/ask'
 import { accessRoutes } from './routes/access'
 import { adminRoutes } from './routes/admin'
 import { ADMIN_CALLS, type TlsFiles } from './shared/admin'
-import type { Principal } from './shared/auth'
+import type { Principal, Scope } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { logsRoutes } from './routes/logs'
@@ -63,6 +63,7 @@ import type { Session } from './session'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
 import { SiteRegistry } from './sites/registry'
+import { siteTools } from './sites/tools'
 import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -120,9 +121,9 @@ export interface Kernel extends Api {
   uploadProject(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
    * Counts the page `client` as there while its event stream is open; returns what to call when the stream closes.
-   * A page's last stream closing ends the questions put to it.
+   * A page's last stream closing ends the questions put to it. `scopes` are those of the token it opened the stream with.
    */
-  connect(client: string): () => void
+  connect(client: string, scopes: readonly Scope[]): () => void
   /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** A WebP of an asset `width` pixels wide at most, made on first use and kept; null when the project has no such asset. */
@@ -322,7 +323,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
-  const asks = new Ask({ present: (client) => clients.present(client), emit: (list) => emit('asks', list) })
+  const asks = new Ask({ present: (client, scope) => clients.present(client, scope), emit: (list) => emit('asks', list) })
   const views = new Views({ present: (client) => clients.present(client), emit: (command) => emit('view', command) })
   const clients = new Clients((client) => {
     asks.cancel((ask) => ask.client === client)
@@ -444,6 +445,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return once
   }
 
+  const siteHandlers = sitesRoutes(parts)
+  // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
+  for (const tool of siteTools({
+    offerAt: async (url) => siteHandlers.siteOffer(url, {}),
+    pageOf: (sha256) => updates.lookup({ sha256 }),
+    offer: (id) => sites.offer(id),
+    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
+    // goes as the kernel's own, as the dispatcher lets only a caller that holds `manage` reach a `manage` tool.
+    download: async (request) => siteHandlers.downloadModel(request, {}),
+  }))
+    tools.register(tool)
   const handlers = {
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
@@ -460,7 +472,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...logsRoutes(parts),
     ...askRoutes(parts),
     ...accessRoutes(parts),
-    ...sitesRoutes(parts),
+    ...siteHandlers,
     ...viewRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
@@ -481,7 +493,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatch,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
-    connect: (client) => clients.connect(client),
+    connect: (client, scopes) => clients.connect(client, scopes),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,

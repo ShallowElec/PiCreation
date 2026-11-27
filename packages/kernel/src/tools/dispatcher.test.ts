@@ -274,6 +274,42 @@ describe('Dispatcher', () => {
     expect(result.images).toHaveLength(2)
   })
 
+  /** A tool that asks before it runs and reaches the owner's machine, as a download does. */
+  const fetchTool = (ran: string[]) => ({
+    name: 'fetch_model',
+    title: '下载',
+    description: 'Downloads a model.',
+    effect: 'run' as const,
+    manage: true,
+    input: z.object({}),
+    source: 'builtin' as const,
+    confirm: () => ({ title: '下载 Pixel？', accept: '下载' }),
+    async run() {
+      ran.push('fetch')
+      return { text: 'queued' }
+    },
+  })
+
+  it.each(['accept', 'decline', 'cancel', 'timeout', 'unavailable'] as const)(
+    'runs a tool that confirms only on a yes, asking the calling page as the agent (%s)',
+    async (answer) => {
+      const { call, ran, asked, registry } = await setup(answer)
+      registry.register(fetchTool(ran))
+      const result = await call('fetch_model', {}, { manage: true })
+      expect(asked).toMatchObject([{ title: '下载 Pixel？', client: 'tab', origin: { kind: 'agent', label: 'Agent' } }])
+      expect({ ran, isError: result.isError === true }).toEqual({ ran: answer === 'accept' ? ['fetch'] : [], isError: answer !== 'accept' })
+    },
+  )
+
+  it('lets only a caller that holds manage call a manage tool, and asks only a page that holds manage', async () => {
+    const { call, ran, asked, registry } = await setup('accept')
+    registry.register(fetchTool(ran))
+    expect(await call('fetch_model', {})).toMatchObject({ isError: true, text: expect.stringContaining('may not do') })
+    expect({ ran, asked }).toEqual({ ran: [], asked: [] })
+    await call('fetch_model', {}, { manage: true })
+    expect(asked).toEqual([expect.objectContaining({ scope: 'manage' })])
+  })
+
   it('offers a tool only to its audience', async () => {
     const { call, registry } = await setup()
     registry.register({

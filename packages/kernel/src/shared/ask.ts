@@ -5,6 +5,7 @@
 import type { Effect } from '@picreation/core'
 import type { Cost, Field } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { Scope } from './auth'
 
 /** What a question asks the user to fill in: the plain field types every renderer can show, MCP elicitation included. */
 export type AskField = Extract<Field, { type: 'text' | 'secret' | 'number' | 'boolean' | 'choice' }>
@@ -40,6 +41,11 @@ export interface AskRequest {
   origin: AskOrigin
   /** The page (its tab's id) that must answer; any page when left out. */
   client?: string
+  /**
+   * The scope the answering page's token must hold, such as `manage` for a yes that reaches the owner's machine; only
+   * such pages are shown the question. Any page that hears questions when left out.
+   */
+  scope?: Scope
   /** How long to wait for an answer, in ms; 5 minutes when left out. */
   timeoutMs?: number
 }

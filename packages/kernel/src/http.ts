@@ -42,10 +42,12 @@ import { createServer as createSecureServer, type Server as SecureServer } from 
 import type { AddressInfo } from 'node:net'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
+import { shownTo } from './ask'
 import { BUNDLE_LIMIT } from './bundle'
 import { refusal } from './auth'
 import type { Kernel } from './kernel'
 import type { TlsFiles } from './shared/admin'
+import type { PendingAsk } from './shared/ask'
 import { CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
@@ -427,10 +429,14 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
     const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
-      kernel.on(channel, (payload) => res.write(`event: ${channel}\ndata: ${JSON.stringify(payload)}\n\n`)),
+      kernel.on(channel, (payload) => {
+        // A question for a scope the page lacks is not shown to it, as it may not answer it.
+        const shown = channel === 'asks' ? shownTo(payload as PendingAsk[], principal) : payload
+        res.write(`event: ${channel}\ndata: ${JSON.stringify(shown)}\n\n`)
+      }),
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
-    const disconnect = client ? kernel.connect(client) : null
+    const disconnect = client ? kernel.connect(client, principal.scopes) : null
     const open = streams.get(principal.id) ?? new Set()
     streams.set(principal.id, open)
     const stream = { principal, end: () => res.destroy() }

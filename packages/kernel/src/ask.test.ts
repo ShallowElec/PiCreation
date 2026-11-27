@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Ask } from './ask'
 import type { AskRequest, PendingAsk } from './shared/ask'
+import type { Principal, Scope } from './shared/auth'
 
 const question: AskRequest = {
   title: '超出预算，仍要生成吗？',
@@ -76,6 +77,17 @@ describe('Ask', () => {
       expect.objectContaining({ code: 'not-found' }),
     )
     expect(await answer).toEqual({ action: 'decline' })
+  })
+
+  it('shows a question for a scope only to principals that hold it, and takes only their answer', async () => {
+    const holder = (scopes: Scope[]): Principal => ({ id: scopes.join(), name: 'p', kind: 'person', scopes, createdAt: 0, expiresAt: null })
+    const editor = holder(['view', 'edit', 'run'])
+    const { answer, id } = asked({ ...question, client: undefined, fields: {}, scope: 'manage' })
+    expect(asks.pending(editor)).toEqual([])
+    expect(() => asks.answer(id, { action: 'accept', values: {} }, 'tab-2', editor)).toThrow(expect.objectContaining({ code: 'refused' }))
+    expect(asks.pending(holder(['manage'])).map((a) => a.id)).toEqual([id])
+    asks.answer(id, { action: 'accept', values: {} }, 'tab-1', holder(['manage']))
+    expect(await answer).toEqual({ action: 'accept', values: {} })
   })
 
   it('times out when nobody answers, by its own time or after five minutes', async () => {

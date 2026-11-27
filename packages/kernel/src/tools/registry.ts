@@ -7,6 +7,7 @@ import type { Actor, Effect } from '@picreation/core'
 import { z } from 'zod'
 import type { Session } from '../session'
 import type { SpendRequest } from '../spend'
+import type { AskRequest } from '../shared/ask'
 import { KernelError } from '../shared/rpc'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
 
@@ -63,6 +64,9 @@ export interface ToolResult {
   isError?: boolean
 }
 
+/** What a tool asks the person before its call runs; the dispatcher adds who asks and which page answers. */
+export type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger'>
+
 export interface ToolDef<A = unknown> {
   /** snake_case and stable: models and prompt caches know a tool by it. */
   name: string
@@ -75,8 +79,19 @@ export interface ToolDef<A = unknown> {
   source: 'builtin' | `plugin:${string}`
   /** Who is offered the tool; both when left out. */
   audience?: Audience[]
+  /**
+   * The tool reaches the owner's machine or app, such as the model library, the disk or a site's saved token, as the
+   * calls that need `manage` do: only a caller whose scope says `manage` may call it, and only a page that holds
+   * `manage` is asked about it.
+   */
+  manage?: boolean
   /** The node ids the call acts on, which a destructive call is approved for by the turn's plan or by asking. */
   targets?(args: A, ctx: ToolContext): string[]
+  /**
+   * The question the person must say yes to before a call that is not a delete runs, or undefined to run without
+   * asking; a delete always asks unless the turn's plan names its targets.
+   */
+  confirm?(args: A, ctx: ToolContext): Confirm | undefined
   run(args: A, ctx: ToolContext): Promise<ToolResult>
 }
 
