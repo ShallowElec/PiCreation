@@ -114,8 +114,9 @@ export function security(admin: Admin, window: () => BrowserWindow | null): Shel
         `持有令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}令牌只显示这一次。`,
       ].join('\n\n')
       if (!(await confirm('创建 Agent 令牌？', detail))) return null
-      const { token } = await admin('tokens.create', request)
-      return { token }
+      // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
+      const { token, mcp } = await admin('tokens.create', request)
+      return { token, ...(mcp && { mcp }) }
     },
     async consentPlugin(id) {
       // The kernel says what the plugin declares now; nothing from the page goes into the dialog but the id it names.

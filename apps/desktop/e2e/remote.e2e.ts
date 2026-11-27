@@ -1,6 +1,7 @@
+import { spawnSync } from 'node:child_process'
 import { createServer, type AddressInfo } from 'node:net'
+import { isAbsolute } from 'node:path'
 import { expect, type Browser, type ElectronApplication, type Page } from '@playwright/test'
-import type { Shell } from '../src/shared/shell'
 import { launch, test } from './app'
 
 // The second device is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts).
@@ -105,25 +106,62 @@ test('revoking a device ends its session', async ({ browser }) => {
   }
 })
 
-test('an agent token made through the shell is listed with the devices and can be revoked', async () => {
+/** Opens settings › 外部 Agent in the app's window. */
+async function openExternalAgents(window: Page) {
+  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '设置', exact: true }).click()
+  const card = window.getByRole('dialog', { name: '设置' })
+  await card.locator('nav').getByRole('button', { name: '外部 Agent', exact: true }).click()
+  return card
+}
+
+type StdioConfig = { command: string; args: string[]; env: Record<string, string> }
+
+/** Runs a stdio config's command, as a client would, with one `initialize` line; the line it answers. */
+function initializeOverStdio({ command, args, env }: StdioConfig) {
+  const initialize = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } },
+  }
+  const ran = spawnSync(command, args, {
+    input: `${JSON.stringify(initialize)}\n`,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+    // The proxy exits once its input ends; one that does not fails here rather than holding the worker.
+    timeout: 20_000,
+  })
+  return JSON.parse(ran.stdout.split('\n')[0] ?? '') as { result?: unknown; error?: { message: string } }
+}
+
+test('an agent token made in 外部 Agent is shown once with a stdio config that reaches the kernel until it is revoked', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
+    const card = await openExternalAgents(window)
+    await card.getByLabel('令牌名字').fill('测试 Agent')
+
+    await answerDialogs(app, 1)
+    await card.getByRole('button', { name: '创建令牌' }).click()
+    await expect.poll(() => asked(app)).toBe(1)
+    await expect(card.getByText('尚无令牌')).toBeVisible()
+
     await answerDialogs(app, 0)
-    await window.evaluate(() =>
-      (globalThis as unknown as { picreationShell: Shell }).picreationShell.security.createToken({
-        name: '测试 Agent',
-        kind: 'agent',
-        scopes: ['view'],
-        ttlDays: 1,
-      }),
-    )
-    const card = await openRemote(window)
+    await card.getByRole('button', { name: '创建令牌' }).click()
+    const stdio = card.locator('.pref', { hasText: 'stdio 配置' }).locator('.mcp-config')
+    const config = (JSON.parse((await stdio.textContent()) ?? '') as { mcpServers: { picreation: StdioConfig } }).mcpServers.picreation
+    expect([config.command, config.args[0], config.args[3]].every((path) => path !== undefined && isAbsolute(path))).toBe(true)
+    expect(initializeOverStdio(config).result).toBeDefined()
+
+    await card.getByRole('button', { name: '完成' }).click()
+    await expect(card.locator('.mcp-config')).toHaveCount(0)
     const agent = card.locator('.library-item', { hasText: '测试 Agent' })
-    await expect(agent.locator('.badge', { hasText: 'Agent' })).toBeVisible()
+    await expect(agent.locator('.badge', { hasText: '可以修改' })).toBeVisible()
     await agent.getByRole('button', { name: '撤销' }).click()
     await expect(agent).toHaveCount(0)
+    expect(initializeOverStdio(config).error?.message).toContain('401')
   } finally {
     await app.close()
   }

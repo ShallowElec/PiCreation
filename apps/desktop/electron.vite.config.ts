@@ -31,7 +31,10 @@ export default defineConfig({
       // Plugins' page modules by a pattern (Vite reads a key starting with ^ as one): the dev server serves the page's own
       // sources by their path under src/renderer, so a folder of them named plugins/ is at /plugins/ too.
       proxy: Object.fromEntries(
-        ['/rpc', '/events', '/assets', '/thumbs', '/hello', '/export/', '/s/', '^/plugins/[^/]+/ui/'].map((path) => [path, kernel]),
+        ['/rpc', '/events', '/assets', '/thumbs', '/hello', '/export/', '/s/', '/skills/', '^/plugins/[^/]+/ui/'].map((path) => [
+          path,
+          kernel,
+        ]),
       ),
     },
   },
