@@ -50,6 +50,18 @@ const REGISTRY = 'https://api.comfy.org'
 /** The profile without packs. */
 const EMPTY = 'empty'
 
+/**
+ * The ComfyUI release the packs run with, and the requirements it has beyond ComfyUI's environment, which take the
+ * place of that environment's pins of the same packages: none for the release the plugin's lock is for.
+ */
+export interface Release {
+  tag: string
+  requirements: string[]
+}
+
+/** The packages a list of requirements names. */
+const named = (requirements: string[]) => [...new Set(requirements.map((r) => /^[A-Za-z0-9][\w.-]*/.exec(r)![0]))]
+
 /** What the node packs need of the plugin's context. */
 export type NodeServices = Pick<PluginContext, 'dataDir' | 'net' | 'archive' | 'python' | 'settings'> & {
   log(message: string, level: LogLevel): void
@@ -116,10 +128,10 @@ function dependencies(pyproject: string): string[] {
 }
 
 /**
- * The requirements a pack's folder declares, refusing one that is not a package of an index: a URL, a git or local
- * source, an editable install or a pip option such as another index.
+ * The requirements the folder of `what` (a pack, a ComfyUI release) declares, refusing one that is not a package of an
+ * index: a URL, a git or local source, an editable install or a pip option such as another index.
  */
-async function requirementsOf(dir: string, name: string): Promise<string[]> {
+export async function requirementsOf(dir: string, what: string): Promise<string[]> {
   const listed = (await readOptional(join(dir, 'requirements.txt')))?.split(/\r?\n/) ?? []
   const all = [
     ...listed.map((line) => line.replace(/(^|\s)#.*$/, '').trim()),
@@ -127,7 +139,7 @@ async function requirementsOf(dir: string, name: string): Promise<string[]> {
   ]
   const requirements = [...new Set(all.filter(Boolean))]
   const refused = requirements.find((r) => !/^[A-Za-z0-9]/.test(r) || /@|:\/\/|\s-/.test(r))
-  if (refused) throw new Error(`节点包「${name}」的依赖「${refused}」不是软件包索引上的版本，无法按校验值锁定，所以没有安装`)
+  if (refused) throw new Error(`${what}的依赖「${refused}」不是软件包索引上的版本，无法按校验值锁定，所以没有安装`)
   return requirements
 }
 
@@ -135,17 +147,18 @@ export class Nodes {
   readonly #services: NodeServices
   /** The Python environment the packs' environments are derived from. */
   readonly #env: string
-  readonly #comfyui: () => string
-  /** The profile the running ComfyUI loaded its packs from, if one runs. */
-  readonly #running: () => string | undefined
+  /** The release in use. */
+  readonly #release: () => Release
+  /** The profile the running ComfyUI loaded its packs from and the environment it runs in, if one runs. */
+  readonly #running: () => { profile: string; env: string } | undefined
   #lock: NodeLock
   /** The last add or remove; the next waits for it, as both rebuild the profile from the lock. */
   #work: Promise<void> = Promise.resolve()
 
-  constructor(services: NodeServices, env: string, comfyui: () => string, running: () => string | undefined) {
+  constructor(services: NodeServices, env: string, release: () => Release, running: () => { profile: string; env: string } | undefined) {
     this.#services = services
     this.#env = env
-    this.#comfyui = comfyui
+    this.#release = release
     this.#running = running
     this.#lock = this.#empty()
   }
@@ -159,7 +172,7 @@ export class Nodes {
   }
 
   #empty(): NodeLock {
-    return { schemaVersion: 1, comfyui: this.#comfyui(), packs: [] }
+    return { schemaVersion: 1, comfyui: this.#release().tag, packs: [] }
   }
 
   /** Reads the lock; none means no packs. */
@@ -185,23 +198,39 @@ export class Nodes {
     return join(this.#root, profileOf(this.#lock))
   }
 
-  /** The Python environment ComfyUI runs in with the installed packs: ComfyUI's own while they require nothing. */
+  /**
+   * The Python environment ComfyUI runs in with the installed packs and the release in use: ComfyUI's own while they
+   * require nothing.
+   */
   env(): string {
-    return this.#requirements().length ? `${this.#env}+${profileOf(this.#lock)}` : this.#env
+    const derived = this.#derivation(this.#lock, this.#release())
+    return derived ? `${this.#env}+${derived.name}` : this.#env
   }
 
   /** That environment's Python; rejects in words for the user while it cannot be had. */
   async python(): Promise<string> {
-    if (!this.#requirements().length) return this.#services.python.ready(this.#env)
+    const derived = this.#derivation(this.#lock, this.#release())
+    if (!derived) return this.#services.python.ready(this.#env)
     const env = this.env()
     try {
       return await this.#services.python.ready(env)
     } catch (error) {
-      // The kernel drops the packs' environment once ComfyUI's own is replaced, as it pins what that one had.
-      this.#services.log(`the node packs' environment ${env} is derived again: ${message(error)}`, 'info')
+      // The kernel drops a derived environment once ComfyUI's own is replaced, as it pins what that one had.
+      this.#services.log(`the environment ${env} is derived again: ${message(error)}`, 'info')
     }
-    await this.#derive(profileOf(this.#lock), this.#requirements())
+    await this.#derive(derived)
     return this.#services.python.ready(env)
+  }
+
+  /**
+   * Derives the environment the installed packs run in with `release`, before it is put in use; rejects with why it
+   * cannot be, uv's reason for requirements that conflict included.
+   */
+  prepare(release: Release): Promise<void> {
+    return this.#serial(async () => {
+      const derived = this.#derivation(this.#lock, release)
+      if (derived) await this.#derive(derived)
+    })
   }
 
   /** Installs `ref`, in place of the pack of the same id; rejects with why it was not installed, leaving the packs as they were. */
@@ -229,8 +258,19 @@ export class Nodes {
     return turn
   }
 
-  #requirements(): string[] {
-    return [...new Set(this.#lock.packs.flatMap((pack) => pack.requirements))]
+  /**
+   * The environment derived for `lock`'s packs with `release`, named after the profile alone while the release requires
+   * nothing of its own; undefined when neither requires anything.
+   */
+  #derivation(lock: NodeLock, release: Release): { name: string; requirements: string[]; unpin: string[] } | undefined {
+    const packs = lock.packs.flatMap((pack) => pack.requirements)
+    if (!packs.length && !release.requirements.length) return undefined
+    const profile = profileOf(lock)
+    return {
+      name: release.requirements.length ? sha256(`${release.tag}\n${profile}`).slice(0, 12) : profile,
+      requirements: [...new Set([...release.requirements, ...packs])],
+      unpin: named(release.requirements),
+    }
   }
 
   /** Where `ref` is downloaded from, after checking it names a pack and may be installed. */
@@ -270,10 +310,10 @@ export class Nodes {
       for (const pack of [...packs].sort((a, b) => (a.id < b.id ? -1 : 1)))
         built.push(await this.#unpack(pack, downloads, join(staging, pack.id)))
       const before: NodeLock = { schemaVersion: 1, comfyui: this.#lock.comfyui, packs: this.#lock.packs }
-      const lock: NodeLock = { schemaVersion: 1, comfyui: this.#comfyui(), packs: built, previous: before }
+      const lock: NodeLock = { schemaVersion: 1, comfyui: this.#release().tag, packs: built, previous: before }
       const profile = profileOf(lock)
-      const requirements = [...new Set(built.flatMap((pack) => pack.requirements))]
-      if (requirements.length) await this.#derive(profile, requirements)
+      const derived = this.#derivation(lock, this.#release())
+      if (derived) await this.#derive(derived)
       // A profile made before was renamed into place whole, and a ComfyUI may be running from it.
       if (!(await exists(join(this.#root, profile)))) await rename(staging, join(this.#root, profile))
       // Written beside it and renamed over it, so a crash mid-write leaves the old lock whole.
@@ -282,7 +322,7 @@ export class Nodes {
       await rename(next, this.#lockFile)
       this.#lock = lock
       // The profile before stays for going back, the one ComfyUI runs from until it starts again; older ones go.
-      const kept = new Set([profile, profileOf(before), this.#running()])
+      const kept = new Set([profile, profileOf(before), this.#running()?.profile])
       for (const name of await readdir(this.#root))
         if (!name.startsWith('.') && !kept.has(name)) await rm(join(this.#root, name), { recursive: true, force: true })
     } finally {
@@ -291,11 +331,12 @@ export class Nodes {
     }
   }
 
-  async #derive(profile: string, requirements: string[]): Promise<void> {
-    const running = this.#running()
-    const keep = running ? [running] : []
-    const derived = await this.#services.python.derive(this.#env, { name: profile, requirements, keep })
-    if ('conflict' in derived) throw new Error(`节点包的依赖与 ComfyUI 运行环境冲突，没有安装：${derived.conflict}`)
+  async #derive({ name, requirements, unpin }: { name: string; requirements: string[]; unpin: string[] }): Promise<void> {
+    const running = this.#running()?.env
+    const keep = running?.startsWith(`${this.#env}+`) ? [running.slice(this.#env.length + 1)] : []
+    const extra = { name, requirements, keep, ...(unpin.length ? { unpin } : {}) }
+    const derived = await this.#services.python.derive(this.#env, extra)
+    if ('conflict' in derived) throw new Error(`依赖与 ComfyUI 运行环境冲突，没有安装：${derived.conflict}`)
   }
 
   /** Downloads `pack` and unpacks it into `into`, checking what it holds; resolves with its SHA-256 and requirements. */
@@ -315,7 +356,7 @@ export class Nodes {
     const root = only && (await stat(only)).isDirectory() ? only : unpacked
     if (await exists(join(root, 'install.py')))
       throw new Error(`节点包「${pack.name}」：这个节点包需要运行它自己的安装脚本，PiCreation 不运行安装脚本`)
-    const requirements = await requirementsOf(root, pack.name)
+    const requirements = await requirementsOf(root, `节点包「${pack.name}」`)
     await rename(root, into)
     await rm(unpacked, { recursive: true, force: true })
     return { ...pack, sha256: hash, requirements }

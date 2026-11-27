@@ -6,12 +6,17 @@
  * back to it in one step. The kernel runs it on a free port of this machine, with its models, inputs, outputs and own
  * custom nodes in a folder of the plugin's that outlives upgrades, and the app's model library's folders as extra
  * model paths, so models are shared, not copied.
+ *
+ * On the preview channel the release offered is instead the newest ComfyUI has published, which PiCreation has not
+ * tried: its tag archive is trusted as first downloaded, and it runs in an environment derived from ComfyUI's with its
+ * own requirements in place of the pinned release's, PyTorch kept as it is.
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import type { Library, LibraryItem, LibraryState, LogLevel, ModelEntry, ModelKind, PluginContext, Supervised } from '@picreation/plugin-api'
-import { Nodes } from './nodes.ts'
+import { Nodes, requirementsOf, type Release } from './nodes.ts'
 
 /** The release installed, its archive's address and SHA-256; `python/pyproject.toml` names the same tag. */
 export const RELEASE = {
@@ -21,6 +26,20 @@ export const RELEASE = {
 }
 /** The Python environment the manifest declares for it. */
 export const ENV = 'comfyui'
+/** The setting saying which release is offered: `stable` the pinned one, `preview` the newest ComfyUI published. */
+export const CHANNEL = 'channel'
+/** Where GitHub says which release of ComfyUI is the newest. */
+export const LATEST = 'https://api.github.com/repos/Comfy-Org/ComfyUI/releases/latest'
+/** How often the newest release is looked up on the preview channel. */
+const CHECK_MS = 24 * 60 * 60 * 1000
+/** A release's tag as ComfyUI writes them: it names a folder and goes into a URL. */
+const TAG = /^v\d{1,4}(\.\d{1,4}){1,3}$/
+/**
+ * The packages a preview's requirements name without a version that stay as ComfyUI's environment has them, since it
+ * holds the PyTorch build for this machine's GPU and driver.
+ */
+const TORCH = new Set(['torch', 'torchvision', 'torchaudio'])
+const archiveOf = (tag: string) => `https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/${tag}.tar.gz`
 /** The library item of the pinned release; another release installed is `comfyui:<tag>`. */
 const ENGINE = 'comfyui'
 /** Written into a release's folder once it is unpacked whole; a folder without it is half done. */
@@ -109,6 +128,45 @@ const older = (a: string, b: string) => {
 
 const version = (tag: string) => tag.replace(/^v/, '')
 const itemId = (tag: string) => (tag === RELEASE.tag ? ENGINE : `${ENGINE}:${tag}`)
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** Writes `text` beside `file` and renames it over it, so a crash mid-write leaves the old file whole. */
+async function replace(file: string, text: string): Promise<void> {
+  await mkdir(dirname(file), { recursive: true })
+  const next = `${file}.${randomBytes(4).toString('hex')}`
+  await writeFile(next, text)
+  await rename(next, file)
+}
+
+async function sha256Of(file: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+  return hash.digest('hex')
+}
+
+/**
+ * What `comfyui/previews.json` keeps: the newest release when last looked up, and by tag each preview downloaded, with
+ * the SHA-256 its archive had the first time, which every later download must match, and its requirements beyond
+ * ComfyUI's environment.
+ */
+interface Previews {
+  latest?: string
+  checked?: string
+  releases: Record<string, { sha256: string; requirements: string[] }>
+}
+
+const isPreviews = (value: Partial<Previews> | null): value is Previews =>
+  !!value &&
+  (value.latest === undefined || TAG.test(value.latest)) &&
+  typeof value.releases === 'object' &&
+  value.releases !== null &&
+  Object.entries(value.releases).every(
+    ([tag, release]) =>
+      TAG.test(tag) &&
+      /^[0-9a-f]{64}$/.test(String(release?.sha256)) &&
+      Array.isArray(release?.requirements) &&
+      release.requirements.every((r) => typeof r === 'string'),
+  )
 
 /**
  * A ComfyUI the kernel supervises: the release, Python and model paths it was started with, and its folders and model
@@ -143,8 +201,14 @@ export class Managed implements Library {
   #active: string | null = null
   #previous: string | undefined
   #step: { note: string; fraction: number } | null = null
-  #failed: string | undefined
-  #installing: { abort: AbortController; done: Promise<void> } | null = null
+  /** Why the install of a release failed, or why the installs could not be read (shown on the pinned release then). */
+  #failed: { tag: string; message: string } | undefined
+  #installing: { tag: string; abort: AbortController; done: Promise<void> } | null = null
+  #previews: Previews = { releases: {} }
+  /** Why the newest release could not be looked up the last time. */
+  #lookup: string | undefined
+  /** The channel last followed, so that a change of another setting puts no release in use. */
+  #followed: 'stable' | 'preview'
   #server: Server | null = null
   /** Why the ComfyUI of a release went down or could not start, until it answers again. */
   #down: { tag: string; message: string } | undefined
@@ -157,11 +221,16 @@ export class Managed implements Library {
     this.nodes = new Nodes(
       services,
       ENV,
-      () => this.#active ?? RELEASE.tag,
-      () => this.#server?.profile,
+      () => this.#releaseOf(this.#active ?? RELEASE.tag),
+      () => this.#server ?? undefined,
     )
     // A server started with a Python that was replaced or removed must not go on running from it.
     services.python.onChange(ENV, () => void this.stop())
+    this.#followed = this.#channel()
+    services.settings.onChange(
+      () => void this.#follow().catch((error: unknown) => services.log(`ComfyUI did not follow its channel: ${message(error)}`, 'error')),
+    )
+    setInterval(() => this.#check(), CHECK_MS).unref()
   }
 
   get #root() {
@@ -176,19 +245,59 @@ export class Managed implements Library {
     return join(this.#root, 'active.json')
   }
 
-  /** Reads which releases are installed and which is in use; a folder that cannot be read shows as the engine having failed. */
+  get #previewsFile() {
+    return join(this.#root, 'previews.json')
+  }
+
+  #channel(): 'stable' | 'preview' {
+    return this.#services.settings.get(CHANNEL) === 'preview' ? 'preview' : 'stable'
+  }
+
+  /** The release the channel offers: on the preview channel the newest looked up, when it is newer than the pinned one. */
+  #offered(): string {
+    const latest = this.#previews.latest
+    return this.#channel() === 'preview' && latest && older(RELEASE.tag, latest) ? latest : RELEASE.tag
+  }
+
+  #releaseOf(tag: string): Release {
+    return { tag, requirements: this.#previews.releases[tag]?.requirements ?? [] }
+  }
+
+  /**
+   * Reads which releases are installed and which is in use, and on the preview channel looks up the newest, then once a
+   * day; a folder that cannot be read shows as the engine having failed.
+   */
   async start(): Promise<void> {
     try {
       await this.#read()
       const saved = await this.#saved()
       this.#active = saved.active ?? this.#releases[0] ?? null
       this.#previous = saved.previous
+      this.#previews = await this.#readPreviews()
       await this.nodes.start()
     } catch (error) {
-      this.#failed = `无法读取 ComfyUI 的安装：${error instanceof Error ? error.message : String(error)}`
-      this.#services.log(this.#failed, 'error')
+      this.#failed = { tag: RELEASE.tag, message: `无法读取 ComfyUI 的安装：${message(error)}` }
+      this.#services.log(this.#failed.message, 'error')
     }
     this.#changed()
+    if (this.#channel() === 'preview') this.#check()
+  }
+
+  /** Looks up the newest release, as `refresh` does, in the background. */
+  #check(): void {
+    void this.refresh().catch((error: unknown) => this.#services.log(`ComfyUI's newest release was not saved: ${message(error)}`, 'error'))
+  }
+
+  async #readPreviews(): Promise<Previews> {
+    const text = await readFile(this.#previewsFile, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (text === undefined) return { releases: {} }
+    const saved = JSON.parse(text) as Partial<Previews> | null
+    // The SHA-256 recorded is all that checks a preview's archive, so a file that does not say it is not passed over.
+    if (!isPreviews(saved)) throw new Error(`${this.#previewsFile} 不是 PiCreation 能读的文件`)
+    return saved
   }
 
   async #read(): Promise<void> {
@@ -230,38 +339,42 @@ export class Managed implements Library {
     if (tag !== this.#active) this.#previous = this.#active ?? undefined
     this.#active = tag
     if (this.#previous === tag || (this.#previous && !this.#releases.includes(this.#previous))) this.#previous = undefined
-    await mkdir(this.#root, { recursive: true })
-    // Written beside it and renamed over it, so a crash mid-write leaves the old file whole.
-    const next = `${this.#activeFile}.${randomBytes(4).toString('hex')}`
-    await writeFile(next, JSON.stringify({ active: tag, previous: this.#previous }))
-    await rename(next, this.#activeFile)
+    await replace(this.#activeFile, JSON.stringify({ active: tag, previous: this.#previous }))
   }
 
   state(): LibraryState {
-    const pinned = this.#releases.includes(RELEASE.tag)
+    const offered = this.#offered()
     const item = (tag: string): LibraryItem => {
-      const active = tag === this.#active
       const down = this.#down?.tag === tag ? this.#down.message : undefined
-      return {
+      const step = this.#installing?.tag === tag ? this.#step : null
+      const failed = this.#failed?.tag === tag ? this.#failed.message : undefined
+      const shown: LibraryItem = {
         id: itemId(tag),
         kind: 'engine',
         name: `ComfyUI ${version(tag)}`,
         note:
           tag === RELEASE.tag
             ? '由 PiCreation 安装并运行，模型与模型库共用'
-            : `${older(tag, RELEASE.tag) ? '先前' : '较新'}的版本，使用它即换回这个版本`,
-        ...(down ? { state: 'failed', problem: down } : { state: 'installed' }),
-        ...(active ? { active: true } : {}),
+            : tag === offered || this.#previews.releases[tag]
+              ? `预览版 ${tag}：未经 PiCreation 验证`
+              : `${older(tag, RELEASE.tag) ? '先前' : '较新'}的版本，使用它即换回这个版本`,
+        state: 'installed',
+        ...(tag === this.#active ? { active: true } : {}),
+        ...(tag === offered ? { recommended: true } : {}),
       }
+      if (step) return { ...shown, note: step.note, state: 'downloading', progress: { fraction: step.fraction } }
+      if (failed) return { ...shown, state: 'failed', problem: failed }
+      if (!this.#releases.includes(tag)) return { ...shown, state: 'available' }
+      return down ? { ...shown, state: 'failed', problem: down } : shown
     }
-    const pinnedItem: LibraryItem = this.#step
-      ? { ...item(RELEASE.tag), note: this.#step.note, state: 'downloading', progress: { fraction: this.#step.fraction } }
-      : this.#failed
-        ? { ...item(RELEASE.tag), state: 'failed', problem: this.#failed }
-        : pinned
-          ? item(RELEASE.tag)
-          : { ...item(RELEASE.tag), state: 'available' }
-    return { items: [{ ...pinnedItem, recommended: true }, ...this.#releases.filter((tag) => tag !== RELEASE.tag).map(item)] }
+    // The pinned release first, then the one offered, being installed or failed to install, then the others installed.
+    const tags = new Set([RELEASE.tag, offered, this.#installing?.tag, this.#failed?.tag, ...this.#releases])
+    const lookup = this.#channel() === 'preview'
+    return {
+      items: [...tags].filter((tag) => tag !== undefined).map(item),
+      ...(lookup && this.#previews.checked ? { refreshed: this.#previews.checked } : {}),
+      ...(lookup && this.#lookup ? { problem: this.#lookup } : {}),
+    }
   }
 
   onChange(listener: () => void): () => void {
@@ -282,19 +395,22 @@ export class Managed implements Library {
       void this.stop().finally(() => this.#changed())
       return
     }
+    const tag = [RELEASE.tag, this.#offered(), this.#failed?.tag].find((t) => t !== undefined && itemId(t) === id)
+    if (!tag) return
     const abort = new AbortController()
     this.#failed = undefined
-    const done = this.#install(abort.signal)
+    const done = this.#install(tag, abort.signal)
       .catch((error: unknown) => {
-        this.#failed = abort.signal.aborted ? undefined : error instanceof Error ? error.message : String(error)
-        if (this.#failed) this.#services.log(`ComfyUI could not be installed: ${this.#failed}`, 'error')
+        if (abort.signal.aborted) return
+        this.#failed = { tag, message: message(error) }
+        this.#services.log(`ComfyUI ${tag} could not be installed: ${this.#failed.message}`, 'error')
       })
       .finally(() => {
         this.#installing = null
         this.#step = null
         this.#changed()
       })
-    this.#installing = { abort, done }
+    this.#installing = { tag, abort, done }
   }
 
   cancel(): void {
@@ -302,15 +418,15 @@ export class Managed implements Library {
   }
 
   async remove(id: string): Promise<void> {
-    const tag = this.#releases.find((t) => itemId(t) === id) ?? (id === ENGINE ? RELEASE.tag : undefined)
+    const installing = this.#installing
+    const tag = [...this.#releases, RELEASE.tag, installing?.tag, this.#failed?.tag].find((t) => t !== undefined && itemId(t) === id)
     if (!tag) return
-    if (tag === RELEASE.tag) {
-      const installing = this.#installing
+    if (installing?.tag === tag) {
       this.cancel()
       // An install called off between its last step and its end must not mark the folder removed here as installed.
-      await installing?.done
-      this.#failed = undefined
+      await installing.done
     }
+    if (this.#failed?.tag === tag) this.#failed = undefined
     if (this.#server?.tag === tag) await this.stop()
     // A release installed again starts with no failure of the one removed.
     if (this.#down?.tag === tag) this.#down = undefined
@@ -322,6 +438,7 @@ export class Managed implements Library {
     // The last release goes with everything of the install: the download, the node packs, which release was in use.
     else {
       await rm(this.#root, { recursive: true, force: true })
+      this.#previews = { ...this.#previews, releases: {} }
       await this.nodes.start()
     }
     this.#changed()
@@ -334,8 +451,42 @@ export class Managed implements Library {
     this.#changed()
   }
 
+  /**
+   * On the preview channel, looks up the newest release ComfyUI published; on the stable one the release is pinned in
+   * the plugin, and a newer plugin brings a newer one.
+   */
   async refresh(): Promise<void> {
-    // The release is pinned in the plugin, so there is no list to fetch; a newer plugin brings a newer release.
+    if (this.#channel() !== 'preview') return
+    let tag: unknown
+    try {
+      const answer = await this.#services.net.fetch(LATEST, { headers: { accept: 'application/vnd.github+json' } })
+      if (answer.status !== 200) throw new Error(`GitHub 返回 HTTP ${answer.status}`)
+      tag = answer.json<{ tag_name?: unknown }>().tag_name
+      if (typeof tag !== 'string' || !TAG.test(tag)) throw new Error(`「${String(tag)}」不是 ComfyUI 的版本号`)
+    } catch (error) {
+      this.#lookup = '没能查到 ComfyUI 的最新版本，显示的是上次查到的'
+      this.#services.log(`could not look up the newest ComfyUI release: ${message(error)}`, 'warn')
+      this.#changed()
+      return
+    }
+    this.#lookup = undefined
+    this.#previews = { ...this.#previews, latest: tag, checked: new Date().toISOString() }
+    await replace(this.#previewsFile, JSON.stringify(this.#previews))
+    this.#changed()
+  }
+
+  /**
+   * After the channel changed, puts the release it offers in use when that one is installed, since the user chose it;
+   * one not installed is offered to install. The release left stays as the one to go back to.
+   */
+  async #follow(): Promise<void> {
+    const channel = this.#channel()
+    if (channel === this.#followed) return
+    this.#followed = channel
+    await this.refresh()
+    const tag = this.#offered()
+    if (this.#releases.includes(tag) && tag !== this.#active) await this.#use(tag)
+    this.#changed()
   }
 
   #stepTo(note: string, fraction: number): void {
@@ -343,25 +494,39 @@ export class Managed implements Library {
     this.#changed()
   }
 
-  async #install(signal: AbortSignal): Promise<void> {
-    const tag = RELEASE.tag
+  async #install(tag: string, signal: AbortSignal): Promise<void> {
     const target = join(this.#releasesDir, tag)
     // A release unpacked before, whose environment failed to install, is not downloaded again.
-    if (!(await exists(join(target, INSTALLED)))) await this.#unpack(target, signal)
+    const fresh = !(await exists(join(target, INSTALLED)))
+    if (fresh) await this.#unpack(tag, target, signal)
     this.#stepTo('正在安装 ComfyUI 运行环境，进度见「设置 › 组件」', 0.2)
     await this.#services.python.install(ENV)
+    if (tag !== RELEASE.tag) {
+      this.#stepTo('正在为预览版派生运行环境', 0.6)
+      // A preview whose requirements cannot go on ComfyUI's environment is not left installed, to be put in use.
+      await this.nodes.prepare(this.#releaseOf(tag)).catch(async (error: unknown) => {
+        if (fresh) await rm(target, { recursive: true, force: true })
+        throw error
+      })
+    }
     if (signal.aborted) throw signal.reason
     await this.#read()
     // The ComfyUI running goes on until no run needs it (see `url`), and its release stays as the one to go back to.
     await this.#use(tag)
   }
 
-  async #unpack(target: string, signal: AbortSignal): Promise<void> {
+  /**
+   * Downloads release `tag` and unpacks it into `target`; a preview's SHA-256 and requirements are recorded before it
+   * is marked unpacked.
+   */
+  async #unpack(tag: string, target: string, signal: AbortSignal): Promise<void> {
     const { downloads, archive, dataDir } = this.#services
-    const tag = RELEASE.tag
+    const preview = tag !== RELEASE.tag
+    const sha256 = preview ? this.#previews.releases[tag]?.sha256 : RELEASE.sha256
     this.#stepTo('正在下载 ComfyUI', 0)
     const file = `comfyui/.downloads/${tag}.tar.gz`
-    const id = await downloads.enqueue({ urls: [RELEASE.url], file, into: 'data', name: `ComfyUI ${tag}`, sha256: RELEASE.sha256 })
+    const url = preview ? archiveOf(tag) : RELEASE.url
+    const id = await downloads.enqueue({ urls: [url], file, into: 'data', name: `ComfyUI ${tag}`, ...(sha256 ? { sha256 } : {}) })
     // A cancel while the download was being queued came before there was anything to cancel.
     if (signal.aborted) downloads.cancel(id)
     else signal.addEventListener('abort', () => downloads.cancel(id), { once: true })
@@ -375,14 +540,21 @@ export class Managed implements Library {
     await rename(join(staging, top!), target)
     await rm(staging, { recursive: true, force: true })
     if (signal.aborted) throw signal.reason
+    if (preview) {
+      const requirements = (await requirementsOf(target, `ComfyUI ${tag} `)).filter(
+        (r) => !TORCH.has(/^[A-Za-z0-9][\w.-]*/.exec(r)![0].toLowerCase()),
+      )
+      const release = { sha256: sha256 ?? (await sha256Of(join(dataDir, file))), requirements }
+      this.#previews = { ...this.#previews, releases: { ...this.#previews.releases, [tag]: release } }
+      await replace(this.#previewsFile, JSON.stringify(this.#previews))
+    }
     await writeFile(join(target, INSTALLED), `${new Date().toISOString()}\n`)
     await rm(join(this.#root, '.downloads'), { recursive: true, force: true })
   }
 
   /** Removes the releases neither in use nor the one to go back to, once the one in use has started. */
   async #prune(): Promise<void> {
-    const installing = this.#installing ? RELEASE.tag : undefined
-    const kept = new Set([this.#active, this.#previous, installing, this.#server?.tag])
+    const kept = new Set([this.#active, this.#previous, this.#installing?.tag, this.#server?.tag])
     const gone = this.#releases.filter((tag) => !kept.has(tag))
     if (!gone.length) return
     this.#releases = this.#releases.filter((tag) => !gone.includes(tag))

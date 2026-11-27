@@ -81,7 +81,7 @@ function setup(options: { github?: boolean; conflict?: string } = {}) {
   const nodes = new Nodes(
     services,
     'comfyui',
-    () => 'v0.45.0',
+    () => ({ tag: 'v0.45.0', requirements: [] }),
     () => undefined,
   )
   return { nodes, served, derived, dropped, lock, root: join(data, 'comfyui', 'nodes') }

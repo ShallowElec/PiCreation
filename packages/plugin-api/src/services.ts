@@ -114,12 +114,13 @@ export interface PluginServices {
      * pins; `ready` gives its Python once built. `base` itself is never changed. One derived already from the same pins
      * and requirements is not built again; a derived one is dropped once `base` is replaced, so derive again after
      * `ready` refuses it. The two derived last are kept, and `<base>+<k>` for each `k` of `keep`, which a server still
-     * runs from. Resolves with the packages added, or with uv's reason when the requirements cannot be resolved with the
-     * pins; rejects while `base` is not ready, or with why the build failed.
+     * runs from. `base`'s pins of the packages `unpin` names are left out, so `requirements` choose their versions.
+     * Resolves with the packages added, or with uv's reason when the requirements cannot be resolved with the pins;
+     * rejects while `base` is not ready, or with why the build failed.
      */
     derive(
       base: string,
-      extra: { name: string; requirements: string[]; keep?: string[] },
+      extra: { name: string; requirements: string[]; keep?: string[]; unpin?: string[] },
     ): Promise<{ added: { name: string; version: string }[] } | { conflict: string }>
     /**
      * Calls `listener` once the Python `ready` gives has changed: installed, removed, repaired or rolled back. A server

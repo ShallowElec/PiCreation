@@ -519,13 +519,14 @@ export class PythonEnvs {
    * Builds environment `<base>+<name>` of `plugin`: the base's pins with `requirements` added, which must not move any
    * of them. One derived already from the same pins and requirements is not resolved or built again. The environments
    * `<base>+<k>` for each `k` of `keep` are kept beside the two derived last: a server started from one runs on until
-   * it can be restarted. Resolves with the packages added, or with uv's reason when the requirements cannot be resolved
-   * with the pins, building nothing then; rejects while the base is not ready, or with why the build failed.
+   * it can be restarted. The base's pins of the packages `unpin` names are left out, so `requirements` choose their
+   * versions. Resolves with the packages added, or with uv's reason when the requirements cannot be resolved with the
+   * pins, building nothing then; rejects while the base is not ready, or with why the build failed.
    */
   async derive(
     plugin: string,
     base: string,
-    { name, requirements, keep = [] }: { name: string; requirements: string[]; keep?: string[] },
+    { name, requirements, keep = [], unpin = [] }: { name: string; requirements: string[]; keep?: string[]; unpin?: string[] },
   ): Promise<Derived> {
     const parent = this.#env(plugin, base)
     if (!/^[a-z0-9]{1,32}$/.test(name)) throw new Error(`派生运行环境的名字「${name}」只能用小写字母和数字`)
@@ -535,7 +536,7 @@ export class PythonEnvs {
     await this.#queue(parent, async () => {
       if (!this.#served(parent)) throw new Error(unready(this.#info(parent)))
       const env = this.#derivedOf(parent, id)
-      const conflict = await this.#resolve(parent, env, requirements)
+      const conflict = await this.#resolve(parent, env, requirements, unpin)
       if (conflict) {
         if (!parent.pointer.derived?.includes(id)) this.#derived.delete(`${plugin}/${id}`)
         derived = conflict
@@ -560,7 +561,7 @@ export class PythonEnvs {
    * from each index's mirrors in turn, as Net ranks them, and recorded against the canonical indexes, so it installs as
    * every other lock does. Resolves with uv's reason when the requirements cannot be resolved with the pins.
    */
-  async #resolve(base: Env, env: Env, requirements: string[]): Promise<{ conflict: string } | undefined> {
+  async #resolve(base: Env, env: Env, requirements: string[], unpin: string[]): Promise<{ conflict: string } | undefined> {
     const job: Job = { child: null, cancelled: false, fraction: 0, phase: '解析依赖', done: Promise.resolve('ready') }
     env.job = job
     try {
@@ -573,7 +574,9 @@ export class PythonEnvs {
         ...['--project', base.project],
       ])
       const groups = partition(exported, registries(await readFile(join(base.project, 'uv.lock'), 'utf8')))
-      const pinned = new Map([...groups].map(([index, pins]) => [index, pins.map(pinOf)]))
+      const loose = new Set(unpin.map(normalize))
+      const kept = (pin: string) => !loose.has(normalize(/^[A-Za-z0-9][\w.-]*/.exec(pin)![0]))
+      const pinned = new Map([...groups].map(([index, pins]) => [index, pins.map(pinOf).filter(kept)]))
       const file = join(env.project, 'pyproject.toml')
       const wanted = derivedProject(base.spec.python, pinned, requirements, (index) => index)
       if ((await exists(join(env.project, 'uv.lock'))) && (await readFile(file, 'utf8')) === wanted) return undefined
