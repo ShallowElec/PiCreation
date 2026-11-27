@@ -91,6 +91,7 @@ const allowed = (more: Partial<PermissionPaths> = {}): PermissionPaths => ({
   toolFolders: [],
   project: [],
   programs: [],
+  picked: { folders: [], files: [] },
   ...more,
 })
 const NO_NEEDS = { media: false, calls: false }

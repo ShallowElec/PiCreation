@@ -203,10 +203,17 @@ export class PluginHost {
    * Starts the process again with the flags derived now, when they differ from those it runs with, such as after the
    * user imported a model folder or opened a project: at once when no call is under way, else once the last one ends,
    * so a call does not reach for what only the new flags allow and is denied. A process that is not running starts
-   * with them anyway.
+   * with them anyway, and one asked for during a renewal is looked at again once the new process has settled.
    */
   renew(): void {
-    if (this.#permissions.mode === 'off' || this.#quitting || this.#renewal || !this.#child?.connected) return
+    if (this.#permissions.mode === 'off' || this.#quitting) return
+    // The new process may have started with the flags derived before this call. A path added since restarts it through
+    // the denial of a read, but nothing denies a path taken away, so the flags are derived again once it has settled.
+    if (this.#renewal) {
+      this.#stale = true
+      return
+    }
+    if (!this.#child?.connected) return
     // A plugin that failed stays as it is until the user turns it on again.
     if (this.#status.state !== 'active' && this.#status.state !== 'starting') return
     if (this.#permissions.flags().join('\0') === this.#flags.join('\0')) return
@@ -471,7 +478,12 @@ export class PluginHost {
     if (this.#leaving) {
       this.#leaving = false
       this.#start()
-      void this.settled(SETTLE_MS).then(() => this.#endRenewal())
+      void this.settled(SETTLE_MS).then(() => {
+        this.#endRenewal()
+        if (!this.#stale) return
+        this.#stale = false
+        this.renew()
+      })
       return
     }
     const now = Date.now()
