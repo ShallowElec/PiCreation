@@ -24,13 +24,17 @@ const loose = (name: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '')
 
+/** The library's file that `ref` names by its SHA-256 or AutoV2. */
+export const libraryFile = (ref: ModelRef, models: ModelEntry[]): ModelEntry | undefined =>
+  models.find((m) => m.sha256 && (m.sha256 === ref.sha256 || (ref.autov2 !== undefined && autoV2(m.sha256) === ref.autov2)))
+
 /**
  * The choice `ref` is: the one whose file the library knows by the ref's SHA-256 or AutoV2, else one of its exact name,
  * else one of the ref's family whose name matches loosely. InvokeAI's BLAKE3 and A1111's AutoV3 are hashes the
  * library does not work out, so those refs go by name.
  */
 function pick(ref: ModelRef, choices: Choice[], models: ModelEntry[]): Choice | undefined {
-  const entry = models.find((m) => m.sha256 && (m.sha256 === ref.sha256 || (ref.autov2 !== undefined && autoV2(m.sha256) === ref.autov2)))
+  const entry = libraryFile(ref, models)
   const byHash = entry && choices.find((c) => c.file !== undefined && (c.file === entry.path || entry.copies.includes(c.file)))
   if (byHash) return byHash
   const exact = choices.find((c) => namesOf(c).includes(ref.name))
@@ -41,9 +45,10 @@ function pick(ref: ModelRef, choices: Choice[], models: ModelEntry[]): Choice | 
 
 /**
  * Each ref as the id of a choice the backends offer here: the model among every ready backend's models, the LoRAs and
- * VAE among what the backend of that model offers.
+ * VAE among what the backend of that model offers. Without a model ref that resolves, that model is `current`, the one
+ * the recipe has, so its LoRAs are not looked for on another backend.
  */
-export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry[]): Resolved {
+export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry[], current = ''): Resolved {
   const unresolved: ModelRef[] = []
   const found = (ref: ModelRef, choices: Choice[]) => {
     const choice = pick(ref, choices, models)
@@ -52,7 +57,7 @@ export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry
   }
   const modelRef = refs.find((r) => r.kind === 'model')
   const model = modelRef && found(modelRef, info.models)
-  const offers = offersFor(info, model ?? modelRef?.name ?? '')
+  const offers = offersFor(info, model ?? current)
   const loras = refs.flatMap((r) => {
     const id = r.kind === 'lora' ? found(r, offers.loras) : undefined
     return id === undefined ? [] : [{ id, strength: r.strength ?? 1 }]
@@ -67,6 +72,6 @@ export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry
  * A model no choice answers to keeps its name, so the recipe shows it as unavailable.
  */
 export function applyRefs(recipe: Recipe, info: Offering, models: ModelEntry[]): Recipe {
-  const r = resolveRefs(recipe.refs, info, models)
+  const r = resolveRefs(recipe.refs, info, models, recipe.model)
   return { ...recipe, model: r.model ?? recipe.model, loras: [...recipe.loras, ...r.loras], vae: r.vae ?? recipe.vae, refs: r.unresolved }
 }

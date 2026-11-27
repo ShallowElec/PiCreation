@@ -1152,6 +1152,43 @@ button.menu-also:hover:not(:disabled) {
   gap: 6px;
 }
 
+/* Whether the recipe can run here, left of the actions: 就绪 stays quiet, what it lacks is warm. */
+.bar-actions .readiness {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+}
+
+.readiness.ready {
+  padding: 4px 6px;
+  color: var(--sr-t4);
+}
+
+.readiness .chip {
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+}
+
+/* A thing the recipe lacks, and at its right what gets it, or what came of that. */
+.need-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 10px;
+  color: var(--sr-t2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.need-row .link {
+  color: var(--sr-star);
+}
+
+.need-row .link:hover {
+  text-decoration: underline;
+}
+
 /* With the 3D view off, the details live in the bar: a tab per layer in its colour, its settings unfolded below. */
 .bar-details {
   display: flex;

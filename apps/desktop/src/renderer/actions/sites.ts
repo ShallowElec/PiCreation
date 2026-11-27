@@ -1,10 +1,11 @@
 /**
  * The model sites the plugins turned on: opening one, reading what a pasted model page offers and downloading a file of
- * it, signing out of one, and what the sites say of the library's models: a newer version to update to, and which
- * model a file is.
+ * it, signing out of one, and what the sites say of models: a newer version of a library's model to update to, which
+ * model a file is, and where to get one a recipe names that the library lacks.
  */
+import { autoV2 } from '@picreation/kernel/shared/models'
 import { onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
-import type { ModelEntry } from '@picreation/plugin-api'
+import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import { toast } from '../toast'
@@ -113,6 +114,26 @@ export const sites = {
       return offer ? { offer } : { problem: '没有网站认出这个模型' }
     } catch (error) {
       return { problem: reason(error) }
+    }
+  },
+
+  /**
+   * Queues the file a recipe names by `ref` from the first site that knows its hashes: the offer's file with the same
+   * hash, else its only file. The reason when there is none or the kernel refused it, for the recipe bar to show.
+   */
+  fetchRef: async (ref: ModelRef): Promise<string | undefined> => {
+    const sha256 = ref.sha256?.toLowerCase()
+    const autov2 = ref.autov2?.toLowerCase() ?? (sha256 && autoV2(sha256))
+    if (!autov2) return '文件没有记下哈希，无法在网站上查找'
+    try {
+      const offer = await api.lookupModel(sha256 ? { sha256, autov2 } : { autov2 })
+      if (!offer) return `找不到 ${autov2}`
+      const same = offer.files.find((f) => f.sha256 && (f.sha256.toLowerCase() === sha256 || autoV2(f.sha256) === autov2))
+      const file = same ?? (offer.files.length === 1 ? offer.files[0] : undefined)
+      if (!file) return `「${offer.card.name}」里没有哈希为 ${autov2} 的文件`
+      return await sites.download(offer, { file: file.id })
+    } catch (error) {
+      return reason(error)
     }
   },
 
