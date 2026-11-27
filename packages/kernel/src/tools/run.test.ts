@@ -158,7 +158,16 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     budget: () => o.budget ?? null,
     turnCap: () => ({ amount: 1, currency: 'USD' }),
   })
-  const dispatcher = new Dispatcher({ registry, session: () => session, grants: new Grants(), plans, spend, ask, error: unused })
+  const dispatcher = new Dispatcher({
+    registry,
+    session: () => session,
+    grants: new Grants(),
+    plans,
+    spend,
+    ask,
+    error: unused,
+    newId: unused,
+  })
   const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
   const call = (name: string, args: unknown = {}) => dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run' })
   await call('look')
