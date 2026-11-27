@@ -169,6 +169,14 @@ describe('what the server says, in the app’s terms', () => {
     expect(error).toMatchObject({ message: expect.stringMatching(/^显存不足/), code: 'out_of_memory', fixes })
   })
 
+  it.each([
+    ['model', 'no such folder', '无法加载模型：no such folder'],
+    ['lora', 'bad.safetensors: no such file', '无法加载 LoRA：bad.safetensors: no such file'],
+    ['encode', 'FFmpeg could not encode the video (exit code 1)', '无法编码视频：FFmpeg could not encode the video (exit code 1)'],
+  ])('says in Chinese what a %s failure stopped, keeping the server’s details', (code, message, words) => {
+    expect(runError(code, message, undefined).message).toBe(words)
+  })
+
   it('offers no fix for a failure that is not running out of memory', () => {
     expect(runError('lora', 'bad.safetensors: no such file', 'gpu')).toMatchObject({ code: 'lora', fixes: [] })
   })

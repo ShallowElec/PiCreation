@@ -522,7 +522,10 @@ def flow_shift(config, shift):
 @functools.cache
 def encoder(ffmpeg):
     """The first of ENCODERS that the FFmpeg at `ffmpeg` has, as its arguments; its list starts after a line of dashes."""
-    listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True).stdout
+    try:
+        listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise Failure("encode", f"FFmpeg could not be run: {error}") from error
     rows = re.split(r"^ -+$", listed, maxsplit=1, flags=re.MULTILINE)[-1]
     names = set(re.findall(r"^ V\S{5} +(\S+)", rows, flags=re.MULTILINE))
     for name, options in ENCODERS:
