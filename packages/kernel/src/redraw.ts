@@ -75,9 +75,7 @@ export function redrawPlan(input: Size, mask: Box | null, limits: EngineLimits):
   const box = around(input, mask)
   const scale = scaleOf(box, limits)
   if (scale < MIN_SCALE) return tiles(box, limits)
-  const whole = { width: onGrid(box.width), height: onGrid(box.height) }
-  if (scale === 1 && fits(whole)) return [{ box, size: whole }]
-  return [{ box, size: scaledSize(box, scale, limits) }]
+  return [{ box, size: drawnSize(box, scale, limits) }]
 }
 
 /** The part of a picture of `input`'s size an engine draws for `mask`: the mask's box and what surrounds it. */
@@ -104,6 +102,14 @@ function scaleOf(box: Size, limits: EngineLimits): number {
     limits.maxSide / Math.max(box.width, box.height),
     Math.sqrt(limits.maxPixels / area),
   )
+}
+
+/** `box` drawn at `scale`: at its own size rounded up onto the grid when it is not scaled and that fits, else see `scaledSize`. */
+function drawnSize(box: Size, scale: number, limits: EngineLimits): Size {
+  const onGrid = (n: number) => Math.max(limits.grid, Math.ceil(n / limits.grid) * limits.grid)
+  const whole = { width: onGrid(box.width), height: onGrid(box.height) }
+  const fits = whole.width <= limits.maxSide && whole.height <= limits.maxSide && whole.width * whole.height <= limits.maxPixels
+  return scale === 1 && fits ? whole : scaledSize(box, scale, limits)
 }
 
 /** `box` scaled by `scale` onto the grid: to the nearest size there, or the one below where that is past the limits. */
@@ -310,8 +316,10 @@ export function instructPlan(input: Size, mask: Box | null, limits: EngineLimits
   if (blocker) return blocker
   const box = mask ? around(input, mask) : { x: 0, y: 0, ...input }
   const scale = scaleOf(box, limits)
-  const size = nearest(sizes, { width: box.width * scale, height: box.height * scale }) ?? scaledSize(box, scale, limits)
-  if (size.width * size.height >= box.width * box.height) return { pass: { box, size } }
+  const size = nearest(sizes, { width: box.width * scale, height: box.height * scale }) ?? drawnSize(box, scale, limits)
+  // Smaller than the region rounded down onto the grid is a real loss; a few pixels less is the grid's rounding.
+  const floor = (n: number) => Math.max(limits.grid, Math.floor(n / limits.grid) * limits.grid)
+  if (size.width * size.height >= floor(box.width) * floor(box.height)) return { pass: { box, size } }
   return { pass: { box, size }, note: `模型一次画不了这么大，会按 ${size.width}×${size.height} 修改再放大回去，细节会少一些` }
 }
 
