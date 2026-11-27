@@ -690,6 +690,28 @@ describe('PluginManager', () => {
         await expect.poll(() => b()?.state, { timeout: 10_000 }).toBe('active')
         expect(b()).toMatchObject({ version: '1.0.0', builtIn: true })
       })
+
+      it('a catalog copy of a built-in plugin goes, with its consent, once the app comes with that version', async () => {
+        const { plugins, catalog, logs } = await start({ b: WAITS_FOR_MODELS }, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
+        const bundled = join(dir, 'plugins', 'b', 'manifest.json')
+        const newer = join(dir, 'src', 'b')
+        await cp(join(dir, 'plugins', 'b'), newer, { recursive: true })
+        const manifest = JSON.parse(await readFile(bundled, 'utf8')) as Record<string, unknown>
+        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0', capabilities: WIDER }))
+        await publish([newer])
+        await catalog.refresh()
+        await plugins.updatePlugin('test.b')
+        await plugins.consent('test.b')
+        const b = () => plugins.info().plugins.find((p) => p.id === 'test.b')
+        await expect.poll(() => b()?.state, { timeout: 10_000 }).toBe('active')
+        await writeFile(bundled, JSON.stringify({ ...manifest, version: '1.1.0' }))
+        await plugins.load()
+        expect(b()).toMatchObject({ version: '1.1.0', builtIn: true })
+        await expect(access(join(dir, 'data', 'installed-plugins', 'test.b'))).rejects.toMatchObject({ code: 'ENOENT' })
+        const records = JSON.parse(await readFile(join(dir, 'data', 'trust.json'), 'utf8')) as Record<string, unknown>
+        expect(records).not.toHaveProperty('test.b')
+        expect(logs.state().entries.filter((e) => e.level === 'warn')).toEqual([])
+      })
     })
 
     it.each([

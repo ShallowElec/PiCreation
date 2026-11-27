@@ -19,16 +19,18 @@ export interface PluginProblem {
 
 /**
  * Reads every `<dir>/<plugin>/manifest.json` under the given folders. A folder that does not exist is skipped. An id
- * found twice keeps its first copy, except that a copy in `updates.installed` with a higher version replaces the one in
- * `updates.bundled`, which is then listed in `shadowed`: the catalog updates built-in plugins between app releases.
+ * found twice keeps its first copy, except for a copy in `updates.installed` of a plugin in `updates.bundled`: the
+ * catalog updates built-in plugins between app releases. With a higher version it replaces the bundled one, which is
+ * then listed in `shadowed`; otherwise a later app release has caught up with it, and it is listed in `superseded`.
  */
 export async function discoverPlugins(
   dirs: string[],
   updates?: { bundled: string; installed: string },
-): Promise<{ plugins: FoundPlugin[]; problems: PluginProblem[]; shadowed: FoundPlugin[] }> {
+): Promise<{ plugins: FoundPlugin[]; problems: PluginProblem[]; shadowed: FoundPlugin[]; superseded: FoundPlugin[] }> {
   const plugins: FoundPlugin[] = []
   const problems: PluginProblem[] = []
   const shadowed: FoundPlugin[] = []
+  const superseded: FoundPlugin[] = []
   const bundled = new Set<FoundPlugin>()
   for (const parent of dirs) {
     let names: string[]
@@ -54,9 +56,12 @@ export async function discoverPlugins(
       }
       const { manifest } = result
       const earlier = plugins.find((p) => p.manifest.id === manifest.id)
-      const replaces =
-        earlier !== undefined && bundled.has(earlier) && parent === updates?.installed && newer(manifest.version, earlier.manifest.version)
-      if (earlier && !replaces) {
+      const update = earlier !== undefined && bundled.has(earlier) && parent === updates?.installed
+      if (update && !newer(manifest.version, earlier.manifest.version)) {
+        superseded.push({ manifest, dir })
+        continue
+      }
+      if (earlier && !update) {
         problems.push({ dir, reason: `id ${manifest.id} is already used by ${earlier.dir}` })
         continue
       }
@@ -82,7 +87,7 @@ export async function discoverPlugins(
       } else plugins.push(found)
     }
   }
-  return { plugins, problems, shadowed }
+  return { plugins, problems, shadowed, superseded }
 }
 
 /** The real path of a file a plugin names, or undefined when it is missing or lies outside the plugin folder, following links. */

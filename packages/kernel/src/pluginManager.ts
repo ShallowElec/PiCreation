@@ -409,12 +409,14 @@ export class PluginManager {
 
   async #discover(): Promise<void> {
     const { builtIn, pluginDirs, prefs, logs, contributions, catalog } = this.#o
-    const { plugins, problems, shadowed } = await discoverPlugins(
+    const { plugins, problems, shadowed, superseded } = await discoverPlugins(
       [...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])],
       builtIn ? { bundled: builtIn, installed: this.#installed } : undefined,
     )
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
     await this.#trust.load()
+    // One after another: each rewrites trust.json.
+    for (const copy of superseded) await this.#dropSuperseded(copy)
     this.#bundled = new Map(shadowed.map((p) => [p.manifest.id, p.manifest]))
     // `--plugins` folders are the developer's own, which the catalog's block list does not reach.
     this.#blocked = new Map(
@@ -447,6 +449,22 @@ export class PluginManager {
       ...problems,
       ...left.flatMap(({ plugin, reason }) => plugins.filter((p) => p.manifest.id === plugin).map(({ dir }) => ({ dir, reason }))),
     ]
+  }
+
+  /**
+   * Deletes a catalog copy of a built-in plugin that the app now bundles at its version or a higher one, with what the
+   * user allowed it: the bundled one runs, and a later copy from the catalog is asked about anew. Its environments stay,
+   * since the bundled one uses them. One that cannot be deleted now is ignored until the next look.
+   */
+  async #dropSuperseded({ manifest, dir }: FoundPlugin): Promise<void> {
+    try {
+      await this.#trust.revoke(manifest.id)
+      this.#listed.delete(manifest.id)
+      await rm(dir, { recursive: true, force: true })
+      this.#o.logs.add('kernel', 'info', `removed ${manifest.id} ${manifest.version} from ${dir}: the app now comes with this version or a newer one`)
+    } catch (error) {
+      this.#o.logs.add('kernel', 'warn', `could not remove ${dir}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   async #start(restart?: string): Promise<void> {
