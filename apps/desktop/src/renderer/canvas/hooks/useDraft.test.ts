@@ -1,6 +1,6 @@
 import type { Outcome } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
-import { createElement, useState } from 'react'
+import { act as react, createElement, useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -22,19 +22,40 @@ vi.hoisted(() => {
 interface Seen {
   drafting: DraftState
   selection: ReadonlySet<string>
-  select(ids: ReadonlySet<string>): void
 }
 
-it.each<[string, (seen: Seen) => void, string[], boolean]>([
-  ['nothing else happens meanwhile', () => undefined, ['a'], false],
-  ['another draft starts meanwhile', (seen) => seen.drafting.startDraft({ x: 400, y: 0 }), [], true],
-  ['another picture is selected meanwhile', (seen) => seen.select(new Set(['b'])), ['b'], false],
+interface Finish {
+  /** Other models picked to make the recipe with too. */
+  others?: act.ModelPick[]
+  /**
+   * What happens meanwhile is not rendered yet when the kernel's answer is handled, as with a selection set when a
+   * promise settles.
+   */
+  unrendered?: boolean
+}
+
+const another = (seen: Seen) => seen.drafting.setSelection(new Set(['b']))
+
+it.each<[string, (seen: Seen) => void, string[], boolean, Finish]>([
+  ['nothing else happens meanwhile', () => undefined, ['a'], false, {}],
+  ['another draft starts meanwhile', (seen) => seen.drafting.startDraft({ x: 400, y: 0 }), [], true, {}],
+  ['another picture is selected meanwhile', another, ['b'], false, {}],
+  ['another picture is selected meanwhile, not rendered yet', another, ['b'], false, { unrendered: true }],
+  [
+    'another draft starts meanwhile, the recipe made with other models too',
+    (seen) => seen.drafting.startDraft({ x: 400, y: 0 }),
+    [],
+    true,
+    { others: [{ model: 'm2', tier: 'fast' }] },
+  ],
 ])(
   'a picture made from a draft is selected once the kernel has made it, unless the person moved on: %s',
-  async (_, meanwhile, selected, drafting) => {
+  async (_, meanwhile, selected, drafting, { others = [], unrendered = false }) => {
     const session = {
       document: { nodes: {}, edges: {} },
-      rev: 0,
+      // Level with the revision the kernel answers with: a recipe made with other models too waits for the page to catch
+      // up. The picture is not in the page's copy then, so no other model runs and the picture alone is selected.
+      rev: 1,
       runs: [],
       backend: { models: [], samplers: [], schedulers: [], controls: [] },
       settings: { width: 1024, height: 1024, count: 1 },
@@ -54,7 +75,7 @@ it.each<[string, (seen: Seen) => void, string[], boolean]>([
         elsewhere: false,
         compare: () => undefined,
       })
-      seen = { drafting, selection, select: setSelection }
+      seen = { drafting, selection }
       return null
     }
     const page = mount(createElement(Canvas))
@@ -62,11 +83,21 @@ it.each<[string, (seen: Seen) => void, string[], boolean]>([
     let finished = Promise.resolve()
     // Not waited for here: the kernel has yet to make the picture.
     await page.settle(() => {
-      finished = seen.drafting.finishDraft(false)
+      finished = seen.drafting.finishDraft(others.length > 0, others)
     })
-    await page.settle(() => meanwhile(seen))
-    await page.settle(() => made({ ok: true, rev: 1, result: { id: 'a' } }))
-    await finished
+    const answer = () => made({ ok: true, rev: 1, result: { id: 'a' } })
+    if (unrendered) {
+      // React renders what is set in its scope only once the scope ends, which here is after the draft has finished.
+      await react(async () => {
+        meanwhile(seen)
+        answer()
+        await finished
+      })
+    } else {
+      await page.settle(() => meanwhile(seen))
+      await page.settle(answer)
+      await finished
+    }
     expect([...seen.selection]).toEqual(selected)
     expect(seen.drafting.draft !== null).toBe(drafting)
   },
