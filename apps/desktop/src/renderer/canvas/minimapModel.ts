@@ -156,17 +156,14 @@ export function mapModel({ pictures, frames, viewport }: { pictures: MapPicture[
 }
 
 /**
- * The picture at world `point`, or within `slop` of it, the one drawn last on top; else the innermost frame there;
- * else null.
+ * The picture at world `point`, or within `slop` of it, the one drawn last on top; else null. Frames are left out: a
+ * click on the empty part of a large frame should glide there, not fit the whole frame.
  */
 export function hit(model: MapModel, point: Point, slop = 0): { id: string; rect: Rect } | null {
   const ids = model.index.query({ x: point.x - slop, y: point.y - slop, w: 2 * slop, h: 2 * slop })
   const id = slop > 0 ? ids.at(-1) : model.index.at(point).at(-1)
   const block = id === undefined ? undefined : model.blocks.find((b) => b.id === id)
-  if (block) return { id: block.id, rect: block.rect }
-  const inside = (r: Rect) => point.x >= r.x && point.x <= r.x + r.w && point.y >= r.y && point.y <= r.y + r.h
-  const frame = model.frames.filter((f) => inside(f.box)).sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0]
-  return frame ? { id: frame.id, rect: frame.box } : null
+  return block ? { id: block.id, rect: block.rect } : null
 }
 
 /** The map's size on screen for a window `viewport`: the window's shape, small enough for MAX_AREA and MAX_SIZE. */

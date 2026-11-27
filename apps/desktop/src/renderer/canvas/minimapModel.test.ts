@@ -81,7 +81,7 @@ describe('mapModel', () => {
 describe('hit', () => {
   const model = mapModel({
     pictures: [...cluster, picture('top', 100, 100), { ...picture('tiny', 2000, 0), rect: { x: 2000, y: 0, w: 4, h: 4 } }],
-    frames: [],
+    frames: [{ id: 'f', box: { x: -40, y: -40, w: 1200, h: 900 }, name: '分组 1' }],
     viewport,
   })
 
@@ -90,6 +90,7 @@ describe('hit', () => {
     ['two overlapping pictures, the one drawn last', { x: 150, y: 150 }, 0, 'top'],
     ['near a tiny picture, within the slop', { x: 2010, y: 2 }, 12, 'tiny'],
     ['empty space', { x: 1500, y: 1500 }, 12, null],
+    ['empty space inside a frame', { x: 900, y: 700 }, 12, null],
   ])('finds what is under %s', (_, point, slop, id) => {
     expect(hit(model, point, slop)?.id ?? null).toBe(id)
   })
