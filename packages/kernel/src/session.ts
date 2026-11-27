@@ -3,8 +3,12 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { builtinCommands, CommandBus, type Effect, type Outcome } from '@picreation/core'
 import type { History, PipelineInfo, Request, RunState, Update } from './shared/api'
+import type { ObjectPoint } from './shared/calls/document'
 import {
   currentInputs,
   currentResult,
@@ -22,7 +26,8 @@ import {
 } from './shared/image'
 import { callOf, shown, staleSteps, type Output, type Step, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, StepMade } from '@picreation/plugin-api'
-import type { Job, Runner } from './backend'
+import type { Job, Runner, TaskCall } from './backend'
+import { grayMask, pictureSize } from './codec'
 import type { EditSteps, StepInput, StepJob } from './editSteps'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -34,6 +39,7 @@ import type { Ledger } from './ledger'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
+import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
 const SOUND_STRIP = { width: 1024, height: 256 }
@@ -48,9 +54,9 @@ function spentOn(results: Result[]): Cost | undefined {
 
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job before it runs, whether a model
- * has a price, the edit steps the plugins contribute, the recipe a new picture would get, which edits of an imported
- * picture draw with, what a job's results record as made by, if that is still known, what a job would be sent as, and
- * how a picture's recipe is written into its file.
+ * has a price, the edit steps the plugins contribute, an engine task to run, the recipe a new picture would get, which
+ * edits of an imported picture draw with, what a job's results record as made by, if that is still known, what a job
+ * would be sent as, and how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
@@ -58,6 +64,8 @@ export interface SessionBackends {
   priced(model: string): boolean
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution'>
+  /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
+  task(call: TaskCall, dir: string): Promise<Made>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   pipeline(
@@ -233,6 +241,38 @@ export class Session {
     if (!p) return []
     const base = currentResult(p)
     return this.#backends.steps.check(this.#stepJob(p, base ? stepInput(base) : null, p.steps))
+  }
+
+  /**
+   * A mask of the object at `points` in picture `asset`, as the engine task `segment` selects it, stored as a new asset:
+   * white on black, gray, at the picture's size. Nothing is kept between calls: each click of a selection sends all its
+   * points again, and a backend whose model encodes the picture once keeps that itself.
+   */
+  async selectObject(asset: string, points: readonly ObjectPoint[]): Promise<string> {
+    const path = this.project.assetPath(asset)
+    if (!path) throw new KernelError('not-found', `no asset ${asset}`)
+    const { width, height } = await pictureSize(path)
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
+    try {
+      const made = await this.#backends.task(
+        {
+          task: 'segment',
+          // No picture's recipe: the model that selects is the one the app picks for the task.
+          recipe: this.#backends.newRecipe(),
+          media: [path],
+          // The page points in shares of what it shows; the task takes the picture's pixels.
+          params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },
+          width,
+          height,
+        },
+        dir,
+      )
+      const mask = made.outputs.find((o) => o.kind === 'image')
+      if (!mask) throw new Error('后端没有给出物体的遮罩')
+      return await this.project.putAsset(await grayMask(mask.file, width, height))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 
   /**

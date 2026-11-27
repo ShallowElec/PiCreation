@@ -40,6 +40,7 @@ const backends: SessionBackends = {
     run: (_job, hooks) => new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled')))),
     contribution: () => null,
   },
+  task: unused,
   newRecipe: unused,
   provenance: () => undefined,
   embed: unused,

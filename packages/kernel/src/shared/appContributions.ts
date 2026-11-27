@@ -47,6 +47,9 @@ export const APP_COMMANDS = [
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit' },
   { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
+  { id: 'maskBrush', title: '用画笔涂抹遮罩', category: '编辑', effect: 'read' },
+  { id: 'maskLasso', title: '用套索圈出遮罩', category: '编辑', effect: 'read' },
+  { id: 'maskObject', title: '点选物体作为遮罩', category: '编辑', effect: 'read' },
   { id: 'reviewNext', title: '下一张', category: '检阅', effect: 'read' },
   { id: 'reviewPrevious', title: '上一张', category: '检阅', effect: 'read' },
   { id: 'reviewGrid', title: '网格或单张', category: '检阅', effect: 'read' },
@@ -74,7 +77,10 @@ export type AppCommand = (typeof APP_COMMANDS)[number]['id']
 /** A key binding of one of the app's commands, keeping which, so the page can require a handler for each. */
 const bind = <C extends AppCommand>(command: C, keys: string[], when: string) => ({ command, keys, when })
 
-/** The page's modes: `canvas` alone or with `selection` and `edit`, or `depth`, `library` or `review` instead of it. */
+/**
+ * The page's modes: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `depth`,
+ * `library` or `review` instead of it.
+ */
 export const APP_KEYBINDINGS = [
   bind('fitAll', ['Shift+1'], 'canvas'),
   bind('fitSelection', ['Shift+2'], 'canvas'),
@@ -111,6 +117,10 @@ export const APP_KEYBINDINGS = [
   bind('stepEarlier', ['['], 'edit'),
   bind('stepLater', [']'], 'edit'),
   bind('compareStep', ['\\'], 'edit'),
+  // Shift+L for the lasso, since L likes the selected picture.
+  bind('maskBrush', ['B'], 'mask'),
+  bind('maskLasso', ['Shift+L'], 'mask'),
+  bind('maskObject', ['O'], 'mask'),
   bind('reviewNext', ['ArrowRight'], 'review'),
   bind('reviewPrevious', ['ArrowLeft'], 'review'),
   bind('reviewGrid', ['G'], 'review'),

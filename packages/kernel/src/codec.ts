@@ -22,6 +22,21 @@ export async function writePicture(bitmap: Bitmap, path: string): Promise<void> 
   await raw(bitmap).toFile(path)
 }
 
+/** A picture file's size as it shows, turned as its EXIF says. */
+export async function pictureSize(path: string): Promise<{ width: number; height: number }> {
+  const { width, height } = (await sharp(path).metadata()).autoOrient
+  return { width, height }
+}
+
+/**
+ * The mask in picture file `path` as a gray PNG of `width` × `height`, white where it selects: what a backend answers
+ * may be in colour, carry alpha, or come at the size its model works at. Transparency counts as not selected.
+ */
+export async function grayMask(path: string, width: number, height: number): Promise<Uint8Array> {
+  const gray = sharp(path).flatten({ background: '#000' }).resize(width, height, { fit: 'fill' }).toColourspace('b-w')
+  return new Uint8Array(await gray.png().toBuffer())
+}
+
 /**
  * A WebP of a picture file `width` pixels wide, or as wide as the picture when it is narrower; WebP keeps the alpha of a
  * cut-out, which a JPEG would fill.

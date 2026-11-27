@@ -19,6 +19,10 @@ const baseRev = z.int().nonnegative().optional()
 /** A command a page runs, without the actor, which the kernel fills in. */
 export const request = z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })
 
+/** A click on a picture to select an object: where, as shares of its width and height, and whether it adds or excludes. */
+const objectPoint = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), include: z.boolean() })
+export type ObjectPoint = z.infer<typeof objectPoint>
+
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
 const planned = z.strictObject({ on: nodeId, recipe: recipeSchema })
 
@@ -60,4 +64,9 @@ export const documentCalls = {
    * calls would cost and who runs them.
    */
   checkSteps: call('view', nodeId).returns<StepCheck[]>(),
+  /**
+   * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
+   * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size.
+   */
+  selectObject: call('edit', z.string(), z.array(objectPoint).min(1).max(64)).returns<string>(),
 } satisfies CallTable

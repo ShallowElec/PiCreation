@@ -3,12 +3,12 @@
  * above the timeline; the rest of the canvas has faded. Along the bottom, the timeline: the picture as it was made,
  * then each edit step left to right, each card showing its result. The steps are those plugins contribute; their names,
  * colours and settings come from the contributions index. The chosen step's settings open above the timeline, and the
- * overlay tool its one tool-bound field picks works on the picture itself: a brush for the area to redraw, the edges to
- * drag out, the part to keep.
+ * overlay tool its one tool-bound field picks works on the picture itself: the area to redraw (MaskTool.tsx), the edges
+ * to drag out, the part to keep.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
-import { assetUrl, capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -21,7 +21,8 @@ import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { MissingStep } from './MissingNode'
-import { StepSettings, useBrush, type Sides } from './StepForm'
+import { MaskTool, useMaskTool } from './MaskTool'
+import { StepSettings, type Sides } from './StepForm'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -33,36 +34,34 @@ const MISSING = '缺插件'
 /** The plugin a stored step's kind (`<plugin>:<step>`) names. */
 const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
 
+type Backends = Pick<BackendInfo, 'ready' | 'models' | 'backends'>
+
 /**
- * Why each of `steps` cannot run yet, by kind, for those that cannot: no model a ready backend of `backend` lists
- * offers one of the engine tasks it needs. A backend that offers it but lacks a credential says which. The words are
- * the kernel's, which the step's blocker shows once it is added.
+ * Why engine task `task` cannot run yet: no model a ready backend of `backend` lists offers it. A backend that offers
+ * it but lacks a credential says which. The words are the kernel's, which a step's blocker shows once it is added.
+ * Undefined when one can, or while it is not known: until the active backend is ready, the models of the others are not
+ * listed yet, nor perhaps its own.
  */
-export function availability(
-  steps: readonly Contribution<'editSteps'>[],
-  backend: Pick<BackendInfo, 'ready' | 'models' | 'backends'>,
-): Map<string, string> {
+export function taskBlocker(task: string, backend: Backends): string | undefined {
+  if (!backend.ready) return undefined
+  // Only ready backends' models are listed then, so a backend that offers the task and cannot run lacks a credential.
+  const offering = backend.models.flatMap((m) =>
+    m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
+  )
+  if (offering.some((b) => !b.missing)) return undefined
+  const verb = capabilityVerb(task)
+  const locked = offering[0]
+  return locked
+    ? `「${locked.name}」能${verb}，但请先在「设置 › 插件」中填写「${locked.name}」的${locked.missing}`
+    : `没有可用的后端能「${verb}」`
+}
+
+/** Why each of `steps` cannot run yet, by kind, for those that cannot: the first engine task it needs that cannot. */
+export function availability(steps: readonly Contribution<'editSteps'>[], backend: Backends): Map<string, string> {
   const reasons = new Map<string, string>()
-  // Until the active backend is ready, the models of the others are not listed yet, nor perhaps its own: what each
-  // step could run on is not known, so none is dimmed.
-  if (!backend.ready) return reasons
   for (const c of steps) {
-    for (const task of c.data.needs) {
-      // Only ready backends' models are listed then, so a backend that offers the task and cannot run lacks a credential.
-      const offering = backend.models.flatMap((m) =>
-        m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
-      )
-      if (offering.some((b) => !b.missing)) continue
-      const verb = capabilityVerb(task)
-      const locked = offering[0]
-      reasons.set(
-        stepKind(c.plugin, c.id),
-        locked
-          ? `「${locked.name}」能${verb}，但请先在「设置 › 插件」中填写「${locked.name}」的${locked.missing}`
-          : `没有可用的后端能「${verb}」`,
-      )
-      break
-    }
+    const reason = c.data.needs.map((task) => taskBlocker(task, backend)).find((r) => r !== undefined)
+    if (reason) reasons.set(stepKind(c.plugin, c.id), reason)
   }
   return reasons
 }
@@ -100,6 +99,12 @@ function toolOf(kinds: StepKinds, kind: string): { key: string; type: Tool } | n
     if (field.type === 'mask' || field.type === 'pad' || field.type === 'crop' || field.type === 'trim') return { key, type: field.type }
   }
   return null
+}
+
+/** Whether step `step` of picture `p` is one whose tool is the mask, while which the mask tool's keys work. */
+export function masking(p: ImageParams | null, step: string | null, kinds: StepKinds): boolean {
+  const s = p?.steps.find((x) => x.id === step)
+  return !!s && toolOf(kinds, s.kind)?.type === 'mask'
 }
 
 /** The picture's steps with the frame each reads and the frame each made, in order. */
@@ -467,6 +472,7 @@ function Timeline({
           check={checks.get(chosen.step.id)}
           problem={problem}
           models={backend.models}
+          cannotSelect={taskBlocker('segment', backend)}
           run={run}
           busy={busy}
           onChange={(patch) => change(chosen.step.id, patch)}
@@ -632,6 +638,7 @@ function StepPanel({
   check,
   problem,
   models,
+  cannotSelect,
   run,
   busy,
   onChange,
@@ -648,6 +655,8 @@ function StepPanel({
   check: StepCheck | undefined
   problem: string | undefined
   models: BackendInfo['models']
+  /** Why no backend can select an object now, when none can. */
+  cannotSelect: string | undefined
   run: RunState | undefined
   busy: boolean
   onChange(patch: Partial<Step>): void
@@ -659,6 +668,9 @@ function StepPanel({
   const step = link.step
   const blocker = check?.blocker ?? problem
   const failed = run?.state === 'failed' ? run.message : null
+  // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
+  const selecting = useMaskTool().status
+  const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const about = [
@@ -679,6 +691,7 @@ function StepPanel({
             input={link.in ? { width: link.in.width, height: link.in.height, kind: media, duration: link.in.duration } : null}
             check={check}
             models={models}
+            cannotSelect={cannotSelect}
             onChange={(patch) => onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })}
           />
         ) : (
@@ -687,8 +700,8 @@ function StepPanel({
         {about.length > 0 && <p className="quiet">{about.join(' · ')}</p>}
       </div>
       <div className="step-foot">
-        <span className={`bar-status${failed || blocker ? ' bad' : ''}`}>
-          {failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
+        <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
+          {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
         </span>
         {onHold && <HoldButton onHold={onHold} />}
         {busy ? (
@@ -752,6 +765,8 @@ export function EditTool({
   const s = p?.steps.find((x) => x.id === step)
   const tool = s && toolOf(kinds, s.kind)
   if (!p || !s || !frame || !tool) return null
+  // The mask is of the picture the step reads, which the picture shown is until the step has a result of its size.
+  const input = frames(p).links.find((l) => l.step.id === s.id)?.in
   const value = s.settings[tool.key]
   const set = (v: unknown) =>
     setSteps(
@@ -762,7 +777,17 @@ export function EditTool({
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
   switch (tool.type) {
     case 'mask':
-      return <MaskBrush key={s.id} style={style} frame={frame} mask={typeof value === 'string' ? value : null} onMask={set} />
+      return (
+        <MaskTool
+          key={s.id}
+          style={style}
+          width={frame.width}
+          height={frame.height}
+          source={input?.asset ?? frame.asset}
+          mask={typeof value === 'string' ? value : null}
+          onMask={set}
+        />
+      )
     case 'pad':
       return <PadHandles style={style} rect={rect} frame={frame} value={value as Sides} onPad={set} />
     case 'crop':
@@ -781,83 +806,6 @@ export function EditTool({
         />
       ) : null
   }
-}
-
-/**
- * Painting the area to redraw. The strokes are the mask itself, white on black at the picture's own size, shown over
- * it in the step's colour; letting go stores it in the project and puts it in the step.
- */
-function MaskBrush({
-  style,
-  frame,
-  mask,
-  onMask,
-}: {
-  style: CSSProperties
-  frame: Frame
-  mask: string | null
-  onMask(mask: string | null): void
-}) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const [size] = useBrush()
-  const last = useRef<{ x: number; y: number } | null>(null)
-
-  // Starts from the step's mask, or an empty one.
-  useLayoutEffect(() => {
-    const el = canvas.current
-    const ctx = el?.getContext('2d')
-    if (!el || !ctx) return
-    ctx.fillStyle = '#000'
-    ctx.fillRect(0, 0, el.width, el.height)
-    if (!mask) return
-    const img = new Image()
-    img.onload = () => ctx.drawImage(img, 0, 0, el.width, el.height)
-    img.src = assetUrl(mask)
-  }, [mask])
-
-  const at = (e: React.PointerEvent) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    return { x: ((e.clientX - box.left) / box.width) * frame.width, y: ((e.clientY - box.top) / box.height) * frame.height }
-  }
-  const paint = (e: React.PointerEvent) => {
-    const ctx = canvas.current?.getContext('2d')
-    if (!ctx) return
-    const p = at(e)
-    ctx.strokeStyle = e.altKey ? '#000' : '#fff'
-    ctx.lineWidth = size * frame.width
-    ctx.lineCap = 'round'
-    ctx.beginPath()
-    ctx.moveTo(last.current?.x ?? p.x, last.current?.y ?? p.y)
-    ctx.lineTo(p.x, p.y)
-    ctx.stroke()
-    last.current = p
-  }
-  const save = async () => {
-    last.current = null
-    const el = canvas.current
-    if (!el) return
-    const blob = await new Promise<Blob | null>((resolve) => el.toBlob(resolve, 'image/png'))
-    if (!blob) return
-    const asset = await api.importImage(new Uint8Array(await blob.arrayBuffer())).catch(act.failed)
-    if (asset) onMask(asset)
-  }
-  return (
-    <canvas
-      ref={canvas}
-      className="edit-tool mask-brush"
-      width={frame.width}
-      height={frame.height}
-      style={style}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return
-        e.stopPropagation()
-        e.currentTarget.setPointerCapture(e.pointerId)
-        paint(e)
-      }}
-      onPointerMove={(e) => e.buttons === 1 && paint(e)}
-      onPointerUp={() => void save()}
-    />
-  )
 }
 
 /** The edges to extend: drag a side out; the area added shows as a frame around the picture. */

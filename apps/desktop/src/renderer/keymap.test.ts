@@ -73,6 +73,10 @@ describe('matchKey', () => {
     ['[ while editing', press('['), on('canvas', 'selection', 'edit'), 'stepEarlier'],
     ['\\ while editing', press('\\'), on('canvas', 'selection', 'edit'), 'compareStep'],
     ['⌥← while editing, which stays with the camera', press('ArrowLeft', { altKey: true }), on('canvas', 'selection', 'edit'), 'back'],
+    ['B on a mask step', press('b'), on('canvas', 'selection', 'edit', 'mask'), 'maskBrush'],
+    ['Shift+L on a mask step', press('L', { shiftKey: true }), on('canvas', 'selection', 'edit', 'mask'), 'maskLasso'],
+    ['L on a mask step, which still likes the picture', press('l'), on('canvas', 'selection', 'edit', 'mask'), 'like'],
+    ['O on a mask step', press('o'), on('canvas', 'selection', 'edit', 'mask'), 'maskObject'],
     ["a plugin's key", press('J', { shiftKey: true }), on('canvas'), 'test.notes.addNote'],
   ])('matches each binding from its key event: %s', (_, event, contexts, command) => {
     expect(matchKey(event, contexts, NOTES)?.command).toBe(command)
@@ -82,6 +86,7 @@ describe('matchKey', () => {
     ['a layer digit outside the depth view', press('1'), on('canvas', 'selection')],
     ['L with nothing selected', press('l'), on('canvas')],
     ['] outside edit mode', press(']'), on('canvas', 'selection')],
+    ['O on a step without a mask', press('o'), on('canvas', 'selection', 'edit')],
     ['Delete in the depth view', press('Delete'), on('depth')],
     ['Delete in the library', press('Delete'), on('library')],
     ['N in review, which keeps the camera still', press('n'), on('review')],

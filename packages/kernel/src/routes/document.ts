@@ -62,5 +62,6 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     check: (node, recipe) => current().check(node, recipe),
     pipeline: (node) => current().pipeline(node),
     checkSteps: (node) => current().checkSteps(node),
+    selectObject: (asset, points) => current().selectObject(asset, points),
   }
 }

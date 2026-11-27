@@ -4,13 +4,13 @@
  * show, such as the presets of an extension's border. The tool itself works on the picture (`EditTool`). A step whose
  * plugin draws a panel of its own (`panel`) shows that one instead, and this one again if the plugin's fails.
  */
-import { useEffect, useState } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendModel, Contribution } from '@picreation/kernel/shared/api'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { PluginMount } from '../plugins/PluginMount'
 import type { Store } from '../store'
 import { Choice, Field, NumberField, Slider, Text } from './controls'
+import { MaskPanel } from './MaskTool'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -61,6 +61,7 @@ export function StepSettings({
   input,
   check,
   models,
+  cannotSelect,
   onChange,
 }: {
   store: Store
@@ -69,9 +70,13 @@ export function StepSettings({
   input: (StepInputSize & { kind: 'image' | 'video' }) | null
   check: StepCheck | undefined
   models: readonly BackendModel[]
+  /** Why no backend can select an object for a mask now, when none can. */
+  cannotSelect: string | undefined
   onChange(patch: Settings): void
 }) {
-  const form = <StepForm step={step.data} settings={settings} input={input} models={models} onChange={onChange} />
+  const form = (
+    <StepForm step={step.data} settings={settings} input={input} models={models} cannotSelect={cannotSelect} onChange={onChange} />
+  )
   if (!step.data.panel) return form
   return (
     <PluginMount
@@ -97,6 +102,7 @@ function StepForm({
   settings,
   input,
   models,
+  cannotSelect,
   onChange,
 }: {
   step: Omit<EditStepContribution, 'id'>
@@ -104,6 +110,7 @@ function StepForm({
   /** Null while the step before has not made its output yet. */
   input: StepInputSize | null
   models: readonly BackendModel[]
+  cannotSelect: string | undefined
   onChange(patch: Settings): void
 }) {
   return (
@@ -115,6 +122,7 @@ function StepForm({
           value={settings[key]}
           input={input}
           models={models}
+          cannotSelect={cannotSelect}
           onChange={(value) => onChange({ [key]: value })}
         />
       ))}
@@ -127,12 +135,14 @@ function StepField({
   value,
   input,
   models,
+  cannotSelect,
   onChange,
 }: {
   field: StepField
   value: unknown
   input: StepInputSize | null
   models: readonly BackendModel[]
+  cannotSelect: string | undefined
   onChange(value: unknown): void
 }) {
   switch (f.type) {
@@ -204,15 +214,13 @@ function StepField({
       )
     case 'mask':
       return (
-        <>
-          {f.description && <p className="quiet">{f.description}</p>}
-          <BrushSize />
-          {typeof value === 'string' && (
-            <button className="link" onClick={() => onChange(null)}>
-              清除涂抹区域
-            </button>
-          )}
-        </>
+        <MaskPanel
+          description={f.description}
+          mask={typeof value === 'string' ? value : null}
+          input={input}
+          cannotSelect={cannotSelect}
+          onChange={onChange}
+        />
       )
     case 'pad':
       return <PadField description={f.description} pad={value as Sides} input={input} onChange={onChange} />
@@ -312,33 +320,5 @@ function PadField({
         </button>
       </span>
     </>
-  )
-}
-
-/** The brush's size, kept for the session in the page: a share of the picture's width. */
-let brush = 0.06
-const brushListeners = new Set<() => void>()
-export function useBrush(): [number, (v: number) => void] {
-  const [, rerender] = useState(0)
-  useEffect(() => {
-    const listener = () => rerender((n) => n + 1)
-    brushListeners.add(listener)
-    return () => void brushListeners.delete(listener)
-  }, [])
-  return [
-    brush,
-    (v) => {
-      brush = v
-      for (const l of brushListeners) l()
-    },
-  ]
-}
-
-function BrushSize() {
-  const [size, setSize] = useBrush()
-  return (
-    <Field label="笔刷大小">
-      <Slider value={size} min={0.01} max={0.25} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onCommit={setSize} />
-    </Field>
   )
 }
