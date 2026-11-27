@@ -12,7 +12,9 @@ import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { defaultRecipe, IMAGE, readImage, type Offering } from '../shared/image'
+import { FRAME } from '../shared/frame'
+import { defaultRecipe, IMAGE, OUT, readImage, type Offering } from '../shared/image'
+import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
@@ -100,18 +102,22 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  // What the read tools do for the edits: show each record and note that the agent has read it.
+  // What the read tools do for the edits: show each record and note that the agent has read it. Those `unread` are
+  // only named, as a frame's pictures are when it is folded or they are out of view.
   registry.register({
     name: 'look',
     title: '查看',
     description: 'Lists the pictures.',
     effect: 'read',
-    input: z.object({}),
+    input: z.object({ unread: z.array(z.string()).optional() }),
     source: 'builtin',
-    async run(_args, ctx) {
-      const all = Object.keys(ctx.session.bus.document.nodes)
-      ctx.handles.saw(all, ctx.session.bus.rev)
-      return { text: all.map((id) => ctx.handles.of('p', id)).join(' ') }
+    async run({ unread = [] }, ctx) {
+      const all = Object.values(ctx.session.bus.document.nodes)
+      ctx.handles.saw(
+        all.flatMap((n) => (unread.includes(n.id) ? [] : [n.id])),
+        ctx.session.bus.rev,
+      )
+      return { text: all.map((n) => ctx.handles.of(n.type === FRAME ? 'f' : 'p', n.id)).join(' ') }
     },
   })
   const plans = new Plans()
@@ -154,6 +160,20 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
 }
 
 const doc = () => session.bus.document
+
+/**
+ * A canvas to tidy, made by the person: `a` feeds `b`, `c` lies loose, and frame `f` holds `d` and `e`. Looked at in
+ * that order, they are p1–p5 and f1.
+ */
+function untidy(user: (command: string, args: unknown) => { id: string }): Record<string, string> {
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 8, height: 8 }]
+  const at = (x: number, y: number) =>
+    user('node.create', { type: IMAGE, position: { x, y }, params: { name: '图', recipe: null, results, current: 0, size: 260 } }).id
+  const id = { a: at(0, 600), b: at(900, 1400), c: at(400, 300), d: at(2500, 400), e: at(2100, 100) }
+  const f = user('node.create', { type: FRAME, position: { x: 2000, y: 0 }, params: { name: '组', w: 1400, h: 900, collapsed: false } })
+  user('edge.connect', { from: { node: id.a, port: OUT }, to: { node: id.b, port: 'reference' } })
+  return { ...id, f: f.id }
+}
 const picture = (id: string) => readImage(doc().nodes[id])
 const pictureIds = () => Object.values(doc().nodes).flatMap((n) => (n.type === IMAGE ? [n.id] : []))
 
@@ -327,6 +347,45 @@ describe('edit tools', () => {
     ]
     expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true])
     expect([doc().edges, picture(ids[1]!)?.recipe?.prompt]).toEqual([{}, '人改的海浪'])
+  })
+
+  it.each<[string, string[], (id: Record<string, string>) => TidyTarget]>([
+    ['pictures', ['p1', 'p2', 'p3'], (id) => ({ ids: [id.a!, id.b!, id.c!] })],
+    ['what is in a frame given alone', ['f1'], (id) => ({ frame: id.f! })],
+    ['pictures and a frame with what is in it', ['p1', 'p3', 'f1'], (id) => ({ ids: [id.a!, id.c!, id.f!] })],
+  ])('tidies %s to where the canvas tidies them, though the agent has read only the frame of what is in it', async (_, items, target) => {
+    const { call, user } = await setup()
+    const id = untidy(user)
+    await call('look', { unread: [id.d, id.e] })
+    const before = doc()
+    const moves = tidyMoves(before, target(id))!
+    expect(moves.length).toBeGreaterThan(0)
+    expect(await call('arrange', { items, tidy: true })).toEqual({ text: `${items.join(', ')}: tidied.` })
+    const tidied = Object.fromEntries(moves.map((m) => [m.id, { ...before.nodes[m.id]!, position: m.position }]))
+    expect(doc().nodes).toEqual({ ...before.nodes, ...tidied })
+  })
+
+  it('refuses to tidy a frame whose pictures, tidied, would not fit in it, and moves nothing', async () => {
+    const { call, user } = await setup()
+    const id = untidy(user)
+    // Too narrow for the two side by side, too short for one under the other.
+    user('node.move', { moves: [{ id: id.d, position: { x: 2150, y: 150 } }] })
+    user('node.setParams', { id: id.f, params: { w: 600, h: 460 } })
+    await call('look', {})
+    const before = doc()
+    expect(await call('arrange', { items: ['f1'], tidy: true })).toEqual({ isError: true, text: expect.stringContaining('Not tidied') })
+    expect(doc().nodes).toBe(before.nodes)
+  })
+
+  it('refuses to tidy a frame when the person has moved a picture in it since the agent looked', async () => {
+    const { call, user } = await setup()
+    const id = untidy(user)
+    await call('look', { unread: [id.d, id.e] })
+    user('node.move', { moves: [{ id: id.d, position: { x: 2550, y: 400 } }] })
+    const before = doc()
+    const result = await call('arrange', { items: ['f1'], tidy: true })
+    expect({ isError: result.isError, lookAgain: result.text.includes('Look at it again') }).toEqual({ isError: true, lookAgain: true })
+    expect(doc().nodes).toBe(before.nodes)
   })
 
   it('says a line was added when its strength is then refused', async () => {

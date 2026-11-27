@@ -3,11 +3,14 @@
  * the person does by these rules and the kernel what agents do, so a picture an agent adds lands where one the person
  * adds would.
  */
-import type { Position as Point } from '@picreation/core'
+import type { NodeRecord, Position as Point } from '@picreation/core'
 import type { Box as Rect } from './frame'
 
 /** A new picture's width on the canvas, in world units. */
 export const NODE_SIZE = 260
+
+/** The box of a node drawn as a card, which has no picture to take its shape from. */
+export const cardRect = (node: NodeRecord): Rect => ({ x: node.position.x, y: node.position.y, w: 240, h: 160 })
 
 export function bounds(rects: Rect[]): Rect | null {
   if (rects.length === 0) return null
@@ -17,6 +20,21 @@ export function bounds(rects: Rect[]): Rect | null {
 }
 
 export const intersects = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+/**
+ * Boxes in reading order, such as frames: in rows from the top, a box starting within half its height of a row's first
+ * box joining that row, and each row from the left.
+ */
+export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
+  const rows: T[][] = []
+  for (const frame of [...frames].sort((a, b) => a.y - b.y)) {
+    const row = rows.at(-1)
+    const first = row?.[0]
+    if (row && first && frame.y - first.y <= Math.min(first.h, frame.h) / 2) row.push(frame)
+    else rows.push([frame])
+  }
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x))
+}
 
 /**
  * Where a new picture of `size` goes beside `source`: right of it, below, below right, left, then above, the first
