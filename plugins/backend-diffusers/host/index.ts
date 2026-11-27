@@ -9,7 +9,7 @@
 import { join } from 'node:path'
 import type { Backend, BackendCatalog, Capability, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
 import { choicesFrom, RULES, videoFolders, type Found } from './models.ts'
-import { estimate, progressOf, runError, serverCall, videoCall, vramMode, type ServerCall, type VramMode } from './request.ts'
+import { estimate, progressOf, runError, serverCall, videoCall, vramMode, type ServerCall } from './request.ts'
 import { Server, ServerError } from './server.ts'
 import { readFolder, videoRow, type VideoRow } from './video.ts'
 
@@ -238,13 +238,13 @@ class DiffusersBackend implements Backend {
     // Read per run, so a fix that lowered it is what the run it starts gets.
     const vram = vramMode(this.#context.settings.get('vram'))
     try {
-      return await this.#make<T>({ ...call, params: { ...call.params, vram } }, vram, job)
+      return await this.#make<T>({ ...call, params: { ...call.params, vram } }, job)
     } finally {
       lease.release()
     }
   }
 
-  async #make<T extends Answer>({ method, params }: ServerCall, vram: VramMode, { signal, progress }: JobContext): Promise<T> {
+  async #make<T extends Answer>({ method, params }: ServerCall, { signal, progress }: JobContext): Promise<T> {
     const server = await this.#ready()
     if (signal.aborted) throw signal.reason
     const started = server.request<T>(method, params, (event) => progress(progressOf(event)))
@@ -257,7 +257,7 @@ class DiffusersBackend implements Backend {
       return made
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      throw error instanceof ServerError ? runError(error.code, error.message, vram) : error
+      throw error instanceof ServerError ? runError(error.code, error.message, error.data['placed']) : error
     } finally {
       signal.removeEventListener('abort', cancel)
     }

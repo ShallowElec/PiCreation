@@ -103,13 +103,13 @@ export type JsonEvent = { event: string; id?: number } & Record<string, unknown>
 
 /**
  * Requests `{"id", "method", "params"}` on stdin, one per line; on stdout `{"id", "result"}` or `{"id", "error": {code,
- * message}}` answers them, and `{"event", "id"?}` lines are events. Lines on stdout that are not JSON are ignored.
+ * message, data?}}` answers them, and `{"event", "id"?}` lines are events. Lines on stdout that are not JSON are ignored.
  */
 export interface JsonLineClient {
   /**
-   * Sends a request and resolves with its result. It rejects with the error's message, and its `code` on the error, or
-   * when the program ends first, and at once when it is neither starting nor ready. Until it is answered, `events`
-   * hears the events that carry its id.
+   * Sends a request and resolves with its result. It rejects with the error's message, and its `code` and `data` (when
+   * an object) on the error, or when the program ends first, and at once when it is neither starting nor ready. Until
+   * it is answered, `events` hears the events that carry its id.
    */
   request<T>(method: string, params?: object, events?: (event: JsonEvent) => void): Promise<T> & { id: number }
   /**

@@ -147,29 +147,30 @@ export function progressOf(event: ServerEvent): Progress {
   return { phase: name, ...(fraction !== undefined ? { fraction } : {}), ...(preview === true ? { preview: true } : {}) }
 }
 
-/**
- * The `vram` setting's modes, each with the next that needs less memory as the fix for running out of it; the server
- * places the models as each says (python/server.py `place`).
- */
-const LOWER = {
-  auto: { label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' },
-  low: { label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' },
-  lowest: undefined,
-} satisfies Record<string, PluginFix | undefined>
-export type VramMode = keyof typeof LOWER
+/** The `vram` setting's modes, each ruling out more of the faster placements (python/server.py `place`). */
+const VRAM_MODES = ['auto', 'low', 'lowest'] as const
+type VramMode = (typeof VRAM_MODES)[number]
 
 /** The `vram` setting as the user set it; `auto` until they do. */
-export const vramMode = (value: unknown): VramMode =>
-  typeof value === 'string' && Object.hasOwn(LOWER, value) ? (value as VramMode) : 'auto'
+export const vramMode = (value: unknown): VramMode => VRAM_MODES.find((mode) => mode === value) ?? 'auto'
+
+/**
+ * For each placement the server reports with running out of memory, the `vram` mode that rules it out: `low` keeps
+ * the whole pipeline off the GPU, `lowest` every whole model. A run already layer by layer has no mode left that helps.
+ */
+const RULE_OUT: Record<string, PluginFix> = {
+  gpu: { label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' },
+  model: { label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' },
+}
 
 /**
  * A server error as the run fails with it: in words for the user, with its code, and when the GPU ran out of memory
- * with the next `vram` mode as its fix, unless the run had the one that needs least already. The app adds its own
- * fixes for running out of memory, such as a smaller size.
+ * with the `vram` mode that rules out how the server had `placed` the model as its fix. A mode that would place it the
+ * same way would load it again only to run out of memory again. The app adds its own fixes, such as a smaller size.
  */
-export function runError(code: string, message: string, vram: VramMode): RunError {
-  const lower = code === 'out_of_memory' ? LOWER[vram] : undefined
-  return Object.assign(new Error(explain(code, message)), { code, fixes: lower ? [lower] : [] })
+export function runError(code: string, message: string, placed: unknown): RunError {
+  const fix = code === 'out_of_memory' && typeof placed === 'string' && Object.hasOwn(RULE_OUT, placed) ? RULE_OUT[placed] : undefined
+  return Object.assign(new Error(explain(code, message)), { code, fixes: fix ? [fix] : [] })
 }
 
 /** A server error in words for the user; the server's message stays for the details. */

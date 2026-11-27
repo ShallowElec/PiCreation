@@ -38,6 +38,13 @@ describe('jsonLines', () => {
     ])
   })
 
+  it('an error answer keeps its data on the error', async () => {
+    const engine = program()
+    const load = jsonLines(engine).request('load')
+    engine.say({ id: load.id, error: { code: 'out_of_memory', message: 'CUDA out of memory', data: { placed: 'model' } } })
+    await expect(load).rejects.toMatchObject({ code: 'out_of_memory', data: { placed: 'model' } })
+  })
+
   it('events without a request reach onEvent', async () => {
     const engine = program()
     const client = jsonLines(engine)

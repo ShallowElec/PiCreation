@@ -160,16 +160,17 @@ describe('what the server says, in the app’s terms', () => {
   })
 
   it.each([
-    ['auto', [{ label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' }]],
-    ['low', [{ label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' }]],
-    ['lowest', []],
-  ] as const)('fails a run out of memory in mode %s with the next mode that needs less as its fix', (vram, fixes) => {
-    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', vram)
+    ['gpu', [{ label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' }]],
+    ['model', [{ label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' }]],
+    ['sequential', []],
+    [undefined, []],
+  ])('fails a run out of memory placed %s with only a vram mode that rules that placement out as its fix', (placed, fixes) => {
+    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', placed)
     expect(error).toMatchObject({ message: expect.stringMatching(/^显存不足/), code: 'out_of_memory', fixes })
   })
 
   it('offers no fix for a failure that is not running out of memory', () => {
-    expect(runError('lora', 'bad.safetensors: no such file', 'auto')).toMatchObject({ code: 'lora', fixes: [] })
+    expect(runError('lora', 'bad.safetensors: no such file', 'gpu')).toMatchObject({ code: 'lora', fixes: [] })
   })
 })
 

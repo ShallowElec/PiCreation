@@ -10,7 +10,8 @@ import { activate } from './index.ts'
  * The environment's Python, as a fake diffusers server: it notes each start, with its environment's folder, and each
  * shutdown and unload in notes.txt beside the environments (the kernel passes it none of the test's variables). It
  * makes a picture after one step, keeping 5 bytes of GPU memory, exits when the description says `crash`, samples
- * until cancelled when it says `wait`, and runs out of memory, noting the vram mode it had, when it says `oom`.
+ * until cancelled when it says `wait`, and runs out of memory, noting the vram mode it had and placing the model with
+ * model offload, when it says `oom`.
  */
 const FAKE_PYTHON = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -26,7 +27,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     if (params.prompt === 'crash') process.exit(1)
     if (params.prompt === 'oom') {
       note('oom ' + params.vram)
-      return send({ id, error: { code: 'out_of_memory', message: 'CUDA out of memory' } })
+      return send({ id, error: { code: 'out_of_memory', message: 'CUDA out of memory', data: { placed: 'model' } } })
     }
     send({ id, event: 'progress', phase: 'sample', step: 1, steps: 2 })
     if (params.prompt === 'wait') waiting = id
@@ -260,7 +261,7 @@ describe('the diffusers backend', () => {
     expect(gpu.leased()).toBe(false)
   })
 
-  it('runs in the vram mode the user set, and fails out of memory with the next mode that needs less as its fix', async () => {
+  it('runs in the vram mode the user set, and fails out of memory with the mode that rules out the placement the server used', async () => {
     const b = await backend(installed())
     settings = { vram: 'low' }
     const failed = await b.generate(request('oom'), job()).catch((error: unknown) => error)

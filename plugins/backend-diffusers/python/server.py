@@ -2,8 +2,8 @@
 Runs Hugging Face diffusers pipelines for the PiCreation diffusers plugin, keeping the last model loaded between runs.
 
 The protocol is one JSON object per line: requests `{id, method, params}` on stdin; on stdout answers `{id, result}` or
-`{id, error: {code, message}}`, and `{id, event, ...}` events of a running request. stdout carries nothing else, so
-whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
+`{id, error: {code, message, data?}}`, and `{id, event, ...}` events of a running request. stdout carries nothing else,
+so whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
 closes, which the kernel does when it stops the server and when it is gone itself.
 
 Methods: `hello`; `generate`, `remove_background` and `segment`, one at a time, each answered when its picture is
@@ -11,10 +11,12 @@ written with the GPU memory the process keeps (`reserved`, bytes); `unload`, whi
 answered once it is free, after the run going on if there is one; `cancel {id}`; `shutdown`. A `generate` with `init`
 redraws that picture, with `mask` too only where the mask is white; one with `reference` changes that picture as the
 prompt says, on a model that edits by instruction; one with `preview` rewrites that PNG now and then while it samples,
-and its progress event then says `preview: true`; its `vram` (`auto`, `low`, `lowest`) is how its model is placed. `loras` are `{path, strength}` for the model's family; a LoRA stays
-loaded while runs name it and is unloaded by the first that does not. `remove_background` cuts the subject of `input`
-out onto transparency with a BiRefNet model; `segment` writes a mask, white on the object, of what `points`
-(`{x, y, include}` in the picture's pixels) pick out of `input` with a SAM 2 model.
+and its progress event then says `preview: true`; its `vram` (`auto`, `low`, `lowest`) is how its model may be placed,
+and its `out_of_memory` error's `data.placed` (`gpu`, `model`, `sequential`) how it was. `loras` are `{path, strength}`
+for the model's family; a LoRA stays loaded while runs name it and is unloaded by the first that does not.
+`remove_background` cuts the subject of `input` out onto transparency with a BiRefNet model; `segment` writes a mask,
+white on the object, of what `points` (`{x, y, include}` in the picture's pixels) pick out of `input` with a SAM 2
+model.
 """
 
 import ctypes
@@ -131,6 +133,9 @@ class Loaded:
     adapters = 0
     # SAM 2 embeddings of pictures: (model key, file hash) to [embeddings, when last used].
     embeddings = {}
+    # How `place` put the pipeline on the GPU (`gpu`, `model` or `sequential`), told with running out of memory so the
+    # plugin offers only a `vram` mode that places it differently; None for the models that do one task.
+    placed = None
 
 
 loaded = Loaded()
@@ -152,7 +157,7 @@ def tidy():
 
 
 def unload():
-    loaded.key = loaded.pipe = loaded.scheduler = None
+    loaded.key = loaded.pipe = loaded.scheduler = loaded.placed = None
     loaded.loras = {}
     loaded.embeddings = {}
     # An offloaded pipeline is held in cycles by its hooks; only a collection frees its memory.
@@ -171,15 +176,16 @@ def place(pipe, vram):
     """
     free, _ = torch.cuda.mem_get_info()
     sizes = [module_bytes(m) for m in pipe.components.values() if isinstance(m, torch.nn.Module)]
+    # Set before the move, which can itself run out of memory.
     if vram == "auto" and sum(sizes) + HEADROOM < free:
+        loaded.placed, how = "gpu", "on the GPU"
         pipe.to("cuda")
-        how = "on the GPU"
     elif vram != "lowest" and max(sizes) + HEADROOM < free:
+        loaded.placed, how = "model", "with model CPU offload"
         pipe.enable_model_cpu_offload()
-        how = "with model CPU offload"
     else:
+        loaded.placed, how = "sequential", "with sequential CPU offload"
         pipe.enable_sequential_cpu_offload()
-        how = "with sequential CPU offload"
     pipe.vae.enable_tiling()
     print(f"loaded {sum(sizes) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
@@ -528,7 +534,8 @@ def made(task, rid, p):
     except Cancelled:
         return {"error": {"code": "cancelled", "message": "cancelled"}}
     except torch.cuda.OutOfMemoryError as error:
-        return {"error": {"code": "out_of_memory", "message": str(error).splitlines()[0]}}
+        placed = {"data": {"placed": loaded.placed}} if loaded.placed else {}
+        return {"error": {"code": "out_of_memory", "message": str(error).splitlines()[0], **placed}}
     except Failure as error:
         return {"error": {"code": error.code, "message": str(error)}}
     except Exception as error:  # noqa: BLE001 - whatever failed, the caller is waiting for this request's answer
