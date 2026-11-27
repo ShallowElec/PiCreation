@@ -37,9 +37,11 @@ const envelope = (capabilities: object) => ({
   'io.modelcontextprotocol/clientCapabilities': capabilities,
 })
 
+type Message = { result?: Record<string, unknown>; error?: { message: string }; method?: string; params?: unknown }
+
 /**
  * Sends one request of the 2026-07-28 protocol as `principal`, from a client that declares `capabilities`, and reads its
- * JSON answer.
+ * answer, and the notifications sent before it when it came as an event stream.
  */
 export async function modern(
   mcp: Mcp,
@@ -60,9 +62,17 @@ export async function modern(
         'mcp-method': method,
         ...(named === undefined ? {} : { 'mcp-name': String(named) }),
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: envelope(capabilities) } }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: { ...params, _meta: { ...(params['_meta'] as object | undefined), ...envelope(capabilities) } },
+      }),
     }),
     principal,
   )
-  return { status: res.status, body: (await res.json()) as { result?: Record<string, unknown>; error?: { message: string } } }
+  if (!res.headers.get('content-type')?.startsWith('text/event-stream'))
+    return { status: res.status, body: (await res.json()) as Message, notifications: [] }
+  const messages = [...(await res.text()).matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1]!) as Message)
+  return { status: res.status, body: messages.at(-1)!, notifications: messages.slice(0, -1) }
 }

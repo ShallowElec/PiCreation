@@ -198,7 +198,7 @@ describe('asking the person in the agent’s client', () => {
   }
   const FORMS = { elicitation: { form: {} } }
 
-  /** A server whose one tool asks `spend` with no page open, and runs only on a yes. */
+  /** A server whose one tool asks `spend` with no page open, and runs only on a yes, reporting that it started. */
   function asking() {
     const asks = new Ask({ present: () => false, emit: () => undefined })
     const ran: unknown[] = []
@@ -208,6 +208,7 @@ describe('asking the person in the agent’s client', () => {
           const answer = await asks.ask(spend, caller.signal, caller.via)
           if (answer.action !== 'accept') return { text: `did not run: ${answer.action}`, isError: true }
           ran.push(answer.values)
+          caller.progress('started')
           return { text: 'started' }
         },
         taskTurn: () => 'turn',
@@ -303,6 +304,39 @@ describe('asking the person in the agent’s client', () => {
       expect(ran).toEqual([])
     },
   )
+
+  it.each<[string, number, string]>([
+    ['within a minute', 0, 'started'],
+    ['a minute later', 60_000, 'is over'],
+  ])('keeps a call a page answered for its client for a minute, then forgets it (back %s)', async (_, later, text) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { mcp, ran, asks } = asking()
+    const { result, key } = await question(mcp)
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: { count: 2 } }, 'tab')
+    await settle()
+    vi.advanceTimersByTime(later)
+    const again = { ...render, requestState: result.requestState, inputResponses: { [key]: { action: 'accept', content: { count: 3 } } } }
+    const { body } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect([body.result, ran]).toEqual([
+      expect.objectContaining({ content: [{ type: 'text', text: expect.stringContaining(text) as string }] }),
+      [{ count: 2 }],
+    ])
+  })
+
+  it('sends the progress a call makes after it asked to the request that answered, by that request’s token', async () => {
+    const { mcp } = asking()
+    const { result, key } = await question(mcp, allowed, { ...render, _meta: { progressToken: 'first' } })
+    const again = {
+      ...render,
+      _meta: { progressToken: 'again' },
+      requestState: result.requestState,
+      inputResponses: { [key]: { action: 'accept', content: { count: 1 } } },
+    }
+    const { notifications } = await modern(mcp, allowed, 'tools/call', again, FORMS)
+    expect(notifications).toEqual([
+      expect.objectContaining({ method: 'notifications/progress', params: { progressToken: 'again', progress: 1, message: 'started' } }),
+    ])
+  })
 })
 
 describe('who may reach /mcp', () => {
