@@ -12,6 +12,7 @@ import { z } from 'zod'
 import type { BackendInfo, RunState } from '../shared/api'
 import { readFrame, type Box } from '../shared/frame'
 import {
+  ASSET_ID,
   freshness,
   inputEdges,
   isStale,
@@ -26,7 +27,6 @@ import {
   type ImageParams,
 } from '../shared/image'
 import { KernelError } from '../shared/rpc'
-import { editOf } from '../shared/steps'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
@@ -391,10 +391,12 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (chain.length) {
         lines.push('Edit steps, in order:')
         chain.forEach(({ step, fresh }, i) => {
-          const edit = editOf(step)
-          const settings = edit.kind === 'inpaint' ? { ...edit, mask: edit.mask ? 'painted' : 'none' } : edit
+          // A file the person set, such as a painted mask, is named by what it is, not by its hash.
+          const settings = Object.fromEntries(
+            Object.entries(step.settings).map(([k, v]) => [k, typeof v === 'string' && ASSET_ID.test(v) ? 'a file' : v]),
+          )
           lines.push(
-            `${i + 1}. ${step.on ? 'on' : 'off'} · ${fresh ? 'up to date' : 'not run since changed'} · ${JSON.stringify(settings)}`,
+            `${i + 1}. ${step.kind} · ${step.on ? 'on' : 'off'} · ${fresh ? 'up to date' : 'not run since changed'} · ${JSON.stringify(settings)}`,
           )
         })
       }

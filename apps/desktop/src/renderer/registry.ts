@@ -3,7 +3,7 @@
  * store's `contributions`), so no list of the app's or a plugin's entries is kept anywhere else. Every `when` the page
  * tests, a key's or a menu entry's, is tested against the one context `whenContext` makes.
  */
-import { when, type WhenContext } from '@picreation/plugin-api'
+import { stepKind, when, type WhenContext } from '@picreation/plugin-api'
 import { useEffect, useMemo, useState } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
@@ -64,6 +64,16 @@ export function useMenu(store: Store, menu: string): Contribution<'commands'>[] 
   const { entries } = useStore(store, (s) => s.contributions)
   const context = useWhenContext(store)
   return useMemo(() => menuOf(entries, menu, context), [entries, menu, context])
+}
+
+/** The edit steps of every plugin found, turned on or off, by the kind a stored step names (`<plugin>:<step>`). */
+export const editStepsOf = (entries: readonly Contribution[]): ReadonlyMap<string, Contribution<'editSteps'>> =>
+  new Map(entries.flatMap((e) => (e.kind === 'editSteps' ? [[stepKind(e.plugin, e.id), e] as const] : [])))
+
+/** The edit steps as `editStepsOf` gives them, made again only when the index changes. */
+export function useEditSteps(store: Store): ReadonlyMap<string, Contribution<'editSteps'>> {
+  const { entries } = useStore(store, (s) => s.contributions)
+  return useMemo(() => editStepsOf(entries), [entries])
 }
 
 /** The merged key table, made again only when the index changes. */

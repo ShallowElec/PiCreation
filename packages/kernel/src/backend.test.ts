@@ -2,8 +2,7 @@ import { join } from 'node:path'
 import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
-import { newEdit, type Step } from './shared/steps'
-import type { Codec, Redraw } from './edits'
+import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
 
 const recipe: Recipe = {
@@ -534,80 +533,69 @@ describe('Backends', () => {
       return backends
     }
 
+    const square = (n: number): Bitmap => ({ width: n, height: n, data: new Uint8Array(n * n * 4) })
+    /** A mask of a picture `side` pixels square, white in an 8-pixel square in its middle. */
+    const painted = (side: number) => {
+      const b = square(side)
+      const from = side / 2 - 4
+      for (let y = from; y < from + 8; y++) b.data.fill(255, (y * side + from) * 4, (y * side + from + 8) * 4)
+      return b
+    }
+
     /**
-     * Running `step` on a picture `side` pixels square, on a model that draws at most 64×64 in one call and a backend
-     * with the control adapters `controls`: the engine calls the runner plans for it, and the requests running it makes.
-     * The mask asset `paint.png` is white in an 8-pixel square in the middle.
+     * Redrawing a picture `side` pixels square, all of it or through `mask`, on a model that draws at most 64×64 in one
+     * call at $0.1 a call and a backend with the control adapters `controls`: what checking it says, what it made, and
+     * the requests it sent.
      */
-    async function edited(step: Step, side: number, controls: ControlChoice[] = []) {
+    async function redrawn(side: number, mask: Bitmap | null, controls: ControlChoice[] = []) {
       const drawn = new Map<string, number>()
+      const cost = { amount: 0.1, currency: 'USD' }
       const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
         const file = join(r.dir, 'picture.png')
         drawn.set(file, r.width)
-        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }] }
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], seed: 3, cost }
       })
-      const bitmap = (n: number) => ({ width: n, height: n, data: new Uint8Array(n * n * 4) })
-      const painted = () => {
-        const b = bitmap(side)
-        const from = side / 2 - 4
-        for (let y = from; y < from + 8; y++) b.data.fill(255, (y * side + from) * 4, (y * side + from + 8) * 4)
-        return b
-      }
       const codec: Codec = {
-        read: async (path) => (path === files('paint.png') ? painted() : bitmap(drawn.get(path) ?? side)),
+        read: async (path) => square(drawn.get(path) ?? side),
         encode: async () => Uint8Array.of(1),
         resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
       }
       const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
-      const runner = editing({ generate }, undefined, { limits }, controls).runner(files, codec)
-      const job = { recipe: { ...recipe, model: 'm' }, step }
-      const passes = await runner.passes({ ...job, input: { width: side, height: side } })
-      await runner.edit({ ...job, input: { asset: 'a.png', width: side, height: side } }, new AbortController().signal, () => {})
-      return { passes, requests: generate.mock.calls.map((c) => c[1]) }
+      const backends = editing({ generate, check: async () => ({ ok: true, cost }) }, undefined, { limits }, controls)
+      const on = { ...recipe, model: 'm' }
+      const checked = await backends.checkRedraw(on, { width: side, height: side }, mask)
+      const spec = { input: square(side), mask, prompt: '灯塔', strength: 0.3, seed: 7 }
+      const made = await backends.redraw(on, spec, codec, new AbortController().signal, () => {})
+      return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
-    const upscale = { id: 's', on: true, ...newEdit('upscale'), factor: 4 } as Step
-
-    it('draws a step in tiles past the limits its model declares', async () => {
-      // An upscale ×4 of 32 makes 128×128, in tiles of 64 that overlap by half: 3 by 3.
-      const { requests } = await edited(upscale, 32)
+    it('draws a redraw in tiles past the limits its model declares', async () => {
+      // 128×128 in tiles of 64 that overlap by half: 3 by 3.
+      const { requests } = await redrawn(128, null)
       expect(requests.map((r) => `${r.width}×${r.height}`)).toEqual(Array(9).fill('64×64'))
     })
 
     it.each([
-      ['an upscale past the limits', upscale, 32, 9],
-      [
-        'an inpaint of a small area in a picture past the limits',
-        { id: 's', on: true, ...newEdit('inpaint'), mask: 'paint.png' } as Step,
-        512,
-        1,
-      ],
-    ])('plans exactly the engine calls running the step makes: %s', async (_, step, side, calls) => {
-      const { passes, requests } = await edited(step, side)
+      ['a picture past the limits', 128, null, 9],
+      ['a small area of a picture past the limits', 512, painted(512), 1],
+    ])('costs exactly the engine calls a redraw makes: %s', async (_, side, mask, calls) => {
+      const { checked, requests } = await redrawn(side, mask)
       expect(requests).toHaveLength(calls)
-      expect(passes).toHaveLength(calls)
+      expect(checked.cost?.amount).toBeCloseTo(0.1 * calls)
     })
 
     it.each([
       ['with', [{ id: 'tile.safetensors', name: 't', kinds: ['tile'] }], { adapter: 'tile.safetensors', kind: 'tile', strength: 0.5 }],
       ['without', [{ id: 'depth.safetensors', name: 'd', kinds: ['depth'] }], undefined],
     ])('gives each tile its own pixels as control on a backend %s a tile adapter', async (_, controls, control) => {
-      const [first] = (await edited(upscale, 32, controls)).requests
+      const [first] = (await redrawn(128, null, controls)).requests
       expect(first?.control).toEqual(control && { ...control, path: first?.init?.path, start: 0, end: 1 })
     })
 
-    // The picture's description is 灯塔; a step's own prompt replaces it.
-    it.each([
-      ['inpaint', { strength: 0.6 }, { prompt: '灯塔', init: { strength: 0.6 } }, true],
-      ['outpaint', { prompt: '海浪' }, { prompt: '海浪', init: { strength: 1 } }, true],
-      ['upscale', {}, { prompt: '灯塔', init: { strength: 0.3 } }, false],
-    ] as const)('checks the engine call of a %s step as the step would make it', async (kind, settings, asked, masked) => {
-      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
-      const step = { ...newEdit(kind), ...settings } as Redraw
-      await editing({ check }).checkEdit({ ...recipe, model: 'm' }, step, { width: 512, height: 384 })
-      const request = check.mock.calls[0]?.[1]
-      expect(request).toMatchObject({ kind: 'image', model: 'm', width: 512, height: 384, ...asked })
-      expect(request?.mask !== undefined).toBe(masked)
+    it('keeps the seed and what the engine call of a redraw cost', async () => {
+      // The seed asked for, 7, which the backend's own answer does not replace.
+      const { made } = await redrawn(32, null)
+      expect(made).toEqual([expect.objectContaining({ seed: 7, cost: { amount: 0.1, currency: 'USD' } })])
     })
 
     it('costs a redraw past the model’s limit per tile, and names who runs it', async () => {
@@ -626,35 +614,14 @@ describe('Backends', () => {
 
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {
       const check = vi.fn(async () => ({ ok: true }))
-      const step = newEdit('inpaint') as Redraw
-      const result = await editing({ check }, ['image-to-image']).checkEdit({ ...recipe, model: 'm' }, step, { width: 512, height: 384 })
-      expect(result).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
+      const masked = await editing({ check }, ['image-to-image']).checkRedraw(
+        { ...recipe, model: 'm' },
+        { width: 512, height: 384 },
+        null,
+        true,
+      )
+      expect(masked).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
       expect(check).not.toHaveBeenCalled()
-    })
-
-    it('keeps what the engine call of a step cost', async () => {
-      const cost = { amount: 0.2, currency: 'USD' }
-      const generate = vi.fn(async (_backend: string, r: GenerateRequest) => ({
-        outputs: [{ kind: 'image' as const, file: join(r.dir, 'picture.png'), mime: 'image/png', width: r.width, height: r.height }],
-        seed: 3,
-        cost,
-      }))
-      // The input is 16 on a side; upscaled twice, the engine draws and the backend's picture reads 32.
-      const bitmap = (side: number) => ({ width: side, height: side, data: new Uint8Array(side * side * 4) })
-      const codec: Codec = {
-        read: async (path) => bitmap(path.endsWith('picture.png') ? 32 : 16),
-        encode: async () => Uint8Array.of(1),
-        resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
-      }
-      const step = { id: 's', on: true, ...newEdit('upscale') } as Step
-      const made = await editing({ generate })
-        .runner(files, codec)
-        .edit(
-          { recipe: { ...recipe, model: 'm' }, step, input: { asset: 'a.png', width: 16, height: 16 } },
-          new AbortController().signal,
-          () => {},
-        )
-      expect(made).toMatchObject({ width: 32, height: 32, seed: 3, cost })
     })
   })
 })

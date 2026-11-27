@@ -10,7 +10,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
-import { useKeymap, useWhenContext } from '../registry'
+import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
 import { intersects } from './geometry'
@@ -75,7 +75,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setOnboarding(!made)
   }, [library, onboarding, store])
 
-  const scene = useScene(doc, editing, selection, view)
+  const scene = useScene(doc, editing, selection, view, useEditSteps(store))
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId

@@ -1,0 +1,269 @@
+/**
+ * An edit step's panel, made from the fields its plugin declares (contributions/editSteps.ts): each plain field as the
+ * control for its type, and for the one field that binds an overlay tool, what the tool's work on the picture does not
+ * show, such as the presets of an extension's border. The tool itself works on the picture (`EditTool`).
+ */
+import { useEffect, useState } from 'react'
+import type { EditStepContribution, StepField } from '@picreation/plugin-api'
+import type { BackendModel } from '@picreation/kernel/shared/api'
+import { Choice, Field, NumberField, Slider, Text } from './controls'
+
+type Settings = Record<string, unknown>
+
+/** The picture a step reads: what an extension's presets are worked out from. */
+export interface StepInputSize {
+  width: number
+  height: number
+}
+
+/** How a number field's value reads beside its slider. */
+function formatOf(f: Extract<StepField, { type: 'number' }>): (v: number) => string {
+  switch (f.format) {
+    case 'percent':
+      return (v) => `${Math.round(v * 100)}%`
+    case 'signed':
+      return (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}`
+    case 'factor':
+      return (v) => `${v}×`
+    case 'seconds':
+      return (v) => `${v} 秒`
+    case 'plain':
+    case undefined: {
+      // As many decimals as the step has, so the slider's value never reads longer than what it can be.
+      const decimals = f.step === undefined ? 2 : Math.max(0, -Math.floor(Math.log10(f.step)))
+      return (v) => v.toFixed(decimals)
+    }
+  }
+}
+
+export function StepForm({
+  step,
+  settings,
+  input,
+  models,
+  onChange,
+}: {
+  step: Omit<EditStepContribution, 'id'>
+  settings: Settings
+  /** Null while the step before has not made its output yet. */
+  input: StepInputSize | null
+  models: readonly BackendModel[]
+  onChange(patch: Settings): void
+}) {
+  return (
+    <>
+      {Object.entries(step.settings).map(([key, field]) => (
+        <StepField
+          key={key}
+          field={field}
+          value={settings[key]}
+          input={input}
+          models={models}
+          onChange={(value) => onChange({ [key]: value })}
+        />
+      ))}
+    </>
+  )
+}
+
+function StepField({
+  field: f,
+  value,
+  input,
+  models,
+  onChange,
+}: {
+  field: StepField
+  value: unknown
+  input: StepInputSize | null
+  models: readonly BackendModel[]
+  onChange(value: unknown): void
+}) {
+  switch (f.type) {
+    case 'text':
+      return (
+        <Field label={f.title}>
+          <Text value={typeof value === 'string' ? value : ''} placeholder={f.placeholder} onCommit={onChange} />
+        </Field>
+      )
+    case 'number': {
+      const n = typeof value === 'number' ? value : 0
+      return (
+        <Field label={f.title}>
+          {f.min !== undefined && f.max !== undefined ? (
+            <Slider value={n} min={f.min} max={f.max} step={f.step ?? (f.integer ? 1 : 0.01)} format={formatOf(f)} onCommit={onChange} />
+          ) : (
+            <NumberField value={n} min={f.min ?? -(2 ** 31)} max={f.max ?? 2 ** 31} onCommit={onChange} />
+          )}
+        </Field>
+      )
+    }
+    case 'boolean':
+      return (
+        <Field label={f.title}>
+          <Choice
+            value={value === true ? 'on' : 'off'}
+            options={[
+              { value: 'off', label: '关' },
+              { value: 'on', label: '开' },
+            ]}
+            onChange={(v) => onChange(v === 'on')}
+          />
+        </Field>
+      )
+    case 'choice':
+      return (
+        <Field label={f.title}>
+          <Choice
+            value={String(value)}
+            options={f.options.map((o) => ({ value: String(o.value), label: o.title }))}
+            onChange={(v) => onChange(f.options.find((o) => String(o.value) === v)?.value)}
+          />
+        </Field>
+      )
+    case 'seed':
+      return <SeedField value={typeof value === 'number' ? value : null} onChange={onChange} />
+    case 'count':
+      return (
+        <Field label={f.title}>
+          <Choice
+            value={String(value)}
+            options={Array.from({ length: f.max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
+            onChange={(v) => onChange(Number(v))}
+          />
+        </Field>
+      )
+    case 'model':
+      return (
+        <Field label={f.title}>
+          <Choice
+            value={typeof value === 'string' ? value : ''}
+            options={[
+              { value: '', label: '自动' },
+              ...models.filter((m) => m.capabilities.includes(f.task)).map((m) => ({ value: m.id, label: m.name })),
+            ]}
+            onChange={onChange}
+          />
+        </Field>
+      )
+    case 'mask':
+      return (
+        <>
+          {f.description && <p className="quiet">{f.description}</p>}
+          <BrushSize />
+          {typeof value === 'string' && (
+            <button className="link" onClick={() => onChange(null)}>
+              清除涂抹区域
+            </button>
+          )}
+        </>
+      )
+    case 'pad':
+      return <PadField description={f.description} pad={value as Sides} input={input} onChange={onChange} />
+    case 'crop':
+      return (
+        <>
+          {f.description && <p className="quiet">{f.description}</p>}
+          {value !== null && value !== undefined && (
+            <button className="link" onClick={() => onChange(null)}>
+              取消裁剪
+            </button>
+          )}
+        </>
+      )
+    case 'trim':
+      return f.description ? <p className="quiet">{f.description}</p> : null
+  }
+}
+
+/** A seed: a new one each run, or one kept, so the same settings draw the same picture. */
+function SeedField({ value, onChange }: { value: number | null; onChange(value: number | null): void }) {
+  return (
+    <Field label="种子">
+      <Choice
+        value={value === null ? 'random' : 'fixed'}
+        options={[
+          { value: 'random', label: '每次随机' },
+          { value: 'fixed', label: '固定' },
+        ]}
+        onChange={(v) => onChange(v === 'random' ? null : 0)}
+      />
+      {value !== null && <NumberField value={value} min={0} max={2 ** 32 - 1} onCommit={onChange} />}
+    </Field>
+  )
+}
+
+export type Sides = { left: number; top: number; right: number; bottom: number }
+
+/** The border an extension adds, side by side in pixels, with presets worked out from the picture it reads. */
+function PadField({
+  description,
+  pad,
+  input,
+  onChange,
+}: {
+  description: string | undefined
+  pad: Sides
+  input: StepInputSize | null
+  onChange(pad: Sides): void
+}) {
+  const w = input?.width ?? 1024
+  const h = input?.height ?? 1024
+  const set = (patch: Partial<Sides>) => onChange({ ...pad, ...patch })
+  // As wide as 16:9 at the picture's height, or nothing for one wider already.
+  const wide = Math.max(0, Math.round(((h * 16) / 9 - w) / 2))
+  return (
+    <>
+      {description && <p className="quiet">{description}</p>}
+      <div className="pad-grid">
+        {(['left', 'top', 'right', 'bottom'] as const).map((side) => (
+          <Field key={side} label={{ left: '左', top: '上', right: '右', bottom: '下' }[side]}>
+            <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => set({ [side]: v })} />
+          </Field>
+        ))}
+      </div>
+      <span className="links">
+        <button
+          className="link"
+          onClick={() => set({ left: Math.round(w / 4), right: Math.round(w / 4), top: Math.round(h / 4), bottom: Math.round(h / 4) })}
+        >
+          四周各扩展 1/4
+        </button>
+        <button className="link" onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}>
+          扩展为 16:9
+        </button>
+        <button className="link" onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })}>
+          不扩展
+        </button>
+      </span>
+    </>
+  )
+}
+
+/** The brush's size, kept for the session in the page: a share of the picture's width. */
+let brush = 0.06
+const brushListeners = new Set<() => void>()
+export function useBrush(): [number, (v: number) => void] {
+  const [, rerender] = useState(0)
+  useEffect(() => {
+    const listener = () => rerender((n) => n + 1)
+    brushListeners.add(listener)
+    return () => void brushListeners.delete(listener)
+  }, [])
+  return [
+    brush,
+    (v) => {
+      brush = v
+      for (const l of brushListeners) l()
+    },
+  ]
+}
+
+function BrushSize() {
+  const [size, setSize] = useBrush()
+  return (
+    <Field label="笔刷大小">
+      <Slider value={size} min={0.01} max={0.25} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onCommit={setSize} />
+    </Field>
+  )
+}

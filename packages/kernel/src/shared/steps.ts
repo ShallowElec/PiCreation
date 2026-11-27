@@ -1,106 +1,83 @@
 /**
- * The edits a picture goes through after it is made, in order, left to right on its timeline: redraw a painted area,
- * extend the canvas, upscale, crop and adjust. They belong to the picture and change nothing in place: each step reads
- * the output of the step before it (the first reads the picture's current result) and writes an output of its own, so
- * a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas, and every
- * line leaving the picture, see the last output.
+ * The edits a picture goes through after it is made, in order, left to right on its timeline. Each step is of a kind
+ * some plugin contributes (`<plugin>:<step>`, see plugin-api's contributions/editSteps.ts), with its settings at the
+ * version of that step's settings they were saved at. They belong to the picture and change nothing in place: each
+ * step reads the output of the step before it (the first reads the picture's current result) and writes an output of
+ * its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas,
+ * and every line leaving the picture, see the last output.
  */
+import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 
-export const STEP_KINDS = ['inpaint', 'outpaint', 'upscale', 'adjust'] as const
-export type StepKind = (typeof STEP_KINDS)[number]
-
-export const stepName: Record<StepKind, string> = { inpaint: '局部重绘', outpaint: '扩图', upscale: '放大', adjust: '裁剪和调色' }
-
-const asset = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
-const seed = z
-  .int()
-  .min(0)
-  .max(2 ** 32 - 1)
-  .nullable()
-const unit = z.number().min(0).max(1)
-const signed = z.number().min(-1).max(1)
+const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
+/** What a step reads or makes: a picture or a video. */
+const media = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp|mp4|webm)$/)
+const seed = z.int().optional()
 export const costSchema = z.object({ amount: z.number().min(0), currency: z.string().min(1) })
 
-/** What each kind of step does, apart from its id and whether it is on. */
-const editSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('inpaint'),
-    /** A grayscale picture the size of the step's input: white is redrawn, black kept. Scaled when the input's size changes. */
-    mask: asset.nullable(),
-    /** What to draw in the painted area; '' keeps to the picture's own description. */
-    prompt: z.string(),
-    /** How far the redrawn area may move from what is there, 0–1. */
-    strength: unit,
-    seed,
-  }),
-  z.object({
-    kind: z.literal('outpaint'),
-    /** Pixels added on each side of the input, which are then drawn to fit the picture. */
-    pad: z.object({ left: z.int().min(0), top: z.int().min(0), right: z.int().min(0), bottom: z.int().min(0) }),
-    prompt: z.string(),
-    seed,
-  }),
-  z.object({
-    kind: z.literal('upscale'),
-    /** The output's size over the input's. */
-    factor: z.number().min(1).max(4),
-    /** Detail added while upscaling, 0–1; 0 only resizes. */
-    strength: unit,
-    seed,
-  }),
-  z.object({
-    kind: z.literal('adjust'),
-    /** The part kept, as shares of the input's width and height; null keeps all of it. Applied before turning. */
-    crop: z.object({ x: unit, y: unit, w: unit, h: unit }).nullable(),
-    /** Clockwise, in degrees. */
-    rotate: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
-    flip: z.boolean(),
-    /** -1–1 each; 0 leaves the picture as it is. */
-    brightness: signed,
-    contrast: signed,
-    saturation: signed,
-  }),
-])
-export type Edit = z.infer<typeof editSchema>
+/** What a step's output depends on, besides its input: which step it is, and its settings at their version. */
+const callSchema = z.object({
+  kind: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+:[a-z][a-z0-9-]*$/, 'a step kind is <plugin>:<step>'),
+  version: z.int().min(1),
+  settings: z.record(z.string(), z.json()),
+})
+export type StepCallRecord = z.infer<typeof callSchema>
 
-export const stepSchema = z.intersection(z.object({ id: z.string().min(1), on: z.boolean() }), editSchema)
+export const stepSchema = z.object({ id: z.string().min(1), on: z.boolean(), ...callSchema.shape })
 export type Step = z.infer<typeof stepSchema>
 
-/** A step's output, with what it was made from, so a change to either shows it out of date, and what that cost. */
-export const outputSchema = z.object({
-  asset,
+/** A step's call, without its id and on/off: what its output depends on. */
+export const callOf = (step: Step): StepCallRecord => ({ kind: step.kind, version: step.version, settings: step.settings })
+
+/** A picture or video a step made. */
+const madeMedia = z.object({
+  asset: media,
+  /** Absent for a picture. */
+  kind: z.literal('video').optional(),
   width: z.int().positive(),
   height: z.int().positive(),
+  /** For a video: seconds, frames per second, and the picture it shows when it is not playing. */
+  duration: z.number().positive().optional(),
+  fps: z.number().positive().optional(),
+  poster: picture.optional(),
+})
+
+/**
+ * A step's output, with what it was made from, so a change to either shows it out of date, and what that cost. Its own
+ * fields are the variant chosen; `variants` are all that the step's last run made, when it made more than one.
+ */
+export const outputSchema = madeMedia.extend({
   /** `at` is when it was stored, in ms since the epoch; outputs from before the app kept it have none. */
   made: z.object({
-    input: asset,
-    edit: editSchema,
-    seed: z.int().optional(),
+    input: media,
+    step: callSchema,
+    seed,
+    /** What the run of the step cost, all its variants together. */
     cost: costSchema.optional(),
     at: z.int().nonnegative().optional(),
   }),
+  variants: z.array(madeMedia.extend({ seed, cost: costSchema.optional() })).optional(),
 })
 export type Output = z.infer<typeof outputSchema>
 
-/** A new step of `kind` with the settings it starts with. */
-export function newEdit(kind: StepKind): Edit {
-  switch (kind) {
-    case 'inpaint':
-      return { kind, mask: null, prompt: '', strength: 1, seed: null }
-    case 'outpaint':
-      return { kind, pad: { left: 0, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null }
-    case 'upscale':
-      return { kind, factor: 2, strength: 0.3, seed: null }
-    case 'adjust':
-      return { kind, crop: null, rotate: 0, flip: false, brightness: 0, contrast: 0, saturation: 0 }
-  }
+/** The settings of `step` without those that name a project's file (`assets`, such as a painted mask), set to null. */
+export function withoutFiles(step: Step, assets: readonly string[]): Step {
+  if (!assets.some((key) => key in step.settings)) return step
+  return { ...step, settings: Object.fromEntries(Object.entries(step.settings).map(([k, v]) => [k, assets.includes(k) ? null : v])) }
 }
 
-/** A step without its id and on/off: what its output depends on. */
-export const editOf = (step: Step): Edit => {
-  const { id: _id, on: _on, ...edit } = step
-  return edit as Edit
+/** What a step would do as it is now, for its card and its panel (`checkSteps`). */
+export interface StepCheck {
+  id: string
+  /** Why it cannot run, in words for the user. */
+  blocker?: string
+  output?: { width: number; height: number; duration?: number }
+  /** What its engine calls would cost, by currency. */
+  costs: Cost[]
+  /** Who runs its engine calls, e.g. 「fal · BiRefNet」. */
+  runs?: string
+  /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */
+  settings?: Record<string, unknown>
 }
 
 export interface Size {
@@ -127,59 +104,6 @@ export function sizeBlocker(size: Size): string | null {
   return `目标尺寸 ${size.width}×${size.height} 超出上限（单边 ${OUTPUT_SIDE}，总计 ${OUTPUT_PIXELS / 1024 / 1024} MP）`
 }
 
-/** The engine draws at sizes that are multiples of 16. */
-const up16 = (n: number) => Math.max(16, Math.ceil(n / 16) * 16)
-
-/** The size an upscale by `factor` makes, exactly, before any padding for the engine. */
-export const upscaled = (factor: number, input: Size): Size => ({
-  width: Math.max(1, Math.round(input.width * factor)),
-  height: Math.max(1, Math.round(input.height * factor)),
-})
-
-type Crop = NonNullable<Extract<Edit, { kind: 'adjust' }>['crop']>
-
-/** The pixels a crop keeps of a picture of `input`'s size: at least one, and never past its edges. */
-export function cropBox(c: Crop, input: Size): Box {
-  const x = Math.min(input.width - 1, Math.round(c.x * input.width))
-  const y = Math.min(input.height - 1, Math.round(c.y * input.height))
-  const width = Math.max(1, Math.min(input.width - x, Math.round(c.w * input.width)))
-  const height = Math.max(1, Math.min(input.height - y, Math.round(c.h * input.height)))
-  return { x, y, width, height }
-}
-
-/** The size of a step's output from its input's size, as running it makes. */
-export function outputSize(step: Edit, input: Size): Size {
-  switch (step.kind) {
-    case 'inpaint':
-      return input
-    // Extended out to the engine's grid of 16 on the right and bottom, as when the engine drew the whole picture, so
-    // the user gets at least the border they dragged.
-    case 'outpaint':
-      return { width: up16(input.width + step.pad.left + step.pad.right), height: up16(input.height + step.pad.top + step.pad.bottom) }
-    case 'upscale':
-      return upscaled(step.factor, input)
-    case 'adjust': {
-      const { width, height } = step.crop ? cropBox(step.crop, input) : input
-      return step.rotate === 90 || step.rotate === 270 ? { width: height, height: width } : { width, height }
-    }
-  }
-}
-
-/**
- * Why a step cannot run as it is, in words for the user, or null when it can. With the size of the picture it reads,
- * it also says when the picture it would make is too large (one larger than the engine draws is drawn in tiles); with
- * the picture's own description (empty for an imported picture), that a redraw has nothing to draw from.
- */
-export function stepBlocker(step: Step, input?: Size, description?: string): string | null {
-  if (step.kind === 'inpaint' && !step.mask) return '尚未涂抹需要重绘的区域'
-  if (step.kind === 'outpaint' && step.pad.left + step.pad.top + step.pad.right + step.pad.bottom === 0) return '尚未设置扩展范围'
-  if (step.kind === 'upscale' && step.factor <= 1) return '放大倍数须大于 1'
-  if ((step.kind === 'inpaint' || step.kind === 'outpaint') && description !== undefined && !description.trim() && !step.prompt.trim()) {
-    return step.kind === 'inpaint' ? '原图没有描述，请填写「重绘内容」' : '原图没有描述，请填写「扩展内容」'
-  }
-  return input ? sizeBlocker(outputSize(editOf(step), input)) : null
-}
-
 export interface Link {
   step: Step
   /** The picture it reads: the result before it, or null when that does not exist yet. */
@@ -189,7 +113,7 @@ export interface Link {
   fresh: boolean
 }
 
-/** Shallow-enough equality for the plain JSON of an edit. */
+/** Shallow-enough equality for the plain JSON of a step's call. */
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
@@ -200,7 +124,7 @@ export function chain(base: string | null, steps: Step[], outputs: Record<string
   let input = base
   return steps.map((step) => {
     const output = outputs[step.id]
-    const fresh = !!output && !!input && output.made.input === input && same(output.made.edit, editOf(step))
+    const fresh = !!output && !!input && output.made.input === input && same(output.made.step, callOf(step))
     const link = { step, input, output, fresh }
     if (step.on) input = fresh && output ? output.asset : null
     return link

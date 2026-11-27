@@ -3,7 +3,7 @@
  * projects. The connections among the copied pictures go with them; connections to pictures left behind do not.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { readImage } from '@picreation/kernel/shared/image'
+import { ASSET_ID, readImage } from '@picreation/kernel/shared/image'
 import type { Point } from './camera'
 import { bounds, nodeRect } from './geometry'
 
@@ -59,10 +59,13 @@ export function assetsOf(copied: Copied): string[] {
   for (const n of copied.nodes) {
     const results = (n.params as { results?: { asset?: unknown }[] }).results ?? []
     for (const r of results) if (typeof r.asset === 'string') found.add(r.asset)
-    // Edit steps keep files of their own: each step's output, and the area an inpaint step redraws.
-    const { outputs = {}, steps = [] } = n.params as { outputs?: Record<string, { asset?: unknown }>; steps?: { mask?: unknown }[] }
+    // Edit steps keep files of their own: each step's output, and those their settings name, such as a painted mask.
+    const { outputs = {}, steps = [] } = n.params as {
+      outputs?: Record<string, { asset?: unknown }>
+      steps?: { settings?: Record<string, unknown> }[]
+    }
     for (const o of Object.values(outputs)) if (typeof o.asset === 'string') found.add(o.asset)
-    for (const st of steps) if (typeof st.mask === 'string') found.add(st.mask)
+    for (const st of steps) for (const v of Object.values(st.settings ?? {})) if (typeof v === 'string' && ASSET_ID.test(v)) found.add(v)
   }
   return [...found]
 }

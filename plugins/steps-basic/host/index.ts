@@ -1,0 +1,130 @@
+/**
+ * The built-in edit steps: redraw a painted area (inpaint), extend the picture (outpaint), upscale, and crop and adjust.
+ * The first three have the app's redraw draw, which handles the model's limits, tiles and the blend through the mask;
+ * adjust is pixel work alone. The kernel has already checked the settings against the manifest's fields, and the
+ * required ones are set, when a plan or a run gets them.
+ */
+import { join } from 'node:path'
+import type { Drawn, EditStepRunner, PluginContext, StepCall, StepMade, StepPlan, StepRunContext } from '@picreation/plugin-api'
+import { adjust, adjusted, extend, extended, feather, gray, seam, upscaled, type Adjust, type Pad } from './pixels.ts'
+
+interface Inpaint {
+  mask: string
+  prompt: string
+  strength: number
+  seed: number | null
+  count: number
+}
+interface Outpaint {
+  pad: Pad
+  prompt: string
+  seed: number | null
+}
+interface Upscale {
+  factor: number
+  strength: number
+  seed: number | null
+}
+
+const settingsOf = <T>(call: StepCall) => call.settings as unknown as T
+
+/**
+ * What an upscale that adds detail asks for when the picture has no description of its own (an imported one): only
+ * sharper detail, nothing new.
+ */
+const DETAIL = 'high quality, sharp focus, fine detail'
+
+/** Why a redraw has nothing to draw from: neither the step nor the picture (an imported one) says what. */
+function undescribed(call: StepCall, prompt: string, field: string): Pick<StepPlan, 'blocker'> {
+  return !call.description.trim() && !prompt.trim() ? { blocker: `原图没有描述，请填写「${field}」` } : {}
+}
+
+/** The pictures a redraw drew, as the step's outputs. */
+const drawn = (pictures: Drawn[]): StepMade => ({
+  outputs: pictures.map((d) => ({
+    path: d.file,
+    kind: 'image',
+    width: d.width,
+    height: d.height,
+    ...(d.seed === undefined ? {} : { seed: d.seed }),
+    ...(d.cost ? { cost: d.cost } : {}),
+  })),
+})
+
+/** Writes `bitmap` into the run's folder as `name` and returns it as the step's one output. */
+async function written(ctx: StepRunContext, bitmap: { width: number; height: number; data: Uint8Array }, name: string): Promise<StepMade> {
+  const path = join(ctx.dir, name)
+  await ctx.image.write(bitmap, path)
+  return { outputs: [{ path, kind: 'image', width: bitmap.width, height: bitmap.height }] }
+}
+
+const inpaint: EditStepRunner = {
+  plan(call) {
+    const s = settingsOf<Inpaint>(call)
+    const { width, height } = call.input
+    const mask = call.assets['mask']
+    return {
+      ...undescribed(call, s.prompt, '重绘内容'),
+      output: { width, height },
+      calls: [{ task: 'inpaint', width, height, masked: true, ...(mask ? { mask } : {}), count: s.count }],
+    }
+  },
+  async run(call, ctx) {
+    const s = settingsOf<Inpaint>(call)
+    const { width, height } = call.input
+    // The mask was painted on the picture as it was then; a step before it may since have changed its size.
+    let mask = gray(await ctx.image.read(call.assets['mask'] ?? ''))
+    if (mask.width !== width || mask.height !== height) mask = await ctx.image.resize(mask, width, height)
+    const file = join(ctx.dir, 'mask.png')
+    await ctx.image.write(mask, file)
+    const prompt = s.prompt || call.description
+    return drawn(await ctx.redraw({ input: call.input.path, mask: file, prompt, strength: s.strength, seed: s.seed, count: s.count }))
+  },
+}
+
+const outpaint: EditStepRunner = {
+  plan(call) {
+    const s = settingsOf<Outpaint>(call)
+    const output = extended(s.pad, call.input)
+    return { ...undescribed(call, s.prompt, '扩展内容'), output, calls: [{ task: 'inpaint', ...output, masked: true }] }
+  },
+  async run(call, ctx) {
+    const s = settingsOf<Outpaint>(call)
+    const size = extended(s.pad, call.input)
+    const [init, mask] = [join(ctx.dir, 'init.png'), join(ctx.dir, 'mask.png')]
+    await ctx.image.write(extend(await ctx.image.read(call.input.path), s.pad, size), init)
+    await ctx.image.write(seam(call.input, s.pad, size, feather(call.input)), mask)
+    // The new area is drawn anew, so all the way.
+    return drawn(await ctx.redraw({ input: init, mask, prompt: s.prompt || call.description, strength: 1, seed: s.seed }))
+  },
+}
+
+const upscale: EditStepRunner = {
+  plan(call) {
+    const s = settingsOf<Upscale>(call)
+    const output = upscaled(s.factor, call.input)
+    // An upscale that adds no detail only resizes.
+    return { output, calls: s.strength > 0 ? [{ task: 'image-to-image', ...output }] : [] }
+  },
+  async run(call, ctx) {
+    const s = settingsOf<Upscale>(call)
+    const { width, height } = upscaled(s.factor, call.input)
+    const resized = await ctx.image.resize(await ctx.image.read(call.input.path), width, height)
+    const made = await written(ctx, resized, 'upscaled.png')
+    if (s.strength === 0) return made
+    const input = made.outputs[0]?.path ?? ''
+    return drawn(await ctx.redraw({ input, prompt: call.description || DETAIL, strength: s.strength, seed: s.seed }))
+  },
+}
+
+const adjustment: EditStepRunner = {
+  plan: (call) => ({ output: adjusted(settingsOf<Adjust>(call), call.input), calls: [] }),
+  run: async (call, ctx) => written(ctx, adjust(await ctx.image.read(call.input.path), settingsOf<Adjust>(call)), 'adjusted.png'),
+}
+
+/** The runner of each step the manifest declares. */
+const RUNNERS: Record<string, EditStepRunner> = { adjust: adjustment, inpaint, outpaint, upscale }
+
+export function activate(context: PluginContext): void {
+  for (const [id, runner] of Object.entries(RUNNERS)) context.editSteps.register(id, runner)
+}

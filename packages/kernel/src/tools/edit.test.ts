@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { editStepContributionSchema } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { APP_NODE_TYPES } from '../appManifest'
 import { KeptRuns } from '../keptRuns'
@@ -11,6 +12,7 @@ import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
+import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, OUT, readImage, type Offering } from '../shared/image'
@@ -26,10 +28,10 @@ const unused = () => {
   throw new Error('not used by these tests')
 }
 const backends: SessionBackends = {
-  runner: () => ({ generate: unused, edit: unused, passes: unused }),
+  runner: () => ({ generate: unused }),
   check: unused,
   priced: () => false,
-  checkEdit: unused,
+  steps: { check: unused, run: unused, contribution: unused },
   newRecipe: unused,
   provenance: () => undefined,
   embed: unused,
@@ -51,6 +53,19 @@ const catalog: Offering = {
   ],
 }
 const settings = { model: 'm1', tier: 'high', width: 1024, height: 1024, count: 1 }
+/** The edit steps a plugin offers: an upscale by a factor of 1 to 4, and a tone change. */
+const steps: Contribution<'editSteps'>[] = [
+  { id: 'upscale', name: '放大', settings: { factor: { type: 'number', title: '倍数', min: 1, max: 4 } }, defaults: { factor: 2 } },
+  { id: 'adjust', name: '调色', settings: { brightness: { type: 'number', title: '亮度', min: -1, max: 1 } }, defaults: { brightness: 0 } },
+].map(({ id, ...data }) => ({
+  plugin: 'acme.steps',
+  version: '1.0.0',
+  enabled: true,
+  builtIn: false,
+  kind: 'editSteps',
+  id,
+  data: editStepContributionSchema.parse({ id, hue: 0, version: 1, media: ['image'], ...data }),
+}))
 const view = (x: number, y: number): ClientView => ({ viewport: { x, y, width: 1600, height: 900, zoom: 1 }, selection: [], focused: true })
 
 let dir: string
@@ -82,7 +97,13 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
   const registry = new ToolRegistry()
   let made = 0
   const newId = () => `id-${++made}`
-  const tools = editTools({ views, catalog: () => catalog, newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt), newId })
+  const tools = editTools({
+    views,
+    catalog: () => catalog,
+    newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
+    newId,
+    steps: () => steps,
+  })
   for (const tool of [...tools, startTask]) registry.register(tool)
   // What a tool other than these does in a task, such as one that starts runs: it writes under the label it is given.
   registry.register({
@@ -252,7 +273,13 @@ describe('edit tools', () => {
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
     ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],
-    ['a step setting out of range', 'edit_steps', { item: 'p1', ops: [{ add: 'upscale', settings: { factor: 9 } }] }, 'Step 1 (upscale)'],
+    [
+      'a step setting out of range',
+      'edit_steps',
+      { item: 'p1', ops: [{ add: 'upscale', settings: { factor: 9 } }] },
+      'Step 1 (acme.steps:upscale)',
+    ],
+    ['a kind of step no plugin offers', 'edit_steps', { item: 'p1', ops: [{ add: 'blur' }] }, 'No plugin offers the edit step blur'],
   ])('answers %s with an error result and changes nothing', async (_, tool, args, message) => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪', model: 'plain' }] })
@@ -309,9 +336,11 @@ describe('edit tools', () => {
   it('adds, changes and removes edit steps by their position', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
-    const ops = [{ add: 'upscale' }, { add: 'adjust', at: 1 }, { change: 2, settings: { factor: 3 }, on: false }, { remove: 1 }]
-    expect(await call('edit_steps', { item: 'p1', ops })).toEqual({ text: 'p1 steps: 1 upscale (off).' })
-    expect(picture(pictureIds()[0]!)?.steps).toEqual([expect.objectContaining({ kind: 'upscale', factor: 3, on: false })])
+    const ops = [{ add: 'upscale' }, { add: 'acme.steps:adjust', at: 1 }, { change: 2, settings: { factor: 3 }, on: false }, { remove: 1 }]
+    expect(await call('edit_steps', { item: 'p1', ops })).toEqual({ text: 'p1 steps: 1 acme.steps:upscale (off).' })
+    expect(picture(pictureIds()[0]!)?.steps).toEqual([
+      expect.objectContaining({ kind: 'acme.steps:upscale', version: 1, settings: { factor: 3 }, on: false }),
+    ])
   })
 
   it('likes what each picture shows now', async () => {

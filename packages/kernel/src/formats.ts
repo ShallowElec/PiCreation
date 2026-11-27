@@ -7,9 +7,10 @@
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
 import { equal } from '@picreation/core'
+import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 
 /** The format this app writes. */
-export const FORMAT = 3
+export const FORMAT = 4
 
 /** project.json as read, before it is checked against the current format. */
 export interface RawProject {
@@ -72,6 +73,18 @@ const steps: Record<number, (file: Json) => Json> = {
   // What format 2 holds reads as pictures by those fields' defaults; the new number keeps an older app from opening,
   // and saving away, a project with videos in it.
   2: (file) => ({ ...file, version: 3 }),
+  // Format 4 has no edit step kinds of its own: the four it had are the steps of the built-in plugin steps-basic.
+  3: (file) => ({ ...mapParams(file, stepsTo4), version: 4 }),
+}
+
+/** A picture's steps and outputs as format 4 holds them (see shared/stepMigration.ts). */
+function stepsTo4(params: Json): Json {
+  const { steps, outputs } = params
+  return {
+    ...params,
+    ...(Array.isArray(steps) ? { steps: steps.map(migrateStep) } : {}),
+    ...(isObject(outputs) ? { outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, migrateOutput(o)])) } : {}),
+  }
 }
 
 /** Counts what a down step drops, worded as `2 个视频结果`; each `what` starts with its measure word. */
@@ -86,6 +99,12 @@ function tally(): { lose(what: string): void; lost(): string[] } {
 /** What format 2 has no place for, by the word for it. */
 const MEDIA: Record<string, string> = { video: '视频', audio: '声音' }
 const mediaOf = (kind: unknown): string | undefined => (typeof kind === 'string' ? MEDIA[kind] : undefined)
+
+/** Format 4 → 3: the steps of steps-basic as the four kinds of format 3; any other plugin's steps go. */
+function to3(file: Json): { file: Json; lost: string[] } {
+  const { lose, lost } = tally()
+  return { file: { ...mapParams(file, (params) => oldSteps(params, lose)), version: 3 }, lost: lost() }
+}
 
 /** Format 3 → 2: pictures only. Videos and sound go, with their lines in, and so do the costs, which format 2 cannot hold. */
 function to2(file: Json): { file: Json; lost: string[] } {
@@ -156,7 +175,7 @@ function to1(file: Json): { file: Json; lost: string[] } {
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */
-const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 2: to2, 1: to1 }
+const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 3: to3, 2: to2, 1: to1 }
 
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {

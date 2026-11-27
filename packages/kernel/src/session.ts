@@ -14,16 +14,17 @@ import {
   runBlocker,
   stepChain,
   sumCosts,
+  type ImageParams,
   type Input,
   type Provenance,
   type Recipe,
   type Result,
 } from './shared/image'
-import { editOf, outputSize, shown, staleSteps, stepBlocker, stepName, type Output, type Size } from './shared/steps'
-import type { CheckResult, Cost, ExportMeta, Made } from '@picreation/plugin-api'
+import { callOf, shown, staleSteps, type Output, type Step, type StepCheck } from './shared/steps'
+import type { CheckResult, Cost, ExportMeta, Made, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner } from './backend'
+import type { EditSteps, StepInput, StepJob } from './editSteps'
 import { authorizer, type Grants } from './permissions'
-import type { Redraw } from './edits'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
@@ -46,8 +47,8 @@ function spentOn(results: Result[]): Cost | undefined {
 }
 
 /**
- * What a session needs from the backends: something to run its jobs, a check of a job or of one engine call of an edit
- * step before it runs, whether a model has a price, the recipe a new picture would get, which edits of an imported
+ * What a session needs from the backends: something to run its jobs, a check of a job before it runs, whether a model
+ * has a price, the edit steps the plugins contribute, the recipe a new picture would get, which edits of an imported
  * picture draw with, what a job's results record as made by, if that is still known, what a job would be sent as, and
  * how a picture's recipe is written into its file.
  */
@@ -55,7 +56,8 @@ export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(model: string): boolean
-  checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult>
+  /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
+  steps: Pick<EditSteps, 'check' | 'run' | 'contribution'>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   pipeline(
@@ -185,9 +187,9 @@ export class Session {
   /**
    * About what a run of `node` would cost now, for the budget to weigh: making it, by the backend's check times the
    * pictures it makes (with `recipe` in place of its own, for a picture about to be added with `node`'s inputs); its
-   * edit steps, as `stepsCost` says. Only a priced model is checked, since a check can take seconds (an engine still
-   * loading) and a free run cannot take the spend anywhere. A check that fails adds nothing: the run itself reports
-   * what goes wrong.
+   * edit steps, what `checkSteps` says the steps out of date would cost, up to the first that cannot run, where the run
+   * stops. Only a priced model is checked, since a check can take seconds (an engine still loading) and a free run
+   * cannot take the spend anywhere. A check that fails adds nothing: the run itself reports what goes wrong.
    */
   async estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]> {
     if (kind === 'generate') {
@@ -198,7 +200,14 @@ export class Session {
     const p = readImage(this.bus.document.nodes[node])
     // An imported picture's steps draw with the recipe a new picture would get.
     if (!p || !this.#backends.priced((p.recipe ?? this.#backends.newRecipe()).model)) return []
-    return this.stepsCost(node).catch(() => [])
+    const stale = new Set(staleSteps(stepChain(p)).map((l) => l.step.id))
+    const costs: Cost[] = []
+    for (const check of await this.checkSteps(node).catch(() => [])) {
+      if (!stale.has(check.id)) continue
+      if (check.blocker) break
+      costs.push(...check.costs)
+    }
+    return sumCosts(costs)
   }
 
   /**
@@ -216,36 +225,14 @@ export class Session {
   }
 
   /**
-   * What running picture `node`'s edit steps that are out of date would cost: the backend's estimate of each engine
-   * call they would make, at the size it would draw (one call per tile of a picture larger than the model draws), for
-   * the calls it names a cost for. The run stops at a step that cannot run, so nothing from there on is counted.
+   * What each of picture `node`'s edit steps would do as they are now, in order, each from the output the one before
+   * it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them.
    */
-  async stepsCost(node: string): Promise<Cost[]> {
+  async checkSteps(node: string): Promise<StepCheck[]> {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
-    const links = stepChain(p)
-    const first = shown(currentResult(p), links)
-    if (!first || kindOf(first) !== 'image') return []
-    const recipe = p.recipe ?? this.#backends.newRecipe()
-    const costs: Promise<Cost | undefined>[] = []
-    let input: Size = first
-    for (const { step } of staleSteps(links)) {
-      if (stepBlocker(step, input, p.recipe?.prompt ?? '')) break
-      const edit = editOf(step)
-      if (edit.kind !== 'adjust') {
-        // Calls of one size cost the same, so each size is checked once: an upscale may draw hundreds of tiles.
-        const sizes = new Map<string, { size: Size; calls: number }>()
-        for (const { size } of await this.#runner.passes({ recipe, step, input })) {
-          const key = `${size.width}×${size.height}`
-          sizes.set(key, { size, calls: (sizes.get(key)?.calls ?? 0) + 1 })
-        }
-        for (const { size, calls } of sizes.values()) {
-          costs.push(this.#backends.checkEdit(recipe, edit, size).then((c) => c.cost && { ...c.cost, amount: c.cost.amount * calls }))
-        }
-      }
-      input = outputSize(edit, input)
-    }
-    return (await Promise.all(costs)).flatMap((c) => c ?? [])
+    const base = currentResult(p)
+    return this.#backends.steps.check(this.#stepJob(p, base ? stepInput(base) : null, p.steps))
   }
 
   /**
@@ -420,6 +407,11 @@ export class Session {
     return results
   }
 
+  /** What edit `steps` of picture `p` read, first `input`, and draw with: an imported picture's, the recipe a new one would get. */
+  #stepJob(p: ImageParams, input: StepInput | null, steps: Step[]): StepJob {
+    return { input, steps, description: p.recipe?.prompt ?? '', recipe: p.recipe ?? this.#backends.newRecipe() }
+  }
+
   /**
    * Runs the steps that are out of date, each reading the output of the one before, and stores each output as it is
    * made, so a later step that fails or is cancelled keeps the earlier ones. The steps are taken as they are now.
@@ -430,39 +422,66 @@ export class Session {
     const links = stepChain(p)
     const first = shown(currentResult(p), links)
     if (!first) return '还没有图可以编辑'
-    if (kindOf(first) !== 'image') return '编辑步骤只用于图片'
+    const input = stepInput(first)
+    if (!input) return '编辑步骤不能用于声音'
     const steps = staleSteps(links).map((l) => l.step)
-    const recipe = p.recipe ?? this.#backends.newRecipe()
+    // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
+    const saved = new Map(steps.map((s) => [s.id, s]))
     return async (signal, progress) => {
-      let input = { asset: first.asset, width: first.width, height: first.height }
-      for (const [i, step] of steps.entries()) {
-        const phase = `${stepName[step.kind]} · ${i + 1}/${steps.length}`
-        const blocker = stepBlocker(step, input, p.recipe?.prompt ?? '')
-        if (blocker) throw new Error(`${phase}：${blocker}`)
-        progress({ fraction: i / steps.length, phase })
-        const made = await this.#runner.edit({ recipe, step, input }, signal, (s) =>
-          progress({ ...s, phase, fraction: (i + Math.max(0, Math.min(1, s.fraction))) / steps.length }),
-        )
-        // A step the engine made spent its cost, even one whose output comes too late to be kept.
-        this.#charge(origin, stepName[step.kind], node, made.cost ? [made.cost] : [])
-        const output: Output = {
-          asset: await this.project.putAsset(made.bytes),
-          width: made.width,
-          height: made.height,
-          made: {
-            input: input.asset,
-            edit: editOf(step),
-            ...(made.seed === undefined ? {} : { seed: made.seed }),
-            ...(made.cost ? { cost: made.cost } : {}),
-            at: Date.now(),
+      await this.#backends.steps.run(
+        { ...this.#stepJob(p, input, steps), input },
+        {
+          signal,
+          progress,
+          store: async (step, made, from, spent) => {
+            // A step the engine made spent its cost, even one whose output comes too late to be kept.
+            this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
+            const kept = saved.get(step.id)
+            if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
+            const output = await this.#storeOutput(made, {
+              input: from,
+              step: callOf(kept),
+              ...(spent[0] ? { cost: spent[0] } : {}),
+              at: Date.now(),
+            })
+            const now = readImage(this.bus.document.nodes[node])
+            if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
+            this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
+            return stepInput(output) ?? input
           },
-        }
-        const now = readImage(this.bus.document.nodes[node])
-        if (signal.aborted || this.#closed || !now) return
-        this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
-        input = output
-      }
+        },
+      )
     }
+  }
+
+  /**
+   * Puts the files a step made into the project: its first variant as the output, with `made`, and all of them as its
+   * variants when it made more than one.
+   */
+  async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed'>): Promise<Output> {
+    const variants = await Promise.all(
+      made.outputs.map(async (o) => {
+        const asset = await this.project.putFile(o.path)
+        if ((o.kind === 'image') !== isPictureAsset(asset)) throw new Error('插件给出的文件与它说的类型不符')
+        const poster = o.kind === 'video' && o.poster ? await this.project.putFile(o.poster) : undefined
+        if (poster && !isPictureAsset(poster)) throw new Error('插件给出的视频封面不是图片')
+        return {
+          asset,
+          ...(o.kind === 'video' ? { kind: 'video' as const } : {}),
+          width: o.width,
+          height: o.height,
+          ...(o.duration === undefined ? {} : { duration: o.duration }),
+          ...(o.fps === undefined ? {} : { fps: o.fps }),
+          ...(poster ? { poster } : {}),
+          ...(o.seed === undefined ? {} : { seed: o.seed }),
+          ...(o.cost ? { cost: o.cost } : {}),
+        }
+      }),
+    )
+    const [chosen] = variants
+    if (!chosen) throw new Error('插件没有给出结果')
+    const { seed, cost: _cost, ...media } = chosen
+    return { ...media, made: { ...about, ...(seed === undefined ? {} : { seed }) }, ...(variants.length > 1 ? { variants } : {}) }
   }
 
   /**
@@ -490,5 +509,20 @@ export class Session {
     const p = readImage(this.bus.document.nodes[job.node])
     if (signal.aborted || this.#closed || !p) return
     this.#system(job.node, { results: [...p.results, ...results], current: p.results.length })
+  }
+}
+
+/** What a step reads of a result or an output: a picture or a video, by its asset; sound has no edit steps. */
+function stepInput(r: Result | Output): StepInput | null {
+  const kind = kindOf(r)
+  if (kind === 'audio') return null
+  const { duration, fps } = 'duration' in r ? r : { duration: undefined, fps: undefined }
+  return {
+    asset: r.asset,
+    kind,
+    width: r.width,
+    height: r.height,
+    ...(duration === undefined ? {} : { duration }),
+    ...(fps === undefined ? {} : { fps }),
   }
 }

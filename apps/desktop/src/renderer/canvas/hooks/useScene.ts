@@ -3,7 +3,7 @@ import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
 import { useCallback, useMemo } from 'react'
 import type { Rect } from '../camera'
-import { editFrame } from '../EditLayer'
+import { editFrame, type StepKinds } from '../EditLayer'
 import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
@@ -57,13 +57,14 @@ export interface Scene {
 
 /**
  * The document as the canvas draws it: pieces with their places, folded frames, the selection and the minimap.
- * `editing` is the picture being edited and the step its timeline shows.
+ * `editing` is the picture being edited and the step its timeline shows, of a kind among `steps`.
  */
 export function useScene(
   doc: ProjectDocument,
   editing: { node: string; step: string | null } | null,
   selection: ReadonlySet<string>,
   view: View,
+  steps: StepKinds,
 ): Scene {
   const items = useMemo(
     () =>
@@ -71,11 +72,11 @@ export function useScene(
         const p = readImage(node)
         if (!p) return []
         // The picture being edited takes the shape of the state its timeline shows.
-        const frame = editing?.node === node.id ? editFrame(p, editing.step) : undefined
+        const frame = editing?.node === node.id ? editFrame(p, editing.step, steps) : undefined
         const rect = nodeRect(node, p)
         return [{ node, p, rect: frame ? { ...rect, h: (rect.w * frame.height) / frame.width } : rect, frame }]
       }),
-    [doc, editing],
+    [doc, editing, steps],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
   const cards = useMemo(

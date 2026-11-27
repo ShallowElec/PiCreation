@@ -35,8 +35,6 @@ let hold: Promise<void>
  */
 const backends: SessionBackends = {
   runner: () => ({
-    edit: unused,
-    passes: unused,
     async generate(job, hooks) {
       await new Promise<void>((resolve, reject) => {
         void hold.then(resolve)
@@ -54,7 +52,7 @@ const backends: SessionBackends = {
   }),
   check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
   priced: (model) => model !== 'local',
-  checkEdit: unused,
+  steps: { check: unused, run: unused, contribution: unused },
   newRecipe: unused,
   provenance: () => undefined,
   embed: async () => undefined,

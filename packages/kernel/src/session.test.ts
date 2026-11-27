@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution, StepMade } from '@picreation/plugin-api'
 import type { RunState } from './shared/api'
-import { freshness, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
-import { editOf, newEdit, outputSize, type Step } from './shared/steps'
-import { engineLimits, redrawPlan } from './redraw'
+import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
+import type { Step } from './shared/steps'
+import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
 import { KeptRuns } from './keptRuns'
@@ -21,10 +21,10 @@ import { Ask } from './ask'
 import type { AskRequest } from './shared/ask'
 import { SpendGate, type SpendOptions } from './spend'
 
-/** Each edit the backend ran, as `step<input asset`. */
+/** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
-/** Each engine call of an edit step the backend was asked about, as `kind width×height`. */
-let checked: string[] = []
+/** How many times the edit steps were checked. */
+let checked = 0
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 /** A call to a language model an agent made in turn `t`. */
@@ -39,23 +39,53 @@ const llmCall = (amount: number): LedgerEntry => ({
 })
 const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
 
+/** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
+const PAID = 'test.steps:upscale'
+const BLOCKED = 'test.steps:paint'
+const FREE = 'test.steps:tone'
+const NAMES: Record<string, string> = { [PAID]: '放大', [BLOCKED]: '局部重绘', [FREE]: '调色' }
+
+/** What a run of `step` makes from `input`: one picture of the input's size, and what it spent. */
+type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: StepMade; spent: Cost[] }>
+const makeOne: MakeStep = async (step, input) => {
+  const path = join(dir, `${step.id}-${edits.length}-${Math.random()}.png`)
+  await writeFile(path, picture())
+  return {
+    made: { outputs: [{ path, kind: 'image', width: input.width, height: input.height }] },
+    spent: step.kind === PAID ? [yuan(0.5)] : [],
+  }
+}
+
+/** Edit steps as EditSteps checks and runs them: each costs what its kind does, and makes what `make` makes. */
+function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
+  return {
+    contribution: (kind) => (NAMES[kind] ? ({ name: NAMES[kind] } as EditStepContribution) : null),
+    check: async (job: StepJob) => {
+      checked++
+      return job.steps.map((s) => ({
+        id: s.id,
+        costs: s.kind === PAID ? [yuan(0.5)] : [],
+        ...(s.kind === BLOCKED ? { blocker: '尚未涂抹需要重绘的区域' } : {}),
+      }))
+    },
+    run: async (job: StepJob & { input: StepInput }, hooks: StepHooks) => {
+      let input = job.input
+      for (const step of job.steps.filter((s) => s.on)) {
+        if (step.kind === BLOCKED) throw new Error('尚未涂抹需要重绘的区域')
+        edits.push(`${step.id}<${input.asset}`)
+        const { made, spent } = await make(step, input)
+        input = await hooks.store(step, made, input.asset, spent)
+      }
+    },
+  }
+}
+
 /**
- * A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. An
- * upscale costs ¥0.5, as on a cloud model, and so does each engine call of an edit step it is asked about. An edit
- * step redraws all of its output, in tiles past the default engine limits. Model `cloud` has a price: a check says
- * ¥0.25 a picture, and each picture then costs ¥0.2.
+ * A backend that makes each picture at once, as bytes the project takes for a PNG, and refuses more than 4 MP. Model
+ * `cloud` has a price: a check says ¥0.25 a picture, and each picture then costs ¥0.2.
  */
 const backends: SessionBackends = {
   runner: () => ({
-    edit: async ({ step, input }) => {
-      edits.push(`${step.id}<${input.asset}`)
-      return { bytes: picture(), width: input.width, height: input.height, ...(step.kind === 'upscale' ? { cost: yuan(0.5) } : {}) }
-    },
-    passes: async ({ step, input }) => {
-      const plan = redrawPlan(outputSize(editOf(step), input), null, engineLimits())
-      if (typeof plan === 'string') throw new Error(plan)
-      return plan
-    },
     generate: async (job, hooks) => {
       const { width, height, count, seed } = job.recipe
       if (width * height > 4e6) throw new Error('显存不足')
@@ -72,10 +102,7 @@ const backends: SessionBackends = {
   }),
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (model) => model === 'cloud',
-  checkEdit: async (_recipe, step, size) => {
-    checked.push(`${step.kind} ${size.width}×${size.height}`)
-    return { ok: true, cost: yuan(0.5) }
-  },
+  steps: stepsOf(),
   newRecipe: () => params().recipe!,
   provenance: () => undefined,
   pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
@@ -86,7 +113,7 @@ let dir: string
 const sessions: Session[] = []
 beforeEach(async () => {
   edits = []
-  checked = []
+  checked = 0
   dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
 })
 afterEach(async () => {
@@ -602,11 +629,17 @@ describe('Session', () => {
   })
 
   describe('edit steps', () => {
-    const adjust = (id: string, brightness = 0): Step => ({ id, on: true, ...newEdit('adjust'), brightness }) as Step
+    const step = (id: string, kind = FREE, settings: Step['settings'] = { brightness: 0 }): Step => ({
+      id,
+      on: true,
+      kind,
+      version: 1,
+      settings,
+    })
 
     /** A made picture with `steps`, of the size `recipe` says, and a function that runs them and waits. */
-    async function edited(steps: Step[], recipe: Partial<ImageParams['recipe'] & object> = {}) {
-      const opened = await open()
+    async function edited(steps: Step[], recipe: Partial<ImageParams['recipe'] & object> = {}, using = backends) {
+      const opened = await open(APP_NODE_TYPES, using)
       const id = opened.create(params({ count: 1, ...recipe }))
       opened.session.runs.start([id])
       await opened.idle()
@@ -620,7 +653,7 @@ describe('Session', () => {
     }
 
     it('replaces the steps as one edit that undo takes back', async () => {
-      const { session, image } = await edited([adjust('a')])
+      const { session, image } = await edited([step('a')])
       expect(image()?.steps.map((s) => s.id)).toEqual(['a'])
       session.bus.undo({ actor: 'user' })
       expect(image()?.steps).toEqual([])
@@ -633,27 +666,54 @@ describe('Session', () => {
     })
 
     it('runs only the steps out of date, each reading the output of the one before', async () => {
-      const { session, id, run, image } = await edited([adjust('a'), adjust('b')])
+      const { session, id, run, image } = await edited([step('a'), step('b')])
       const made = image()?.results[0]?.asset
       await run()
       const a = image()?.outputs['a']?.asset
       expect(edits).toEqual([`a<${made}`, `b<${a}`])
-      session.execute({ command: 'image.setSteps', args: { id, steps: [adjust('a'), adjust('b', 0.5)] } })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a'), step('b', FREE, { brightness: 0.5 })] } })
       await run()
       expect(edits.slice(2)).toEqual([`b<${a}`])
       expect(shownResult(image()!)?.asset).toBe(image()?.outputs['b']?.asset)
     })
 
     it('records on each output when it was stored', async () => {
-      const { run, image } = await edited([adjust('a')])
+      const { run, image } = await edited([step('a')])
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(5000)
       await run()
       expect(image()?.outputs['a']?.made.at).toBe(5000)
     })
 
+    it('keeps an output current whose step its plugin ran with settings migrated from the version saved', async () => {
+      const steps = stepsOf()
+      const migrated: SessionBackends = {
+        ...backends,
+        steps: {
+          ...steps,
+          run: (job, hooks) =>
+            steps.run(job, { ...hooks, store: (s, ...rest) => hooks.store({ ...s, version: 2, settings: { tone: 0 } }, ...rest) }),
+        },
+      }
+      const { run, image } = await edited([step('a')], {}, migrated)
+      await run()
+      expect(stepChain(image()!).map((l) => l.fresh)).toEqual([true])
+    })
+
+    it('keeps every picture a step made as its variants, showing the first', async () => {
+      const three: MakeStep = async (s, input) => {
+        const outputs = await Promise.all([1, 2, 3].map(async (seed) => ({ ...(await makeOne(s, input)).made.outputs[0]!, seed })))
+        return { made: { outputs }, spent: [] }
+      }
+      const { run, image } = await edited([step('a')], {}, { ...backends, steps: stepsOf(three) })
+      await run()
+      const output = image()?.outputs['a']
+      expect(output?.variants?.map((v) => v.seed)).toEqual([1, 2, 3])
+      expect(output).toMatchObject({ asset: output?.variants?.[0]?.asset, made: { seed: 1 } })
+    })
+
     it('makes a picture fed by this one out of date when a step makes a new output', async () => {
-      const { session, create, idle, id, run } = await edited([adjust('a')])
+      const { session, create, idle, id, run } = await edited([step('a')])
       const fed = create(params({ count: 1 }))
       session.execute({ command: 'edge.connect', args: { from: { node: id, port: 'image' }, to: { node: fed, port: 'init' } } })
       session.runs.start([fed])
@@ -664,38 +724,37 @@ describe('Session', () => {
     })
 
     it('records what each step cost, which the project’s spend counts while the picture has the step', async () => {
-      const upscale = { id: 'u', on: true, ...newEdit('upscale') } as Step
-      const { session, id, run } = await edited([adjust('a'), upscale])
+      const { session, id, run } = await edited([step('a'), step('u', PAID)])
       await run()
       expect(projectCost(session.bus.document)).toEqual([yuan(0.5)])
-      session.execute({ command: 'image.setSteps', args: { id, steps: [adjust('a')] } })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } })
       expect(projectCost(session.bus.document)).toEqual([])
     })
 
     it('puts what an agent’s edit steps spent down in the ledger to it', async () => {
-      const { session, id, idle } = await edited([adjust('a'), { id: 'u', on: true, ...newEdit('upscale') } as Step])
+      const { session, id, idle } = await edited([step('a'), step('u', PAID)])
       session.runSteps(id, { actor: 'agent:a', turn: 't' })
       await idle()
       expect(session.ledger.turn('t').entries).toMatchObject([{ kind: 'run', title: '放大「灯塔」', targets: [id], cost: [yuan(0.5)] }])
     })
 
     it('has the ledger read after closing hold what an agent’s edit step spent while the project closed', async () => {
-      const runner = backends.runner(() => null)
-      // An engine call that comes back, paid for, only once it has been cancelled, and a turn of the event loop later.
-      const late: SessionBackends['runner'] = () => ({
-        ...runner,
-        edit: async (job, signal, progress) => {
-          await new Promise((resolve) => signal.addEventListener('abort', resolve))
-          await new Promise(setImmediate)
-          return runner.edit(job, signal, progress)
+      // A step that comes back, paid for, only once it has been cancelled, and a turn of the event loop later.
+      const late: SessionBackends = {
+        ...backends,
+        steps: {
+          ...stepsOf(),
+          run: async (job, hooks) => {
+            await new Promise((resolve) => hooks.signal.addEventListener('abort', resolve))
+            await new Promise(setImmediate)
+            const [paid] = job.steps
+            if (!paid) return
+            const { made, spent } = await makeOne(paid, job.input)
+            await hooks.store(paid, made, job.input.asset, spent)
+          },
         },
-      })
-      const slow: SessionBackends = { ...backends, runner: late }
-      const { session, create, idle, runs } = await open(APP_NODE_TYPES, slow)
-      const id = create(params({ count: 1 }))
-      session.runs.start([id])
-      await idle()
-      session.execute({ command: 'image.setSteps', args: { id, steps: [{ id: 'u', on: true, ...newEdit('upscale') }] } })
+      }
+      const { session, id, runs } = await edited([step('u', PAID)], {}, late)
       await session.flush()
       session.runSteps(id, { actor: 'agent:a', turn: 't' })
       await vi.waitUntil(() => runs().some((r) => r.state === 'running'))
@@ -704,47 +763,31 @@ describe('Session', () => {
       expect(reopened.turn('t').total).toEqual([yuan(0.5)])
     })
 
-    it('estimates the steps out of date by each engine call they would make, at the size each would draw', async () => {
-      const steps = [
-        { ...adjust('a'), crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90 },
-        { id: 'i', on: true, ...newEdit('inpaint'), mask: `${'0'.repeat(64)}.png` },
-        { id: 'o', on: true, ...newEdit('outpaint'), pad: { left: 0, top: 0, right: 10, bottom: 0 } },
-        { id: 'u', on: true, ...newEdit('upscale') },
-      ] as Step[]
-      const { session, id } = await edited(steps, { width: 100, height: 70 })
-      // 100×70 cropped to 50×70 and turned to 70×50, which the inpaint draws at 80×64 on the engine's grid of 16 and
-      // cuts back; the outpaint extends it to 80×50 and keeps the grid's padding, 80×64; upscaled twice. The adjust
-      // needs no engine.
-      expect(await session.stepsCost(id)).toEqual([yuan(0.5), yuan(0.5), yuan(0.5)])
-      expect(checked).toEqual(['inpaint 80×64', 'outpaint 80×64', 'upscale 160×128'])
+    it('estimates the steps out of date for the budget by what checkSteps says they cost, up to the first that cannot run', async () => {
+      const steps = [step('a', PAID), step('b', PAID), step('c', BLOCKED), step('d', PAID)]
+      const { session, id } = await edited(steps, { model: 'cloud' })
+      expect(await session.estimate(id, 'steps')).toEqual([yuan(1)])
     })
 
-    it('estimates an upscale past the engine limit as one engine call per tile', async () => {
-      const { session, id } = await edited([{ id: 'u', on: true, ...newEdit('upscale'), factor: 4 } as Step], { width: 2000, height: 2000 })
-      // 8000×8000 in tiles of 1024 that overlap by 128: 9 by 9, each checked at the same size once.
-      expect(await session.stepsCost(id)).toEqual([yuan(0.5 * 81)])
-      expect(checked).toEqual(['upscale 1024×1024'])
-    })
-
-    it('estimates nothing from the first step that cannot run, since the run stops there', async () => {
-      const blocked = { id: 'i', on: true, ...newEdit('inpaint') } as Step
-      const { session, id } = await edited([blocked, { id: 'u', on: true, ...newEdit('upscale') } as Step])
-      expect(await session.stepsCost(id)).toEqual([])
+    it('leaves the steps whose outputs are current out of the estimate', async () => {
+      const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
+      await run()
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', PAID), step('b', PAID, { brightness: 1 })] } })
+      expect(await session.estimate(id, 'steps')).toEqual([yuan(0.5)])
     })
 
     it.each([
-      ['as their engine calls for a priced model', 'cloud', [yuan(0.5)]],
-      ['nothing for a model with no price, without asking its backend', 'moss-image-sft', []],
-    ])('estimates the steps for the budget %s', async (_, model, expected) => {
-      const { session, id } = await edited([{ id: 'u', on: true, ...newEdit('upscale') } as Step], { model })
-      checked = []
+      ['as checkSteps costs them for a priced model', 'cloud', [yuan(0.5)], 1],
+      ['nothing for a model with no price, without checking them', 'moss-image-sft', [], 0],
+    ])('estimates the steps for the budget %s', async (_, model, expected, checks) => {
+      const { session, id } = await edited([step('u', PAID)], { model })
+      checked = 0
       expect(await session.estimate(id, 'steps')).toEqual(expected)
-      expect(checked).toHaveLength(expected.length)
+      expect(checked).toBe(checks)
     })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
-      const inpaint: Step = { id: 'b', on: true, ...newEdit('inpaint') } as Step
-      const { run, runs, image } = await edited([adjust('a'), inpaint])
+      const { run, runs, image } = await edited([step('a'), step('b', BLOCKED)])
       await run()
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', message: expect.stringContaining('尚未涂抹需要重绘的区域') })])
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a'])

@@ -1,40 +1,48 @@
 /**
  * The third layer: one picture, edited on its own. The camera has pushed into the picture until it fills the window
  * above the timeline; the rest of the canvas has faded. Along the bottom, the timeline: the picture as it was made,
- * then each edit step left to right, each card showing its result. The chosen step's settings open above the
- * timeline, and its tool works on the picture itself: a brush for the area to redraw, the edges to drag out, the part
- * to keep.
+ * then each edit step left to right, each card showing its result. The steps are those plugins contribute; their names,
+ * colours and settings come from the contributions index. The chosen step's settings open above the timeline, and the
+ * overlay tool its one tool-bound field picks works on the picture itself: a brush for the area to redraw, the edges to
+ * drag out, the part to keep.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { assetUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
-import {
-  chain,
-  newEdit,
-  staleSteps,
-  stepBlocker,
-  stepName,
-  STEP_KINDS,
-  type Edit,
-  type Link,
-  type Step,
-  type StepKind,
-} from '@picreation/kernel/shared/steps'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { stepKind } from '@picreation/plugin-api'
+import { assetUrl, thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { currentResult, money, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
+import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { CancelButton, IconButton, RunButton } from '../icons'
+import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
-import { Chip, Choice, Field, MenuItem, NumberField, Slider, Text } from './controls'
+import { Chip, MenuItem } from './controls'
+import { StepForm, useBrush, type Sides } from './StepForm'
 
-/** Each kind of step's colour, as an oklch hue, like the detail layers'. */
-const HUE: Record<StepKind, number> = { inpaint: 305, outpaint: 205, upscale: 62, adjust: 22 }
+/** The edit steps plugins contribute, by kind; see `useEditSteps`. */
+export type StepKinds = ReadonlyMap<string, Contribution<'editSteps'>>
+
+/** What a step's card shows for a kind no plugin found offers. */
+const MISSING = '缺少插件'
 
 /** A picture as one of the timeline's states: its file and its size in pixels. */
 export interface Frame {
   asset: string
   width: number
   height: number
+}
+
+type Tool = 'mask' | 'pad' | 'crop' | 'trim'
+
+/** The one field of a step's kind that binds an overlay tool, by its key; null for a kind with none, or not found. */
+function toolOf(kinds: StepKinds, kind: string): { key: string; type: Tool } | null {
+  const fields = Object.entries(kinds.get(kind)?.data.settings ?? {})
+  for (const [key, field] of fields) {
+    if (field.type === 'mask' || field.type === 'pad' || field.type === 'crop' || field.type === 'trim') return { key, type: field.type }
+  }
+  return null
 }
 
 /** The picture's steps with the frame each reads and the frame each made, in order. */
@@ -48,19 +56,46 @@ function frames(p: ImageParams): { base: Frame | undefined; links: (Link & { in:
 }
 
 /**
- * What the big picture shows with step `step` chosen (null: the picture as made). The steps whose tool works on their
- * input (extending, cropping) show it; the others show their result once it is current, else their input.
+ * What the big picture shows with step `step` chosen (null: the picture as made). A step whose tool works on its input
+ * (extending its edges, cropping) shows the input; the others show their result once it is current, else their input.
  */
-export function editFrame(p: ImageParams, step: string | null): Frame | undefined {
+export function editFrame(p: ImageParams, step: string | null, kinds: StepKinds): Frame | undefined {
   const { base, links } = frames(p)
   if (step === null) return base
   const link = links.find((l) => l.step.id === step)
   if (!link) return shownResult(p)
-  const onInput = link.step.kind === 'outpaint' || link.step.kind === 'adjust'
+  const tool = toolOf(kinds, link.step.kind)?.type
+  const onInput = tool === 'pad' || tool === 'crop'
   return !onInput && link.fresh && link.output ? link.output : link.in
 }
 
 const setSteps = (store: Store, id: string, steps: Step[]) => void act.setSteps(store, id, steps)
+
+/** A slider or a brush stroke sends one change after another; the steps are checked once they settle. */
+const CHECK_AFTER_MS = 150
+
+/**
+ * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever the steps, the picture they start
+ * from, its description or the plugins change; `problem` is why the check itself failed.
+ */
+function useStepChecks(id: string, p: ImageParams, kinds: StepKinds): { checks: ReadonlyMap<string, StepCheck>; problem?: string } {
+  const [state, setState] = useState<{ checks: ReadonlyMap<string, StepCheck>; problem?: string }>({ checks: new Map() })
+  const key = JSON.stringify([p.steps, currentResult(p)?.asset ?? null, p.recipe?.prompt ?? ''])
+  useEffect(() => {
+    let current = true
+    const timer = setTimeout(() => {
+      api.checkSteps(id).then(
+        (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])) }),
+        (error: unknown) => current && setState({ checks: new Map(), problem: reason(error) }),
+      )
+    }, CHECK_AFTER_MS)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [id, key, kinds])
+  return state
+}
 
 /** The timeline and the chosen step's settings, along the bottom of the window. */
 export function EditBar({
@@ -79,14 +114,45 @@ export function EditBar({
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
-  if (!p) return null
+  return p ? <Timeline store={store} id={id} p={p} step={step} run={run} onStep={onStep} onExit={onExit} /> : null
+}
+
+function Timeline({
+  store,
+  id,
+  p,
+  step,
+  run,
+  onStep,
+  onExit,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  step: string | null
+  run: RunState | undefined
+  onStep(step: string | null): void
+  onExit(): void
+}) {
+  const kinds = useEditSteps(store)
+  const models = useStore(store, (s) => s.backend.models)
+  const { checks, problem } = useStepChecks(id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const chosen = links.find((l) => l.step.id === step)
+  // A picture's edit steps are for its own kind of media: a picture's, as made.
+  const media = base && 'kind' in base && base.kind === 'video' ? 'video' : 'image'
+  const offered = [...kinds.values()].filter((c) => c.enabled && c.data.media.includes(media))
 
-  const add = (kind: StepKind, at = p.steps.length) => {
-    const created: Step = { id: crypto.randomUUID(), on: true, ...newEdit(kind) }
+  const add = (c: Contribution<'editSteps'>, at = p.steps.length) => {
+    const created: Step = {
+      id: crypto.randomUUID(),
+      on: true,
+      kind: stepKind(c.plugin, c.id),
+      version: c.data.version,
+      settings: c.data.defaults,
+    }
     setSteps(store, id, [...p.steps.slice(0, at), created, ...p.steps.slice(at)])
     onStep(created.id)
   }
@@ -94,7 +160,7 @@ export function EditBar({
     setSteps(
       store,
       id,
-      p.steps.map((s) => (s.id === sid ? ({ ...s, ...patch } as Step) : s)),
+      p.steps.map((s) => (s.id === sid ? { ...s, ...patch } : s)),
     )
   const move = (sid: string, by: -1 | 1) => {
     const i = p.steps.findIndex((s) => s.id === sid)
@@ -119,8 +185,11 @@ export function EditBar({
         <StepPanel
           key={chosen.step.id}
           id={id}
-          description={p.recipe?.prompt ?? ''}
+          kind={kinds.get(chosen.step.kind)}
           link={chosen}
+          check={checks.get(chosen.step.id)}
+          problem={problem}
+          models={models}
           run={run}
           busy={busy}
           onChange={(patch) => change(chosen.step.id, patch)}
@@ -140,7 +209,8 @@ export function EditBar({
             <StepCard
               key={l.step.id}
               link={l}
-              description={p.recipe?.prompt ?? ''}
+              kind={kinds.get(l.step.kind)}
+              blocker={checks.get(l.step.id)?.blocker}
               chosen={step === l.step.id}
               running={busy && stale[0]?.step.id === l.step.id ? run : undefined}
               onChoose={() => onStep(l.step.id)}
@@ -154,18 +224,18 @@ export function EditBar({
         </div>
         <Chip label="＋" title="添加步骤">
           {(close) =>
-            STEP_KINDS.map((kind) => (
+            offered.map((c) => (
               <MenuItem
-                key={kind}
+                key={stepKind(c.plugin, c.id)}
                 picked={false}
                 onPick={() => {
-                  add(kind)
+                  add(c)
                   close()
                 }}
               >
-                <span>
-                  <span className="role-dot" style={{ '--hue': HUE[kind] } as CSSProperties} />
-                  {stepName[kind]}
+                <span title={c.data.description}>
+                  <span className="role-dot" style={{ '--hue': c.data.hue } as CSSProperties} />
+                  {c.data.name}
                 </span>
               </MenuItem>
             ))
@@ -184,7 +254,8 @@ export function EditBar({
 
 function StepCard({
   link,
-  description,
+  kind,
+  blocker,
   chosen,
   running,
   first,
@@ -194,8 +265,9 @@ function StepCard({
   onMove,
   onRemove,
 }: {
-  link: Link & { in?: Frame | undefined }
-  description: string
+  link: Link
+  kind: Contribution<'editSteps'> | undefined
+  blocker: string | undefined
   chosen: boolean
   running: RunState | undefined
   first: boolean
@@ -206,7 +278,7 @@ function StepCard({
   onRemove(): void
 }) {
   const { step, output, fresh } = link
-  const blocker = stepBlocker(step, link.in, description)
+  const name = kind?.data.name ?? MISSING
   const state = !step.on
     ? '已停用'
     : running
@@ -222,10 +294,10 @@ function StepCard({
     <div
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}`}
       role="listitem"
-      style={{ '--hue': HUE[step.kind] } as CSSProperties}
+      style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}
     >
       <span className="step-link" />
-      <button className="step-face" onClick={onChoose} aria-label={stepName[step.kind]}>
+      <button className="step-face" onClick={onChoose} aria-label={name}>
         {output ? (
           <img src={thumbUrl(output.asset)} alt="" draggable={false} className={fresh ? '' : 'stale'} />
         ) : (
@@ -233,7 +305,7 @@ function StepCard({
         )}
         {state && <span className="step-state">{state}</span>}
       </button>
-      <span className="step-name">{stepName[step.kind]}</span>
+      <span className="step-name">{name}</span>
       <span className="step-tools">
         {!first && (
           <button aria-label="前移" onClick={() => onMove(-1)}>
@@ -256,137 +328,57 @@ function StepCard({
   )
 }
 
-const fixed = (d: number) => (v: number) => v.toFixed(d)
-const signedPercent = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}`
-
-/** The chosen step's settings, above the timeline. */
+/** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */
 function StepPanel({
   id,
+  kind,
   link,
-  description,
+  check,
+  problem,
+  models,
   run,
   busy,
   onChange,
   onRun,
 }: {
   id: string
+  kind: Contribution<'editSteps'> | undefined
   link: Link & { in?: Frame | undefined }
-  /** The picture's own description, which a redraw falls back on; '' for an imported picture. */
-  description: string
+  check: StepCheck | undefined
+  problem: string | undefined
+  models: Parameters<typeof StepForm>[0]['models']
   run: RunState | undefined
   busy: boolean
   onChange(patch: Partial<Step>): void
   onRun(): void
 }) {
   const step = link.step
-  const blocker = stepBlocker(step, link.in, description)
+  const blocker = check?.blocker ?? problem
   const failed = run?.state === 'failed' ? run.message : null
-  let body: ReactNode
-  if (step.kind === 'inpaint') {
-    body = (
-      <>
-        <p className="quiet">在图片上涂抹需要重绘的区域，按住 Alt 键可擦除。</p>
-        <Field label="重绘内容">
-          <Text value={step.prompt} placeholder="留空则使用原图的描述" onCommit={(prompt) => onChange({ prompt })} />
-        </Field>
-        <Field label="重绘强度">
-          <Slider value={step.strength} min={0.1} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => onChange({ strength })} />
-        </Field>
-        <BrushSize />
-        {step.mask && (
-          <button className="link" onClick={() => onChange({ mask: null })}>
-            清除涂抹区域
-          </button>
-        )}
-      </>
-    )
-  } else if (step.kind === 'outpaint') {
-    const w = link.in?.width ?? 1024
-    const h = link.in?.height ?? 1024
-    const pad = step.pad
-    const set = (patch: Partial<typeof pad>) => onChange({ pad: { ...pad, ...patch } })
-    body = (
-      <>
-        <p className="quiet">向外拖动图片的四条边以扩展画面，或选择下方的预设。</p>
-        <div className="pad-grid">
-          {(['left', 'top', 'right', 'bottom'] as const).map((side) => (
-            <Field key={side} label={{ left: '左', top: '上', right: '右', bottom: '下' }[side]}>
-              <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => set({ [side]: v })} />
-            </Field>
-          ))}
-        </div>
-        <span className="links">
-          <button
-            className="link"
-            onClick={() => set({ left: Math.round(w / 4), right: Math.round(w / 4), top: Math.round(h / 4), bottom: Math.round(h / 4) })}
-          >
-            四周各扩展 1/4
-          </button>
-          <button
-            className="link"
-            onClick={() => set({ left: Math.round(((h * 16) / 9 - w) / 2), right: Math.round(((h * 16) / 9 - w) / 2), top: 0, bottom: 0 })}
-          >
-            扩展为 16:9
-          </button>
-          <button className="link" onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })}>
-            不扩展
-          </button>
-        </span>
-        <Field label="扩展内容">
-          <Text value={step.prompt} placeholder="留空则使用原图的描述" onCommit={(prompt) => onChange({ prompt })} />
-        </Field>
-      </>
-    )
-  } else if (step.kind === 'upscale') {
-    body = (
-      <>
-        <Field label="放大倍数">
-          <Choice
-            value={String(step.factor)}
-            options={[1.5, 2, 3, 4].map((f) => ({ value: String(f), label: `${f}×` }))}
-            onChange={(f) => onChange({ factor: Number(f) })}
-          />
-        </Field>
-        <Field label="细节增强">
-          <Slider value={step.strength} min={0} max={0.7} step={0.05} format={fixed(2)} onCommit={(strength) => onChange({ strength })} />
-        </Field>
-        {link.in && (
-          <p className="quiet">
-            {link.in.width}×{link.in.height} → {Math.round(link.in.width * step.factor)}×{Math.round(link.in.height * step.factor)}
-            {step.strength === 0 ? '（仅放大，不重绘）' : ''}
-          </p>
-        )}
-      </>
-    )
-  } else {
-    body = (
-      <>
-        <p className="quiet">在图片上拖出需要保留的区域；未框选时不裁剪。</p>
-        <span className="links">
-          <button className="link" onClick={() => onChange({ rotate: ((step.rotate + 90) % 360) as 0 | 90 | 180 | 270 })}>
-            顺时针旋转 90°
-          </button>
-          <button className="link" onClick={() => onChange({ flip: !step.flip })}>
-            {step.flip ? '取消翻转' : '水平翻转'}
-          </button>
-          {step.crop && (
-            <button className="link" onClick={() => onChange({ crop: null })}>
-              取消裁剪
-            </button>
-          )}
-        </span>
-        {(['brightness', 'contrast', 'saturation'] as const).map((k) => (
-          <Field key={k} label={{ brightness: '亮度', contrast: '对比度', saturation: '饱和度' }[k]}>
-            <Slider value={step[k]} min={-1} max={1} step={0.05} format={signedPercent} onCommit={(v) => onChange({ [k]: v })} />
-          </Field>
-        ))}
-      </>
-    )
-  }
+  // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
+  const settings = check?.settings ?? step.settings
+  const about = [
+    check?.output && `${check.output.width}×${check.output.height}`,
+    check?.runs,
+    check?.costs.length ? check.costs.map(money).join(' + ') : undefined,
+  ].filter(Boolean)
   return (
-    <div className="step-panel" style={{ '--hue': HUE[step.kind] } as CSSProperties}>
-      <h3>{stepName[step.kind]}</h3>
-      <div className="step-body">{body}</div>
+    <div className="step-panel" style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
+      <h3>{kind?.data.name ?? MISSING}</h3>
+      <div className="step-body">
+        {kind ? (
+          <StepForm
+            step={kind.data}
+            settings={settings}
+            input={link.in ?? null}
+            models={models}
+            onChange={(patch) => onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })}
+          />
+        ) : (
+          <p className="quiet">这一步来自没有安装或已关闭的插件，可以删除它。</p>
+        )}
+        {about.length > 0 && <p className="quiet">{about.join(' · ')}</p>}
+      </div>
       <div className="step-foot">
         <span className={`bar-status${failed || blocker ? ' bad' : ''}`}>
           {failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
@@ -401,37 +393,9 @@ function StepPanel({
   )
 }
 
-/** The brush's size, kept for the session in the page: a share of the picture's width. */
-let brush = 0.06
-const brushListeners = new Set<() => void>()
-function useBrush(): [number, (v: number) => void] {
-  const [, rerender] = useState(0)
-  useEffect(() => {
-    const listener = () => rerender((n) => n + 1)
-    brushListeners.add(listener)
-    return () => void brushListeners.delete(listener)
-  }, [])
-  return [
-    brush,
-    (v) => {
-      brush = v
-      for (const l of brushListeners) l()
-    },
-  ]
-}
-
-function BrushSize() {
-  const [size, setSize] = useBrush()
-  return (
-    <Field label="笔刷大小">
-      <Slider value={size} min={0.01} max={0.25} step={0.01} format={(v) => `${Math.round(v * 100)}%`} onCommit={setSize} />
-    </Field>
-  )
-}
-
 /**
- * The chosen step's tool, on the picture itself, in world units over its box `rect`: a brush for the area to redraw,
- * handles to extend the edges, a frame to crop. `frame` is the picture the tool works on.
+ * The chosen step's tool, on the picture itself, in world units over its box `rect`: the one its kind's tool-bound
+ * field picks. `frame` is the picture the tool works on.
  */
 export function EditTool({
   store,
@@ -447,20 +411,29 @@ export function EditTool({
   frame: Frame | undefined
 }) {
   const doc = useStore(store, (s) => s.doc)
+  const kinds = useEditSteps(store)
   const p = readImage(doc.nodes[id])
   const s = p?.steps.find((x) => x.id === step)
-  if (!p || !s || !frame) return null
-  const change = (patch: Partial<Step>) =>
+  const tool = s && toolOf(kinds, s.kind)
+  if (!p || !s || !frame || !tool) return null
+  const value = s.settings[tool.key]
+  const set = (v: unknown) =>
     setSteps(
       store,
       id,
-      p.steps.map((x) => (x.id === s.id ? ({ ...x, ...patch } as Step) : x)),
+      p.steps.map((x) => (x.id === s.id ? { ...x, settings: { ...x.settings, [tool.key]: v } as Step['settings'] } : x)),
     )
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
-  if (s.kind === 'inpaint') return <MaskBrush key={s.id} style={style} frame={frame} mask={s.mask} onMask={(mask) => change({ mask })} />
-  if (s.kind === 'outpaint') return <PadHandles style={style} rect={rect} frame={frame} edit={s} onPad={(pad) => change({ pad })} />
-  if (s.kind === 'adjust') return <CropFrame style={style} edit={s} onCrop={(crop) => change({ crop })} />
-  return null
+  switch (tool.type) {
+    case 'mask':
+      return <MaskBrush key={s.id} style={style} frame={frame} mask={typeof value === 'string' ? value : null} onMask={set} />
+    case 'pad':
+      return <PadHandles style={style} rect={rect} frame={frame} value={value as Sides} onPad={set} />
+    case 'crop':
+      return <CropFrame style={style} value={(value as Crop | null) ?? null} onCrop={set} />
+    case 'trim':
+      return null
+  }
 }
 
 /**
@@ -540,24 +513,22 @@ function MaskBrush({
   )
 }
 
-type Sides = { left: number; top: number; right: number; bottom: number }
-
 /** The edges to extend: drag a side out; the area added shows as a frame around the picture. */
 function PadHandles({
   style,
   rect,
   frame,
-  edit,
+  value,
   onPad,
 }: {
   style: CSSProperties
   rect: Rect
   frame: Frame
-  edit: Edit & { kind: 'outpaint' }
+  value: Sides
   onPad(pad: Sides): void
 }) {
-  const [pad, setPad] = useState(edit.pad)
-  useEffect(() => setPad(edit.pad), [edit.pad])
+  const [pad, setPad] = useState(value)
+  useEffect(() => setPad(value), [value])
   // World units per picture pixel: the handles move in world units, the pad is kept in pixels.
   const k = rect.w / frame.width
   const drag = (side: keyof Sides) => (e: React.PointerEvent) => {
@@ -602,9 +573,9 @@ function PadHandles({
 type Crop = { x: number; y: number; w: number; h: number }
 
 /** The part to keep: drag across the picture to draw it, as shares of the picture's width and height. */
-function CropFrame({ style, edit, onCrop }: { style: CSSProperties; edit: Edit & { kind: 'adjust' }; onCrop(crop: Crop | null): void }) {
-  const [crop, setCrop] = useState<Crop | null>(edit.crop)
-  useEffect(() => setCrop(edit.crop), [edit.crop])
+function CropFrame({ style, value, onCrop }: { style: CSSProperties; value: Crop | null; onCrop(crop: Crop | null): void }) {
+  const [crop, setCrop] = useState<Crop | null>(value)
+  useEffect(() => setCrop(value), [value])
   const share = (e: React.PointerEvent) => {
     const box = e.currentTarget.getBoundingClientRect()
     return {
@@ -633,7 +604,7 @@ function CropFrame({ style, edit, onCrop }: { style: CSSProperties; edit: Edit &
         start.current = null
         // A click without a drag draws no crop.
         if (crop && crop.w > 0.02 && crop.h > 0.02) onCrop(crop)
-        else setCrop(edit.crop)
+        else setCrop(value)
       }}
     >
       {crop && (

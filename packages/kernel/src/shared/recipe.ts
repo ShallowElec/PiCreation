@@ -2,36 +2,51 @@
  * Recipe files (`.picreation-recipe.json`): how a set of pictures was made, without the pictures, to share or keep and
  * make again in any project. Importing one adds the pictures with their recipes, not yet made, and the lines among them.
  *
- * Version 1:
+ * Version 2:
  *
  * ```
- * { app: 'PiCreation', kind: 'recipes', version: 1, exported: ISO date,
+ * { app: 'PiCreation', kind: 'recipes', version: 2, exported: ISO date,
  *   pictures: [{
  *     name, size (width on the canvas), position (its top-left corner, from the middle of all of them),
  *     model: { id, name? } — the name the backend gave the model, for a reader whose backend does not have it,
  *     recipe: the whole recipe (what it makes, description, what must not appear, model id, tier, sampler, scheduler,
  *             steps, CFG, shift, seed, size, count, a video's length and frame rate, LoRAs, VAE, redraw strength,
  *             layout control); one written before videos reads as a picture's,
- *     edits: the edit steps' settings, in order; their outputs are pictures and stay out, and so does an inpaint mask,
+ *     edits: the edit steps, in order, each { id, on, kind: <plugin>:<step>, version, settings }; their outputs are
+ *            pictures and stay out, and a setting that names a file of the project (a painted mask) is null,
  *     inputs: [{ role, name of the picture it came from, from: that picture's index here when it is in the file }] }] }
  * ```
+ *
+ * Version 1 was the same with the edit steps as project format 3 kept them, which read as they would there.
  *
  * An input from a picture outside the file keeps only its name and role and is not connected on import.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, type ImageParams } from './image'
-import { stepSchema, type Step } from './steps'
+import { migrateStep } from './stepMigration'
+import { stepSchema, withoutFiles } from './steps'
 
 export const RECIPE_EXTENSION = '.picreation-recipe.json'
 
 const point = z.object({ x: z.number(), y: z.number() })
 
+/** A file of version 1 as version 2: its edit steps read as format 3's do. */
+function upgrade(file: unknown): unknown {
+  if (typeof file !== 'object' || file === null || !('version' in file) || file.version !== 1 || !('pictures' in file)) return file
+  const pictures = Array.isArray(file.pictures)
+    ? file.pictures.map((p: unknown) =>
+        typeof p === 'object' && p !== null && 'edits' in p && Array.isArray(p.edits) ? { ...p, edits: p.edits.map(migrateStep) } : p,
+      )
+    : file.pictures
+  return { ...file, version: 2, pictures }
+}
+
 const fileSchema = z
   .object({
     app: z.literal('PiCreation'),
     kind: z.literal('recipes'),
-    version: z.literal(1),
+    version: z.literal(2),
     exported: z.string(),
     pictures: z
       .array(
@@ -58,17 +73,16 @@ const fileSchema = z
   })
 export type RecipeFile = z.infer<typeof fileSchema>
 
-/** A step as a recipe keeps it: its settings, without a painted mask, which is a picture and not a setting. */
-const settingsOf = (step: Step): Step => (step.kind === 'inpaint' ? { ...step, mask: null } : step)
-
 /**
  * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out.
- * `models` names the model ids the backend knows.
+ * `models` names the model ids the backend knows, and `files` the settings of a step kind that name a project's file,
+ * which a recipe leaves out: it is a picture, not a setting.
  */
 export function recipeFile(
   doc: ProjectDocument,
   ids: string[],
   models: { id: string; name: string }[],
+  files: (kind: string) => readonly string[],
   now = new Date(),
 ): RecipeFile | null {
   const chosen = ids.flatMap((id) => {
@@ -87,7 +101,7 @@ export function recipeFile(
   return {
     app: 'PiCreation',
     kind: 'recipes',
-    version: 1,
+    version: 2,
     exported: now.toISOString(),
     pictures: chosen.map(({ id, node, p, recipe }) => {
       const name = models.find((m) => m.id === recipe.model)?.name
@@ -97,7 +111,7 @@ export function recipeFile(
         position: { x: node.position.x - middle.x, y: node.position.y - middle.y },
         model: { id: recipe.model, ...(name ? { name } : {}) },
         recipe,
-        edits: p.steps.map(settingsOf),
+        edits: p.steps.map((step) => withoutFiles(step, files(step.kind))),
         inputs: inputEdges(doc, id).map(({ edge, role }) => {
           const from = index.get(edge.from.node)
           return { role, name: readImage(doc.nodes[edge.from.node])?.name ?? '', ...(from === undefined ? {} : { from }) }
@@ -123,7 +137,7 @@ export function importRecipes(
   } catch {
     return '这不是配方文件：内容不是 JSON。'
   }
-  const parsed = fileSchema.safeParse(json)
+  const parsed = fileSchema.safeParse(upgrade(json))
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
     return `这不是可用的配方文件：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
