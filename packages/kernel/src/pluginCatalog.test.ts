@@ -1,8 +1,9 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Net } from './net/service'
 import { PluginCatalog } from './pluginCatalog'
 
 const KEY = generateKeyPairSync('ed25519')
@@ -18,13 +19,22 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** A catalog published at `<dir>/catalog.json.published` that trusts KEY, keeping its good copy in `<dir>/catalog.json`. */
-const catalogAt = () =>
+const offline = () => Promise.reject(new Error('no network'))
+
+/**
+ * A catalog published at `<dir>/catalog.json.published` that trusts KEY, keeping its good copy in `file`, by default
+ * `<dir>/catalog.json`; or published at `source` and read through `fetch`.
+ */
+const catalogAt = ({
+  file = join(dir, 'catalog.json'),
+  source = join(dir, 'catalog.json.published'),
+  fetch = offline as Net['fetch'],
+} = {}) =>
   new PluginCatalog({
-    file: join(dir, 'catalog.json'),
-    source: join(dir, 'catalog.json.published'),
+    file,
+    source,
     publicKey: KEY.publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-    net: { fetch: () => Promise.reject(new Error('no network')), download: () => Promise.reject(new Error('no network')) },
+    net: { fetch, download: offline },
     log: (level, message) => logged.push([level, message]),
     changed: () => {},
   })
@@ -70,6 +80,32 @@ describe('PluginCatalog', () => {
     await catalog.refresh()
     expect(ids(catalog)).toEqual(['acme.tool'])
     expect(logged).toEqual([['error', expect.stringContaining('before the one in use')]])
+  })
+
+  it('a catalog that cannot be kept in the data folder is still used, and the log says why', async () => {
+    await writeFile(join(dir, 'not-a-folder'), '')
+    const catalog = catalogAt({ file: join(dir, 'not-a-folder', 'catalog.json') })
+    await publish('2026-11-01T00:00:00.000Z')
+    await catalog.refresh()
+    expect(ids(catalog)).toEqual(['acme.tool'])
+    expect(logged).toEqual([['error', expect.stringContaining('could not keep the plugin catalog')]])
+  })
+
+  it.each([
+    ['answers', 200, [false, false]],
+    ['cannot be reached', 503, [false, false, true, true]],
+  ])('the mirrors are asked only once the origin fails: when it %s, the requests ask for mirrors %j', async (_, status, asked) => {
+    await publish('2026-11-01T00:00:00.000Z')
+    const mirrors: boolean[] = []
+    const fetch: Net['fetch'] = async (url, init) => {
+      mirrors.push(init?.mirrors ?? false)
+      const file = join(dir, `catalog.json.published${url.endsWith('.sig') ? '.sig' : ''}`)
+      return init?.mirrors || status === 200 ? new Response(new Uint8Array(await readFile(file))) : new Response(null, { status })
+    }
+    const catalog = catalogAt({ source: 'https://catalog.example.com/catalog.json', fetch })
+    await catalog.refresh()
+    expect(ids(catalog)).toEqual(['acme.tool'])
+    expect(mirrors).toEqual(asked)
   })
 
   it.each([

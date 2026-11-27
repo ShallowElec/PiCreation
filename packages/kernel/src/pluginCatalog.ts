@@ -1,9 +1,10 @@
 /**
  * The plugin catalog the repository publishes (`.github/scripts/plugins/pack.mjs`): each plugin's version, what it
- * declares and its archive pinned by SHA-256, and the block list. It is read through Net with mirrors allowed, since
- * it is signed with Ed25519 and checked against the public key in `catalog-public-key.pem`: a mirror can withhold the
- * catalog, but not change a byte of it or of an archive it pins. The last good copy is kept as `<data>/catalog.json`
- * with its signature in `catalog.json.sig`, so the block list holds at start and offline.
+ * declares and its archive pinned by SHA-256, and the block list. It is signed with Ed25519 and checked against the
+ * public key in `catalog-public-key.pem`, so a mirror cannot change a byte of it or of an archive it pins. A mirror can
+ * still withhold a newer catalog, and with it a block, by serving the one in use; so the origin is asked first, and the
+ * mirrors only when it cannot be reached. The last good copy is kept as `<data>/catalog.json` with its signature in
+ * `catalog.json.sig`, so the block list holds at start and offline.
  */
 import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
@@ -103,8 +104,13 @@ export class PluginCatalog {
 
   /** Reads the catalog now, then every 6 hours. */
   start(): void {
-    void this.refresh()
-    this.#timer = setInterval(() => void this.refresh(), REFRESH_MS).unref()
+    // Nothing awaits these; a rejection left unhandled would end the kernel.
+    const tick = () =>
+      this.refresh().catch((error: unknown) =>
+        this.#o.log('error', `could not refresh the plugin catalog: ${error instanceof Error ? error.message : String(error)}`),
+      )
+    void tick()
+    this.#timer = setInterval(() => void tick(), REFRESH_MS).unref()
   }
 
   close(): void {
@@ -120,7 +126,7 @@ export class PluginCatalog {
     let bytes: Buffer
     let signature: string
     try {
-      ;[bytes, signature] = await Promise.all([this.#read(this.#base), this.#read(new URL(`${url}.sig`)).then((b) => b.toString('utf8'))])
+      ;[bytes, signature] = await this.#read()
     } catch (error) {
       this.#o.log('warn', `could not read the plugin catalog ${url}: ${error instanceof Error ? error.message : String(error)}`)
       return
@@ -133,9 +139,14 @@ export class PluginCatalog {
       return
     }
     if (next.generated === this.#catalog?.generated) return
-    await mkdir(dirname(this.#o.file), { recursive: true })
-    await writeAtomic(`${this.#o.file}.sig`, signature)
-    await writeAtomic(this.#o.file, bytes)
+    try {
+      await mkdir(dirname(this.#o.file), { recursive: true })
+      await writeAtomic(`${this.#o.file}.sig`, signature)
+      await writeAtomic(this.#o.file, bytes)
+    } catch (error) {
+      // Its block list applies all the same until the kernel stops; only the next start goes without it.
+      this.#o.log('error', `could not keep the plugin catalog in ${this.#o.file}: ${error instanceof Error ? error.message : String(error)}`)
+    }
     this.#catalog = next
     this.#o.changed()
   }
@@ -183,13 +194,40 @@ export class PluginCatalog {
     return catalog
   }
 
-  async #read(url: URL): Promise<Buffer> {
-    if (url.protocol === 'file:') return readFile(fileURLToPath(url))
-    const response = await this.#o.net.fetch(url.href, { mirrors: true })
-    if (!response.ok) {
-      await response.body?.cancel()
-      throw new Error(`HTTP ${response.status}`)
+  /** The catalog's bytes and its signature, from the origin, or from a mirror when the origin cannot be reached. */
+  async #read(): Promise<[Buffer, string]> {
+    const base = this.#base
+    if (base.protocol === 'file:') {
+      const file = fileURLToPath(base)
+      return Promise.all([readFile(file), readFile(`${file}.sig`, 'utf8')])
     }
-    return Buffer.from(await response.arrayBuffer())
+    try {
+      return await this.#pair(false)
+    } catch (origin) {
+      try {
+        return await this.#pair(true)
+      } catch (mirrors) {
+        const text = (e: unknown) => (e instanceof Error ? e.message : String(e))
+        throw new Error(`${text(origin)}; through the mirrors: ${text(mirrors)}`)
+      }
+    }
+  }
+
+  /**
+   * The catalog and its signature, both from the origin or both through the mirrors. Net takes each from the first
+   * source that answers, which is the same one unless it fails in between; a pair from two sources a publish apart does
+   * not verify, and the next refresh asks again.
+   */
+  async #pair(mirrors: boolean): Promise<[Buffer, string]> {
+    const fetched = async (url: string) => {
+      const response = await this.#o.net.fetch(url, { mirrors })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new Error(`HTTP ${response.status}`)
+      }
+      return Buffer.from(await response.arrayBuffer())
+    }
+    const url = this.#base.href
+    return Promise.all([fetched(url), fetched(`${url}.sig`).then((b) => b.toString('utf8'))])
   }
 }
