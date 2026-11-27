@@ -7,12 +7,14 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { toast } from '../toast'
 import type { Choice } from '../actions/sites'
-import { OfferFiles, SiteIcons } from './SitesFlyout'
+import type { Shell } from '../../shared/shell'
+import type { RemoteState } from '@picreation/kernel/shared/admin'
+import { ExtensionPairing, KernelAddress, OfferFiles, SiteIcons } from './SitesFlyout'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
   vi.stubGlobal('window', {})
-  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:7860' })
 })
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -136,4 +138,43 @@ it('names the site whose window downloads the model of a capture page', async ()
   expect(await act.sites.look('https://civitai.com/models/9')).toMatchObject({
     capture: { site: { id: 'civitai' }, page: 'https://civitai.com/models/9' },
   })
+})
+
+it.each<[string, Shell['security'] | undefined, boolean]>([
+  ['in a browser, which has no shell, the command that makes a code instead of a button', undefined, false],
+  [
+    'in the desktop app, a button that makes a code through the shell',
+    { pair: vi.fn() } as Partial<Shell['security']> as Shell['security'],
+    true,
+  ],
+])('shows the kernel’s address to pair the browser extension with, and %s', (_, security, button) => {
+  const html = renderToStaticMarkup(<ExtensionPairing security={security} />)
+  expect(html).toContain('http://127.0.0.1:7860')
+  expect(html.includes('<button')).toBe(button)
+  expect(html.includes('picreation-kernel pair')).toBe(!button)
+})
+
+const REMOTE: RemoteState = { enabled: true, host: '0.0.0.0', port: 47600, tls: null, urls: ['http://192.168.1.5:47600/'] }
+
+it.each<[string, boolean, RemoteState | null, string, boolean]>([
+  ['a browser, the address its page uses', false, null, 'http://127.0.0.1:7860', false],
+  [
+    'the app with remote access off, the page’s address, said to change at the next launch',
+    true,
+    { ...REMOTE, enabled: false },
+    'http://127.0.0.1:7860',
+    true,
+  ],
+  ['the app with remote access on every address, its fixed port on loopback', true, REMOTE, 'http://127.0.0.1:47600', false],
+  [
+    'the app with remote access on one address, that address',
+    true,
+    { ...REMOTE, host: '192.168.1.5', tls: { cert: 'c', key: 'k' } },
+    'https://192.168.1.5:47600',
+    false,
+  ],
+])('gives the extension, in %s', (_, shell, remote, address, changes) => {
+  const html = renderToStaticMarkup(<KernelAddress shell={shell} remote={remote} />)
+  expect(html).toContain(address)
+  expect(html.includes('每次启动后都会改变')).toBe(changes)
 })

@@ -186,13 +186,16 @@ function RemoteSettings({ security }: { security: Security }) {
 /** How often, in ms, the device list is read while a code waits: no event says a code was redeemed. */
 const LOOK_MS = 2000
 
-function Pairing({ security, devices, refresh }: { security: Security; devices: Principal[]; refresh(): void }) {
-  const [role, setRole] = useState<'editor' | 'viewer'>('editor')
-  const [days, setDays] = useState('7')
+/**
+ * A pairing code while it waits to be typed: `start` makes one with `make` (null when the user declined) and keeps it;
+ * `clock` is the time it has left as m:ss, null once it expired; `joined` is the device that redeemed it, found by
+ * `refresh` reading `devices` again while the code waits.
+ */
+export function usePairingCode(devices: Principal[], refresh: () => void) {
   const [code, setCode] = useState<{ code: string; expiresAt: number; since: number } | null>(null)
   const [now, setNow] = useState(Date.now)
   const left = code ? Math.max(0, code.expiresAt - now) : 0
-  const joined = code && devices.find((d) => d.kind === 'device' && d.createdAt >= code.since)
+  const joined = code ? devices.find((d) => d.kind === 'device' && d.createdAt >= code.since) : undefined
   const waiting = left > 0 && !joined
   useEffect(() => {
     if (!waiting) return
@@ -203,14 +206,34 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
       clearInterval(look)
     }
   }, [waiting, refresh])
-
-  const start = async () => {
-    const since = Date.now()
-    const made = await security.pair({ role, ttlDays: days === 'never' ? null : Number(days) })
-    if (!made) return
-    setNow(Date.now())
-    setCode({ code: made.code, expiresAt: made.expiresAt, since })
+  const seconds = Math.ceil(left / 1000)
+  return {
+    code: code?.code,
+    clock: left > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : null,
+    joined,
+    async start(make: () => Promise<{ code: string; expiresAt: number } | null>) {
+      const since = Date.now()
+      const made = await make()
+      if (!made) return
+      setNow(Date.now())
+      setCode({ code: made.code, expiresAt: made.expiresAt, since })
+    },
+    clear: () => setCode(null),
   }
+}
+
+/** A pairing code, in two groups of three to be read across a room. */
+export const PairCode = ({ code }: { code: string }) => (
+  <output className="pair-code" aria-label="配对码">
+    {code.slice(0, 3)} {code.slice(3)}
+  </output>
+)
+
+function Pairing({ security, devices, refresh }: { security: Security; devices: Principal[]; refresh(): void }) {
+  const [role, setRole] = useState<'editor' | 'viewer'>('editor')
+  const [days, setDays] = useState('7')
+  const { code, clock, joined, start, clear } = usePairingCode(devices, refresh)
+  const make = () => security.pair({ role, ttlDays: days === 'never' ? null : Number(days) })
 
   if (!code) {
     return (
@@ -222,29 +245,21 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
           <Choice value={days} options={EXPIRIES} onChange={setDays} />
         </Row>
         <Row label="配对码" note="五分钟内有效，只能使用一次。">
-          <button className="link" onClick={() => void start().catch(act.failed)}>
+          <button className="link" onClick={() => void start(make).catch(act.failed)}>
             生成配对码
           </button>
         </Row>
       </Group>
     )
   }
-  const seconds = Math.ceil(left / 1000)
   return (
     <Group title="连接新设备" note={joined ? undefined : '在新设备的浏览器中打开上面的访问地址，输入配对码。'}>
       <Row
         label={joined ? `${joined.name} 已连接` : '配对码'}
-        note={joined ? undefined : left ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 后失效` : '已过期'}
-        detail={
-          !joined &&
-          left > 0 && (
-            <output className="pair-code" aria-label="配对码">
-              {code.code.slice(0, 3)} {code.code.slice(3)}
-            </output>
-          )
-        }
+        note={joined ? undefined : clock ? `${clock} 后失效` : '已过期'}
+        detail={!joined && clock && <PairCode code={code} />}
       >
-        <button className="link" onClick={() => setCode(null)}>
+        <button className="link" onClick={clear}>
           {joined ? '连接另一台设备' : '重新生成'}
         </button>
       </Row>
