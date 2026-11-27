@@ -72,6 +72,42 @@ export function editFrame(p: ImageParams, step: string | null, kinds: StepKinds,
   return onInput !== held ? link.in : (result ?? link.in)
 }
 
+/**
+ * What the big picture shows with step `step` chosen (`editFrame`) and where, the picture's box on the canvas being
+ * `rect`, whose width it keeps. `rect` is the box it takes. `box`, set only while the result of a step whose tool works
+ * on its input is held up to compare, is where that result is drawn: where its pixels really are, so the input's stay
+ * put and only what the step added or cut away changes. The border it added grows the input's box outward; the part it
+ * kept turns about its own middle, as the step turns it.
+ */
+export function editShown(
+  p: ImageParams,
+  step: string | null,
+  kinds: StepKinds,
+  held: boolean,
+  rect: Rect,
+): { frame: Frame; rect: Rect; box?: Rect } | undefined {
+  const frame = editFrame(p, step, kinds, held)
+  if (!frame) return undefined
+  const link = held ? frames(p).links.find((l) => l.step.id === step) : undefined
+  const tool = link && toolOf(kinds, link.step.kind)
+  const input = link?.in
+  if (!link?.fresh || !link.output || !input || (tool?.type !== 'pad' && tool?.type !== 'crop')) {
+    return { frame, rect: { ...rect, h: (rect.w * frame.height) / frame.width } }
+  }
+  // World units per pixel of the input, which fills the box's width.
+  const k = rect.w / input.width
+  const at = { ...rect, h: input.height * k }
+  const [w, h] = [frame.width * k, frame.height * k]
+  const value = link.step.settings[tool.key]
+  if (tool.type === 'pad') {
+    const pad = (value as Sides | null) ?? { left: 0, top: 0 }
+    return { frame, rect: at, box: { x: at.x - pad.left * k, y: at.y - pad.top * k, w, h } }
+  }
+  const kept = (value as Crop | null) ?? { x: 0, y: 0, w: 1, h: 1 }
+  const middle = { x: at.x + (kept.x + kept.w / 2) * at.w, y: at.y + (kept.y + kept.h / 2) * at.h }
+  return { frame, rect: at, box: { x: middle.x - w / 2, y: middle.y - h / 2, w, h } }
+}
+
 /** Whether holding to compare shows anything else on step `link`: only a step with a current result has two sides. */
 const comparable = (link: Link & { in: Frame | undefined }): boolean => link.fresh && !!link.output && !!link.in
 

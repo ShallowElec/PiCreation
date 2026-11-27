@@ -3,7 +3,7 @@ import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
 import { useCallback, useMemo } from 'react'
 import type { Rect } from '../camera'
-import { editFrame, type StepKinds } from '../EditLayer'
+import { editShown, type StepKinds } from '../EditLayer'
 import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
@@ -73,9 +73,9 @@ export function useScene(
         const p = readImage(node)
         if (!p) return []
         // The picture being edited takes the shape of the state its timeline shows.
-        const frame = editing?.node === node.id ? editFrame(p, editing.step, steps, editing.held) : undefined
         const rect = nodeRect(node, p)
-        return [{ node, p, rect: frame ? { ...rect, h: (rect.w * frame.height) / frame.width } : rect, frame }]
+        const shown = editing?.node === node.id ? editShown(p, editing.step, steps, editing.held, rect) : undefined
+        return [{ node, p, rect: shown?.rect ?? rect, frame: shown?.frame, box: shown?.box }]
       }),
     [doc, editing, steps],
   )

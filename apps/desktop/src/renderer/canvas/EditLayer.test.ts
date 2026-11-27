@@ -2,7 +2,7 @@ import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { dropOrder, editFrame, stepChecksKey, type StepKinds } from './EditLayer'
+import { dropOrder, editFrame, editShown, stepChecksKey, type StepKinds } from './EditLayer'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -57,9 +57,12 @@ it.each([
 })
 
 const file = (n: number) => `${String(n).repeat(64)}.png`
-/** A picture with one step, whose one tool-bound field is `tool`, and that step's current result. */
-const edited = (tool: 'mask' | 'pad') => {
-  const step: Step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+/**
+ * A 400×300 picture with one step, whose one tool-bound field is `tool`, set to `area`, and that step's current result
+ * of `size`.
+ */
+const edited = (tool: 'mask' | 'pad' | 'crop', area: unknown = null, size = { width: 600, height: 300 }) => {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area } } as Step
   const kinds: StepKinds = new Map([
     [step.kind, { data: { settings: { area: { type: tool, title: '' } } } } as unknown as Contribution<'editSteps'>],
   ])
@@ -70,7 +73,7 @@ const edited = (tool: 'mask' | 'pad') => {
     current: 0,
     size: 260,
     steps: [step],
-    outputs: { s: { asset: file(2), width: 600, height: 300, made: { input: file(1), step: callOf(step) } } },
+    outputs: { s: { asset: file(2), ...size, made: { input: file(1), step: callOf(step) } } },
   }
   const p = readImage({ id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params })
   if (!p) throw new Error('not a picture')
@@ -85,4 +88,30 @@ it.each([
 ] as const)('holding to compare a step that %s swaps its input and its result (held: %s)', (_, tool, held, shown) => {
   const { p, kinds } = edited(tool)
   expect(editFrame(p, 's', kinds, held)?.asset).toBe(shown)
+})
+
+it.each([
+  [
+    'grown by the border it added',
+    'pad',
+    { left: 200, top: 100, right: 0, bottom: 0 },
+    { width: 600, height: 400 },
+    { x: -90, y: -30, w: 300, h: 200 },
+  ],
+  ['over the part it kept', 'crop', { x: 0.5, y: 0, w: 0.5, h: 1 }, { width: 200, height: 300 }, { x: 110, y: 20, w: 100, h: 150 }],
+  [
+    'turned about the middle of the part it kept',
+    'crop',
+    { x: 0.5, y: 0, w: 0.5, h: 1 },
+    { width: 300, height: 200 },
+    { x: 85, y: 45, w: 150, h: 100 },
+  ],
+] as const)('the held result of a step that works on its input lies where its pixels are: %s', (_, tool, area, size, box) => {
+  const { p, kinds } = edited(tool, area, size)
+  const rect = { x: 10, y: 20, w: 200, h: 999 }
+  expect(editShown(p, 's', kinds, true, rect)).toEqual({
+    frame: expect.objectContaining({ asset: file(2) }),
+    rect: { ...rect, h: 150 },
+    box,
+  })
 })
