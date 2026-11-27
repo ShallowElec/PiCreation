@@ -11,7 +11,13 @@ export function projectRoutes({ version, current, prefs, workspace, projects, op
       await openProject(workspace.dirOf(name), name)
     },
     openProject: (dir) => openProject(dir, basename(dir)),
-    async renameProject(name) {
+    async renameProject(name, dir) {
+      if (dir !== undefined && !projects.isOpen(dir)) {
+        const other = await projects.other(dir, version)
+        other.name = name
+        await other.save(other.document)
+        return
+      }
       const s = current()
       s.project.name = name
       await s.project.save(s.bus.document)

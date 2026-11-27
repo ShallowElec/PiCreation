@@ -10,6 +10,7 @@ import { fit, toWorld, type Point, type Rect } from '../camera'
 import { bounds } from '../geometry'
 import { incoming, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
+import type { LibraryState } from '../library/Library'
 import type { View } from '../view'
 import type { Sockets } from './useLinking'
 
@@ -23,8 +24,8 @@ interface Bring {
   items: readonly Picture[]
   byId: ReadonlyMap<string, Picture>
   rootRef: RefObject<HTMLDivElement | null>
-  /** Whether the library shows. */
-  projectsRef: RefObject<{ shown: boolean }>
+  /** Whether the library shows, and its way to bring a project file in at a point of the sky. */
+  projectsRef: RefObject<Pick<LibraryState, 'shown' | 'bring'>>
   /** The picture being edited, the pictures being compared and the picture being written, each null when there is none. */
   editingRef: RefObject<unknown>
   comparingRef: RefObject<unknown>
@@ -155,6 +156,7 @@ export function useBringIn(b: Bring): BringIn {
 
   const bringIn = (what: Incoming, at: Point) => {
     if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at))
+    else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
       const into = socketUnder(at)
@@ -167,6 +169,11 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     const { items: dragged, types } = e.dataTransfer
     const files = [...dragged].filter((i) => i.kind === 'file').length
+    // Only a project file lands on the library's sky, but only the drop tells a file's name, so any file is let in.
+    if (projectsRef.current.shown) {
+      e.dataTransfer.dropEffect = files ? 'copy' : 'none'
+      return
+    }
     const count = files || (['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
     if (busyElsewhere() || !count) {
       e.dataTransfer.dropEffect = 'none'
@@ -194,10 +201,11 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     dragDepth.current = 0
     setDropping(null)
-    if (busyElsewhere()) return
     const data = e.dataTransfer
     const what = incoming([...data.files], (type) => data.getData(type))
-    if (what) bringIn(what, toWorld(view.camera, local(e)))
+    const at = toWorld(view.camera, local(e))
+    if (what?.kind === 'project' && projectsRef.current.shown) projectsRef.current.bring(what.file, at)
+    else if (what && !busyElsewhere()) bringIn(what, at)
   }
 
   /**

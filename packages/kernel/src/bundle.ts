@@ -22,11 +22,11 @@ import type { BackendInfo, Contribution, NeededModel } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
 import { autoV2, entryFor } from './shared/models'
+import { BUNDLE_EXTENSION } from './shared/calls/bundle'
 import { APP, pluginOf } from './shared/nodeTypes'
 import { KernelError } from './shared/rpc'
 import { ZipWriter } from './zip'
 
-export const BUNDLE_EXTENSION = 'picreation'
 /** The largest bundle: what a zip without zip64 holds. */
 export const BUNDLE_LIMIT = 0xffffffff
 

@@ -142,6 +142,19 @@ describe('a project bundle', () => {
     expect(await readdir(join(imported, 'assets'))).toEqual([used])
   })
 
+  it('exports a project that is not the open one from its own folder', async () => {
+    const asset = await kernel.importImage(png(1))
+    await picture({ results: [{ asset: asset!, width: 1, height: 1 }] })
+    const first = await openDir()
+    await kernel.newProject()
+    const out = join(dir, 'out')
+    await mkdir(out)
+    const { path } = await kernel.exportProject({ folder: out, dir: first })
+    const report = await kernel.importProject({ path: path! })
+    expect(await savedDocument(report.dir)).toEqual(await savedDocument(first))
+    expect(report.pictures).toBe(1)
+  })
+
   it.each([
     ['an entry the manifest does not list', () => bundleOf(entries({ extra: 'notes.txt' })), /清单上没有/],
     ['a path that leaves the folder', () => bundleOf(entries({ extra: '../evil.png' })), /跳出目录/],

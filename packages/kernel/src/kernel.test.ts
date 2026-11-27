@@ -187,6 +187,39 @@ it('closes the open project it takes down, so a later change cannot save it in t
   }
 })
 
+it('renames a project that is not open in its own file, and leaves the open one as it is', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  try {
+    const first = (await kernel.session()).project.dir
+    await kernel.newProject()
+    await kernel.renameProject('海边', first)
+    const listed = await kernel.listProjects()
+    expect(listed.find((p) => p.dir === first)?.name).toBe('海边')
+    expect(listed.find((p) => p.open)?.name).toBe('未命名项目 2')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it.each<[string, (kernel: Kernel, dir: string) => Promise<unknown>]>([
+  ['renaming', (kernel, dir) => kernel.renameProject('海边', dir)],
+  ['exporting', (kernel, dir) => kernel.exportProject({ folder: dir, dir })],
+])('refuses %s a folder that holds no project, and makes none there', async (_, call) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  try {
+    const empty = join(dir, 'empty')
+    await mkdir(empty)
+    await expect(call(kernel, empty)).rejects.toMatchObject({ code: 'not-found' })
+    expect(await readdir(empty)).toEqual([])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 describe('unused files', () => {
   let dir = ''
   let kernel: Kernel

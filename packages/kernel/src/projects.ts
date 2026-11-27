@@ -54,6 +54,14 @@ async function assetBytes(dir: string): Promise<number> {
   return sizes.reduce((sum, size) => sum + size, 0)
 }
 
+/** Refuses a folder without a project, which opening one would make there. */
+async function holdsProject(dir: string): Promise<void> {
+  await stat(join(dir, FILE)).catch((error: unknown) => {
+    if (gone(error)) throw new KernelError('not-found', '这个文件夹里没有项目')
+    throw error
+  })
+}
+
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
 function miniature(file: RawProject): Pick<Contents, 'pictures' | 'bounds' | 'layout'> {
   const document = file['document']
@@ -85,6 +93,11 @@ export class Projects {
 
   get #projects(): string {
     return resolve(this.#o.workspace.projects)
+  }
+
+  /** Whether `at`, resolved, is a project's folder in the projects folder, which alone the library may trash. */
+  #inProjectsFolder(at: string): boolean {
+    return dirname(at) === this.#projects && !basename(at).startsWith('.')
   }
 
   #open(): string | null {
@@ -133,7 +146,12 @@ export class Projects {
     const summaries = await Promise.all(
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
-        const about = { key: createHash('sha256').update(dir).digest('hex').slice(0, 16), dir, open: dir === open }
+        const about = {
+          key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
+          dir,
+          open: dir === open,
+          ...(this.#inProjectsFolder(dir) ? {} : { elsewhere: true as const }),
+        }
         const blank = { ...about, name: basename(dir), modified: 0, format: 0, pictures: 0, bytes: 0, bounds: NOWHERE, layout: [] }
         try {
           const mtime = await stat(join(dir, FILE)).then(
@@ -208,6 +226,21 @@ export class Projects {
     return plan
   }
 
+  isOpen(dir: string): boolean {
+    return this.#open() === resolve(dir)
+  }
+
+  /**
+   * The project in `dir`, not the open one, opened on its own to rename or export it: only the open project's session
+   * writes that one's file. An older file is brought up to date, as opening it in the app would.
+   */
+  async other(dir: string, app: string): Promise<Project> {
+    const at = resolve(dir)
+    if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
+    await holdsProject(at)
+    return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
+  }
+
   /** The file of an asset of a project the last listing had, when it is a picture; null otherwise. */
   pictureOf(key: string, asset: string): string | null {
     const dir = this.#listed.get(key)
@@ -220,13 +253,9 @@ export class Projects {
    */
   async trash(dir: string): Promise<{ batch: string }> {
     const at = resolve(dir)
-    if (this.#open() === at) throw new KernelError('refused', '先打开其他项目')
-    if (dirname(at) !== this.#projects || basename(at).startsWith('.'))
-      throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
-    await stat(join(at, FILE)).catch((error: unknown) => {
-      if (gone(error)) throw new KernelError('not-found', '这个文件夹里没有项目')
-      throw error
-    })
+    if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
+    if (!this.#inProjectsFolder(at)) throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
+    await holdsProject(at)
     const trash = join(this.#projects, TRASH)
     const batch = await newBatch(trash, `${basename(at)}-`)
     await rename(at, join(trash, batch))

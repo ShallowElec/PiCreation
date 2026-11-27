@@ -60,7 +60,7 @@ async function project(dir: string, name = 'P', nodes: NodeRecord[] = []): Promi
   return dir
 }
 
-it('lists projects in the folder and recents outside it', async () => {
+it('lists projects in the folder and recents outside it, which it marks as elsewhere', async () => {
   const a = await project(join(folder, 'A'))
   const b = await project(join(folder, 'B'))
   await mkdir(join(folder, 'not a project'))
@@ -69,10 +69,10 @@ it('lists projects in the folder and recents outside it', async () => {
   await library.opened(outside)
   open = a
   const listed = await library.list()
-  expect(listed.map((s) => [s.dir, s.opened, s.open])).toEqual([
-    [outside, 0, false],
-    [a, 1, true],
-    [b, undefined, false],
+  expect(listed.map((s) => [s.dir, s.opened, s.open, s.elsewhere])).toEqual([
+    [outside, 0, false, true],
+    [a, 1, true, undefined],
+    [b, undefined, false, undefined],
   ])
 })
 

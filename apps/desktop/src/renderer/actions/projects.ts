@@ -1,0 +1,105 @@
+/**
+ * What the library's project bar does to a project, and bringing a project file in. A step that can be taken back says
+ * so in a toast with 撤销; a failure is the caller's to show.
+ */
+import type { ImportReport, ProjectSummary } from '@picreation/kernel/shared/api'
+import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
+import { api, uploadProject } from '../bridge'
+import { bytes } from '../chrome/settings/primitives'
+import { pickPath, shell } from '../shell'
+import { reloadAfter, type Store } from '../store'
+import { toast } from '../toast'
+import { failed } from './commands'
+import { download } from './files'
+
+type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
+
+/** How long a toast with a button stays: long enough to read it and reach the button. */
+const ACTION_MS = 8000
+
+/** Where the report of an import waits, across the reload, for the page of the project it opened. */
+const IMPORTED = 'picreation.imported'
+
+/** Keeps `report` for the page that loads next; without storage that page cannot show it, but the import stands. */
+function keep(report: ImportReport): void {
+  try {
+    sessionStorage.setItem(IMPORTED, JSON.stringify(report))
+  } catch (error) {
+    console.warn('[projects] could not keep the import report for the next page:', error)
+  }
+}
+
+/** Imports a project file, one dropped on the page or one on the kernel's machine; the page then loads anew with it. */
+async function importFrom(source: { file: File } | { path: string }): Promise<void> {
+  const from = 'file' in source ? { upload: await uploadProject(source.file) } : source
+  const imported = api.importProject(from).then(keep)
+  reloadAfter(imported)
+  await imported
+}
+
+let report: ImportReport | null | undefined
+
+/** The report of the import that loaded this page, read once and then forgotten by storage; null for any other load. */
+export function importedReport(): ImportReport | null {
+  if (report !== undefined) return report
+  try {
+    const text = sessionStorage.getItem(IMPORTED)
+    sessionStorage.removeItem(IMPORTED)
+    report = text ? (JSON.parse(text) as ImportReport) : null
+  } catch (error) {
+    console.warn('[projects] could not read the import report:', error)
+    report = null
+  }
+  return report
+}
+
+export const projects = {
+  async rename(store: Store, p: Listed, name: string): Promise<void> {
+    await api.renameProject(name, p.dir)
+    if (p.open) store.set({ project: { ...store.state.project, name } })
+  },
+
+  /** The desktop app asks for a folder to write the file into; a browser downloads it. */
+  async export(p: Listed): Promise<void> {
+    if (!shell) {
+      const { download: url } = await api.exportProject({ dir: p.dir })
+      if (url) download(url)
+      return
+    }
+    const folder = await shell.pickPath('folder', '导出到哪个文件夹')
+    if (!folder) return
+    const { path } = await api.exportProject({ folder, dir: p.dir })
+    if (path) toast(`已导出「${p.name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
+  },
+
+  reveal: (p: Listed): void => void shell?.reveal(p.dir).catch(failed),
+
+  /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
+  async trash(p: Listed, listed: () => void): Promise<void> {
+    const { batch } = await api.trashProject(p.dir)
+    listed()
+    toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(listed, failed) })
+  },
+
+  /** Moves the open project's unused files to its trash; `counted` counts them again, after the move and after 撤销. */
+  async clean(counted: () => void): Promise<void> {
+    const { batch, count, bytes: size } = await api.cleanUnused()
+    counted()
+    if (!batch) {
+      toast('没有未使用的文件')
+      return
+    }
+    toast(`已移走 ${count} 个未使用的文件（${bytes(size)}）`, ACTION_MS, {
+      label: '撤销',
+      run: () => void api.restoreUnused(batch).then(counted, failed),
+    })
+  },
+
+  importFile: (file: File): Promise<void> => importFrom({ file }),
+
+  /** Asks for a project file on the kernel's machine and imports it. */
+  async importPicked(): Promise<void> {
+    const path = await pickPath('file', '导入项目文件', [BUNDLE_EXTENSION])
+    if (path) await importFrom({ path })
+  },
+}
