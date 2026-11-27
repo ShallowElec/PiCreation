@@ -160,6 +160,19 @@ describe('the diffusers backend', () => {
     await expect(b.generate(request('a fox'), job())).rejects.toThrow(why)
   })
 
+  it('is not ready on a system other than Linux and Windows, though the environment is installed', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    try {
+      const b = await backend(installed())
+      expect(b.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining('Linux 或 Windows') })
+      await expect(b.generate(request('a fox'), job())).rejects.toThrow('Linux 或 Windows')
+      expect(await noted()).toEqual([])
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+  })
+
   it('stops the server when the environment changes, and starts the next one with the new Python', async () => {
     const env = installed()
     const b = await backend(env)

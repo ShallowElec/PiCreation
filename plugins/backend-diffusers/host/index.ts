@@ -17,6 +17,12 @@ const PICTURE = 'picture.png'
 const CAPABILITIES: Capability[] = ['text-to-image', 'image-to-image', 'inpaint']
 const SAMPLERS = ['euler', 'euler_a', 'dpmpp_2m', 'dpmpp_2m_sde', 'ddim', 'unipc']
 const SCHEDULERS = ['normal', 'karras']
+/**
+ * The kernel builds the environment on any system, but PyTorch has CUDA builds only for Linux and Windows: elsewhere
+ * the environment installs and every run fails for want of a GPU, so the plugin says so before anything starts.
+ */
+const PLATFORM = 'Diffusers 本地引擎需要 Linux 或 Windows 上的 NVIDIA 显卡'
+const unsupported = () => (process.platform === 'linux' || process.platform === 'win32' ? undefined : PLATFORM)
 
 interface Hello {
   torch: string
@@ -70,6 +76,8 @@ class DiffusersBackend implements Backend {
   }
 
   #problem(): string | undefined {
+    const platform = unsupported()
+    if (platform) return platform
     if (this.#unready) return this.#unready
     if (!this.#found.models.length)
       return '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5 或 SDXL 的模型文件，或 SD 1.5、SDXL、SD 3、Flux 的 diffusers 文件夹'
@@ -120,6 +128,8 @@ class DiffusersBackend implements Backend {
   }
 
   async #start(): Promise<Server> {
+    const platform = unsupported()
+    if (platform) throw new Error(platform)
     // Asked at each start, so a run says why the environment is not ready now, not when the catalog last heard.
     const python = await this.#context.python.ready(ENV)
     const server = await Server.start(this.#context.process, python, this.#context.dataDir)
