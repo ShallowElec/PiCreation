@@ -23,6 +23,7 @@ import {
 } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import { z } from 'zod'
+import { masked } from '../masked'
 import type { Net } from '../net/service'
 import type { Project } from '../project'
 import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
@@ -173,16 +174,6 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? (error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message) : String(error)
-
-/**
- * `text` with every value of `credentials` in it masked, as typed and as an address carries it: an error can hold the
- * key, in a URL that signs in by query or in a platform's answer that echoes it, and what the model reads goes on to
- * the transcript and its provider's logs.
- */
-function masked(text: string, credentials: Credentials): string {
-  const values = Object.values(credentials).flatMap((v) => [v, encodeURIComponent(v), new URLSearchParams({ v }).toString().slice(2)])
-  return [...new Set(values)].filter(Boolean).reduce((t, v) => t.replaceAll(v, '••••'), text)
-}
 
 /** The ask fields of the credentials a trial needs, by `credentials.<name>`. An optional secret is left out. */
 function credentialFields({ credentials }: ProviderDraft): Record<string, AskField> {
@@ -394,10 +385,11 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           )
         } catch (error) {
           if (ctx.signal.aborted) throw error
+          // Masked, since what the model reads goes on to the transcript and its provider's logs.
           const why =
             error instanceof DOMException && error.name === 'TimeoutError'
               ? `it did not finish in ${TRIAL_MS / 60_000} min`
-              : masked(messageOf(error), credentials)
+              : masked(messageOf(error), Object.values(credentials))
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
             `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,

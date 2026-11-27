@@ -703,7 +703,9 @@ describe('Backends', () => {
 })
 
 describe('the errors of a provider an agent wrote', () => {
-  const KEY = 'sk-live-7f3a9'
+  // With characters an address encodes, as a key sent by query shows in an error's URL.
+  const KEY = 'sk/live+7f3a9='
+  const REFUSED = '内容未通过平台的安全审核，请修改描述或输入图片后重试'
   const offering = {
     ready: true,
     cloud: true,
@@ -724,6 +726,17 @@ describe('the errors of a provider an agent wrote', () => {
     ['nothing of the version before a new one', ['e1', 'e2', 'e3', 'update'], true, undefined],
     ['nothing for a plugin a person wrote', ['e1', 'e2', 'e3'], false, undefined],
     ['the key masked', ['e1', 'e2', `Invalid API key ${KEY}`], true, ['e1', 'e2', 'Invalid API key ••••']],
+    [
+      'the key masked as an address carries it',
+      ['e1', 'e2', `HTTP 404 at https://api.pix.example/v1?key=${encodeURIComponent(KEY)}`],
+      true,
+      ['e1', 'e2', 'HTTP 404 at https://api.pix.example/v1?key=••••'],
+    ],
+    ['no refusal of the content', ['e1', 'e2', REFUSED], true, undefined],
+    ['no request that found no connection', ['e1', 'e2', '无法连接到平台：fetch failed'], true, undefined],
+    ['no request sent too often', ['e1', 'e2', '平台的请求过多，暂时不接受新的请求，请稍后重试'], true, undefined],
+    ['no account short of money', ['e1', 'e2', '账户余额不足，请充值后重试'], true, undefined],
+    ['errors on either side of a refusal in a row', ['e1', REFUSED, 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
   ])('count towards a repair: %s', async (_, outcomes, generated, failing) => {
     const health = new ProviderHealth(() => {})
     const backends = new Backends(

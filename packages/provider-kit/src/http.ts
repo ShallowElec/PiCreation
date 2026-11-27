@@ -18,6 +18,15 @@ export const MESSAGES = {
   auth: 'API 密钥无效或没有权限，请在「设置 › 插件」中检查后重试',
   quota: '账户余额不足，请充值后重试',
   busy: '平台的请求过多，暂时不接受新的请求，请稍后重试',
+  unreachable: '无法连接到平台',
+}
+
+/**
+ * Whether `message`, the error of a request a provider made, tells of the content, the account or the network rather
+ * than of the definition: no change to it fixes a refusal, an empty balance, too many requests or no connection.
+ */
+export function outsideDefinition(message: string): boolean {
+  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy].includes(message) || message.startsWith(`${MESSAGES.unreachable}：`)
 }
 
 /** Tries of a call the provider answers with "too many requests", and the longest wait between two, in seconds. */
@@ -130,7 +139,7 @@ export async function send(
     } catch (error) {
       if (signal.aborted) throw signal.reason
       throw new Error(
-        `无法连接到平台：${error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error)}`,
+        `${MESSAGES.unreachable}：${error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error)}`,
         {
           cause: error,
         },
