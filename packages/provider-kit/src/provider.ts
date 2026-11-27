@@ -207,7 +207,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const capability = needs(r)
     const use = model.uses[capability]
     if (!use) return `「${model.name}」不能${capabilityVerb(capability)}`
-    if (r.kind === 'image' && capability !== 'references' && r.references?.length && !model.uses.references)
+    // References a model cannot follow would be left out unseen; an instruction edit's one is the picture it changes,
+    // which its own operation reads.
+    const follows = capability === 'references' || capability === 'instruct-edit'
+    if (r.kind === 'image' && !follows && r.references?.length && !model.uses.references)
       return `「${model.name}」不能${capabilityVerb('references')}`
     const sizes = model.limits?.sizes
     if (sizes && !sizes.some((s) => s.width === r.width && s.height === r.height) && capability !== 'inpaint' && !r.init)

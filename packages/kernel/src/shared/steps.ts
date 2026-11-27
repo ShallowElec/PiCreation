@@ -76,6 +76,8 @@ export interface StepCheck {
   costs: Cost[]
   /** Who runs its engine calls, e.g. 「fal · BiRefNet」. */
   runs?: string
+  /** What the user should know of how it will run, such as a region drawn smaller than it is. */
+  note?: string
   /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */
   settings?: Record<string, unknown>
 }

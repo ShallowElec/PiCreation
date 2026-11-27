@@ -16,11 +16,12 @@ export type MediaKind = 'image' | 'video' | 'audio'
 /**
  * The tasks the app knows by name. `image-to-image` redraws a picture; `references` and `control` are input pictures a
  * picture can follow; `image-to-video` starts a video from a picture, `last-frame` also ends it on one; `video-extend`
- * continues a video; `text-to-audio` makes sound. The rest work on the files in `GenerateRequest.media`:
- * `remove-background` cuts the subject out of a picture, onto transparency; `segment` makes a mask (white is the object)
- * of the object at `params.points`, each `{ x, y, include }` in the picture's pixels; `instruct-edit` changes a picture
- * as the prompt says; `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video;
- * `video-to-audio` gives a video sound that fits it; `text-to-speech` speaks the prompt.
+ * continues a video; `text-to-audio` makes sound; `instruct-edit` changes the picture in `GenerateRequest.references`
+ * as the prompt says, as models that edit from an instruction take it. The rest work on the files in
+ * `GenerateRequest.media`: `remove-background` cuts the subject out of a picture, onto transparency; `segment` makes a
+ * mask (white is the object) of the object at `params.points`, each `{ x, y, include }` in the picture's pixels;
+ * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
+ * video sound that fits it; `text-to-speech` speaks the prompt.
  */
 export type KnownCapability =
   | 'text-to-image'

@@ -594,6 +594,7 @@ function StepPanel({
     check?.output && `${check.output.width}×${check.output.height}`,
     check?.runs,
     check?.costs.length ? check.costs.map(money).join(' + ') : undefined,
+    check?.note,
   ].filter(Boolean)
   return (
     <div className="step-panel" style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>

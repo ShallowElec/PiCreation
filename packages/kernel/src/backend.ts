@@ -37,7 +37,12 @@ import {
   redrawPlan,
   type Engine,
   type EngineAsk,
+  instruct,
+  instructPlan,
+  maskBox,
   type EngineLimits,
+  type InstructEngine,
+  type InstructSpec,
   type Redrawn,
   type RedrawSpec,
 } from './redraw'
@@ -61,6 +66,8 @@ export interface TaskCall {
   /** What it makes; a picture unless said. */
   kind?: MediaKind
   media?: string[]
+  /** Pictures it follows; for `instruct-edit`, the one picture it changes. */
+  references?: string[]
   prompt?: string
   params?: Record<string, JobState>
   width: number
@@ -268,6 +275,7 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
     height: call.height,
     ...(call.duration === undefined ? {} : { duration: call.duration }),
     ...(call.media ? { media: call.media } : {}),
+    ...(call.references ? { references: call.references } : {}),
     ...(call.params ? { params: call.params } : {}),
     dir,
   }
@@ -619,6 +627,75 @@ export class Backends {
     const { ready, model } = chosen
     const request = taskRequest(call, ready.catalog, model, join(tmpdir(), 'picreation-check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
+  }
+
+  /**
+   * `spec` edited as its prompt says, on a model that offers `instruct-edit`: `model`, or else the one a task would get
+   * (see #choose). The region goes to it as its reference picture, within its limits and sizes; see redraw.ts.
+   */
+  async instruct(
+    recipe: Recipe,
+    model: string | undefined,
+    spec: InstructSpec,
+    codec: Codec,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+  ): Promise<Redrawn[]> {
+    const call: TaskCall = {
+      task: 'instruct-edit',
+      recipe,
+      ...(model ? { model } : {}),
+      width: spec.input.width,
+      height: spec.input.height,
+    }
+    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
+    const chosen = this.#choose(call)
+    if (typeof chosen === 'string') throw new Error(chosen)
+    const on = chosen.model
+    const engine: InstructEngine = async (reference, size, ask, report) => {
+      const dir = await mkdtemp(join(tmpdir(), 'picreation-instruct-'))
+      try {
+        const file = join(dir, 'reference.png')
+        await writeFile(file, await codec.encode(reference))
+        const out = join(dir, 'out')
+        await mkdir(out)
+        // Every call goes to the model chosen above, whose sizes the plan was made for.
+        const task = { ...call, model: on.id, references: [file], prompt: ask.prompt, seed: ask.seed, ...size }
+        const made = await this.task(task, out, signal, report)
+        const picture = made.outputs.find((output) => output.kind === 'image')
+        if (!picture) throw new Error('后端没有画出图片')
+        const seed = made.seed ?? ask.seed
+        return { bitmap: await codec.read(picture.file), ...(seed === null ? {} : { seed }), ...(made.cost ? { cost: made.cost } : {}) }
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    }
+    const sizes = on.limits?.sizes
+    return instruct(spec, { codec, engine, limits: engineLimits(on.limits), ...(sizes ? { sizes } : {}), progress })
+  }
+
+  /**
+   * Whether `instruct` would edit a picture of `size`, through `mask` when given (a mask, or the box of what a mask not
+   * written yet changes): what its call would cost, who would run it, and a `note` when the model draws it smaller.
+   */
+  async checkInstruct(
+    recipe: Recipe,
+    model: string | undefined,
+    size: Size,
+    mask: Bitmap | Box | null,
+  ): Promise<CheckResult & { runs?: string; note?: string }> {
+    const call: TaskCall = { task: 'instruct-edit', recipe, ...(model ? { model } : {}), width: size.width, height: size.height }
+    const chosen = this.#choose(call)
+    if (typeof chosen === 'string') return { ok: false, reason: chosen }
+    const on = chosen.model
+    const box = mask && 'data' in mask ? maskBox(mask) : mask
+    // A mask that lets nothing through makes no call.
+    if (mask && !box) return { ok: true }
+    const plan = instructPlan(size, box, engineLimits(on.limits), on.limits?.sizes)
+    if (typeof plan === 'string') return { ok: false, reason: plan }
+    const reference = join(tmpdir(), 'picreation-check', 'reference.png')
+    const result = await this.checkTask({ ...call, model: on.id, references: [reference], ...plan.pass.size })
+    return { ...result, ...(plan.note ? { note: plan.note } : {}) }
   }
 
   /** Runs a task on the model `checkTask` names, into `dir`, an empty folder the caller owns and later removes. */

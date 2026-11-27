@@ -54,6 +54,21 @@ describe('Black Forest Labs', () => {
     })
   })
 
+  it.each([
+    ['FLUX.2 [pro], at the size asked', 'flux-2-pro', { width: 1344, height: 768 }],
+    ['Kontext [pro], at the shape asked', 'flux-kontext-pro', { aspect_ratio: '16:9' }],
+  ])('edits a picture by an instruction with %s, sending it as the input image', async (_, model, size) => {
+    const backend = await bfl(job(model))
+    await runOn(backend, { model, task: 'instruct-edit', width: 1344, height: 768, seed: 3, references: [await inputPicture()] })
+    expect(fake.received[0]?.json).toEqual({
+      prompt: 'a lighthouse at dusk',
+      seed: 3,
+      input_image: expect.stringMatching(/^iVBOR/) as unknown,
+      ...size,
+      output_format: 'png',
+    })
+  })
+
   it('sends requests to the region the credentials name', async () => {
     const backend = await bfl(job('flux-pro-1.1', 'api.eu.bfl.ai'))
     await runOn(backend, { model: 'flux-pro-1.1' }, { credentials: { apiKey: 'k', region: 'eu' } })

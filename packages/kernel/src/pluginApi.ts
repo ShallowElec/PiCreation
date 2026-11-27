@@ -114,14 +114,14 @@ const seed = z
   .min(0)
   .max(2 ** 32 - 1)
   .nullable()
-/** A redraw an edit step asks for (`RedrawRequest`); the mode that draws from an instruction is not offered yet. */
+/** A redraw an edit step asks for (`RedrawRequest`). */
 const redrawSchema = z.strictObject({
   input: z.string().min(1),
   mask: z.string().min(1).optional(),
   prompt: z.string(),
   strength: z.number().min(0).max(1),
   seed,
-  mode: z.literal('redraw').optional(),
+  mode: z.enum(['redraw', 'instruct']).optional(),
   model: z.string().min(1).optional(),
   count: z.int().min(1).max(8).optional(),
 })

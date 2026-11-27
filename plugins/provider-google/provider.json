@@ -24,7 +24,8 @@
       "uses": {
         "text-to-image": { "operation": "image" },
         "image-to-image": { "operation": "image" },
-        "references": { "operation": "image" }
+        "references": { "operation": "image" },
+        "instruct-edit": { "operation": "image" }
       }
     },
     {
@@ -45,7 +46,8 @@
       "uses": {
         "text-to-image": { "operation": "image" },
         "image-to-image": { "operation": "image" },
-        "references": { "operation": "image" }
+        "references": { "operation": "image" },
+        "instruct-edit": { "operation": "image" }
       }
     },
     {

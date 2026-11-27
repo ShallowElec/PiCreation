@@ -181,6 +181,17 @@ describe('EditSteps.check', () => {
     expect(mask && [mask.width, mask.height]).toEqual([16, 12])
   })
 
+  it('checks a plan’s instruction edit as one at the size its model draws, through its mask, and shows its note', async () => {
+    const checkInstruct = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkInstruct']>) => ({ ok: true, note: '会缩小' }))
+    const calls = [{ task: 'instruct-edit', mask: join(ROOT, MASK), model: 'x', width: 8, height: 6, count: 2 }]
+    const [check] = await editSteps({ 'cut.plan': () => ({ output: { width: 8, height: 6 }, calls }) }, { checkInstruct }).check(
+      job([step('s')]),
+    )
+    const [, model, size, mask] = checkInstruct.mock.calls[0] ?? []
+    expect([model, size?.width, mask && 'data' in mask ? mask.width : null]).toEqual(['x', 8, 8])
+    expect(check).toMatchObject({ note: '会缩小' })
+  })
+
   it('blocks a plan’s redraw through a file the step may not read', async () => {
     const checkRedraw = vi.fn(async () => ({ ok: true }))
     const plan = () => ({

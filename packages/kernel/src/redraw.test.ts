@@ -2,7 +2,17 @@ import type { Progress } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { codec } from './codec'
 import type { Bitmap } from './edits'
-import { engineLimits, redraw, redrawPlan, type Engine, type EngineAsk, type EngineLimits } from './redraw'
+import {
+  engineLimits,
+  instruct,
+  instructPlan,
+  redraw,
+  redrawPlan,
+  type Engine,
+  type EngineAsk,
+  type EngineLimits,
+  type InstructEngine,
+} from './redraw'
 
 /** A picture whose every byte differs from its neighbours, so a pixel out of place shows. */
 function picture(width: number, height: number): Bitmap {
@@ -139,5 +149,90 @@ describe('redraw', () => {
     expect(redrawPlan({ width: 2048, height: 2048 }, null, engineLimits())).toEqual([
       { box: { x: 0, y: 0, width: 2048, height: 2048 }, size: { width: 2048, height: 2048 } },
     ])
+  })
+})
+
+describe('an instruction edit', () => {
+  const edit = (input: Bitmap, m: Bitmap | null, engine: InstructEngine, sizes?: { width: number; height: number }[]) =>
+    instruct(
+      { input, mask: m, prompt: '把天空换成黄昏', seed: 7 },
+      { codec, engine, limits: engineLimits(), ...(sizes ? { sizes } : {}), progress: (_: Progress) => undefined },
+    )
+
+  it('an instruction limited by a mask keeps every pixel outside it', async () => {
+    const input = picture(512, 384)
+    const m = mask(512, 384, { x: 180, y: 120, width: 90, height: 70 })
+    const calls: number[] = []
+    const engine: InstructEngine = async (reference) => {
+      calls.push(reference.width)
+      return { bitmap: { ...reference, data: reference.data.map((v) => 255 - v) } }
+    }
+    const [out] = await edit(input, m, engine)
+    const differs = (i: number) => [0, 1, 2, 3].some((c) => out?.bitmap.data[i * 4 + c] !== input.data[i * 4 + c])
+    const pixels = Array.from({ length: 512 * 384 }, (_, i) => i)
+    expect(calls).toHaveLength(1)
+    expect(pixels.filter((i) => !m.data[i * 4] && differs(i))).toEqual([])
+    expect(differs(155 * 512 + 225)).toBe(true)
+  })
+
+  it('without a mask is the picture the model answers, at the input’s size whatever size it answers at', async () => {
+    const engine: InstructEngine = async () => ({
+      bitmap: { width: 1024, height: 1024, data: new Uint8Array(new Uint32Array(1024 * 1024).fill(0xff636363).buffer) },
+    })
+    const [out] = await edit(picture(640, 480), null, engine, [{ width: 1184, height: 864 }])
+    expect([out?.bitmap.width, out?.bitmap.height, new Set(out?.bitmap.data)]).toEqual([640, 480, new Set([99, 255])])
+  })
+
+  it.each([
+    [
+      'a picture on a model with sizes, at the nearest shape',
+      1000,
+      750,
+      null,
+      [
+        { width: 1024, height: 1024 },
+        { width: 1184, height: 864 },
+        { width: 864, height: 1184 },
+      ],
+      { x: 0, y: 0, width: 1000, height: 750 },
+      { width: 1184, height: 864 },
+      false,
+    ],
+    [
+      'a large square, at the listed square nearest its size',
+      1800,
+      1800,
+      null,
+      [
+        { width: 1024, height: 1024 },
+        { width: 2048, height: 2048 },
+      ],
+      { x: 0, y: 0, width: 1800, height: 1800 },
+      { width: 2048, height: 2048 },
+      false,
+    ],
+    [
+      'a small painted area, its region scaled toward native',
+      4096,
+      4096,
+      { x: 1800, y: 1800, width: 300, height: 300 },
+      [],
+      { x: 1700, y: 1700, width: 500, height: 500 },
+      { width: 1024, height: 1024 },
+      false,
+    ],
+    [
+      'a picture past the model’s limits, drawn smaller with a note',
+      6000,
+      4000,
+      null,
+      [],
+      { x: 0, y: 0, width: 6000, height: 4000 },
+      { width: 2496, height: 1664 },
+      true,
+    ],
+  ])('is planned as one call, never tiles: %s', (_, width, height, painted, sizes, box, size, noted) => {
+    const plan = instructPlan({ width, height }, painted, engineLimits(), sizes)
+    expect(typeof plan === 'string' ? plan : [plan.pass, !!plan.note]).toEqual([{ box, size }, noted])
   })
 })
