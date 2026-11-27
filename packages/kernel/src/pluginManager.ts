@@ -2,7 +2,7 @@
  * The plugins: where they are found, which are on, what the user set and saved for them, and the process each one with
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
-import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentSecrets } from '@picreation/agent'
@@ -136,6 +136,12 @@ interface EventGate {
   timer?: NodeJS.Timeout
 }
 
+/**
+ * How the working folder of a staged version starts, in `plugin-staging`: with an underscore, which no plugin id has,
+ * so no catalog download's folder (`<id>-…`) is taken for one.
+ */
+const STAGED = 'update_'
+
 export interface PluginManagerOptions {
   /** Plugins' own data goes under plugins/<id> here, and the plugins the user installs beside it. */
   dataDir: string
@@ -231,9 +237,11 @@ export class PluginManager {
    * Versions the kernel wrote of installed plugins, such as an agent's repair of a provider it wrote, that wait for the
    * user's consent while the version they replace keeps running: each one's working folder, holding the plugin at
    * `<work>/<id>`, its manifest, and what it changes, in the writer's words. Kept in memory: after a restart the writer
-   * proposes again.
+   * proposes again, and the first `discover` deletes the folders left behind.
    */
   readonly #staged = new Map<string, { work: string; manifest: Manifest; changes: string[] }>()
+  /** Whether the folders staged before this kernel started are gone; `stage` needs a plugin found first, so none is ours. */
+  #swept = false
 
   constructor(options: PluginManagerOptions) {
     this.#o = options
@@ -447,6 +455,7 @@ export class PluginManager {
       builtIn ? { bundled: builtIn, installed: this.#installed } : undefined,
     )
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
+    if (!this.#swept) await this.#sweepStaged()
     await this.#trust.load()
     // One after another: each rewrites trust.json.
     for (const copy of superseded) await this.#dropSuperseded(copy)
@@ -942,7 +951,7 @@ export class PluginManager {
   stage(source: string, changes: string[]): Promise<string> {
     return this.#serially(async () => {
       await mkdir(join(this.#o.dataDir, 'plugin-staging'), { recursive: true })
-      const work = await mkdtemp(join(this.#o.dataDir, 'plugin-staging', 'update-'))
+      const work = await mkdtemp(join(this.#o.dataDir, 'plugin-staging', STAGED))
       try {
         const manifest = await installPlugin(source, work, new Set(), { models: this.#o.library.dir })
         const found = this.#found.find((p) => p.manifest.id === manifest.id)
@@ -958,6 +967,20 @@ export class PluginManager {
         throw error
       }
     })
+  }
+
+  /**
+   * Deletes the working folders of the versions staged when the kernel last stopped, before anything is staged here: a
+   * staged version is kept in memory only, so its copy would otherwise stay in the data folder for good.
+   */
+  async #sweepStaged(): Promise<void> {
+    const staging = join(this.#o.dataDir, 'plugin-staging')
+    const names = await readdir(staging).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    for (const name of names) if (name.startsWith(STAGED)) await rm(join(staging, name), { recursive: true, force: true })
+    this.#swept = true
   }
 
   async #unstage(id: string): Promise<void> {
