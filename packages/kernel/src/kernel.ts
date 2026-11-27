@@ -23,6 +23,7 @@ import { FORMAT } from './formats'
 import { Gpu } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
+import { mcpHandler } from './mcp/server'
 import { ModelLibrary } from './modelLibrary'
 import { RuleFiles } from './net/rules'
 import { Net } from './net/service'
@@ -147,6 +148,8 @@ export interface Kernel extends Api {
   redeem(code: string, name: string): Promise<{ principal: Principal; token: string } | null>
   /** Hears the id of each token revoked, at once. */
   onRevoke(listener: (id: string) => void): () => void
+  /** Answers a request to `/mcp` of the agent `principal`, whose token `serve` has checked (see `mcp/server.ts`). */
+  mcp(request: Request, principal: Principal): Promise<Response>
   /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
   log(level: LogLevel, message: string): void
   /**
@@ -362,6 +365,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     newId: randomUUID,
   }))
     tools.register(tool)
+  const mcp = mcpHandler({
+    version,
+    registry: tools,
+    dispatcher,
+    client: () => views.active()?.client,
+    spent: (actor) => current().ledger.spent(actor),
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
@@ -523,6 +534,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     authenticate: (token) => principals.verify(token),
     redeem: (code, name) => principals.redeem(code, name),
     onRevoke: (listener) => principals.onRevoke(listener),
+    mcp: (request, principal) => mcp.fetch(request, principal),
     log: (level, message) => logs.add('kernel', level, message),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close() {
@@ -530,6 +542,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       clearInterval(checking)
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
+      await mcp.close()
       // The plugins stop first, so no backend hears its runs cancelled: they are kept and picked up at the next start.
       // The session closes in the same tick, before its runs hear their requests fail, so it keeps them rather than
       // forgetting them as failed.

@@ -211,6 +211,14 @@ export class Dispatcher {
     return cap(def, registry.schema(def), args, result)
   }
 
+  /**
+   * The turn of the task `handle` names, one that `actor` started with `start_task` in the open project; refused with
+   * what to do for any other handle.
+   */
+  taskTurn(actor: Actor, handle: string): string {
+    return this.#handlesOf(this.#options.session(), actor).id('t', handle, 'task')
+  }
+
   /** Asks the caller's page about a call of `def`; for a `manage` tool, only a page that holds `manage` may answer. */
   #ask(def: ToolDef, confirm: Confirm, targets: string[], { actor, client, signal }: CallerContext): Promise<AskAnswer> {
     const request: AskRequest = {
