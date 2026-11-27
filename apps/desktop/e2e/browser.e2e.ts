@@ -464,4 +464,22 @@ test.describe('in a short window', () => {
       await close()
     }
   })
+
+  test('in a short window the docked bar stays while the canvas is panned', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      const bar = page.locator('.bar-dock .bar')
+      // Marked, the bar tells whether it is the same element afterwards or one mounted again.
+      await bar.evaluate((el: HTMLElement) => (el.dataset.seen = 'yes'))
+      await page.mouse.move(40, 40)
+      await page.mouse.down({ button: 'right' })
+      await page.mouse.move(140, 90, { steps: 5 })
+      await expect(bar).toHaveAttribute('data-seen', 'yes')
+      await page.mouse.up({ button: 'right' })
+    } finally {
+      await close()
+    }
+  })
 })

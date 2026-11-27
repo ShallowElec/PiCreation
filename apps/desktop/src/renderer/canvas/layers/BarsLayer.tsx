@@ -114,9 +114,10 @@ export function BarsLayer({
       {draft &&
         ghost &&
         recipe(ghost, <DraftBar store={store} draft={draft} change={changeDraft} create={finishDraft} cancel={cancelDraft} />)}
+      {/* Docked, the bar is not where the gesture moves, so it stays put instead of leaving and coming back. */}
       {solo &&
         soloRect &&
-        still &&
+        (still || dock) &&
         recipe(
           soloRect,
           <NodeBar

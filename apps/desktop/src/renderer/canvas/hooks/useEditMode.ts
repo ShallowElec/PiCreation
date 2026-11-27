@@ -192,6 +192,8 @@ export function useEditMode(m: EditMode) {
     const key = ghost ? 'draft' : solo === null ? null : `${solo}:${details.id === solo ? details.tab : null}`
     if (key === null) barChecked.current = null
     if (barChecked.current === key) return
+    // A docked bar shows during a press too; the camera waits for it to end, so a picture being dragged is not moved.
+    if (!still) return
     const bar = rootRef.current?.querySelector('.bar')?.getBoundingClientRect()
     if (!bar) return
     barChecked.current = key
