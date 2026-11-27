@@ -1724,6 +1724,88 @@ input.number {
   color: var(--sr-t4);
 }
 
+/* The search unfolds its field in the row, beside its icon; what it finds opens above the row, as a panel does. */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.search-field {
+  width: 15em;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: oklch(0.975 0.014 85 / 0.06);
+  color: var(--sr-t1);
+  font-size: 13.5px;
+  user-select: text;
+  animation: search-unfold var(--sr-medium) var(--sr-drift) both;
+}
+
+.search-field:focus {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+@keyframes search-unfold {
+  from {
+    width: 0;
+    padding-inline: 0;
+    opacity: 0;
+  }
+}
+
+:root[data-motion='off'] .search-field {
+  animation: none;
+}
+
+.flyout .item.hit {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+}
+
+/* The hit Enter goes to; pointing at another only lights it, as every item does. */
+.flyout .item.hit.on {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
+.flyout .hit img,
+.flyout .hit .none {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
+.flyout .hit span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.flyout .hit b,
+.flyout .hit small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flyout .hit b {
+  font-weight: 500;
+  color: var(--sr-t1);
+}
+
+.flyout .hit small {
+  font-size: 12px;
+  color: var(--sr-t3);
+}
+
 .icon-button .mark {
   position: absolute;
   right: 0;
@@ -3994,8 +4076,9 @@ input.frame-name {
   animation: none;
 }
 
-/* Only the liked: everything else steps back. */
-.canvas.only-liked .node:not(.is-liked) {
+/* Only the liked, or what the search finds: everything else steps back. */
+.canvas.only-liked .node:not(.is-liked),
+.node.dimmed {
   opacity: 0.16;
   transition: opacity var(--sr-medium);
 }
