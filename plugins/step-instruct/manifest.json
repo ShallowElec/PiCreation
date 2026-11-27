@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "按描述修改",
-  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {
     "editSteps": [

@@ -3,7 +3,7 @@
   "id": "test.steps",
   "version": "1.0.0",
   "name": "步骤面板插件",
-  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
   "capabilities": { "ui": { "reason": "显示编辑步骤的设置面板" } },
   "host": "host.ts",
   "ui": "ui/index.js",

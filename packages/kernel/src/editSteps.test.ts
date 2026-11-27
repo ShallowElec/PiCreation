@@ -85,7 +85,7 @@ function editSteps(handlers: Record<string, Handler>, backends: Partial<EditStep
     id: PLUGIN,
     version: '1.0.0',
     name: 'Acme',
-    engines: { '@picreation/plugin-api': '^0.5.0' },
+    engines: { '@picreation/plugin-api': '^0.6.0' },
     contributes: { editSteps: [CUT, CLIP] },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled: true }])

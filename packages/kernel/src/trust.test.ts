@@ -18,7 +18,7 @@ const manifest = (version: string, capabilities?: Capabilities, host?: string): 
   id: 'acme.tool',
   version,
   name: '工具',
-  engines: { '@picreation/plugin-api': '^0.5.0' },
+  engines: { '@picreation/plugin-api': '^0.6.0' },
   ...(capabilities ? { capabilities } : {}),
   ...(host ? { host } : {}),
 })

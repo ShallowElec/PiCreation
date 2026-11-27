@@ -57,7 +57,7 @@ describe('the tokens, pair and plugins CLI', () => {
         id,
         version: '1.0.0',
         name: '插件\n允许',
-        engines: { '@picreation/plugin-api': '^0.5.0' },
+        engines: { '@picreation/plugin-api': '^0.6.0' },
         capabilities: { net: { hosts: ['api.example.com'], reason: '调用\u001b[2J接口' } },
       }
       await writeFile(join(data, 'installed-plugins', id, 'manifest.json'), JSON.stringify(manifest))
