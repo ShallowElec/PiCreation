@@ -18,6 +18,7 @@ import {
   type PrimitiveSchemaDefinition,
 } from '@modelcontextprotocol/server'
 import type { AskVia } from '../ask'
+import type { Principal } from '../shared/auth'
 import { validateAnswer, type AskAnswer, type AskDetail, type AskField, type PendingAsk } from '../shared/ask'
 import { money, sumCosts } from '../shared/image'
 
@@ -27,6 +28,9 @@ import { money, sumCosts } from '../shared/image'
  * it runs, which its questions' timeouts bound.
  */
 const GRACE_MS = 60_000
+
+/** The longest wait a timer takes: one set for longer fires at once. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1
 
 /** Whether a client that declared `capabilities` takes a form; a bare `elicitation: {}` predates the choice of modes. */
 export function takesForms(capabilities: ClientCapabilities | undefined): boolean {
@@ -147,6 +151,8 @@ class HeldCall {
   /** Tells the request waiting on it that it asked. */
   wake: (() => void) | undefined
   forget: ReturnType<typeof setTimeout> | undefined
+  /** Ends it when its token expires. */
+  expiry: ReturnType<typeof setTimeout> | undefined
 
   constructor(principal: string, tool: string, first: Exchange, start: (call: HeldCall) => Promise<CallToolResult>) {
     this.principal = principal
@@ -163,10 +169,10 @@ export class HeldCalls {
 
   /**
    * Starts a call of `tool` by `principal` with `run`, which may ask the person through the client when `elicit`, and
-   * waits on it for the request `first`; see `#drive`.
+   * waits on it for the request `first`; see `#drive`. It is ended when the principal's token expires.
    */
   start(
-    principal: string,
+    principal: Pick<Principal, 'id' | 'expiresAt'>,
     tool: string,
     elicit: boolean,
     first: Exchange,
@@ -185,10 +191,11 @@ export class HeldCalls {
           call.wake?.()
         })
       }
-    const call = new HeldCall(principal, tool, first, (call) =>
+    const call = new HeldCall(principal.id, tool, first, (call) =>
       run({ signal: call.abort.signal, progress: (message) => call.report?.(message), ...(elicit ? { via: via(call) } : {}) }),
     )
     const ended = () => {
+      clearTimeout(call.expiry)
       if (!this.#calls.has(call.id)) return
       call.forget = setTimeout(() => this.#calls.delete(call.id), GRACE_MS)
       // A call kept for a client that never comes back must not hold the kernel open when it stops.
@@ -196,7 +203,36 @@ export class HeldCalls {
     }
     call.result.then(ended, ended)
     this.#calls.set(call.id, call)
+    this.#expire(call, principal.expiresAt)
     return this.#drive(call, first)
+  }
+
+  /**
+   * Ends every call of `principal`, as its token was revoked. Ending the open requests of a revoked token reaches no
+   * call that waits on its client's answer, and that call's question would stay for a page to answer in its name.
+   */
+  end(principal: string): void {
+    for (const call of [...this.#calls.values()]) if (call.principal === principal) this.#end(call)
+  }
+
+  /** Ends `call` and its question, which ends as `cancel`, and forgets it: no client of its token may come back for it. */
+  #end(call: HeldCall): void {
+    this.#calls.delete(call.id)
+    clearTimeout(call.forget)
+    clearTimeout(call.expiry)
+    call.abort.abort()
+    const question = call.question
+    call.question = undefined
+    question?.answer({ action: 'cancel' })
+  }
+
+  /** Ends `call` once `at`, its token's expiry, has passed; never for a token that does not expire. */
+  #expire(call: HeldCall, at: number | null): void {
+    if (at === null) return
+    const wait = at - Date.now()
+    if (wait <= 0) return this.#end(call)
+    call.expiry = setTimeout(() => this.#expire(call, at), Math.min(wait, LONGEST_TIMER_MS))
+    call.expiry.unref()
   }
 
   /**

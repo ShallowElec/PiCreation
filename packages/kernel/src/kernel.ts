@@ -457,6 +457,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
+  principals.onRevoke((id) => mcp.revoke(id))
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
   const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port, tls) => listen(kernel, host, port, tls)))

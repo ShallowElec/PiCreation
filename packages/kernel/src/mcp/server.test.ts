@@ -1,5 +1,5 @@
 import type { Actor, Effect } from '@picreation/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { Ask } from '../ask'
 import type { AskRequest } from '../shared/ask'
@@ -7,7 +7,7 @@ import type { Principal, Scope as TokenScope } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import type { Dispatcher, Scope } from '../tools/dispatcher'
 import { ToolRegistry, type CallerContext, type ToolResult } from '../tools/registry'
-import { mcpHandler, mcpRefusal } from './server'
+import { mcpHandler, mcpRefusal, type Mcp } from './server'
 import { agent, modern, NO_SKILLS, testServer } from './testing'
 
 interface Called {
@@ -213,14 +213,19 @@ describe('asking the person in the agent’s client', () => {
         taskTurn: () => 'turn',
       },
     })
-    return { mcp, ran }
+    return { mcp, ran, asks }
   }
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  /** Lets what a settled question set going run to its end. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
   const allowed = agent(['view', 'edit', 'run'], { elicit: true })
   const render = { name: 'render', arguments: {} }
 
   /** Calls render as `principal` and gives the question it was answered with, as the client got it. */
-  async function question(mcp: ReturnType<typeof asking>['mcp'], principal = allowed) {
-    const { body } = await modern(mcp, principal, 'tools/call', render, FORMS)
+  async function question(mcp: Mcp, principal = allowed, call: Record<string, unknown> = render) {
+    const { body } = await modern(mcp, principal, 'tools/call', call, FORMS)
     const result = body.result as {
       resultType: string
       requestState: string
@@ -281,6 +286,23 @@ describe('asking the person in the agent’s client', () => {
       [],
     ])
   })
+
+  it.each<[string, () => Principal, (mcp: Mcp) => void]>([
+    ['is revoked', () => allowed, (mcp) => mcp.revoke(allowed.id)],
+    ['expires', () => ({ ...allowed, expiresAt: Date.now() + 60_000 }), () => vi.advanceTimersByTime(60_000)],
+  ])(
+    'ends a call held on its question once its token %s: no page is shown the question, and the tool never runs',
+    async (_, principal, end) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const { mcp, ran, asks } = asking()
+      await question(mcp, principal())
+      expect(asks.pending()).toHaveLength(1)
+      end(mcp)
+      expect(asks.pending()).toEqual([])
+      await settle()
+      expect(ran).toEqual([])
+    },
+  )
 })
 
 describe('who may reach /mcp', () => {

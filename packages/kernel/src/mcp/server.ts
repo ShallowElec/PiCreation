@@ -50,6 +50,8 @@ export interface McpOptions {
 export interface Mcp {
   /** Answers one request of the agent `principal`, whose token the caller has checked. */
   fetch(request: Request, principal: Principal): Promise<Response>
+  /** Ends the calls of the agent `principal` that wait on its client, as its token was revoked. */
+  revoke(principal: string): void
   /** Ends the exchanges under way. */
   close(): Promise<void>
 }
@@ -161,7 +163,7 @@ export function mcpHandler(options: McpOptions): Mcp {
       const client = options.client()
       const capabilities = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]
       const elicit = principal.limits?.elicit === true && takesForms(capabilities as ClientCapabilities | undefined)
-      return held.start(principal.id, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (caller) => {
+      return held.start(principal, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (caller) => {
         const context = { actor, ...(client === undefined ? {} : { client }), ...(turn === undefined ? {} : { turn }), ...caller }
         const result = await dispatcher.call(params.name, own ? given : rest, context, scope)
         return { content: content(result), ...(result.isError ? { isError: true } : {}) }
@@ -187,6 +189,7 @@ export function mcpHandler(options: McpOptions): Mcp {
       // The token itself stays here: the SDK is handed who holds it.
       return handler.fetch(request, { authInfo: { token: '', clientId: principal.id, scopes: principal.scopes, extra: { principal } } })
     },
+    revoke: (id) => held.end(id),
     close: () => handler.close(),
   }
 }
