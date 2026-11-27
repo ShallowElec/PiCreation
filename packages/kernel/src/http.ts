@@ -28,7 +28,8 @@
  * the cookie for the device's token and sends the browser on to `/`. Each address may try 10 codes a minute.
  *
  * The admin channel, `POST /admin/<name>`, takes no token but the admin secret, and only from this machine (see
- * `admin.ts`).
+ * `admin.ts`). External agents' MCP, `/mcp`, takes an agent's token and nothing else, also only from this machine (see
+ * `mcp/server.ts`), and an agent's token opens nothing else: every other route answers it 401.
  *
  * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
@@ -46,6 +47,8 @@ import { shownTo } from './ask'
 import { BUNDLE_LIMIT } from './bundle'
 import { refusal } from './auth'
 import type { Kernel } from './kernel'
+import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
+import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
 import type { PendingAsk } from './shared/ask'
 import { CHANNELS, EVENTS, PROTOCOL, type Hello } from './shared/api'
@@ -98,6 +101,8 @@ const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新�
 const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 的电脑上重新生成。'
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
+const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
+const MCP_ONLY = 'Agent 令牌只能用于 /mcp'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -371,7 +376,10 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     res.writeHead(303, { location: '/', 'set-cookie': setCookie(redeemed.token, maxAgeS) }).end()
   }
 
-  /** The open event streams by principal id, so a revoked or expired token's end; each removes itself as it closes. */
+  /**
+   * The open event streams and MCP exchanges by principal id, so a revoked or expired token's end; each removes itself
+   * as it closes.
+   */
   const streams = new Map<string, Set<{ principal: Principal; end(): void }>>()
   const stopRevoke = kernel.onRevoke((id) => {
     for (const stream of streams.get(id) ?? []) stream.end()
@@ -420,6 +428,38 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     }
   }
 
+  /** Counts `res` among the open streams of `principal`, which its token's end destroys, until it closes. */
+  function track(res: ServerResponse, principal: Principal) {
+    const open = streams.get(principal.id) ?? new Set()
+    streams.set(principal.id, open)
+    const stream = { principal, end: () => res.destroy() }
+    open.add(stream)
+    res.on('close', () => {
+      open.delete(stream)
+      if (!open.size) streams.delete(principal.id)
+    })
+  }
+
+  /**
+   * An external agent's MCP request. Only an agent's token opens it, never the cookie, the launch token or another
+   * kind's: a page of this kernel, or a site posting from the person's browser, must not act as an agent.
+   */
+  async function mcp(req: IncomingMessage, res: ServerResponse) {
+    const why = mcpRefusal(req.socket.remoteAddress, req.headers.host, req.headers.origin)
+    if (why) return failCall(res, 403, 'forbidden', why)
+    const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+    const principal = bearer === undefined ? null : kernel.authenticate(bearer)
+    if (principal?.kind !== 'agent') {
+      res.setHeader('www-authenticate', 'Bearer')
+      return failCall(res, 401, 'forbidden', NO_AGENT_TOKEN)
+    }
+    // A call can wait minutes on the person; its client leaving, or its token revoked, stops it there.
+    const exchange = new AbortController()
+    res.on('close', () => exchange.abort())
+    track(res, principal)
+    await sendFetchResponse(res, await kernel.mcp(toFetchRequest(req, exchange.signal), principal))
+  }
+
   /**
    * The event stream, with the channels `principal` may hear; a page names its tab in `?client=`, and is there for the
    * kernel while the stream is open.
@@ -437,16 +477,11 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
     const disconnect = client ? kernel.connect(client, principal.scopes) : null
-    const open = streams.get(principal.id) ?? new Set()
-    streams.set(principal.id, open)
-    const stream = { principal, end: () => res.destroy() }
-    open.add(stream)
+    track(res, principal)
     req.on('close', () => {
       clearInterval(beat)
       for (const stop of stops) stop()
       disconnect?.()
-      open.delete(stream)
-      if (!open.size) streams.delete(principal.id)
     })
   }
 
@@ -574,9 +609,12 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
         return failCall(res, 403, 'forbidden', '管理通道只接受本机带管理密钥的请求')
       return admin(rest, req, res)
     }
+    if (pathname === '/mcp') return mcp(req, res)
     const given = url.searchParams.get('token')
     if (get && pathname === '/' && given !== null) {
-      if (!kernel.authenticate(given)) return refuse(req, res, BAD_TOKEN)
+      const principal = kernel.authenticate(given)
+      if (!principal) return refuse(req, res, BAD_TOKEN)
+      if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
       res.writeHead(302, { location: '/', 'set-cookie': setCookie(given) }).end()
       return
     }
@@ -591,6 +629,9 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
         return pairingPage(req, res, 200, token === undefined ? undefined : BAD_TOKEN)
       return refuse(req, res, token === undefined ? NO_TOKEN : BAD_TOKEN)
     }
+    // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
+    // channel, and do so from any machine the kernel listens to.
+    if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return

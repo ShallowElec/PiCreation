@@ -62,6 +62,37 @@ describe('the tokens and pair CLI', () => {
     expect(((await res.json()) as Session).principal).toEqual({ name: '平板', kind: 'person', scopes })
   })
 
+  it('creates an agent’s token, with the tier and allowance asked, that opens /mcp', async () => {
+    const printed: string[] = []
+    const flags = ['--kind', 'agent', '--scopes', 'view,edit', '--allowance', '5CNY', '--expires', 'never']
+    await tokensCommand(['create', '--data', join(dir, 'data'), '--name', 'Claude', ...flags], (line) => printed.push(line))
+    expect(kernel.authenticate(printed[0]!)).toMatchObject({
+      kind: 'agent',
+      scopes: ['view', 'edit'],
+      limits: { allowance: { amount: 5, currency: 'CNY' } },
+    })
+    const res = await fetch(`http://127.0.0.1:${server.port}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${printed[0]}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-11-25',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    })
+    expect(res.status).toBe(200)
+  })
+
+  it.each([
+    ['a role beside the kind', ['--role', 'editor', '--scopes', 'view']],
+    ['scopes of no tier', ['--scopes', 'edit']],
+    ['an allowance with no currency', ['--scopes', 'view', '--allowance', '5']],
+  ])('refuses to make an agent’s token with %s', async (_, flags) => {
+    const argv = ['create', '--data', join(dir, 'data'), '--name', 'Claude', '--kind', 'agent', '--expires', '1d', ...flags]
+    await expect(tokensCommand(argv, () => undefined)).rejects.toThrow(/tokens create --data|--allowance takes/)
+  })
+
   it('prints a pairing code that a browser redeems for a device with the scopes asked', async () => {
     const printed: string[] = []
     await pairCommand(['--data', join(dir, 'data'), '--scopes', 'sites', '--expires', 'never'], (line) => printed.push(line))

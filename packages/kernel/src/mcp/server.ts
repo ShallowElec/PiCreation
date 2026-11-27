@@ -1,0 +1,169 @@
+/**
+ * The kernel's MCP server: the registry's tools for the `mcp` audience, called through the dispatcher as the agent
+ * whose token the request carries. The SDK speaks both protocol eras, 2026-07-28 and the stateless 2025-11-25 one, so
+ * each request is answered by a server made for it and nothing is kept between requests but the dispatcher's handles
+ * and tasks. Who may reach it is decided before: `mcpRefusal` here, the token in `http.ts`.
+ */
+import type { Actor } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
+import {
+  createMcpHandler,
+  localhostAllowedHostnames,
+  localhostAllowedOrigins,
+  Server,
+  validateHostHeader,
+  validateOriginHeader,
+  type CallToolResult,
+  type Tool,
+} from '@modelcontextprotocol/server'
+import { isLoopback } from '../admin'
+import type { Principal, Scope as TokenScope } from '../shared/auth'
+import { KernelError } from '../shared/rpc'
+import type { Dispatcher, Scope, Tier } from '../tools/dispatcher'
+import type { JsonSchema, ToolDef, ToolRegistry } from '../tools/registry'
+
+export interface McpOptions {
+  /** The app's version, which the server names itself with. */
+  version: string
+  registry: Pick<ToolRegistry, 'get' | 'list' | 'schema'>
+  dispatcher: Pick<Dispatcher, 'call' | 'taskTurn'>
+  /** The page an external agent's calls are for, which questions go to: the one focused last; none with no page there. */
+  client(): string | undefined
+  /** What `actor` has spent in the open project, its runs under way included, which its allowance is weighed against. */
+  spent(actor: Actor): Cost[]
+  /** Hears a request the SDK refused or an error it met outside a call, for the log. */
+  warn(message: string): void
+}
+
+export interface Mcp {
+  /** Answers one request of the agent `principal`, whose token the caller has checked. */
+  fetch(request: Request, principal: Principal): Promise<Response>
+  /** Ends the exchanges under way. */
+  close(): Promise<void>
+}
+
+/** The scopes each tier needs, all of them: a token with fewer is of the tier below. */
+const TIERS: [Tier, TokenScope[]][] = [
+  ['run', ['view', 'edit', 'run']],
+  ['edit', ['view', 'edit']],
+  ['read', ['view']],
+]
+
+/** How far an agent's token lets it go, by its scopes; null for one that may not even look at the project. */
+const tierOf = (scopes: readonly TokenScope[]): Tier | null =>
+  TIERS.find(([, needs]) => needs.every((scope) => scopes.includes(scope)))?.[0] ?? null
+
+/**
+ * Why a request to `/mcp` from `peer` with these `Host` and `Origin` headers is turned away, before its token is
+ * read; null lets it on. Only this machine may call, a page of any site in its browser included: the Host check stops
+ * a site that rebinds its name to 127.0.0.1, and the Origin check one that posts from the person's browser. The Host's
+ * port is not checked, so a tunnel that forwards another port to the kernel's still works.
+ */
+export function mcpRefusal(peer: string | undefined, host: string | undefined, origin: string | undefined): string | null {
+  if (!isLoopback(peer)) return 'MCP 只接受本机的请求'
+  if (!validateHostHeader(host, localhostAllowedHostnames()).ok) return 'MCP 请求的 Host 必须是本机地址'
+  if (!validateOriginHeader(origin, localhostAllowedOrigins()).ok) return 'MCP 不接受来自网页的请求'
+  return null
+}
+
+/** What every tool is offered beside its own input, unless it has a field of that name. */
+const TASK = 'task'
+const TASK_FIELD = {
+  type: 'string',
+  description: 'The handle start_task gave, such as t1: what this call changes undoes with the rest of that task.',
+}
+
+function listed(def: ToolDef, schema: JsonSchema): Tool {
+  const inputSchema = schema.properties?.[TASK] ? schema : { ...schema, properties: { ...schema.properties, [TASK]: TASK_FIELD } }
+  return {
+    name: def.name,
+    title: def.title,
+    description: def.description,
+    inputSchema: inputSchema as Tool['inputSchema'],
+    // Each hint is given either way: left out, MCP takes a tool as destructive and open to the world.
+    annotations: {
+      readOnlyHint: def.effect === 'read',
+      destructiveHint: def.effect === 'destructive',
+      idempotentHint: false,
+      openWorldHint: def.effect === 'run',
+    },
+  }
+}
+
+const NO_VIEW = '这个 Agent 令牌不能查看项目'
+
+export function mcpHandler(options: McpOptions): Mcp {
+  const { registry, dispatcher } = options
+
+  function serverFor(principal: Principal, tier: Tier): Server {
+    const actor: Actor = `external:${principal.id}`
+    const cap = principal.limits?.allowance
+    const scope: Scope = { audience: 'mcp', tier, ...(cap ? { allowance: { cap, used: () => options.spent(actor) } } : {}) }
+    const server = new Server({ name: 'picreation', version: options.version }, { capabilities: { tools: {} } })
+    server.setRequestHandler('tools/list', () => ({
+      tools: registry.list('mcp').map((def) => listed(def, registry.schema(def))),
+    }))
+    server.setRequestHandler('tools/call', async ({ params }, ctx): Promise<CallToolResult> => {
+      const def = registry.get(params.name)
+      const given = params.arguments ?? {}
+      const own = def !== undefined && registry.schema(def).properties?.[TASK] !== undefined
+      const { [TASK]: task, ...rest } = given
+      let turn: string | undefined
+      if (!own && task !== undefined) {
+        try {
+          turn = dispatcher.taskTurn(actor, String(task))
+        } catch (error) {
+          // Said to the model as a tool's own refusal is, so it starts a task or looks again.
+          if (!(error instanceof KernelError)) throw error
+          return { content: [{ type: 'text', text: error.message }], isError: true }
+        }
+      }
+      const progressToken = ctx.mcpReq._meta?.progressToken
+      let step = 0
+      const client = options.client()
+      const result = await dispatcher.call(
+        params.name,
+        own ? given : rest,
+        {
+          actor,
+          ...(client === undefined ? {} : { client }),
+          ...(turn === undefined ? {} : { turn }),
+          signal: ctx.mcpReq.signal,
+          progress(message) {
+            if (progressToken === undefined) return
+            ctx.mcpReq
+              .notify({ method: 'notifications/progress', params: { progressToken, progress: ++step, message } })
+              .catch((error: unknown) => options.warn(`MCP: could not send the progress of ${params.name}: ${String(error)}`))
+          },
+        },
+        scope,
+      )
+      return {
+        content: [
+          { type: 'text', text: result.text },
+          ...(result.images ?? []).map(({ mime, data }) => ({ type: 'image' as const, data, mimeType: mime })),
+        ],
+        ...(result.isError ? { isError: true } : {}),
+      }
+    })
+    return server
+  }
+
+  const handler = createMcpHandler(
+    ({ authInfo }) => {
+      const principal = authInfo?.extra?.['principal'] as Principal | undefined
+      const tier = principal && tierOf(principal.scopes)
+      if (!principal || !tier) throw new Error('an MCP request reached the server without its agent')
+      return serverFor(principal, tier)
+    },
+    { onerror: (error) => options.warn(`MCP: ${error.message}`) },
+  )
+  return {
+    fetch(request, principal) {
+      if (!tierOf(principal.scopes)) return Promise.resolve(Response.json({ error: NO_VIEW, code: 'forbidden' }, { status: 403 }))
+      // The token itself stays here: the SDK is handed who holds it.
+      return handler.fetch(request, { authInfo: { token: '', clientId: principal.id, scopes: principal.scopes, extra: { principal } } })
+    },
+    close: () => handler.close(),
+  }
+}
