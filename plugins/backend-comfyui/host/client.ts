@@ -9,7 +9,7 @@ import { basename } from 'node:path'
 import type { CancelSignal, Progress } from '@picreation/plugin-api'
 import type { Graph } from './workflows.ts'
 
-/** A picture a workflow made, where the server keeps it. */
+/** A file a workflow made, a picture or a video, where the server keeps it. */
 export interface Image {
   filename: string
   subfolder: string
@@ -30,7 +30,8 @@ export interface Follow {
 }
 
 interface History {
-  outputs?: Record<string, { images?: Image[] }>
+  /** ComfyUI's own nodes list videos under `images` too (with `animated`); VideoHelperSuite's lists them under `gifs`. */
+  outputs?: Record<string, { images?: Image[]; gifs?: Image[] }>
   status?: { status_str?: string; messages?: [string, Record<string, unknown>][] }
 }
 
@@ -143,11 +144,11 @@ export class Comfy {
     }
   }
 
-  /** Writes a picture the server made to `file`. */
+  /** Writes a picture or video the server made to `file`. */
   async download(image: Image, file: string): Promise<void> {
     const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder, type: image.type })
     const response = await fetch(`${this.base}/view?${query}`)
-    if (!response.ok) throw new Error(`无法从 ComfyUI 取回图片 ${basename(image.filename)}（HTTP ${response.status}）`)
+    if (!response.ok) throw new Error(`无法从 ComfyUI 取回文件 ${basename(image.filename)}（HTTP ${response.status}）`)
     await writeFile(file, Buffer.from(await response.arrayBuffer()))
   }
 
@@ -235,7 +236,7 @@ export class Comfy {
   }
 }
 
-/** The pictures a finished workflow made; it rejects with ComfyUI's reason when the workflow failed. */
+/** The pictures and videos a finished workflow made; it rejects with ComfyUI's reason when the workflow failed. */
 function imagesOf(entry: History): Image[] {
   if (entry.status?.status_str === 'error') {
     const messages = entry.status.messages ?? []
@@ -243,7 +244,7 @@ function imagesOf(entry: History): Image[] {
     if (failed) throw new Error(`ComfyUI 运行失败（${String(failed['node_type'])}）：${String(failed['exception_message']).trim()}`)
     throw new Error(messages.some(([type]) => type === 'execution_interrupted') ? 'ComfyUI 中断了这次运行' : 'ComfyUI 运行失败')
   }
-  const images = Object.values(entry.outputs ?? {}).flatMap((o) => o.images ?? [])
+  const images = Object.values(entry.outputs ?? {}).flatMap((o) => [...(o.images ?? []), ...(o.gifs ?? [])])
   // A workflow that saves its pictures may preview steps on the way; what it saved is what it made.
   const saved = images.filter((i) => i.type === 'output')
   return saved.length ? saved : images
