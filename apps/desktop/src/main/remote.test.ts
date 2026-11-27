@@ -18,6 +18,7 @@ const PENDING: PendingConsent = {
   added: [{ key: 'process', text: '在本机运行程序', reason: '运行程序' }],
   notices: ['未经目录审查'],
 }
+const LAUNCH = { url: 'http://127.0.0.1:47600/mcp', node: '/opt/node/bin/node', cli: '/opt/kernel/dist/cli.js', dataDir: '/home/a/data' }
 
 /** What the dialog at `call` described. */
 const shown = (call = 0) => (ask.mock.calls[call]?.[0] as { detail: string }).detail
@@ -35,7 +36,9 @@ function calls(served: RemoteState) {
     if (name === 'plugins.pending') return Promise.resolve(PENDING)
     made.push([name, ...args])
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
-    return Promise.resolve(name === 'tokens.create' ? { principal: {}, token: 'pc_a_b' } : { code: '123456', expiresAt: 1, urls: [] })
+    return Promise.resolve(
+      name === 'tokens.create' ? { principal: {}, token: 'pc_a_b', mcp: LAUNCH } : { code: '123456', expiresAt: 1, urls: [] },
+    )
   })
   return { access: security(admin as never, () => null), made }
 }
@@ -107,7 +110,7 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
 
 it.each([
   ['its allowance', { allowance: { amount: 5, currency: 'USD' } }, '花费上限为 5 USD'],
-  ['that it has none', undefined, '没有花费上限'],
+  ['that it asks before every spend when it has none', undefined, '每次花钱都会先问你'],
 ])('asking for an agent token that may run says %s', async (_, limits, words) => {
   ask.mockResolvedValue(CANCEL)
   const { access } = calls(OFF)
@@ -115,11 +118,36 @@ it.each([
   expect(shown()).toContain(words)
 })
 
+it.each([
+  ['says', true],
+  ['does not say', false],
+])('asking for an agent token %s that its client may confirm in its own window, as it was asked', async (_, elicit) => {
+  ask.mockResolvedValue(CANCEL)
+  const { access } = calls(OFF)
+  await access.createToken({
+    name: 'Claude',
+    kind: 'agent',
+    scopes: ['view', 'edit'],
+    ttlDays: null,
+    ...(elicit && { limits: { elicit } }),
+  })
+  expect(shown().includes('客户端在它自己的界面里确认')).toBe(elicit)
+})
+
 it('once allowed, asks the kernel for a code that lasts the days given', async () => {
   ask.mockResolvedValue(ALLOW)
   const { access, made } = calls(ON)
   await access.pair({ role: 'editor', ttlDays: 7 })
   expect(made).toEqual([['pair.start', { role: 'editor', ttlMs: 7 * 24 * 60 * 60 * 1000 }]])
+})
+
+it('once allowed, hands the page the agent token and how its MCP client reaches the kernel, and not the principal', async () => {
+  ask.mockResolvedValue(ALLOW)
+  const { access } = calls(OFF)
+  expect(await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })).toEqual({
+    token: 'pc_a_b',
+    mcp: LAUNCH,
+  })
 })
 
 it('once allowed, lets the plugin run with only its id, after listing what its new version adds', async () => {

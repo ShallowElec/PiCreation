@@ -13,6 +13,7 @@ import { Agent } from './Agent'
 import { ComponentList } from './Components'
 import { DownloadList } from './Downloads'
 import { Engine } from './Engine'
+import { ExternalAgents } from './ExternalAgents'
 import { General } from './General'
 import { Keys } from './Keys'
 import { Models } from './Models'
@@ -89,6 +90,13 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: 'Agent',
     intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
     Component: Agent,
+  },
+  {
+    id: 'external-agents',
+    group: '扩展',
+    name: '外部 Agent',
+    intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
+    Component: ExternalAgents,
   },
   {
     id: 'plugins',

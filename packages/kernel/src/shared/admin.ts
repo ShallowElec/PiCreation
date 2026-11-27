@@ -24,6 +24,18 @@ export const tokenRequestSchema = z
 export type TokenRequest = z.output<typeof tokenRequestSchema>
 
 /**
+ * How an MCP client reaches the kernel, every path absolute: over HTTP at `url`, which moves when the kernel starts
+ * again on another port, or over stdio by running `<node> <cli> mcp --data <dataDir>`, which finds the kernel in its
+ * data folder wherever it listens.
+ */
+export interface McpLaunch {
+  url: string
+  node: string
+  cli: string
+  dataDir: string
+}
+
+/**
  * A pairing code for a device: a role's preset scopes or the scopes named, such as `['sites']` for the browser
  * extension, and how long the device's token works once the code is redeemed, in ms (null: for good).
  */
@@ -88,8 +100,11 @@ const pluginId = z.strictObject({ id: z.string() })
 
 // The scope is never checked here: whoever holds the admin secret is the owner at this machine.
 export const ADMIN_CALLS = {
-  /** Makes a token; the token is in this answer only and never stored. */
-  'tokens.create': call('manage', tokenRequestSchema).returns<{ principal: Principal; token: string }>(),
+  /**
+   * Makes a token; the token is in this answer only and never stored. An agent's comes with how its MCP client reaches
+   * the kernel, when the kernel knows (the CLI serving it does).
+   */
+  'tokens.create': call('manage', tokenRequestSchema).returns<{ principal: Principal; token: string; mcp?: McpLaunch }>(),
   'tokens.list': call('manage').returns<Principal[]>(),
   'tokens.revoke': call('manage', z.strictObject({ id: z.string() })).returns(),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */

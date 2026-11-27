@@ -1,15 +1,19 @@
 import type { KernelParts } from '../parts'
-import type { ADMIN_CALLS } from '../shared/admin'
+import type { ADMIN_CALLS, McpLaunch } from '../shared/admin'
 import { ROLES } from '../shared/auth'
 import type { Handlers } from '../shared/rpc'
 
-/** `saved` waits for the open project's last save, if a project is open. */
+/** `saved` waits for the open project's last save, if a project is open; `mcpLaunch` is `KernelOptions.mcpLaunch`. */
 export function adminRoutes(
   { plugins, principals, projects, remote }: KernelParts,
   saved: () => Promise<void>,
+  mcpLaunch?: () => McpLaunch,
 ): Handlers<typeof ADMIN_CALLS> {
   return {
-    'tokens.create': (request) => principals.create(request),
+    async 'tokens.create'(request) {
+      const made = await principals.create(request)
+      return request.kind === 'agent' && mcpLaunch ? { ...made, mcp: mcpLaunch() } : made
+    },
     'tokens.list': () => principals.list(),
     'tokens.revoke': ({ id }) => principals.revoke(id),
     'pair.start': (request) => ({

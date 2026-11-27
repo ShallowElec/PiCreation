@@ -38,6 +38,33 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
   }
 })
 
+it.each([
+  ['an agent’s token with how its MCP client reaches the kernel', 'agent', true],
+  ['a person’s token alone', 'person', false],
+] as const)('answers making %s', async (_, kind, withLaunch) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const launch = {
+    url: 'http://127.0.0.1:47600/mcp',
+    node: '/opt/node/bin/node',
+    cli: '/opt/kernel/dist/cli.js',
+    dataDir: join(dir, 'data'),
+  }
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    backend: 'fake',
+    mcpLaunch: () => launch,
+  })
+  try {
+    const made = (await kernel.admin('tokens.create', [{ name: 'Claude', kind, scopes: ['view'], ttlMs: null }])) as { mcp?: unknown }
+    expect(made.mcp).toEqual(withLaunch ? launch : undefined)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('keeps the agent preferences saved, and refuses a prompt while no provider is logged in', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' }
