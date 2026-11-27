@@ -6,7 +6,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { fit, toWorld, type Camera, type Rect, type Viewport } from './camera'
-import { bounds } from './geometry'
+import { bounds, orderGroups } from './geometry'
 import type { View } from './view'
 
 /** The parts of the view navigation moves and listens to. */
@@ -41,21 +41,6 @@ function apart(from: Camera, to: Camera, view: Viewport): boolean {
   const middle = { x: view.w / 2, y: view.h / 2 }
   const [a, b] = [toWorld(from, middle), toWorld(to, middle)]
   return Math.abs(a.x - b.x) * to.z >= view.w / 2 || Math.abs(a.y - b.y) * to.z >= view.h / 2
-}
-
-/**
- * The frames in reading order: in rows from the top, a frame starting within half its height of a row's first frame
- * joining that row, and each row from the left.
- */
-export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
-  const rows: T[][] = []
-  for (const frame of [...frames].sort((a, b) => a.y - b.y)) {
-    const row = rows.at(-1)
-    const first = row?.[0]
-    if (row && first && frame.y - first.y <= Math.min(first.h, frame.h) / 2) row.push(frame)
-    else rows.push([frame])
-  }
-  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x))
 }
 
 const contains = (r: Rect, p: { x: number; y: number }) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h

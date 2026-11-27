@@ -27,6 +27,7 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
 import { STEP_KINDS, newEdit, stepSchema, type Step } from '../shared/steps'
+import { tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
@@ -171,7 +172,13 @@ const connectInput = z.object({
 const ALIGNMENTS = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const satisfies readonly Alignment[]
 
 const arrangeInput = z.object({
-  items: z.array(pictureOrFrame).min(1).describe('Pictures; a frame only to rename it.'),
+  items: z.array(pictureOrFrame).min(1).describe('Pictures; a frame only to tidy or rename it.'),
+  tidy: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Lays the items out again without overlaps, as tidying on the canvas does: pictures joined by lines left to right along them, the rest in rows in reading order. A frame among them moves with what is in it; one frame alone has what is in it tidied.',
+    ),
   move: z.object({ x: z.number(), y: z.number() }).optional().describe('Moves the items together so the box around them starts here.'),
   align: z.enum(ALIGNMENTS).optional(),
   distribute: z.enum(['horizontal', 'vertical']).optional().describe('Equal gaps between three or more items.'),
@@ -432,20 +439,20 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'arrange',
     title: '整理',
     description:
-      'Moves, aligns or spaces out pictures, groups them into a named frame, or renames one picture or frame. What is given is done in that order.',
+      'Tidies, moves, aligns or spaces out pictures, groups them into a named frame, or renames one picture or frame. What is given is done in that order.',
     effect: 'edit',
     input: arrangeInput,
     source: 'builtin',
     targets: ({ items }) => items,
-    async run({ items, move, align, distribute, frame, rename }, ctx) {
-      if (!move && !align && !distribute && !frame && rename === undefined)
-        throw new KernelError('invalid', 'Say what to do: move, align, distribute, frame or rename.')
+    async run({ items, tidy, move, align, distribute, frame, rename }, ctx) {
+      if (!tidy && !move && !align && !distribute && !frame && rename === undefined)
+        throw new KernelError('invalid', 'Say what to do: tidy, move, align, distribute, frame or rename.')
       const doc = ctx.session.bus.document
       if (rename !== undefined && items.length !== 1) throw new KernelError('invalid', 'rename takes one item.')
       if (distribute && items.length < 3) throw new KernelError('invalid', 'distribute takes three or more pictures.')
       const frames = items.filter((id) => readFrame(doc.nodes[id]))
       if (frames.length && (move || align || distribute || frame))
-        throw new KernelError('invalid', `${frames.map((id) => handleOf(ctx, id)).join(', ')}: a frame can only be renamed here.`)
+        throw new KernelError('invalid', `${frames.map((id) => handleOf(ctx, id)).join(', ')}: a frame can only be tidied or renamed here.`)
       const done: string[] = []
       const rects = () =>
         items.flatMap((id) => {
@@ -458,6 +465,23 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         done.push(what)
       }
       for (const id of items) if (!frames.includes(id)) pictureOf(ctx, id)
+      if (tidy) {
+        // As the page picks what to tidy: one frame's pictures, as its bar's 整理分组 does, else the items, as ⇧T does.
+        const lone = frames.length === 1 && items.length === 1 ? frames[0] : undefined
+        const moves = tidyMoves(doc, lone === undefined ? { ids: items } : { frame: lone })
+        if (!moves)
+          throw new KernelError(
+            'refused',
+            'Not tidied: it would move pictures into or out of a frame. A frame too small to hold its pictures tidied must be made larger first.',
+          )
+        // What a frame carries along is read with the frame: no read tool lists it all, and the bus refuses the move
+        // if the person changed any of it since the agent read the items. The agent has now seen where it went.
+        moveTo(moves, moves.length ? 'tidied' : 'already tidy')
+        ctx.handles.saw(
+          moves.map((m) => m.id),
+          ctx.session.bus.rev,
+        )
+      }
       if (move) {
         const box = bounds(rects().map((r) => r.rect))!
         moveTo(

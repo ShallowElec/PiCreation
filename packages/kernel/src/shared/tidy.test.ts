@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { membersOf } from '@picreation/kernel/shared/frame'
-import type { Rect } from './camera'
-import { cardRect, intersects } from './geometry'
+import { membersOf, type Box as Rect } from './frame'
+import { cardRect, intersects } from './layout'
 import { tidy, tidyMoves, type Move } from './tidy'
 
 /** A small deterministic generator (mulberry32), so each seed is the same layout on every run. */

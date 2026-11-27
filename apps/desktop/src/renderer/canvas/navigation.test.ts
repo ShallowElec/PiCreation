@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Camera, Rect } from './camera'
-import { HISTORY_LIMIT, Navigation, orderGroups, SETTLE_MS, type NavigableView } from './navigation'
+import { orderGroups } from './geometry'
+import { HISTORY_LIMIT, Navigation, SETTLE_MS, type NavigableView } from './navigation'
 
 /**
  * A view which records what it was asked to do. Its glides land at once, or with `later` stop halfway until `land()`,
