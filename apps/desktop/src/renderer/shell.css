@@ -5308,12 +5308,14 @@ input.frame-name {
 
   /* A finger needs 44 px to hit what it aims at. */
   .bar-dock :is(.chip, .detail-tab, .menu-item, .bar-results button),
+  .selection-bar .menu-item,
   .settings-nav button {
     min-height: 44px;
   }
 
   .bar-dock .icon-button,
   .bar-dock .icon-button.small,
+  .selection-bar .icon-button,
   .unfold .icon-button,
   .settings-close .icon-button {
     width: 44px;
