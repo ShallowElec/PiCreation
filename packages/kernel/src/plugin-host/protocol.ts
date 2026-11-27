@@ -98,8 +98,11 @@ export type HostMessage =
   | { type: 'log'; level: LogLevel; message: string }
   | { type: 'progress'; call: number; kind: ProgressKind; value: unknown }
   | { type: 'result'; call: number; ok: true; value: unknown }
-  /** `missing`: the plugin registered no such target, so the call never reached its code. */
-  | { type: 'result'; call: number; ok: false; error: string; missing?: true }
+  /**
+   * `missing`: the plugin registered no such target, so the call never reached its code. `code` and `fixes` are those
+   * of the plugin's error (plugin-api's RunError), as it threw them: the kernel checks them before it uses them.
+   */
+  | { type: 'result'; call: number; ok: false; error: string; missing?: true; code?: string; fixes?: unknown[] }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a
    * notification, which gets no answer; the kernel logs it under the plugin if it fails. `call` is the `invoke` the

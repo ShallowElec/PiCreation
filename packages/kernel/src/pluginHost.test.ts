@@ -10,7 +10,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type PluginApiServices } from './pluginApi'
-import { HOST_READS, PluginHost, type HostEvents, type ProcessPermissions } from './pluginHost'
+import { HOST_READS, PluginError, PluginHost, type HostEvents, type ProcessPermissions } from './pluginHost'
 import { permissionFlags, type PermissionPaths } from './pluginPermissions'
 import { DEFAULT_NET } from './workspace'
 
@@ -214,7 +214,8 @@ export function deactivate() { off = true; report(); log('deactivated') }`
   describe('invoke', () => {
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
-     * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was.
+     * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
+     * out of memory with a fix and something that is none.
      */
     const BACKEND = `export function activate(context) {
   context.backends.register({
@@ -222,7 +223,12 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
     onCatalog: () => () => {},
     check: async (request) => ({ ok: true, prompt: request.prompt }),
-    generate: (request, job) => new Promise((resolve) => {
+    generate: (request, job) => request.prompt === 'oom'
+      ? Promise.reject(Object.assign(new Error('显存不足'), {
+          code: 'out_of_memory',
+          fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }, { label: 7 }],
+        }))
+      : new Promise((resolve) => {
       job.submitted({ id: 'j1' })
       job.progress({ fraction: 0.5 })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
@@ -253,6 +259,18 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     ])('answers %s %s with an error naming what is missing', async (target, method, error) => {
       const host = await active()
       await expect(host.invoke(target, method, [{}, {}])).rejects.toThrow(error)
+    })
+
+    it("rejects with the code of the plugin's error and those of its fixes that have the contract's form", async () => {
+      const host = await active()
+      const failed = await host.invoke('backend:b', 'generate', [{ prompt: 'oom' }, {}]).catch((error: unknown) => error)
+      expect(failed).toBeInstanceOf(PluginError)
+      expect(failed).toMatchObject({
+        message: '显存不足',
+        plugin: 'test.c',
+        code: 'out_of_memory',
+        fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }],
+      })
     })
 
     it('passes progress of kind submitted and progress to the caller', async () => {

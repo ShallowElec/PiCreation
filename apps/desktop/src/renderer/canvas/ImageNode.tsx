@@ -29,10 +29,13 @@ import { STATUS_GAP } from './geometry'
 import type { Lod } from './lod'
 import type { Pulse } from './view'
 import { runLabel, statusOf } from './RecipeBar'
+import { RunStatus } from './RunStatus'
 
 export interface NodeActions {
   run(id: string): void
   cancel(id: string): void
+  /** Makes fix `index` of those the picture's failed run lists, and runs it again. */
+  fix(id: string, index: number): void
 }
 
 /** What the status line under a picture says, or null when it shows none: only a recipe has runs to report on. */
@@ -356,7 +359,7 @@ function ImageNodeView({
       {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
         <div className="below" style={{ top: rect.h + STATUS_GAP }}>
-          <span className={`status${said.bad ? ' bad' : ''}`}>{said.text}</span>
+          <RunStatus status={said} run={run} className="status" onFix={(i) => actions.fix(node.id, i)} />
           {busy ? (
             <CancelButton small onClick={() => actions.cancel(node.id)} />
           ) : (

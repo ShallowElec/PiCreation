@@ -1,7 +1,7 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { BackendCatalog, Credentials, LibraryState, LogLevel } from '@picreation/plugin-api'
+import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
 import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError } from './pluginApi'
@@ -84,6 +84,30 @@ export interface HostEvents {
 /** An `invoke` of a target the plugin did not register, such as a command it declares but has no handler for. */
 export class NoTarget extends Error {
   override name = 'NoTarget'
+}
+
+/**
+ * A plugin's call failed with a `code` that says why (plugin-api's RunError), and the fixes it offers that have the
+ * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check.
+ */
+export class PluginError extends Error {
+  override name = 'PluginError'
+  readonly plugin: string
+  readonly code: string
+  readonly fixes: PluginFix[]
+
+  constructor(message: string, plugin: string, code: string, fixes: unknown) {
+    super(message)
+    this.plugin = plugin
+    this.code = code
+    // The plugin's process says what it likes; only the fixes of the form the contract gives are kept.
+    this.fixes = (Array.isArray(fixes) ? fixes : []).filter(
+      (f): f is PluginFix =>
+        typeof f === 'object' &&
+        f !== null &&
+        ['label', 'setting', 'value'].every((key) => typeof (f as Record<string, unknown>)[key] === 'string'),
+    )
+  }
 }
 
 /** How a caller of `invoke` hears of the call while it runs, and calls it off. */
@@ -414,7 +438,14 @@ export class PluginHost {
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
-        else pending?.reject(message.missing ? new NoTarget(message.error) : new Error(message.error))
+        else
+          pending?.reject(
+            message.missing
+              ? new NoTarget(message.error)
+              : typeof message.code === 'string'
+                ? new PluginError(message.error, id, message.code, message.fixes)
+                : new Error(message.error),
+          )
         break
       }
     }

@@ -120,6 +120,11 @@ export async function runSteps(id: string): Promise<void> {
   await api.runSteps(id).catch(failed)
 }
 
+/** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
+export async function applyFix(id: string, index: number): Promise<void> {
+  await api.applyFix(id, index).catch(failed)
+}
+
 /**
  * Starts picture `id` and, around it, one picture for each of `others` with the same name, inputs and recipe, fitted
  * to that model; the new pictures and their lines are one undo step, so undo never leaves one waiting without its
