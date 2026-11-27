@@ -40,7 +40,8 @@ export interface StepCall {
 export interface EngineCall {
   /**
    * 'image-to-image' or 'inpaint' for a `redraw`, which the app checks as it runs one: on `model` or else the recipe's,
-   * with every tile it would draw counted.
+   * with every tile it would draw counted. 'instruct-edit' for one in instruct mode, checked at the size its model
+   * draws the region at.
    */
   task: string
   /** For a redraw, the size of the picture it draws again. */
@@ -75,7 +76,7 @@ export interface RedrawRequest {
   /** A grayscale PNG the input's size: white is redrawn, black kept. Left out, the whole picture. */
   mask?: string
   prompt: string
-  /** How far the redrawn area may move from what is there, 0–1. */
+  /** How far the redrawn area may move from what is there, 0–1; an instruction edit does not use it. */
   strength: number
   /** `null` lets the engine pick one. */
   seed: number | null

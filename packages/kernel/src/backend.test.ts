@@ -626,6 +626,37 @@ describe('Backends', () => {
       expect(boxed.cost?.amount).toBeCloseTo(0.1)
     })
 
+    it('sends an instruction edit the picture as a reference at the model’s nearest size, and costs it as that call', async () => {
+      const cost = { amount: 0.04, currency: 'USD' }
+      const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
+        const file = join(r.dir, 'edited.png')
+        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost }
+      })
+      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true, cost }))
+      const sizes = [
+        { width: 1024, height: 1024 },
+        { width: 1344, height: 768 },
+      ]
+      const backends = editing({ generate, check }, ['instruct-edit'], { name: '编辑器', limits: { sizes } })
+      const picture = { width: 1600, height: 900, data: new Uint8Array(1600 * 900 * 4) }
+      const codec: Codec = {
+        read: async () => ({ width: 1344, height: 768, data: new Uint8Array(1344 * 768 * 4) }),
+        encode: async () => Uint8Array.of(1),
+        resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
+      }
+      const spec = { input: picture, mask: null, prompt: '把天空换成黄昏', seed: 7 }
+      const [made] = await backends.instruct(recipe, undefined, spec, codec, new AbortController().signal, () => {})
+      const checked = await backends.checkInstruct(recipe, undefined, picture, null)
+      const sent = generate.mock.calls.map((c) => c[1])
+      expect(sent.map((r) => [r.task, r.model, r.width, r.height, r.references?.length, r.prompt])).toEqual([
+        ['instruct-edit', 'm', 1344, 768, 1, '把天空换成黄昏'],
+      ])
+      expect([made?.bitmap.width, made?.bitmap.height, made?.cost]).toEqual([1600, 900, cost])
+      expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'instruct-edit', width: 1344, height: 768 })
+      // 1344×768 is fewer pixels than the 1600×900 it edits.
+      expect(checked).toMatchObject({ ok: true, cost, runs: '云端 · 编辑器', note: expect.any(String) as unknown })
+    })
+
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {
       const check = vi.fn(async () => ({ ok: true }))
       const masked = await editing({ check }, ['image-to-image']).checkRedraw(

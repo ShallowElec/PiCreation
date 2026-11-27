@@ -31,7 +31,8 @@
         "text-to-image": { "operation": "generate" },
         "image-to-image": { "operation": "edit" },
         "inpaint": { "operation": "edit" },
-        "references": { "operation": "edit" }
+        "references": { "operation": "edit" },
+        "instruct-edit": { "operation": "edit" }
       }
     },
     {
@@ -59,7 +60,8 @@
         "text-to-image": { "operation": "generate" },
         "image-to-image": { "operation": "edit" },
         "inpaint": { "operation": "edit" },
-        "references": { "operation": "edit" }
+        "references": { "operation": "edit" },
+        "instruct-edit": { "operation": "edit" }
       }
     }
   ],

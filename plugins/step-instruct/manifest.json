@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.step-instruct",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "按描述修改",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "host": "host/index.ts",
+  "contributes": {
+    "editSteps": [
+      {
+        "id": "instruct",
+        "name": "按描述修改",
+        "description": "用一句话说明要怎么改，可以只改涂抹的区域",
+        "hue": 280,
+        "version": 1,
+        "media": ["image"],
+        "needs": ["instruct-edit"],
+        "settings": {
+          "instruction": {
+            "type": "text",
+            "title": "修改要求",
+            "placeholder": "例如：把天空换成黄昏",
+            "required": "请写下要怎么改"
+          },
+          "mask": {
+            "type": "mask",
+            "title": "修改区域",
+            "description": "可选：在图片上涂抹只想修改的区域，按住 Alt 键可擦除；不涂抹则修改整张图片。"
+          },
+          "model": { "type": "model", "title": "模型", "task": "instruct-edit" },
+          "seed": { "type": "seed" },
+          "count": { "type": "count", "title": "张数", "max": 4 }
+        },
+        "defaults": { "instruction": "", "mask": null, "model": "", "seed": null, "count": 1 },
+        "agent": {
+          "description": "Change the picture as an instruction says, optionally only inside a painted region."
+        }
+      }
+    ]
+  }
+}

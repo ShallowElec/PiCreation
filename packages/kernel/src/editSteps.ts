@@ -97,7 +97,7 @@ export interface StepRuns {
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
-  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'task' | 'redraw'>
+  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct'>
   codec: Codec
   /** The file of a project asset; null when the project has none of that id. */
   assetPath(asset: string): string | null
@@ -108,6 +108,8 @@ const ASK_TIMEOUT_MS = 3_000
 const UNRESPONSIVE = '插件无响应'
 /** The tasks `ctx.redraw` runs, which a plan's calls for them are checked as: on the model that runs them, tile by tile. */
 const REDRAWS = new Set(['image-to-image', 'inpaint'])
+/** The task `ctx.redraw` runs in instruct mode, which a plan's calls for it are checked as: at the size it draws. */
+const INSTRUCT = 'instruct-edit'
 
 const size = { width: z.int().positive(), height: z.int().positive(), duration: z.number().positive().optional() }
 /** A runner's plan, as the plugin's process answers it; that process is not trusted to keep to the types. */
@@ -282,9 +284,17 @@ export class EditSteps implements StepRuns {
     const { codec } = this.#d
     const files = runFiles(scope)
     const [input, mask] = await Promise.all([codec.read(readable(files, r.input)), r.mask ? codec.read(readable(files, r.mask)) : null])
-    const recipe = r.model ? { ...scope.recipe, model: r.model } : scope.recipe
-    const spec = { input, mask, prompt: r.prompt, strength: r.strength, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
-    const drawn = await this.#d.backends.redraw(recipe, spec, codec, scope.signal, scope.progress)
+    const ask = { input, mask, prompt: r.prompt, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
+    const drawn =
+      r.mode === 'instruct'
+        ? await this.#d.backends.instruct(scope.recipe, r.model, ask, codec, scope.signal, scope.progress)
+        : await this.#d.backends.redraw(
+            r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
+            { ...ask, strength: r.strength },
+            codec,
+            scope.signal,
+            scope.progress,
+          )
     scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
     scope.signal.throwIfAborted()
     return Promise.all(
@@ -367,13 +377,15 @@ export class EditSteps implements StepRuns {
     try {
       const results = await Promise.all(
         plan.calls.map(async (c) => {
-          if (REDRAWS.has(c.task)) {
-            // As `redraw` runs it: on the call's model or else the recipe's, with the tiles it would draw.
-            const recipe = c.model ? { ...job.recipe, model: c.model } : job.recipe
+          if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
             // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
             let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
             if (mask && (mask.width !== c.width || mask.height !== c.height)) mask = await this.#d.codec.resize(mask, c.width, c.height)
             const region = mask ?? c.region ?? null
+            // As `redraw` runs it: an instruction edit at the size its model draws, any other on the call's model or
+            // else the recipe's, with the tiles it would draw.
+            if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(job.recipe, c.model, c, region)
+            const recipe = c.model ? { ...job.recipe, model: c.model } : job.recipe
             return this.#d.backends.checkRedraw(recipe, c, region, !!region || !!c.masked || c.task === 'inpaint')
           }
           return this.#d.backends.checkTask({
@@ -393,8 +405,15 @@ export class EditSteps implements StepRuns {
         results.flatMap((r, i) => (r.cost ? [{ ...r.cost, amount: r.cost.amount * (plan.calls[i]?.count ?? 1) }] : [])),
       )
       const runs = [...new Set(results.flatMap((r) => (r.runs ? [r.runs] : [])))].join('、')
+      const note = [...new Set(results.flatMap((r) => ('note' in r && r.note ? [r.note] : [])))].join('；')
       return {
-        check: { ...base, costs, ...(refused ? { blocker: refused.reason ?? '后端不能运行这一步' } : {}), ...(runs ? { runs } : {}) },
+        check: {
+          ...base,
+          costs,
+          ...(refused ? { blocker: refused.reason ?? '后端不能运行这一步' } : {}),
+          ...(runs ? { runs } : {}),
+          ...(note ? { note } : {}),
+        },
         output,
       }
     } catch (error) {
