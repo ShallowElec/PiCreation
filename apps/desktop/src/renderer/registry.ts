@@ -13,8 +13,8 @@ import { keymapOf, type KeyBinding } from './keymap'
 import { useStore, type Focus, type Store } from './store'
 
 /**
- * The context keys: `canvas` alone or with `selection` and `edit`, or `review`, `depth` or `library` instead of it;
- * `downloads` while there are any.
+ * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `review`,
+ * `depth` or `library` instead of it; `downloads` while there are any.
  */
 export function whenContext(focus: Focus, downloads: boolean): WhenContext {
   const mode = focus.review
@@ -23,7 +23,7 @@ export function whenContext(focus: Focus, downloads: boolean): WhenContext {
       ? { depth: true }
       : focus.library
         ? { library: true }
-        : { canvas: true, selection: focus.selection, edit: focus.edit }
+        : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
   return { ...mode, downloads }
 }
 

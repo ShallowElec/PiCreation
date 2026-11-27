@@ -3817,12 +3817,67 @@ input.frame-name {
   transform-origin: 0 0;
 }
 
-.mask-brush {
+/* The mask over the picture in the step's colour; the lasso being drawn, a thin line on top. */
+.mask-tool {
+  cursor: crosshair;
+}
+
+.mask-tool.object {
+  cursor: cell;
+}
+
+.mask-paint {
+  display: block;
+  width: 100%;
+  height: 100%;
   opacity: 0.55;
   mix-blend-mode: screen;
   filter: sepia(1) hue-rotate(250deg) saturate(3);
-  cursor: crosshair;
   border-radius: calc(10px * min(1, var(--inv) * 2));
+}
+
+.mask-lasso {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mask-lasso polygon {
+  fill: oklch(0.8 0.12 305 / 0.18);
+  stroke: oklch(0.92 0.06 305);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.mask-modes {
+  position: relative;
+  display: flex;
+  gap: 4px;
+}
+
+.mask-modes .icon-button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+/*
+ * Each hint opens from the row's left edge rather than over its own button, so the panel's scrolling body cuts off
+ * none of them, nor scrolls sideways for one that would reach past its right edge.
+ */
+.mask-modes .icon-button {
+  position: static;
+}
+
+.mask-modes [data-tip]::after {
+  left: 0;
+  transform: translate(0, 4px);
+}
+
+.mask-modes [data-tip]:hover::after {
+  transform: translate(0, 0);
 }
 
 .pad-handles {

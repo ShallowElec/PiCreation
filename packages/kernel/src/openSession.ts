@@ -37,6 +37,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
       steps: parts.steps,
+      // A selection answers the page's call; nothing cancels it, and it reports no progress.
+      task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
       newRecipe: () => defaultRecipe(parts.settings(), backends.info()),
       provenance: (job) => {
         const made = backends.provenance(job)

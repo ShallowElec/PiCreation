@@ -19,7 +19,9 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * continues a video; `text-to-audio` makes sound; `instruct-edit` changes the picture in `GenerateRequest.references`
  * as the prompt says, as models that edit from an instruction take it. The rest work on the files in
  * `GenerateRequest.media`: `remove-background` cuts the subject out of a picture, onto transparency; `segment` makes a
- * mask (white is the object) of the object at `params.points`, each `{ x, y, include }` in the picture's pixels;
+ * mask (white is the object) of the object at `params.points`, each `{ x, y, include }` in the picture's pixels. Each
+ * click of an object selection asks `segment` again with all the object's points, and the app keeps nothing between
+ * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
  * video sound that fits it; `text-to-speech` speaks the prompt.
  */

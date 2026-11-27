@@ -184,6 +184,37 @@ test('dragging a step card before another reorders the steps and undo puts them 
   }
 })
 
+test('clicking an object in a redraw step fills the mask', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.veil')).toHaveCount(0)
+    await picture.dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
+    const status = window.locator('.step-panel .bar-status')
+    await expect(status).toHaveText('尚未涂抹需要重绘的区域')
+    await window.locator('.step-panel').getByRole('button', { name: '点选物体' }).click()
+    const tool = window.locator('.mask-tool')
+    const box = await tool.boundingBox()
+    if (!box) throw new Error('the mask tool is not on screen')
+    await tool.click({ position: { x: box.width / 2, y: box.height / 2 } })
+    // The fake backend selects a disc around the click: the middle is in the mask, a corner is not.
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    const shade = (at: 'middle' | 'corner') =>
+      tool.locator('canvas').evaluate((el: HTMLCanvasElement, where) => {
+        const x = where === 'middle' ? el.width / 2 : 1
+        const y = where === 'middle' ? el.height / 2 : 1
+        return el.getContext('2d')?.getImageData(x, y, 1, 1).data[0]
+      }, at)
+    expect([await shade('middle'), await shade('corner')]).toEqual([255, 0])
+  } finally {
+    await app.close()
+  }
+})
+
 test('undo brings back a deleted picture', async () => {
   const app = await launch()
   try {
