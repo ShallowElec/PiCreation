@@ -9,17 +9,8 @@
   },
   "capabilities": {
     "net": {
-      "hosts": [
-        "*.huggingface.co",
-        "*.hf.co",
-        "*.pypi.org",
-        "*.pythonhosted.org",
-        "download.pytorch.org",
-        "download-r2.pytorch.org",
-        "*.github.com",
-        "*.githubusercontent.com"
-      ],
-      "reason": "安装 Python 环境及其依赖，并下载单文件模型所需的配置"
+      "hosts": ["*.huggingface.co", "*.hf.co"],
+      "reason": "下载单文件模型所需的配置"
     },
     "process": { "reason": "在 Python 环境中运行 Diffusers" },
     "fs": { "read": ["models"], "reason": "加载模型库中的模型" }
@@ -30,6 +21,16 @@
       {
         "id": "diffusers",
         "name": "Diffusers 本地引擎"
+      }
+    ],
+    "pythonEnvs": [
+      {
+        "id": "diffusers",
+        "name": "Diffusers 运行环境",
+        "note": "PyTorch 与 Hugging Face diffusers，安装后约占 5.5 GB",
+        "project": "python/",
+        "python": "3.12",
+        "torch": true
       }
     ]
   }

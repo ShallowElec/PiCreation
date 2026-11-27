@@ -51,6 +51,6 @@ export function explain(code: string, message: string): string {
   if (code === 'out_of_memory') return `显存不足：请减小尺寸，或关闭其他占用显卡的程序后重试（${message}）`
   if (code === 'model') return `无法加载模型：${message}`
   if (code === 'lora') return `无法加载 LoRA：${message}`
-  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 引擎」中重新安装 Diffusers 运行环境'
+  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 组件」中修复「Diffusers 运行环境」'
   return message
 }

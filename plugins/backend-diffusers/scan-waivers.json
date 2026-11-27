@@ -1,12 +1,12 @@
 [
   {
-    "rule": "process-or-socket",
-    "file": "host/env.ts",
-    "reason": "Runs uv sync --frozen on the plugin's hashed lock and nvidia-smi itself, until #162 moves them onto the kernel's Python environments and GPU probe."
+    "rule": "undeclared-host",
+    "file": "python/pyproject.toml",
+    "reason": "The PyTorch indexes the project resolves against: the kernel builds the manifest's pythonEnvs from this project and connects to these hosts itself; the plugin's process never does."
   },
   {
-    "rule": "process-or-socket",
-    "file": "host/server.ts",
-    "reason": "Runs the plugin's Python server itself, until #162 moves it onto the kernel's process service."
+    "rule": "undeclared-host",
+    "file": "python/uv.lock",
+    "reason": "Where the locked packages come from: the kernel installs the manifest's pythonEnvs from this lock and connects to these hosts itself; the plugin's process never does."
   }
 ]

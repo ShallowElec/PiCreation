@@ -2,12 +2,13 @@
   "name": "@picreation/plugin-backend-diffusers",
   "version": "0.1.0",
   "private": true,
-  "description": "Makes pictures with Hugging Face diffusers on the local GPU, in a Python environment it installs with uv, from the models in the app's library.",
+  "description": "Makes pictures with Hugging Face diffusers on the local GPU, in the Python environment the kernel builds from its lock, from the models in the app's library.",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
+    "@picreation/kernel": "workspace:*",
     "@picreation/plugin-api": "workspace:*",
     "@types/node": "^26.6.6",
     "typescript": "catalog:"

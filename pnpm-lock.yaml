@@ -430,6 +430,9 @@ importers:
 
   plugins/backend-diffusers:
     devDependencies:
+      '@picreation/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
       '@picreation/plugin-api':
         specifier: workspace:*
         version: link:../../packages/plugin-api
