@@ -39,6 +39,16 @@ export interface NodeActions {
 /** What the status line under a picture says, or null when it shows none: only a recipe has runs to report on. */
 export const statusLine = (p: ImageParams, run: RunState | undefined, fresh: Freshness) => (p.recipe ? statusOf(run, fresh) : null)
 
+/**
+ * Whether picture `asset` of `p` is one a step left see-through, such as 去背景 onto transparency, so it shows over a
+ * checkerboard instead of the card's dark. Told by the step that made it having `background: 'transparent'`: the page
+ * does not decode pictures to look for alpha.
+ */
+export function seeThrough(p: ImageParams, asset: string | undefined): boolean {
+  if (!asset?.endsWith('.png')) return false
+  return Object.values(p.outputs).some((o) => o.asset === asset && o.made.step.settings['background'] === 'transparent')
+}
+
 /** A line being dragged onto this picture: the socket it would land on, and why each role cannot be taken. */
 export interface DropZones {
   zone: Role
@@ -251,7 +261,7 @@ function ImageNodeView({
   })
 
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}`,
     'data-node': node.id,
     style,
     onPointerEnter: () => setHovered(true),

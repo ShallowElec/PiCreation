@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.step-background",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "去背景",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "host": "host/index.ts",
+  "contributes": {
+    "editSteps": [
+      {
+        "id": "remove-background",
+        "name": "去背景",
+        "description": "把主体抠出来，背景换成透明或纯色",
+        "hue": 170,
+        "version": 1,
+        "media": ["image"],
+        "needs": ["remove-background"],
+        "settings": {
+          "model": { "type": "model", "title": "模型", "task": "remove-background" },
+          "background": {
+            "type": "choice",
+            "title": "背景",
+            "options": [
+              { "value": "transparent", "title": "透明" },
+              { "value": "white", "title": "白色" },
+              { "value": "black", "title": "黑色" }
+            ]
+          }
+        },
+        "defaults": { "model": "", "background": "transparent" },
+        "agent": {
+          "description": "Cut the subject out of the picture, leaving a transparent or plain background."
+        }
+      }
+    ]
+  }
+}
