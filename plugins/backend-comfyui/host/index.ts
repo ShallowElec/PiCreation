@@ -7,6 +7,7 @@
  */
 import { randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type {
   Backend,
@@ -33,6 +34,17 @@ const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
 /** An imported workflow's model id is this, then its file's path. */
 const WORKFLOW = 'workflow:'
+/**
+ * The device types whose `torch_vram_total` in `/system_stats` is what torch reserves there; for `cpu` and `mps` it is
+ * the machine's RAM, and under DirectML a fixed placeholder.
+ */
+const RESERVING = new Set(['cuda', 'mlu', 'npu', 'xpu'])
+/** How often ComfyUI is asked what it holds while it frees its memory. */
+const FREE_POLL_MS = 250
+/** How long ComfyUI may take to free its memory, short of the kernel's 30 s, so the log says why it was stopped. */
+const FREE_WAIT_MS = 25_000
+/** At or under this ComfyUI holds no model, so it counts as freed at once, as one that had nothing loaded never drops. */
+const FREED_BYTES = 256 * 2 ** 20
 
 interface Offers {
   checkpoints: string[]
@@ -99,10 +111,14 @@ export class ComfyBackend implements Backend {
   #used: string | undefined
   /** Workflow files already reported as unusable, so each is logged once and not every refresh. */
   readonly #skipped = new Set<string>()
+  readonly #freePollMs: number
+  readonly #freeWaitMs: number
 
-  constructor(host: Host, managed?: Runner) {
+  constructor(host: Host, managed?: Runner, options: { freePollMs?: number; freeWaitMs?: number } = {}) {
     this.#host = host
     this.library = managed
+    this.#freePollMs = options.freePollMs ?? FREE_POLL_MS
+    this.#freeWaitMs = options.freeWaitMs ?? FREE_WAIT_MS
     host.gpu.onReclaim(() => this.#free())
   }
 
@@ -254,23 +270,45 @@ export class ComfyBackend implements Backend {
   }
 
   /**
-   * Another runtime needs the GPU: the ComfyUI the runs used unloads its models and empties its cache, which it does
-   * once no workflow runs there.
+   * Another runtime needs the GPU: the ComfyUI the runs used unloads its models and empties its cache. `/free` only
+   * flags that for ComfyUI's worker, which does it on its next loop, after any workflow running there, so this answers
+   * once what ComfyUI holds has dropped and stopped changing, and fails when it has not in time.
    */
   async #free(): Promise<void> {
     if (!this.#used) return
-    await this.#comfy(this.#used).json('/free', { unload_models: true, free_memory: true })
-    this.#host.gpu.holding(0)
+    const comfy = this.#comfy(this.#used)
+    const before = await this.#reserved(comfy)
+    await comfy.json('/free', { unload_models: true, free_memory: true })
+    if (before === undefined) return
+    const deadline = Date.now() + this.#freeWaitMs
+    for (let previous = before; ; await sleep(this.#freePollMs)) {
+      const now = await this.#reserved(comfy)
+      if (now === undefined) return
+      const freed = now <= FREED_BYTES || (now < before && now === previous)
+      const late = !freed && Date.now() >= deadline
+      if (freed || late) this.#host.gpu.holding(now)
+      if (freed) return
+      if (late)
+        throw new Error(`ComfyUI still holds ${(now / 2 ** 30).toFixed(1)} GiB ${this.#freeWaitMs / 1000} s after being asked to free it`)
+      previous = now
+    }
+  }
+
+  /** What torch reserves on ComfyUI's first device; undefined on a device where `/system_stats` does not say that. */
+  async #reserved(comfy: Comfy): Promise<number | undefined> {
+    const stats = await comfy.json<{ devices?: { type?: unknown; torch_vram_total?: unknown }[] } | null>('/system_stats')
+    const device = stats?.devices?.[0]
+    const bytes = device?.torch_vram_total
+    return typeof device?.type === 'string' && RESERVING.has(device.type) && typeof bytes === 'number' ? bytes : undefined
   }
 
   /** Tells the kernel what ComfyUI keeps on the GPU, for where the driver does not say what each process holds (Windows). */
   async #holding(comfy: Comfy): Promise<void> {
-    const stats = await comfy.json<{ devices?: { torch_vram_total?: unknown }[] }>('/system_stats').catch((error: unknown) => {
+    const bytes = await this.#reserved(comfy).catch((error: unknown) => {
       this.#host.log(`could not read what ComfyUI holds on the GPU: ${String(error)}`, 'warn')
-      return null
+      return undefined
     })
-    const bytes = stats?.devices?.[0]?.torch_vram_total
-    if (typeof bytes === 'number') this.#host.gpu.holding(bytes)
+    if (bytes !== undefined) this.#host.gpu.holding(bytes)
   }
 
   generate(r: GenerateRequest, job: JobContext): Promise<Made> {

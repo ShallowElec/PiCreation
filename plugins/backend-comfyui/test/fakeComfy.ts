@@ -74,7 +74,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
     history: {},
     queue: { queue_running: [], queue_pending: [] },
     nodes: {},
-    stats: { devices: [{ torch_vram_total: 0 }] },
+    stats: { devices: [{ type: 'cuda', torch_vram_total: 0 }] },
     files: {},
     before: () => {},
     play: () => {},

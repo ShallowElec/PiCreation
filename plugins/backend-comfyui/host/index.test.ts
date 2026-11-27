@@ -28,7 +28,7 @@ afterEach(() => fake.close())
 
 const OUTPUT = { '9': { images: [{ filename: 'ComfyUI_temp_00001_.png', subfolder: '', type: 'temp' }] } }
 
-const backendOn = async (url: string | undefined, workflows: string[] = [], managed?: Runner) => {
+const backendOn = async (url: string | undefined, workflows: string[] = [], managed?: Runner, freeWaitMs?: number) => {
   const backend = new ComfyBackend(
     {
       credentials: { get: (key) => (key === 'url' ? url : undefined), onChange: () => () => {} },
@@ -37,6 +37,7 @@ const backendOn = async (url: string | undefined, workflows: string[] = [], mana
       log: (message) => logs.push(message),
     },
     managed,
+    { freePollMs: 1, ...(freeWaitMs === undefined ? {} : { freeWaitMs }) },
   )
   await backend.refresh()
   return backend
@@ -352,14 +353,44 @@ describe('the ComfyUI backend', () => {
     expect(gpu.leased()).toBe(false)
   })
 
-  it('tells the kernel what ComfyUI holds after a run, and has it unload its models when another runtime needs the GPU', async () => {
+  it.each([
+    // What torch reserves on the GPU.
+    ['cuda', 7 * 2 ** 30],
+    ['xpu', 7 * 2 ** 30],
+    // The machine's RAM, which ComfyUI does not hold.
+    ['cpu', undefined],
+    ['mps', undefined],
+  ])('tells the kernel what ComfyUI holds after a run on a %s device only when that is GPU memory', async (type, reported) => {
     fake.play = playsOut(fake, OUTPUT)
-    fake.stats = { devices: [{ torch_vram_total: 7 * 2 ** 30 }] }
+    fake.stats = { devices: [{ type, torch_vram_total: 7 * 2 ** 30 }] }
     const backend = await backendOn(fake.url)
     await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)
-    expect(gpu.reported()).toBe(7 * 2 ** 30)
+    expect(gpu.reported()).toBe(reported)
+  })
+
+  it('has ComfyUI unload its models when another runtime needs the GPU, and answers once what it holds has dropped', async () => {
+    fake.play = playsOut(fake, OUTPUT)
+    fake.stats = { devices: [{ type: 'cuda', torch_vram_total: 7 * 2 ** 30 }] }
+    const backend = await backendOn(fake.url)
+    await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)
+    // ComfyUI's worker frees the memory a few looks after `/free` has answered, and keeps some reserved.
+    let looks = 0
+    fake.before = (r) => {
+      if (r.path === '/free') looks = 1
+      else if (r.path === '/system_stats' && looks && ++looks === 4) fake.stats = { devices: [{ type: 'cuda', torch_vram_total: 2 ** 30 }] }
+    }
     await gpu.free()
     expect(fake.received.filter((r) => r.path === '/free').map((r) => r.json)).toEqual([{ unload_models: true, free_memory: true }])
-    expect(gpu.reported()).toBe(0)
+    // Only what it measured once the memory dropped, which it could not know had it answered before.
+    expect(gpu.reported()).toBe(2 ** 30)
+  })
+
+  it('fails to free the GPU when ComfyUI still holds its models once the wait is over, so the kernel stops it', async () => {
+    fake.play = playsOut(fake, OUTPUT)
+    fake.stats = { devices: [{ type: 'cuda', torch_vram_total: 7 * 2 ** 30 }] }
+    const backend = await backendOn(fake.url, [], undefined, 20)
+    await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)
+    await expect(gpu.free()).rejects.toThrow('没有释放显存')
+    expect(gpu.reported()).toBe(7 * 2 ** 30)
   })
 })
