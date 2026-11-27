@@ -2,7 +2,7 @@ import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { cardShift, dropOrder, editFrame, editShown, letGo, stepChecksKey, type Drag, type StepKinds } from './EditLayer'
+import { availability, cardShift, dropOrder, editFrame, editShown, letGo, stepChecksKey, type Drag, type StepKinds } from './EditLayer'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -126,4 +126,41 @@ it.each([
     rect: { ...rect, h: 150 },
     box,
   })
+})
+
+/** The step 去背景, which needs a backend that removes backgrounds. */
+const removal = {
+  plugin: 'test.bg',
+  id: 'remove',
+  data: { name: '去背景', needs: ['remove-background'] },
+} as unknown as Contribution<'editSteps'>
+
+/** Backends `fal` and `local`, with model `m` of `fal` able to do `task`. */
+const offering = (task: string, fal: { ready: boolean; missing?: string }): Pick<BackendInfo, 'models' | 'backends'> =>
+  ({
+    models: [
+      { id: 'm', backend: 'fal', capabilities: [task] },
+      { id: 'sd', backend: 'local', capabilities: ['text-to-image', 'inpaint'] },
+    ],
+    backends: [
+      { id: 'fal', name: 'fal', ...fal },
+      { id: 'local', name: '本机', ready: true },
+    ],
+  }) as unknown as Pick<BackendInfo, 'models' | 'backends'>
+
+it.each([
+  ['no backend offers it', offering('segment', { ready: true }), '没有可用的后端能「去背景」'],
+  ['its backend is not ready', offering('remove-background', { ready: false }), '没有可用的后端能「去背景」'],
+  [
+    'its backend lacks a credential',
+    offering('remove-background', { ready: true, missing: 'API 密钥' }),
+    '请先在「设置 › 插件」中填写「fal」的API 密钥',
+  ],
+])('a step whose task no ready backend offers is marked unavailable with the reason: %s', (_, backends, reason) => {
+  expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)
+})
+
+it('a step whose tasks a ready backend offers, or that needs none, is available', () => {
+  const free = { ...removal, id: 'crop', data: { name: '裁剪', needs: [] } } as unknown as Contribution<'editSteps'>
+  expect(availability([removal, free], offering('remove-background', { ready: true })).size).toBe(0)
 })

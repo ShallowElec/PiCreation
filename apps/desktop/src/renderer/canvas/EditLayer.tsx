@@ -20,13 +20,43 @@ import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
-import { StepForm, useBrush, type Sides } from './StepForm'
+import { StepSettings, useBrush, type Sides } from './StepForm'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
 export type StepKinds = ReadonlyMap<string, Contribution<'editSteps'>>
 
 /** What a step's card shows for a kind no plugin found offers. */
-const MISSING = '缺少插件'
+const MISSING = '缺插件'
+
+/** The plugin a stored step's kind (`<plugin>:<step>`) names. */
+const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
+
+/**
+ * Why each of `steps` cannot run yet, by kind, for those that cannot: no model a ready backend of `backend` lists
+ * offers one of the engine tasks it needs. A backend that offers it but lacks a credential says which, as the kernel
+ * does when it is asked to run the step, so the hint leads somewhere.
+ */
+export function availability(
+  steps: readonly Contribution<'editSteps'>[],
+  backend: Pick<BackendInfo, 'models' | 'backends'>,
+): Map<string, string> {
+  const reasons = new Map<string, string>()
+  for (const c of steps) {
+    for (const task of c.data.needs) {
+      const offering = backend.models.flatMap((m) =>
+        m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend) : [],
+      )
+      if (offering.some((b) => b.ready && !b.missing)) continue
+      const locked = offering.find((b) => b.ready && b.missing)
+      reasons.set(
+        stepKind(c.plugin, c.id),
+        locked ? `请先在「设置 › 插件」中填写「${locked.name}」的${locked.missing}` : `没有可用的后端能「${c.data.name}」`,
+      )
+      break
+    }
+  }
+  return reasons
+}
 
 /** A picture as one of the timeline's states: its file and its size in pixels. */
 export interface Frame {
@@ -276,7 +306,7 @@ function Timeline({
   onExit(): void
 }) {
   const kinds = useEditSteps(store)
-  const models = useStore(store, (s) => s.backend.models)
+  const backend = useStore(store, (s) => s.backend)
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
@@ -285,6 +315,8 @@ function Timeline({
   // A picture's edit steps are for its own kind of media: a picture's, as made.
   const media = base && 'kind' in base && base.kind === 'video' ? 'video' : 'image'
   const offered = [...kinds.values()].filter((c) => c.enabled && c.data.media.includes(media))
+  // Listed all the same, dimmed: added, a step that cannot run yet says why and what would let it.
+  const unable = availability(offered, backend)
 
   const add = (c: Contribution<'editSteps'>, at = p.steps.length) => {
     const created: Step = {
@@ -399,17 +431,20 @@ function Timeline({
       {chosen && (
         <StepPanel
           key={chosen.step.id}
+          store={store}
           id={id}
           kind={kinds.get(chosen.step.kind)}
           link={chosen}
+          media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
-          models={models}
+          models={backend.models}
           run={run}
           busy={busy}
           onChange={(patch) => change(chosen.step.id, patch)}
           onRun={() => void act.runSteps(id)}
           onHold={comparable(chosen) ? onHold : undefined}
+          onRemove={() => remove(chosen.step.id)}
         />
       )}
       <div className="timeline" role="list" aria-label="编辑步骤">
@@ -446,21 +481,25 @@ function Timeline({
         </div>
         <Chip label="＋" title="添加步骤">
           {(close) =>
-            offered.map((c) => (
-              <MenuItem
-                key={stepKind(c.plugin, c.id)}
-                picked={false}
-                onPick={() => {
-                  add(c)
-                  close()
-                }}
-              >
-                <span title={c.data.description}>
-                  <span className="role-dot" style={{ '--hue': c.data.hue } as CSSProperties} />
-                  {c.data.name}
-                </span>
-              </MenuItem>
-            ))
+            offered.map((c) => {
+              const kind = stepKind(c.plugin, c.id)
+              const reason = unable.get(kind)
+              return (
+                <MenuItem
+                  key={kind}
+                  picked={false}
+                  onPick={() => {
+                    add(c)
+                    close()
+                  }}
+                >
+                  <span className={reason ? 'unavailable' : undefined} title={reason ?? c.data.description}>
+                    <span className="role-dot" style={{ '--hue': c.data.hue } as CSSProperties} />
+                    {c.data.name}
+                  </span>
+                </MenuItem>
+              )
+            })
           }
         </Chip>
         {stale.length > 0 &&
@@ -522,7 +561,7 @@ function StepCard({
             : '待运行'
   return (
     <div
-      className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}`}
+      className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}
       role="listitem"
       style={{ '--hue': kind?.data.hue ?? 0, ...(shift === undefined ? {} : { transform: `translateX(${shift}px)` }) } as CSSProperties}
     >
@@ -560,9 +599,11 @@ function StepCard({
 
 /** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */
 function StepPanel({
+  store,
   id,
   kind,
   link,
+  media,
   check,
   problem,
   models,
@@ -571,19 +612,24 @@ function StepPanel({
   onChange,
   onRun,
   onHold,
+  onRemove,
 }: {
+  store: Store
   id: string
   kind: Contribution<'editSteps'> | undefined
   link: Link & { in?: Frame | undefined }
+  /** What the picture is, and so what each of its steps reads. */
+  media: 'image' | 'video'
   check: StepCheck | undefined
   problem: string | undefined
-  models: Parameters<typeof StepForm>[0]['models']
+  models: BackendInfo['models']
   run: RunState | undefined
   busy: boolean
   onChange(patch: Partial<Step>): void
   onRun(): void
   /** Holding to compare, when the step has a before and an after to compare. */
   onHold: ((held: boolean) => void) | undefined
+  onRemove(): void
 }) {
   const step = link.step
   const blocker = check?.blocker ?? problem
@@ -597,19 +643,31 @@ function StepPanel({
     check?.note,
   ].filter(Boolean)
   return (
-    <div className="step-panel" style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
+    <div className={`step-panel${kind ? '' : ' missing'}`} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
         {kind ? (
-          <StepForm
-            step={kind.data}
+          <StepSettings
+            store={store}
+            step={kind}
             settings={settings}
-            input={link.in ?? null}
+            input={link.in ? { width: link.in.width, height: link.in.height, kind: media } : null}
+            check={check}
             models={models}
             onChange={(patch) => onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })}
           />
         ) : (
-          <p className="quiet">这一步来自没有安装或已关闭的插件，可以删除它。</p>
+          <>
+            <p className="quiet">这一步来自插件「{pluginOf(step.kind)}」，本机没有安装。安装后，它的设置和结果都还在。</p>
+            <span className="links">
+              <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins' } })}>
+                去安装
+              </button>
+              <button className="link" onClick={onRemove}>
+                删除
+              </button>
+            </span>
+          </>
         )}
         {about.length > 0 && <p className="quiet">{about.join(' · ')}</p>}
       </div>
