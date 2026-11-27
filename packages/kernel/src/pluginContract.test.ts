@@ -1,12 +1,12 @@
 // The contract between a plugin's manifest and its host code: activated, a plugin registers only the backends, edit
-// steps, exporters, importers, commands and agent tools its manifest declares, and asks the kernel's facade only for what its
-// capabilities allow. Each plugin is activated here in this process, against a context that records instead of serving.
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+// steps, exporters, importers, commands and agent tools its manifest declares and the hooks its site files ask for, and
+// asks the kernel's facade only for what its capabilities allow. Each plugin is activated here in this process, against a context that records instead of serving.
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { API_VERSION, type DocumentSnapshot, type PluginContext } from '@picreation/plugin-api'
+import { API_VERSION, readSite, type DocumentSnapshot, type PluginContext } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import type { Backends } from './backend'
 import type { Components } from './components'
@@ -61,6 +61,9 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
   const dataDir = await mkdtemp(join(root, 'data-'))
   const contract: Contract = { undeclared: [], refused: [] }
   const ids = (list?: { id: string }[]) => list?.map((c) => c.id) ?? []
+  const sites = await Promise.all(
+    (manifest.contributes?.sites ?? []).map(async (file) => readSite(JSON.parse(await readFile(join(plugin.dir, file), 'utf8')))),
+  )
   const declared = {
     backend: ids(manifest.contributes?.backends),
     'edit step': ids(manifest.contributes?.editSteps),
@@ -68,6 +71,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     importer: ids(manifest.contributes?.importers),
     command: ids(manifest.contributes?.commands),
     'agent tool': manifest.contributes?.agentTools?.map((t) => t.name) ?? [],
+    'site hook': sites.flatMap((read) => (read.ok && read.site.hook ? [read.site.id] : [])),
   }
   const register = (kind: keyof typeof declared, id: string) => {
     if (!declared[kind].includes(id)) contract.undeclared.push(`${kind} ${id}`)
@@ -155,6 +159,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     importers: { register: (id) => register('importer', id) },
     commands: { register: (id) => register('command', id) },
     agentTools: { register: (name) => register('agent tool', name) },
+    sites: { hook: (site) => register('site hook', site) },
     document: {
       read: () => request('document.read') as Promise<DocumentSnapshot>,
       execute: (command, args, options) => request('document.execute', command, args, ...(options ? [options] : [])),
@@ -217,6 +222,11 @@ it.each([
     'registers a backend it does not declare',
     "export function activate(c) { c.backends.register({ id: 'other', catalog: () => ({}), onCatalog: () => () => {} }) }",
     { undeclared: ['backend other'] },
+  ],
+  [
+    'hooks a site its site files do not give a hook',
+    "export function activate(c) { c.sites.hook('other', { offer: () => null }) }",
+    { undeclared: ['site hook other'] },
   ],
   [
     'asks for a runtime without the process capability',
