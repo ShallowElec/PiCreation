@@ -15,7 +15,7 @@ import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
 import { PluginManager } from './pluginManager'
 import { PrefsStore } from './prefs'
-import { ProcessSupervisor } from './processes'
+import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import type { PluginEvent } from './shared/api'
 import { DEFAULT_NET, Workspace } from './workspace'
 
@@ -45,17 +45,28 @@ const CRASHES_ON_CHECK = `export function activate(context) {
 }`
 
 /**
- * Backend `b`'s check tells its process id, its generate finishes once the model library changes, and its resume
- * answers with the state and credentials it was given.
+ * Backend `b`'s check tells its process id, first waiting for the model library to change when the request asks it
+ * to; its generate and its library's use finish once the model library changes, and its resume answers with the state
+ * and credentials it was given.
  */
 const WAITS_FOR_MODELS = `export function activate(context) {
+  const changed = (value) => new Promise((resolve) => context.models.onChange(() => resolve(value)))
   context.backends.register({
     id: 'b',
     catalog: () => ${CATALOG},
     onCatalog: () => {},
-    check: () => ({ ok: true, pid: process.pid }),
-    generate: () => new Promise((resolve) => context.models.onChange(() => resolve({ pid: process.pid }))),
+    check: (request) => (request.wait ? changed({ ok: true, pid: process.pid }) : { ok: true, pid: process.pid }),
+    generate: () => changed({ pid: process.pid }),
     resume: async (request, state, job) => ({ resumed: state, credentials: job.credentials }),
+    library: {
+      state: () => ({ items: [] }),
+      onChange: () => () => {},
+      download: () => {},
+      cancel: () => {},
+      remove: async () => {},
+      use: () => changed(),
+      refresh: async () => {},
+    },
   })
 }`
 
@@ -193,6 +204,31 @@ describe('PluginManager', () => {
     plugins.models(join(dir, 'models'), [])
     expect(await running).toEqual({ pid })
     expect(await pidOf(calls)).toBe(pid)
+  })
+
+  it.each<[string, number, (calls: BackendCalls) => Promise<unknown>, (pid: number) => unknown]>([
+    [
+      'generate',
+      60 * 60_000,
+      (calls) =>
+        calls.generate('b', REQUEST, { credentials: {}, signal: new AbortController().signal, progress: () => {}, submitted: () => {} }),
+      (pid) => ({ pid }),
+    ],
+    ['library use', 60 * 60_000, (calls) => calls.libraryCall('b', 'use', ['engine']), () => undefined],
+    [
+      'check',
+      READY_TIMEOUT_MS,
+      (calls) => calls.check('b', { wait: true } as unknown as GenerateRequest, {}),
+      (pid) => ({ ok: true, pid }),
+    ],
+  ])('a %s call, which may run or start an engine, is still answered after %i ms', async (_, ms, make, answer) => {
+    const { plugins, calls } = await start()
+    const pid = await pidOf(calls)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const running = make(calls)
+    vi.advanceTimersByTime(ms)
+    plugins.models(join(dir, 'models'), [])
+    expect(await running).toEqual(answer(pid))
   })
 
   it.each([

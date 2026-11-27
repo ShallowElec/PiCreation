@@ -253,6 +253,31 @@ describe('EditSteps.run', () => {
     expect(store.mock.calls.map(([s]) => s.id)).toEqual(['one'])
   })
 
+  it('waits for a step’s run past the minute a plugin call gets when its caller sets no limit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finish: () => void = () => {}
+    // As the plugin host does: a call is given up once its limit passes, 60 s when the caller leaves it out.
+    const run = vi.fn<Handler>(
+      (args, options) =>
+        new Promise((resolve, reject) => {
+          if (options?.timeoutMs !== null)
+            setTimeout(() => reject(new Error('插件「Acme」没有在 60 秒内回应')), options?.timeoutMs ?? 60_000)
+          finish = () => resolve(doubles(args))
+        }),
+    )
+    const store = storing()
+    const running = editSteps({ 'cut.run': run }).run(job([step('one')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store,
+    })
+    await vi.waitFor(() => expect(run).toHaveBeenCalled())
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    finish()
+    await running
+    expect(store.mock.calls.map(([s]) => s.id)).toEqual(['one'])
+  })
+
   it('stops the engine calls of a run that is cancelled', async () => {
     let engineSignal: AbortSignal | undefined
     const task = vi.fn(
