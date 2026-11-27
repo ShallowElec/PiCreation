@@ -25,13 +25,15 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
               ? `安装失败：${c.problem ?? ''}`
               : c.state === 'unavailable'
                 ? `不可用：${c.problem ?? ''}`
-                : ['未安装，需要时自动下载', bytes(c.size)].filter(Boolean).join(' · ')
+                : c.problem
+                  ? `检查失败：${c.problem}`
+                  : ['未安装，需要时自动下载', bytes(c.size)].filter(Boolean).join(' · ')
   return (
     <li className={`library-item ${c.state}`}>
       <div className="library-text">
         <span className="library-name">{c.name}</span>
         <small>{c.purpose}</small>
-        <small className={c.state === 'failed' ? 'bad' : ''}>{said}</small>
+        <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
         {c.state === 'downloading' && (
           <span className="library-bar">
             <span style={{ width: `${(progress?.fraction ?? 0) * 100}%` }} />

@@ -311,7 +311,7 @@ export interface ComponentInfo {
   /** Bytes to download, when known. */
   size?: number
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
-  /** Why the last download failed, or why it is `unavailable`. */
+  /** Why the last download failed, why it is `unavailable`, or, while `missing`, why the last look for it failed. */
   problem?: string
 }
 

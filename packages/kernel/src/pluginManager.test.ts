@@ -167,12 +167,10 @@ async function start(
   const events: PluginEvent[] = []
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const net = new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} })
-  const components = new Components(
-    join(data, 'components'),
-    net,
-    () => {},
-    () => contributions.list('components', { enabled: true }),
-  )
+  const components = new Components(join(data, 'components'), net, () => {}, {
+    declared: () => contributions.list('components', { enabled: true }),
+    settled: async (plugin) => plugins?.settled(plugin),
+  })
   const catalog = new PluginCatalog({
     file: join(data, 'catalog.json'),
     source: join(dir, 'published', 'catalog.json'),

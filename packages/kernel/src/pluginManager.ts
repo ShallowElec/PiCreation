@@ -68,8 +68,9 @@ const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
 /**
- * How long an updated plugin has to activate before the copy it replaced comes back. Its process gives activation 10 s
- * (plugin-host's ACTIVATE_TIMEOUT_MS), on top of starting Node and loading the plugin.
+ * How long a starting plugin has to activate: before the copy an update replaced comes back, and before a component it
+ * declares counts as not provided. Its process gives activation 10 s (plugin-host's ACTIVATE_TIMEOUT_MS), on top of
+ * starting Node and loading the plugin.
  */
 const SETTLE_MS = 30_000
 
@@ -612,6 +613,11 @@ export class PluginManager {
   /** Whether plugin `plugin`'s process is up and activated, so the targets it registered can be called. */
   running(plugin: string): boolean {
     return this.#hosts.get(plugin)?.status().state === 'active'
+  }
+
+  /** Resolves once plugin `plugin`'s process has activated or failed to, or has exited, at most SETTLE_MS; at once when none is starting. */
+  async settled(plugin: string): Promise<void> {
+    await this.#hosts.get(plugin)?.settled(SETTLE_MS)
   }
 
   /** Calls `method` of a target that plugin `plugin` registered in its process, such as `plan` of `editStep:inpaint`. */

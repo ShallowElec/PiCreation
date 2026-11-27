@@ -241,7 +241,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     join(dataDir, 'components'),
     network,
     (list) => emit('components', list),
-    () => contributions.list('components', { enabled: true }),
+    // Only a plugin's `need` waits for a plugin, and none runs before `plugins` is made below.
+    { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
     thisMachine,
     gpu,
   )

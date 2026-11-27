@@ -22,6 +22,17 @@ export interface DeclaredComponent {
   data: { name: string; purpose: string }
 }
 
+/** What the registry knows of the plugins: the components they declare, and when one has done starting. */
+export interface ComponentPlugins {
+  /** The components the app and the plugins turned on declare, the app's first. */
+  declared(): DeclaredComponent[]
+  /**
+   * Resolves once plugin `id`'s process has activated or failed to, or has exited; at once when none of it is starting.
+   * A component it declares and has not provided by then is not coming.
+   */
+  settled(id: string): Promise<void>
+}
+
 /** How the registry runs a component: one of the app's runtimes, or one of a plugin's through its process. */
 export type Provided = Omit<Runtime, 'id' | 'dir'> & {
   /** Deletes what the app or the plugin downloaded; a runtime found on the machine is never touched. */
@@ -40,6 +51,8 @@ interface Status {
   latest?: { version: string; size: number }
   job?: { done: Promise<void>; abort: AbortController; fraction: number; bytesPerSecond?: number; etaSeconds?: number }
   problem?: string
+  /** Why the last look for it failed. */
+  unlooked?: string
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
   unusable?: { reason: string; link?: string } | null
 }
@@ -105,20 +118,21 @@ export class Components {
   readonly #gpu: Pick<Gpu, 'forget'>
   readonly #entries = new Map<ComponentId, Entry>()
   readonly #changed: (list: ComponentInfo[]) => void
-  readonly #declared: () => DeclaredComponent[]
+  readonly #plugins: ComponentPlugins
+  /** Who waits in `need` for a plugin that is starting to provide a component, by the component's id. */
+  readonly #waiting = new Map<ComponentId, Set<() => void>>()
 
-  /** `declared` gives the components the app and the plugins turned on declare, the app's first. */
   constructor(
     root: string,
     net: RuntimeNet,
     changed: (list: ComponentInfo[]) => void,
-    declared: () => DeclaredComponent[],
+    plugins: ComponentPlugins,
     machine: Machine = thisMachine,
     gpu: Pick<Gpu, 'devices' | 'forget'> = new Gpu(machine),
   ) {
     this.#gpu = gpu
     this.#changed = changed
-    this.#declared = declared
+    this.#plugins = plugins
     for (const r of runtimes(machine, root, net, gpu)) {
       const runtime = { ...r, remove: () => rm(r.dir, { recursive: true, force: true }) }
       this.#entries.set(r.id, { id: r.id, owner: APP, runtime, status: { system: null, ours: null } })
@@ -127,7 +141,7 @@ export class Components {
 
   /** The components declared and provided, in the index's order: the app's, then the plugins'. */
   list(): ComponentInfo[] {
-    return this.#declared().flatMap(({ id, plugin, data }) => {
+    return this.#plugins.declared().flatMap(({ id, plugin, data }) => {
       const e = this.#entries.get(id)
       return e?.owner === plugin ? [this.#info(e, data)] : []
     })
@@ -158,7 +172,9 @@ export class Components {
     }
     if (s.unusable && !s.system)
       return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
-    return { ...base, state: s.system ? 'system' : s.problem ? 'failed' : 'missing' }
+    if (s.system) return { ...base, state: 'system' }
+    if (s.problem) return { ...base, state: 'failed' }
+    return { ...base, state: 'missing', ...(s.unlooked ? { problem: s.unlooked } : {}) }
   }
 
   #emit(): void {
@@ -172,10 +188,12 @@ export class Components {
   register(id: ComponentId, owner: string, runtime: Provided): void {
     const taken = this.#entries.get(id)
     if (taken?.owner === APP) throw new Error(`组件「${id}」由应用提供，插件不能替换`)
-    if (!this.#declared().some((d) => d.id === id && d.plugin === owner)) throw new Error(`插件 ${owner} 的清单没有声明组件「${id}」`)
+    if (!this.#plugins.declared().some((d) => d.id === id && d.plugin === owner))
+      throw new Error(`插件 ${owner} 的清单没有声明组件「${id}」`)
     if (taken) throw new Error(`组件「${id}」已由插件 ${taken.owner} 提供`)
     const entry: Entry = { id, owner, runtime, status: { system: null, ours: null } }
     this.#entries.set(id, entry)
+    for (const wake of this.#waiting.get(id) ?? []) wake()
     void this.#look(entry).then(() => this.#emit())
   }
 
@@ -201,10 +219,13 @@ export class Components {
     e.looked = Promise.all([runtime.ours(), runtime.system(), runtime.unusable?.() ?? null]).then(
       ([ours, system, unusable]) => {
         ;[s.ours, s.system, s.unusable] = [ours, system, unusable]
+        delete s.unlooked
       },
       (error: unknown) => {
-        s.problem = messageOf(error)
-        console.warn(`[components] could not look for ${e.id}: ${s.problem}`)
+        // What an earlier look found may be gone since, and `need` must not give it.
+        ;[s.ours, s.system, s.unusable] = [null, null, null]
+        s.unlooked = messageOf(error)
+        console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
       },
     )
     return e.looked
@@ -231,7 +252,7 @@ export class Components {
    * e.g. a Python of another version than a lock is made for, the app's own is downloaded and given instead.
    */
   async found(id: ComponentId, fits: (found: Found) => boolean = () => true): Promise<Found> {
-    const e = this.#entryOf(id)
+    const e = await this.#provided(id)
     const s = e.status
     await (e.looked ?? this.#look(e))
     // The app's download is given even when it does not fit: downloading it again would give the same.
@@ -291,10 +312,31 @@ export class Components {
     this.#emit()
   }
 
+  /**
+   * The entry of `id`, waiting first when a plugin turned on declares it and has not provided it yet: plugins start in
+   * parallel and again after an update, a crash or being turned on, so one may ask before the other has started.
+   */
+  async #provided(id: ComponentId): Promise<Entry> {
+    const owner = this.#entries.has(id) ? undefined : this.#plugins.declared().find((d) => d.id === id)?.plugin
+    if (owner !== undefined) {
+      const waiting = this.#waiting.get(id) ?? new Set()
+      this.#waiting.set(id, waiting)
+      let wake!: () => void
+      const registered = new Promise<void>((resolve) => waiting.add((wake = resolve)))
+      try {
+        await Promise.race([registered, this.#plugins.settled(owner)])
+      } finally {
+        waiting.delete(wake)
+        if (!waiting.size) this.#waiting.delete(id)
+      }
+    }
+    return this.#entryOf(id)
+  }
+
   #entryOf(id: ComponentId): Entry {
     const e = this.#entries.get(id)
     if (e) return e
-    const declared = this.#declared().find((d) => d.id === id)
+    const declared = this.#plugins.declared().find((d) => d.id === id)
     throw new Error(declared ? `提供组件「${id}」的插件 ${declared.plugin} 没有在运行` : `缺少提供组件「${id}」的插件`)
   }
 }
