@@ -15,18 +15,12 @@ export const costsText = (costs: readonly Cost[], estimated: boolean): string =>
 /** What was spent, leaving out currencies that came to nothing, such as a plan's model calls. */
 const paid = (costs: readonly Cost[]): Cost[] => sumCosts([...costs]).filter((c) => c.amount > 0)
 
-/** How many pictures the entries of `kind` name, each once. */
-const pictures = (entries: readonly ReceiptEntry[], kind: ReceiptEntry['kind']): number =>
-  new Set(entries.flatMap((e) => (e.kind === kind ? (e.targets ?? []) : []))).size
-
 /**
- * A receipt in one line: how the turn ended, the pictures its tools changed and its runs made, and what it spent, with
- * the model's share when something else spent too, as `完成 · 改了 4 张，生成 8 张 · 花费 ¥2.10（模型 US$0.12）`.
+ * A receipt in one line: how the turn ended and what it spent, with the model's share when something else spent too, as
+ * `完成 · 花费 ¥2.10（模型 US$0.12）`. It does not count the pictures changed or made: a ledger entry names the pictures
+ * a tool was pointed at, not what it did to them, and a free run writes no entry, so a count would be wrong.
  */
 export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome' | 'entries' | 'total'>): string {
-  const changed = pictures(entries, 'tool')
-  const made = pictures(entries, 'run')
-  const did = [changed && `改了 ${changed} 张`, made && `生成 ${made} 张`].filter(Boolean).join('，')
   const spent = paid(total)
   const models = entries.filter((e) => e.kind === 'llm')
   const llm = paid(models.flatMap((e) => e.cost))
@@ -37,7 +31,7 @@ export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome'
     const share = llm.length ? `（模型 ${costsText(llm, guessed(models))}）` : ''
     cost = onlyModels ? `模型花费 ${costsText(llm, guessed(models))}` : `花费 ${costsText(spent, guessed(entries))}${share}`
   }
-  return [OUTCOME[outcome], did, cost].filter(Boolean).join(' · ')
+  return [OUTCOME[outcome], cost].filter(Boolean).join(' · ')
 }
 
 /**
