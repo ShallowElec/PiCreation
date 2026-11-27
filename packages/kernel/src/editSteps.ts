@@ -7,7 +7,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import {
@@ -27,9 +26,10 @@ import {
 } from '@picreation/plugin-api'
 import type { Backends, RunProgress } from './backend'
 import type { Contributions } from './contributions'
-import type { Codec } from './edits'
+import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
+import type { RequestFolders } from './requestFolders'
 import { sumCosts, type Recipe } from './shared/image'
 import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
 
@@ -92,15 +92,22 @@ export interface StepRuns {
   running(plugin: string, run: string): boolean
   redraw(plugin: string, run: string, request: RedrawRequest): Promise<Drawn[]>
   engine(plugin: string, run: string, task: string, request: TaskRequest): Promise<Made>
+  /** `StepRunContext.image`, which the kernel runs, so that no plugin's process needs native code. */
+  read(plugin: string, run: string, path: string): Promise<Bitmap>
+  write(plugin: string, run: string, bitmap: Bitmap, path: string): Promise<void>
+  resize(plugin: string, run: string, bitmap: Bitmap, width: number, height: number): Promise<Bitmap>
 }
 
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
   backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct'>
-  codec: Codec
+  /** The kernel's picture codec, with writing in the format a path's extension names. */
+  codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
   /** The file of a project asset; null when the project has none of that id. */
   assetPath(asset: string): string | null
+  /** Where a run's folder is made, in its plugin's folder of calls. */
+  requests: Pick<RequestFolders, 'folder'>
 }
 
 /** A plan or a migration is quick work; a plugin that takes longer is stuck, and its card says so. */
@@ -241,7 +248,7 @@ export class EditSteps implements StepRuns {
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
       const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
-      const dir = await mkdtemp(join(tmpdir(), 'picreation-step-'))
+      const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
       const scope: RunScope = {
@@ -328,6 +335,22 @@ export class EditSteps implements StepRuns {
     const made = await this.#d.backends.task(call, dir, scope.signal, scope.progress)
     if (made.cost) scope.spent.push(made.cost)
     return made
+  }
+
+  async read(plugin: string, run: string, path: string): Promise<Bitmap> {
+    return this.#d.codec.read(readable(runFiles(this.#scope(plugin, run)), path))
+  }
+
+  /** Writes into the run's folder only, as a run's outputs are taken from there. */
+  async write(plugin: string, run: string, bitmap: Bitmap, path: string): Promise<void> {
+    const { dir } = this.#scope(plugin, run)
+    if (!inside(dir, path)) throw new Error('编辑步骤只能写进它自己的文件夹')
+    await this.#d.codec.write(bitmap, path)
+  }
+
+  async resize(plugin: string, run: string, bitmap: Bitmap, width: number, height: number): Promise<Bitmap> {
+    this.#scope(plugin, run)
+    return this.#d.codec.resize(bitmap, width, height)
   }
 
   #scope(plugin: string, run: string): RunScope {

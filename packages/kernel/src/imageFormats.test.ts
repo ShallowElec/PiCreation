@@ -1,10 +1,17 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ExportMeta } from '@picreation/plugin-api'
 import { ImageFormats } from './imageFormats'
+import { RequestFolders } from './requestFolders'
 import type { Contribution } from './shared/api'
+
+let requests: RequestFolders
+beforeAll(async () => {
+  requests = await RequestFolders.create()
+})
+afterAll(() => requests.close())
 
 const importer = (plugin: string, id: string, mime: string[], order?: number): Contribution<'importers'> => ({
   plugin,
@@ -26,18 +33,23 @@ const exporter = (plugin: string, id: string, mime: string[], enabled = true): C
   data: { name: id, mime },
 })
 
-/** Formats over `entries`, whose plugins write the target and the meta's name after the bytes they read. */
+/**
+ * Formats over `entries`, whose plugins write the target and the meta's name after the bytes they read, saying whether
+ * both files were in their plugin's folder of calls.
+ */
 function formats(entries: Contribution<'exporters'>[]) {
   const calls: string[] = []
   const f = new ImageFormats({
     contributions: { list: (_kind, o) => entries.filter((e) => o?.enabled === undefined || e.enabled === o.enabled) as never },
     invoke: async (plugin, target, method, args) => {
       const [from, to, , meta] = args as [string, string, string, ExportMeta]
-      calls.push(`${plugin} ${target} ${method}`)
+      const own = [from, to].every((file) => file.startsWith(join(requests.of(plugin), '/')))
+      calls.push(`${plugin} ${target} ${method}${own ? ' in its own folder' : ''}`)
       await writeFile(to, Buffer.concat([await readFile(from), Buffer.from(`+${meta.name}`)]))
       return null
     },
     warn: () => {},
+    requests,
   })
   return { f, calls }
 }
@@ -49,7 +61,16 @@ describe('ImageFormats', () => {
     const { f, calls } = formats([exporter('a.png', 'png-text', ['image/png']), exporter('a.jpeg', 'jpeg-xmp', ['image/jpeg'])])
     const out = await f.embed(Buffer.from('jpeg'), 'image/jpeg', meta)
     expect(Buffer.from(out).toString()).toBe('jpeg+灯塔')
-    expect(calls).toEqual(['a.jpeg exporter:jpeg-xmp embed'])
+    expect(calls).toEqual(['a.jpeg exporter:jpeg-xmp embed in its own folder'])
+  })
+
+  it('rewrites a picture that is in another plugin’s folder with a copy in the exporter’s own', async () => {
+    const dir = await requests.folder('b.backend', 'run')
+    const file = join(dir, 'made.png')
+    await writeFile(file, 'png')
+    const { f, calls } = formats([exporter('a.png', 'png-text', ['image/png'])])
+    await f.embedFile(file, 'image/png', meta)
+    expect([await readFile(file, 'utf8'), calls]).toEqual(['png+灯塔', ['a.png exporter:png-text embed in its own folder']])
   })
 
   it.each([
@@ -73,6 +94,7 @@ describe('ImageFormats', () => {
           throw new Error('disk full')
         },
         warn: () => {},
+        requests,
       })
       await expect(f.embedFile(file, 'image/png', meta)).rejects.toThrow('disk full')
       expect([await readFile(file, 'utf8'), await readdir(dir)]).toEqual(['png', ['made.png']])
@@ -97,6 +119,7 @@ describe('reading the recipe in a picture', () => {
         return answer
       },
       warn: (message) => warnings.push(message),
+      requests,
     })
     return { f, asked, warnings }
   }

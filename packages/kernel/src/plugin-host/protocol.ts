@@ -109,8 +109,8 @@ export type HostMessage =
   /** Something for the plugin's pages under `topic`, which the kernel checks, throttles and puts on the `plugin` channel. */
   | { type: 'emit'; topic: string; payload: unknown }
   /**
-   * In audit mode, an access the process's permission flags do not allow, the first of its kind: `scope` is Node's
-   * `node:permission-model:<scope>` channel, such as `fs` or `child`, and `resource` what was accessed, for an addon
-   * the module that loads it.
+   * An access the process's permission flags do not allow, the first of its kind, denied in enforce mode and only
+   * noted in audit mode: `scope` is Node's `node:permission-model:<scope>` channel, such as `fs` or `child`, and
+   * `resource` what was accessed, for an addon the module that loads it.
    */
   | { type: 'audit'; scope: string; permission: string; resource: string }

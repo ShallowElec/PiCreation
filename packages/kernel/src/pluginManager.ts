@@ -3,7 +3,7 @@
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, delimiter, dirname, extname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentSecrets } from '@picreation/agent'
 import type { Invocation, Outcome } from '@picreation/core'
@@ -32,9 +32,10 @@ import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
-import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
+import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
 import { permissionFlags, type PluginPermissions } from './pluginPermissions'
+import type { RequestFolders } from './requestFolders'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
@@ -68,12 +69,6 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
-/**
- * How long a starting plugin has to activate: before the copy an update replaced comes back, and before a component it
- * declares counts as not provided. Its process gives activation 10 s (plugin-host's ACTIVATE_TIMEOUT_MS), on top of
- * starting Node and loading the plugin.
- */
-const SETTLE_MS = 30_000
 
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
@@ -151,6 +146,10 @@ export interface PluginManagerOptions {
   allowUnlisted?: boolean
   /** How plugins' processes run under Node's permission model (`--plugin-permissions`); `off` when left out. */
   permissions?: PluginPermissions
+  /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
+  project(): string | null
+  /** Where the kernel makes the folders of the calls it hands to plugins. */
+  requests: Pick<RequestFolders, 'of'>
   /** What plugins install and update from, and its block list. */
   catalog: Pick<PluginCatalog, 'entries' | 'entry' | 'blocked' | 'download' | 'generated'>
   /** Where plugins' credentials are kept. */
@@ -546,16 +545,28 @@ export class PluginManager {
           .map((c) => c.id),
         env: capabilities.env?.names ?? [],
       }
-      // Read at each start of the process, as the library finds other tools' folders after the plugins have started.
+      // Read at each start of the process and at each `renew`, as the library finds other tools' folders after the
+      // plugins have started, and the user opens other projects.
       const flags = () => {
+        const project = this.#o.project()
         const { folders, found } = this.#o.library.state()
-        return permissionFlags(capabilities, {
-          plugin: dir,
-          host: HOST_READS,
-          data: plugin.dataDir,
-          models: folders.map((f) => f.path),
-          toolFolders: found.map((f) => f.path),
-        })
+        return permissionFlags(
+          capabilities,
+          {
+            plugin: dir,
+            host: HOST_READS,
+            data: plugin.dataDir,
+            requests: this.#o.requests.of(id),
+            models: folders.map((f) => f.path),
+            toolFolders: found.map((f) => f.path),
+            project: project === null ? [] : [project],
+            programs: (process.env['PATH'] ?? '').split(delimiter).filter(Boolean),
+          },
+          {
+            media: plugin.backends.length + plugin.editSteps.length + plugin.importers.length > 0,
+            calls: plugin.backends.length + plugin.editSteps.length + plugin.exporters.length > 0,
+          },
+        )
       }
       this.#hosts.set(id, new PluginHost(plugin, name, this.#events, { mode, flags }))
     }
@@ -663,6 +674,14 @@ export class PluginManager {
   /** The model library changed. */
   models(dir: string, models: ModelEntry[]): void {
     for (const host of this.#hosts.values()) host.event('models', { dir, models })
+  }
+
+  /**
+   * What plugins' permission flags are derived from changed: the library's folders, or the project open. Each process
+   * whose flags differ by now starts again with them (`PluginHost.renew`).
+   */
+  renew(): void {
+    for (const host of this.#hosts.values()) host.renew()
   }
 
   /** The download queue changed. */

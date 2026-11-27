@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "id": "test.outside",
+  "version": "1.0.0",
+  "name": "test.outside",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "host": "host.ts"
+}

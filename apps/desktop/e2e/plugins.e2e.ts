@@ -1,4 +1,5 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
@@ -64,7 +65,7 @@ test('restarts a plugin that crashes after activating, and leaves it off after i
   }
 })
 
-test('the plugins section shows which plugins run and why one failed, and turning one off stops it', async () => {
+test('the plugins section shows which plugins run and why one failed or was stopped, and turning one off stops it', async () => {
   const { app } = await launch(fixtures('plugins'))
   try {
     const window = await app.firstWindow()
@@ -75,6 +76,10 @@ test('the plugins section shows which plugins run and why one failed, and turnin
     const good = window.locator('.plugin', { hasText: 'test.good' })
     await expect(good).toContainText('运行中')
     await expect(window.locator('.plugin', { hasText: 'test.throws' })).toContainText('启动失败 · this plugin always fails')
+    // Plugins run under the permission model by default, which stops one that writes where it did not declare.
+    await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText(
+      `插件「test.outside」没有声明的访问：写入 ${join(tmpdir(), 'picreation-e2e-outside.txt')}`,
+    )
     await good.getByRole('radio', { name: '停用', exact: true }).click()
     await expect(good).toContainText('已停用')
   } finally {

@@ -23,6 +23,15 @@ const from = (id: string, capabilities: Capabilities = {}): PluginCaller => ({
   capabilities,
 })
 const caller = from('test.a')
+/** The runs of edit steps, with run `r1` of `test.a` under way and nothing else done. */
+const STEP_RUNS: StepRuns = {
+  running: (plugin, run) => plugin === 'test.a' && run === 'r1',
+  redraw: vi.fn(),
+  engine: vi.fn(),
+  read: vi.fn(),
+  write: vi.fn(),
+  resize: vi.fn(),
+}
 
 /** A service whose every member fails the test if a call reaches it. */
 const untouched = new Proxy(
@@ -109,7 +118,7 @@ describe('pluginApi', () => {
     ['test.a', 'r2', 'refused'],
   ])('a redraw from %s for run %s is %s, since a plugin draws only within a run of its own under way', async (id, run, outcome) => {
     const redraw = vi.fn(async () => [])
-    const steps: StepRuns = { running: (plugin, r) => plugin === 'test.a' && r === 'r1', redraw, engine: vi.fn() }
+    const steps: StepRuns = { ...STEP_RUNS, redraw }
     const request = { input: '/tmp/in.png', prompt: '', strength: 0.5, seed: null }
     const settled = await pluginApi(services({ steps }))
       .call(from(id), 'edit.redraw', [run, request])
@@ -119,6 +128,21 @@ describe('pluginApi', () => {
       )
     expect(settled).toBe(outcome)
     expect(redraw).toHaveBeenCalledTimes(outcome === 'drawn' ? 1 : 0)
+  })
+
+  it.each([
+    ['pixels for its size', 2 * 2 * 4, 'written'],
+    ['fewer pixels than its size', 2 * 2 * 3, 'invalid'],
+  ])('a picture an edit step writes with %s is %s', async (_, bytes, outcome) => {
+    const write = vi.fn(async () => {})
+    const settled = await pluginApi(services({ steps: { ...STEP_RUNS, write } }))
+      .call(from('test.a'), 'edit.image.write', ['r1', { width: 2, height: 2, data: new Uint8Array(bytes) }, '/tmp/run/out.png'])
+      .then(
+        () => 'written',
+        (error: PluginApiError) => error.code,
+      )
+    expect(settled).toBe(outcome)
+    expect(write).toHaveBeenCalledTimes(outcome === 'written' ? 1 : 0)
   })
 
   const R = '理由'

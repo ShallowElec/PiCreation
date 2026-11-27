@@ -4,6 +4,7 @@
 import type {
   AgentToolHandler,
   Backend,
+  Bitmap,
   ComponentId,
   Credentials,
   DocumentSnapshot,
@@ -34,7 +35,6 @@ import type {
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
-import { codec, writePicture } from '../codec.ts'
 import { useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { libraryEnv } from '../processes.ts'
@@ -248,9 +248,10 @@ function libraryTarget(target: string, library: Library): TargetHandler {
 }
 
 /**
- * Target `editStep:<id>`: `plan(call)`, `migrate(settings, from)` and `run(call, scope)`. A run decodes and encodes
- * pictures here, so no pixels cross to the kernel; its redraws and engine calls go to the kernel under the run's id,
- * which ties them to the run: the kernel calls them off when the run is cancelled.
+ * Target `editStep:<id>`: `plan(call)`, `migrate(settings, from)` and `run(call, scope)`. A run's pictures are decoded
+ * and encoded by the kernel, so no plugin's process loads native code, which Node's permission model cannot hold; those
+ * calls, its redraws and its engine calls go to the kernel under the run's id, which ties them to the run: the kernel
+ * holds them to the run's files and calls them off when the run is cancelled.
  */
 function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {
   return async (method, args, { signal, progress }) => {
@@ -266,7 +267,11 @@ function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {
       signal,
       progress: (value: Progress) => progress('progress', value),
       dir,
-      image: { read: codec.read, write: writePicture, resize: codec.resize },
+      image: {
+        read: async (path) => (await request('edit.image.read', run, path)) as Bitmap,
+        write: async (bitmap, path) => void (await request('edit.image.write', run, bitmap, path)),
+        resize: async (bitmap, width, height) => (await request('edit.image.resize', run, bitmap, width, height)) as Bitmap,
+      },
       redraw: async (r) => (await request('edit.redraw', run, r)) as Drawn[],
       engine: async (task, r) => (await request('edit.engine', run, task, r)) as Made,
     }
