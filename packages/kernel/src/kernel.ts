@@ -63,6 +63,7 @@ import type { Session } from './session'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
 import { SiteRegistry } from './sites/registry'
+import { siteTools } from './sites/tools'
 import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -444,6 +445,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return once
   }
 
+  const siteHandlers = sitesRoutes(parts)
+  // Over the sites routes' own lookups and `downloadModel`, so an agent downloads only what the kernel offered.
+  for (const tool of siteTools({
+    offerAt: async (url) => siteHandlers.siteOffer(url, {}),
+    pageOf: (sha256) => updates.lookup({ sha256 }),
+    offer: (id) => sites.offer(id),
+    // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
+    // goes as the kernel's own, as the dispatcher lets only a caller that holds `manage` reach a `manage` tool.
+    download: async (request) => siteHandlers.downloadModel(request, {}),
+  }))
+    tools.register(tool)
   const handlers = {
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
@@ -460,7 +472,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...logsRoutes(parts),
     ...askRoutes(parts),
     ...accessRoutes(parts),
-    ...sitesRoutes(parts),
+    ...siteHandlers,
     ...viewRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
