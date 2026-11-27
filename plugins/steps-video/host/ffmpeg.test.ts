@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutArgs, encodersOf, probedOf, progressOf, type Cut } from './ffmpeg.ts'
+import { cutArgs, encodersOf, joinArgs, muxArgs, probedOf, progressOf, type Clip, type Cut } from './ffmpeg.ts'
 
 describe('ffmpeg', () => {
   it.each([
@@ -76,5 +76,39 @@ describe('ffmpeg', () => {
   ])('a probe reads a video %s', (_, streams, expected) => {
     const probed = probedOf(JSON.stringify({ streams, format: { duration: '4.004000' } }))
     expect(probed).toMatchObject({ width: 1920, height: 1080, fps: 30000 / 1001, duration: 4.004, ...expected })
+  })
+
+  const clip = (c: Partial<Clip>): Clip => ({ path: '/in/clip.mp4', width: 1280, height: 720, fps: 25, duration: 4, codec: 'h264', ...c })
+
+  it.each([
+    ['both with sound', { audio: 'aac' }, { audio: 'aac' }, ['[0:a:0]aformat', '[1:a:0]aformat', 'concat=n=2:v=1:a=1']],
+    ['silence for the part without', { audio: 'aac' }, {}, ['anullsrc=r=48000:cl=stereo,aformat', 'atrim=end=5[a1]', 'concat=n=2:v=1:a=1']],
+    ['no sound when neither has any', {}, {}, ['concat=n=2:v=1:a=0']],
+  ])('a join fits the continuation to the input’s size and rate, %s', (_, input, continuation, parts) => {
+    const args = joinArgs({
+      input: clip(input),
+      continuation: clip({ path: '/run/more.mp4', width: 960, height: 960, fps: 16, duration: 5, ...continuation }),
+      output: '/run/joined.mp4',
+      encoders: ['libx264'],
+    })
+    expect(args.slice(0, 4)).toEqual(['-i', '/in/clip.mp4', '-i', '/run/more.mp4'])
+    const graph = after(args, '-filter_complex') ?? ''
+    expect(graph).toContain('[1:v:0]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720')
+    expect(graph).toContain('fps=25')
+    for (const part of parts) expect(graph).toContain(part)
+    expect(args.includes('[a]')).toBe(parts.some((p) => p.includes('a=1')))
+  })
+
+  it.each([
+    ['copies a picture MP4 plays, and mixes the video’s sound 6 dB down when kept', clip({ audio: 'aac' }), true, 'copy', true],
+    ['replaces the video’s sound when it is not kept', clip({ audio: 'aac' }), false, 'copy', false],
+    ['takes the new sound alone for a video without any', clip({}), true, 'copy', false],
+    ['encodes again a picture MP4 would not play', clip({ codec: 'prores', audio: 'pcm_s16le' }), true, 'libx264', true],
+  ])('a mux %s', (_, video, keep, codec, mixed) => {
+    const args = muxArgs({ video, sound: '/run/voice.wav', keep, output: '/run/voiced.mp4', encoders: ['libx264'] })
+    expect(after(args, '-c:v')).toBe(codec)
+    expect(args.join(' ').includes('[0:a:0]volume=-6dB')).toBe(mixed)
+    expect(args.slice(args.indexOf('-map', 5), args.indexOf('-map', 5) + 2)).toEqual(['-map', mixed ? '[a]' : '1:a:0'])
+    expect(after(args, '-t')).toBe('4')
   })
 })

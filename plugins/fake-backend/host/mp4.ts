@@ -262,3 +262,134 @@ export function encodeMp4(frames: Uint8Array[], width: number, height: number, f
   const size = moov(width, height, fps, samples, sets, 0).length
   return concat([ftyp, moov(width, height, fps, samples, sets, ftyp.length + size + 8), box('mdat', ...samples)])
 }
+
+/** What decodeMp4 read: the frames (RGBA) of a video encodeMp4 wrote, at their size and rate. */
+export interface Decoded {
+  width: number
+  height: number
+  fps: number
+  frames: Uint8Array[]
+}
+
+const NOT_OURS = '演示后端只能读取它自己生成的视频'
+
+/** The body of the first box of `type` in `data` between `start` and `end`, or null. */
+function find(data: Uint8Array, start: number, end: number, type: string): [number, number] | null {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  for (let at = start; at + 8 <= end;) {
+    const size = view.getUint32(at)
+    if (size < 8) return null
+    if (String.fromCharCode(...data.subarray(at + 4, at + 8)) === type) return [at + 8, Math.min(end, at + size)]
+    at += size
+  }
+  return null
+}
+
+/** The body of the box at `path`, each one inside the one before. */
+function path(data: Uint8Array, types: string[]): [number, number] {
+  let range: [number, number] | null = [0, data.length]
+  for (const type of types) {
+    range = find(data, range[0], range[1], type)
+    if (!range) throw new Error(NOT_OURS)
+  }
+  return range
+}
+
+/** Reads the bits of an RBSP, most significant first. */
+class Reader {
+  #at = 0
+  readonly data: Uint8Array
+
+  constructor(data: Uint8Array) {
+    this.data = data
+  }
+
+  u(bits: number): number {
+    let value = 0
+    for (let i = 0; i < bits; i++, this.#at++) value = (value << 1) | (((this.data[this.#at >> 3] ?? 0) >> (7 - (this.#at & 7))) & 1)
+    return value
+  }
+
+  ue(): number {
+    let zeros = 0
+    while (this.u(1) === 0) if (++zeros > 31) throw new Error(NOT_OURS)
+    return 2 ** zeros - 1 + this.u(zeros)
+  }
+
+  align(): void {
+    this.#at = Math.ceil(this.#at / 8) * 8
+  }
+
+  bytes(n: number): Uint8Array {
+    const start = this.#at >> 3
+    this.#at += n * 8
+    return this.data.subarray(start, start + n)
+  }
+}
+
+/** A NAL unit's RBSP: past its header, without the emulation prevention bytes `nal` put in. */
+function rbspOf(unit: Uint8Array): Uint8Array {
+  const out: number[] = []
+  let zeros = 0
+  for (const b of unit.subarray(1)) {
+    if (zeros >= 2 && b === 3) {
+      zeros = 0
+      continue
+    }
+    out.push(b)
+    zeros = b === 0 ? zeros + 1 : 0
+  }
+  return Uint8Array.from(out)
+}
+
+const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
+
+/** One frame `slice` wrote, back to RGBA: BT.601 limited range the other way. */
+function frameOf(unit: Uint8Array, width: number, height: number): Uint8Array {
+  const b = new Reader(rbspOf(unit))
+  // The slice header as `slice` writes it, which says nothing a frame of ours needs: first_mb_in_slice, slice_type,
+  // pic_parameter_set_id, frame_num, idr_pic_id, the two reference flags, slice_qp_delta, disable_deblocking_filter_idc;
+  // each a number of bits, or -1 for an Exp-Golomb number.
+  for (const bits of [-1, -1, -1, 4, -1, 2, -1, -1]) {
+    if (bits < 0) b.ue()
+    else b.u(bits)
+  }
+  const rgba = new Uint8Array(width * height * 4)
+  for (let my = 0; my < Math.ceil(height / 16); my++)
+    for (let mx = 0; mx < Math.ceil(width / 16); mx++) {
+      if (b.ue() !== 25) throw new Error(NOT_OURS)
+      b.align()
+      const block = b.bytes(384)
+      for (let y = 0; y < 16 && my * 16 + y < height; y++)
+        for (let x = 0; x < 16 && mx * 16 + x < width; x++) {
+          const luma = 1.164383 * ((block[y * 16 + x] ?? 0) - 16)
+          const c = (y >> 1) * 8 + (x >> 1)
+          const [cb, cr] = [(block[256 + c] ?? 0) - 128, (block[320 + c] ?? 0) - 128]
+          const i = ((my * 16 + y) * width + mx * 16 + x) * 4
+          rgba.set([clamp(luma + 1.596027 * cr), clamp(luma - 0.391762 * cb - 0.812968 * cr), clamp(luma + 2.017232 * cb), 255], i)
+        }
+    }
+  return rgba
+}
+
+/** The frames of an MP4 encodeMp4 wrote; any other file is refused, as the stand-in has no H.264 decoder. */
+export function decodeMp4(data: Uint8Array): Decoded {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const stbl = ['moov', 'trak', 'mdia', 'minf', 'stbl']
+  // The sample entry follows stsd's version, flags and entry count; its size follows 24 bytes of reserved fields.
+  const [entry] = path(data, [...stbl, 'stsd'])
+  if (String.fromCharCode(...data.subarray(entry + 12, entry + 16)) !== 'avc1') throw new Error(NOT_OURS)
+  const [width, height] = [view.getUint16(entry + 8 + 8 + 24), view.getUint16(entry + 8 + 8 + 26)]
+  // encodeMp4 makes each frame one tick of a timescale that is the frame rate.
+  const fps = view.getUint32(path(data, ['moov', 'trak', 'mdia', 'mdhd'])[0] + 12)
+  const [sizes] = path(data, [...stbl, 'stsz'])
+  const count = view.getUint32(sizes + 8)
+  let at = view.getUint32(path(data, [...stbl, 'stco'])[0] + 8)
+  const frames = Array.from({ length: count }, (_, i) => {
+    const size = view.getUint32(sizes + 12 + i * 4)
+    const unit = data.subarray(at + 4, at + 4 + view.getUint32(at))
+    at += size
+    return frameOf(unit, width, height)
+  })
+  return { width, height, fps, frames }
+}

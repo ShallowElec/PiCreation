@@ -49,6 +49,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # The video steps run FFmpeg, which the app takes from PATH before it would download its own; the runner has none.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # Each worker starts its own Xvfb on Linux (apps/desktop/e2e/app.ts).
       # Step-level, not job-level: continue-on-error on the job still reports a red check.
       - id: e2e

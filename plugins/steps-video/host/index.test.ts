@@ -1,35 +1,191 @@
-import type { EditStepRunner, PluginContext, StepCall } from '@picreation/plugin-api'
+import { readFile } from 'node:fs/promises'
+import type { EditStepRunner, Made, PluginContext, RunSpec, StepCall, StepRunContext, TaskRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { activate } from './index.ts'
 
-/** The one runner the plugin registers. */
-function runner(): EditStepRunner {
-  let registered: EditStepRunner | undefined
-  activate({ editSteps: { register: (_: string, r: EditStepRunner) => (registered = r) } } as unknown as PluginContext)
-  if (!registered) throw new Error('nothing registered')
-  return registered
+/** A video as the stand-in ffprobe below describes it. */
+interface Video {
+  width: number
+  height: number
+  fps: number
+  duration: number
+  audio?: boolean
 }
 
-const call = (range: { start: number; end: number } | null, duration = 10): StepCall => ({
-  settings: { range },
-  input: { path: '/project/assets/in.mp4', kind: 'video', width: 1280, height: 720, duration, fps: 25 },
+const INPUT = '/project/assets/in.mp4'
+const SOURCE: Video = { width: 1280, height: 720, fps: 25, duration: 4, audio: true }
+
+/**
+ * The plugin with its steps, on a stand-in for FFmpeg through `context.process`: ffprobe describes the files in
+ * `videos`, and ffmpeg writes nothing but records its arguments, and a join's output, as long as the two parts it joins.
+ */
+function plugin() {
+  const runners = new Map<string, EditStepRunner>()
+  const videos = new Map<string, Video>([[INPUT, SOURCE]])
+  const ran: string[][] = []
+  const run = async ({ command, args, onLine }: RunSpec) => {
+    if (command.endsWith('ffprobe')) {
+      const v = videos.get(args.at(-1) ?? '')
+      if (!v) return { code: 1, tail: ['No such file or directory'] }
+      const streams = [{ codec_type: 'video', codec_name: 'h264', width: v.width, height: v.height, avg_frame_rate: `${v.fps}/1` }]
+      if (v.audio) streams.push({ codec_type: 'audio', codec_name: 'aac' } as (typeof streams)[number])
+      onLine?.('stdout', JSON.stringify({ streams, format: { duration: String(v.duration) } }))
+    } else if (args.includes('-encoders')) {
+      for (const line of [' ------', ' V....D libx264  H.264', ' A....D aac  AAC']) onLine?.('stdout', line)
+    } else {
+      ran.push(args)
+      const inputs = args.flatMap((a, i) => (args[i - 1] === '-i' ? [videos.get(a)] : []))
+      const [first, second] = inputs
+      if (args.join(' ').includes('concat') && first && second)
+        videos.set(args.at(-1) ?? '', { ...first, duration: first.duration + second.duration })
+      else if (first) videos.set(args.at(-1) ?? '', first)
+    }
+    return { code: 0, tail: [] }
+  }
+  activate({
+    components: { need: async () => '/usr/bin/ffmpeg' },
+    process: { run },
+    editSteps: { register: (id: string, r: EditStepRunner) => runners.set(id, r) },
+  } as unknown as PluginContext)
+  const runner = (id: string) => {
+    const r = runners.get(id)
+    if (!r) throw new Error(`no step ${id}`)
+    return r
+  }
+  return { runner, videos, ran }
+}
+
+const call = (settings: Record<string, unknown>): StepCall => ({
+  settings,
+  input: { path: INPUT, kind: 'video', ...SOURCE },
   description: '',
   assets: {},
 })
 
+/** A run's context whose engine answers each task with `answer`, a file described to ffprobe as `video`. */
+function context(videos: Map<string, Video>, answer: { kind: 'video' | 'audio'; video?: Video }) {
+  const asked: [string, TaskRequest][] = []
+  const ctx = {
+    dir: '/run',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+    engine: async (task: string, r: TaskRequest): Promise<Made> => {
+      asked.push([task, r])
+      const file = `/run/engine/answer-${asked.length}.${answer.kind === 'video' ? 'mp4' : 'wav'}`
+      if (answer.video) videos.set(file, answer.video)
+      const output =
+        answer.kind === 'audio'
+          ? { kind: 'audio' as const, file, mime: 'audio/wav', duration: 2 }
+          : { kind: 'video' as const, file, mime: 'video/mp4', ...answer.video!, fps: answer.video!.fps }
+      return { outputs: [output] }
+    },
+  } as unknown as StepRunContext
+  return { ctx, asked }
+}
+
 describe('剪切', () => {
   it.each([
-    ['the chosen range', { start: 2, end: 5.5 }, 3.5],
-    ['all of the video when nothing is chosen', null, 10],
-    ['only up to the video’s end when the range runs past it', { start: 8, end: 12 }, 2],
+    ['the chosen range', { start: 2, end: 3.5 }, 1.5],
+    ['all of the video when nothing is chosen', null, 4],
+    ['only up to the video’s end when the range runs past it', { start: 3, end: 12 }, 1],
   ])('plan makes a video as long as %s, without an engine', async (_, range, duration) => {
-    expect(await runner().plan(call(range))).toEqual({ output: { width: 1280, height: 720, duration }, calls: [] })
+    expect(await plugin().runner('trim').plan(call({ range }))).toEqual({ output: { width: 1280, height: 720, duration }, calls: [] })
   })
 
   it.each([
     ['a range shorter than 0.1 s', { start: 2, end: 2.05 }],
     ['a range that starts past the video’s end', { start: 11, end: 12 }],
   ])('plan blocks %s', async (_, range) => {
-    expect((await runner().plan(call(range))).blocker).toBe('剪切范围太短')
+    expect((await plugin().runner('trim').plan(call({ range }))).blocker).toBe('剪切范围太短')
+  })
+})
+
+const sound = { prompt: '海浪', keep: true }
+const voice = { text: '你好', keep: true }
+
+/** What the plugin's manifest says each step needs of the backends. */
+async function needs(): Promise<Map<string, string[]>> {
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8')) as {
+    contributes: { editSteps: { id: string; needs: string[] }[] }
+  }
+  return new Map(manifest.contributes.editSteps.map((s) => [s.id, s.needs]))
+}
+
+describe('the steps on an engine', () => {
+  it.each([
+    ['插帧', 'interpolate', { multiplier: 2 }, 'video-interpolate', { width: 1280, height: 720, duration: 4 }],
+    ['视频放大', 'upscale', { factor: 4 }, 'video-upscale', { width: 5120, height: 2880, duration: 4 }],
+    ['续写', 'extend', { prompt: '', seconds: 5 }, 'video-extend', { width: 1280, height: 720, duration: 5 }],
+    ['配乐', 'soundtrack', sound, 'video-to-audio', { width: 1280, height: 720, duration: 4 }],
+    ['配音', 'voiceover', voice, 'text-to-speech', { width: 1280, height: 720, duration: 4 }],
+  ])('%s plans its one engine call at the size and length the backends price', async (_, step, settings, task, size) => {
+    const plan = await plugin().runner(step).plan(call(settings))
+    expect(plan.calls).toEqual([{ task, ...size }])
+    expect(plan.blocker).toBeUndefined()
+  })
+
+  // The add menu dims a step whose `needs` no ready backend offers; one that needs less is offered where it cannot run.
+  it.each([
+    ['插帧', 'interpolate', { multiplier: 2 }],
+    ['视频放大', 'upscale', { factor: 2 }],
+    ['续写', 'extend', { prompt: '', seconds: 5 }],
+    ['配乐', 'soundtrack', sound],
+    ['配音', 'voiceover', voice],
+  ])('%s needs the task it plans', async (_, step, settings) => {
+    const plan = await plugin().runner(step).plan(call(settings))
+    expect((await needs()).get(step)).toEqual(plan.calls.map((c) => c.task))
+  })
+
+  it('配音 without a text to read is blocked before it asks an engine', async () => {
+    const plan = await plugin()
+      .runner('voiceover')
+      .plan(call({ ...voice, text: '  ' }))
+    expect(plan).toMatchObject({ blocker: '尚未填写要朗读的文字', calls: [] })
+  })
+
+  it.each([
+    [
+      '插帧',
+      'interpolate',
+      { multiplier: 2 },
+      'video-interpolate',
+      { kind: 'video', video: { ...SOURCE, fps: 50 } },
+      { fps: 50, duration: 4 },
+    ],
+    [
+      '视频放大',
+      'upscale',
+      { factor: 2 },
+      'video-upscale',
+      { kind: 'video', video: { ...SOURCE, width: 2560, height: 1440 } },
+      { width: 2560, height: 1440, duration: 4 },
+    ],
+    [
+      '续写, given the whole video',
+      'extend',
+      { prompt: '', seconds: 5 },
+      'video-extend',
+      { kind: 'video', video: { ...SOURCE, duration: 9 } },
+      { duration: 9 },
+    ],
+    ['配乐', 'soundtrack', sound, 'video-to-audio', { kind: 'audio' }, { width: 1280, height: 720, duration: 4 }],
+    ['配音', 'voiceover', voice, 'text-to-speech', { kind: 'audio' }, { duration: 4 }],
+  ] as const)('%s asks its task once and returns a video of the expected length', async (_, step, settings, task, answer, expected) => {
+    const { runner, videos } = plugin()
+    const { ctx, asked } = context(videos, answer)
+    const { outputs } = await runner(step).run(call(settings), ctx)
+    expect(asked.map(([t]) => t)).toEqual([task])
+    expect(outputs).toHaveLength(1)
+    expect(outputs[0]).toMatchObject({ kind: 'video', poster: '/run/poster.png', ...expected })
+  })
+
+  it('a continuation is joined after the input', async () => {
+    const { runner, videos, ran } = plugin()
+    const { ctx, asked } = context(videos, { kind: 'video', video: { ...SOURCE, duration: 5.04, audio: false } })
+    const { outputs } = await runner('extend').run(call({ prompt: '镜头拉远', seconds: 5 }), ctx)
+    expect(asked).toEqual([['video-extend', { media: [INPUT], prompt: '镜头拉远', width: 1280, height: 720, duration: 5 }]])
+    const joined = ran.find((args) => args.at(-1) === '/run/extended.mp4') ?? []
+    expect(joined.filter((_, i) => joined[i - 1] === '-i')).toEqual([INPUT, '/run/engine/answer-1.mp4'])
+    expect(outputs[0]).toMatchObject({ path: '/run/extended.mp4', duration: 9.04 })
   })
 })
