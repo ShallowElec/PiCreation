@@ -225,6 +225,22 @@ export const Pencil = () => (
   </Icon>
 )
 
+/** A loop drawn freehand with its tail: select what it goes round. */
+export const Lasso = () => (
+  <Icon>
+    <path d="M7.5 16.5C4.5 15 3.5 12.5 4.5 10c1.4-3.6 6.6-5.3 11-4.2 4 1 5.6 4.2 3.8 6.9-1.7 2.6-6.2 3.8-10.3 3.3" />
+    <path d="M8.5 15.5c-1.5.8-1.7 2.5-.5 3.3 1 .7 2.4.2 2.6-1" />
+  </Icon>
+)
+
+/** A pointer on a dashed outline: click an object to select it. */
+export const ObjectSelect = () => (
+  <Icon>
+    <path d="M12.5 4.5a7.5 7.5 0 0 0-7.9 9" strokeDasharray="2.5 2.5" />
+    <path d="M10 10l9.5 3.5-4 1.5-1.5 4z" />
+  </Icon>
+)
+
 /** A frame around things: put them in a group. */
 export const Frame = () => (
   <Icon>

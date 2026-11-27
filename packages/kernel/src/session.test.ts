@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto'
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { Cost, EditStepContribution, StepMade } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution, JobState, StepMade } from '@picreation/plugin-api'
 import type { RunState } from './shared/api'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
 import type { Step } from './shared/steps'
@@ -103,6 +104,7 @@ const backends: SessionBackends = {
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (model) => model === 'cloud',
   steps: stepsOf(),
+  task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   newRecipe: () => params().recipe!,
   provenance: () => undefined,
   pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
@@ -830,6 +832,41 @@ describe('Session', () => {
       expect(p.outputs['a']?.poster).toMatch(/\.png$/)
       expect(shownResult(p)).toBe(p.outputs['a'])
     })
+  })
+
+  it("selecting an object stores the segment task's output as a gray mask the picture's size", async () => {
+    let asked: { media?: string[]; points?: JobState } = {}
+    // The backend answers at half size, in colour, its left half white and its right half white but transparent.
+    const segment: SessionBackends['task'] = async (call, out) => {
+      asked = { ...(call.media ? { media: call.media } : {}), ...(call.params ? { points: call.params['points'] } : {}) }
+      const file = join(out, 'mask.png')
+      const rgba = Buffer.alloc(20 * 15 * 4, 255)
+      for (let y = 0; y < 15; y++) for (let x = 10; x < 20; x++) rgba[(y * 20 + x) * 4 + 3] = 0
+      await sharp(rgba, { raw: { width: 20, height: 15, channels: 4 } })
+        .png()
+        .toFile(file)
+      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 20, height: 15 }] }
+    }
+    const { session } = await open(APP_NODE_TYPES, { ...backends, task: segment })
+    const photo = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#368' } })
+      .png()
+      .toBuffer()
+    const asset = await session.project.putAsset(new Uint8Array(photo))
+    const mask = await session.selectObject(asset, [
+      { x: 0.25, y: 0.5, include: true },
+      { x: 0.75, y: 0.5, include: false },
+    ])
+    expect(asked).toEqual({
+      media: [session.project.assetPath(asset)],
+      points: [
+        { x: 10, y: 15, include: true },
+        { x: 30, y: 15, include: false },
+      ],
+    })
+    const file = session.project.assetPath(mask)!
+    expect(await sharp(file).metadata()).toMatchObject({ width: 40, height: 30, channels: 1 })
+    const data = await sharp(file).toColourspace('b-w').raw().toBuffer()
+    expect([data[15 * 40 + 5], data[15 * 40 + 35]]).toEqual([255, 0])
   })
 
   it('saves every change to the project folder', async () => {

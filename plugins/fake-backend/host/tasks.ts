@@ -1,7 +1,7 @@
 /**
  * The stand-in's engine tasks, so edit steps and their tests have an engine without a GPU. Each answers the same every
  * time: `remove-background` keeps an ellipse in the middle of the picture and makes the rest transparent, `segment`
- * selects a disc around the first point, and `instruct-edit` gives the picture back tinted warm.
+ * selects a disc around each point to include and takes away one around each point to exclude, and `instruct-edit` gives the picture back tinted warm.
  */
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -18,13 +18,21 @@ const WARM = [255, 160, 64]
 const inMatte = (x: number, y: number, width: number, height: number) =>
   ((x + 0.5) / width - 0.5) ** 2 / 0.35 ** 2 + ((y + 0.5) / height - 0.5) ** 2 / 0.45 ** 2 <= 1
 
-/** The first of `segment`'s points, in the picture's pixels. */
-function firstPoint(r: GenerateRequest): { x: number; y: number } {
+interface SegmentPoint {
+  x: number
+  y: number
+  include: boolean
+}
+
+/** `segment`'s points, in the picture's pixels. */
+function pointsOf(r: GenerateRequest): SegmentPoint[] {
   const points = r.params?.['points']
-  const point = Array.isArray(points) ? points[0] : undefined
-  if (!point || typeof point !== 'object' || Array.isArray(point) || typeof point['x'] !== 'number' || typeof point['y'] !== 'number')
-    throw new Error('选择物体需要在图上点一个点')
-  return { x: point['x'], y: point['y'] }
+  if (!Array.isArray(points) || points.length === 0) throw new Error('选择物体需要在图上点一个点')
+  return points.map((p) => {
+    if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p['x'] !== 'number' || typeof p['y'] !== 'number')
+      throw new Error('选择物体的点需要有坐标')
+    return { x: p['x'], y: p['y'], include: p['include'] !== false }
+  })
 }
 
 /** Runs task `r.task`, one of TASKS, on the first picture in `r.media` (or `r.references`) at the request's size. */
@@ -34,13 +42,15 @@ export async function runTask(r: GenerateRequest): Promise<Made> {
   const input = await readSized(source, r.width, r.height)
   if (!input) throw new Error('演示后端只能读取 PNG 图片')
   const out = new Uint8Array(input.length)
-  const point = r.task === 'segment' ? firstPoint(r) : null
+  const points = r.task === 'segment' ? pointsOf(r) : null
   const radius = Math.min(r.width, r.height) / 8
+  const near = (x: number, y: number, include: boolean) =>
+    points?.some((p) => p.include === include && Math.hypot(x - p.x, y - p.y) <= radius)
   for (let y = 0; y < r.height; y++)
     for (let x = 0; x < r.width; x++) {
       const i = (y * r.width + x) * 4
       out[i + 3] = 255
-      if (point) out.fill(Math.hypot(x - point.x, y - point.y) <= radius ? 255 : 0, i, i + 3)
+      if (points) out.fill(near(x, y, true) && !near(x, y, false) ? 255 : 0, i, i + 3)
       else if (r.task === 'instruct-edit') WARM.forEach((tint, c) => (out[i + c] = Math.round((input[i + c] ?? 0) * 0.7 + tint * 0.3)))
       else {
         out.set(input.subarray(i, i + 3), i)

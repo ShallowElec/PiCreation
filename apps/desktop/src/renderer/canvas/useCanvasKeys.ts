@@ -15,6 +15,8 @@ import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { incoming } from './incoming'
 import type { LibraryState } from './library/Library'
+import { taskBlocker } from './EditLayer'
+import { chooseMaskMode } from './MaskTool'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
 import type { ReviewCommands } from './ReviewView'
@@ -187,6 +189,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         window.addEventListener('keyup', up)
         window.addEventListener('blur', release)
       },
+      maskBrush: () => chooseMaskMode('brush'),
+      maskLasso: () => chooseMaskMode('lasso'),
+      maskObject: () => chooseMaskMode('object', taskBlocker('segment', store.state.backend)),
       remove: () => {
         if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.remove([...selected])

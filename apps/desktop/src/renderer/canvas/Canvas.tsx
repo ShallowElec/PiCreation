@@ -15,6 +15,7 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
 import { intersects } from './geometry'
+import { masking } from './EditLayer'
 import { statusLine } from './ImageNode'
 import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
@@ -235,16 +236,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const tidySelected = () => act.tidy(store.state.doc, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
 
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
-  const [inDepth, inLibrary, anySelected, inEdit, inReview] = [
+  const [inDepth, inLibrary, anySelected, inEdit, inMask, inReview] = [
     openNode !== null,
     projects.shown,
     selected.size > 0,
     editing !== null,
+    !!editing && masking(readImage(doc.nodes[editing.node]), editing.step, steps),
     review !== null,
   ]
   useLayoutEffect(() => {
-    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit, review: inReview } })
-  }, [store, inDepth, inLibrary, anySelected, inEdit, inReview])
+    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit, mask: inMask, review: inReview } })
+  }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview])
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   const space = useCanvasKeys(

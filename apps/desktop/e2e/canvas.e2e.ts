@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type Route } from '@playwright/test'
 import { launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
@@ -179,6 +179,94 @@ test('dragging a step card before another reorders the steps and undo puts them 
     await expect(names).toHaveText(['扩图', '放大', '裁剪和调色'])
     await window.keyboard.press('Control+z')
     await expect(names).toHaveText(['放大', '裁剪和调色', '扩图'])
+  } finally {
+    await app.close()
+  }
+})
+
+/** Opens a new picture's edit timeline with a redraw step in object mode; its footer, and clicks and shades on its mask. */
+async function objectMode(window: Page) {
+  await makePicture(window, [0.5, 0.4], '灯塔')
+  const picture = node(window, '灯塔')
+  await expect(picture.locator('.veil')).toHaveCount(0)
+  await picture.dblclick()
+  await window.locator('.timeline .chip').click()
+  await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
+  const status = window.locator('.step-panel .bar-status')
+  await expect(status).toHaveText('尚未涂抹需要重绘的区域')
+  await window.locator('.step-panel').getByRole('button', { name: '点选物体' }).click()
+  const tool = window.locator('.mask-tool')
+  const box = await tool.boundingBox()
+  if (!box) throw new Error('the mask tool is not on screen')
+  /** Clicks the picture at a share of its width and height. */
+  const click = (x: number, y: number, alt = false) =>
+    tool.click({ position: { x: box.width * x, y: box.height * y }, modifiers: alt ? ['Alt'] : [] })
+  /** The mask's red at a share of its width and height: 255 selected, 0 not. */
+  const shade = (x: number, y: number) =>
+    tool
+      .locator('canvas')
+      .evaluate(
+        (el: HTMLCanvasElement, [x, y]) =>
+          el.getContext('2d')?.getImageData(Math.floor(el.width * x!), Math.floor(el.height * y!), 1, 1).data[0],
+        [x, y],
+      )
+  return { status, click, shade }
+}
+
+// The fake backend selects a disc around each point to include, less one around each point to exclude.
+test('clicking an object in a redraw step fills the mask, another click adds to the object and an Alt-click takes from it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { status, click, shade } = await objectMode(window)
+    await click(0.5, 0.5)
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    expect([await shade(0.5, 0.5), await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0, 0])
+    // Each click asks again with all the object's points, and its answer replaces the object's part of the mask.
+    await click(0.2, 0.5)
+    await expect.poll(() => shade(0.2, 0.5)).toBe(255)
+    expect(await shade(0.5, 0.5)).toBe(255)
+    await click(0.5, 0.5, true)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(0)
+    expect([await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0])
+  } finally {
+    await app.close()
+  }
+})
+
+test('an Alt-click on an object first takes it out of the mask', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { status, click, shade } = await objectMode(window)
+    await window.locator('.step-panel').getByRole('button', { name: '反选' }).click()
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    await expect.poll(() => shade(0.5, 0.5)).toBe(255)
+    await click(0.5, 0.5, true)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(0)
+    expect(await shade(0, 0)).toBe(255)
+  } finally {
+    await app.close()
+  }
+})
+
+test('inverting the mask while an object is being found drops the answer and stops saying the picture is being analysed', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { status, click, shade } = await objectMode(window)
+    let hold: (route: Route) => void = () => undefined
+    const held = new Promise<Route>((resolve) => (hold = resolve))
+    await app.context().route('**/rpc/selectObject', (route) => hold(route))
+    await click(0.5, 0.5)
+    await expect(status).toHaveText('正在分析图片…')
+    await window.locator('.step-panel').getByRole('button', { name: '反选' }).click()
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    const answered = window.waitForResponse('**/rpc/selectObject')
+    await (await held).continue()
+    await answered
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    await expect.poll(async () => [await shade(0.5, 0.5), await shade(0, 0)]).toEqual([255, 255])
   } finally {
     await app.close()
   }

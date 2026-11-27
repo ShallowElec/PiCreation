@@ -66,7 +66,7 @@ describe('reporter', () => {
 
 describe('reportOf', () => {
   const view = { camera: { x: -200, y: -100, z: 2 }, viewport: { w: 1000, h: 800 }, open: { node: 'a', depth: 1, focus: 0, layer: 0 } }
-  const focus = { depth: false, library: false, selection: true, edit: false, review: false }
+  const focus = { depth: false, library: false, selection: true, edit: false, mask: false, review: false }
 
   it('reports the part of the world in the window, in world units', () => {
     expect(reportOf({ online: true, focus }, view, new Set(['a']), true)).toEqual({
