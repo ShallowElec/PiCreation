@@ -227,7 +227,8 @@ export class PluginHost {
    */
   #replace(reason = '插件进程正在按新的权限重启'): void {
     this.#events.log('kernel', 'info', `plugin ${this.#plugin.id} starts again with the flags derived now`)
-    this.#renewal = new Promise((resolve) => (this.#renewed = resolve))
+    // A process replaced again while it starts keeps the renewal under way, which the calls waiting for it hold on to.
+    this.#renewal ??= new Promise((resolve) => (this.#renewed = resolve))
     this.#leaving = true
     this.#drop(new Error(reason))
     this.#setStatus({ state: 'starting' })

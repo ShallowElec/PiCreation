@@ -594,6 +594,44 @@ export function activate(context) {
       await expect(running).resolves.toEqual({ outputs: [] })
       expect(await host.invoke('backend:b', 'check', [{ prompt: join(tool, 'model.json') }, {}])).toEqual({ ok: true, text: 'model' })
     })
+
+    it('sends a call queued for a renewal once the new process, renewed again while it starts, is up', { timeout: 20_000 }, async () => {
+      const later = await mkdtemp(join(tmpdir(), 'picreation-later-'))
+      const file = join(later, 'model.json')
+      await writeFile(file, '')
+      // The first process reads nothing; the next is told to read a folder found only once it started, as when a
+      // folder is imported just after a project opened.
+      let asked = 0
+      const api: HostEvents['api'] = async (_, method) => {
+        if (method !== 'gpu.devices') return undefined
+        if (++asked === 1) return []
+        if (!found.includes(later)) found.push(later)
+        return [file]
+      }
+      const source = `import { readFileSync } from 'node:fs'
+export async function activate(context) {
+  for (const file of await context.gpu.devices()) readFileSync(file)
+  context.backends.register({
+    id: 'b',
+    catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+    onCatalog: () => () => {},
+    check: async (request) => ({ ok: true, text: readFileSync(request.prompt, 'utf8') }),
+    generate: async () => ({ outputs: [] }),
+  })
+}`
+      const flags = () => permissionFlags({ fs: { read: ['tool-folders'], reason: '读取模型' } }, allowed({ toolFolders: found }), NO_NEEDS)
+      try {
+        const host = await start(source, events({ api }), { backends: ['b'] }, { mode: 'enforce', flags })
+        await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+        found.push(tool)
+        host.renew()
+        const queued = host.invoke('backend:b', 'check', [{ prompt: join(tool, 'model.json') }, {}])
+        await expect(queued).resolves.toEqual({ ok: true, text: 'model' })
+        expect(asked).toBe(3)
+      } finally {
+        await rm(later, { recursive: true, force: true })
+      }
+    })
   })
 
   describe('context.net', () => {
