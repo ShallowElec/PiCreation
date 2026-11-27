@@ -57,6 +57,11 @@ const TRIM = 0.05
 const MIN_EXTENT = 3
 /** How many times its own size the map frames little content at, so it takes about half the map. */
 const ROOM = 2
+/**
+ * How many windows (at zoom 1) the map covers at least, either way, however little is on it: the window's area at
+ * zoom 1 then takes half the map, leaving room on each side to click past it and to pan before it reaches the rim.
+ */
+const FLOOR_EXTENT = 2
 /** A gap between pictures, in windows at zoom 1, that can part the work from what lies beyond; shorter gaps never do. */
 const GAP = 3
 /** The smallest a typical block may be drawn, in map px: past it, the map would only show dots. */
@@ -114,11 +119,11 @@ function atLeast(r: Rect, w: number, h: number): Rect {
 /**
  * How wide the map is, on one axis, around content `c` wide in a window `v` wide. Wide content gets half a window of
  * room on each side, and the map at least MIN_EXTENT windows. Under one and a half windows that would leave the content
- * a speck in an empty map, so it is framed at ROOM times its size instead, though never tighter than the window, so
- * the window's area at zoom 1 still fits on the map.
+ * a speck in an empty map, so it is framed at ROOM times its size instead, though never tighter than FLOOR_EXTENT windows,
+ * so the window's area at zoom 1 still has room around it.
  */
 function extent(c: number, v: number): number {
-  return Math.max(v, Math.min(ROOM * c, Math.max(c + v, MIN_EXTENT * v)))
+  return Math.max(FLOOR_EXTENT * v, Math.min(ROOM * c, Math.max(c + v, MIN_EXTENT * v)))
 }
 
 /** FNV-1a over `text`: a version that two different layouts share once in four billion changes. */

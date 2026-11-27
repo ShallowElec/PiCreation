@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Rect } from './camera'
-import { arrowAt, hit, mapModel, mapShown, mapSize, outlierAt, scaleOf, type MapFrame, type MapPicture } from './minimapModel'
+import { arrowAt, hit, mapModel, mapShown, mapSize, outlierAt, scaleOf, viewOnMap, type MapFrame, type MapPicture } from './minimapModel'
 
 const viewport = { w: 1000, h: 500 }
 const picture = (id: string, x: number, y: number, over: Partial<MapPicture> = {}): MapPicture => ({
@@ -17,12 +17,12 @@ const contains = (outer: Rect, inner: Rect) =>
 
 describe('mapModel', () => {
   it.each([
-    // 260 × 195, a quarter of the window: twice its size is less than the window, which must still fit.
-    ['one picture, as the window it must not frame tighter than', [picture('a', 0, 0)], { w: 1000, h: 500 }],
-    // 560 × 195: twice as wide, so the two take half the map's width.
-    ['two pictures side by side, at twice their width', cluster.slice(0, 2), { w: 1120, h: 560 }],
-    // 560 × 435: twice as tall, so the four take half the map's height.
-    ['four pictures, at twice their height', cluster, { w: 1740, h: 870 }],
+    // 260 × 195, a quarter of the window: twice its size is far less than two windows, the least the map covers.
+    ['one picture, as two windows', [picture('a', 0, 0)], { w: 2000, h: 1000 }],
+    // 560 × 435: still under a window either way.
+    ['four pictures, as two windows', cluster, { w: 2000, h: 1000 }],
+    // 1260 × 195: twice as wide, so the two take half the map's width.
+    ['two pictures 1.26 windows across, at twice their width', [picture('a', 0, 0), picture('b', 1000, 0)], { w: 2520, h: 1260 }],
     // 5060 × 435, past three windows wide: half a window of room on each side, as it always had.
     [
       'two groups 4.5 windows apart, with half a window of room each side',
@@ -34,6 +34,27 @@ describe('mapModel', () => {
     expect(bounds.w).toBeCloseTo(size.w)
     expect(bounds.h).toBeCloseTo(size.h)
     expect(pictures.every((p) => contains(bounds, p.rect))).toBe(true)
+  })
+
+  it.each([
+    ['one picture', [picture('a', 0, 0)]],
+    ['four pictures', cluster],
+  ])('leaves room on each side of the window’s area at zoom 1 around %s, much smaller than the window', (_, pictures) => {
+    const model = mapModel({ pictures, frames: [], viewport })
+    const size = mapSize(viewport)
+    const content = {
+      x: 0,
+      y: 0,
+      w: Math.max(...pictures.map((p) => p.rect.x + p.rect.w)),
+      h: Math.max(...pictures.map((p) => p.rect.y + p.rect.h)),
+    }
+    // The camera centred on the content, as after making a picture or fitting the view.
+    const camera = { x: viewport.w / 2 - (content.x + content.w / 2), y: viewport.h / 2 - (content.y + content.h / 2), z: 1 }
+    const area = viewOnMap(model, size, camera, viewport)
+    expect(area.x).toBeGreaterThanOrEqual(size.w / 4 - 1e-6)
+    expect(area.y).toBeGreaterThanOrEqual(size.h / 4 - 1e-6)
+    expect(area.x + area.w).toBeLessThanOrEqual((3 * size.w) / 4 + 1e-6)
+    expect(area.y + area.h).toBeLessThanOrEqual((3 * size.h) / 4 + 1e-6)
   })
 
   it.each([
