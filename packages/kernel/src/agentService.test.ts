@@ -15,6 +15,7 @@ import { Grants } from './permissions'
 import { Project } from './project'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
+import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
 import type { AskReply, PendingAsk } from './shared/ask'
 import { Dispatcher, Plans } from './tools/dispatcher'
@@ -34,6 +35,13 @@ const backends: SessionBackends = {
   pipeline: unused,
 }
 const PROMPT = '在画布上加两张便签，一张灯塔一张海，然后排好'
+const holder = (id: string): Principal => ({ id, name: id, kind: 'person', scopes: ['view', 'edit', 'run'], createdAt: 0, expiresAt: null })
+
+/** A reply that says whether the model was sent `text`, as a steer reaches it. */
+const replySeeing =
+  (text: string): FauxResponseStep =>
+  (context) =>
+    fauxAssistantMessage(JSON.stringify(context.messages).includes(text) ? `看到了：${text}` : '好')
 
 let dir: string
 let session: Session | undefined
@@ -224,9 +232,24 @@ describe('AgentService', () => {
     const { agent, asks, receipt } = await setup({ models })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
-    agent.abort('tab')
+    agent.abort({ client: 'tab' })
     expect(asks.pending()).toEqual([])
     expect((await receipt(turn)).outcome).toBe('aborted')
+  })
+
+  it.each<[string, (agent: AgentService, other: Principal) => Promise<unknown>]>([
+    ['steer it', (agent, other) => expect(agent.prompt('删掉所有图', { client: 'tab', principal: other })).rejects.toThrow('另一个令牌')],
+    ['stop it', async (agent, other) => agent.abort({ client: 'tab', principal: other })],
+    ['start it over', async (agent, other) => agent.reset({ client: 'tab', principal: other })],
+  ])('another principal sending the same client id cannot %s', async (_, act) => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), replySeeing('删掉所有图'), fauxAssistantMessage('不该到这里')])
+    const { agent, asks, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab', principal: holder('owner') })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    await act(agent, holder('other'))
+    expect(asks.pending()).toHaveLength(1)
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: {} }, 'tab')
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '好' })
   })
 
   it('offers the built-in plugins’ login providers before a third-party one that takes the same id', async () => {

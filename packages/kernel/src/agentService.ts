@@ -31,6 +31,7 @@ const RECEIPTS = 20
 const LABEL_LENGTH = 20
 const THINKING = '思考中'
 const NO_PROVIDER = '先在设置里登录一个模型提供方'
+const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
 const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
 /** The questions a turn puts to its page, which go with the turn when it stops. */
 const TURN_ASKS = new Set<AskOrigin['kind']>(['agent', 'plan'])
@@ -75,6 +76,8 @@ interface Running {
   session: Session
   conversation: Conversation
   client?: string
+  /** The principal whose page asked for it; only it steers or stops the turn. */
+  owner?: string
   label: string
   status: string
   scope: Scope
@@ -97,6 +100,13 @@ interface Choice {
   model?: string
   effort: AgentPreferences['effort']
 }
+
+/**
+ * A page's conversation, by who asks and from which page: a client id is the caller's own word, so it never reaches
+ * another principal's conversation (ruling 31).
+ */
+const keyOf = (caller: CallContext) => JSON.stringify([caller.principal?.id ?? null, caller.client ?? null])
+const isOf = (running: Running, caller: CallContext) => running.client === caller.client && running.owner === caller.principal?.id
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (c.currency === currency ? sum + c.amount : sum), 0)
@@ -188,7 +198,7 @@ export class AgentService {
   #models: AgentModels
   /** Counts the reads of the login providers, so one that ends after a later one is dropped. */
   #reads = 0
-  /** The conversations of each open project, by page; a project opened again starts them afresh. */
+  /** The conversations of each open project, by principal and page; a project opened again starts them afresh. */
   readonly #conversations = new WeakMap<Session, Map<string, Conversation>>()
   readonly #turns = new Map<string, Running>()
   /** The turns that ended in each project, newest first. */
@@ -231,21 +241,25 @@ export class AgentService {
 
   /**
    * Starts a turn of the calling page's conversation on `text` and answers with its id while it runs; a turn of that
-   * page already running is steered with `text` instead.
+   * page already running is steered with `text` instead. Refused while another principal runs a turn under the same
+   * client id, whose questions go to that page.
    */
   async prompt(text: string, caller: CallContext = {}): Promise<{ turn: string }> {
     const session = this.#o.open()
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
-    const conversation = this.#conversation(session, caller.client)
+    const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
     const choice = await this.#choose()
     // Another prompt of the page may have started a turn while the logins were looked at.
     if (conversation.running) return this.#steer(conversation.running, text)
+    if ([...this.#turns.values()].some((r) => r.client === caller.client && !isOf(r, caller))) throw new KernelError('conflict', TAKEN)
+    const owner = caller.principal?.id
     const running: Running = {
       turn: this.#o.newId(),
       session,
       conversation,
       ...(caller.client === undefined ? {} : { client: caller.client }),
+      ...(owner === undefined ? {} : { owner }),
       label: `Agent：${[...text].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
       scope: scopeOf(caller.principal),
@@ -263,17 +277,17 @@ export class AgentService {
     return { turn: running.turn }
   }
 
-  /** Stops the turn of the page `client`, if one runs, with the questions it put to that page. */
-  abort(client?: string): void {
-    const running = [...this.#turns.values()].find((r) => r.client === client)
+  /** Stops the turn of the calling page, if one runs, with the questions it put to that page. */
+  abort(caller: CallContext = {}): void {
+    const running = [...this.#turns.values()].find((r) => isOf(r, caller))
     if (running) this.#stop(running)
   }
 
-  /** Starts the conversation of the page `client` over, stopping its turn. */
-  reset(client?: string): void {
-    this.abort(client)
+  /** Starts the conversation of the calling page over, stopping its turn. */
+  reset(caller: CallContext = {}): void {
+    this.abort(caller)
     const session = this.#o.open()
-    if (session) this.#conversations.get(session)?.delete(client ?? '')
+    if (session) this.#conversations.get(session)?.delete(keyOf(caller))
   }
 
   /** Logs in with provider `id`, asking the page `client` what the login needs; refused when the person says no. */
@@ -391,10 +405,10 @@ export class AgentService {
     return { provider: chosen.id, ...model, effort: prefs.effort }
   }
 
-  #conversation(session: Session, client: string | undefined): Conversation {
-    const byClient = this.#conversations.get(session) ?? new Map<string, Conversation>()
-    this.#conversations.set(session, byClient)
-    const known = byClient.get(client ?? '')
+  #conversation(session: Session, caller: CallContext): Conversation {
+    const byPage = this.#conversations.get(session) ?? new Map<string, Conversation>()
+    this.#conversations.set(session, byPage)
+    const known = byPage.get(keyOf(caller))
     if (known) return known
     // The agent reads the models through the service, so a turn keeps working while the providers are read again.
     const models: ConstructorParameters<typeof BuiltInAgent>[0]['models'] = {
@@ -437,7 +451,7 @@ export class AgentService {
         },
       }),
     }
-    byClient.set(client ?? '', conversation)
+    byPage.set(keyOf(caller), conversation)
     return conversation
   }
 

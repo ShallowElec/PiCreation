@@ -4,10 +4,10 @@ import type { Handlers } from '../shared/rpc'
 
 export function agentRoutes(agent: AgentService): Handlers<typeof agentCalls> {
   return {
-    agentAbort: (ctx) => agent.abort(ctx.client),
+    agentAbort: (ctx) => agent.abort(ctx),
     agentLogin: (provider, type, ctx) => agent.login(provider, type, ctx.client),
     agentLogout: (provider) => agent.logout(provider),
-    agentNew: (ctx) => agent.reset(ctx.client),
+    agentNew: (ctx) => agent.reset(ctx),
     agentPrompt: (text, ctx) => agent.prompt(text, ctx),
     agentState: () => agent.state(),
   }
