@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { ModelEntry } from '@picreation/plugin-api'
-import { choicesFrom } from './models.ts'
+import { classifyModel } from '@picreation/kernel/testing'
+import type { ModelEntry, ModelFamily } from '@picreation/plugin-api'
+import { choicesFrom, RULES } from './models.ts'
 
 const entry = (rest: Partial<ModelEntry>): ModelEntry => ({
   id: 'path:/m',
@@ -35,8 +39,56 @@ describe('the models the server can load', () => {
     ['an SDXL LoRA file', { architecture: 'sdxl', kind: 'lora' }, true],
     ['a LoRA of no known family', { kind: 'lora' }, false],
     ['a MOSS-Image LoRA', { architecture: 'moss-image', kind: 'lora' }, false],
+    ['a Qwen-Image LoRA, for Qwen-Image-Edit', { architecture: 'qwen-image', kind: 'lora' }, true],
   ])('offers %s as a LoRA: %s', (_, rest, offered) => {
     expect(choicesFrom([entry(rest)]).loras.length).toBe(offered ? 1 : 0)
+  })
+
+  it.each<[string, Partial<ModelEntry>, string[]]>([
+    ['BiRefNet weights', { kind: 'other', architecture: 'birefnet' }, ['remove-background']],
+    ['SAM 2.1 weights', { kind: 'other', architecture: 'sam2' }, ['segment']],
+    ['a Qwen-Image-Edit diffusers folder', { architecture: 'qwen-image-edit', format: 'folder' }, ['instruct-edit']],
+    ['a Qwen-Image-Edit transformer file', { architecture: 'qwen-image-edit' }, []],
+    ['pickled BiRefNet weights', { kind: 'other', architecture: 'birefnet', format: 'ckpt' }, []],
+    ['an SDXL checkpoint, which draws as the catalog says', { architecture: 'sdxl' }, []],
+  ])('a task is offered only when its weights are in the library: %s', (_, rest, tasks) => {
+    expect(choicesFrom([entry(rest)]).models.flatMap((m) => m.capabilities ?? [])).toEqual(tasks)
+  })
+
+  // Some of the names of the weights Hugging Face publishes: those the rules look for, and those like other kinds'.
+  it.each([
+    [
+      'BiRefNet',
+      ['bb.patch_embed.proj.weight', 'bb.layers.0.blocks.0.attn.qkv.weight', 'squeeze_module.0.dec_att.aspp1.atrous_conv.weight'],
+      ['decoder.decoder_block4.conv_in.weight', 'decoder.gdt_convs_attn_4.0.weight', 'decoder.conv_out1.0.weight'],
+      'remove-background',
+    ],
+    [
+      'SAM 2.1',
+      ['vision_encoder.backbone.patch_embed.projection.weight', 'vision_encoder.neck.convs.0.weight', 'prompt_encoder.point_embed.weight'],
+      ['mask_decoder.iou_token.weight', 'memory_encoder.projection.weight', 'memory_attention.layers.0.cross_attn_image.k_proj.weight'],
+      'segment',
+    ],
+  ])('the library tells %s weights by their tensors, and the catalog then offers its task', async (_, some, more, task) => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-diffusers-'))
+    try {
+      const names = [...some, ...more]
+      const header = Buffer.from(
+        JSON.stringify(Object.fromEntries(names.map((n, i) => [n, { dtype: 'U8', shape: [1], data_offsets: [i, i + 1] }]))),
+      )
+      const length = Buffer.alloc(8)
+      length.writeBigUInt64LE(BigInt(header.length))
+      const path = join(dir, 'model.safetensors')
+      await writeFile(path, Buffer.concat([length, header, Buffer.alloc(names.length)]))
+      const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8')) as {
+        contributes: { modelFamilies: ModelFamily[] }
+      }
+      const found = await classifyModel(path, RULES, manifest.contributes.modelFamilies)
+      const models = choicesFrom([entry({ path, ...found })]).models
+      expect(models.flatMap((m) => m.capabilities ?? [])).toEqual([task])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('names the file and family of each model and LoRA, so the app can tell their hashes', () => {
@@ -50,5 +102,10 @@ describe('the models the server can load', () => {
   it('names a model by its card and says its family and size', () => {
     const [model] = choicesFrom([entry({ architecture: 'sdxl', card: { name: 'SDXL Turbo' } })]).models
     expect(model).toMatchObject({ id: '/m', name: 'SDXL Turbo', note: 'SDXL · 2.0 GB' })
+  })
+
+  it('says what memory Qwen-Image-Edit needs, which is more than a graphics card holds', () => {
+    const [model] = choicesFrom([entry({ architecture: 'qwen-image-edit', format: 'folder', size: 54 * 2 ** 30 })]).models
+    expect(model!.note).toBe('Qwen-Image-Edit · 54.0 GB · 需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢')
   })
 })

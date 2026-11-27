@@ -101,6 +101,15 @@ describe('classifyFile', () => {
     })
   })
 
+  it('keeps the architecture a plugin’s rule of kind other names', async () => {
+    const file = await safetensors('ComfyUI/models/checkpoints/m.safetensors', ['matte.encoder.0.weight'])
+    expect(await classifyFile(file, [{ kind: 'other', architecture: 'matte', tensors: ['matte.encoder'] }], TABLE)).toEqual({
+      kind: 'other',
+      architecture: 'matte',
+      format: 'safetensors',
+    })
+  })
+
   it('marks a GGUF or pickled file by the tool folder it is in, and as other elsewhere, without opening it', async () => {
     await mkdir(join(dir, 'ComfyUI/models/loras'), { recursive: true })
     await writeFile(join(dir, 'ComfyUI/models/loras/style.ckpt'), 'not read')
