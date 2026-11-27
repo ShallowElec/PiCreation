@@ -234,6 +234,22 @@ test('clicking an object in a redraw step fills the mask, another click adds to 
   }
 })
 
+test('an Alt-click on an object first takes it out of the mask', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { status, click, shade } = await objectMode(window)
+    await window.locator('.step-panel').getByRole('button', { name: '反选' }).click()
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    await expect.poll(() => shade(0.5, 0.5)).toBe(255)
+    await click(0.5, 0.5, true)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(0)
+    expect(await shade(0, 0)).toBe(255)
+  } finally {
+    await app.close()
+  }
+})
+
 test('inverting the mask while an object is being found drops the answer and stops saying the picture is being analysed', async () => {
   const app = await launch()
   try {
@@ -250,7 +266,7 @@ test('inverting the mask while an object is being found drops the answer and sto
     await (await held).continue()
     await answered
     await expect(status).toHaveText('参数已更改，运行后更新')
-    expect([await shade(0.5, 0.5), await shade(0, 0)]).toEqual([255, 255])
+    await expect.poll(async () => [await shade(0.5, 0.5), await shade(0, 0)]).toEqual([255, 255])
   } finally {
     await app.close()
   }

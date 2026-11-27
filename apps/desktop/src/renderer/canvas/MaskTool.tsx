@@ -97,7 +97,7 @@ export function polygonMask(path: readonly Point[], width: number, height: numbe
 
 /**
  * The mask `before` an object was selected with the object's own mask `found` added to it, or taken away from it when
- * `subtract` (the object's first click excluded). Both are RGBA, white on black; so is what comes back.
+ * `subtract` (the object's first click had Alt). Both are RGBA, white on black; so is what comes back.
  */
 export function mergeObject(before: Uint8ClampedArray, found: Uint8ClampedArray, subtract: boolean): Uint8ClampedArray<ArrayBuffer> {
   const out = new Uint8ClampedArray(before.length)
@@ -122,9 +122,10 @@ async function pixelsOf(asset: string, width: number, height: number): Promise<U
   return ctx.getImageData(0, 0, width, height).data
 }
 
-/** An object being selected: its clicks so far, and the mask before the first. */
+/** An object being selected: its clicks so far, whether it is taken away (its first click had Alt), and the mask before. */
 interface Selecting {
   points: ObjectPoint[]
+  erase: boolean
   before: ImageData
 }
 
@@ -261,8 +262,10 @@ export function MaskTool({
     const ctx = context()
     if (!ctx) return
     const p = at(e)
-    const point = { x: Math.min(1, Math.max(0, p.x / width)), y: Math.min(1, Math.max(0, p.y / height)), include: !e.altKey }
-    const now = object.current ?? { points: [], before: ctx.getImageData(0, 0, width, height) }
+    const now = object.current ?? { points: [], erase: e.altKey, before: ctx.getImageData(0, 0, width, height) }
+    // `segment` finds the object at the points it includes. The object a first Alt-click takes away is the one under
+    // it, so in that object Alt-clicks include and plain clicks exclude.
+    const point = { x: Math.min(1, Math.max(0, p.x / width)), y: Math.min(1, Math.max(0, p.y / height)), include: e.altKey === now.erase }
     now.points = [...now.points, point]
     object.current = now
     const n = ++asked.current
@@ -270,8 +273,7 @@ export function MaskTool({
     try {
       const found = await pixelsOf(await api.selectObject(source, now.points), width, height)
       if (n !== asked.current) return
-      const subtract = now.points[0]?.include === false
-      ctx.putImageData(new ImageData(mergeObject(now.before.data, found, subtract), width, height), 0, 0)
+      ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       update({ status: null })
       await save()
     } catch (error) {
