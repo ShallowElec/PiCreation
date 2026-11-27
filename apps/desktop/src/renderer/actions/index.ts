@@ -22,7 +22,7 @@ export {
   tidy,
   undo,
 } from './commands'
-export { components, downloads, library, models } from './library'
+export { components, downloads, envs, gpu, library, models } from './library'
 export {
   createPicture,
   createSweep,

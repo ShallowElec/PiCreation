@@ -2591,6 +2591,89 @@ input.number {
   transition: width var(--sr-medium) linear;
 }
 
+/* A GPU's memory as one bar: our runtimes in tones of the star, other programs dim, the rest the empty track. */
+.gpu-device {
+  padding: 14px 22px 6px;
+}
+
+.gpu-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 24px;
+  color: var(--sr-t1);
+  font-size: 14.5px;
+}
+
+.gpu-head small {
+  color: var(--sr-t4);
+  font-size: 13px;
+}
+
+.gpu-head small.warn {
+  color: var(--sr-warn);
+}
+
+.gpu-bar {
+  display: flex;
+  height: 8px;
+  margin-top: 10px;
+  border-radius: 4px;
+  background: oklch(0.975 0.014 85 / 0.08);
+  overflow: hidden;
+}
+
+/* Nearly full: the free part left is drawn in the warning tone, so the shortage shows before a run fails. */
+.gpu-bar.high {
+  background: var(--sr-warn-soft);
+}
+
+.gpu-part {
+  flex: none;
+  height: 100%;
+  transition: width var(--sr-medium) linear;
+}
+
+.gpu-part.ours,
+.gpu-swatch.ours {
+  background: var(--sr-star);
+  opacity: max(0.35, calc(1 - var(--tone) * 0.22));
+}
+
+.gpu-part.others,
+.gpu-swatch.others {
+  background: var(--sr-t4);
+}
+
+.gpu-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sr-t3);
+  font-size: 12.5px;
+}
+
+.gpu-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gpu-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: oklch(0.975 0.014 85 / 0.16);
+}
+
+.library-name .gpu-swatch {
+  align-self: center;
+}
+
 /* An action under a list that belongs to the whole list, aligned with the rows' text. */
 .library-more {
   display: flex;
