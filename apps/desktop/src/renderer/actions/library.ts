@@ -1,6 +1,6 @@
 /** The kernel's model library, download queue and shared runtimes, each failure said in a toast. */
 import type { ComponentId, ModelCard } from '@picreation/plugin-api'
-import type { LibraryMethod } from '@picreation/kernel/shared/api'
+import type { EnvInfo, LibraryMethod } from '@picreation/kernel/shared/api'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { api } from '../bridge'
 import { pickPaths } from '../shell'
@@ -45,4 +45,21 @@ export const components = {
   install: (id: ComponentId) => api.componentInstall(id).catch(failed),
   remove: (id: ComponentId) => api.componentRemove(id).catch(failed),
   check: () => api.componentCheck().catch(failed),
+}
+
+type EnvRef = Pick<EnvInfo, 'plugin' | 'id'>
+
+/** The Python environments the plugins declare, which the kernel builds; their state is `state.envs`. */
+export const envs = {
+  install: ({ plugin, id }: EnvRef) => api.envInstall(plugin, id).catch(failed),
+  cancel: ({ plugin, id }: EnvRef) => api.envCancel(plugin, id).catch(failed),
+  repair: ({ plugin, id }: EnvRef) => api.envRepair(plugin, id).catch(failed),
+  rollback: ({ plugin, id }: EnvRef) => api.envRollback(plugin, id).catch(failed),
+  remove: ({ plugin, id }: EnvRef) => api.envRemove(plugin, id).catch(failed),
+}
+
+/** The GPU the local runtimes share; who holds it is `state.gpu`. */
+export const gpu = {
+  /** Asks the plugin's runtime to free the memory it holds. */
+  free: (plugin: string) => api.gpuFree(plugin).catch(failed),
 }
