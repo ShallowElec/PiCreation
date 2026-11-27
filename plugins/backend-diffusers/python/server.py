@@ -211,10 +211,53 @@ def load_birefnet(model):
     return birefnet.to(DEVICE, torch.float16 if DEVICE == "cuda" else torch.float32)
 
 
+# SAM 2.1's four sizes differ only in their image encoder, the rest being transformers' defaults, so weights downloaded
+# without their config.json still load. By the width of the encoder's first stage and its number of blocks: the blocks
+# per stage, the heads per stage, the window per stage, the blocks that attend globally and the background size of the
+# window positional embedding, as Hugging Face's facebook/sam2.1-hiera-* configs give them.
+SAM2_SIZES = {
+    (96, 12): ([1, 2, 7, 2], [1, 2, 4, 8], [8, 4, 14, 7], [5, 7, 9], [7, 7]),  # tiny
+    (96, 16): ([1, 2, 11, 2], [1, 2, 4, 8], [8, 4, 14, 7], [7, 10, 13], [7, 7]),  # small
+    (112, 24): ([2, 3, 16, 3], [2, 4, 8, 16], [8, 4, 14, 7], [12, 16, 20], [14, 14]),  # base-plus
+    (144, 48): ([2, 6, 36, 4], [2, 4, 8, 16], [8, 4, 16, 8], [23, 33, 43], [7, 7]),  # large
+}
+
+
+def sam2_config(state):
+    """The config of the SAM 2.1 size the weights in `state` are of."""
+    width = state["vision_encoder.backbone.patch_embed.projection.weight"].shape[0]
+    blocks = len({k.split(".")[3] for k in state if k.startswith("vision_encoder.backbone.blocks.")})
+    if (width, blocks) not in SAM2_SIZES:
+        raise ValueError(f"not a SAM 2.1 size: an image encoder {width} wide with {blocks} blocks")
+    stages, heads, windows, global_blocks, background = SAM2_SIZES[width, blocks]
+    dims = [width * 2**stage for stage in range(4)]
+    backbone = transformers.Sam2HieraDetConfig(
+        hidden_size=width,
+        blocks_per_stage=stages,
+        embed_dim_per_stage=dims,
+        num_attention_heads_per_stage=heads,
+        window_size_per_stage=windows,
+        global_attention_blocks=global_blocks,
+        window_positional_embedding_background_size=background,
+    )
+    vision = transformers.Sam2VisionConfig(backbone_config=backbone, backbone_channel_list=dims[::-1])
+    return transformers.Sam2Config(vision_config=vision)
+
+
 def load_sam2(model):
-    # transformers reads SAM 2's config.json beside its weights, as Hugging Face's sam2.1 repositories hold them.
-    path = model["path"]
-    return transformers.Sam2Model.from_pretrained(path if os.path.isdir(path) else os.path.dirname(path)).to(DEVICE).eval()
+    state = load_file(model["path"])
+    # transformers imports the model's module on first use, which must not happen under a device context: the imports
+    # it runs then fail.
+    sam2, config = transformers.Sam2Model, sam2_config(state)
+    # Made on the GPU, its random initial weights cost no CPU time before the real ones replace them.
+    with torch.device(DEVICE):
+        sam = sam2(config)
+    # The weights also hold the video model's memory, which picking objects in one picture does not use; nothing the
+    # image model has may be missing.
+    missing, _ = sam.load_state_dict(state, strict=False)
+    if missing:
+        raise ValueError(f"not SAM 2.1 weights: {len(missing)} tensors missing, such as {missing[0]}")
+    return sam.eval()
 
 
 # The models that do one task on a picture, by family; the others are diffusers pipelines.
