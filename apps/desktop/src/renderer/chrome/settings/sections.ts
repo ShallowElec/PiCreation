@@ -9,6 +9,7 @@ import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { About } from './About'
+import { Agent } from './Agent'
 import { ComponentList } from './Components'
 import { DownloadList } from './Downloads'
 import { Engine } from './Engine'
@@ -81,6 +82,13 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro:
       '插件所需的运行环境由此统一提供：优先使用本机已安装的版本，缺失时才下载。下载内容仅保存在 PiCreation 的数据文件夹中，不修改系统。',
     Component: ComponentList,
+  },
+  {
+    id: 'agent',
+    group: '扩展',
+    name: 'Agent',
+    intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
+    Component: Agent,
   },
   {
     id: 'plugins',

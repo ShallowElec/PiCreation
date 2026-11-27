@@ -70,6 +70,24 @@ describe('createAgentModels', () => {
     expect((await models.resolve('anthropic')).id).toBe('claude-opus-5-5')
   })
 
+  it('tells the models a login can use and the one a turn takes when none is chosen', async () => {
+    const models = createAgentModels({ providers: [anthropic], secrets: memoryStore() })
+    expect(await models.status()).toEqual([expect.objectContaining({ models: [], latest: 'claude-opus-5-5' })])
+    await models.login('anthropic', 'api_key', answering('sk-ant-test'))
+    const [status] = await models.status()
+    expect(status?.models).toContain('claude-opus-5-5')
+    expect(status?.latest).toBe((await models.resolve('anthropic')).id)
+  })
+
+  it('tells a provider whose list has no model its rule matches as having no latest model', async () => {
+    const models = createAgentModels({
+      providers: [{ ...anthropic, defaultModel: { pattern: '^claude-nothing-(\\d+)$', fallback: 'claude-nothing-1' } }],
+      secrets: memoryStore(),
+    })
+    await models.login('anthropic', 'api_key', answering('sk-ant-test'))
+    expect((await models.status())[0]?.latest).toBeNull()
+  })
+
   it('ignores an API key in the environment', async () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-ambient')
     const models = createAgentModels({ providers: [anthropic], secrets: memoryStore() })
@@ -87,7 +105,9 @@ describe('createAgentModels', () => {
   ])('keeps the first of two login providers on %s and reports the second', async (_, second, reason) => {
     const models = createAgentModels({ providers: [chatgpt, second], secrets: memoryStore() })
     expect(models.skipped).toEqual([{ entry: second, reason }])
-    expect(await models.status()).toEqual([{ id: 'chatgpt', name: 'ChatGPT', auth: ['oauth'], billing: 'plan', loggedIn: null }])
+    expect(await models.status()).toEqual([
+      { id: 'chatgpt', name: 'ChatGPT', auth: ['oauth'], billing: 'plan', loggedIn: null, models: [], latest: 'gpt-6.2-sol' },
+    ])
   })
 
   it('tells each provider’s billing from its own data', () => {

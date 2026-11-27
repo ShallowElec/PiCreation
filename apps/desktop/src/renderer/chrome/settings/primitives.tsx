@@ -70,6 +70,20 @@ export const SHOW_HIDE = [
   { value: 'off', label: '隐藏' },
 ]
 
+/**
+ * An amount of money as typed: null when nothing is, undefined when it is not a number above zero. A Chinese input
+ * method types full-width digits and full stops.
+ */
+export function typedAmount(typed: string): number | null | undefined {
+  const text = typed
+    .trim()
+    .replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
+    .replace(/[。．]/g, '.')
+  if (!text) return null
+  const amount = Number(text)
+  return Number.isFinite(amount) && amount > 0 ? amount : undefined
+}
+
 /** Bytes in words: 1.2 GB, 340 MB. */
 export function bytes(n: number | undefined): string {
   if (n === undefined) return ''
