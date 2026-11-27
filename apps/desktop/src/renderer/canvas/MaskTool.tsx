@@ -357,6 +357,9 @@ export function MaskPanel({
   onChange(mask: string | null): void
 }) {
   const { mode } = useMaskTool()
+  /** The `onChange` of the latest render: an inverted mask is stored after a wait, in which the step may change again. */
+  const latest = useRef(onChange)
+  latest.current = onChange
   return (
     <>
       {description && <p className="quiet">{description}</p>}
@@ -390,7 +393,7 @@ export function MaskPanel({
             className="link"
             onClick={() =>
               void invert(mask, input.width, input.height)
-                .then((m) => m && onChange(m))
+                .then((m) => m && latest.current(m))
                 .catch(act.failed)
             }
           >
