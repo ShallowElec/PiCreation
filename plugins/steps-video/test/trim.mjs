@@ -58,11 +58,11 @@ function runner(started) {
  * frames are stored in another order than they are shown, as most cameras and H.264 files store them; a cut that
  * copied the streams between two keyframes of such a file came out two frames too long.
  */
-async function fixture() {
-  const file = join(root, 'source.mp4')
+async function fixture(size = '320x240') {
+  const file = join(root, `source-${size}.mp4`)
   // prettier-ignore
   const made = spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y',
-    '-f', 'lavfi', '-i', `testsrc=duration=4:size=320x240:rate=${FPS}`, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+    '-f', 'lavfi', '-i', `testsrc=duration=4:size=${size}:rate=${FPS}`, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
     '-c:v', 'mpeg4', '-bf', '2', '-force_key_frames', 'expr:gte(t,n_forced)', '-c:a', 'aac', '-shortest', file])
   assert.equal(made.status, 0, String(made.stderr))
   return file
@@ -100,6 +100,14 @@ for (const [name, range] of [
     assert.equal(fractions.at(-1), 1)
   })
 }
+
+// libx264, which most system FFmpegs have, refuses an odd width in yuv420p; 853×480 is the usual 16:9 480p.
+test('a video of an odd width is trimmed to the even width below it', { skip }, async () => {
+  const source = await fixture('853x480')
+  const { ctx } = await context()
+  const { outputs } = await runner().run(call(source, { start: 1, end: 2 }), ctx)
+  assert.deepEqual([outputs[0].width, outputs[0].height], [852, 480])
+})
 
 // The run's folder, with whatever ffmpeg wrote before it stopped, is the kernel's to delete after every run.
 test('a cancelled trim stops ffmpeg and goes no further', { skip }, async () => {

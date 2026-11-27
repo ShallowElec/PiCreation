@@ -177,6 +177,9 @@ export function cutArgs(c: Cut): string[] {
   const video = VIDEO_ENCODERS.find((e) => c.encoders.includes(e.name))
   if (!video) throw new Error('这个 FFmpeg 没有能用的视频编码器（libx264、SVT-AV1 或 VP9）')
   const audio = !c.audio || MP4_AUDIO.has(c.audio) ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']
-  // yuv420p: browsers play no other pixel format; a 10-bit or 4:4:4 source would make a file the page cannot show.
-  return [...head, '-c:v', video.name, ...video.args, '-pix_fmt', 'yuv420p', ...audio, '-movflags', '+faststart', c.output]
+  // yuv420p: browsers play no other pixel format; a 10-bit or 4:4:4 source would make a file the page cannot show. It
+  // halves the colour in both directions, so libx264 refuses an odd width or height (853×480 is the usual 480p): the
+  // last row or column is cropped off, which leaves every other pixel as it was, where scaling would soften them all.
+  const even = ['-vf', 'crop=trunc(iw/2)*2:trunc(ih/2)*2', '-pix_fmt', 'yuv420p']
+  return [...head, '-c:v', video.name, ...video.args, ...even, ...audio, '-movflags', '+faststart', c.output]
 }

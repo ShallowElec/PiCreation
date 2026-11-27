@@ -35,6 +35,8 @@ describe('ffmpeg', () => {
     expect(after(args, '-c:v')).toBe(encoder)
     expect(args.join(' ')).toContain(quality.join(' '))
     expect(after(args, '-pix_fmt')).toBe('yuv420p')
+    // libx264 refuses an odd width or height in yuv420p, so the size is cropped to even first.
+    expect(after(args, '-vf')).toBe('crop=trunc(iw/2)*2:trunc(ih/2)*2')
     expect(args.at(-1)).toBe('/run/trimmed.mp4')
   })
 
