@@ -50,12 +50,9 @@ export async function remember(site: Site, kernel: string, give: boolean): Promi
   await chrome.storage.local.set({ [DECISIONS]: { ...kept, [site.id]: decision } })
 }
 
-/**
- * What reading the login on `site` takes from the browser, along with `more` permissions, such as watching downloads.
- * Called in the click's handler before any await: the browser asks only during the click.
- */
-export function askForLogin(site: Site, more: string[] = []): Promise<boolean> {
-  return chrome.permissions.request({ permissions: [...more, 'cookies'], origins: origins(site.hosts) })
+/** What reading the login on `site` takes from the browser, along with `more` permissions, such as watching downloads. */
+export function forLogin(site: Site, more: string[] = []): chrome.permissions.Permissions {
+  return { permissions: [...more, 'cookies'], origins: origins(site.hosts) }
 }
 
 /**

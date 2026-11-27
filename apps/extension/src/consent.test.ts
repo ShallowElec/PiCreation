@@ -1,7 +1,7 @@
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { decisions, remember, revoke } from './consent'
-import { answer, type ConsentView, type OfferView, opened, pairWith, pick, type View } from './popup'
+import { answer, type CaptureView, type ConsentView, type OfferView, opened, pairWith, pick, takeOver, type View } from './popup'
 
 const KERNEL = 'http://192.168.1.5:47600'
 const CIVITAI: SiteShellRule = {
@@ -43,6 +43,8 @@ let stored: Record<string, unknown>
 let granted: Set<string>
 let requested: chrome.permissions.Permissions[]
 let tabUrl: string
+/** Whether the popup closes before the browser's answer comes back, as it does in Firefox to reach the question. */
+let closes: boolean
 /** What each downloadModel call sent the kernel. */
 let downloads: { offer: string; cookie?: string }[]
 
@@ -57,6 +59,7 @@ beforeEach(() => {
   granted = new Set()
   requested = []
   tabUrl = 'https://civitai.com/models/1'
+  closes = false
   downloads = []
   vi.stubGlobal('chrome', {
     storage: {
@@ -67,7 +70,11 @@ beforeEach(() => {
       },
     },
     permissions: {
-      request: async (p: chrome.permissions.Permissions) => (requested.push(p), listed(p).forEach((x) => granted.add(x)), true),
+      request: async (p: chrome.permissions.Permissions) => {
+        requested.push(p)
+        listed(p).forEach((x) => granted.add(x))
+        return closes ? new Promise<boolean>(() => undefined) : true
+      },
       contains: async (p: chrome.permissions.Permissions) => listed(p).every((x) => granted.has(x)),
       remove: async (p: chrome.permissions.Permissions) => (listed(p).forEach((x) => granted.delete(x)), true),
     },
@@ -89,7 +96,7 @@ beforeEach(() => {
     if (path === '/rpc/siteRules') return Response.json([CIVITAI, HF])
     if (path === '/rpc/siteStep') {
       const rule = tabUrl.includes('civitai') ? CIVITAI : HF
-      return Response.json({ offer: offerOn(rule, tabUrl) })
+      return Response.json(tabUrl.endsWith('/capture') ? { capture: { page: tabUrl } } : { offer: offerOn(rule, tabUrl) })
     }
     downloads.push(first as { offer: string; cookie?: string })
     return Response.json({ queued: ['d1'], already: [] })
@@ -97,6 +104,8 @@ beforeEach(() => {
 })
 
 const asOffer = (view: View) => view as OfferView
+/** Lets the work a closed popup started run as far as it gets. */
+const settled = () => new Promise((resolve) => setTimeout(resolve))
 
 it('asks before sending cookies and remembers the choice per site', async () => {
   const first = asOffer(await opened())
@@ -125,6 +134,35 @@ it('asks again, and sends no cookie, once paired with another kernel', async () 
   expect(other.login).toBeUndefined()
   expect(await pick(other, FILE)).toMatchObject({ kind: 'consent', offer: { kernel: 'http://192.168.1.9:47600' } })
   expect(downloads.map((d) => d.cookie)).toEqual(['session=s1; cf_clearance=c1'])
+})
+
+it.each([
+  { name: 'given for that download alone, then given back', keep: false, held: [], login: undefined },
+  { name: 'remembered', keep: true, held: ['cookies', 'https://*.civitai.com/*'], login: true },
+])('finishes at the next opening an answer the popup closed on: $name', async ({ keep, held, login }) => {
+  const question = (await pick(asOffer(await opened()), FILE)) as ConsentView
+  closes = true
+
+  void answer(question, true, keep)
+  await settled()
+  const reopened = asOffer(await opened())
+
+  expect(reopened.note).toBe('已加入下载队列')
+  expect(downloads.map((d) => d.cookie)).toEqual(['session=s1; cf_clearance=c1'])
+  expect([...granted]).toEqual(held)
+  expect(asOffer(await opened()).login).toBe(login)
+})
+
+it('remembers at the next opening a takeover the popup closed on', async () => {
+  tabUrl = 'https://civitai.com/capture'
+  const offered = (await opened()) as CaptureView
+  closes = true
+
+  void takeOver(offered, true)
+  await settled()
+
+  expect(await opened()).toEqual({ kind: 'note', text: expect.stringContaining('改用 PiCreation 下载') })
+  expect(await decisions()).toMatchObject({ civitai: { kernel: KERNEL, give: true } })
 })
 
 it('sends only cookies of the site’s own hosts', async () => {

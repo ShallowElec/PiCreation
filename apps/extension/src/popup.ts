@@ -7,7 +7,7 @@
  */
 import type { SiteFileGroup, SiteFileOffer, SiteOffer } from '@picreation/kernel/shared/sites'
 import { WATCH_DOWNLOADS } from './capture'
-import { askForLogin, loginOn, release, remember, remembered, type Site } from './consent'
+import { forLogin, loginOn, release, remember, remembered, type Site } from './consent'
 import { kernel, pair, pairing, type Pairing, siteOf, Unpaired } from './kernel'
 import { lookUp } from './tab'
 
@@ -71,6 +71,8 @@ async function shown(paired: Pairing, work: () => Promise<View>, offer?: OfferVi
 export async function opened(): Promise<View> {
   const paired = await pairing()
   if (!paired) return { kind: 'pair', address: '' }
+  const finished = await unfinished(paired)
+  if (finished) return finished
   return shown(paired, async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
     const page = tab?.url
@@ -133,27 +135,81 @@ export async function pick(view: OfferView, choice: Choice): Promise<View> {
 }
 
 /**
+ * An answer that asked the browser for permissions, kept until it was carried out. Firefox shows the browser's question
+ * behind the popup, and closing the popup to reach it ends the popup's script before the answer comes back (Mozilla
+ * bug 1798454), so the next opening carries the answer out instead (`unfinished`).
+ */
+type Asked = { view: ConsentView; keep: boolean } | { view: CaptureView; give: boolean }
+
+const ASKED = 'askedAnswer'
+
+const needs = (asked: Asked): chrome.permissions.Permissions =>
+  'keep' in asked
+    ? forLogin(asked.view.offer.site)
+    : asked.give
+      ? forLogin(asked.view.site, WATCH_DOWNLOADS)
+      : { permissions: WATCH_DOWNLOADS }
+
+/**
+ * Asks the browser for what `asked` needs and keeps `asked` until it is carried out or refused. Called in the click's
+ * handler: the browser asks only during the click, so the request goes out before any await.
+ */
+async function ask(asked: Asked): Promise<boolean> {
+  const granted = chrome.permissions.request(needs(asked))
+  await chrome.storage.local.set({ [ASKED]: asked })
+  if (await granted) return true
+  await chrome.storage.local.remove(ASKED)
+  return false
+}
+
+/**
+ * Queues the pick of `view` with the login on its site, which the browser now lets the extension read, remembering the
+ * answer when `keep`. Given for this download alone, the access goes back once the pick was queued or failed to be.
+ */
+async function given(view: ConsentView, keep: boolean): Promise<View> {
+  const { site, kernel } = view.offer
+  if (keep) await remember(site, kernel, true)
+  try {
+    return await send({ ...view.offer, ...(keep ? { login: true } : {}) }, view.choice, () => loginOn(site))
+  } finally {
+    if (!keep) await release(site.hosts)
+    await chrome.storage.local.remove(ASKED)
+  }
+}
+
+async function takenOver(view: CaptureView, give: boolean): Promise<View> {
+  await remember(view.site, view.kernel, give)
+  await chrome.storage.local.remove(ASKED)
+  return { kind: 'note', text: TAKING_OVER }
+}
+
+/**
+ * The answer kept by `ask` carried out, when the browser granted what it asked for and the extension is still paired
+ * with the kernel it named. Otherwise it is dropped, and a login it got for another kernel given back.
+ */
+async function unfinished(paired: Pairing): Promise<View | undefined> {
+  const asked = (await chrome.storage.local.get(ASKED))[ASKED] as Asked | undefined
+  if (!asked) return undefined
+  const kernel = 'keep' in asked ? asked.view.offer.kernel : asked.view.kernel
+  if (kernel === paired.address && (await chrome.permissions.contains(needs(asked))))
+    return 'keep' in asked ? given(asked.view, asked.keep) : takenOver(asked.view, asked.give)
+  await chrome.storage.local.remove(ASKED)
+  const site = 'keep' in asked ? asked.view.offer.site : asked.view.site
+  if (('keep' in asked || asked.give) && !(await remembered(site, paired.address))?.give) await release(site.hosts)
+  return undefined
+}
+
+/**
  * Queues the pick of `view` as the user answered: `give` hands the login on the site over, for this download alone
- * unless `keep`, which remembers the answer for the site. Called in the click's handler: see `askForLogin`.
+ * unless `keep`, which remembers the answer for the site. Called in the click's handler: see `ask`.
  */
 export async function answer(view: ConsentView, give: boolean, keep: boolean): Promise<View> {
-  const asked = give ? askForLogin(view.offer.site) : undefined
-  const { site } = view.offer
-  const offer: OfferView = { ...view.offer, ...(keep ? { login: give } : {}) }
-  if (!asked) {
-    if (keep) await remember(site, view.offer.kernel, false)
-    return send(offer, view.choice)
-  }
-  if (!(await asked)) return { ...view.offer, note: `浏览器没有允许读取 ${hostsOf(site)} 的登录信息，没有加入下载队列` }
-  if (keep) await remember(site, view.offer.kernel, true)
-  return send(offer, view.choice, async () => {
-    try {
-      return await loginOn(site)
-    } finally {
-      // Given for this download alone: the access goes back as soon as the cookies are read, or failed to be.
-      if (!keep) await release(site.hosts)
-    }
-  })
+  if (give)
+    return (await ask({ view, keep }))
+      ? given(view, keep)
+      : { ...view.offer, note: `浏览器没有允许读取 ${hostsOf(view.offer.site)} 的登录信息，没有加入下载队列` }
+  if (keep) await remember(view.offer.site, view.offer.kernel, false)
+  return send({ ...view.offer, ...(keep ? { login: false } : {}) }, view.choice)
 }
 
 /**
@@ -161,10 +217,7 @@ export async function answer(view: ConsentView, give: boolean, keep: boolean): P
  * over with each. The answer is remembered, since it is for downloads still to come. Called in the click's handler.
  */
 export async function takeOver(view: CaptureView, give: boolean): Promise<View> {
-  const asked = give ? askForLogin(view.site, WATCH_DOWNLOADS) : chrome.permissions.request({ permissions: WATCH_DOWNLOADS })
-  if (!(await asked)) return { ...view, note: '浏览器没有允许扩展接管下载' }
-  await remember(view.site, view.kernel, give)
-  return { kind: 'note', text: TAKING_OVER }
+  return (await ask({ view, give })) ? takenOver(view, give) : { ...view, note: '浏览器没有允许扩展接管下载' }
 }
 
 const bytes = (n: number | undefined) =>
