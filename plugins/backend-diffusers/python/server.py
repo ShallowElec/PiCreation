@@ -3,8 +3,8 @@ Runs Hugging Face diffusers pipelines for the PiCreation diffusers plugin, keepi
 
 The protocol is one JSON object per line: requests `{id, method, params}` on stdin; on stdout answers `{id, result}` or
 `{id, error: {code, message}}`, and `{id, event, ...}` events of a running request. stdout carries nothing else, so
-whatever the libraries print goes to stderr, which the plugin writes to the app's log. The server exits when stdin
-closes, which is when the plugin host is gone.
+whatever the libraries print goes to stderr, which the kernel writes to the app's log. The server exits when stdin
+closes, which the kernel does when it stops the server and when it is gone itself.
 
 Methods: `hello`; `generate`, one at a time, answered when the picture is written; `cancel {id}`; `shutdown`. A
 `generate` with `init` redraws that picture, with `mask` too only where the mask is white; one with `preview` rewrites

@@ -1,13 +1,22 @@
 /**
  * One diffusers server (python/server.py) and its line protocol: requests out on stdin, one JSON object per line back
- * on stdout, answers matched by id, and the events of a running request passed to whoever sent it. Its stderr is
- * Python's and the libraries' output, which goes to the app's log. It exits when its stdin closes, so it never outlives
- * the plugin host.
+ * on stdout, answers matched by id, and the events of a running request passed to whoever sent it. The kernel runs it
+ * through `context.process`: it logs its stderr as Python's under the plugin, stops it with the plugin, and closes its
+ * stdin when the kernel itself goes, at which the server exits.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createInterface } from 'node:readline'
-import type { LogLevel } from '@picreation/plugin-api'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { ProcessService, Supervised } from '@picreation/plugin-api'
 
+const SCRIPT = fileURLToPath(new URL('../python/server.py', import.meta.url))
+
+/**
+ * What the kernel writes to stop the server, which then leaves at once, abandoning a running generation. Its id is a
+ * string, which no request of ours has, so its answer is matched to none.
+ */
+const SHUTDOWN = JSON.stringify({ id: 'shutdown', method: 'shutdown' })
+
+/** An error the server answered with; its code says what went wrong (`out_of_memory`, `model`, `lora`, `no_gpu`…). */
 export class ServerError extends Error {
   readonly code: string
   constructor(code: string, message: string) {
@@ -18,105 +27,72 @@ export class ServerError extends Error {
 
 export type ServerEvent = { id: number; event: string } & Record<string, unknown>
 
-/** How much a line Python writes to stderr matters: a traceback or an error names itself, as does a warning. */
-export function stderrLevel(line: string): LogLevel {
-  if (/\b(\w*Error|Traceback|Exception)\b/.test(line)) return 'error'
-  if (/warn(ing)?\b/i.test(line)) return 'warn'
-  return 'info'
-}
-
-interface Waiting {
-  resolve(result: unknown): void
-  reject(error: Error): void
-  events?: (event: ServerEvent) => void
+/** The server's answered errors keep their code; others, such as its exit, pass as they are. */
+function serverError(error: unknown): unknown {
+  const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
+  return typeof code === 'string' ? new ServerError(code, (error as Error).message) : error
 }
 
 export class Server {
-  readonly #child: ChildProcess
-  readonly #waiting = new Map<number, Waiting>()
-  #next = 1
-  #exited: ServerError | null = null
-  /** Resolves once the process has ended, or never started. */
-  readonly #ended: Promise<void>
-  readonly #log: (line: string, level: LogLevel) => void
-  /** Called once when the process is gone, whatever the reason. */
-  onExit: (error: Error) => void = () => {}
+  readonly #program: Supervised
 
-  constructor(command: string, args: string[], env: NodeJS.ProcessEnv, log: (line: string, level: LogLevel) => void) {
-    this.#log = log
-    this.#child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true })
-    this.#ended = new Promise((resolve) => {
-      this.#child.once('exit', () => resolve())
-      this.#child.once('error', () => resolve())
-    })
-    createInterface({ input: this.#child.stdout! }).on('line', (line) => this.#line(line))
-    createInterface({ input: this.#child.stderr! }).on('line', (line) => line.trim() && log(`diffusers: ${line}`, stderrLevel(line)))
-    const gone = (error: ServerError) => {
-      if (this.#exited) return
-      this.#exited = error
-      for (const w of this.#waiting.values()) w.reject(error)
-      this.#waiting.clear()
-      this.onExit(error)
+  /**
+   * Starts the server with `python`, the environment's, keeping in `dataDir` what diffusers fetches from Hugging Face;
+   * resolves once it runs.
+   */
+  static async start(processes: ProcessService, python: string, dataDir: string): Promise<Server> {
+    const server = new Server(
+      processes.supervise({
+        name: 'diffusers',
+        command: python,
+        // Isolated (-I), so PYTHONPATH and PYTHONHOME cannot put other packages before the locked ones; UTF-8 (-X utf8),
+        // so a description or path in any language crosses the pipes intact whatever the system's code page.
+        args: ['-I', '-B', '-u', '-X', 'utf8', SCRIPT],
+        env: {
+          // Single checkpoint files need their pipeline's configs, which diffusers fetches once and keeps here.
+          HF_HOME: join(dataDir, 'hf'),
+          HF_HUB_DISABLE_PROGRESS_BARS: '1',
+          // Fewer out-of-memory errors from fragmentation when models of different sizes load one after another.
+          PYTORCH_CUDA_ALLOC_CONF: 'expandable_segments:True',
+        },
+        // Those config fetches go to the Hugging Face mirror the user chose, through the proxy.
+        net: ['huggingface'],
+        log: { stderr: 'python' },
+        stop: { line: SHUTDOWN },
+      }),
+    )
+    try {
+      await server.#program.ready()
+    } catch (error) {
+      await server.#program.dispose()
+      throw error
     }
-    this.#child.on('error', (error) => gone(new ServerError('spawn', `引擎无法启动：${error.message}`)))
-    this.#child.on('exit', (code, signal) => gone(new ServerError('exited', `引擎已退出（${signal ?? `代码 ${code}`}）`)))
-    // A write to a server that is going away fails (EPIPE) before its exit is seen; it is gone all the same.
-    this.#child.stdin!.on('error', (error) => {
-      gone(new ServerError('exited', `引擎已退出（${error.message}）`))
-      this.#child.kill()
-    })
+    return server
   }
 
-  get alive(): boolean {
-    return this.#exited === null
+  private constructor(program: Supervised) {
+    this.#program = program
+  }
+
+  /** Hears its end, whatever the reason; the kernel logs why, with its last lines of stderr. */
+  onExit(listener: (error: Error) => void): () => void {
+    return this.#program.onExit(listener)
   }
 
   /** Sends a request and waits for its answer; `events` gets the events that carry its id until then. */
   request<T>(method: string, params: Record<string, unknown> = {}, events?: (event: ServerEvent) => void): Promise<T> & { id: number } {
-    const id = this.#next++
-    const answer = new Promise<T>((resolve, reject) => {
-      if (this.#exited) {
-        reject(this.#exited)
-        return
-      }
-      this.#waiting.set(id, { resolve: resolve as (result: unknown) => void, reject, ...(events ? { events } : {}) })
-      this.#child.stdin!.write(`${JSON.stringify({ id, method, params })}\n`)
+    const sent = this.#program.jsonLines().request<T>(method, params, events && ((event) => events(event as ServerEvent)))
+    const answer = sent.catch((error: unknown) => {
+      throw serverError(error)
     })
-    return Object.assign(answer, { id })
+    return Object.assign(answer, { id: sent.id })
   }
 
   /**
-   * Asks the server to leave and kills it if it has not within a few seconds; resolves once the process has ended, also
-   * when it was already going (one that could no longer be written to is killed, and may take a moment to die).
+   * Asks the server to leave, and the kernel kills it if it has not within a few seconds; resolves once it has ended,
+   * and lets it go, so settings do not list it beside the next one.
    */
-  async stop(): Promise<void> {
-    if (this.alive) {
-      const killer = setTimeout(() => this.#child.kill(), 5000)
-      await this.request('shutdown').catch(() => undefined)
-      await this.#ended
-      clearTimeout(killer)
-    }
-    await this.#ended
-  }
-
-  #line(line: string): void {
-    let message: Record<string, unknown>
-    try {
-      message = JSON.parse(line) as Record<string, unknown>
-    } catch {
-      // The server keeps stdout for the protocol, so anything else there is a library writing where it should not.
-      this.#log(`diffusers: ${line}`, 'warn')
-      return
-    }
-    const waiting = typeof message['id'] === 'number' ? this.#waiting.get(message['id']) : undefined
-    if (!waiting) return
-    if (typeof message['event'] === 'string') {
-      waiting.events?.(message as ServerEvent)
-      return
-    }
-    this.#waiting.delete(message['id'] as number)
-    const error = message['error'] as { code?: string; message?: string } | undefined
-    if (error) waiting.reject(new ServerError(error.code ?? 'error', error.message ?? 'unknown error'))
-    else waiting.resolve(message['result'])
+  stop(): Promise<void> {
+    return this.#program.dispose()
   }
 }
