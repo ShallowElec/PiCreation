@@ -203,6 +203,23 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
+it.each<[string, (kernel: Kernel, dir: string) => Promise<unknown>]>([
+  ['renaming', (kernel, dir) => kernel.renameProject('海边', dir)],
+  ['exporting', (kernel, dir) => kernel.exportProject({ folder: dir, dir })],
+])('refuses %s a folder that holds no project, and makes none there', async (_, call) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  try {
+    const empty = join(dir, 'empty')
+    await mkdir(empty)
+    await expect(call(kernel, empty)).rejects.toMatchObject({ code: 'not-found' })
+    expect(await readdir(empty)).toEqual([])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 describe('unused files', () => {
   let dir = ''
   let kernel: Kernel
