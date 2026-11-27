@@ -1,6 +1,6 @@
 import type { SiteOffer, SiteShellRule, SiteStep } from '@picreation/kernel/shared/sites'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { opened, pairWith, send } from './popup'
+import { opened, pairWith, pick } from './popup'
 
 const KERNEL = 'http://192.168.1.5:47600'
 const PAGE = 'https://huggingface.co/stabilityai/sdxl'
@@ -103,19 +103,21 @@ it('runs the site step loop through the tab', async () => {
     ['huggingface', PAGE, {}],
     ['huggingface', PAGE, { model: { status: 200, body: { id: 'stabilityai/sdxl', siblings: [] } } }],
   ])
-  expect(view).toEqual({ kind: 'offer', offer: OFFER })
+  expect(view).toEqual({ kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL })
 })
 
 it('queues the picked file', async () => {
   paired()
   answers['/rpc/downloadModel'] = () => json({ queued: ['d1'], already: [] })
+  // The user said 不交 for the site and had it remembered.
+  const shown = { kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL, login: false } as const
 
-  const view = await send(OFFER, { file: 'f1' })
+  const view = await pick(shown, { file: 'f1' })
 
   const [queued] = kernelCalls
   expect(queued?.body).toEqual([{ offer: 'offer-1', files: ['f1'] }])
   expect(queued?.init).toMatchObject({ credentials: 'omit', headers: { authorization: 'Bearer pc_ext_secret' } })
-  expect(view).toEqual({ kind: 'offer', offer: OFFER, note: '已加入下载队列' })
+  expect(view).toEqual({ ...shown, note: '已加入下载队列' })
 })
 
 it('asks to pair again after a 401', async () => {
