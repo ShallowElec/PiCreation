@@ -801,7 +801,7 @@ test('with two pictures selected side by side, the run button under each stays c
   }
 })
 
-test('a double-click on the empty canvas beside the folded star starts a new picture there', async () => {
+test('a double-click on the empty canvas beside the folded star starts a new picture', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
