@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { newest, readCatalog, urlOf, type Catalog, type CatalogItem } from './catalog.ts'
+import { newest, readCatalog, urlsOf, type Catalog, type CatalogItem } from './catalog.ts'
 
 const file = { path: 'vae/flux2-vae_small.safetensors', size: 10, sha256: 'a'.repeat(64) }
 const item: CatalogItem = { id: 'vae', kind: 'vae', name: 'VAE', repo: 'Comfy-Org/MOSS-Image', revision: 'abc', files: [file] }
@@ -16,6 +16,15 @@ describe('readCatalog', () => {
       ]),
     )
     expect(read?.items.map((i) => i.id)).toEqual(['vae'])
+  })
+
+  it.each([
+    // The shape before a ModelScope copy was pinned, whose files would come from whatever its master holds.
+    ['leaves out', 'a repo name alone', 'Comfy-Org/MOSS-Image', 0],
+    ['leaves out', 'a repo without a revision', { repo: 'Comfy-Org/MOSS-Image' }, 0],
+    ['keeps', 'a repo and its revision', { repo: 'Comfy-Org/MOSS-Image', revision: 'def' }, 1],
+  ])('%s an item whose ModelScope copy is %s', (_, __, modelscope, kept) => {
+    expect(readCatalog(catalog('2026-11-24T00:00:00Z', [{ ...item, modelscope }]))?.items).toHaveLength(kept)
   })
 
   it.each([null, {}, { updated: 'yesterday', items: [] }, { updated: '2026-11-24T00:00:00Z' }])('refuses %j', (json) => {
@@ -37,18 +46,30 @@ describe('newest', () => {
   })
 })
 
-describe('urlOf', () => {
-  it.each([
-    ['huggingface', 'https://huggingface.co/Comfy-Org/MOSS-Image/resolve/abc/vae/flux2-vae_small.safetensors'],
-    ['hf-mirror', 'https://hf-mirror.com/Comfy-Org/MOSS-Image/resolve/abc/vae/flux2-vae_small.safetensors'],
-    ['modelscope', null],
-  ] as const)('gives the %s address of a file', (source, url) => {
-    expect(urlOf(item, file, source)).toBe(url)
-  })
-
-  it('gives the ModelScope address when the item names its ModelScope repo', () => {
-    expect(urlOf({ ...item, modelscope: 'Comfy-Org/MOSS-Image' }, file, 'modelscope')).toBe(
-      'https://www.modelscope.cn/models/Comfy-Org/MOSS-Image/resolve/master/vae/flux2-vae_small.safetensors',
-    )
+describe('urlsOf', () => {
+  const spaced = { ...file, path: 'loras/edit lora#1.safetensors' }
+  const modelscope = { repo: 'openmoss/MOSS-Image', revision: 'def' }
+  it.each<[string, CatalogItem, typeof file, string[]]>([
+    ['Hugging Face alone', item, file, ['https://huggingface.co/Comfy-Org/MOSS-Image/resolve/abc/vae/flux2-vae_small.safetensors']],
+    [
+      'Hugging Face, then the pinned ModelScope copy',
+      { ...item, modelscope },
+      file,
+      [
+        'https://huggingface.co/Comfy-Org/MOSS-Image/resolve/abc/vae/flux2-vae_small.safetensors',
+        'https://www.modelscope.cn/models/openmoss/MOSS-Image/resolve/def/vae/flux2-vae_small.safetensors',
+      ],
+    ],
+    [
+      'each path segment encoded, the slashes kept',
+      { ...item, modelscope },
+      spaced,
+      [
+        'https://huggingface.co/Comfy-Org/MOSS-Image/resolve/abc/loras/edit%20lora%231.safetensors',
+        'https://www.modelscope.cn/models/openmoss/MOSS-Image/resolve/def/loras/edit%20lora%231.safetensors',
+      ],
+    ],
+  ])('gives %s', (_, of, f, urls) => {
+    expect(urlsOf(of, f)).toEqual(urls)
   })
 })

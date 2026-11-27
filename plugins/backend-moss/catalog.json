@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-24T00:00:00Z",
+  "updated": "2026-11-26T00:00:00Z",
   "items": [
     {
       "id": "moss-config",
@@ -8,7 +8,7 @@
       "name": "MOSS-Image 配置与分词器",
       "repo": "OpenMOSS-Team/MOSS-Image-SFT",
       "revision": "f972bd4b4b9e3852133cc5da954d87bc32cd8fb9",
-      "modelscope": "openmoss/MOSS-Image-SFT",
+      "modelscope": { "repo": "openmoss/MOSS-Image-SFT", "revision": "d9af7079531399a01929f028975d3212d636f781" },
       "files": [
         { "path": "model_index.json", "size": 412, "sha256": "ca80b1f562a506e0eb24afb1acb464fb583163e3c240c04e4bc69fea090db173" },
         { "path": "transformer/config.json", "size": 240, "sha256": "3291c3a1c7adc22b8182a0de25ca8ec97474d72715ce84adbab09cc0be24f666" },
@@ -40,7 +40,7 @@
       "needs": ["moss-config", "qwen35-int8", "flux2-vae-small"],
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "diffusion_models/moss_image_sft_int8_convrot.safetensors",
@@ -57,7 +57,7 @@
       "needs": ["moss-config", "qwen35-int8", "flux2-vae-small"],
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "diffusion_models/moss_image_base_int8_convrot.safetensors",
@@ -74,7 +74,7 @@
       "needs": ["moss-config", "qwen35-int8", "flux2-vae-small"],
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "diffusion_models/moss_image_sft_bf16.safetensors",
@@ -91,7 +91,7 @@
       "needs": ["moss-config", "qwen35-int8", "flux2-vae-small"],
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "diffusion_models/moss_image_base_bf16.safetensors",
@@ -108,7 +108,7 @@
       "recommended": true,
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "text_encoders/qwen3.5_9b_int8_convrot.safetensors",
@@ -124,7 +124,7 @@
       "note": "比 INT8 更省空间和显存",
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "text_encoders/qwen3.5_9b_w4a8_gptq.safetensors",
@@ -140,7 +140,7 @@
       "note": "原版精度，也能读参考图（视觉部分）",
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "text_encoders/qwen3.5_9b_bf16.safetensors",
@@ -157,7 +157,7 @@
       "recommended": true,
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "vae/flux2-vae_small.safetensors",
@@ -173,7 +173,7 @@
       "note": "完整版，含编码器",
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "vae/flux2-vae.safetensors",
@@ -189,7 +189,7 @@
       "note": "参考图要用它",
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "loras/moss_image_edit_lora_rank_64_bf16.safetensors",
@@ -205,7 +205,7 @@
       "note": "用颜色图或深度图控制构图",
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",
-      "modelscope": "Comfy-Org/MOSS-Image",
+      "modelscope": { "repo": "Comfy-Org/MOSS-Image", "revision": "bb6046d18dba27ed8539c7035e7ed88ccefb4079" },
       "files": [
         {
           "path": "loras/moss_image_color_depth_control.safetensors",

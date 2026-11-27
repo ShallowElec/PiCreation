@@ -9,8 +9,8 @@
   },
   "capabilities": {
     "net": {
-      "hosts": ["cdn.jsdelivr.net", "*.github.com", "*.githubusercontent.com", "*.huggingface.co", "*.hf-mirror.com", "*.modelscope.cn"],
-      "reason": "获取模型目录和引擎的最新版本，并测试各下载源的速度"
+      "hosts": ["cdn.jsdelivr.net", "*.github.com", "*.githubusercontent.com", "*.huggingface.co", "*.modelscope.cn"],
+      "reason": "获取模型目录和引擎的最新版本，下载模型和引擎"
     },
     "process": { "reason": "运行 moss-server 引擎" },
     "fs": { "read": ["models"], "reason": "在模型库中查找并登记 MOSS 模型" },
@@ -29,29 +29,6 @@
         "type": "file",
         "title": "引擎 moss-server（高级）",
         "description": "未在「设置 › 引擎」中安装引擎时，使用此处指定的 moss-server；未指定时依次查找 MOSS_SERVER 环境变量与 PATH。"
-      },
-      "source": {
-        "type": "choice",
-        "title": "模型下载源",
-        "description": "选择“自动”时，依次测试 Hugging Face、hf-mirror 与魔搭，使用可连接且最快的来源。",
-        "options": [
-          {
-            "value": "auto",
-            "title": "自动"
-          },
-          {
-            "value": "huggingface",
-            "title": "Hugging Face"
-          },
-          {
-            "value": "hf-mirror",
-            "title": "hf-mirror（国内镜像）"
-          },
-          {
-            "value": "modelscope",
-            "title": "魔搭 ModelScope"
-          }
-        ]
       }
     }
   }
