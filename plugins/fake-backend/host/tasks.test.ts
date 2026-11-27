@@ -27,4 +27,35 @@ describe('runTask', () => {
     const at = (x: number, y: number) => [...rgba.subarray((y * 8 + x) * 4, (y * 8 + x) * 4 + 4)]
     expect([at(4, 4), at(0, 0)]).toEqual([middle, corner])
   })
+
+  it('selects the discs around the points to include, less those around the points to exclude', async () => {
+    const input = join(dir, 'input.png')
+    await writeFile(input, encodePng(new Uint8Array(32 * 32 * 4).fill(100), 32, 32))
+    const points = [
+      { x: 8, y: 8, include: true },
+      { x: 24, y: 24, include: true },
+      { x: 24, y: 8, include: true },
+      { x: 24, y: 8, include: false },
+    ]
+    const r = {
+      kind: 'image',
+      task: 'segment',
+      media: [input],
+      params: { points },
+      width: 32,
+      height: 32,
+      seed: null,
+      dir,
+    } as GenerateRequest
+    const { rgba } = decodePng(await readFile((await runTask(r)).outputs[0]?.file ?? ''))
+    // Around each point, then a pixel none is near.
+    expect(
+      [
+        [8, 8],
+        [24, 24],
+        [24, 8],
+        [8, 24],
+      ].map(([x, y]) => rgba[(y! * 32 + x!) * 4]),
+    ).toEqual([255, 255, 0, 0])
+  })
 })

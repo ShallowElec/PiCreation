@@ -184,32 +184,51 @@ test('dragging a step card before another reorders the steps and undo puts them 
   }
 })
 
-test('clicking an object in a redraw step fills the mask', async () => {
+/** Opens a new picture's edit timeline with a redraw step in object mode; its footer, and clicks and shades on its mask. */
+async function objectMode(window: Page) {
+  await makePicture(window, [0.5, 0.4], '灯塔')
+  const picture = node(window, '灯塔')
+  await expect(picture.locator('.veil')).toHaveCount(0)
+  await picture.dblclick()
+  await window.locator('.timeline .chip').click()
+  await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
+  const status = window.locator('.step-panel .bar-status')
+  await expect(status).toHaveText('尚未涂抹需要重绘的区域')
+  await window.locator('.step-panel').getByRole('button', { name: '点选物体' }).click()
+  const tool = window.locator('.mask-tool')
+  const box = await tool.boundingBox()
+  if (!box) throw new Error('the mask tool is not on screen')
+  /** Clicks the picture at a share of its width and height. */
+  const click = (x: number, y: number, alt = false) =>
+    tool.click({ position: { x: box.width * x, y: box.height * y }, modifiers: alt ? ['Alt'] : [] })
+  /** The mask's red at a share of its width and height: 255 selected, 0 not. */
+  const shade = (x: number, y: number) =>
+    tool
+      .locator('canvas')
+      .evaluate(
+        (el: HTMLCanvasElement, [x, y]) =>
+          el.getContext('2d')?.getImageData(Math.floor(el.width * x!), Math.floor(el.height * y!), 1, 1).data[0],
+        [x, y],
+      )
+  return { status, click, shade }
+}
+
+// The fake backend selects a disc around each point to include, less one around each point to exclude.
+test('clicking an object in a redraw step fills the mask, another click adds to the object and an Alt-click takes from it', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.5, 0.4], '灯塔')
-    const picture = node(window, '灯塔')
-    await expect(picture.locator('.veil')).toHaveCount(0)
-    await picture.dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
-    const status = window.locator('.step-panel .bar-status')
-    await expect(status).toHaveText('尚未涂抹需要重绘的区域')
-    await window.locator('.step-panel').getByRole('button', { name: '点选物体' }).click()
-    const tool = window.locator('.mask-tool')
-    const box = await tool.boundingBox()
-    if (!box) throw new Error('the mask tool is not on screen')
-    await tool.click({ position: { x: box.width / 2, y: box.height / 2 } })
-    // The fake backend selects a disc around the click: the middle is in the mask, a corner is not.
+    const { status, click, shade } = await objectMode(window)
+    await click(0.5, 0.5)
     await expect(status).toHaveText('参数已更改，运行后更新')
-    const shade = (at: 'middle' | 'corner') =>
-      tool.locator('canvas').evaluate((el: HTMLCanvasElement, where) => {
-        const x = where === 'middle' ? el.width / 2 : 1
-        const y = where === 'middle' ? el.height / 2 : 1
-        return el.getContext('2d')?.getImageData(x, y, 1, 1).data[0]
-      }, at)
-    expect([await shade('middle'), await shade('corner')]).toEqual([255, 0])
+    expect([await shade(0.5, 0.5), await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0, 0])
+    // Each click asks again with all the object's points, and its answer replaces the object's part of the mask.
+    await click(0.2, 0.5)
+    await expect.poll(() => shade(0.2, 0.5)).toBe(255)
+    expect(await shade(0.5, 0.5)).toBe(255)
+    await click(0.5, 0.5, true)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(0)
+    expect([await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0])
   } finally {
     await app.close()
   }
