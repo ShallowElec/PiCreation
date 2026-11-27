@@ -80,6 +80,9 @@ export async function like(store: Store, ids: string[], liked: boolean): Promise
   if (items.length) await send('image.like', { items, liked })
 }
 
+/** Likes (or unlikes) result `index` of picture `id`, whether the picture shows it or not. */
+export const likeResult = (id: string, index: number, liked: boolean) => send('image.like', { items: [{ id, index }], liked })
+
 /** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
 export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
   if (!readImage(store.state.doc.nodes[id])) return

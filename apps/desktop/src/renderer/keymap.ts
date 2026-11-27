@@ -12,7 +12,7 @@ import { MOD } from './labels'
  * When a chord is bound in several active modes, the narrower mode wins. Any other context key a `when` names ranks
  * below them all.
  */
-export const CONTEXT_PRIORITY: Readonly<Record<string, number>> = { edit: 4, depth: 3, library: 3, selection: 2, canvas: 1 }
+export const CONTEXT_PRIORITY: Readonly<Record<string, number>> = { review: 5, edit: 4, depth: 3, library: 3, selection: 2, canvas: 1 }
 
 export interface KeyBinding {
   /** The command's global id: bare for the app's own, `<plugin id>.<id>` for a plugin's. */

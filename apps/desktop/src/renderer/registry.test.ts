@@ -55,7 +55,7 @@ const NOTES: Contribution[] = [
     data: { menu: 'star.row', command },
   })),
 ]
-const NOWHERE = { depth: false, library: false, selection: false, edit: false }
+const NOWHERE = { depth: false, library: false, selection: false, edit: false, review: false }
 
 it.each([
   ['on the canvas', NOWHERE, ['add']],

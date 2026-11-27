@@ -17,6 +17,7 @@ import { incoming } from './incoming'
 import type { LibraryState } from './library/Library'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
+import type { ReviewCommands } from './ReviewView'
 import type { View } from './view'
 
 /** The canvas as a key finds it, and what its keys do. */
@@ -29,6 +30,8 @@ export interface CanvasKeys {
   depth: boolean
   /** The library stands in for the canvas: only its own keys work there, so none reaches the project unseen. */
   library: boolean
+  /** A stack is reviewed over the canvas, which steps back: only review's keys work. */
+  reviewing: boolean
   /** What a binding's `when` is tested against (registry.ts `whenContext`). */
   context: WhenContext
   /** The merged key table (keymap.ts). */
@@ -39,6 +42,7 @@ export interface CanvasKeys {
   runCommand(id: string): void
   cancelDraft(): void
   exitEdit(): void
+  closeReview(): void
   closeDepth(): void
   leaveLibrary(): void
   deselect(): void
@@ -67,7 +71,8 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       const app = binding?.plugin === APP
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
-        if (k.drafting) k.cancelDraft()
+        if (k.reviewing) k.closeReview()
+        else if (k.drafting) k.cancelDraft()
         else if (k.editing) k.exitEdit()
         else if (k.depth) k.closeDepth()
         else if (k.library) k.leaveLibrary()
@@ -140,6 +145,8 @@ interface KeyTargets {
   /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
   holdCompare(held: boolean): void
   compare(): void
+  /** Reviews the results of the pictures `ids`, in that order, and drives the review once open. */
+  review: ReviewCommands & { open(ids: string[]): void }
   group(): void
   tidy(): void
   navigation: Navigation
@@ -190,6 +197,14 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       openDepth: () => solo && t.openDepth(solo),
       compare: () => t.compare(),
+      review: () => t.review.open(scene.comparable),
+      reviewNext: () => t.review.next(),
+      reviewPrevious: () => t.review.previous(),
+      reviewGrid: () => t.review.grid(),
+      reviewLike: () => t.review.like(),
+      reviewLikedOnly: () => t.review.likedOnly(),
+      reviewPick: () => t.review.pick(),
+      reviewExport: () => t.review.export(),
       onlyLiked: () => store.set({ onlyLiked: !store.state.onlyLiked }),
       like: () => {
         // Liked if any was not: one key both marks a selection and, pressed again, clears it.

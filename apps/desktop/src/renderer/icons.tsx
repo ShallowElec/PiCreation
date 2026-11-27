@@ -250,6 +250,21 @@ export const Compare = () => (
   </Icon>
 )
 
+/** A stack of pictures, one behind another: the results of one recipe, to review. */
+export const Stack = () => (
+  <Icon>
+    <rect x="4" y="9.5" width="16" height="10.5" rx="2" />
+    <path d="M6.5 6.5h11M9 3.8h6" />
+  </Icon>
+)
+
+/** A tick: make this the one. */
+export const Pick = () => (
+  <Icon>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </Icon>
+)
+
 /** Before and after: one picture split down the middle, one half as it was. */
 export const BeforeAfter = () => (
   <Icon>

@@ -45,6 +45,7 @@ export function BarsLayer({
   group,
   compare,
   tidy,
+  review,
 }: {
   store: Store
   view: View
@@ -83,6 +84,8 @@ export function BarsLayer({
   group(): void
   compare(): void
   tidy(): void
+  /** Reviews the results of picture `id`. */
+  review(id: string): void
 }) {
   const soloRect = solo && !depth && !draft ? rectOf(solo) : null
   const edited = editing ? byId.get(editing.node) : undefined
@@ -115,6 +118,7 @@ export function BarsLayer({
             setAlso={(also) => setPicks((p) => ({ ...p, [solo]: also }))}
             onModels={(others) => runModels(solo, others)}
             onSweep={(cells, title) => sweep(solo, cells, title)}
+            onReview={() => review(solo)}
           />
         </Anchor>
       )}
