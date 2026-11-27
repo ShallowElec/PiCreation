@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { Capabilities } from '@picreation/plugin-api'
+import { builtinCommands, CommandBus } from '@picreation/core'
+import type { Capabilities, DocumentSnapshot } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Downloads } from './downloads'
@@ -52,6 +53,10 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     execute: () => {
       throw new Error('a refused call ran')
     },
+    read: () => {
+      throw new Error('a refused call ran')
+    },
+    effectOf: () => 'edit',
     ...overrides,
   }
 }
@@ -124,6 +129,16 @@ describe('pluginApi', () => {
     ['document.execute', 'without project', ['node.create', {}], {}, 'project.access: write'],
     ['document.execute', 'with project read', ['node.create', {}], { project: { access: 'read', reason: R } }, 'project.access: write'],
     ['document.execute', 'with project write', ['node.create', {}], { project: { access: 'write', reason: R } }, 'ran'],
+    ['document.execute', 'of a run without spend', ['picture.run', {}], { project: { access: 'write', reason: R } }, 'spend'],
+    [
+      'document.execute',
+      'of a run with spend',
+      ['picture.run', {}],
+      { project: { access: 'write', reason: R }, spend: { reason: R } },
+      'ran',
+    ],
+    ['document.read', 'without project', [], {}, 'project.access: read'],
+    ['document.read', 'with project read', [], { project: { access: 'read', reason: R } }, 'ran'],
     ['models.register', 'of a library file without fs', [{ path: '/models/a.safetensors' }], {}, 'fs.read: models'],
     ['models.register', 'of a file of its own folder', [{ path: '/plugins/test.a/a.safetensors' }], {}, 'ran'],
     ['models.register', 'of a file of its data folder', [{ path: '/data/plugins/test.a/a.safetensors' }], {}, 'ran'],
@@ -149,6 +164,8 @@ describe('pluginApi', () => {
         components: { need: ran } as unknown as Components,
         library: { register: ran } as unknown as ModelLibrary,
         execute: ran as unknown as PluginApiServices['execute'],
+        read: ran as unknown as PluginApiServices['read'],
+        effectOf: (command) => (command === 'picture.run' ? 'run' : 'edit'),
         processes: {
           get: () => undefined,
           supervise: () => (ran(), { onLine: () => {}, onState: () => {} }),
@@ -162,6 +179,20 @@ describe('pluginApi', () => {
     )
     expect(settled).toBe(outcome === 'ran' ? 'ran' : `插件未声明能力「${outcome}」`)
     expect(ran).toHaveBeenCalledTimes(outcome === 'ran' ? 1 : 0)
+  })
+
+  it('refuses a write sent with the revision the plugin read once a record it changes was written since', async () => {
+    const bus = new CommandBus(builtinCommands, { newId: () => 'n1', onListenerError: (error) => expect.fail(String(error)) })
+    bus.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} }, actor: 'user' })
+    const api = pluginApi(
+      services({ read: () => ({ document: bus.document, rev: bus.rev }), execute: (invocation) => bus.execute(invocation) }),
+    )
+    const writer = from('test.a', { project: { access: 'write', reason: '整理便签' } })
+    const { rev } = (await api.call(writer, 'document.read', [])) as DocumentSnapshot
+    bus.execute({ command: 'node.move', args: { moves: [{ id: 'n1', position: { x: 5, y: 5 } }] }, actor: 'user' })
+    const write = api.call(writer, 'document.execute', ['node.move', { moves: [{ id: 'n1', position: { x: 9, y: 9 } }] }, { baseRev: rev }])
+    await expect(write).rejects.toMatchObject({ code: 'stale' })
+    expect(bus.document.nodes.n1?.position).toEqual({ x: 5, y: 5 })
   })
 
   it('answers gpu.devices with what the kernel’s GPU probe sees', async () => {

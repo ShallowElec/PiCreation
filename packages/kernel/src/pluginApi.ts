@@ -6,8 +6,15 @@
  */
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import type { Invocation, Outcome } from '@picreation/core'
-import { allowsHost, type BackendCatalog, type Capabilities, type ComponentId, type LibraryState } from '@picreation/plugin-api'
+import type { Effect, Invocation, Outcome } from '@picreation/core'
+import {
+  allowsHost,
+  type BackendCatalog,
+  type Capabilities,
+  type ComponentId,
+  type DocumentSnapshot,
+  type LibraryState,
+} from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
@@ -30,10 +37,12 @@ export interface PluginCaller {
   dir: string
   /** What its manifest declares; a method that needs more is refused. */
   capabilities: Capabilities
+  /** The turn of the kernel's call the plugin's code was answering, which the commands it runs then join. */
+  turn?: string
 }
 
 /** Why the facade refused a call, so the plugin can tell a mistake of its own from a failure of the work. */
-export type RefusalCode = 'invalid' | 'not-found' | 'capability' | 'refused'
+export type RefusalCode = 'invalid' | 'not-found' | 'capability' | 'stale' | 'refused'
 
 export class PluginApiError extends Error {
   readonly code: RefusalCode
@@ -92,6 +101,10 @@ export interface PluginApiServices {
   steps: StepRuns
   /** Whether `plugin`'s manifest declares `backend`; a plugin reports for those only. */
   declares(plugin: string, backend: string): boolean
+  /** The open project's document and its revision. */
+  read(): DocumentSnapshot
+  /** What command `command` does to the project; undefined for none such. */
+  effectOf(command: string): Effect | undefined
   /** Runs a command on the open project's document. */
   execute(invocation: Invocation): Outcome
   /** The programs run for plugins (`context.process`). */
@@ -140,6 +153,7 @@ const taskSchema = z.strictObject({
 const OUTCOME_CODE: Partial<Record<Extract<Outcome, { ok: false }>['code'], RefusalCode>> = {
   unknown_command: 'not-found',
   invalid_args: 'invalid',
+  stale: 'stale',
 }
 
 /** The id a plugin's process gives a program it asks for, to name it in later calls and in the events about it. */
@@ -257,6 +271,9 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     return into
   }
   const needsWrite = ({ capabilities }: PluginCaller) => (capabilities.project?.access === 'write' ? undefined : 'project.access: write')
+  // A run spends the person's money, which `project` alone does not let a plugin do.
+  const needsSpend = ({ capabilities }: PluginCaller, command: string) =>
+    s.effectOf(command) === 'run' && !capabilities.spend ? 'spend' : undefined
   /** Tells the plugin how a command the bus would not run went wrong. */
   const result = (outcome: Outcome) => {
     if (outcome.ok) return outcome.result
@@ -294,10 +311,25 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       run: (_, [id]) => s.components.need(id as ComponentId),
     },
     'document.execute': {
-      capability: needsWrite,
-      args: z.tuple([z.string().min(1), z.unknown()]),
-      // The actor is the facade's, never the process's word, so the history names the plugin for what it changes.
-      run: ({ actor }, [command, args]) => result(s.execute({ command, args, actor })),
+      capability: (caller, [command]) => needsWrite(caller) ?? needsSpend(caller, command),
+      args: z.tuple([z.string().min(1), z.unknown(), z.strictObject({ baseRev: z.int().nonnegative().optional() }).optional()]),
+      // The actor and the turn are the facade's, never the process's word, so the history names the plugin for what it
+      // changes, and a plugin's process cannot put its edits into a turn of another's.
+      run: ({ actor, turn }, [command, args, options]) =>
+        result(
+          s.execute({
+            command,
+            args,
+            actor,
+            ...(turn ? { turn } : {}),
+            ...(options?.baseRev === undefined ? {} : { baseRev: options.baseRev }),
+          }),
+        ),
+    },
+    'document.read': {
+      capability: ({ capabilities }) => (capabilities.project ? undefined : 'project.access: read'),
+      args: z.tuple([]),
+      run: () => s.read(),
     },
     'downloads.cancel': {
       args: z.tuple([z.string()]),

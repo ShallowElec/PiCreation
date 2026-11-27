@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { API_VERSION, type PluginContext } from '@picreation/plugin-api'
+import { API_VERSION, type DocumentSnapshot, type PluginContext } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import type { Backends } from './backend'
 import type { Components } from './components'
@@ -91,6 +91,8 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     steps: { running: () => false } as unknown as StepRuns,
     declares: (_, backend) => declared.backend.includes(backend),
     execute: () => ({ ok: true, result: null, rev: 0 }),
+    read: () => ({ document: { nodes: {}, edges: {} }, rev: 0 }),
+    effectOf: () => 'edit',
     agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
     processes: supervisor,
     // The environments the manifest declares, as built: one it does not declare is refused, as in the app.
@@ -153,7 +155,10 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     importers: { register: (id) => register('importer', id) },
     commands: { register: (id) => register('command', id) },
     agentTools: { register: (name) => register('agent tool', name) },
-    document: { execute: (command, args) => request('document.execute', command, args) },
+    document: {
+      read: () => request('document.read') as Promise<DocumentSnapshot>,
+      execute: (command, args, options) => request('document.execute', command, args, ...(options ? [options] : [])),
+    },
     // Page methods are the plugin's own to name; the manifest declares none.
     handle: none,
     events: { emit: () => {} },
