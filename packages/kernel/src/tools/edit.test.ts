@@ -19,6 +19,7 @@ import type { ClientView, ViewCommand } from '../shared/view'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools } from './edit'
+import { registerReadTools } from './read'
 import { ToolRegistry, type CallerContext } from './registry'
 
 const unused = () => {
@@ -102,24 +103,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  // What the read tools do for the edits: show each record and note that the agent has read it. Those `unread` are
-  // only named, as a frame's pictures are when it is folded or they are out of view.
-  registry.register({
-    name: 'look',
-    title: '查看',
-    description: 'Lists the pictures.',
-    effect: 'read',
-    input: z.object({ unread: z.array(z.string()).optional() }),
-    source: 'builtin',
-    async run({ unread = [] }, ctx) {
-      const all = Object.values(ctx.session.bus.document.nodes)
-      ctx.handles.saw(
-        all.flatMap((n) => (unread.includes(n.id) ? [] : [n.id])),
-        ctx.session.bus.rev,
-      )
-      return { text: all.map((n) => ctx.handles.of(n.type === FRAME ? 'f' : 'p', n.id)).join(' ') }
-    },
-  })
+  registerReadTools(registry, { views, backends: unused, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
@@ -162,8 +146,9 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
 const doc = () => session.bus.document
 
 /**
- * A canvas to tidy, made by the person: `a` feeds `b`, `c` lies loose, and frame `f` holds `d` and `e`. Looked at in
- * that order, they are p1–p5 and f1.
+ * A canvas to tidy, made by the person: `a` feeds `b`, `c` lies loose, and frame `f` holds `d` and `e`. Looked at with
+ * canvas_view on `page(2000)`, which shows all but the frame's pictures, they are p1 = `c`, p2 = `a` and p3 = `b`, top
+ * to bottom, and f1, while `d` and `e` stay unread.
  */
 function untidy(user: (command: string, args: unknown) => { id: string }): Record<string, string> {
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 8, height: 8 }]
@@ -174,6 +159,8 @@ function untidy(user: (command: string, args: unknown) => { id: string }): Recor
   user('edge.connect', { from: { node: id.a, port: OUT }, to: { node: id.b, port: 'reference' } })
   return { ...id, f: f.id }
 }
+/** A page showing the canvas from its origin, `width` across. */
+const page = (width: number): ClientView => ({ viewport: { x: 0, y: 0, width, height: 1800, zoom: 1 }, selection: [], focused: true })
 const picture = (id: string) => readImage(doc().nodes[id])
 const pictureIds = () => Object.values(doc().nodes).flatMap((n) => (n.type === IMAGE ? [n.id] : []))
 
@@ -228,19 +215,35 @@ describe('edit tools', () => {
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     const [first] = pictureIds()
     user('image.setRecipe', { id: first, recipe: { loras: [{ id: 'ink', strength: 1 }] } })
-    await call('look', {})
+    await call('inspect_item', { item: 'p1' })
     await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
   })
 
-  it('changes a picture someone changed once the agent has looked at it again', async () => {
-    const { call, user } = await setup()
+  const recipeEdit = { items: ['p1'], prompt: { append: '，夜景' } }
+  it.each([
+    ['a picture inspect_item shows', 'inspect_item', { item: 'p1' }, 'edit_recipes', recipeEdit],
+    ['a picture find_items lists', 'find_items', {}, 'edit_recipes', recipeEdit],
+    ['a picture canvas_view lists', 'canvas_view', {}, 'edit_recipes', recipeEdit],
+    ['a frame canvas_view lists', 'canvas_view', {}, 'arrange', { items: ['f1'], rename: '海边夜景' }],
+  ])('changes %s after someone changed it, but not once it changes again unseen', async (_, read, args, edit, change) => {
+    const { call, user, views } = await setup()
+    views.report('tab', view(0, 0))
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('arrange', { items: ['p1'], frame: '海边' })
     const [first] = pictureIds()
-    user('image.setRecipe', { id: first, recipe: { prompt: '人改的灯塔' } })
-    await call('look', {})
-    expect(await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' } })).not.toHaveProperty('isError')
-    expect(picture(first!)?.recipe?.prompt).toBe('人改的灯塔，夜景')
+    const frame = Object.keys(doc().nodes).find((id) => id !== first)
+    let edits = 0
+    const someoneChanges = () => {
+      edits++
+      user('image.setRecipe', { id: first, recipe: { prompt: `人改的灯塔${edits}` } })
+      user('node.setParams', { id: frame, params: { name: `人改的海边${edits}` } })
+    }
+    someoneChanges()
+    await call(read, args)
+    expect(await call(edit, change)).not.toHaveProperty('isError')
+    someoneChanges()
+    expect(await call(edit, change)).toEqual({ isError: true, text: expect.stringContaining('Look at it again') })
   })
 
   it.each([
@@ -319,7 +322,7 @@ describe('edit tools', () => {
       position: { x: 0, y: 0 },
       params: { name: '灯塔', recipe: null, results: [{ asset, width: 8, height: 8 }], current: 0, size: 260 },
     })
-    await call('look', {})
+    await call('find_items', {})
     expect(await call('set_liked', { items: ['p1'], liked: true })).toEqual({ text: 'Liked p1.' })
     expect(picture(id)?.results[0]?.liked).toBe(true)
   })
@@ -352,11 +355,12 @@ describe('edit tools', () => {
   it.each<[string, string[], (id: Record<string, string>) => TidyTarget]>([
     ['pictures', ['p1', 'p2', 'p3'], (id) => ({ ids: [id.a!, id.b!, id.c!] })],
     ['what is in a frame given alone', ['f1'], (id) => ({ frame: id.f! })],
-    ['pictures and a frame with what is in it', ['p1', 'p3', 'f1'], (id) => ({ ids: [id.a!, id.c!, id.f!] })],
+    ['pictures and a frame with what is in it', ['p1', 'p2', 'f1'], (id) => ({ ids: [id.a!, id.c!, id.f!] })],
   ])('tidies %s to where the canvas tidies them, though the agent has read only the frame of what is in it', async (_, items, target) => {
-    const { call, user } = await setup()
+    const { call, user, views } = await setup()
     const id = untidy(user)
-    await call('look', { unread: [id.d, id.e] })
+    views.report('tab', page(2000))
+    await call('canvas_view', {})
     const before = doc()
     const moves = tidyMoves(before, target(id))!
     expect(moves.length).toBeGreaterThan(0)
@@ -366,21 +370,23 @@ describe('edit tools', () => {
   })
 
   it('refuses to tidy a frame whose pictures, tidied, would not fit in it, and moves nothing', async () => {
-    const { call, user } = await setup()
+    const { call, user, views } = await setup()
     const id = untidy(user)
     // Too narrow for the two side by side, too short for one under the other.
     user('node.move', { moves: [{ id: id.d, position: { x: 2150, y: 150 } }] })
     user('node.setParams', { id: id.f, params: { w: 600, h: 460 } })
-    await call('look', {})
+    views.report('tab', page(3600))
+    await call('canvas_view', {})
     const before = doc()
     expect(await call('arrange', { items: ['f1'], tidy: true })).toEqual({ isError: true, text: expect.stringContaining('Not tidied') })
     expect(doc().nodes).toBe(before.nodes)
   })
 
   it('refuses to tidy a frame when the person has moved a picture in it since the agent looked', async () => {
-    const { call, user } = await setup()
+    const { call, user, views } = await setup()
     const id = untidy(user)
-    await call('look', { unread: [id.d, id.e] })
+    views.report('tab', page(2000))
+    await call('canvas_view', {})
     user('node.move', { moves: [{ id: id.d, position: { x: 2550, y: 400 } }] })
     const before = doc()
     const result = await call('arrange', { items: ['f1'], tidy: true })

@@ -2,7 +2,9 @@
  * The tools that read the project: what the calling page shows, pictures found by what they are or how they were made,
  * one picture in full, and the models there are to pick from. Each answers in short lines a model reads at a glance,
  * names records by handle, and keeps well under the dispatcher's cap by listing a bounded number and saying how to get
- * the rest.
+ * the rest. The pictures and frames a tool gives a line to count as read by the caller at the revision the lines were
+ * built from, not when the answer is done: the edit tools then change what the caller has seen and refuse what changed
+ * after, even while a picture for the answer was being drawn.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, Price } from '@picreation/plugin-api'
@@ -182,6 +184,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     source: 'builtin',
     async run({ image }, ctx) {
       const doc = ctx.session.bus.document
+      const { rev } = ctx.session.bus
       const { handles } = ctx
       const { pictures, frames } = sceneOf(doc)
       const shown = pictures.filter((s) => s.hidden === undefined)
@@ -250,6 +253,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           : []),
         ...rest,
       ]
+      handles.saw([...inView.slice(0, listed.length).map((s) => s.id), ...frames.slice(0, MAX_FRAMES).map((f) => f.id)], rev)
 
       if (!image) return { text: lines.join('\n') }
       if (!page || page.view.viewport.width <= 0 || page.view.viewport.height <= 0) {
@@ -284,6 +288,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     source: 'builtin',
     async run({ text, model, seed, liked, frame, after, page }, ctx) {
       const doc = ctx.session.bus.document
+      const { rev } = ctx.session.bus
       const { pictures, frames } = sceneOf(doc)
       const members = frame === undefined ? undefined : frames.find((f) => f.id === frame)?.members
       if (frame !== undefined && !members)
@@ -308,10 +313,15 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const pages = Math.ceil(found.length / PAGE)
       if (page > pages) return { text: `Page ${page} is past the end: ${found.length} found, in ${plural(pages, 'page')}.` }
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const shown = found.slice((page - 1) * PAGE, page * PAGE)
       const lines = [
         `${found.length} found${pages > 1 ? `, page ${page} of ${pages}` : ''}:`,
-        ...found.slice((page - 1) * PAGE, page * PAGE).map((s) => brief(doc, s, ctx.handles, runs)),
+        ...shown.map((s) => brief(doc, s, ctx.handles, runs)),
       ]
+      ctx.handles.saw(
+        shown.map((s) => s.id),
+        rev,
+      )
       if (page < pages) lines.push(`Call find_items again with page: ${page + 1} for more.`)
       return { text: lines.join('\n') }
     },
@@ -331,6 +341,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     source: 'builtin',
     async run({ item, images }, ctx) {
       const doc = ctx.session.bus.document
+      const { rev } = ctx.session.bus
       const { handles } = ctx
       const own = handles.of('p', item)
       const s = sceneOf(doc).pictures.find((x) => x.id === item)
@@ -387,6 +398,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           )
         })
       }
+      handles.saw([item], rev)
       if (!images) return { text: lines.join('\n') }
       const result = shownResult(p)
       const still = result && stillOf(result)
