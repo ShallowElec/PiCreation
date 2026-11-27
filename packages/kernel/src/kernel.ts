@@ -83,6 +83,7 @@ import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { Dispatcher, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
+import { editPicture } from './tools/editPicture'
 import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
 import { providerTrialTools } from './tools/providerTrial'
@@ -355,8 +356,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     effectOf: (command) => current().effectOf(command),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
     changed: (info) => {
-      // A plugin's tools are offered while its process runs, which is what changed here.
+      // A plugin's tools are offered while its process runs, which is what changed here, and edit_picture lists the
+      // edit steps of the plugins turned on.
       pluginTools.sync()
+      pictureEdits.sync()
       emit('plugins', info)
     },
     event: (event) => emit('plugin', event),
@@ -380,6 +383,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args, options) => plugins.invoke(plugin, target, method, args, options),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
+  const pictureEdits = editPicture({
+    registry: tools,
+    steps: () => contributions.list('editSteps', { enabled: true }),
+    newId: randomUUID,
+  })
+  pictureEdits.sync()
   const drafts = new Drafts()
   const providers = providerTools({ net: network, drafts, ask: (request, signal) => asks.ask(request, signal) })
   tools.register(providers.readDocs)
