@@ -34,6 +34,7 @@ export function ScreenLayer({
   mapFrames,
   editing,
   onStep,
+  onHold,
   exitEdit,
   comparing,
   closeCompare,
@@ -64,6 +65,7 @@ export function ScreenLayer({
   mapFrames: MapFrame[]
   editing: { node: string; step: string | null } | null
   onStep(step: string | null): void
+  onHold(held: boolean): void
   exitEdit(): void
   comparing: string[] | null
   closeCompare(): void
@@ -95,7 +97,7 @@ export function ScreenLayer({
         )}
       </Mount>
       <Mount id="canvas.screen.bottom" store={store}>
-        {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onExit={exitEdit} />}
+        {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onHold={onHold} onExit={exitEdit} />}
       </Mount>
       <Mount id="canvas.screen.stage" store={store}>
         {comparing && (

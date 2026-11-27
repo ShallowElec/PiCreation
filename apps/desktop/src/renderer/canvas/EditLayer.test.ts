@@ -1,7 +1,8 @@
-import type { BackendInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { stepChecksKey } from './EditLayer'
+import { dropOrder, editFrame, stepChecksKey, type StepKinds } from './EditLayer'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -43,4 +44,45 @@ it.each([
 
 it('does not check a picture’s steps again as the backend’s downloads progress', () => {
   expect(stepChecksKey(picture('m'), backend({ downloading: 0.2 }))).toBe(stepChecksKey(picture('m'), backend({ downloading: 0.6 })))
+})
+
+it.each([
+  ['before the first', 2, -10, [2, 0, 1]],
+  ['between the first and the second', 2, 50, [0, 2, 1]],
+  ['between the second and the third', 0, 150, [1, 0, 2]],
+  ['after the last', 0, 250, [1, 2, 0]],
+  ['back in its own place', 1, 110, [0, 1, 2]],
+])('dropping a card %s puts it there', (_, from, x, order) => {
+  expect(dropOrder([0, 100, 200], from, x)).toEqual(order)
+})
+
+const file = (n: number) => `${String(n).repeat(64)}.png`
+/** A picture with one step, whose one tool-bound field is `tool`, and that step's current result. */
+const edited = (tool: 'mask' | 'pad') => {
+  const step: Step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+  const kinds: StepKinds = new Map([
+    [step.kind, { data: { settings: { area: { type: tool, title: '' } } } } as unknown as Contribution<'editSteps'>],
+  ])
+  const params = {
+    name: 'p',
+    recipe: null,
+    results: [{ asset: file(1), width: 400, height: 300 }],
+    current: 0,
+    size: 260,
+    steps: [step],
+    outputs: { s: { asset: file(2), width: 600, height: 300, made: { input: file(1), step: callOf(step) } } },
+  }
+  const p = readImage({ id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params })
+  if (!p) throw new Error('not a picture')
+  return { p, kinds }
+}
+
+it.each([
+  ['shows its result', 'mask', false, file(2)],
+  ['shows its result', 'mask', true, file(1)],
+  ['works on its input', 'pad', false, file(1)],
+  ['works on its input', 'pad', true, file(2)],
+] as const)('holding to compare a step that %s swaps its input and its result (held: %s)', (_, tool, held, shown) => {
+  const { p, kinds } = edited(tool)
+  expect(editFrame(p, 's', kinds, held)?.asset).toBe(shown)
 })

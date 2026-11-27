@@ -75,7 +75,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setOnboarding(!made)
   }, [library, onboarding, store])
 
-  const scene = useScene(doc, editing, selection, view, useEditSteps(store))
+  const steps = useEditSteps(store)
+  const scene = useScene(doc, editing, selection, view, steps)
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
@@ -136,7 +137,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     layers,
   })
 
-  const { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom } = useEditMode({
+  const edit = useEditMode({
     store,
     view,
     state: editState,
@@ -149,7 +150,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     still: gesture === null,
     setSelection,
     startDraft,
+    steps,
   })
+  const { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom } = edit
 
   const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer, layers })
 
@@ -253,6 +256,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         runPicture,
         openDepth,
         variant,
+        moveStep: edit.moveChosen,
+        holdCompare: edit.holdCompare,
         compare: compareSelected,
         group: groupSelected,
         tidy: tidySelected,
@@ -429,6 +434,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         mapFrames={scene.map.frames}
         editing={editing}
         onStep={chooseStep}
+        onHold={edit.holdCompare}
         exitEdit={exitEdit}
         comparing={comparing}
         closeCompare={() => setComparing(null)}

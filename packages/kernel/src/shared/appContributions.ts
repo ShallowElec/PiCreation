@@ -42,6 +42,9 @@ export const APP_COMMANDS = [
   { id: 'layerDown', title: '下一层', category: '细节层', effect: 'read' },
   { id: 'layerUp', title: '上一层', category: '细节层', effect: 'read' },
   { id: 'runOpen', title: '生成这张图片', category: '细节层', effect: 'run' },
+  { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit' },
+  { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit' },
+  { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
   { id: 'library', title: '查看所有项目，或回到当前项目', category: '项目', effect: 'read' },
   { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read' },
   { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read' },
@@ -93,6 +96,10 @@ export const APP_KEYBINDINGS = [
   bind('layerDown', ['ArrowDown'], 'depth'),
   bind('layerUp', ['ArrowUp'], 'depth'),
   bind('runOpen', ['Mod+Enter'], 'depth'),
+  // Brackets, as image editors move a layer up and down with them; ⌥←/→ stay with the camera's history.
+  bind('stepEarlier', ['['], 'edit'),
+  bind('stepLater', [']'], 'edit'),
+  bind('compareStep', ['\\'], 'edit'),
   bind('library', ['Shift+P'], 'canvas || library'),
   bind('openIsland', ['Enter'], 'library'),
 ] satisfies NonNullable<Contributes['keybindings']>

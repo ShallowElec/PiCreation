@@ -57,11 +57,12 @@ export interface Scene {
 
 /**
  * The document as the canvas draws it: pieces with their places, folded frames, the selection and the minimap.
- * `editing` is the picture being edited and the step its timeline shows, of a kind among `steps`.
+ * `editing` is the picture being edited, the step its timeline shows, of a kind among `steps`, and whether that step's
+ * other side is held up to compare.
  */
 export function useScene(
   doc: ProjectDocument,
-  editing: { node: string; step: string | null } | null,
+  editing: { node: string; step: string | null; held: boolean } | null,
   selection: ReadonlySet<string>,
   view: View,
   steps: StepKinds,
@@ -72,7 +73,7 @@ export function useScene(
         const p = readImage(node)
         if (!p) return []
         // The picture being edited takes the shape of the state its timeline shows.
-        const frame = editing?.node === node.id ? editFrame(p, editing.step, steps) : undefined
+        const frame = editing?.node === node.id ? editFrame(p, editing.step, steps, editing.held) : undefined
         const rect = nodeRect(node, p)
         return [{ node, p, rect: frame ? { ...rect, h: (rect.w * frame.height) / frame.width } : rect, frame }]
       }),

@@ -66,6 +66,9 @@ describe('matchKey', () => {
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
     ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
     ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
+    ['[ while editing', press('['), on('canvas', 'selection', 'edit'), 'stepEarlier'],
+    ['\\ while editing', press('\\'), on('canvas', 'selection', 'edit'), 'compareStep'],
+    ['⌥← while editing, which stays with the camera', press('ArrowLeft', { altKey: true }), on('canvas', 'selection', 'edit'), 'back'],
     ["a plugin's key", press('J', { shiftKey: true }), on('canvas'), 'test.notes.addNote'],
   ])('matches each binding from its key event: %s', (_, event, contexts, command) => {
     expect(matchKey(event, contexts, NOTES)?.command).toBe(command)
@@ -74,6 +77,7 @@ describe('matchKey', () => {
   it.each([
     ['a layer digit outside the depth view', press('1'), on('canvas', 'selection')],
     ['L with nothing selected', press('l'), on('canvas')],
+    ['] outside edit mode', press(']'), on('canvas', 'selection')],
     ['Delete in the depth view', press('Delete'), on('depth')],
     ['Delete in the library', press('Delete'), on('library')],
     ["a plugin's key whose command's when is false", press('p'), on('canvas')],

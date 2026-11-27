@@ -69,7 +69,7 @@ export function BarsLayer({
   setPicks: Dispatch<SetStateAction<Record<string, ModelPick[]>>>
   runModels(id: string, others: ModelPick[]): void
   sweep(id: string, cells: Cell[], title: string): void
-  editing: { node: string; step: string | null } | null
+  editing: { node: string; step: string | null; held: boolean } | null
   byId: ReadonlyMap<string, Picture>
   /** What a dragged picture lines up with, while one is dragged. */
   guides: Guide[] | null
@@ -118,7 +118,10 @@ export function BarsLayer({
           />
         </Anchor>
       )}
-      {editing && edited && <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />}
+      {/* Held up to compare, the picture shows without the tool that works on it. */}
+      {editing && edited && !editing.held && (
+        <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />
+      )}
       {guides && <Guides guides={guides} />}
       {quiet && multiple.length >= 2 && multipleBox && (
         <ClearOfStatus view={view} box={multipleBox} members={multiple}>

@@ -1,9 +1,20 @@
 import { readImage } from '@picreation/kernel/shared/image'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import type { Store } from '../../store'
-import { clampZoom, type Camera } from '../camera'
+import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
+import { moveStep, padOf, type StepKinds } from '../EditLayer'
 import { besides } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import type { Picture } from '../layers/NodesLayer'
@@ -15,12 +26,19 @@ const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
 
 /**
- * The picture being edited on its own (the third layer), the step chosen on its timeline, and where the camera was
- * before it pushed in, to go back to.
+ * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
+ * too, so the picture never moves when a step is chosen and stays the middle of the window.
+ */
+const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
+
+/**
+ * The picture being edited on its own (the third layer), the step chosen on its timeline, whether its other side is held
+ * up to compare, and where the camera was before it pushed in, to go back to.
  */
 interface Editing {
   node: string
   step: string | null
+  held: boolean
   back: Camera
 }
 
@@ -59,12 +77,14 @@ interface EditMode {
   still: boolean
   setSelection(ids: ReadonlySet<string>): void
   startDraft: DraftState['startDraft']
+  /** The edit steps plugins contribute. */
+  steps: StepKinds
 }
 
 /** What a picture can be asked to do from its card and its bar: run, vary, open its depth, be edited or drawn from. */
 export function useEditMode(m: EditMode) {
-  const { store, view, state, rootRef, itemsRef, items, byId, solo, drafting, still, setSelection, startDraft } = m
-  const { editingRef, setEditing } = state
+  const { store, view, state, rootRef, itemsRef, items, byId, solo, drafting, still, setSelection, startDraft, steps } = m
+  const { editing, editingRef, setEditing } = state
 
   const actions: NodeActions = useMemo(
     () => ({
@@ -92,14 +112,9 @@ export function useEditMode(m: EditMode) {
     (id: string) => {
       const rect = itemsRef.current.get(id)?.rect
       if (!rect) return
-      const { w, h } = view.viewport
-      // Centred, with the room the step's settings take on the right kept on the left too, so the picture never moves
-      // when a step is chosen and stays the middle of the window.
-      const area = { x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 }
-      const z = clampZoom(Math.min(area.w / rect.w, area.h / rect.h))
       setSelection(new Set([id]))
-      setEditing({ node: id, step: null, back: view.camera })
-      view.glide({ x: area.x + area.w / 2 - (rect.x + rect.w / 2) * z, y: area.y + area.h / 2 - (rect.y + rect.h / 2) * z, z }, 420)
+      setEditing({ node: id, step: null, held: false, back: view.camera })
+      view.glide(fitInto(rect, editArea(view.viewport)), 420)
     },
     [view, itemsRef, setSelection, setEditing],
   )
@@ -110,7 +125,37 @@ export function useEditMode(m: EditMode) {
     view.glide(e.back, 420)
   }, [view, editingRef, setEditing])
   /** Shows the edited picture as it is after `step` of its timeline; null for the latest. */
-  const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step } : e)), [setEditing])
+  const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
+  /** Holds the chosen step's other side up to compare (hold to compare), or lets it go. */
+  const holdCompare = useCallback((held: boolean) => setEditing((e) => (e && e.held !== held ? { ...e, held } : e)), [setEditing])
+  /** Moves the chosen step one place earlier (-1) or later (1) on the timeline. */
+  const moveChosen = useCallback(
+    (by: -1 | 1) => {
+      const e = editingRef.current
+      const p = e?.step ? readImage(store.state.doc.nodes[e.node]) : null
+      const next = e?.step && p ? moveStep(p.steps, e.step, by) : null
+      if (e && next) void act.setSteps(store, e.node, next)
+    },
+    [store, editingRef],
+  )
+
+  // While a step that extends the picture's edges is chosen, the camera keeps the picture and its new border in sight:
+  // it glides back as the border grows, and in again when the step is left. Entering edit mode frames the picture
+  // itself (enterEdit), so only a later change of border moves the camera.
+  const framed = useRef<string | null>(null)
+  useEffect(() => {
+    const item = editing ? byId.get(editing.node) : undefined
+    const pad = editing && item ? padOf(item.p, editing.step, steps) : null
+    const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
+    const key = editing ? JSON.stringify([editing.node, border]) : null
+    const last = framed.current
+    framed.current = key
+    if (key === null || last === null || last === key || !item?.frame) return
+    // The border is in the picture's pixels, the camera fits world units.
+    const k = item.rect.w / item.frame.width
+    const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
+    view.glide(fitInto(item.rect, editArea(view.viewport), around ?? undefined), 420)
+  }, [editing, byId, steps, view])
 
   /** A new picture beside `id`, with `id` as its reference. */
   const drawFrom = useCallback(
@@ -150,5 +195,5 @@ export function useEditMode(m: EditMode) {
     if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
   }, [solo, drafting, still, view, details, rootRef])
 
-  return { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom }
+  return { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
 }

@@ -14,7 +14,7 @@ import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picrea
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
-import { CancelButton, IconButton, RunButton } from '../icons'
+import { BeforeAfter, CancelButton, IconButton, RunButton } from '../icons'
 import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
@@ -58,16 +58,52 @@ function frames(p: ImageParams): { base: Frame | undefined; links: (Link & { in:
 /**
  * What the big picture shows with step `step` chosen (null: the picture as made). A step whose tool works on its input
  * (extending its edges, cropping) shows the input; the others show their result once it is current, else their input.
+ * `held` (hold to compare) shows the step's other side instead: the input of one that shows its result, the current
+ * result of one that shows its input.
  */
-export function editFrame(p: ImageParams, step: string | null, kinds: StepKinds): Frame | undefined {
+export function editFrame(p: ImageParams, step: string | null, kinds: StepKinds, held = false): Frame | undefined {
   const { base, links } = frames(p)
   if (step === null) return base
   const link = links.find((l) => l.step.id === step)
   if (!link) return shownResult(p)
   const tool = toolOf(kinds, link.step.kind)?.type
   const onInput = tool === 'pad' || tool === 'crop'
-  return !onInput && link.fresh && link.output ? link.output : link.in
+  const result = link.fresh && link.output ? link.output : undefined
+  return onInput !== held ? link.in : (result ?? link.in)
 }
+
+/** Whether holding to compare shows anything else on step `link`: only a step with a current result has two sides. */
+const comparable = (link: Link & { in: Frame | undefined }): boolean => link.fresh && !!link.output && !!link.in
+
+/** The border step `step` of picture `p` adds around it, in the picture's pixels, when its tool is the edge handles. */
+export function padOf(p: ImageParams, step: string | null, kinds: StepKinds): Sides | null {
+  const s = p.steps.find((x) => x.id === step)
+  const tool = s && toolOf(kinds, s.kind)
+  return s && tool?.type === 'pad' ? ((s.settings[tool.key] as Sides | null) ?? null) : null
+}
+
+/** Step `id` of `steps` one place earlier (-1) or later (1); null when it is already first or last, or not there. */
+export function moveStep(steps: readonly Step[], id: string, by: -1 | 1): Step[] | null {
+  const i = steps.findIndex((s) => s.id === id)
+  const j = i + by
+  if (i < 0 || j < 0 || j >= steps.length) return null
+  const next = [...steps]
+  ;[next[i], next[j]] = [next[j]!, next[i]!]
+  return next
+}
+
+/**
+ * The order of the timeline's cards, as indices into it, with card `from` dragged to `x`: it goes after every other card
+ * whose middle (`middles`, in the same units as `x`) lies left of it.
+ */
+export function dropOrder(middles: readonly number[], from: number, x: number): number[] {
+  const others = middles.flatMap((_, i) => (i === from ? [] : [i]))
+  const at = others.filter((i) => middles[i]! < x).length
+  return [...others.slice(0, at), from, ...others.slice(at)]
+}
+
+/** How far, in px, a card has to be dragged before it moves; less is a click that chooses it. */
+const DRAG_SLOP = 4
 
 const setSteps = (store: Store, id: string, steps: Step[]) => void act.setSteps(store, id, steps)
 
@@ -127,18 +163,38 @@ export function EditBar({
   id,
   step,
   onStep,
+  onHold,
   onExit,
 }: {
   store: Store
   id: string
   step: string | null
   onStep(step: string | null): void
+  /** Holding to compare starts (true) or ends (false). */
+  onHold(held: boolean): void
   onExit(): void
 }) {
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
-  return p ? <Timeline store={store} id={id} p={p} step={step} run={run} onStep={onStep} onExit={onExit} /> : null
+  return p ? <Timeline store={store} id={id} p={p} step={step} run={run} onStep={onStep} onHold={onHold} onExit={onExit} /> : null
+}
+
+/** The order of a picture's steps, as one string. */
+const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s) => s.id))
+
+/**
+ * A card being dragged along the timeline. `ids` is the order of the steps when it started, so the drag ends once the
+ * order it dropped is in the document; `middles` are the cards' middles on screen then, which the others slide between.
+ */
+interface Drag {
+  ids: string
+  from: number
+  dx: number
+  order: number[]
+  middles: number[]
+  /** Let go: the card glides into its place while the new order is on its way. */
+  dropped: boolean
 }
 
 function Timeline({
@@ -148,6 +204,7 @@ function Timeline({
   step,
   run,
   onStep,
+  onHold,
   onExit,
 }: {
   store: Store
@@ -156,6 +213,7 @@ function Timeline({
   step: string | null
   run: RunState | undefined
   onStep(step: string | null): void
+  onHold(held: boolean): void
   onExit(): void
 }) {
   const kinds = useEditSteps(store)
@@ -187,12 +245,74 @@ function Timeline({
       p.steps.map((s) => (s.id === sid ? { ...s, ...patch } : s)),
     )
   const move = (sid: string, by: -1 | 1) => {
-    const i = p.steps.findIndex((s) => s.id === sid)
-    const j = i + by
-    if (i < 0 || j < 0 || j >= p.steps.length) return
-    const next = [...p.steps]
-    ;[next[i], next[j]] = [next[j]!, next[i]!]
-    setSteps(store, id, next)
+    const next = moveStep(p.steps, sid, by)
+    if (next) setSteps(store, id, next)
+  }
+
+  const row = useRef<HTMLDivElement>(null)
+  const [dragState, setDrag] = useState<Drag | null>(null)
+  // A drop's new order replaces the one the drag started from; from then on the cards stand in their places themselves.
+  const drag = dragState && dragState.ids === orderOf(p.steps) ? dragState : null
+  /** The steps as last rendered: a drop reorders them as they are then, with any change made while it was dragged. */
+  const latest = useRef(p.steps)
+  latest.current = p.steps
+  /** The press on a card moved it, so the click that ends the press does not choose it. */
+  const dragged = useRef(false)
+  const startDrag = (from: number) => (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return
+    const el = e.currentTarget
+    const cards = [...(row.current?.querySelectorAll<HTMLElement>('.step-card:not(.base)') ?? [])]
+    const middles = cards.map((c) => {
+      const box = c.getBoundingClientRect()
+      return box.left + box.width / 2
+    })
+    const ids = orderOf(p.steps)
+    const x0 = e.clientX
+    let now: Drag | null = null
+    dragged.current = false
+    el.setPointerCapture(e.pointerId)
+    const move = (m: PointerEvent) => {
+      const dx = m.clientX - x0
+      if (!now && Math.abs(dx) < DRAG_SLOP) return
+      now = { ids, from, dx, order: dropOrder(middles, from, (middles[from] ?? 0) + dx), middles, dropped: false }
+      dragged.current = true
+      setDrag(now)
+    }
+    const end = (drop: boolean) => () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', cancel)
+      const last = now
+      const steps = latest.current
+      if (!last) return
+      // Unchanged, or reordered by someone else meanwhile, which the order dropped would undo.
+      if (!drop || last.order.every((i, k) => i === k) || orderOf(steps) !== ids) {
+        setDrag(null)
+        return
+      }
+      const dropped = { ...last, dropped: true }
+      setDrag(dropped)
+      // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
+      void act
+        .setSteps(
+          store,
+          id,
+          last.order.map((i) => steps[i]!),
+        )
+        .finally(() => setDrag((d) => (d === dropped ? null : d)))
+    }
+    const up = end(true)
+    const cancel = end(false)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', cancel)
+  }
+  /** Where card `i` stands while a card is dragged: the dragged one under the pointer, the others in their new places. */
+  const shift = (i: number): number | undefined => {
+    if (!drag) return undefined
+    const to = drag.middles[drag.order.indexOf(i)] ?? 0
+    const from = drag.middles[i] ?? 0
+    return i === drag.from && !drag.dropped ? drag.dx : to - from
   }
   const remove = (sid: string) => {
     setSteps(
@@ -218,13 +338,14 @@ function Timeline({
           busy={busy}
           onChange={(patch) => change(chosen.step.id, patch)}
           onRun={() => void act.runSteps(id)}
+          onHold={comparable(chosen) ? onHold : undefined}
         />
       )}
       <div className="timeline" role="list" aria-label="编辑步骤">
         <IconButton label="回到画布 Esc" onClick={onExit}>
           <span className="timeline-back">‹</span>
         </IconButton>
-        <div className="timeline-steps">
+        <div ref={row} className={`timeline-steps${drag ? ' dragging' : ''}`}>
           <button className={`step-card base${step === null ? ' on' : ''}`} onClick={() => onStep(null)} role="listitem">
             {base ? <img src={thumbUrl(base.asset)} alt="" draggable={false} /> : <span className="step-empty" />}
             <span className="step-name">{p.recipe ? '生成' : '导入'}</span>
@@ -237,7 +358,13 @@ function Timeline({
               blocker={checks.get(l.step.id)?.blocker}
               chosen={step === l.step.id}
               running={busy && stale[0]?.step.id === l.step.id ? run : undefined}
-              onChoose={() => onStep(l.step.id)}
+              onChoose={() => {
+                if (dragged.current) dragged.current = false
+                else onStep(l.step.id)
+              }}
+              onDragStart={startDrag(i)}
+              shift={shift(i)}
+              lifted={drag?.from === i && !drag.dropped}
               onToggle={() => change(l.step.id, { on: !l.step.on })}
               onMove={(by) => move(l.step.id, by)}
               onRemove={() => remove(l.step.id)}
@@ -284,7 +411,10 @@ function StepCard({
   running,
   first,
   last,
+  shift,
+  lifted,
   onChoose,
+  onDragStart,
   onToggle,
   onMove,
   onRemove,
@@ -296,7 +426,12 @@ function StepCard({
   running: RunState | undefined
   first: boolean
   last: boolean
+  /** How far, in px, the card stands from its place while a card is dragged. */
+  shift: number | undefined
+  /** It is the card being dragged. */
+  lifted: boolean
   onChoose(): void
+  onDragStart(e: React.PointerEvent<HTMLElement>): void
   onToggle(): void
   onMove(by: -1 | 1): void
   onRemove(): void
@@ -316,12 +451,12 @@ function StepCard({
             : '待运行'
   return (
     <div
-      className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}`}
+      className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}`}
       role="listitem"
-      style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}
+      style={{ '--hue': kind?.data.hue ?? 0, ...(shift === undefined ? {} : { transform: `translateX(${shift}px)` }) } as CSSProperties}
     >
       <span className="step-link" />
-      <button className="step-face" onClick={onChoose} aria-label={name}>
+      <button className="step-face" onClick={onChoose} onPointerDown={onDragStart} aria-label={name}>
         {output ? (
           <img src={thumbUrl(output.asset)} alt="" draggable={false} className={fresh ? '' : 'stale'} />
         ) : (
@@ -364,6 +499,7 @@ function StepPanel({
   busy,
   onChange,
   onRun,
+  onHold,
 }: {
   id: string
   kind: Contribution<'editSteps'> | undefined
@@ -375,6 +511,8 @@ function StepPanel({
   busy: boolean
   onChange(patch: Partial<Step>): void
   onRun(): void
+  /** Holding to compare, when the step has a before and an after to compare. */
+  onHold: ((held: boolean) => void) | undefined
 }) {
   const step = link.step
   const blocker = check?.blocker ?? problem
@@ -407,6 +545,7 @@ function StepPanel({
         <span className={`bar-status${failed || blocker ? ' bad' : ''}`}>
           {failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
         </span>
+        {onHold && <HoldButton onHold={onHold} />}
         {busy ? (
           <CancelButton onClick={() => void api.cancel(id)} />
         ) : (
@@ -414,6 +553,34 @@ function StepPanel({
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * Shows the chosen step's other side for as long as it is pressed, as holding the \ key does. The swap is instant: a
+ * before and after are compared by flicking between them.
+ */
+function HoldButton({ onHold }: { onHold(held: boolean): void }) {
+  return (
+    <button
+      className="icon-button hold-compare"
+      aria-label="按住对比"
+      data-tip={'按住对比编辑前后 \\'}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        onHold(true)
+        // On the window, so the release still counts when the button has gone meanwhile, or the pointer left it.
+        const release = () => {
+          window.removeEventListener('pointerup', release)
+          window.removeEventListener('pointercancel', release)
+          onHold(false)
+        }
+        window.addEventListener('pointerup', release)
+        window.addEventListener('pointercancel', release)
+      }}
+    >
+      <BeforeAfter />
+    </button>
   )
 }
 
