@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "deepseek",
+  "name": "DeepSeek",
+  "piProvider": "deepseek",
+  "auth": ["api_key"]
+}

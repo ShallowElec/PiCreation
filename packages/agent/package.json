@@ -11,6 +11,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
+    "providers": "node scripts/providers.ts",
     "eval": "vitest run --config eval/vitest.config.ts"
   },
   "dependencies": {

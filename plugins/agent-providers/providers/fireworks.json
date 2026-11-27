@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "fireworks",
+  "name": "Fireworks",
+  "piProvider": "fireworks",
+  "auth": ["api_key"]
+}

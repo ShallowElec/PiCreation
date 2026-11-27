@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "cloudflare-ai-gateway",
+  "name": "Cloudflare AI Gateway",
+  "piProvider": "cloudflare-ai-gateway",
+  "auth": ["api_key"]
+}

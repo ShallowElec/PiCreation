@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "huggingface",
+  "name": "Hugging Face",
+  "piProvider": "huggingface",
+  "auth": ["api_key"]
+}

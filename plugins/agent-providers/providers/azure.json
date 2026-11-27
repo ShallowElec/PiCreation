@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "azure",
+  "name": "Azure",
+  "piProvider": "azure",
+  "auth": ["api_key"]
+}

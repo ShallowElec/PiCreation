@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "openai",
+  "name": "OpenAI",
+  "piProvider": "openai",
+  "auth": ["api_key", "oauth"],
+  "defaultModel": {
+    "pattern": "^gpt-(\\d+)(?:\\.(\\d+))?-sol$",
+    "fallback": "gpt-6.2-sol"
+  }
+}

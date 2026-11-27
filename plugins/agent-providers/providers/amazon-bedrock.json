@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "amazon-bedrock",
+  "name": "Amazon Bedrock",
+  "piProvider": "amazon-bedrock",
+  "auth": ["api_key"]
+}

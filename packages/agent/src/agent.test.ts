@@ -32,7 +32,7 @@ function setup(responses: FauxResponseStep[], o: { call?: ToolHost['call']; bill
   const usage: unknown[] = []
   const models: Pick<AgentModels, 'resolve' | 'billing' | 'stream'> = {
     resolve: async () => faux.getModel(),
-    billing: () => o.billing ?? 'metered',
+    billing: async () => o.billing ?? 'metered',
     stream: (model, context, options) => {
       const stream = pi.streamSimple(model, context, options)
       if (o.cost === undefined) return stream

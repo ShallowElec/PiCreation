@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "together",
+  "name": "Together",
+  "piProvider": "together",
+  "auth": ["api_key"]
+}

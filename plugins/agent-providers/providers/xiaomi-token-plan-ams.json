@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "xiaomi-token-plan-ams",
+  "name": "Xiaomi Token Plan AMS",
+  "piProvider": "xiaomi-token-plan-ams",
+  "auth": ["api_key"]
+}

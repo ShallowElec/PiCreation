@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "xiaomi-token-plan-sgp",
+  "name": "Xiaomi Token Plan SGP",
+  "piProvider": "xiaomi-token-plan-sgp",
+  "auth": ["api_key"]
+}

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "opencode-go",
+  "name": "OpenCode Go",
+  "piProvider": "opencode-go",
+  "auth": ["api_key"]
+}

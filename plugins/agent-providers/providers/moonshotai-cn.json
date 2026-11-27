@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "moonshotai-cn",
+  "name": "Moonshot AI CN",
+  "piProvider": "moonshotai-cn",
+  "auth": ["api_key"]
+}
