@@ -95,6 +95,11 @@ export class Projects {
     return resolve(this.#o.workspace.projects)
   }
 
+  /** Whether `at`, resolved, is a project's folder in the projects folder, which alone the library may trash. */
+  #inProjectsFolder(at: string): boolean {
+    return dirname(at) === this.#projects && !basename(at).startsWith('.')
+  }
+
   #open(): string | null {
     const open = this.#o.open()
     return open === null ? null : resolve(open)
@@ -141,7 +146,12 @@ export class Projects {
     const summaries = await Promise.all(
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
-        const about = { key: createHash('sha256').update(dir).digest('hex').slice(0, 16), dir, open: dir === open }
+        const about = {
+          key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
+          dir,
+          open: dir === open,
+          ...(this.#inProjectsFolder(dir) ? {} : { elsewhere: true as const }),
+        }
         const blank = { ...about, name: basename(dir), modified: 0, format: 0, pictures: 0, bytes: 0, bounds: NOWHERE, layout: [] }
         try {
           const mtime = await stat(join(dir, FILE)).then(
@@ -244,7 +254,7 @@ export class Projects {
   async trash(dir: string): Promise<{ batch: string }> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
-    if (dirname(at) !== this.#projects || basename(at).startsWith('.'))
+    if (!this.#inProjectsFolder(at))
       throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
     await holdsProject(at)
     const trash = join(this.#projects, TRASH)

@@ -43,7 +43,7 @@ export interface LibraryState {
   bring(file: File, at: Point): void
   /** The island of the project being made. */
   ghost: Placed | null
-  /** Drops a project whose folder is gone from those opened last. */
+  /** Drops a project from those opened last: one whose folder is gone, or one outside the projects folder. */
   forget(dir: string): void
   /** Lists the projects again, after one changed. */
   refresh(): void

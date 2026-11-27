@@ -53,13 +53,24 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
             <icon.Folder />
           </icon.IconButton>
         )}
-        <icon.IconButton
-          label={p.open ? '删除 · 先打开其他项目' : '删除'}
-          disabled={p.open}
-          onClick={() => void act.projects.trash(p, library.refresh).catch(act.failed)}
-        >
-          <icon.Trash />
-        </icon.IconButton>
+        {p.elsewhere ? (
+          // The folder is the user's own, so the library only stops listing it.
+          <icon.IconButton
+            label={p.open ? '从列表移除 · 先打开其他项目' : '从列表移除'}
+            disabled={p.open}
+            onClick={() => library.forget(p.dir)}
+          >
+            <icon.Close />
+          </icon.IconButton>
+        ) : (
+          <icon.IconButton
+            label={p.open ? '删除 · 先打开其他项目' : '删除'}
+            disabled={p.open}
+            onClick={() => void act.projects.trash(p, library.refresh).catch(act.failed)}
+          >
+            <icon.Trash />
+          </icon.IconButton>
+        )}
       </div>
     </div>
   )
