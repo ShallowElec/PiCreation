@@ -1,6 +1,6 @@
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { estimate, explain, progressOf, serverParams } from './request.ts'
+import { estimate, explain, progressOf, serverCall } from './request.ts'
 
 const request: GenerateRequest = {
   kind: 'image',
@@ -24,21 +24,105 @@ const sources = new Map([
   ['/m.safetensors', { path: '/m.safetensors', architecture: 'sd1', size: 1 }],
   ['/sd1-lora.safetensors', { path: '/sd1-lora.safetensors', architecture: 'sd1', size: 1 }],
   ['/sdxl-lora.safetensors', { path: '/sdxl-lora.safetensors', architecture: 'sdxl', size: 1 }],
+  ['/birefnet.safetensors', { path: '/birefnet.safetensors', architecture: 'birefnet', size: 1 }],
+  ['/sam2/model.safetensors', { path: '/sam2/model.safetensors', architecture: 'sam2', size: 1 }],
+  ['/qwen-edit', { path: '/qwen-edit', architecture: 'qwen-image-edit', size: 1 }],
+  ['/qwen-lora.safetensors', { path: '/qwen-lora.safetensors', architecture: 'qwen-image', size: 1 }],
 ])
+/** The `generate` params of `r`. */
+const serverParams = (r: GenerateRequest) => serverCall(r, sources, '/out/p.png').params
 
 describe('the app’s request, in the server’s terms', () => {
   it('redraws a picture where its mask is white, and only with a picture to redraw', () => {
-    const inpaint = serverParams({ ...request, init: { path: '/init.png', strength: 0.7 }, mask: '/mask.png' }, sources, '/out/p.png')
+    const inpaint = serverParams({ ...request, init: { path: '/init.png', strength: 0.7 }, mask: '/mask.png' })
     expect(inpaint).toMatchObject({ init: { path: '/init.png', strength: 0.7 }, mask: '/mask.png' })
-    expect(serverParams({ ...request, mask: '/mask.png' }, sources, '/out/p.png')).not.toHaveProperty('mask')
+    expect(serverParams({ ...request, mask: '/mask.png' })).not.toHaveProperty('mask')
   })
 
   it('passes the LoRAs of the model’s family with their strengths, and refuses one of another family', () => {
     const lora = (id: string) => ({ ...request, loras: [{ id, strength: 0.8 }] })
-    expect(serverParams(lora('/sd1-lora.safetensors'), sources, '/out/p.png')).toMatchObject({
+    expect(serverParams(lora('/sd1-lora.safetensors'))).toMatchObject({
       loras: [{ path: '/sd1-lora.safetensors', strength: 0.8 }],
     })
-    expect(() => serverParams(lora('/sdxl-lora.safetensors'), sources, '/out/p.png')).toThrow('与模型不是同一系列')
+    expect(() => serverParams(lora('/sdxl-lora.safetensors'))).toThrow('与模型不是同一系列')
+  })
+
+  it('gives an edit model the LoRAs of the model it was trained from', () => {
+    const edit = {
+      ...request,
+      task: 'instruct-edit',
+      model: '/qwen-edit',
+      media: ['/in.png'],
+      loras: [{ id: '/qwen-lora.safetensors', strength: 1 }],
+    }
+    expect(serverParams(edit)).toMatchObject({ loras: [{ path: '/qwen-lora.safetensors', strength: 1 }] })
+  })
+
+  it.each([
+    [
+      'remove-background',
+      { model: '/birefnet.safetensors', media: ['/in.png'] },
+      { method: 'remove_background', params: { model: sources.get('/birefnet.safetensors'), input: '/in.png', output: '/out/p.png' } },
+    ],
+    [
+      'segment',
+      {
+        model: '/sam2/model.safetensors',
+        media: ['/in.png'],
+        params: {
+          points: [
+            { x: 3, y: 4, include: true },
+            { x: 5, y: 6, include: false },
+            { x: 7, y: 8 },
+          ],
+        },
+      },
+      {
+        method: 'segment',
+        params: {
+          model: sources.get('/sam2/model.safetensors'),
+          input: '/in.png',
+          points: [
+            { x: 3, y: 4, include: true },
+            { x: 5, y: 6, include: false },
+            { x: 7, y: 8, include: true },
+          ],
+          output: '/out/p.png',
+        },
+      },
+    ],
+    [
+      'instruct-edit',
+      { model: '/qwen-edit', references: ['/in.png'], prompt: 'make it dusk' },
+      {
+        method: 'generate',
+        params: { model: sources.get('/qwen-edit'), reference: '/in.png', prompt: 'make it dusk', steps: 40, cfg: 4, output: '/out/p.png' },
+      },
+    ],
+    [
+      'inpaint',
+      { init: { path: '/in.png', strength: 0.5 }, mask: '/m.png' },
+      { method: 'generate', params: { init: { path: '/in.png', strength: 0.5 }, mask: '/m.png' } },
+    ],
+  ] as const)('a %s request becomes the server call for that task', (task, rest, call) => {
+    expect(serverCall({ ...request, task, ...rest } as GenerateRequest, sources, '/out/p.png')).toMatchObject(call)
+  })
+
+  it.each([
+    ['no picture to cut out', { task: 'remove-background', model: '/birefnet.safetensors' }, '没有收到要处理的图片'],
+    [
+      'no point to select at',
+      { task: 'segment', model: '/sam2/model.safetensors', media: ['/in.png'], params: { points: [] } },
+      '点一个点',
+    ],
+    [
+      'a point without pixels',
+      { task: 'segment', model: '/sam2/model.safetensors', media: ['/in.png'], params: { points: [{ x: 1 }] } },
+      '以像素计的 x 和 y',
+    ],
+    ['a task it has no method for', { task: 'video-upscale', media: ['/in.mp4'] }, '不能执行「video-upscale」'],
+  ] as const)('refuses a task request with %s, saying why', (_, rest, why) => {
+    expect(() => serverCall({ ...request, ...rest } as GenerateRequest, sources, '/out/p.png')).toThrow(why)
   })
 })
 

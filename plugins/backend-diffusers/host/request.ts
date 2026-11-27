@@ -1,20 +1,47 @@
 /** The app's request in the diffusers server's terms, and what the server says back in the app's. */
 import { basename } from 'node:path'
-import type { GenerateRequest, Progress } from '@picreation/plugin-api'
-import type { Source } from './models.ts'
+import type { Capability, GenerateRequest, JobState, Progress } from '@picreation/plugin-api'
+import { loraFamily, type Source } from './models.ts'
 import type { ServerEvent } from './server.ts'
 
+/** A request to the server: its method and params. */
+export interface ServerCall {
+  method: 'generate' | 'remove_background' | 'segment'
+  params: Record<string, unknown>
+}
+
 /**
- * The `generate` params for `r`, writing the picture to `output`, with the model's and LoRAs' files from `sources`.
- * Throws, in words for the user, when a file is gone or a LoRA is for another family than the model.
+ * Qwen-Image-Edit's sampling, as its authors run it. A task request's steps and guidance are those of the picture's
+ * recipe, made for the model that drew it, and no recipe draws with a model that only edits.
  */
-export function serverParams(r: GenerateRequest, sources: Map<string, Source>, output: string): Record<string, unknown> {
+const INSTRUCT = { steps: 40, cfg: 4 }
+
+/** The tasks of a drawing, a redraw and an inpainting; a request that names none is one of them by its shape. */
+const DRAWINGS = new Set<Capability | undefined>([undefined, 'text-to-image', 'image-to-image', 'inpaint'])
+
+/**
+ * The server call for `r`, writing the picture to `output`, with the model's and LoRAs' files from `sources`: a drawing,
+ * a redraw or an edit by instruction is a `generate`; a cut-out and an object's mask have methods of their own. Throws,
+ * in words for the user, when a file is gone, a LoRA is for another family than the model, or the task lacks its input.
+ */
+export function serverCall(r: GenerateRequest, sources: Map<string, Source>, output: string): ServerCall {
   const model = sources.get(r.model)
   if (!model) throw new Error('未找到该模型的文件')
+  if (r.task === 'remove-background') return { method: 'remove_background', params: { model, input: input(r), output } }
+  if (r.task === 'segment') return { method: 'segment', params: { model, input: input(r), points: points(r.params?.['points']), output } }
+  if (r.task === 'instruct-edit')
+    return { method: 'generate', params: { ...drawing(r, model, sources, output), ...INSTRUCT, reference: input(r) } }
+  if (DRAWINGS.has(r.task)) return { method: 'generate', params: drawing(r, model, sources, output) }
+  throw new Error(`Diffusers 本地引擎不能执行「${r.task}」`)
+}
+
+/** The `generate` params of a drawing, redraw or inpainting. */
+function drawing(r: GenerateRequest, model: Source, sources: Map<string, Source>, output: string): Record<string, unknown> {
   const loras = r.loras.map((l) => {
     const lora = sources.get(l.id)
     if (!lora) throw new Error('未找到 LoRA 的文件')
-    if (lora.architecture !== model.architecture) throw new Error(`LoRA ${basename(lora.path)} 与模型不是同一系列，不能一起使用`)
+    if (lora.architecture !== loraFamily(model.architecture))
+      throw new Error(`LoRA ${basename(lora.path)} 与模型不是同一系列，不能一起使用`)
     return { path: lora.path, strength: l.strength }
   })
   return {
@@ -34,6 +61,25 @@ export function serverParams(r: GenerateRequest, sources: Map<string, Source>, o
     ...(r.init && r.mask ? { mask: r.mask } : {}),
     ...(r.preview ? { preview: r.preview } : {}),
   }
+}
+
+/** The picture a task works on; an edit by instruction may also be given it as its reference. */
+function input(r: GenerateRequest): string {
+  const file = r.media?.[0] ?? (r.task === 'instruct-edit' ? r.references?.[0] : undefined)
+  if (!file) throw new Error('Diffusers 本地引擎没有收到要处理的图片')
+  return file
+}
+
+/** `segment`'s points, each in the picture's pixels and selecting unless `include` is false. */
+function points(value: JobState | undefined): { x: number; y: number; include: boolean }[] {
+  const list = Array.isArray(value) ? value : []
+  if (!list.length) throw new Error('选择物体需要在图上点一个点')
+  return list.map((p) => {
+    const { x, y, include } = p && typeof p === 'object' && !Array.isArray(p) ? p : {}
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y))
+      throw new Error('选择物体的每个点都要有以像素计的 x 和 y')
+    return { x, y, include: include !== false }
+  })
 }
 
 /**
