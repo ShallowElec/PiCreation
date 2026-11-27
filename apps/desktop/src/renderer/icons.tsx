@@ -281,6 +281,11 @@ export const BeforeAfter = () => (
   </Icon>
 )
 
+/** Playing part of a video; while it plays, two bars that stop it. */
+export const Play = ({ playing }: { playing: boolean }) => (
+  <Icon filled>{playing ? <path d="M7.5 6h2.5v12H7.5zM14 6h2.5v12H14z" /> : <path d="M8.5 5.8v12.4L18.5 12z" />}</Icon>
+)
+
 /** Out of the app: an arrow rising out of a tray. */
 export const Export = () => (
   <Icon>

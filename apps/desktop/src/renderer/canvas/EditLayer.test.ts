@@ -2,7 +2,18 @@ import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { availability, cardShift, dropOrder, editFrame, editShown, letGo, stepChecksKey, type Drag, type StepKinds } from './EditLayer'
+import {
+  availability,
+  cardShift,
+  dropOrder,
+  editable,
+  editFrame,
+  editShown,
+  letGo,
+  stepChecksKey,
+  type Drag,
+  type StepKinds,
+} from './EditLayer'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -73,7 +84,7 @@ const file = (n: number) => `${String(n).repeat(64)}.png`
  * A 400×300 picture with one step, whose one tool-bound field is `tool`, set to `area`, and that step's current result
  * of `size`.
  */
-const edited = (tool: 'mask' | 'pad' | 'crop', area: unknown = null, size = { width: 600, height: 300 }) => {
+const edited = (tool: 'mask' | 'pad' | 'crop' | 'trim', area: unknown = null, size = { width: 600, height: 300 }) => {
   const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area } } as Step
   const kinds: StepKinds = new Map([
     [step.kind, { data: { settings: { area: { type: tool, title: '' } } } } as unknown as Contribution<'editSteps'>],
@@ -97,6 +108,7 @@ it.each([
   ['shows its result', 'mask', true, file(1)],
   ['works on its input', 'pad', false, file(1)],
   ['works on its input', 'pad', true, file(2)],
+  ['works on its input', 'trim', false, file(1)],
 ] as const)('holding to compare a step that %s swaps its input and its result (held: %s)', (_, tool, held, shown) => {
   const { p, kinds } = edited(tool)
   expect(editFrame(p, 's', kinds, held)?.asset).toBe(shown)
@@ -167,4 +179,30 @@ it('no step is marked unavailable while the active backend is still starting', (
 it('a step whose tasks a ready backend offers, or that needs none, is available', () => {
   const free = { ...removal, id: 'crop', data: { name: '裁剪', needs: [] } } as unknown as Contribution<'editSteps'>
   expect(availability([removal, free], offering('remove-background')).size).toBe(0)
+})
+
+/** Steps of a plugin that edit `media`, turned on or off. */
+const editing = (media: 'image' | 'video', enabled = true): StepKinds =>
+  new Map([['test.steps:x', { enabled, data: { media: [media] } } as unknown as Contribution<'editSteps'>]])
+
+it.each([
+  ['a picture, with no step for it', 'image', editing('video', false), true],
+  ['a video, with no step for videos', 'video', editing('image'), false],
+  ['a video, with a step for videos', 'video', editing('video'), true],
+  ['a video, whose plugin with a step for videos is off', 'video', editing('video', false), false],
+  ['a sound, with a step for videos', 'audio', editing('video'), false],
+] as const)('%s can be edited on its own: %s', (_, kind, kinds, can) => {
+  const result = {
+    ...(kind === 'image' ? {} : { kind }),
+    asset: `${'1'.repeat(64)}.${{ image: 'png', video: 'mp4', audio: 'mp3' }[kind]}`,
+    width: 400,
+    height: 300,
+  }
+  const p = readImage({
+    id: 'p',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: 'p', recipe: null, results: [result], current: 0, size: 260 },
+  })
+  expect(p && editable(p, kinds)).toBe(can)
 })

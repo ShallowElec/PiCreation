@@ -11,13 +11,16 @@ import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { PluginMount } from '../plugins/PluginMount'
 import type { Store } from '../store'
 import { Choice, Field, NumberField, Slider, Text } from './controls'
+import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
 
-/** The picture a step reads: what an extension's presets are worked out from. */
+/** The picture a step reads: what an extension's presets are worked out from, and a trim's whole length. */
 export interface StepInputSize {
   width: number
   height: number
+  /** A video's, in seconds. */
+  duration?: number | undefined
 }
 
 /** How a number field's value reads beside its slider. */
@@ -224,8 +227,27 @@ function StepField({
           )}
         </>
       )
-    case 'trim':
-      return f.description ? <p className="quiet">{f.description}</p> : null
+    case 'trim': {
+      // Nothing trimmed keeps all of the video, as long as it is.
+      const kept = (value as Trim | null) ?? (input?.duration ? { start: 0, end: input.duration } : null)
+      return (
+        <>
+          {f.description && <p className="quiet">{f.description}</p>}
+          {kept && (
+            <Field label={f.title}>
+              <span className="trim-times">
+                {trimClock(kept.start)} – {trimClock(kept.end)}
+              </span>
+            </Field>
+          )}
+          {value !== null && value !== undefined && (
+            <button className="link" onClick={() => onChange(null)}>
+              清除
+            </button>
+          )}
+        </>
+      )
+    }
   }
 }
 

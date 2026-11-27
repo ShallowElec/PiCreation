@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { kindOf, readImage, roles, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { readImage, roles, type Role } from '@picreation/kernel/shared/image'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import type { Store } from '../../store'
@@ -353,9 +353,8 @@ export function usePointerGestures(input: Gestures) {
     }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    const shown = p && shownResult(p)
-    // Edit steps work on pictures; a video is only played, and a card has nothing to edit.
-    if (id && p && (!shown || kindOf(shown) === 'image')) enterEdit(id)
+    // A card has nothing to edit; a picture opens to edit when a step can edit it (enterEdit).
+    if (id && p) enterEdit(id)
     else if (!id) startDraft(toWorld(view.camera, local(e)))
   }
 

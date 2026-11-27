@@ -7,9 +7,9 @@
  * drag out, the part to keep.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { stepKind } from '@picreation/plugin-api'
+import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { assetUrl, capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, money, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
@@ -22,6 +22,7 @@ import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { MissingStep } from './MissingNode'
 import { StepSettings, useBrush, type Sides } from './StepForm'
+import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
 export type StepKinds = ReadonlyMap<string, Contribution<'editSteps'>>
@@ -66,11 +67,27 @@ export function availability(
   return reasons
 }
 
-/** A picture as one of the timeline's states: its file and its size in pixels. */
+/** A picture or a video as one of the timeline's states: its file and its size in pixels. */
 export interface Frame {
   asset: string
   width: number
   height: number
+  /** Absent for a picture. A video has its length in seconds, its frames per second and its still. */
+  kind?: MediaKind | undefined
+  duration?: number | undefined
+  fps?: number | undefined
+  poster?: string | undefined
+}
+
+/**
+ * Whether picture `p` can be edited on its own: a picture always, a video once a plugin turned on offers a step that
+ * edits video, a sound never.
+ */
+export function editable(p: ImageParams, kinds: StepKinds): boolean {
+  const base = currentResult(p)
+  const media = base ? kindOf(base) : 'image'
+  if (media === 'image') return true
+  return media === 'video' && [...kinds.values()].some((c) => c.enabled && c.data.media.includes('video'))
 }
 
 type Tool = 'mask' | 'pad' | 'crop' | 'trim'
@@ -96,7 +113,7 @@ function frames(p: ImageParams): { base: Frame | undefined; links: (Link & { in:
 
 /**
  * What the big picture shows with step `step` chosen (null: the picture as made). A step whose tool works on its input
- * (extending its edges, cropping) shows the input; the others show their result once it is current, else their input.
+ * (extending its edges, cropping, trimming) shows the input; the others show their result once it is current, else their input.
  * `held` (hold to compare) shows the step's other side instead: the input of one that shows its result, the current
  * result of one that shows its input.
  */
@@ -106,7 +123,7 @@ export function editFrame(p: ImageParams, step: string | null, kinds: StepKinds,
   const link = links.find((l) => l.step.id === step)
   if (!link) return shownResult(p)
   const tool = toolOf(kinds, link.step.kind)?.type
-  const onInput = tool === 'pad' || tool === 'crop'
+  const onInput = tool === 'pad' || tool === 'crop' || tool === 'trim'
   const result = link.fresh && link.output ? link.output : undefined
   return onInput !== held ? link.in : (result ?? link.in)
 }
@@ -322,6 +339,8 @@ function Timeline({
   const chosen = links.find((l) => l.step.id === step)
   // A picture's edit steps are for its own kind of media: a picture's, as made.
   const media = base && 'kind' in base && base.kind === 'video' ? 'video' : 'image'
+  // A video's card shows its poster; a thumbnail is of a picture only.
+  const still = base && stillOf(base)
   const offered = [...kinds.values()].filter((c) => c.enabled && c.data.media.includes(media))
   // Listed all the same, dimmed: added, a step that cannot run yet says why and what would let it.
   const unable = availability(offered, backend)
@@ -461,7 +480,7 @@ function Timeline({
         </IconButton>
         <div ref={row} className={`timeline-steps${drag ? ' dragging' : ''}`}>
           <button className={`step-card base${step === null ? ' on' : ''}`} onClick={() => onStep(null)} role="listitem">
-            {base ? <img src={thumbUrl(base.asset)} alt="" draggable={false} /> : <span className="step-empty" />}
+            {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="step-empty" />}
             <span className="step-name">{p.recipe ? '生成' : '导入'}</span>
           </button>
           {links.map((l, i) => (
@@ -555,6 +574,7 @@ function StepCard({
   onRemove(): void
 }) {
   const { step, output, fresh } = link
+  const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
   const state = !step.on
     ? '已停用'
@@ -575,11 +595,7 @@ function StepCard({
     >
       <span className="step-link" />
       <button className="step-face" onClick={onChoose} onPointerDown={onDragStart} aria-label={name}>
-        {output ? (
-          <img src={thumbUrl(output.asset)} alt="" draggable={false} className={fresh ? '' : 'stale'} />
-        ) : (
-          <span className="step-empty" />
-        )}
+        {still ? <img src={thumbUrl(still)} alt="" draggable={false} className={fresh ? '' : 'stale'} /> : <span className="step-empty" />}
         {state && <span className="step-state">{state}</span>}
       </button>
       <span className="step-name">{name}</span>
@@ -659,7 +675,7 @@ function StepPanel({
             store={store}
             step={kind}
             settings={settings}
-            input={link.in ? { width: link.in.width, height: link.in.height, kind: media } : null}
+            input={link.in ? { width: link.in.width, height: link.in.height, kind: media, duration: link.in.duration } : null}
             check={check}
             models={models}
             onChange={(patch) => onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })}
@@ -751,7 +767,18 @@ export function EditTool({
     case 'crop':
       return <CropFrame style={style} value={(value as Crop | null) ?? null} onCrop={set} />
     case 'trim':
-      return null
+      // A video whose length is not known has no range to choose in.
+      return frame.duration ? (
+        <TrimBar
+          key={s.id}
+          style={style}
+          asset={frame.asset}
+          length={frame.duration}
+          fps={frame.fps}
+          value={(value as Trim | null) ?? null}
+          onTrim={set}
+        />
+      ) : null
   }
 }
 
