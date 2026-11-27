@@ -107,6 +107,15 @@ const boundaries = [
     regex: '^((\\.\\./)+(main|preload)(/|$)|@picreation/kernel(?!/shared/))',
     message: 'The renderer is a web page: no Node, the kernel only over HTTP and the shell only through window.picreationShell.',
   },
+  {
+    // Its build config runs in Node; the rest runs in the browser.
+    files: ['apps/extension/**'],
+    ignores: ['apps/extension/vite.config.ts'],
+    patterns: ['node:*', '@picreation/*', '!@picreation/kernel'],
+    builtins: true,
+    regex: '^@picreation/kernel(?!/shared/)',
+    message: 'The browser extension runs in the browser: no Node, and of the kernel only its shared modules; the rest over HTTP.',
+  },
 ]
 
 export default tseslint.config(

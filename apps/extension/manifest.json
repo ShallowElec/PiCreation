@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "发送到 PiCreation",
+  "version": "0.1.0",
+  "description": "把模型网站页面上的模型发送到 PiCreation 的模型库。",
+  "minimum_chrome_version": "126",
+  "action": {
+    "default_title": "发送到 PiCreation",
+    "default_popup": "popup.html"
+  },
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"]
+}

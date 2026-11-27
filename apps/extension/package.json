@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The browser extension that sends the model on a site's page in the browser to a PiCreation kernel's library.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@picreation/kernel": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "^8.3.8"
+  }
+}
