@@ -84,13 +84,3 @@ export async function installFromCatalog(store: Store, id: string): Promise<void
   }
   if (plugin.state === 'needs-consent') await allowPlugin(plugin)
 }
-
-export const plugins = {
-  /** Installs plugin `id` from the catalog; it runs once the user allows it in the system's own dialog. */
-  install: (id: string) =>
-    api
-      .installFromCatalog(id)
-      .then((name) => toast(`已安装「${name}」，允许后启用`))
-      .catch(failed),
-  enable: (id: string) => api.enablePlugin(id, true).catch(failed),
-}

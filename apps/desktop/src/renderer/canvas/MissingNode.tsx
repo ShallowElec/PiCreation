@@ -104,11 +104,12 @@ function PluginOffer({ store, plugin }: { store: Store; plugin: string }) {
 }
 
 /**
- * How a card gets plugin `plugin`, which this machine does not have: 去安装 from the plugin catalog, what installing it
- * has reached, or why the catalog cannot provide it. Nothing shows until the catalog answers, so no button shows that
- * would do nothing. It asks again whenever the page's plugins change, as they do once the kernel reads a new catalog.
+ * How a card, or a recipe bar's list of what a recipe lacks, gets plugin `plugin`, which this machine does not have:
+ * 去安装 from the plugin catalog, what installing it has reached, or why the catalog cannot provide it. Nothing shows
+ * until the catalog answers, so no button shows that would do nothing. It asks again whenever the page's plugins change,
+ * as they do once the kernel reads a new catalog.
  */
-function CatalogInstall({ store, plugin }: { store: Store; plugin: string }) {
+export function CatalogInstall({ store, plugin }: { store: Store; plugin: string }) {
   const installing = useStore(store, (s) => s.installing.has(plugin))
   const plugins = useStore(store, (s) => s.plugins)
   const [offer, setOffer] = useState<act.CatalogOffer | null>(null)

@@ -42,6 +42,7 @@ import { useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
+import { CatalogInstall } from './MissingNode'
 import { SweepFields } from './SweepFields'
 
 const SIZES = [
@@ -489,7 +490,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
  * have found by its hash and queued, the plugin installed from the catalog, turned back on or allowed to run. What came
  * of a lookup shows in the row, as the menu stays open.
  */
-function NeedRow({ need, onUse }: { need: Need; onUse: () => void }) {
+function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
   const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
   const get = async (ref: ModelRef) => {
@@ -505,9 +506,9 @@ function NeedRow({ need, onUse }: { need: Need; onUse: () => void }) {
   const action =
     need.kind === 'plugin' ? (
       need.state === 'missing' ? (
-        link('安装插件', () => void act.plugins.install(need.id))
+        <CatalogInstall store={store} plugin={need.id} />
       ) : need.state === 'off' || need.state === 'struck' ? (
-        link('启用', () => void act.plugins.enable(need.id))
+        link('启用', () => void api.enablePlugin(need.id, true).catch(act.failed))
       ) : need.state === 'needs-consent' ? (
         <Consent plugin={need} />
       ) : (
@@ -540,7 +541,7 @@ const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind =
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu
  * with what gets it. Nothing when the recipe names no model, which the bar's status already explains.
  */
-function ReadinessChip({ state, onUse }: { state: Readiness; onUse: () => void }) {
+function ReadinessChip({ store, state, onUse }: { store: Store; state: Readiness; onUse: () => void }) {
   if (!state) return null
   if ('ready' in state || 'checking' in state) {
     return (
@@ -555,7 +556,7 @@ function ReadinessChip({ state, onUse }: { state: Readiness; onUse: () => void }
   return (
     <span className="readiness">
       <Chip label={`缺 ${state.needs.length} 项`} title="配方用到、本机还没有的模型和插件">
-        {() => state.needs.map((need, i) => <NeedRow key={needKey(need, i)} need={need} onUse={onUse} />)}
+        {() => state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} onUse={onUse} />)}
       </Chip>
     </span>
   )
@@ -854,7 +855,7 @@ export function NodeBar({
       details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={
         <>
-          <ReadinessChip state={ready} onUse={use} />
+          <ReadinessChip store={store} state={ready} onUse={use} />
           {save}
           {result && (
             <IconButton label={result.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [id], !result.liked)}>
