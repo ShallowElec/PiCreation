@@ -113,6 +113,7 @@ export function NodesLayer({
   const entries = useStore(store, (s) => s.contributions.entries)
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
+  const touched = useStore(store, (s) => s.agentTouched)
   return (
     <>
       {items.map(({ node, p, frame, box }) => {
@@ -151,6 +152,7 @@ export function NodesLayer({
               quiet={quiet}
               pulse={pulsed?.id === id ? pulsed : null}
               dimmed={found !== null && !found.has(id)}
+              agent={touched.has(id)}
             />
           </NodeBoundary>
         )
