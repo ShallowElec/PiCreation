@@ -208,7 +208,7 @@ export class PluginCatalog {
         return await this.#pair(true)
       } catch (mirrors) {
         const text = (e: unknown) => (e instanceof Error ? e.message : String(e))
-        throw new Error(`${text(origin)}; through the mirrors: ${text(mirrors)}`)
+        throw new Error(`${text(origin)}; through the mirrors: ${text(mirrors)}`, { cause: mirrors })
       }
     }
   }
