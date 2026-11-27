@@ -284,6 +284,8 @@ const backendOn = (runner: Managed) =>
       settings: { get: () => undefined, onChange: () => () => {} },
       gpu: localGpu(),
       ask: async () => false,
+      process: processes!,
+      components: { need: (id) => Promise.reject(new Error(`no ${id} here`)) },
       log: () => {},
     },
     runner,

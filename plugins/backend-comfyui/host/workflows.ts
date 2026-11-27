@@ -8,14 +8,18 @@ import type { Capability, GenerateRequest } from '@picreation/plugin-api'
 export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>
 type Link = [string, number]
 
-/** The input pictures as uploaded to the server, by the names LoadImage takes. */
+/** The input pictures as uploaded to the server, by the names LoadImage takes: a video's are its first and last frames. */
 export interface Uploaded {
   image?: string
   mask?: string
+  first?: string
+  last?: string
 }
 
 /** What a request asks of a workflow besides its pictures. The seed is null only in a description: the run picks it. */
-export type Asked = Pick<GenerateRequest, 'prompt' | 'negative' | 'steps' | 'cfg' | 'width' | 'height' | 'init'> & { seed: number | null }
+export type Asked = Pick<GenerateRequest, 'prompt' | 'negative' | 'steps' | 'cfg' | 'width' | 'height' | 'init' | 'duration' | 'fps'> & {
+  seed: number | null
+}
 
 /** Whether `json` is a workflow in API format; the format ComfyUI saves its editor's graph in has `nodes` and `links`. */
 export function isGraph(json: unknown): json is Graph {
@@ -137,8 +141,63 @@ const sizes = (graph: Graph) =>
   Object.values(graph).filter((n) => ['width', 'height', 'batch_size'].every((key) => typeof n.inputs[key] === 'number'))
 const first = (graph: Graph, type: string) => byId(graph).find((id) => graph[id]!.class_type === type)
 
-/** What an imported workflow can do: redraw when it loads a picture, inpaint when it also loads a mask. */
+/**
+ * The nodes that save a video file the app plays (MP4 or WebM). VideoHelperSuite's also saves GIFs and WebPs, by its
+ * `format`; ComfyUI's SaveAnimatedWEBP and SaveAnimatedPNG save animated pictures, which the app takes as pictures.
+ */
+const VIDEO_SAVERS = new Set(['SaveVideo', 'SaveWEBM', 'VHS_VideoCombine'])
+const savesVideo = (graph: Graph) =>
+  Object.values(graph).some(
+    ({ class_type, inputs: { format } }) =>
+      VIDEO_SAVERS.has(class_type) && !(class_type === 'VHS_VideoCombine' && typeof format === 'string' && !format.startsWith('video/')),
+  )
+
+/**
+ * The inputs a video's first picture goes to, and its last: by name, or by class and name where a node names it otherwise
+ * (WanImageToVideo and WanFirstLastFrameToVideo `start_image` and `end_image`, LTXVImgToVideo `image`).
+ */
+const FIRST_FRAME = ['start_image', 'LTXVImgToVideo.image']
+const LAST_FRAME = ['end_image']
+
+/** The LoadImage a picture input of `inputs` comes from, directly or through nodes such as ImageScale. */
+function loaderOf(graph: Graph, inputs: string[]): string | undefined {
+  for (const id of byId(graph)) {
+    const { class_type, inputs: given } = graph[id]!
+    for (const [name, link] of Object.entries(given)) {
+      if (!isLink(link) || !(inputs.includes(name) || inputs.includes(`${class_type}.${name}`))) continue
+      const seen = new Set<string>()
+      for (const queue = [link[0]]; queue.length;) {
+        const at = queue.shift()!
+        if (seen.has(at) || !graph[at]) continue
+        seen.add(at)
+        if (graph[at].class_type === 'LoadImage') return at
+        queue.push(...Object.values(graph[at].inputs).flatMap((v) => (isLink(v) ? [v[0]] : [])))
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * The frame count nearest `frames` that a latent video node packing `stride` frames into each latent frame takes: a
+ * multiple of the stride plus one, as these models' VAEs encode the first frame on its own.
+ */
+const snap = (frames: number, stride: number) => Math.max(1, Math.round((frames - 1) / stride) * stride + 1)
+/** The latent nodes that count frames in steps of 8 (LTX-Video); the others, Wan's and HunyuanVideo's, count in 4s. */
+const STRIDE: Record<string, number> = { EmptyLTXVLatentVideo: 8, LTXVImgToVideo: 8 }
+const FRAME_COUNTS = ['length', 'num_frames', 'video_frames']
+const FRAME_RATES = ['fps', 'frame_rate']
+
+/**
+ * What an imported workflow can do: a video from text when it saves one, from a first frame when a LoadImage feeds its
+ * start image, ending on a last one when another feeds its end image; else redraw when it loads a picture, inpaint when
+ * it also loads a mask.
+ */
 export function capabilitiesOf(graph: Graph): Capability[] {
+  if (savesVideo(graph)) {
+    if (!loaderOf(graph, FIRST_FRAME)) return ['text-to-video']
+    return loaderOf(graph, LAST_FRAME) ? ['image-to-video', 'last-frame'] : ['image-to-video']
+  }
   if (!first(graph, 'LoadImage')) return ['text-to-image']
   return first(graph, 'LoadImageMask') ? ['image-to-image', 'inpaint'] : ['image-to-image']
 }
@@ -147,7 +206,9 @@ export function capabilitiesOf(graph: Graph): Capability[] {
  * An imported workflow filled in from a request (the README has these rules): each sampler's positive and negative
  * text node gets the description and what must not appear, the sampler its seed, steps and CFG, and with an input
  * picture its denoise; every empty latent the size, one at a time; the first LoadImage the input picture and the first
- * LoadImageMask its mask. Everything else, the model and the sampler's name included, stays as the workflow has it.
+ * LoadImageMask its mask; for a video, every frame count and frame rate the length and rate asked, and the LoadImage
+ * nodes feeding its start and end images the first and last frames. Everything else, the model and the sampler's name
+ * included, stays as the workflow has it.
  */
 export function fill(workflow: Graph, r: Asked, uploaded: Uploaded): Graph {
   const graph = structuredClone(workflow)
@@ -169,5 +230,17 @@ export function fill(workflow: Graph, r: Asked, uploaded: Uploaded): Graph {
   if (image && uploaded.image) graph[image]!.inputs['image'] = uploaded.image
   const mask = first(graph, 'LoadImageMask')
   if (mask && uploaded.mask) graph[mask]!.inputs['image'] = uploaded.mask
+  if (r.duration !== undefined && r.fps !== undefined)
+    for (const { class_type, inputs } of Object.values(graph)) {
+      for (const key of FRAME_COUNTS) if (Number.isInteger(inputs[key])) inputs[key] = snap(r.duration * r.fps, STRIDE[class_type] ?? 4)
+      for (const key of FRAME_RATES) if (typeof inputs[key] === 'number') inputs[key] = r.fps
+    }
+  for (const [inputs, file] of [
+    [FIRST_FRAME, uploaded.first],
+    [LAST_FRAME, uploaded.last],
+  ] as const) {
+    const loader = file && loaderOf(graph, inputs)
+    if (loader) graph[loader]!.inputs['image'] = file
+  }
   return graph
 }

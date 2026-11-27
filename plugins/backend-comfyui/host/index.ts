@@ -1,8 +1,8 @@
 /**
- * Makes pictures with ComfyUI: one the user runs, at the address in the plugin's credentials, else the one PiCreation
+ * Makes pictures and videos with ComfyUI: one the user runs, at the address in the plugin's credentials, else the one PiCreation
  * installed and runs itself (see managed.ts), else one at ComfyUI's usual http://127.0.0.1:8188. Each checkpoint it can
- * load is a model that runs in a built-in workflow; each workflow the user exported in API format into one of the
- * folders in the settings is a model of its own, filled in from the request.
+ * load is a model that runs in a built-in picture workflow; each workflow the user exported in API format into one of
+ * the folders in the settings is a model of its own, filled in from the request, which makes a video when it saves one.
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
  * The node classes a workflow uses that ComfyUI lacks are named on its model; for the plugin's own ComfyUI, the Comfy
  * Registry packs that provide them are items of its library, installed once the user said yes to it.
@@ -10,10 +10,11 @@
 import { randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import type {
   Backend,
   BackendCatalog,
+  CancelSignal,
   Capability,
   GenerateRequest,
   JobContext,
@@ -46,6 +47,8 @@ const notApi = (path: string) => `${basename(path)} 不是 API 格式的 ComfyUI
  * the machine's RAM, and under DirectML always 1 GiB, which measures nothing.
  */
 const RESERVING = new Set(['cuda', 'mlu', 'npu', 'xpu'])
+/** The videos the app plays, by the extension ComfyUI's video nodes give their files. */
+const VIDEOS: Record<string, string> = { '.mp4': 'video/mp4', '.webm': 'video/webm' }
 /** How often ComfyUI is asked what it holds while it frees its memory. */
 const FREE_POLL_MS = 250
 /** How long ComfyUI may take to free its memory, short of the kernel's 30 s, so the log says why it was stopped. */
@@ -104,8 +107,11 @@ export type Runner = Library & {
   nodes: Pick<Nodes, 'state' | 'add' | 'remove' | 'find' | 'listing'>
 }
 
-/** What the backend needs of its plugin's context. */
-export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask'> & { log(message: string, level: LogLevel): void }
+/** What the backend needs of its plugin's context: FFmpeg, run by the kernel, makes a video's poster. */
+export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask' | 'process'> & {
+  components: Pick<PluginContext['components'], 'need'>
+  log(message: string, level: LogLevel): void
+}
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -207,7 +213,7 @@ export class ComfyBackend implements Backend {
     return {
       ready: !this.#problem && models.length > 0,
       ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty }),
-      note: `使用 ${this.#base} 上的 ComfyUI 生成图片。`,
+      note: `使用 ${this.#base} 上的 ComfyUI 生成图片和视频。`,
       models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
       vaes: (offers?.vaes ?? []).map((id) => ({ id, name: id })),
@@ -502,9 +508,11 @@ export class ComfyBackend implements Backend {
    * ComfyUI would have the uploaded copies' names, and a seed left to the run stays null.
    */
   async describe(r: GenerateRequest): Promise<RequestDescription> {
-    const named = async ({ init, mask }: GenerateRequest): Promise<Uploaded> => ({
+    const named = async ({ init, mask, firstFrame, lastFrame }: GenerateRequest): Promise<Uploaded> => ({
       ...(init ? { image: basename(init.path) } : {}),
       ...(mask ? { mask: basename(mask) } : {}),
+      ...(firstFrame ? { first: basename(firstFrame) } : {}),
+      ...(lastFrame ? { last: basename(lastFrame) } : {}),
     })
     return { title: 'ComfyUI 工作流（API 格式）', format: 'comfy-api', body: await this.#graph(r, r.seed, named) }
   }
@@ -560,7 +568,9 @@ export class ComfyBackend implements Backend {
   }
 
   async #run(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
-    if (r.kind !== 'image') throw new Error('ComfyUI 后端只能生成图片')
+    if (r.kind === 'audio') throw new Error('ComfyUI 后端只能生成图片和视频')
+    if (r.kind === 'video' && !r.model.startsWith(WORKFLOW)) throw new Error('ComfyUI 的检查点只能生成图片：视频要用保存视频的工作流')
+    if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
     this.#runs++
     try {
       return await this.#make(r, job, kept)
@@ -591,9 +601,11 @@ export class ComfyBackend implements Backend {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
         comfy = this.#comfy(address.url)
-        const graph = await this.#graph(r, seed, async ({ init, mask }) => ({
+        const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame }) => ({
           ...(init ? { image: await comfy.upload(init.path) } : {}),
           ...(mask ? { mask: await comfy.upload(mask) } : {}),
+          ...(firstFrame ? { first: await comfy.upload(firstFrame) } : {}),
+          ...(lastFrame ? { last: await comfy.upload(lastFrame) } : {}),
         }))
         images = await comfy.run(graph, follow, (queued) =>
           job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),
@@ -607,14 +619,52 @@ export class ComfyBackend implements Backend {
     job.progress({ phase: '取回结果', fraction: 1 })
     const outputs: Output[] = []
     for (const [i, image] of images.entries()) {
+      const mime = VIDEOS[extname(image.filename).toLowerCase()]
+      // A video run's pictures, such as frames a workflow also saves, are not what was asked for, nor a picture run's videos.
+      if ((r.kind === 'video') !== !!mime) {
+        this.#host.log(
+          `left out ${image.filename}: ${mime ? 'a picture run takes pictures' : 'a video run takes MP4 and WebM videos'}`,
+          'info',
+        )
+        continue
+      }
       const file = join(r.dir, `${i + 1}-${basename(image.filename)}`)
       await comfy.download(image, file)
+      if (mime) {
+        const poster = await this.#poster(file, job.signal)
+        outputs.push({ kind: 'video', file, mime, width: r.width, height: r.height, duration: r.duration!, fps: r.fps!, ...poster })
+        continue
+      }
       const output = await outputOf(file, r)
       if (output) outputs.push(output)
       else this.#host.log(`left out ${image.filename}: the app takes PNG, JPEG and WebP pictures from ComfyUI`, 'warn')
     }
-    if (!outputs.length) throw new Error('工作流没有输出图片：需要一个 SaveImage 或 PreviewImage 节点')
+    if (!outputs.length)
+      throw new Error(
+        r.kind === 'video'
+          ? '工作流没有输出视频：需要一个保存 MP4 或 WebM 的节点，如 SaveVideo、SaveWEBM 或 VHS_VideoCombine'
+          : '工作流没有输出图片：需要一个 SaveImage 或 PreviewImage 节点',
+      )
     return { outputs, seed }
+  }
+
+  /**
+   * The first frame of `video` as a JPEG beside it. Without one the video still plays and the canvas shows an empty
+   * frame until it does, so a poster FFmpeg could not make is logged, not a failed run.
+   */
+  async #poster(video: string, signal: CancelSignal): Promise<{ poster?: string }> {
+    const poster = video.replace(/\.[^.]+$/, '.jpg')
+    try {
+      const command = await this.#host.components.need('ffmpeg')
+      const args = ['-v', 'error', '-y', '-i', video, '-frames:v', '1', '-q:v', '2', poster]
+      const { code, tail } = await this.#host.process.run({ name: 'FFmpeg', command, args, signal })
+      if (code === 0) return { poster }
+      this.#host.log(`FFmpeg made no poster of ${basename(video)} (exit ${code}): ${tail.join(' ')}`, 'warn')
+    } catch (error) {
+      if (signal.aborted) throw error
+      this.#host.log(`could not make a poster of ${basename(video)}: ${message(error)}`, 'warn')
+    }
+    return {}
   }
 }
 
@@ -622,7 +672,15 @@ export function activate(context: PluginContext): void {
   const log = (message: string, level: LogLevel) => context.log(message, level)
   const managed = new Managed({ ...context, log })
   const backend = new ComfyBackend(
-    { credentials: context.credentials, settings: context.settings, gpu: context.gpu, ask: (question) => context.ask(question), log },
+    {
+      credentials: context.credentials,
+      settings: context.settings,
+      gpu: context.gpu,
+      ask: (question) => context.ask(question),
+      process: context.process,
+      components: context.components,
+      log,
+    },
     managed,
   )
   context.backends.register(backend)
