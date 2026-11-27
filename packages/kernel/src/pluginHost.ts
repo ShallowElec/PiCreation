@@ -1,10 +1,11 @@
 import { fork, type ChildProcess } from 'node:child_process'
-import { extname } from 'node:path'
+import { dirname, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel } from '@picreation/plugin-api'
 import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError } from './pluginApi'
+import type { PluginPermissions } from './pluginPermissions'
 import { pluginEnvironment } from './processes'
 import { KernelError } from './shared/rpc'
 
@@ -23,6 +24,10 @@ export const INVOKE_TIMEOUT_MS = 60_000
  * the kernel runs from source in tests, which Node runs by stripping its types.
  */
 const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
+/** What an audited process preloads, beside the entry; a file URL, as `--import` reads a Windows drive letter as a scheme. */
+const AUDIT = new URL(`./plugin-host/audit${extname(fileURLToPath(import.meta.url))}`, import.meta.url).href
+/** The kernel's code a plugin's process runs: the bundle keeps its chunks beside the CLI, and so beside this module. */
+export const HOST_CODE = dirname(fileURLToPath(import.meta.url))
 /**
  * Numbers every host's calls, rather than each its own: a call names the turn its edits are undone in, and a plugin
  * turned off and on again must not join a turn it began before.
@@ -64,6 +69,12 @@ export interface InvokeOptions {
   timeoutMs?: number | null
 }
 
+/** How a plugin's process runs under Node's permission model, with the flags `permissionFlags` derived for it. */
+export interface ProcessPermissions {
+  mode: PluginPermissions
+  flags: readonly string[]
+}
+
 /** Where a plugin given to its host stands. */
 export type PluginStatus =
   | { state: 'starting' }
@@ -100,11 +111,17 @@ export class PluginHost {
   #child: ChildProcess | undefined
   #restart: NodeJS.Timeout | undefined
   #quitting = false
+  readonly #execArgv: string[]
 
-  constructor(plugin: HostedPlugin, name: string, events: HostEvents) {
+  constructor(plugin: HostedPlugin, name: string, events: HostEvents, { mode, flags }: ProcessPermissions = { mode: 'off', flags: [] }) {
     this.#plugin = plugin
     this.#name = name
     this.#events = events
+    // The kernel's own flags first, as a fork inherits them when given none, such as those a test runner adds.
+    this.#execArgv = [
+      ...process.execArgv,
+      ...(mode === 'audit' ? ['--permission-audit', '--import', AUDIT, ...flags] : mode === 'enforce' ? ['--permission', ...flags] : []),
+    ]
     this.#start()
   }
 
@@ -221,7 +238,7 @@ export class PluginHost {
   #start(): void {
     this.#restart = undefined
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
-    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment(this.#plugin.env) })
+    const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment(this.#plugin.env), execArgv: this.#execArgv })
     this.#child = child
     child.on('message', (message: HostMessage) => this.#receive(child, message))
     // The process could not be started or messaged; 'exit' follows when it is gone, so only log it here.
@@ -235,8 +252,8 @@ export class PluginHost {
 
   #receive(from: ChildProcess, message: HostMessage): void {
     // A process being stopped still runs its deactivate, and its backends are already gone; what it reports now would
-    // bring them back, or queue work, for a plugin that is off. Only its log lines still count.
-    if ((this.#quitting || from !== this.#child) && message.type !== 'log') return
+    // bring them back, or queue work, for a plugin that is off. Only its log lines and what it touched still count.
+    if ((this.#quitting || from !== this.#child) && message.type !== 'log' && message.type !== 'audit') return
     const { id } = this.#plugin
     switch (message.type) {
       case 'status':
@@ -262,6 +279,9 @@ export class PluginHost {
         break
       case 'emit':
         this.#events.emit(id, message.topic, message.payload)
+        break
+      case 'audit':
+        this.#events.log('kernel', 'warn', `permission audit: ${id} ${message.permission} ${message.resource}`)
         break
       case 'result': {
         const pending = this.#pending.get(message.call)

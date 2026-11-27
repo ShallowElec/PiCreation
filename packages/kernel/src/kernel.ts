@@ -39,6 +39,7 @@ import type { KernelParts } from './parts'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { PluginManager } from './pluginManager'
+import type { PluginPermissions } from './pluginPermissions'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
@@ -105,6 +106,11 @@ export interface KernelOptions {
   pluginDirs?: string[]
   /** Lets `installPlugin` install from a folder or an archive, each plugin still waiting for consent. */
   allowUnlistedPlugins?: boolean
+  /**
+   * How plugins' processes run under Node's permission model; `off` when left out. Only the one starting the kernel
+   * sets it: no pref or call changes it.
+   */
+  pluginPermissions?: PluginPermissions
   /**
    * Where the plugin catalog is read from, a URL or a path. Without it the kernel reads none and uses the copy it kept;
    * the CLI always gives one, CATALOG_URL unless `--plugin-catalog` says otherwise.
@@ -363,6 +369,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     builtIn: options.builtInPlugins,
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
+    ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
     catalog,
     vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
     prefs,

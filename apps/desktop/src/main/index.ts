@@ -135,6 +135,8 @@ async function startKernel(token: string): Promise<number> {
     ...extra.flatMap((dir) => ['--plugins', dir]),
     // From the shell's own environment only: the page cannot set it, so a page cannot open installs to any folder.
     ...(process.env['PICREATION_ALLOW_UNLISTED_PLUGINS'] === '1' ? ['--allow-unlisted-plugins'] : []),
+    // Likewise, so neither the page nor a plugin can loosen what plugins' processes may touch.
+    ...(process.env['PICREATION_PLUGIN_PERMISSIONS'] ? ['--plugin-permissions', process.env['PICREATION_PLUGIN_PERMISSIONS']] : []),
     // Tests read their own catalog, not the published one.
     ...(process.env['PICREATION_PLUGIN_CATALOG'] ? ['--plugin-catalog', process.env['PICREATION_PLUGIN_CATALOG']] : []),
     ...(backend ? ['--backend', backend] : []),

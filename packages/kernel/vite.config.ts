@@ -1,5 +1,5 @@
-// Builds the kernel to plain JavaScript for Node: the CLI and the plugin host process, everything bundled but sharp,
-// whose native code is installed beside the bundle.
+// Builds the kernel to plain JavaScript for Node: the CLI, the plugin host process and what an audited one preloads,
+// everything bundled but sharp, whose native code is installed beside the bundle.
 import { cp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { SKILLS_DIR } from '@picreation/agent/skills'
@@ -12,7 +12,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     rollupOptions: {
-      input: { cli: 'src/cli.ts', 'plugin-host/index': 'src/plugin-host/index.ts' },
+      input: { cli: 'src/cli.ts', 'plugin-host/index': 'src/plugin-host/index.ts', 'plugin-host/audit': 'src/plugin-host/audit.ts' },
       external: ['sharp'],
       // Chunks stay beside the CLI, so the plugin host's path relative to the code that forks it holds in the bundle.
       output: { entryFileNames: '[name].js', chunkFileNames: '[name]-[hash].js' },
