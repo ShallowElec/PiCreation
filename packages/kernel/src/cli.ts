@@ -20,6 +20,7 @@ import { version } from '../package.json'
 import { adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { CATALOG_URL } from './pluginCatalog'
 
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
@@ -32,7 +33,7 @@ export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--allow-unlisted-plugins] [--backend <id>] [--app-version <version>]
+  [--allow-unlisted-plugins] [--plugin-catalog <url|path>] [--backend <id>] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel plugins consent --data <dir> <id>
@@ -78,6 +79,7 @@ const { values } = parseArgs({
     'builtin-plugins': { type: 'string' },
     plugins: { type: 'string', multiple: true, default: [] },
     'allow-unlisted-plugins': { type: 'boolean', default: false },
+    'plugin-catalog': { type: 'string', default: CATALOG_URL },
     backend: { type: 'string' },
     'app-version': { type: 'string' },
   },
@@ -108,6 +110,7 @@ try {
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     allowUnlistedPlugins: values['allow-unlisted-plugins'],
+    pluginCatalog: values['plugin-catalog'],
     version: values['app-version'] ?? version,
     ...(values.backend ? { backend: values.backend } : {}),
     token,

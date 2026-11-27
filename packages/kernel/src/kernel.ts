@@ -37,6 +37,7 @@ import { NodeTypes } from './nodeTypes'
 import { openSession } from './openSession'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
+import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
@@ -104,6 +105,11 @@ export interface KernelOptions {
   pluginDirs?: string[]
   /** Lets `installPlugin` install from a folder or an archive, each plugin still waiting for consent. */
   allowUnlistedPlugins?: boolean
+  /**
+   * Where the plugin catalog is read from, a URL or a path. Without it the kernel reads none and uses the copy it kept;
+   * the CLI always gives one, CATALOG_URL unless `--plugin-catalog` says otherwise.
+   */
+  pluginCatalog?: string
   /** The app's version, written into every project saved and shown to the user. */
   version: string
   /** The backend to use whatever the user picked last, as tests do with `fake`. */
@@ -331,11 +337,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     emit: (state) => emit('gpu', state),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
+  const catalog = new PluginCatalog({
+    file: join(dataDir, 'catalog.json'),
+    source: options.pluginCatalog ?? CATALOG_URL,
+    net: network,
+    log: (level, message) => logs.add('kernel', level, message),
+    // Its block list may stop plugins or let them run again.
+    changed: () =>
+      void plugins
+        .load()
+        .catch((error: unknown) =>
+          logs.add('kernel', 'error', `could not apply the plugin catalog: ${error instanceof Error ? error.message : String(error)}`),
+        ),
+  })
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
+    catalog,
     vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
     prefs,
     logs,
@@ -627,6 +647,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async close() {
       await remote.close()
       clearInterval(checking)
+      catalog.close()
       gpuMonitor.close()
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
@@ -668,6 +689,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
 
   applyNet(parts)
+  // The block list applies from the first look, offline too.
+  await catalog.load()
   // The library's first scan reads the declarations of the plugins turned on, so they are indexed before it.
   const found = plugins.discover()
   await found.catch(() => undefined)
@@ -688,6 +711,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   void components.detect().then(() => components.check())
   const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)
   checking.unref()
+  if (options.pluginCatalog) catalog.start()
   found
     .then(() => plugins.start())
     .catch((error: unknown) =>

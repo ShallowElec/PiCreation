@@ -13,6 +13,8 @@
     "sharedModules.ts",
     "sharedModules.test.ts",
     "playwright.config.ts",
-    "../../packages/agent/src/markdown.d.ts"
+    "../../packages/agent/src/markdown.d.ts",
+    // The kernel, whose types main imports, reads the plugin catalog's key as text through Vite's `?raw`.
+    "../../packages/kernel/src/pem.d.ts"
   ]
 }

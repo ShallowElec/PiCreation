@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { readManifest, type Manifest } from '@picreation/plugin-api'
+import { newer } from './runtimes'
 
 export interface FoundPlugin {
   manifest: Manifest
@@ -16,10 +17,19 @@ export interface PluginProblem {
   reason: string
 }
 
-/** Reads every `<dir>/<plugin>/manifest.json` under the given folders. A folder that does not exist is skipped. */
-export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundPlugin[]; problems: PluginProblem[] }> {
+/**
+ * Reads every `<dir>/<plugin>/manifest.json` under the given folders. A folder that does not exist is skipped. An id
+ * found twice keeps its first copy, except that a copy in `updates.installed` with a higher version replaces the one in
+ * `updates.bundled`, which is then listed in `shadowed`: the catalog updates built-in plugins between app releases.
+ */
+export async function discoverPlugins(
+  dirs: string[],
+  updates?: { bundled: string; installed: string },
+): Promise<{ plugins: FoundPlugin[]; problems: PluginProblem[]; shadowed: FoundPlugin[] }> {
   const plugins: FoundPlugin[] = []
   const problems: PluginProblem[] = []
+  const shadowed: FoundPlugin[] = []
+  const bundled = new Set<FoundPlugin>()
   for (const parent of dirs) {
     let names: string[]
     try {
@@ -44,7 +54,9 @@ export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundP
       }
       const { manifest } = result
       const earlier = plugins.find((p) => p.manifest.id === manifest.id)
-      if (earlier) {
+      const replaces =
+        earlier !== undefined && bundled.has(earlier) && parent === updates?.installed && newer(manifest.version, earlier.manifest.version)
+      if (earlier && !replaces) {
         problems.push({ dir, reason: `id ${manifest.id} is already used by ${earlier.dir}` })
         continue
       }
@@ -61,10 +73,16 @@ export async function discoverPlugins(dirs: string[]): Promise<{ plugins: FoundP
         problems.push({ dir, reason: `ui ${manifest.ui} does not exist inside the plugin folder` })
         continue
       }
-      plugins.push({ manifest, dir, ...(entry ? { entry } : {}), ...(ui ? { ui } : {}) })
+      const found = { manifest, dir, ...(entry ? { entry } : {}), ...(ui ? { ui } : {}) }
+      if (parent === updates?.bundled) bundled.add(found)
+      // Only a copy that can be used replaces the bundled one: a missing host or page module stopped it above.
+      if (earlier) {
+        shadowed.push(earlier)
+        plugins.splice(plugins.indexOf(earlier), 1, found)
+      } else plugins.push(found)
     }
   }
-  return { plugins, problems }
+  return { plugins, problems, shadowed }
 }
 
 /** The real path of a file a plugin names, or undefined when it is missing or lies outside the plugin folder, following links. */
