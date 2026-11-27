@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import type { Capabilities, GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
@@ -80,6 +81,19 @@ const WAITS_FOR_MODELS = `export function activate(context) {
 
 const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
 
+/** Answers `read` with the text of the file it names; plugin `test.picks` declares a `folders` setting `workflows`. */
+const PICKS = `import { readFileSync } from 'node:fs'
+export function activate(context) {
+  context.handle('read', (path) => readFileSync(path, 'utf8'))
+}`
+
+/** PICKS, which asks for the GPUs as it activates, so a test can act while the process starts. */
+const HOLDS = `import { readFileSync } from 'node:fs'
+export async function activate(context) {
+  await context.gpu.devices()
+  context.handle('read', (path) => readFileSync(path, 'utf8'))
+}`
+
 /**
  * Handles `add`, `send`, `burst` and `flood` for the page, and handled `gone` only until it stopped. `send(kind, topic)`
  * emits `topic` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more, `deep`
@@ -152,7 +166,9 @@ async function start(
             ? { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
             : name === 'sox'
               ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
-              : {},
+              : name === 'picks'
+                ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
+                : {},
       ...(name === 'proc' ? { capabilities: { process: { reason: '运行测试程序' } } } : {}),
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
@@ -520,6 +536,104 @@ export function activate(context) {
         ['test.ui', 'a', 99],
         ['test.ui', 'b', 'last'],
       ])
+    })
+  })
+
+  describe('paths picked in a plugin’s own settings, under enforce', () => {
+    /** Folders `a` and `b` outside every folder the plugin is given, each with a workflow file, and the manager. */
+    async function picking(sources = { picks: PICKS }, options: Partial<PluginManagerOptions> = {}) {
+      const outside = join(dir, 'outside')
+      for (const name of ['a', 'b']) {
+        await mkdir(join(outside, name), { recursive: true })
+        await writeFile(join(outside, name, 'w.json'), name)
+      }
+      const started = await start(sources, { permissions: 'enforce', ...options })
+      /** Picks `folders` as the person does, and waits for the process to start with them. */
+      const pick = async (...folders: string[]) => {
+        await started.plugins.saveSetting('test.picks', 'workflows', folders)
+        await started.plugins.settled('test.picks')
+      }
+      const read = (path: string) => started.plugins.pluginCall('test.picks', 'read', [path])
+      return { ...started, pick, read, a: join(outside, 'a'), b: join(outside, 'b') }
+    }
+
+    it('lets the plugin read a file in a folder picked in its settings', async () => {
+      const { pick, read, a } = await picking()
+      await pick(a)
+      expect(await read(join(a, 'w.json'))).toBe('a')
+    })
+
+    it('still denies the plugin a folder beside the one picked', async () => {
+      const { pick, read, a, b } = await picking()
+      await pick(a)
+      await read(join(a, 'w.json'))
+      await expect(read(join(b, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(b, 'w.json')}`)
+      expect(states()['test.picks']).toBe('failed')
+    })
+
+    it('takes the old folder away and grants the new one once the setting changes', async () => {
+      const { pick, read, a, b } = await picking()
+      await pick(a)
+      await read(join(a, 'w.json'))
+      await pick(b)
+      expect(await read(join(b, 'w.json'))).toBe('b')
+      await expect(read(join(a, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(a, 'w.json')}`)
+    })
+
+    it('takes away a folder removed while the process restarts for the removal before it', { timeout: 20_000 }, async () => {
+      let starts = 0
+      /** Runs as the next process activates, inside the restart that started it. */
+      let during: (() => Promise<void>) | undefined
+      const devices = async () => {
+        starts++
+        const run = during
+        during = undefined
+        await run?.()
+        return []
+      }
+      const { pick, read, a, b, plugins } = await picking({ picks: HOLDS }, { gpu: { devices } })
+      await pick(a, b)
+      during = () => plugins.saveSetting('test.picks', 'workflows', [])
+      await plugins.saveSetting('test.picks', 'workflows', [b])
+      // Started at load, with a and b, with b, and with neither.
+      await expect.poll(() => starts, { timeout: 10_000 }).toBe(4)
+      await plugins.settled('test.picks')
+      await expect(read(join(b, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(b, 'w.json')}`)
+    })
+
+    it.each([
+      ['inside the kernel’s data folder', () => join(dir, 'data', 'picked'), '内核的数据文件夹'],
+      ['of another plugin’s calls', () => requests.of('test.other'), '插件调用的文件夹'],
+    ])('does not grant a picked folder %s, and logs why', async (_, folder, why) => {
+      const { pick, read, logs } = await picking()
+      const add = vi.spyOn(logs, 'add')
+      await mkdir(folder(), { recursive: true })
+      await writeFile(join(folder(), 'w.json'), '')
+      await pick(folder())
+      await expect(read(join(folder(), 'w.json'))).rejects.toThrow('没有声明的访问')
+      expect(add).toHaveBeenCalledWith('kernel', 'warn', `不让插件「test.picks」读取设置「工作流文件夹」中的 ${folder()}：它与${why}重叠`)
+    })
+
+    it('keeps the ComfyUI plugin running while it reads the workflow folder picked for it', { timeout: 20_000 }, async () => {
+      const workflows = join(dir, 'workflows')
+      await mkdir(workflows)
+      // A workflow saved in ComfyUI's editor format, which the plugin reads, then logs as not in API format.
+      const file = join(workflows, 'edited.json')
+      await writeFile(file, JSON.stringify({ nodes: [], links: [] }))
+      // Nothing listens at the address, so the plugin reads the folder without reaching a ComfyUI on this machine.
+      const vault = { load: async () => ({ 'picreation.comfyui': { url: 'http://127.0.0.1:9' } }), save: async () => {} }
+      const { plugins, logs } = await start({}, { permissions: 'enforce', vault })
+      await plugins.loadSecrets()
+      await mkdir(join(dir, 'plugins'))
+      await symlink(fileURLToPath(new URL('../../../plugins/backend-comfyui', import.meta.url)), join(dir, 'plugins', 'comfyui'))
+      await plugins.load()
+      await expect.poll(() => states()['picreation.comfyui'], { timeout: 10_000 }).toBe('active')
+      const add = vi.spyOn(logs, 'add')
+      await plugins.saveSetting('picreation.comfyui', 'workflows', [workflows])
+      const skipped = () =>
+        add.mock.calls.some(([source, , line]) => source === 'picreation.comfyui' && line.startsWith(`skipped workflow ${file}:`))
+      await expect.poll(skipped, { timeout: 10_000 }).toBe(true)
+      expect(states()['picreation.comfyui']).toBe('active')
     })
   })
 

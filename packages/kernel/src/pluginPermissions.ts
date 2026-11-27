@@ -1,11 +1,13 @@
 /**
  * How a plugin's process runs under Node's permission model: `off`; `audit`, which denies nothing but reports what the
- * process touches beyond the folders derived from its capabilities; or `enforce`, which denies it. Only the CLI
- * sets it, never a pref, an RPC or a plugin, since what it guards must not be able to switch it off. It covers the
- * plugin's own Node process, not the programs the kernel runs for it, and Node calls it a seat belt rather than a
- * sandbox: open file descriptors and symlinks get around it.
+ * process touches beyond the folders derived from its capabilities and the paths picked in its settings; or `enforce`,
+ * which denies it. Only the CLI sets it, never a pref, an RPC or a plugin, since what it guards must not be able to
+ * switch it off. It covers the plugin's own Node process, not the programs the kernel runs for it, and Node calls it a
+ * seat belt rather than a sandbox: open file descriptors and symlinks get around it.
  */
-import { join, resolve, sep } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import type { Capabilities } from '@picreation/plugin-api'
 
 export const PLUGIN_PERMISSIONS = ['off', 'audit', 'enforce'] as const
@@ -29,6 +31,14 @@ export interface PermissionPaths {
   project: readonly string[]
   /** The folders of the search path, where a plugin that runs programs looks for them before it asks the kernel to. */
   programs: readonly string[]
+  /** What the person picked in the plugin's own settings (`pickedReads`), which it reads whatever it declares. */
+  picked: Picked
+}
+
+/** Paths the person picked in a plugin's own settings: folders with what they hold, and files alone. */
+export interface Picked {
+  folders: readonly string[]
+  files: readonly string[]
 }
 
 /** What the kernel hands a plugin beyond what it declares, by the kinds of its contributions. */
@@ -63,21 +73,95 @@ export function permissionFlags(capabilities: Capabilities, paths: PermissionPat
     ...(capabilities.fs?.read.includes('tool-folders') ? paths.toolFolders : []),
     ...(needs.media ? paths.project : []),
     ...(capabilities.process ? paths.programs : []),
+    ...paths.picked.folders,
   ]
   return [
     ...[...new Set(read)].map((path) => `--allow-fs-read=${inside(path)}`),
+    ...[...new Set(paths.picked.files)].map((file) => `--allow-fs-read=${file}`),
     ...[paths.data, ...calls].map((path) => `--allow-fs-write=${inside(path)}`),
     // Node allows the network as a whole or not at all; which hosts a plugin reaches is checked by `context.net`.
     ...(capabilities.net ? ['--allow-net'] : []),
   ]
 }
 
-/** The flag of each kind of file access, by Node's name for it; its values are folders as `inside` writes them. */
+/** A plugin's own setting with what the person set, as `PluginManager.settingsOf` gives it. */
+interface SettingValue {
+  title: string
+  type: string
+  value: unknown
+}
+
+/** A path, its real one when that differs; undefined when it does not exist. */
+function forms(path: string): string[] | undefined {
+  if (!existsSync(path)) return undefined
+  return [...new Set([resolve(path), realpathSync(path)])]
+}
+
+/**
+ * `path` and the real path of where it would be: that of its nearest folder that exists, with the rest joined on, as a
+ * guarded folder may not exist yet and still sit under a link, as the system's temporary folder does on macOS.
+ */
+function fenced(path: string): string[] {
+  let at = resolve(path)
+  let rest = ''
+  while (!existsSync(at) && dirname(at) !== at) {
+    rest = join(basename(at), rest)
+    at = dirname(at)
+  }
+  return [...new Set([resolve(path), join(realpathSync(at), rest)])]
+}
+
+/** A picked path left out, by the title of its setting, with why, as the user is told. */
+interface Refusal {
+  title: string
+  path: string
+  why: string
+}
+
+const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
+
+/**
+ * The paths the person picked in a plugin's own `file` and `folders` settings, which its process may read: picking one
+ * there is the consent, as with a macOS security-scoped bookmark or the File System Access API, so it needs no
+ * capability. Writing still does. Each is granted as picked and as its real path, since Node checks the path a call
+ * names without following links, and the plugin reads it as its setting says. A path that does not exist is left out
+ * until the flags are derived again. One that is a root, the home folder or a folder above it, or that overlaps any of
+ * `guarded` (the kernel's data folder, which holds the credentials, other plugins' folders and the folders of their
+ * calls) is `refused`, with why; its real path is checked too, so a link cannot reach them.
+ */
+export function pickedReads(
+  settings: readonly SettingValue[],
+  guarded: readonly { path: string; why: string }[],
+): { picked: Picked; refused: Refusal[] } {
+  const folders: string[] = []
+  const files: string[] = []
+  const refused: Refusal[] = []
+  const fences = guarded.flatMap(({ path, why }) => fenced(path).map((at) => ({ at, why: `它与${why}重叠` })))
+  const home = forms(homedir()) ?? []
+  for (const { title, type, value } of settings) {
+    const values = type === 'folders' && Array.isArray(value) ? value : type === 'file' ? [value] : []
+    for (const path of values) {
+      const both = typeof path === 'string' && path !== '' ? forms(path) : undefined
+      if (!both) continue
+      const why = both.some((p) => parse(p).root === p)
+        ? '它是根目录'
+        : both.some((p) => home.some((h) => h === p || h.startsWith(p + sep)))
+          ? '它是用户主目录或包含它'
+          : fences.find(({ at }) => both.some((p) => overlap(p, at)))?.why
+      if (why) refused.push({ title, path, why })
+      else (type === 'file' ? files : folders).push(...both)
+    }
+  }
+  return { picked: { folders, files }, refused }
+}
+
+/** The flag of each kind of file access, by Node's name for it; its values are folders as `inside` writes them, or files. */
 const FS_FLAGS: Record<string, string> = { FileSystemRead: '--allow-fs-read=', FileSystemWrite: '--allow-fs-write=' }
 
 /**
  * Whether `flags` allow what Node denied a process, by its name for the `permission` and the `resource` reached for: one
- * of the folders of that kind of access or a file inside it, or the network. Nothing else is ever allowed.
+ * of the folders of that kind of access or a file inside it, a file of that kind granted alone, or the network. Nothing
+ * else is ever allowed.
  */
 export function allows(flags: readonly string[], permission: string, resource: string): boolean {
   if (permission === 'Net') return flags.includes('--allow-net')
@@ -86,8 +170,10 @@ export function allows(flags: readonly string[], permission: string, resource: s
   if (flag === undefined) return false
   return flags.some((f) => {
     if (!f.startsWith(flag)) return false
+    const path = f.slice(flag.length)
+    if (!path.endsWith(sep + '*')) return file === path
     // Node lets `<dir>/*` reach the folder itself as well as what it holds, so a stat or listing of it is allowed.
-    const dir = f.slice(flag.length, -2)
+    const dir = path.slice(0, -2)
     return file === dir || file.startsWith(dir + sep)
   })
 }
