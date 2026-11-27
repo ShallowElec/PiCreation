@@ -801,6 +801,20 @@ test('with two pictures selected side by side, the run button under each stays c
   }
 })
 
+test('a double-click on the empty canvas beside the folded star starts a new picture there', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const star = await window.getByRole('button', { name: '菜单', exact: true }).boundingBox()
+    if (!star) throw new Error('the star is not on screen')
+    // Where the row would unfold: folded, nothing is there but the canvas.
+    await window.mouse.dblclick(star.x + star.width + 120, star.y + star.height / 2)
+    await expect(window.getByPlaceholder('描述这张图，回车生成')).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a box dragged from empty canvas selects the pictures it reaches into and no others', async () => {
   const app = await launch()
   try {

@@ -1696,6 +1696,13 @@ input.number {
   gap: 6px;
   /* The agent's line and its receipt: as wide as reads well, clear of the minimap at the other end. */
   --agent-width: max(16em, min(36em, calc(100vw - 400px)));
+  /* The corner's box spans the folded row too, an empty strip beside the star that grows with every icon; only what
+     the corner shows takes the pointer, so a press there reaches the canvas. The row takes it while unfolded. */
+  pointer-events: none;
+}
+
+.corner > :not(.unfold) {
+  pointer-events: auto;
 }
 
 .star {
