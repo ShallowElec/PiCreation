@@ -53,8 +53,10 @@ export interface MapModel {
 
 /** The share of the centres left out at each end: what is past it is too few to stretch the map for. */
 const TRIM = 0.05
-/** How many windows (at zoom 1) the map covers at least, either way, so a few pictures are not drawn huge. */
+/** How many windows (at zoom 1) the map covers at least, either way, around content that fills more than one. */
 const MIN_EXTENT = 3
+/** How many times its own size the map frames little content at, so it takes about half the map. */
+const ROOM = 2
 /** A gap between pictures, in windows at zoom 1, that can part the work from what lies beyond; shorter gaps never do. */
 const GAP = 3
 /** The smallest a typical block may be drawn, in map px: past it, the map would only show dots. */
@@ -109,6 +111,16 @@ function atLeast(r: Rect, w: number, h: number): Rect {
   return { x: r.x - (nw - r.w) / 2, y: r.y - (nh - r.h) / 2, w: nw, h: nh }
 }
 
+/**
+ * How wide the map is, on one axis, around content `c` wide in a window `v` wide. Wide content gets half a window of
+ * room on each side, and the map at least MIN_EXTENT windows. Under one and a half windows that would leave the content
+ * a speck in an empty map, so it is framed at ROOM times its size instead, though never tighter than the window, so
+ * the window's area at zoom 1 still fits on the map.
+ */
+function extent(c: number, v: number): number {
+  return Math.max(v, Math.min(ROOM * c, Math.max(c + v, MIN_EXTENT * v)))
+}
+
 /** FNV-1a over `text`: a version that two different layouts share once in four billion changes. */
 function hash(text: string): number {
   let h = 0x811c9dc5
@@ -142,11 +154,7 @@ export function mapModel({ pictures, frames, viewport }: { pictures: MapPicture[
     const near = { x: core.x - vw, y: core.y - vh, w: core.w + 2 * vw, h: core.h + 2 * vh }
     content = boundsOf([core, ...rects.filter((r) => intersects(r, near))]) ?? core
   }
-  const grown = atLeast(
-    { x: content.x - vw / 2, y: content.y - vh / 2, w: content.w + vw, h: content.h + vh },
-    MIN_EXTENT * vw,
-    MIN_EXTENT * vh,
-  )
+  const grown = atLeast({ ...centre(content), w: 0, h: 0 }, extent(content.w, vw), extent(content.h, vh))
   // The map has the window's shape, so a fit of the bounds fills it.
   const aspect = vw / vh
   const bounds = atLeast(grown, grown.h * aspect, grown.w / aspect)

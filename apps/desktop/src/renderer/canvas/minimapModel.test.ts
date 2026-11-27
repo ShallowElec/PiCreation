@@ -16,12 +16,24 @@ const contains = (outer: Rect, inner: Rect) =>
   inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h
 
 describe('mapModel', () => {
-  it('covers at least three windows either way around a single picture, in the window’s shape', () => {
-    const { bounds } = mapModel({ pictures: [picture('a', 0, 0)], frames: [], viewport })
-    expect(bounds.w).toBeGreaterThanOrEqual(3 * viewport.w)
-    expect(bounds.h).toBeGreaterThanOrEqual(3 * viewport.h)
-    expect(bounds.w / bounds.h).toBeCloseTo(viewport.w / viewport.h)
-    expect(contains(bounds, { x: 0, y: 0, w: 260, h: 195 })).toBe(true)
+  it.each([
+    // 260 × 195, a quarter of the window: twice its size is less than the window, which must still fit.
+    ['one picture, as the window it must not frame tighter than', [picture('a', 0, 0)], { w: 1000, h: 500 }],
+    // 560 × 195: twice as wide, so the two take half the map's width.
+    ['two pictures side by side, at twice their width', cluster.slice(0, 2), { w: 1120, h: 560 }],
+    // 560 × 435: twice as tall, so the four take half the map's height.
+    ['four pictures, at twice their height', cluster, { w: 1740, h: 870 }],
+    // 5060 × 435, past three windows wide: half a window of room on each side, as it always had.
+    [
+      'two groups 4.5 windows apart, with half a window of room each side',
+      [...cluster, ...cluster.map((p) => ({ ...p, id: `${p.id}2`, rect: { ...p.rect, x: p.rect.x + 4500 } }))],
+      { w: 6060, h: 3030 },
+    ],
+  ])('frames %s, in the window’s shape', (_, pictures, size) => {
+    const { bounds } = mapModel({ pictures, frames: [], viewport })
+    expect(bounds.w).toBeCloseTo(size.w)
+    expect(bounds.h).toBeCloseTo(size.h)
+    expect(pictures.every((p) => contains(bounds, p.rect))).toBe(true)
   })
 
   it.each([

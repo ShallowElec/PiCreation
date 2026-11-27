@@ -740,6 +740,8 @@ test('the minimap starts folded with one picture, M unfolds it, dragging its vie
     await window.keyboard.press('m')
     const area = window.locator('.minimap-view')
     await expect(area).toBeVisible()
+    // The map unfolds out of its button; until it has, a press on its far side lands on the canvas behind it.
+    await window.locator('.minimap-map').evaluate((map) => Promise.all(map.getAnimations().map((a) => a.finished)))
     const camera = () => cameraOf(window)
     const before = await camera()
     const box = await area.boundingBox()
