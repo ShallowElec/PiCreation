@@ -1,11 +1,12 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { acceptsAdmin, adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
+import { acceptsAdmin, adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { consentText } from './shared/admin'
 import type { Session } from './shared/api'
 
 it.each([
@@ -23,7 +24,13 @@ it.each([
   expect(acceptsAdmin(peer, authorization, 's3cret')).toBe(accepted)
 })
 
-describe('the tokens and pair CLI', () => {
+it('consent text for a new version that brings host code lists that first', () => {
+  const plugin = { id: 'acme.tool', name: '工具', version: '2.0.0' }
+  const notices = ['代码插件以你的权限运行，不是沙箱']
+  expect(consentText({ plugin, capabilities: [], added: [], addedHost: true, notices }).lines).toEqual(['运行插件自带的代码', ...notices])
+})
+
+describe('the tokens, pair and plugins CLI', () => {
   let dir = ''
   let kernel: Kernel
   let server: Server
@@ -32,6 +39,19 @@ describe('the tokens and pair CLI', () => {
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'picreation-admin-'))
     const data = join(dir, 'data')
+    // Installed plugins with nothing to run, waiting for consent: one for each answer the terminal gives.
+    for (const id of ['acme.yes', 'acme.no']) {
+      await mkdir(join(data, 'installed-plugins', id), { recursive: true })
+      const manifest = {
+        schemaVersion: 2,
+        id,
+        version: '1.0.0',
+        name: '插件\n允许',
+        engines: { '@picreation/plugin-api': '^0.5.0' },
+        capabilities: { net: { hosts: ['api.example.com'], reason: '调用\u001b[2J接口' } },
+      }
+      await writeFile(join(data, 'installed-plugins', id, 'manifest.json'), JSON.stringify(manifest))
+    }
     kernel = await createKernel({ dataDir: data, projectsDir: join(dir, 'projects'), version: '1.0.0' })
     const secret = adminSecret()
     server = await serve(kernel, { host: '127.0.0.1', port: 0, adminSecret: secret })
@@ -124,5 +144,25 @@ describe('the tokens and pair CLI', () => {
       await unpublishSecure()
       await secure.close()
     }
+  })
+
+  it.each([
+    ['y', 'acme.yes', 'idle'],
+    ['n', 'acme.no', 'needs-consent'],
+  ])('plugins consent prints what the plugin declares as plain lines and allows it only on y: %s', async (answer, id, state) => {
+    const stateOf = async () => (await kernel.session()).plugins.plugins.find((p) => p.id === id)?.state
+    await expect.poll(stateOf).toBe('needs-consent')
+    const printed: string[] = []
+    await pluginsCommand(
+      ['consent', '--data', join(dir, 'data'), id],
+      (line) => printed.push(line),
+      async () => answer,
+    )
+    expect(printed.slice(0, 3)).toEqual([
+      `允许运行插件「插件 允许」1.0.0（${id}）？`,
+      '  访问网络：api.example.com（调用 [2J接口）',
+      '  未经目录审查',
+    ])
+    expect(await stateOf()).toBe(state)
   })
 })
