@@ -73,11 +73,12 @@ import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
-import { Dispatcher, startTask } from './tools/dispatcher'
+import { Dispatcher, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
 import { registerReadTools } from './tools/read'
+import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, recordInstall, Workspace } from './workspace'
@@ -342,10 +343,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const providers = providerTools({ net: network, drafts: new Drafts() })
   tools.register(providers.readDocs)
   tools.register(providers.draftProvider)
+  const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry: tools,
     session: current,
     grants,
+    plans,
     spend,
     ask: (request, signal) => asks.ask(request, signal),
     error: (message) => logs.add('kernel', 'error', message),
@@ -368,6 +371,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const prepared = new PreparedDownloads()
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   registerReadTools(tools, { views, backends: () => backends.info(), budget: () => preferences().budget, spend, thumbnailAt })
+  registerRunTools(tools, {
+    spend,
+    plans,
+    ask: (request, signal) => asks.ask(request, signal),
+    budget: () => preferences().budget,
+    // A plan's cap is offered at no less than what one agent turn may spend: 1 USD.
+    turnCap: () => ({ amount: 1, currency: 'USD' }),
+  })
   const projects = new Projects({
     workspace,
     prefs,

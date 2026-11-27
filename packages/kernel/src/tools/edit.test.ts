@@ -15,7 +15,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { defaultRecipe, IMAGE, readImage, type Offering } from '../shared/image'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { Views } from '../views'
-import { Dispatcher, startTask, type ApprovedPlan } from './dispatcher'
+import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools } from './edit'
 import { ToolRegistry, type CallerContext } from './registry'
 
@@ -114,10 +114,12 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
       return { text: all.map((id) => ctx.handles.of('p', id)).join(' ') }
     },
   })
+  const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
     session: () => session,
     grants,
+    plans,
     spend: { run: unused },
     ask: async (request) => {
       asked.push(request)
@@ -134,14 +136,15 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
     signal: new AbortController().signal,
     progress: () => undefined,
   }
-  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan) =>
-    dispatcher.call(
+  const call = (name: string, args: unknown, caller: Partial<CallerContext> = {}, plan?: ApprovedPlan) => {
+    if (plan) plans.approve(session, caller.actor ?? agent.actor, plan)
+    return dispatcher.call(
       name,
       args,
       { ...agent, ...caller },
       { audience: caller.actor?.startsWith('external:') ? 'mcp' : 'builtin', tier: 'edit' },
-      plan,
     )
+  }
   const user = (command: string, args: unknown) => {
     const outcome = session.execute({ command, args })
     if (!outcome.ok) throw new Error(outcome.message)
