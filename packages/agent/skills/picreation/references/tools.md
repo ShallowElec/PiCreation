@@ -33,7 +33,7 @@ Examples:
 - "把这组都换成夜景": `edit_recipes {"items": ["p1","p2","p3","p4"], "prompt": {"append": ", at night"}}`; then generate them if the person wants results.
 - "用这张当参考再画一张猫": `create_pictures {"pictures": [{"prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}]}`.
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
-- "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`.
+- "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
 
 ## Running
 
@@ -41,6 +41,7 @@ Examples:
 | -------------- | -------------------------------------------------------------------------------------------------------------- |
 | `propose_plan` | Before paid or multi-step work: show the person the steps, the pictures they touch and the estimate, and wait. |
 | `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                 |
+| `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                |
 | `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.    |
 
 A plan the person accepts sets the cap the turn may spend and the deletions it may make without asking again. A declined plan means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.

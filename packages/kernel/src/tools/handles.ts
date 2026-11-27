@@ -1,13 +1,13 @@
 /**
- * Short handles for the records an agent talks about: `p12` for a picture, `f3` for a frame, `r7` for a run, `t2` for a
- * task, `d4` for a provider draft. A model copies a short handle reliably where it garbles a UUID, and each one says
+ * Short handles for the records an agent talks about: `p12` for a picture, `f3` for a frame, `r7` for a run, `s5` for an
+ * edit step, `t2` for a task, `d4` for a provider draft. A model copies a short handle reliably where it garbles a UUID, and each one says
  * what it stands for. Handles are made on first mention and keep their meaning for the actor's whole conversation with
  * the project.
  */
 import { z } from 'zod'
 import { KernelError } from '../shared/rpc'
 
-const KINDS = { p: 'picture', f: 'frame', r: 'run', t: 'task', d: 'provider draft' } as const
+const KINDS = { p: 'picture', f: 'frame', r: 'run', s: 'edit step', t: 'task', d: 'provider draft' } as const
 export type HandleKind = keyof typeof KINDS
 
 /** The JSON Schema keyword that marks a field as taking handles of a kind; kept out of the schemas a model is shown. */
@@ -26,7 +26,7 @@ const SHAPE = /^([a-z])(\d+)$/
 export class Handles {
   readonly #byId = new Map<string, string>()
   readonly #byHandle = new Map<string, string>()
-  readonly #next: Record<HandleKind, number> = { p: 1, f: 1, r: 1, t: 1, d: 1 }
+  readonly #next: Record<HandleKind, number> = { p: 1, f: 1, r: 1, s: 1, t: 1, d: 1 }
   readonly #read = new Map<string, number>()
 
   /** The handle of the `kind` with id `id`, the same one each time. */
