@@ -12,50 +12,41 @@ beforeEach(async () => {
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
+/** Task `task` with `params` on a `size` × `size` picture of gray 100; the pixels it answers with. */
+async function answer(task: string, params: Record<string, JobState>, size: number): Promise<Uint8Array> {
+  const input = join(dir, 'input.png')
+  await writeFile(input, encodePng(new Uint8Array(size * size * 4).fill(100), size, size))
+  const r = { kind: 'image', task, media: [input], params, width: size, height: size, seed: null, dir } as GenerateRequest
+  return decodePng(await readFile((await runTask(r)).outputs[0]?.file ?? '')).rgba
+}
+
 describe('runTask', () => {
-  // On an 8×8 picture of gray 100: the middle pixel and a corner one.
+  // On an 8×8 picture: the middle pixel and a corner one.
   it.each([
     ['remove-background', {}, [100, 100, 100, 255], [100, 100, 100, 0]],
     ['segment', { points: [{ x: 4, y: 4, include: true }] }, [255, 255, 255, 255], [0, 0, 0, 255]],
     ['instruct-edit', {}, [147, 118, 89, 255], [147, 118, 89, 255]],
   ])('answers %s the same way every time', async (task, params: Record<string, JobState>, middle, corner) => {
-    const input = join(dir, 'input.png')
-    await writeFile(input, encodePng(new Uint8Array(8 * 8 * 4).fill(100), 8, 8))
-    const r = { kind: 'image', task, media: [input], params, width: 8, height: 8, seed: null, dir } as GenerateRequest
-    const made = await runTask(r)
-    const { rgba } = decodePng(await readFile(made.outputs[0]?.file ?? ''))
+    const rgba = await answer(task, params, 8)
     const at = (x: number, y: number) => [...rgba.subarray((y * 8 + x) * 4, (y * 8 + x) * 4 + 4)]
     expect([at(4, 4), at(0, 0)]).toEqual([middle, corner])
   })
 
   it('selects the discs around the points to include, less those around the points to exclude', async () => {
-    const input = join(dir, 'input.png')
-    await writeFile(input, encodePng(new Uint8Array(32 * 32 * 4).fill(100), 32, 32))
     const points = [
       { x: 8, y: 8, include: true },
       { x: 24, y: 24, include: true },
       { x: 24, y: 8, include: true },
       { x: 24, y: 8, include: false },
     ]
-    const r = {
-      kind: 'image',
-      task: 'segment',
-      media: [input],
-      params: { points },
-      width: 32,
-      height: 32,
-      seed: null,
-      dir,
-    } as GenerateRequest
-    const { rgba } = decodePng(await readFile((await runTask(r)).outputs[0]?.file ?? ''))
+    const rgba = await answer('segment', { points }, 32)
     // Around each point, then a pixel none is near.
-    expect(
-      [
-        [8, 8],
-        [24, 24],
-        [24, 8],
-        [8, 24],
-      ].map(([x, y]) => rgba[(y! * 32 + x!) * 4]),
-    ).toEqual([255, 255, 0, 0])
+    const at = [
+      [8, 8],
+      [24, 24],
+      [24, 8],
+      [8, 24],
+    ]
+    expect(at.map(([x, y]) => rgba[(y! * 32 + x!) * 4])).toEqual([255, 255, 0, 0])
   })
 })
