@@ -164,6 +164,22 @@ export async function deactivate() { await writeFile(${JSON.stringify(said)}, 'b
     expect(await readFile(said, 'utf8')).toBe('bye')
   })
 
+  it('sends no event to a process it asked to exit', { timeout: 20_000 }, async () => {
+    let heard = false
+    // Its deactivate waits for a change of the models, or its process's time limit for it.
+    const source = `let context
+export function activate(c) { context = c }
+export function deactivate() {
+  return new Promise((resolve) => context.models.onChange(() => { context.log('heard'); resolve() }))
+}`
+    const host = await start(source, events({ log: (from, _, line) => (heard ||= from === 'test.c' && line === 'heard') }))
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const stopped = host.stop()
+    host.event('models', { dir, models: [] })
+    await stopped
+    expect(heard).toBe(false)
+  })
+
   it('keeps a stopped plugin’s backend gone when its deactivate reports a catalog change', async () => {
     const catalogs: unknown[] = []
     let said = false

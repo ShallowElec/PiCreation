@@ -341,8 +341,12 @@ export class PluginHost {
     })
   }
 
+  /**
+   * Sends nothing to a process asked to exit: it may close its channel before the kernel hears it did, and a write then
+   * fails with EPIPE. One that replaces it starts with the shared state as it is by then.
+   */
   #send(message: KernelMessage): void {
-    if (this.#child?.connected) this.#child.send(message)
+    if (this.#child?.connected && this.#halting?.child !== this.#child) this.#child.send(message)
   }
 
   #start(): void {
