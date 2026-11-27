@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "baseten",
+  "name": "Baseten",
+  "piProvider": "baseten",
+  "auth": ["api_key"]
+}

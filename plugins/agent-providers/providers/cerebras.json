@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "cerebras",
+  "name": "Cerebras",
+  "piProvider": "cerebras",
+  "auth": ["api_key"]
+}

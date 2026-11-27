@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "xai",
+  "name": "xAI",
+  "piProvider": "xai",
+  "auth": ["api_key", "oauth"]
+}

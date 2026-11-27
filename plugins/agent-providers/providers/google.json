@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "google",
+  "name": "Google",
+  "piProvider": "google",
+  "auth": ["api_key"]
+}

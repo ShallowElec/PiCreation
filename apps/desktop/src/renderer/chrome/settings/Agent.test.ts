@@ -1,7 +1,7 @@
 import type { AgentProvider } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
 import { describe, expect, it, vi } from 'vitest'
-import { loginButtons, loginState, modelLabel, modelNote, providerInUse } from './Agent'
+import { listedProviders, loginButtons, loginState, modelLabel, modelNote, providerInUse } from './Agent'
 import { typedAmount } from './primitives'
 
 // The page's modules read its window and location at import, which unit tests do not have: this is the page in a
@@ -41,13 +41,30 @@ describe('loginState', () => {
 })
 
 it.each<[AgentProvider['auth'], string[]]>([
-  [['oauth'], ['登录']],
+  [['oauth'], ['用账号登录']],
   [
     ['api_key', 'oauth'],
     ['用 API 密钥登录', '用账号登录'],
   ],
-])('names the login buttons of a provider offering %j by method only when it offers several', (auth, labels) => {
+])('names each login button of a provider offering %j by its method', (auth, labels) => {
   expect(loginButtons(provider('p', { auth })).map((b) => b.label)).toEqual(labels)
+})
+
+describe('listedProviders', () => {
+  const providers = [
+    provider('zai', { name: 'Z.AI' }),
+    provider('deepseek', { name: 'DeepSeek' }),
+    provider('openai', { name: 'OpenAI', loggedIn: 'oauth' }),
+    provider('anthropic', { name: 'Anthropic' }),
+    provider('openrouter', { name: 'OpenRouter', loggedIn: 'api_key' }),
+  ]
+  it.each<[string, string, string[]]>([
+    ['the logged-in first, then the rest, each by name', '', ['openai', 'openrouter', 'anthropic', 'deepseek', 'zai']],
+    ['those whose name matches, whatever the case', ' OPEN', ['openai', 'openrouter']],
+    ['those whose id matches', 'zai', ['zai']],
+  ])('shows %s', (_, query, ids) => {
+    expect(listedProviders(providers, query).map((p) => p.id)).toEqual(ids)
+  })
 })
 
 describe('providerInUse', () => {

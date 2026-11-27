@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "openai-codex",
+  "name": "OpenAI Codex",
+  "piProvider": "openai-codex",
+  "auth": ["oauth"],
+  "billing": "plan"
+}

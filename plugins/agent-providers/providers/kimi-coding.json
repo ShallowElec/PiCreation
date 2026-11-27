@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "kimi-coding",
+  "name": "Kimi For Coding",
+  "piProvider": "kimi-coding",
+  "auth": ["api_key", "oauth"]
+}

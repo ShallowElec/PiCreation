@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "opencode",
+  "name": "OpenCode Zen",
+  "piProvider": "opencode",
+  "auth": ["api_key"]
+}

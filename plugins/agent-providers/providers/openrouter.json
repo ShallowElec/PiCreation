@@ -4,6 +4,8 @@
   "name": "OpenRouter",
   "piProvider": "openrouter",
   "auth": ["api_key", "oauth"],
-  "billing": "metered",
-  "defaultModel": { "pattern": "^anthropic/claude-opus-(\\d+)(?:\\.(\\d+))?$", "fallback": "anthropic/claude-opus-5.5" }
+  "defaultModel": {
+    "pattern": "^anthropic/claude-opus-(\\d+)(?:\\.(\\d+))?$",
+    "fallback": "anthropic/claude-opus-5.5"
+  }
 }

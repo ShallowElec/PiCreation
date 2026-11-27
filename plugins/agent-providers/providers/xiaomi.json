@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "xiaomi",
+  "name": "Xiaomi",
+  "piProvider": "xiaomi",
+  "auth": ["api_key"]
+}

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "vercel-ai-gateway",
+  "name": "Vercel AI Gateway",
+  "piProvider": "vercel-ai-gateway",
+  "auth": ["api_key"]
+}

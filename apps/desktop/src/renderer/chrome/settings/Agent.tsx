@@ -25,10 +25,20 @@ export function loginState(p: AgentProvider): string {
 const billingNote = (p: AgentProvider): string =>
   p.billing === 'plan' ? `使用你的 ${p.name} 套餐，不另收费` : '按提供方的价格计费，花费计入项目'
 
-/** The login buttons of a provider, one per method it offers; a provider with one method needs no more than 登录. */
+/** The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in. */
 export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][number]; label: string }[] {
-  if (p.auth.length === 1) return p.auth.map((type) => ({ type, label: '登录' }))
   return p.auth.map((type) => ({ type, label: type === 'api_key' ? '用 API 密钥登录' : '用账号登录' }))
+}
+
+/**
+ * The providers the list shows for `query`, matched in name or id: those logged in first, as they are the ones in use,
+ * then the rest, each part by name.
+ */
+export function listedProviders(providers: readonly AgentProvider[], query: string): AgentProvider[] {
+  const words = query.trim().toLowerCase()
+  return providers
+    .filter((p) => !words || p.name.toLowerCase().includes(words) || p.id.includes(words))
+    .toSorted((a, b) => Number(b.loggedIn !== null) - Number(a.loggedIn !== null) || a.name.localeCompare(b.name))
 }
 
 /**
@@ -71,6 +81,7 @@ export function Agent({ store }: { store: Store }) {
   const prefs = preferences.agent
   const saveAgent = (patch: Partial<AgentPreferences>) => save({ agent: { ...prefs, ...patch } })
   const [providers, setProviders] = useState<AgentProvider[] | null>(null)
+  const [query, setQuery] = useState('')
   useEffect(() => {
     const show = (state: AgentState) => setProviders(state.providers)
     const stop = api.on('agent', show)
@@ -85,25 +96,36 @@ export function Agent({ store }: { store: Store }) {
         {providers.length === 0 ? (
           <Row label="没有可用的提供方" note="提供登录方式的插件均已关闭。可在「插件」中开启。" />
         ) : (
-          providers.map((p) => (
-            <Row key={p.id} label={p.name} note={billingNote(p)}>
-              <span className="links">
-                <span className={p.loggedIn !== null && p.login === undefined ? 'ok' : 'quiet'}>{loginState(p)}</span>
-                {p.login === undefined &&
-                  (p.loggedIn !== null ? (
-                    <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
-                      退出
-                    </button>
-                  ) : (
-                    loginButtons(p).map((b) => (
-                      <button key={b.type} className="link" onClick={() => void api.agentLogin(p.id, b.type).catch(act.failed)}>
-                        {b.label}
+          <>
+            <div className="model-filter">
+              <input
+                type="search"
+                placeholder="搜索提供方"
+                aria-label="搜索提供方"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {listedProviders(providers, query).map((p) => (
+              <Row key={p.id} label={p.name} note={billingNote(p)}>
+                <span className="links">
+                  <span className={p.loggedIn !== null && p.login === undefined ? 'ok' : 'quiet'}>{loginState(p)}</span>
+                  {p.login === undefined &&
+                    (p.loggedIn !== null ? (
+                      <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
+                        退出
                       </button>
-                    ))
-                  ))}
-              </span>
-            </Row>
-          ))
+                    ) : (
+                      loginButtons(p).map((b) => (
+                        <button key={b.type} className="link" onClick={() => void api.agentLogin(p.id, b.type).catch(act.failed)}>
+                          {b.label}
+                        </button>
+                      ))
+                    ))}
+                </span>
+              </Row>
+            ))}
+          </>
         )}
       </Group>
       <Group title="对话">
@@ -112,7 +134,8 @@ export function Agent({ store }: { store: Store }) {
             value={prefs.provider ?? ''}
             options={[
               { value: '', label: '自动' },
-              ...providers.map((p) => ({ value: p.id, label: p.name })),
+              // Only a provider logged in can run a turn; the chosen one stays visible however it stands.
+              ...providers.filter((p) => p.loggedIn !== null || p.id === prefs.provider).map((p) => ({ value: p.id, label: p.name })),
               // Kept checked so the choice that no longer works stays visible until another is made.
               ...(prefs.provider !== null && inUse === undefined ? [{ value: prefs.provider, label: `${prefs.provider}（不可用）` }] : []),
             ]}
