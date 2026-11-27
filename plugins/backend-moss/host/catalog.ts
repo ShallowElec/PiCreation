@@ -17,7 +17,7 @@ export interface CatalogFile {
 
 export interface CatalogItem {
   id: string
-  kind: Exclude<LibraryKind, 'engine'>
+  kind: Exclude<LibraryKind, 'engine' | 'node'>
   name: string
   note?: string
   recommended?: boolean

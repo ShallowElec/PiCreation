@@ -98,6 +98,8 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     read: () => ({ document: { nodes: {}, edges: {} }, rev: 0 }),
     effectOf: () => 'edit',
     agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
+    ask: async () => ({ action: 'unavailable' }),
+    name: (plugin) => plugin,
     processes: supervisor,
     // The environments the manifest declares, as built: one it does not declare is refused, as in the app.
     envs: {
@@ -177,6 +179,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
       },
     },
     gpu: gpuClient({ request, notify }).service,
+    ask: async (question) => (await request('ask', question)) === true,
     python: pythonClient(request).service,
     models: {
       dir: join(dataDir, 'models'),

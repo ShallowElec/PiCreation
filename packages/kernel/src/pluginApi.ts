@@ -27,6 +27,7 @@ import type { Topics } from './plugin-host/protocol'
 import { processSpecSchema, runSpecSchema, type ProcessOwner, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
+import type { AskAnswer, AskRequest } from './shared/ask'
 import { absolutePath } from './shared/rpc'
 
 export interface PluginCaller {
@@ -113,6 +114,10 @@ export interface PluginApiServices {
   envs: Pick<PythonEnvs, 'settled' | 'info' | 'python' | 'install' | 'derive'>
   /** Where plugins' downloads and requests (`context.net`) go, with the kernel's own. */
   net: Pick<Net, 'download' | 'fetch' | 'env' | 'resolve'>
+  /** Puts a question to the person at a page (`ask.ts`). */
+  ask(request: AskRequest, signal: AbortSignal): Promise<AskAnswer>
+  /** The name `plugin`'s manifest gives it, for the user. */
+  name(plugin: string): string
   /** Tells `plugin`'s process what one of its programs did, or how far one of its downloads got. */
   tell<T extends 'process.line' | 'process.state' | 'net.progress' | 'python.changed'>(plugin: string, topic: T, payload: Topics[T]): void
 }
@@ -120,6 +125,15 @@ export interface PluginApiServices {
 /** What a plugin's `register` says of a model file or folder, which it names by its full path. */
 const registeredSchema = toldSchema.extend({ path: absolutePath('模型位置') })
 /** A backend's report, whose shape is the plugin's word, as it was before the facade checked anything. */
+/** Text a plugin shows the person, one line of at most `max` characters, so it cannot break or reorder the card's lines. */
+const oneLine = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u)
+
 const report = <T>() => z.custom<T>((value) => typeof value === 'object' && value !== null && !Array.isArray(value))
 
 const seed = z
@@ -237,6 +251,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
   }
   /** Each plugin's GPU leases by the handle its process gave them, with how to call off the wait for one not given yet. */
   const leases = new Map<string, Map<string, { abort: AbortController; lease?: Lease }>>()
+  /** Each plugin's questions waiting for the person, called off when its process ends, as nobody waits for the answer. */
+  const asking = new Map<string, Set<AbortController>>()
   /** Each plugin's `context.net` transfers under way, by handle, and the files being downloaded. */
   const transfers = new Map<string, Map<string, AbortController>>()
   const downloading = new Set<string>()
@@ -287,6 +303,32 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         const outcome = s.agentTools.execute(id, call, command, args)
         if (!outcome) throw new PluginApiError('refused', '这次工具调用已经结束，或者不属于这个插件')
         return result(outcome)
+      },
+    },
+    // The plugin chooses only the words: who asks is the facade's, so a question cannot pass for the app's own, and only
+    // a page that may manage the machine is shown it, as a yes there reaches the machine.
+    ask: {
+      args: z.tuple([
+        z.strictObject({
+          title: oneLine(200),
+          message: oneLine(2000).optional(),
+          accept: oneLine(20),
+          decline: oneLine(20).optional(),
+          timeoutMs: z.int().positive().optional(),
+        }),
+      ]),
+      run: async ({ id }, [question]) => {
+        const own = asking.get(id) ?? new Set<AbortController>()
+        const abort = new AbortController()
+        asking.set(id, own.add(abort))
+        try {
+          const origin = { kind: 'plugin' as const, label: s.name(id) }
+          const answer = await s.ask({ ...question, origin, scope: 'manage' }, abort.signal)
+          return answer.action === 'accept'
+        } finally {
+          own.delete(abort)
+          if (own.size === 0 && asking.get(id) === own) asking.delete(id)
+        }
       },
     },
     'backends.catalog': {
@@ -517,6 +559,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     call: (caller, method, args) => api.call(caller, method, args),
     exited: (plugin) => {
       for (const abort of transfers.get(plugin)?.values() ?? []) abort.abort()
+      for (const abort of asking.get(plugin) ?? []) abort.abort()
       leases.delete(plugin)
       s.arbiter.exited(plugin)
     },

@@ -375,6 +375,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     read: () => ({ document: current().bus.document, rev: current().bus.rev }),
     effectOf: (command) => current().effectOf(command),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
+    ask: (request, signal) => asks.ask(request, signal),
     changed: (info) => {
       // A plugin's tools are offered while its process runs, which is what changed here, and edit_picture lists the
       // edit steps of the plugins turned on.

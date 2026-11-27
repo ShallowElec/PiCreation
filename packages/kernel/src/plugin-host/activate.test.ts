@@ -41,6 +41,7 @@ const context = (log: (line: string) => void): PluginContext => ({
     resolve: async (url) => url,
   },
   archive: { extract: async () => {} },
+  ask: async () => false,
   process: {
     supervise: () => {
       throw new Error('not used here')

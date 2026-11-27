@@ -28,7 +28,7 @@ export interface FakeComfy {
   /** By prompt id, what `/history/<id>` answers. */
   history: Record<string, unknown>
   queue: { queue_running: unknown[][]; queue_pending: unknown[][] }
-  /** `/object_info/<node>` answers. */
+  /** What `/object_info/<node>` answers for each node class; `/object_info` answers them all. */
   nodes: Record<string, unknown>
   /** What `/system_stats` answers. */
   stats: Record<string, unknown>
@@ -94,7 +94,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
       fake.before(r)
       const json = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
       const [, route, rest] = /^\/([^/]+)\/?(.*)$/.exec(r.path) ?? []
-      if (r.method === 'GET' && route === 'object_info') return json({ [rest!]: fake.nodes[rest!] })
+      if (r.method === 'GET' && route === 'object_info') return json(rest ? { [rest]: fake.nodes[rest] } : fake.nodes)
       if (r.method === 'GET' && route === 'history') return json(fake.history[rest!] ? { [rest!]: fake.history[rest!] } : {})
       if (r.method === 'GET' && route === 'queue') return json(fake.queue)
       if (r.method === 'GET' && route === 'system_stats') return json(fake.stats)

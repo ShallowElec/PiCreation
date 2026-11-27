@@ -4,9 +4,10 @@
  * app's queue, and models land in the app's model library, which also holds what the user imported.
  */
 
-export type LibraryKind = 'engine' | 'model' | 'text-encoder' | 'vae' | 'lora' | 'control'
+/** `node`: a pack of code the engine loads, such as a ComfyUI custom node pack. */
+export type LibraryKind = 'engine' | 'model' | 'text-encoder' | 'vae' | 'lora' | 'control' | 'node'
 
-/** One thing in the library: an engine build or a model file (or set of files) the backend knows of. */
+/** One thing in the library: an engine build, a model file (or set of files) or a node pack the backend knows of. */
 export interface LibraryItem {
   /** Unique in this library, and the id the app passes back to act on it. */
   id: string

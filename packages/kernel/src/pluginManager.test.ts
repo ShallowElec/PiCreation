@@ -203,6 +203,7 @@ async function start(
     },
     network: net,
     net: () => DEFAULT_NET,
+    ask: async () => ({ action: 'unavailable' }),
     execute: () => {
       throw new Error('no plugin here edits a document')
     },
