@@ -2,7 +2,7 @@ import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { dropOrder, editFrame, editShown, stepChecksKey, type StepKinds } from './EditLayer'
+import { cardShift, dropOrder, editFrame, editShown, letGo, stepChecksKey, type Drag, type StepKinds } from './EditLayer'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -54,6 +54,18 @@ it.each([
   ['back in its own place', 1, 110, [0, 1, 2]],
 ])('dropping a card %s puts it there', (_, from, x, order) => {
   expect(dropOrder([0, 100, 200], from, x)).toEqual(order)
+})
+
+/** Card `from` of three, 100 px apart, dragged by `dx` to before or after the others as `order` has it. */
+const dragged = (from: number, dx: number, order: number[]): Drag => ({ ids: '', from, dx, order, middles: [0, 100, 200], dropped: false })
+
+it.each([
+  ['let go without changing the order', dragged(1, 30, [0, 1, 2]), true],
+  ['cancelled', dragged(2, -160, [0, 2, 1]), false],
+])('a drag %s glides every card back to its place and sends nothing', (_, drag, drop) => {
+  const { drag: settling, order } = letGo(drag, drop)
+  expect(order).toBeNull()
+  expect([0, 1, 2].map((i) => cardShift(settling, i))).toEqual([0, 0, 0])
 })
 
 const file = (n: number) => `${String(n).repeat(64)}.png`

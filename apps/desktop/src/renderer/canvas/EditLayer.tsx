@@ -15,6 +15,7 @@ import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { BeforeAfter, CancelButton, IconButton, RunButton } from '../icons'
+import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
@@ -223,14 +224,36 @@ const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s)
  * A card being dragged along the timeline. `ids` is the order of the steps when it started, so the drag ends once the
  * order it dropped is in the document; `middles` are the cards' middles on screen then, which the others slide between.
  */
-interface Drag {
+export interface Drag {
   ids: string
   from: number
   dx: number
   order: number[]
   middles: number[]
-  /** Let go: the card glides into its place while the new order is on its way. */
+  /** Let go: the cards glide into their places, the new order on its way or the old one kept. */
   dropped: boolean
+}
+
+/**
+ * Where card `i` stands, in px from its place, during `drag`: the dragged one under the pointer, the others in their
+ * new places.
+ */
+export function cardShift(drag: Drag | null, i: number): number | undefined {
+  if (!drag) return undefined
+  const to = drag.middles[drag.order.indexOf(i)] ?? 0
+  const from = drag.middles[i] ?? 0
+  return i === drag.from && !drag.dropped ? drag.dx : to - from
+}
+
+/**
+ * Drag `last` as it settles once let go (`drop`) or cancelled: the order to send, null when nothing changed, and the
+ * cards gliding to their places, the new ones or, with nothing to send, their own.
+ */
+export function letGo(last: Drag, drop: boolean): { drag: Drag; order: number[] | null } {
+  const moved = drop && last.order.some((i, k) => i !== k)
+  return moved
+    ? { drag: { ...last, dropped: true }, order: last.order }
+    : { drag: { ...last, order: last.order.map((_, k) => k), dropped: true }, order: null }
 }
 
 function Timeline({
@@ -321,34 +344,46 @@ function Timeline({
       const last = now
       const steps = latest.current
       if (!last) return
-      // Unchanged, or reordered by someone else meanwhile, which the order dropped would undo.
-      if (!drop || last.order.every((i, k) => i === k) || orderOf(steps) !== ids) {
+      // Reordered by someone else meanwhile: the cards already stand in that order, which the one dropped would undo.
+      if (orderOf(steps) !== ids) {
         setDrag(null)
         return
       }
-      const dropped = { ...last, dropped: true }
-      setDrag(dropped)
-      // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
-      void act
-        .setSteps(
-          store,
-          id,
-          last.order.map((i) => steps[i]!),
-        )
-        .finally(() => setDrag((d) => (d === dropped ? null : d)))
+      const { drag: settling, order } = letGo(last, drop)
+      setDrag(settling)
+      const settled = () => setDrag((d) => (d === settling ? null : d))
+      if (order) {
+        // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
+        void act
+          .setSteps(
+            store,
+            id,
+            order.map((i) => steps[i]!),
+          )
+          .finally(settled)
+        return
+      }
+      // Nothing to send: the drag ends once the dragged card is back in its place. The others were there or glide back
+      // with it, in the same time; with motion off, or a card that never left, nothing glides.
+      const card = el.closest<HTMLElement>('.step-card')
+      if (!card || last.dx === 0 || motionOff()) {
+        settled()
+        return
+      }
+      const arrived = (t: TransitionEvent) => {
+        if (t.target !== card || t.propertyName !== 'transform') return
+        card.removeEventListener('transitionend', arrived)
+        card.removeEventListener('transitioncancel', arrived)
+        settled()
+      }
+      card.addEventListener('transitionend', arrived)
+      card.addEventListener('transitioncancel', arrived)
     }
     const up = end(true)
     const cancel = end(false)
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', cancel)
-  }
-  /** Where card `i` stands while a card is dragged: the dragged one under the pointer, the others in their new places. */
-  const shift = (i: number): number | undefined => {
-    if (!drag) return undefined
-    const to = drag.middles[drag.order.indexOf(i)] ?? 0
-    const from = drag.middles[i] ?? 0
-    return i === drag.from && !drag.dropped ? drag.dx : to - from
   }
   const remove = (sid: string) => {
     setSteps(
@@ -399,7 +434,7 @@ function Timeline({
                 else onStep(l.step.id)
               }}
               onDragStart={startDrag(i)}
-              shift={shift(i)}
+              shift={cardShift(drag, i)}
               lifted={drag?.from === i && !drag.dropped}
               onToggle={() => change(l.step.id, { on: !l.step.on })}
               onMove={(by) => move(l.step.id, by)}
