@@ -474,10 +474,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             'refused',
             'Not tidied: it would move pictures into or out of a frame. A frame too small to hold its pictures tidied must be made larger first.',
           )
-        // What a frame carries along moves too, so the write relies on where each moved picture was.
-        const moved = [...new Set([...items, ...moves.map((m) => m.id)])]
-        if (moves.length) write(ctx, 'node.move', { moves }, moved)
-        done.push(moves.length ? 'tidied' : 'already tidy')
+        // What a frame carries along is read with the frame: no read tool lists it all, and the bus refuses the move
+        // if the person changed any of it since the agent read the items. The agent has now seen where it went.
+        moveTo(moves, moves.length ? 'tidied' : 'already tidy')
+        ctx.handles.saw(
+          moves.map((m) => m.id),
+          ctx.session.bus.rev,
+        )
       }
       if (move) {
         const box = bounds(rects().map((r) => r.rect))!

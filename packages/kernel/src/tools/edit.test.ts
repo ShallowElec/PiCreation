@@ -102,18 +102,19 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  // What the read tools do for the edits: show each record and note that the agent has read it.
+  // What the read tools do for the edits: show each record and note that the agent has read it. Those `unread` are
+  // only named, as a frame's pictures are when it is folded or they are out of view.
   registry.register({
     name: 'look',
     title: '查看',
     description: 'Lists the pictures.',
     effect: 'read',
-    input: z.object({}),
+    input: z.object({ unread: z.array(z.string()).optional() }),
     source: 'builtin',
-    async run(_args, ctx) {
+    async run({ unread = [] }, ctx) {
       const all = Object.values(ctx.session.bus.document.nodes)
       ctx.handles.saw(
-        all.map((n) => n.id),
+        all.flatMap((n) => (unread.includes(n.id) ? [] : [n.id])),
         ctx.session.bus.rev,
       )
       return { text: all.map((n) => ctx.handles.of(n.type === FRAME ? 'f' : 'p', n.id)).join(' ') }
@@ -352,16 +353,27 @@ describe('edit tools', () => {
     ['pictures', ['p1', 'p2', 'p3'], (id) => ({ ids: [id.a!, id.b!, id.c!] })],
     ['what is in a frame given alone', ['f1'], (id) => ({ frame: id.f! })],
     ['pictures and a frame with what is in it', ['p1', 'p3', 'f1'], (id) => ({ ids: [id.a!, id.c!, id.f!] })],
-  ])('tidies %s to where the canvas tidies them', async (_, items, target) => {
+  ])('tidies %s to where the canvas tidies them, though the agent has read only the frame of what is in it', async (_, items, target) => {
     const { call, user } = await setup()
     const id = untidy(user)
-    await call('look', {})
+    await call('look', { unread: [id.d, id.e] })
     const before = doc()
     const moves = tidyMoves(before, target(id))!
     expect(moves.length).toBeGreaterThan(0)
     expect(await call('arrange', { items, tidy: true })).toEqual({ text: `${items.join(', ')}: tidied.` })
     const tidied = Object.fromEntries(moves.map((m) => [m.id, { ...before.nodes[m.id]!, position: m.position }]))
     expect(doc().nodes).toEqual({ ...before.nodes, ...tidied })
+  })
+
+  it('refuses to tidy a frame when the person has moved a picture in it since the agent looked', async () => {
+    const { call, user } = await setup()
+    const id = untidy(user)
+    await call('look', { unread: [id.d, id.e] })
+    user('node.move', { moves: [{ id: id.d, position: { x: 2550, y: 400 } }] })
+    const before = doc()
+    const result = await call('arrange', { items: ['f1'], tidy: true })
+    expect({ isError: result.isError, lookAgain: result.text.includes('Look at it again') }).toEqual({ isError: true, lookAgain: true })
+    expect(doc().nodes).toBe(before.nodes)
   })
 
   it('says a line was added when its strength is then refused', async () => {
