@@ -5,6 +5,7 @@
  * clicked is queued into the library. This is the way in where there is no site window, as in a browser. The icon by
  * the title pairs the browser extension with this kernel.
  */
+import type { RemoteState } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -100,20 +101,22 @@ export function SiteIcons({ sites }: { sites: readonly SiteShellRule[] }) {
 }
 
 /**
- * 连接浏览器扩展: the kernel's address as this page reaches it and a pairing code of scope `sites` for the extension to
- * be given, and the extensions paired, each to 断开. Only the shell makes a code, after asking natively; a browser has no
+ * 连接浏览器扩展: the kernel's address for the extension and a pairing code of scope `sites` for the extension to be
+ * given, and the extensions paired, each to 断开. Only the shell makes a code, after asking natively; a browser has no
  * button for it and shows the command that makes one on the kernel's machine.
  */
 export function ExtensionPairing({ security }: { security: Shell['security'] | undefined }) {
   const [devices, setDevices] = useState<Principal[]>([])
+  const [remote, setRemote] = useState<RemoteState | null>(null)
   const refresh = useCallback(() => void api.devices().then(setDevices, act.failed), [])
   useEffect(refresh, [refresh])
+  useEffect(() => void security?.remote().then(setRemote, act.failed), [security])
   const { code, clock, joined, start, clear } = usePairingCode(devices, refresh)
   const paired = devices.filter((d) => d.scopes.includes('sites'))
   return (
     <div className="extension">
       <p className="quiet">在扩展中填入内核地址和配对码</p>
-      <p className="path">{location.origin}</p>
+      <KernelAddress shell={!!security} remote={remote} />
       {!security ? (
         <p className="quiet">
           在运行内核的电脑上运行 <code>picreation-kernel pair --data &lt;数据文件夹&gt; --scopes sites --expires never</code> 生成配对码
@@ -144,6 +147,25 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
       ))}
     </div>
   )
+}
+
+/**
+ * The address the extension keeps with its token. The app's kernel listens on a port picked at each launch, so the page's
+ * own address stops working at the next one; the network listener's port is the one fixed, and it is reached on
+ * loopback when it listens on every address. A browser's page already uses the address it was given.
+ */
+export function KernelAddress({ shell, remote }: { shell: boolean; remote: RemoteState | null }) {
+  if (!shell || !remote) return <p className="path">{location.origin}</p>
+  if (!remote.enabled)
+    return (
+      <>
+        <p className="path">{location.origin}</p>
+        <p className="quiet">这个地址在应用每次启动后都会改变。开启「远程访问」后，改用它的固定端口</p>
+      </>
+    )
+  const host = remote.host === '0.0.0.0' || remote.host === '::' ? '127.0.0.1' : remote.host
+  const name = host.includes(':') ? `[${host}]` : host
+  return <p className="path">{`${remote.tls ? 'https' : 'http'}://${name}:${remote.port}`}</p>
 }
 
 /** A site rule carries no icon, so a site shows as the first letter of its name. */
