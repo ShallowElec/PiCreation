@@ -15,10 +15,10 @@ import type { KernelParts } from '../parts'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
-import { onHosts, type ModelDownloadResult, type SiteOffer, type SiteStep } from '../shared/sites'
+import { onHosts, type ModelDownloadResult, type SiteAnswer, type SiteOffer, type SiteStep } from '../shared/sites'
 import { inLibrary, reproduceExample, type ExampleParts } from '../sites/examples'
-import { captured, matchPage, mayDownload, shellRule, step, type KitOffer } from '../sites/kit'
-import type { SiteEntry } from '../sites/registry'
+import { captured, matchPage, mayDownload, shellRule, step, type KitOffer, type PageMatch } from '../sites/kit'
+import { siteHook, type SiteEntry } from '../sites/registry'
 import { siteReader } from '../sites/reader'
 
 const NONE = { none: true } as const
@@ -43,10 +43,22 @@ export function sitesRoutes({
   backends,
   settings,
   current,
-}: Pick<KernelParts, 'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current'>): Handlers<
-  typeof sitesCalls
-> {
+  logs,
+}: Pick<
+  KernelParts,
+  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'logs'
+>): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
+
+  /** The next step on `match` of `entry`'s site, its offer made by the site's hook when it has one. */
+  const stepOf = (entry: SiteEntry, match: PageMatch) => {
+    const hook = siteHook(
+      entry,
+      (...call) => plugins.invoke(...call),
+      (problem) => logs.add(entry.plugin, 'warn', problem),
+    )
+    return (answers: Record<string, SiteAnswer>) => step(entry.rule, match, answers, hook)
+  }
 
   /** The step as callers get it: an offer is kept to download from, its files without the URLs and paths it keeps. */
   function shown(next: SiteStep<KitOffer>): SiteStep {
@@ -78,7 +90,7 @@ export function sitesRoutes({
     )
     const entry = match && all.find((s) => s.rule.id === match.site)
     if (!match || !entry) return NONE
-    return shown(await drive(entry.rule, (answers) => step(entry.rule, match, answers), (await signIn(entry)) ?? {}))
+    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry)) ?? {}))
   }
 
   /**
@@ -133,7 +145,7 @@ export function sitesRoutes({
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
       const token = await signIn(entry)
-      const next = (given: typeof answers) => step(entry.rule, match, given)
+      const next = stepOf(entry, match)
       return shown(token ? await drive(entry.rule, next, token) : await next(answers))
     },
 

@@ -6,6 +6,7 @@ import type { EditStepRunner } from './editSteps'
 import type { ProcessService } from './process'
 import type { Json, ProviderHooks } from './provider'
 import type { PluginServices } from './services'
+import type { SiteHook } from './sites'
 
 /** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
 export type LogLevel = 'info' | 'warn' | 'error'
@@ -127,5 +128,12 @@ export interface PluginContext extends PluginServices {
   readonly agentTools: {
     /** Runs the agent tool the manifest declares under `contributes.agentTools` with this name; throws for any other name. */
     register(name: string, handler: AgentToolHandler): void
+  }
+  readonly sites: {
+    /**
+     * Makes the offers of site `site`, one of the plugin's own site files whose rule says `hook: true`; the kernel asks
+     * no other site's hook. Throws when the site already has one.
+     */
+    hook(site: string, hook: SiteHook): void
   }
 }

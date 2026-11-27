@@ -24,6 +24,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   exporters: { register: () => {} },
   importers: { register: () => {} },
   agentTools: { register: () => {} },
+  sites: { hook: () => {} },
   commands: { register: () => {} },
   document: { read: async () => ({ document: { nodes: {}, edges: {} }, rev: 0 }), execute: async () => null },
   handle: () => () => {},

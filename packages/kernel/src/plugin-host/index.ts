@@ -1,6 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
 // (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `importer:<id>`, `command:<id>`, `agentTool:<name>`,
-// `ui:<method>`) and to `gpu`, which every process has. The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
+// `site:<id>`, `ui:<method>`) and to `gpu`, which every process has. The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   AgentToolHandler,
   Backend,
@@ -24,6 +24,9 @@ import type {
   PluginContext,
   PluginModule,
   Progress,
+  SiteHook,
+  SiteOfferDraft,
+  SitePageMatch,
   StepCall,
   StepRunContext,
 } from '@picreation/plugin-api'
@@ -305,6 +308,15 @@ function agentToolTarget(target: string, handler: AgentToolHandler): TargetHandl
   }
 }
 
+/** Target `site:<id>`: `offer(answers, page, draft)`, which answers null for no offer. */
+function siteTarget(target: string, hook: SiteHook): TargetHandler {
+  return async (method, args) => {
+    if (method !== 'offer') throw unsupported(target, method)
+    const [answers, page, draft] = args as [Record<string, Json>, SitePageMatch, SiteOfferDraft | null]
+    return (await hook.offer(answers, page, draft)) ?? null
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
@@ -414,6 +426,14 @@ function contextFor(plugin: HostedPlugin): PluginContext {
         const target = `agentTool:${name}`
         if (targets.has(target)) throw new Error(`agent tool ${name} is already registered`)
         targets.set(target, agentToolTarget(target, handler))
+      },
+    },
+    sites: {
+      // The kernel asks only the hook of a site in the plugin's own files whose rule has `hook`, so another id is never called.
+      hook: (site, hook) => {
+        const target = `site:${site}`
+        if (targets.has(target)) throw new Error(`site ${site} already has a hook`)
+        targets.set(target, siteTarget(target, hook))
       },
     },
   }

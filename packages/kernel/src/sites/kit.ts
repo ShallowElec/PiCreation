@@ -6,12 +6,25 @@
  * data from a plugin and an answer comes from the network, so what they make is checked here in code whatever the rule
  * says: requests and files are https on the site's hosts, files stay inside the site's folder and are model files
  * (or, in a group of files that are one model, the configs and parts it needs), and hashes, sizes and kinds that are
- * not well formed are left out.
+ * not well formed are left out. A site's code hook, which makes an offer the rule cannot map, is held to the same
+ * checks: the rule's mapping and the hook each make a draft, and one function turns either into the offer.
  */
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
-import type { ImportedSettings, Json, ModelRef, Site, SiteCondition, SiteLookup, SitePage } from '@picreation/plugin-api'
+import type {
+  ImportedSettings,
+  Json,
+  ModelRef,
+  Site,
+  SiteCondition,
+  SiteFileDraft,
+  SiteLookup,
+  SiteOfferDraft,
+  SitePage,
+  SitePageMatch,
+} from '@picreation/plugin-api'
 import { first, render, select, TABLES } from '@picreation/provider-kit/template'
+import { z } from 'zod'
 import { kindSchema } from '../modelLibrary'
 import { MODEL_FORMATS } from '../shared/models'
 import { KernelError } from '../shared/rpc'
@@ -206,24 +219,23 @@ const holdsFor = async (condition: SiteCondition | undefined, item: unknown, var
 type OfferRule = NonNullable<SitePage['offer']>
 type FileRule = OfferRule['files']
 
-async function offeredFile(rule: Site, spec: FileRule, item: unknown, variables: Variables, ref: Record<string, string>, grouped: boolean) {
+/** A file as the rule's `files` maps one item; undefined when it has no name, address or path. */
+async function draftFile(spec: FileRule, item: unknown, variables: Variables): Promise<SiteFileDraft | undefined> {
   const name = await text(spec.name, variables)
-  const url = siteUrl(rule, await render(spec.url, variables))
-  const path = libraryPath(rule, await text(spec.path, variables), grouped)
-  if (!name || !url || !path) return undefined
+  const url = await render(spec.url, variables)
+  const path = await text(spec.path, variables)
+  if (!name || typeof url !== 'string' || !path) return undefined
+  const file: SiteFileDraft = { name, url, path, ref: await texts(spec.ref, variables) }
   const size = spec.size === undefined ? undefined : await render(spec.size, variables)
-  const sha256 = (await text(spec.sha256, variables))?.toLowerCase()
-  let kind: unknown
+  const sha256 = await text(spec.sha256, variables)
+  if (typeof size === 'number') file.size = size
+  if (sha256) file.sha256 = sha256
   for (const c of spec.kind ?? []) {
     if (!(await holdsFor(c.when, item, variables))) continue
-    kind = await render(c.value, variables)
+    const kind = await render(c.value, variables)
+    if (typeof kind === 'string') file.kind = kind as SiteFileDraft['kind']
     break
   }
-  const known = kindSchema.safeParse(kind)
-  const file: OfferedFile = { id: randomUUID(), name, url, path, ref: { ...ref, ...(await texts(spec.ref, variables)) } }
-  if (typeof size === 'number' && Number.isSafeInteger(size) && size >= 0) file.size = size
-  if (sha256 && /^[0-9a-f]{64}$/.test(sha256)) file.sha256 = sha256
-  if (known.success) file.kind = known.data
   return file
 }
 
@@ -371,68 +383,149 @@ async function makeExamples(spec: ExampleRule, variables: Variables): Promise<Ki
   return made
 }
 
-/** The offer the page's answers make; undefined when they do not name a model or its page is off the site. */
-async function makeOffer(
-  rule: Site,
-  page: SitePage,
-  offer: OfferRule,
-  match: PageMatch,
-  variables: Variables,
-): Promise<KitOffer | undefined> {
+/** What the rule's `offer` maps the answers to, before the kit's checks; null when they name no model. */
+async function mapped(offer: OfferRule, match: PageMatch, variables: Variables): Promise<SiteOfferDraft | null> {
   const name = await text(offer.card.name, variables)
-  const at = offer.page === undefined ? match.url : siteUrl(rule, await render(offer.page, variables))
-  if (!name || !at) return undefined
-  const card: KitOffer['card'] = { name }
+  const page = offer.page === undefined ? match.url : await render(offer.page, variables)
+  if (!name || typeof page !== 'string') return null
+  const card: SiteOfferDraft['card'] = { name }
   const cover = await text(offer.card.cover, variables)
   const base = await text(offer.card.coverBase, variables)
   const coverUrl = cover === undefined ? null : URL.parse(cover, base)
-  if (coverUrl?.protocol === 'https:') card.cover = coverUrl.href
+  if (coverUrl) card.cover = coverUrl.href
   const words = offer.card.triggerWords && (await render(offer.card.triggerWords as Json, variables))
-  const triggerWords = Array.isArray(words) ? words.flatMap((w) => (typeof w === 'string' && w.trim() ? [w.trim()] : [])) : []
-  if (triggerWords.length) card.triggerWords = triggerWords
+  if (Array.isArray(words)) card.triggerWords = words.filter((w) => typeof w === 'string')
   const licence = await text(offer.card.licence, variables)
   if (licence) card.licence = licence
   const notes = await text(offer.card.notes, variables)
   if (notes) card.notes = notes
-
-  const ref = await texts(offer.ref, variables)
   const spec = offer.files
-  const strategies = offer.groups ?? []
-  const files: OfferedFile[] = []
+  const files: SiteFileDraft[] = []
   for (const item of select(variables, spec.each)) {
     const scope = { ...variables, [spec.as]: item }
     if (!(await holdsFor(spec.where, item, scope))) continue
-    const file = await offeredFile(rule, spec, item, scope, ref, strategies.length > 0)
+    const file = await draftFile(spec, item, scope)
+    if (file) files.push(file)
+  }
+  const draft: SiteOfferDraft = { page, card, files, ref: await texts(offer.ref, variables), groups: offer.groups ?? [] }
+  const architecture = await text(offer.architecture, variables)
+  if (architecture) draft.architecture = architecture
+  const version = await text(offer.version, variables)
+  if (version) draft.version = version
+  return draft
+}
+
+/** A value of a draft that is not as it should be is left out, as a template with no value is. */
+const optional = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined)
+const words = z.string().trim().min(1)
+/** The entries that are text, trimmed, blanks left out; a hook's draft is not held to the types. */
+const strings = (value: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(value !== null && typeof value === 'object' ? value : {}).flatMap(([k, v]) =>
+      typeof v === 'string' && v.trim() ? [[k, v.trim()]] : [],
+    ),
+  )
+const fileDraft = z.object({
+  name: words,
+  url: z.string(),
+  path: words,
+  size: optional(z.number().int().nonnegative()),
+  sha256: optional(
+    z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[0-9a-f]{64}$/),
+  ),
+  kind: optional(kindSchema),
+  ref: z.unknown().optional(),
+})
+const offerDraft = z.object({
+  page: optional(z.string()),
+  version: optional(words),
+  architecture: optional(words),
+  ref: z.unknown().optional(),
+  card: z.object({
+    name: words,
+    cover: optional(z.string()),
+    triggerWords: optional(z.array(z.unknown())),
+    licence: optional(words),
+    notes: optional(words),
+  }),
+  files: z.array(z.unknown()).catch([]),
+  groups: z.array(z.enum(['diffusers', 'shards'])).catch([]),
+})
+
+/**
+ * The offer a draft makes, whether the rule mapped it or the site's hook made it; undefined when it names no model
+ * or its page is off the site. A file off the site, outside the site's folder or not one the offer can have is left
+ * out, as are malformed sizes, hashes and kinds.
+ */
+function checked(rule: Site, match: PageMatch, draft: unknown): KitOffer | undefined {
+  const read = offerDraft.safeParse(draft)
+  const at = read.success ? siteUrl(rule, read.data.page ?? match.url) : undefined
+  if (!read.success || !at) return undefined
+  const { data } = read
+  const card: KitOffer['card'] = { name: data.card.name }
+  const cover = URL.parse(data.card.cover ?? '')
+  if (cover?.protocol === 'https:') card.cover = cover.href
+  const triggerWords = (data.card.triggerWords ?? []).flatMap((w) => (typeof w === 'string' && w.trim() ? [w.trim()] : []))
+  if (triggerWords.length) card.triggerWords = triggerWords
+  if (data.card.licence) card.licence = data.card.licence
+  if (data.card.notes) card.notes = data.card.notes
+
+  const ref = strings(data.ref)
+  const strategies = data.groups
+  const files: OfferedFile[] = []
+  for (const given of data.files) {
+    const parsed = fileDraft.safeParse(given)
+    if (!parsed.success) continue
+    const { name, size, sha256, kind } = parsed.data
+    const url = siteUrl(rule, parsed.data.url)
+    const path = libraryPath(rule, parsed.data.path, strategies.length > 0)
     // Two files bound for one path would overwrite each other; the first keeps it.
-    if (file && !files.some((f) => f.path === file.path)) files.push(file)
+    if (!url || !path || files.some((f) => f.path === path)) continue
+    const file: OfferedFile = { id: randomUUID(), name, url, path, ref: { ...ref, ...strings(parsed.data.ref) } }
+    if (size !== undefined) file.size = size
+    if (sha256 !== undefined) file.sha256 = sha256
+    if (kind !== undefined) file.kind = kind
+    files.push(file)
   }
   const shards = strategies.includes('shards') ? shardGroups(files) : []
-  const groups = [...(strategies.includes('diffusers') ? diffusersGroups(rule, files, name) : []), ...shards]
+  const groups = [...(strategies.includes('diffusers') ? diffusersGroups(rule, files, card.name) : []), ...shards]
   // A part is no model on its own, so it comes only with its set.
   const parts = new Set(shards.flatMap((g) => g.files))
   const alone = files.filter((f) => isModelFile(f.path) && !parts.has(f))
   const made: KitOffer = { id: randomUUID(), site: rule.id, page: at, card, files: alone, groups, ref }
-  const architecture = await text(offer.architecture, variables)
-  if (architecture) made.architecture = architecture
-  const version = await text(offer.version, variables)
-  if (version) made.version = version
-  const examples = page.examples && (await makeExamples(page.examples, variables))
-  if (examples?.length) made.examples = examples
+  if (data.architecture) made.architecture = data.architecture
+  if (data.version) made.version = data.version
   return made
 }
+
+/**
+ * A site's code hook as the kit calls it, with the page's answers, the page and what the rule maps them to: the
+ * plugin's draft, unchecked, or null for none.
+ */
+export type HookCall = (answers: Record<string, Json>, page: SitePageMatch, draft: SiteOfferDraft | null) => Promise<unknown>
 
 const tooLarge = (body: unknown) => Buffer.byteLength(JSON.stringify(body) ?? '') > SITE_ANSWER_LIMIT
 
 /**
  * The next step on a matched page, from the answers so far (none at first): the requests whose `after` are all
- * answered, and once every request is, the offer. A failed answer, a request URL off the site, or answers that name
- * no model give none. A capture page gives capture at once: what it offers is what the site itself downloads there.
+ * answered, and once every request is, the offer, which the site's `hook`, when it has one, makes from the answers
+ * and the rule's draft. A failed answer, a request URL off the site, or answers that name no model give none. A
+ * capture page gives capture at once: what it offers is what the site itself downloads there.
  */
-export async function step(rule: Site, match: PageMatch, answers: Readonly<Record<string, SiteAnswer>>): Promise<SiteStep<KitOffer>> {
+export async function step(
+  rule: Site,
+  match: PageMatch,
+  answers: Readonly<Record<string, SiteAnswer>>,
+  hook?: HookCall,
+): Promise<SiteStep<KitOffer>> {
   const page = rule.pages.find((p) => p.id === match.page)
   if (match.site !== rule.id || !page) throw new Error(`${match.site} ${match.page} is not a page of site ${rule.id}`)
-  // The rule's schema gives a page without an offer `capture` and no requests.
-  if (!page.offer) return { capture: { page: match.url } }
+  // The rule's schema gives a capture page no requests.
+  if (page.capture) return { capture: { page: match.url } }
   const variables: Variables = {
     url: match.url,
     params: match.params,
@@ -441,8 +534,14 @@ export async function step(rule: Site, match: PageMatch, answers: Readonly<Recor
   }
   const next = await advance(rule, page, variables, answers)
   if (next) return next
-  const offer = await makeOffer(rule, page, page.offer, match, variables)
-  return offer ? { offer } : NONE
+  const draft = page.offer ? await mapped(page.offer, match, variables) : null
+  // The hook gets the answers alone, never what the requests were signed in with.
+  const bodies = Object.fromEntries(Object.keys(page.requests ?? {}).map((name) => [name, variables[name] as Json]))
+  const offer = checked(rule, match, hook ? await hook(bodies, { id: page.id, url: match.url, params: match.params }, draft) : draft)
+  if (!offer) return NONE
+  const examples = page.examples && (await makeExamples(page.examples, variables))
+  if (examples?.length) offer.examples = examples
+  return { offer }
 }
 
 /** A download a site started on one of its capture pages, as the library takes it. */

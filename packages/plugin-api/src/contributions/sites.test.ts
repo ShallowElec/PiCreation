@@ -28,6 +28,10 @@ describe('readSite', () => {
     expect(readSite(site({ pages: [page({ requests: chain(4) })] })).ok).toBe(true)
   })
 
+  it('accepts a page with neither an offer nor capture on a site whose hook makes its offers', () => {
+    expect(readSite(site({ hook: true, pages: [page({ offer: undefined })] })).ok).toBe(true)
+  })
+
   it.each([
     [
       'an after that names an unknown request',
