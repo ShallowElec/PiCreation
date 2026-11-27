@@ -20,7 +20,7 @@ Each checkpoint is a model whose id is its name in ComfyUI (`SD15/dreamshaper_8.
 
 ## Imported workflows
 
-Each `.json` file in the folders under the plugin's setting 工作流文件夹 that is a workflow in API format (saved from ComfyUI with Export (API)) is a model of its own, named after the file. A file saved in the editor's format, with `nodes` and `links`, is logged and left out. Before a run the workflow is filled in from the request, and the rest stays as the file has it, the model and the sampler's name included:
+Each `.json` file in the folders under the plugin's setting 工作流文件夹 that is a workflow in API format (saved from ComfyUI with Export (API)) is a model of its own, named after the file. A file saved in the editor's format, with `nodes` and `links`, is logged and left out as a model. Before a run the workflow is filled in from the request, and the rest stays as the file has it, the model and the sampler's name included:
 
 - Samplers are the nodes with a `positive` and a `negative` input taken from other nodes (KSampler, KSamplerAdvanced and the like). The node each takes `positive` from gets the description in its `text` input, the node it takes `negative` from what must not appear, when that node has a `text` input (CLIPTextEncode).
 - Each sampler's `seed` or `noise_seed`, `steps` and `cfg` are set where they are numbers, and with an input picture its `denoise` is the strength.
@@ -28,7 +28,9 @@ Each `.json` file in the folders under the plugin's setting 工作流文件夹 t
 - The first LoadImage, by node id, gets the input picture; the first LoadImageMask its mask. A workflow with a LoadImage offers redrawing, with a LoadImageMask also inpainting; any other offers text to image.
 - What it made is every picture its output nodes list: the ones saved (type `output`, SaveImage) when there are any, else the previews. PNG, JPEG and WebP are kept.
 
-The plugin does not look for the custom nodes a workflow needs: in a ComfyUI of the user's own, the user installs them there.
+## Node packs a workflow lacks
+
+When the server or the workflows change, the plugin reads every node class the server has (`GET /object_info`) and the classes each workflow file uses, those of files saved in the editor's format included, which are no models but say what they need: the classes of their subgraphs count, and the editor's own nodes (Note, MarkdownNote, Reroute, PrimitiveNode) and muted or bypassed ones do not. A model whose workflow lacks classes has the note 缺少节点：A、B — 在「设置 › 引擎」中安装, and a run of it fails with that text before anything is queued; on a ComfyUI of the user's own the note says to install them there. On the plugin's own ComfyUI each class lacking is matched to the Comfy Registry pack that provides it: the pack and version the editor recorded on the node (`properties.cnr_id` and `ver`, except ComfyUI's own `comfy-core`), else the pack `GET https://api.comfy.org/comfy-nodes/<class>/node` names, at its newest version, when neither the pack nor that version is deleted, banned, flagged, pending or deprecated. A pack found is kept by class in `comfyui/registry.json`; a class with none is looked up again when the server or the workflows change, and a lookup that failed when the user presses 检查更新. Each pack needed is a library item of kind `node`, 工作流「X」需要, listed under 节点包 in 设置 › 引擎 with the packs installed. Installing one first asks the user (`context.ask`) 安装节点包「<name>」<version>？, saying that a node pack is Python code that runs with their rights and naming its publisher on the Registry (`GET https://api.comfy.org/nodes/<id>`); only a yes installs it as above, and a no, no answer in time or no page to ask installs nothing. ComfyUI loads it when it starts again, once no run is under way; an installed pack is removed from the same list.
 
 ## Runs
 

@@ -4,6 +4,8 @@
  * load is a model that runs in a built-in workflow; each workflow the user exported in API format into one of the
  * folders in the settings is a model of its own, filled in from the request.
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
+ * The node classes a workflow uses that ComfyUI lacks are named on its model; for the plugin's own ComfyUI, the Comfy
+ * Registry packs that provide them are items of its library, installed once the user said yes to it.
  */
 import { randomInt } from 'node:crypto'
 import { open, readdir, readFile } from 'node:fs/promises'
@@ -17,6 +19,7 @@ import type {
   JobContext,
   JobState,
   Library,
+  LibraryItem,
   LogLevel,
   Made,
   ModelChoice,
@@ -26,7 +29,8 @@ import type {
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued } from './client.ts'
 import { ENV, Managed } from './managed.ts'
-import { builtIn, capabilitiesOf, fill, isGraph, type Asked, type Graph, type Uploaded } from './workflows.ts'
+import type { Nodes } from './nodes.ts'
+import { builtIn, capabilitiesOf, fill, isGraph, usesOf, type Asked, type Graph, type Uploaded, type Use } from './workflows.ts'
 
 const DEFAULT_URL = 'http://127.0.0.1:8188'
 /** How often ComfyUI is asked what it offers, so one started or given new models after the app is noticed. */
@@ -34,6 +38,9 @@ const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
 /** An imported workflow's model id is this, then its file's path. */
 const WORKFLOW = 'workflow:'
+/** A node pack's library item id is this, then its Registry id. */
+const PACK = 'node:'
+const notApi = (path: string) => `${basename(path)} 不是 API 格式的 ComfyUI 工作流：请在 ComfyUI 中用「导出（API）」保存`
 /**
  * The device types whose `torch_vram_total` in `/system_stats` is what torch reserves there; for `cpu` and `mps` it is
  * the machine's RAM, and under DirectML always 1 GiB, which measures nothing.
@@ -54,10 +61,26 @@ interface Offers {
   vaes: string[]
 }
 
+/** A workflow file in the folders: a model when it is in API format (with its capabilities), else only what it needs. */
 interface Workflow {
   path: string
   name: string
-  capabilities: Capability[]
+  uses: Use[]
+  capabilities?: Capability[]
+}
+
+/** What the workflows need of the ComfyUI at `base` that it lacks, worked out again only once either changed. */
+interface Needs {
+  key: string
+  base: string
+  /** It is the plugin's own ComfyUI, which packs can be installed into. */
+  managed: boolean
+  /** By workflow path, the node classes it uses that the server has not. */
+  missing: Map<string, string[]>
+  /** By node class missing, the Registry pack that provides it and the version to install. */
+  packs: Map<string, { id: string; name: string; version: string }>
+  /** The Registry could not be asked about some of them. */
+  unreached: boolean
 }
 
 /**
@@ -75,10 +98,13 @@ type Kept = Queued & { server: string; managed: boolean; seed: number }
 export type Runner = Library & {
   url(idle: boolean): Promise<string | null>
   file(folder: string, name: string): string | undefined
+  nodes: Pick<Nodes, 'state' | 'add' | 'remove' | 'find' | 'listing'>
 }
 
 /** What the backend needs of its plugin's context. */
-export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu'> & { log(message: string, level: LogLevel): void }
+export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask'> & { log(message: string, level: LogLevel): void }
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** A picture's type by its first bytes, and a PNG's size from its header; null for anything else. */
 async function outputOf(file: string, r: GenerateRequest): Promise<Output | null> {
@@ -94,9 +120,15 @@ async function outputOf(file: string, r: GenerateRequest): Promise<Output | null
 
 export class ComfyBackend implements Backend {
   readonly id = 'comfyui'
-  readonly library: Runner | undefined
+  /** The plugin's own ComfyUI's engines, and the node packs its workflows need or it has. */
+  readonly library: Library | undefined
+  readonly #runner: Runner | undefined
   readonly #host: Host
   readonly #listeners = new Set<() => void>()
+  readonly #libraryListeners = new Set<() => void>()
+  #needs: Needs | null = null
+  /** By Registry id, the packs being installed (what is being done) or whose install failed (why). */
+  readonly #installs = new Map<string, { note: string } | { problem: string }>()
   #offers: Offers | null = null
   /** The offers are the plugin's own ComfyUI's, whose model folders are the library's. */
   #managed = false
@@ -116,7 +148,33 @@ export class ComfyBackend implements Backend {
 
   constructor(host: Host, managed?: Runner, options: { freePollMs?: number; freeWaitMs?: number } = {}) {
     this.#host = host
-    this.library = managed
+    this.#runner = managed
+    this.library = managed && {
+      state: () => {
+        const own = managed.state()
+        return { ...own, items: [...own.items, ...this.#packItems()] }
+      },
+      onChange: (listener) => {
+        this.#libraryListeners.add(listener)
+        const off = managed.onChange(listener)
+        return () => {
+          off()
+          this.#libraryListeners.delete(listener)
+        }
+      },
+      download: (id) => (id.startsWith(PACK) ? void this.#install(id.slice(PACK.length)) : managed.download(id)),
+      // A pack's install is called off while it is asked about, from the question; after, it is done in one go.
+      cancel: (id) => {
+        if (!id.startsWith(PACK)) managed.cancel(id)
+      },
+      remove: (id) => (id.startsWith(PACK) ? this.#uninstall(id.slice(PACK.length)) : managed.remove(id)),
+      ...(managed.use ? { use: (id: string) => managed.use!(id) } : {}),
+      // Asks the Registry again about the classes it could not be asked about.
+      refresh: async () => {
+        if (this.#needs?.unreached) this.#needs = { ...this.#needs, key: '' }
+        await Promise.all([managed.refresh(), this.refresh()])
+      },
+    }
     this.#freePollMs = options.freePollMs ?? FREE_POLL_MS
     this.#freeWaitMs = options.freeWaitMs ?? FREE_WAIT_MS
     host.gpu.onReclaim(() => this.#free())
@@ -126,7 +184,7 @@ export class ComfyBackend implements Backend {
     const offers = this.#offers
     // Another ComfyUI's folders cannot be told from here, so its files stay unnamed.
     const file = (folder: string, name: string) => {
-      const path = this.#managed ? this.library?.file(folder, name) : undefined
+      const path = this.#managed ? this.#runner?.file(folder, name) : undefined
       return path === undefined ? {} : { file: path }
     }
     const models: ModelChoice[] = [
@@ -136,13 +194,11 @@ export class ComfyBackend implements Backend {
         tiers: [],
         ...file('checkpoints', name),
       })),
-      ...(offers ? this.#workflows : []).map((w) => ({
-        id: `${WORKFLOW}${w.path}`,
-        name: w.name,
-        note: '工作流',
-        tiers: [],
-        capabilities: w.capabilities,
-      })),
+      ...(offers ? this.#workflows : []).flatMap(({ path, name, capabilities }) =>
+        capabilities
+          ? [{ id: `${WORKFLOW}${path}`, name, note: this.#lacking(path, this.#needs) ?? '工作流', tiers: [], capabilities }]
+          : [],
+      ),
     ]
     const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
     return {
@@ -171,7 +227,7 @@ export class ComfyBackend implements Backend {
   /** The ComfyUI to use: the one at the address saved, else the managed one, started if need be, else the usual one. */
   async #address(saved: string | undefined, idle: boolean): Promise<{ url: string; managed: boolean }> {
     if (saved) return { url: saved, managed: false }
-    const managed = await this.library?.url(idle)
+    const managed = await this.#runner?.url(idle)
     return managed ? { url: managed, managed: true } : { url: DEFAULT_URL, managed: false }
   }
 
@@ -197,21 +253,181 @@ export class ComfyBackend implements Backend {
       offers = { checkpoints: checkpoints!, samplers: samplers!, schedulers: schedulers!, loras: loras!, vaes: vaes! }
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
-      if (!saved && this.library?.state().items.every((i) => i.state === 'available'))
+      if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
         problem = '未找到 ComfyUI：可在「设置 › 引擎」中安装由 PiCreation 运行的 ComfyUI，或在插件设置中填写已在运行的 ComfyUI 的地址'
     }
     const workflows = await this.#readWorkflows()
+    let needs: Needs | null = null
+    if (offers)
+      needs = await this.#need(comfy, workflows, managed).catch((error: unknown) => {
+        problem = message(error)
+        return null
+      })
     if (refresh !== this.#refreshes) return
     const before = JSON.stringify(this.catalog())
+    const packs = JSON.stringify(this.#packItems())
     this.#base = comfy.base
     this.#offers = offers
     this.#managed = managed
     this.#problem = problem
     this.#workflows = workflows
+    this.#needs = needs
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
+    if (JSON.stringify(this.#packItems()) !== packs) this.#libraryChanged()
   }
 
-  /** The API-format workflows in the folders the settings name; files that are not one are logged and left out. */
+  /**
+   * What `workflows` need of the ComfyUI `comfy` that it lacks: the node classes it has are read once for the server and
+   * the workflows' classes, and each class missing is matched to the pack the editor recorded for it, else, on the
+   * plugin's own ComfyUI, where packs can be installed, to the one the Registry knows.
+   */
+  async #need(comfy: Comfy, workflows: Workflow[], managed: boolean): Promise<Needs> {
+    const key = JSON.stringify([comfy.base, managed, workflows.map((w) => [w.path, w.uses])])
+    if (this.#needs?.key === key) return this.#needs
+    const classes = await comfy.classes(AbortSignal.timeout(LIST_TIMEOUT_MS))
+    const missing = new Map<string, string[]>()
+    const packs = new Map<string, { id: string; name: string; version: string }>()
+    for (const { path, uses } of workflows) {
+      const lacks = uses.filter((use) => !classes.has(use.type))
+      if (lacks.length)
+        missing.set(
+          path,
+          lacks.map((use) => use.type),
+        )
+      for (const { type, pack } of lacks) if (pack) packs.set(type, { ...pack, name: pack.id })
+    }
+    let unreached = false
+    const nodes = managed ? this.#runner?.nodes : undefined
+    const unknown = new Set([...missing.values()].flat().filter((type) => !packs.has(type)))
+    await Promise.all(
+      [...unknown].map(async (type) => {
+        const found = await nodes?.find(type).catch((error: unknown) => {
+          unreached = true
+          this.#host.log(`could not ask the Comfy Registry which pack has ${type}: ${message(error)}`, 'warn')
+          return null
+        })
+        if (found) packs.set(type, found)
+      }),
+    )
+    return { key, base: comfy.base, managed, missing, packs, unreached }
+  }
+
+  /** Why workflow `path` cannot run on the ComfyUI `needs` is about, and what to do: the node classes it lacks. */
+  #lacking(path: string, needs: Needs | null): string | undefined {
+    const types = needs?.missing.get(path)
+    if (!needs || !types?.length) return undefined
+    const unfound = types.filter((type) => !needs.packs.has(type))
+    const installed = new Set(this.#runner?.nodes.state().packs.map((p) => p.id))
+    const hint = !needs.managed
+      ? `请在 ${needs.base} 上的 ComfyUI 中安装`
+      : unfound.length && needs.unreached
+        ? '没能连上 Comfy Registry 查找节点包，可在「设置 › 引擎」中点「检查更新」重试'
+        : unfound.length
+          ? `Comfy Registry 上找不到提供 ${unfound.join('、')} 的节点包`
+          : types.every((type) => installed.has(needs.packs.get(type)!.id))
+            ? '节点包已安装，ComfyUI 重新启动后可用'
+            : '在「设置 › 引擎」中安装'
+    return `缺少节点：${types.join('、')} — ${hint}`
+  }
+
+  /**
+   * The node packs as library items: those installed, and on the plugin's own ComfyUI those its workflows need, with
+   * the workflows that need each.
+   */
+  #packItems(): LibraryItem[] {
+    const items = new Map<string, LibraryItem>()
+    for (const pack of this.#runner?.nodes.state().packs ?? []) {
+      const note = pack.version ?? pack.commit?.slice(0, 7)
+      items.set(pack.id, { id: `${PACK}${pack.id}`, kind: 'node', name: pack.name, ...(note ? { note } : {}), state: 'installed' })
+    }
+    if (this.#needs?.managed)
+      for (const [id, { name, workflows }] of this.#wanted())
+        if (!items.has(id))
+          items.set(id, {
+            id: `${PACK}${id}`,
+            kind: 'node',
+            name,
+            note: `工作流${workflows.map((w) => `「${w}」`).join('')}需要`,
+            state: 'available',
+          })
+    for (const [id, install] of this.#installs) {
+      const item = items.get(id)
+      if (item)
+        items.set(
+          id,
+          'problem' in install
+            ? { ...item, state: 'failed', problem: install.problem }
+            : { ...item, state: 'downloading', note: install.note },
+        )
+    }
+    return [...items.values()]
+  }
+
+  /** By Registry id, the packs the workflows need, at the version to install, with the workflows' names. */
+  #wanted(): Map<string, { name: string; version: string; workflows: string[] }> {
+    const wanted = new Map<string, { name: string; version: string; workflows: string[] }>()
+    const needs = this.#needs
+    for (const { path, name: workflow } of this.#workflows)
+      for (const type of needs?.missing.get(path) ?? []) {
+        const pack = needs!.packs.get(type)
+        if (!pack) continue
+        const entry = wanted.get(pack.id) ?? { name: pack.name, version: pack.version, workflows: [] }
+        if (!entry.workflows.includes(workflow)) entry.workflows.push(workflow)
+        wanted.set(pack.id, entry)
+      }
+    return wanted
+  }
+
+  #libraryChanged(): void {
+    for (const listener of this.#libraryListeners) listener()
+  }
+
+  /**
+   * Installs the pack `id` a workflow needs once the user said yes, as it is code that runs with their rights; no
+   * answer is a no. A failure shows on its item.
+   */
+  async #install(id: string): Promise<void> {
+    const nodes = this.#runner?.nodes
+    const wanted = this.#wanted().get(id)
+    const under = this.#installs.get(id)
+    if (!nodes || !wanted || (under && !('problem' in under))) return
+    const step = (note: string) => {
+      this.#installs.set(id, { note })
+      this.#libraryChanged()
+    }
+    try {
+      step('等待确认')
+      const { name, publisher } = await nodes.listing(id)
+      const yes = await this.#host.ask({
+        title: `安装节点包「${name}」${wanted.version}？`,
+        message: `节点包是 Python 代码，会以你的权限运行。来源：Comfy Registry${publisher ? `（发布者 ${publisher}）` : ''}`,
+        accept: '安装',
+        decline: '取消',
+      })
+      if (yes) {
+        step('正在安装')
+        await nodes.add({ source: 'registry', id, version: wanted.version })
+      }
+      this.#installs.delete(id)
+    } catch (error) {
+      this.#installs.set(id, { problem: message(error) })
+      this.#host.log(`node pack ${id} was not installed: ${message(error)}`, 'error')
+    }
+    this.#libraryChanged()
+    // ComfyUI loads the packs at start, so it is started again with them once no run uses it.
+    await this.refresh()
+  }
+
+  async #uninstall(id: string): Promise<void> {
+    await this.#runner?.nodes.remove(id)
+    this.#libraryChanged()
+    await this.refresh()
+  }
+
+  /**
+   * The workflow files in the folders the settings name: those in API format as models, those of the editor's for what
+   * they need only, which is logged; files that are neither are logged and left out.
+   */
   async #readWorkflows(): Promise<Workflow[]> {
     const skip = (path: string, why: string) => {
       if (this.#skipped.has(path)) return
@@ -227,11 +443,20 @@ export class ComfyBackend implements Backend {
       })
       for (const name of names.filter((n) => n.toLowerCase().endsWith('.json')).sort()) {
         const path = join(folder, name)
-        const graph = await this.#read(path).catch((error: unknown) => {
-          skip(path, error instanceof Error ? error.message : String(error))
-          return null
-        })
-        if (graph) found.push({ path, name: name.replace(/\.json$/i, ''), capabilities: capabilitiesOf(graph) })
+        const json = await readFile(path, 'utf8')
+          .then((text) => JSON.parse(text) as unknown)
+          .catch((error: unknown) => {
+            skip(path, message(error))
+            return undefined
+          })
+        if (json === undefined) continue
+        const workflow = { path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
+        if (isGraph(json)) found.push({ ...workflow, capabilities: capabilitiesOf(json) })
+        else {
+          skip(path, notApi(path))
+          // One saved from the editor is no model, but the packs it needs can be installed already.
+          if (workflow.uses.length) found.push(workflow)
+        }
       }
     }
     return found
@@ -239,8 +464,13 @@ export class ComfyBackend implements Backend {
 
   async #read(path: string): Promise<Graph> {
     const graph: unknown = JSON.parse(await readFile(path, 'utf8'))
-    if (!isGraph(graph)) throw new Error(`${basename(path)} 不是 API 格式的 ComfyUI 工作流：请在 ComfyUI 中用「导出（API）」保存`)
+    if (!isGraph(graph)) throw new Error(notApi(path))
     return graph
+  }
+
+  /** The imported workflow that is model `model`, if it is one. */
+  #workflowOf(model: string): Workflow | undefined {
+    return model.startsWith(WORKFLOW) ? this.#workflows.find((w) => w.capabilities && `${WORKFLOW}${w.path}` === model) : undefined
   }
 
   /**
@@ -248,7 +478,7 @@ export class ComfyBackend implements Backend {
    * pictures named as `upload` names them.
    */
   async #graph(r: GenerateRequest, seed: Asked['seed'], upload: (r: GenerateRequest) => Promise<Uploaded>): Promise<Graph> {
-    const workflow = r.model.startsWith(WORKFLOW) ? this.#workflows.find((w) => `${WORKFLOW}${w.path}` === r.model) : undefined
+    const workflow = this.#workflowOf(r.model)
     if (r.model.startsWith(WORKFLOW) && !workflow) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
     const uploaded = await upload(r)
     const asked = { ...r, seed }
@@ -338,6 +568,12 @@ export class ComfyBackend implements Backend {
     // queue with it. A workflow the server no longer has, because it restarted too, runs again from the start.
     const gone = kept?.managed && kept.server !== address.url
     if (gone) this.#host.log(`the ComfyUI ${kept.prompt} was queued on has started again since; running it again`, 'info')
+    const workflow = this.#workflowOf(r.model)
+    // Checked against the server it is about to go to: one started again since has the packs installed meanwhile.
+    if (workflow && (!kept || gone)) {
+      const lacking = this.#lacking(workflow.path, await this.#need(this.#comfy(address.url), this.#workflows, address.managed))
+      if (lacking) throw new Error(lacking)
+    }
     // What a workflow needs is not known before ComfyUI runs it, so every runtime that used the GPU before frees its memory.
     const lease = await this.#host.gpu.acquire({ label: basename(r.model), signal: job.signal })
     let images: Image[] | null
@@ -375,7 +611,10 @@ export class ComfyBackend implements Backend {
 export function activate(context: PluginContext): void {
   const log = (message: string, level: LogLevel) => context.log(message, level)
   const managed = new Managed({ ...context, log })
-  const backend = new ComfyBackend({ credentials: context.credentials, settings: context.settings, gpu: context.gpu, log }, managed)
+  const backend = new ComfyBackend(
+    { credentials: context.credentials, settings: context.settings, gpu: context.gpu, ask: (question) => context.ask(question), log },
+    managed,
+  )
   context.backends.register(backend)
   context.credentials.onChange(() => void backend.refresh())
   context.settings.onChange(() => void backend.refresh())

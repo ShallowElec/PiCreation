@@ -1,17 +1,23 @@
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localGpu } from '@picreation/kernel/testing'
-import type { JobContext, JobState, Progress } from '@picreation/plugin-api'
+import type { JobContext, JobState, PluginContext, Progress } from '@picreation/plugin-api'
 import { inputPicture, png, requestFor } from '@picreation/provider-kit/testing'
 import { fakeComfy, playsOut, type FakeComfy } from '../test/fakeComfy.ts'
 import { ComfyBackend, type Runner } from './index.ts'
+import type { Listed, NodePack, PackRef } from './nodes.ts'
 import type { Graph } from './workflows.ts'
+
+type Question = Parameters<PluginContext['ask']>[0]
 
 let fake: FakeComfy
 let logs: string[]
 let gpu = localGpu()
+/** What the backend asked the user, and the answer it gets. */
+let questions: Question[]
+let yes: boolean
 beforeEach(async () => {
   fake = await fakeComfy()
   gpu = localGpu()
@@ -20,9 +26,17 @@ beforeEach(async () => {
     KSampler: { input: { required: { sampler_name: [['euler', 'dpmpp_2m']], scheduler: ['COMBO', { options: ['normal', 'karras'] }] } } },
     LoraLoader: { input: { required: { lora_name: [['detail.safetensors']] } } },
     VAELoader: { input: { required: { vae_name: [['sdxl_vae.safetensors']] } } },
+    // The other nodes the workflows here use, which take nothing the tests read.
+    ...Object.fromEntries(
+      ['CLIPTextEncode', 'EmptyLatentImage', 'EmptySD3LatentImage', 'ImageScale', 'LoadImage', 'LoadImageMask', 'PreviewImage']
+        .concat(['SaveImage', 'SetLatentNoiseMask', 'VAEDecode', 'VAEEncode'])
+        .map((type) => [type, {}]),
+    ),
   }
   fake.files = { 'ComfyUI_temp_00001_.png': png(96, 64) }
   logs = []
+  questions = []
+  yes = false
 })
 afterEach(() => fake.close())
 
@@ -34,6 +48,10 @@ const backendOn = async (url: string | undefined, workflows: string[] = [], mana
       credentials: { get: (key) => (key === 'url' ? url : undefined), onChange: () => () => {} },
       settings: { get: (key) => (key === 'workflows' ? workflows : undefined), onChange: () => () => {} },
       gpu,
+      ask: async (question) => {
+        questions.push(question)
+        return yes
+      },
       log: (message) => logs.push(message),
     },
     managed,
@@ -43,15 +61,44 @@ const backendOn = async (url: string | undefined, workflows: string[] = [], mana
   return backend
 }
 
-/** The plugin's own ComfyUI as the backend sees it, running at the fake's address, and what each `url` call asked. */
-const ownComfy = () => {
+/**
+ * The node packs of the plugin's own ComfyUI as the backend sees them, over a Registry that has the packs `registry`
+ * lists by node class; what was added and removed.
+ */
+const packsOn = (registry: Record<string, Listed> = {}) => {
+  const added: PackRef[] = []
+  const removed: string[] = []
+  let installed: NodePack[] = []
+  const nodes: Runner['nodes'] = {
+    state: () => ({ packs: installed, profile: 'p' }),
+    add: async (ref) => {
+      if (ref.source !== 'registry') throw new Error('only Registry packs here')
+      added.push(ref)
+      installed = [
+        ...installed,
+        { id: ref.id, name: ref.id, source: 'registry', version: ref.version, url: '', sha256: '', requirements: [] },
+      ]
+    },
+    remove: async (id) => {
+      removed.push(id)
+      installed = installed.filter((p) => p.id !== id)
+    },
+    find: async (type) => registry[type] ?? null,
+    listing: async (id) => Object.values(registry).find((l) => l.id === id) ?? { id, name: id, version: '9.9.9', publisher: 'Kosinkadink' },
+  }
+  return { nodes, added, removed }
+}
+
+/** The plugin's own ComfyUI as the backend sees it, running at `address()`, and what each `url` call asked. */
+const ownComfy = (nodes = packsOn().nodes, address = () => fake.url) => {
   const asked: boolean[] = []
   const managed: Runner = {
     state: () => ({ items: [{ id: 'comfyui', kind: 'engine', name: 'ComfyUI', state: 'installed' }] }),
     url: async (run) => {
       asked.push(run)
-      return fake.url
+      return address()
     },
+    nodes,
     file: (folder, name) => (folder === 'checkpoints' && name.startsWith('SD15/') ? `/library/${name}` : undefined),
     onChange: () => () => {},
     download: () => {},
@@ -392,5 +439,102 @@ describe('the ComfyUI backend', () => {
     await backend.generate(await requestFor({ model: 'sd_xl_base_1.0.safetensors' }), job().context)
     await expect(gpu.free()).rejects.toThrow('没有释放显存')
     expect(gpu.reported()).toBe(7 * 2 ** 30)
+  })
+})
+
+describe('the node packs a workflow lacks', () => {
+  const VIDEO: Listed = { id: 'comfyui-videohelpersuite', name: 'ComfyUI-VideoHelperSuite', version: '1.7.9', publisher: 'Kosinkadink' }
+  /** WORKFLOW saving through VideoHelperSuite's node, which the fake ComfyUI has not. */
+  const API: Graph = { ...WORKFLOW, '9': { class_type: 'VHS_VideoCombine', inputs: { images: ['8', 0], frame_rate: 8 } } }
+  /** The same as ComfyUI's editor saves it, which records the pack and version each node came from. */
+  const EDITOR = {
+    nodes: [
+      { id: 3, type: 'KSampler', mode: 0, properties: { cnr_id: 'comfy-core', ver: '0.3.40' } },
+      { id: 9, type: 'VHS_VideoCombine', mode: 0, properties: { cnr_id: 'comfyui-videohelpersuite', ver: '1.7.4' } },
+      { id: 11, type: 'Note', mode: 0, properties: {} },
+      { id: 12, type: 'ImpactWildcardEncode', mode: 4, properties: { cnr_id: 'comfyui-impact-pack', ver: '8.0.0' } },
+    ],
+    links: [],
+  }
+
+  /** The backend on its own ComfyUI with `workflow` saved as Video.json, the packs it has, and the workflow's path. */
+  async function lacking(workflow: unknown, address?: () => string) {
+    const folder = await mkdtemp(join(tmpdir(), 'picreation-workflows-'))
+    const path = join(folder, 'Video.json')
+    await writeFile(path, JSON.stringify(workflow))
+    const packs = packsOn({ VHS_VideoCombine: VIDEO })
+    const backend = await backendOn(undefined, [folder], ownComfy(packs.nodes, address).managed)
+    return { backend, packs, model: `workflow:${path}` }
+  }
+
+  const packItems = (backend: ComfyBackend) => backend.library!.state().items.filter((i) => i.kind === 'node')
+
+  it.each([
+    ['API', API, { name: 'ComfyUI-VideoHelperSuite', version: '1.7.9' }],
+    // The editor's record is the version the workflow was made with, so the Registry is not asked; a bypassed node does not run.
+    ['editor', EDITOR, { name: 'comfyui-videohelpersuite', version: '1.7.4' }],
+  ])('offers the pack of a node class a workflow in %s format lacks, at the version to install', async (_, workflow, { name, version }) => {
+    const { backend, packs } = await lacking(workflow)
+    expect(packItems(backend)).toEqual([
+      { id: 'node:comfyui-videohelpersuite', kind: 'node', name, note: '工作流「Video」需要', state: 'available' },
+    ])
+    yes = true
+    backend.library!.download('node:comfyui-videohelpersuite')
+    await vi.waitFor(() => expect(packs.added).toEqual([{ source: 'registry', id: 'comfyui-videohelpersuite', version }]))
+  })
+
+  it('names what a workflow lacks on its model and runs nothing of it', async () => {
+    const { backend, model } = await lacking(API)
+    const note = '缺少节点：VHS_VideoCombine — 在「设置 › 引擎」中安装'
+    expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ note })
+    await expect(backend.generate(await requestFor({ model }), { ...job().context, credentials: {} })).rejects.toThrow(note)
+    expect(fake.queued).toEqual([])
+  })
+
+  it.each([
+    ['declines', false, []],
+    ['says yes', true, [{ source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' }]],
+  ])('asks before installing a pack, and installs it only when the user %s', async (_, answer, added) => {
+    const { backend, packs } = await lacking(API)
+    yes = answer
+    backend.library!.download('node:comfyui-videohelpersuite')
+    await vi.waitFor(() => expect(packItems(backend)[0]?.state).toBe(answer ? 'installed' : 'available'))
+    expect(questions).toEqual([
+      {
+        title: '安装节点包「ComfyUI-VideoHelperSuite」1.7.9？',
+        message: '节点包是 Python 代码，会以你的权限运行。来源：Comfy Registry（发布者 Kosinkadink）',
+        accept: '安装',
+        decline: '取消',
+      },
+    ])
+    expect(packs.added).toEqual(added)
+  })
+
+  it('runs the workflow once ComfyUI started again with the pack installed', async () => {
+    let address = fake.url
+    const { backend, model } = await lacking(API, () => address)
+    yes = true
+    backend.library!.download('node:comfyui-videohelpersuite')
+    await vi.waitFor(() => expect(packItems(backend)[0]?.state).toBe('installed'))
+    // Started again with the pack, the plugin's own ComfyUI answers on another port.
+    const restarted = await fakeComfy()
+    try {
+      Object.assign(restarted, { nodes: { ...fake.nodes, VHS_VideoCombine: {} }, files: fake.files })
+      restarted.play = playsOut(restarted, OUTPUT)
+      address = restarted.url
+      await backend.generate(await requestFor({ model }), { ...job().context, credentials: {} })
+      expect(nodes(restarted.queued[0]?.graph, 'VHS_VideoCombine')).toHaveLength(1)
+    } finally {
+      await restarted.close()
+    }
+  })
+
+  it('removes an installed pack from the same list', async () => {
+    const { backend, packs } = await lacking(API)
+    yes = true
+    backend.library!.download('node:comfyui-videohelpersuite')
+    await vi.waitFor(() => expect(packItems(backend)[0]?.state).toBe('installed'))
+    await backend.library!.remove('node:comfyui-videohelpersuite')
+    expect(packs.removed).toEqual(['comfyui-videohelpersuite'])
   })
 })

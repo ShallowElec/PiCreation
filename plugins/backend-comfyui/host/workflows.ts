@@ -1,6 +1,7 @@
 /**
  * Workflows in ComfyUI's API format (a map of node id to `{ class_type, inputs }`, an input taking another node's
- * output as `[node id, output index]`): the built-in one a checkpoint runs with, and filling in one the user imported.
+ * output as `[node id, output index]`): the built-in one a checkpoint runs with, and filling in one the user imported;
+ * and the node classes a workflow in that format or in the editor's needs.
  */
 import type { Capability, GenerateRequest } from '@picreation/plugin-api'
 
@@ -24,6 +25,51 @@ export function isGraph(json: unknown): json is Graph {
     nodes.length > 0 &&
     nodes.every((n) => typeof n === 'object' && n !== null && typeof n.class_type === 'string' && typeof n.inputs === 'object')
   )
+}
+
+/**
+ * A node class a workflow uses, and the Comfy Registry pack and version that made it, which ComfyUI's editor records
+ * on each node it saves (`properties.cnr_id` and `ver`).
+ */
+export interface Use {
+  type: string
+  pack?: { id: string; version: string }
+}
+
+/** Node types of ComfyUI's editor that run in it and never reach the server, so `/object_info` has none of them. */
+const EDITOR_ONLY = new Set(['Note', 'MarkdownNote', 'Reroute', 'PrimitiveNode'])
+/** The editor's modes of a node that the server never runs: muted (2) and bypassed (4). */
+const NOT_RUN = new Set([2, 4])
+/** The Registry id the editor gives ComfyUI's own nodes, which come with ComfyUI and no pack. */
+const CORE = 'comfy-core'
+
+interface EditorNode {
+  type?: unknown
+  mode?: unknown
+  properties?: { cnr_id?: unknown; ver?: unknown }
+}
+
+/**
+ * The node classes `json` uses, each once: a workflow in API format, or as ComfyUI's editor saves it, whose subgraphs'
+ * nodes count and whose subgraph nodes themselves do not, as they are no class of the server's. Null for anything else.
+ */
+export function usesOf(json: unknown): Use[] | null {
+  const found = new Map<string, Use>()
+  if (isGraph(json)) for (const node of Object.values(json)) found.set(node.class_type, { type: node.class_type })
+  else {
+    const editor = json as { nodes?: unknown; definitions?: { subgraphs?: { id?: unknown; nodes?: unknown }[] } } | null
+    if (typeof editor !== 'object' || editor === null || !Array.isArray(editor.nodes)) return null
+    const subgraphs = Array.isArray(editor.definitions?.subgraphs) ? editor.definitions.subgraphs : []
+    const inner = new Set(subgraphs.map((s) => s.id))
+    const nodes = [editor.nodes, ...subgraphs.map((s) => s.nodes)].flatMap((list) => (Array.isArray(list) ? (list as EditorNode[]) : []))
+    for (const { type, mode, properties } of nodes) {
+      if (typeof type !== 'string' || EDITOR_ONLY.has(type) || inner.has(type) || NOT_RUN.has(mode as number)) continue
+      const { cnr_id: id, ver: version } = properties ?? {}
+      const pack = typeof id === 'string' && id !== CORE && typeof version === 'string' ? { id, version } : undefined
+      if (!found.get(type)?.pack) found.set(type, { type, ...(pack ? { pack } : {}) })
+    }
+  }
+  return [...found.values()]
 }
 
 /**

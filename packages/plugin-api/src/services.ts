@@ -154,4 +154,11 @@ export interface PluginServices {
     /** Unpacks a .zip, .tar, .tar.gz or .tgz into `into`; entries that would land outside it are refused. */
     extract(archive: string, into: string): Promise<void>
   }
+  /**
+   * Asks the person at the app whether to go ahead with something the plugin is about to do on the machine, such as
+   * installing code, and waits; the app shows the plugin's name with it. Resolves true only on a yes: a question no page
+   * could show, that nobody answered within `timeoutMs` (5 minutes when left out), or that was declined is a no. One
+   * line each for the title and the message.
+   */
+  ask(question: { title: string; message?: string; accept: string; decline?: string; timeoutMs?: number }): Promise<boolean>
 }
