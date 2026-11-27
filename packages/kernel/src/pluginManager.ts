@@ -739,6 +739,10 @@ export class PluginManager {
     if (!found || !asked) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
     const { manifest } = found
     const shown = (all: CapabilityLine[]) => all.map((l) => ({ ...l, reason: plain(l.reason, 200) }))
+    // Credentials are kept by plugin id, so whatever plugin now has the id gets those saved before, such as a trial's key.
+    const keys = this.credentialsInfo(id)
+      .filter((c) => c.saved)
+      .map((c) => plain(c.title, 64))
     return {
       plugin: { id, name: plain(manifest.name, 64), version: manifest.version },
       capabilities: shown(capabilityLines(manifest.capabilities ?? {})),
@@ -747,6 +751,7 @@ export class PluginManager {
         ...(manifest.host ? ['代码插件以你的权限运行，不是沙箱'] : []),
         ...(manifest.capabilities?.ui ? ['插件界面在页面里运行，拥有与应用相同的全部权限，远程连接的每个浏览器也会运行它'] : []),
         ...(manifest.meta ? [`由 Agent 根据文档编写：${plain(manifest.meta.docs, 200)}`] : []),
+        ...(keys.length ? [`允许后，插件会拿到已保存的凭据：${keys.join('、')}`] : []),
         // Every install comes from a folder or an archive, which no catalog review saw.
         '未经目录审查',
       ],

@@ -1,9 +1,10 @@
 /**
  * The steps after `draft_provider` (provider.ts) of turning a platform's docs into a provider plugin: `trial_provider`
  * sends a draft's cheapest request once, with the key the person enters and their yes to what it costs, and
- * `propose_provider_install` writes the plugin and installs it waiting for the person's consent. That consent is no
- * question the agent can have asked: only the admin channel grants it, after the shell's native dialog or the CLI, and
- * `consented` then gives the plugin the key from the trial. Offered to the built-in agent only.
+ * `propose_provider_install` writes the plugin, installs it waiting for the person's consent and saves the key from the
+ * trial for it. That consent is no question the agent can have asked: only the admin channel grants it, after the
+ * shell's native dialog or the CLI. Offered to the built-in agent only, and only as a caller that holds `manage`, since
+ * both reach the owner's app: the key ends up in a plugin installed there.
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -164,6 +165,16 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
 const messageOf = (error: unknown): string =>
   error instanceof Error ? (error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message) : String(error)
 
+/**
+ * `text` with every value of `credentials` in it masked, as typed and as an address carries it: an error can hold the
+ * key, in a URL that signs in by query or in a platform's answer that echoes it, and what the model reads goes on to
+ * the transcript and its provider's logs.
+ */
+function masked(text: string, credentials: Credentials): string {
+  const values = Object.values(credentials).flatMap((v) => [v, encodeURIComponent(v), new URLSearchParams({ v }).toString().slice(2)])
+  return [...new Set(values)].filter(Boolean).reduce((t, v) => t.replaceAll(v, '••••'), text)
+}
+
 /** The ask fields of the credentials a trial needs, by `credentials.<name>`. An optional secret is left out. */
 function credentialFields({ credentials }: ProviderDraft): Record<string, AskField> {
   return Object.fromEntries(
@@ -222,12 +233,10 @@ interface TrialArgs {
   cap?: Cost
 }
 
-/** `trial_provider` and `propose_provider_install`, and what the kernel calls once the person allowed a plugin. */
+/** `trial_provider` and `propose_provider_install`. */
 export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialOptions) {
   /** The key each draft's trial worked with; a draft the conversation has moved on from takes it along. */
   const tried = new WeakMap<ProviderDraft, Credentials>()
-  /** The key each installed plugin gets once the person allows it, by plugin id. */
-  const waiting = new Map<string, Credentials>()
 
   const draftOf = (id: string): ProviderDraft => {
     const draft = drafts.get(id)
@@ -244,6 +253,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       'approves the cost first. Refused before anything is sent when the estimate is over cap. Returns the result ' +
       "picture, or the platform's error to fix the definition by.",
     effect: 'run',
+    // The key the person enters ends up in a plugin of the owner's app, so only a page that holds manage is asked for it.
+    manage: true,
     source: 'builtin',
     audience: ['builtin'],
     input: z.object({
@@ -299,6 +310,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           // Money spent cannot be taken back, so no key press says yes.
           danger: true,
           origin: { kind: 'provider', label: 'Agent' },
+          scope: 'manage',
           ...(ctx.client === undefined ? {} : { client: ctx.client }),
         },
         ctx.signal,
@@ -333,7 +345,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           const why =
             error instanceof DOMException && error.name === 'TimeoutError'
               ? `it did not finish in ${TRIAL_MS / 60_000} min`
-              : messageOf(error)
+              : masked(messageOf(error), credentials)
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
             `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,
@@ -366,8 +378,10 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     description:
       'Installs a draft whose trial worked as a provider plugin, switched off. It runs only once the person allows it ' +
       "in the app's own confirmation, which lists the hosts it reaches, the key it uses and its prices; you can neither " +
-      'give that consent nor ask for it. The key from the trial is set once they allow it.',
+      'give that consent nor ask for it. The key from the trial is saved for it.',
     effect: 'read',
+    // It installs a plugin into the owner's app and saves a key for it, as installPlugin and saveCredential need manage.
+    manage: true,
     source: 'builtin',
     audience: ['builtin'],
     input: z.object({
@@ -393,22 +407,16 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
-      waiting.set(plugin, credentials)
+      // Saved as it is installed: a plugin waiting for consent gets no process, so nothing reads the key before the
+      // person allows the plugin, and the vault keeps it across a restart. The consent dialog names the keys it gets.
+      for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value)
       return {
         text:
-          `Installed ${name} as plugin ${plugin}, switched off. It runs once the person allows it: in 设置 › 插件 the app ` +
-          'asks them in a dialog of its own. Tell them so; you cannot allow it yourself.',
+          `Installed ${name} as plugin ${plugin}, switched off, with the key from the trial saved for it. It runs once the ` +
+          'person allows it: in 设置 › 插件 the app asks them in a dialog of its own. Tell them so; you cannot allow it yourself.',
       }
     },
   } satisfies ToolDef<{ draft: string; name: string }>
 
-  /** Gives plugin `plugin`, which the person just allowed, the key its trial worked with, if it was written here. */
-  async function consented(plugin: string): Promise<void> {
-    const credentials = waiting.get(plugin)
-    if (!credentials) return
-    waiting.delete(plugin)
-    for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value)
-  }
-
-  return { trialProvider, proposeProviderInstall, consented }
+  return { trialProvider, proposeProviderInstall }
 }

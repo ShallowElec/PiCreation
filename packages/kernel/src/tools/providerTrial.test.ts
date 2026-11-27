@@ -11,6 +11,8 @@ import { Net } from '../net/service'
 import { Project } from '../project'
 import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
 import { DEFAULT_NET } from '../workspace'
+import { Grants } from '../permissions'
+import { Dispatcher, Plans } from './dispatcher'
 import { Handles } from './handles'
 import { Drafts, providerTools } from './provider'
 import { providerTrialTools } from './providerTrial'
@@ -42,7 +44,7 @@ const model = (id: string, more: Record<string, unknown> = {}) => ({
   ...more,
 })
 
-const definition = (models: unknown[]) => ({
+const definition = (models: unknown[], more: Record<string, unknown> = {}) => ({
   schemaVersion: 1,
   id: 'pix',
   baseUrl: 'https://api.pix.example/v1',
@@ -60,6 +62,7 @@ const definition = (models: unknown[]) => ({
     },
   },
   errors: { message: ['error.message'] },
+  ...more,
 })
 
 let dir: string
@@ -77,14 +80,15 @@ interface Sent {
 }
 
 /**
- * The tools over a fake internet of `pages`, a draft of `models` already kept as d1, and a person who answers the
- * trial's question with `answer`: their key and cap, or another action.
+ * The tools over a fake internet of `pages`, a draft of `models` already kept as d1, with `more` in its definition,
+ * and a person who answers the trial's question with `answer`: their key and cap, or another action.
  */
 async function setup(
   models: unknown[] = [model('pix-1')],
   pages = answers(),
   answer: AskValues | AskAnswer['action'] = { 'credentials.apiKey': 'sk-1', cap: 0.1 },
   taken = { plugins: [] as string[], backends: [] as string[] },
+  more: Record<string, unknown> = {},
 ) {
   const sent: Sent[] = []
   const fetcher: typeof fetch = async (input, init) => {
@@ -93,7 +97,8 @@ async function setup(
     const headers = new Headers(init?.headers)
     const body = init?.body instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(init.body)) : undefined
     sent.push({ url, ...(headers.has('authorization') ? { authorization: headers.get('authorization') ?? '' } : {}), json: body })
-    return pages[url]?.() ?? new Response('', { status: 404 })
+    // A definition that signs in by query adds the key to the address, which the pages are not listed by.
+    return (pages[url] ?? pages[url.split('?')[0] ?? ''])?.() ?? new Response('', { status: 404 })
   }
   const net = new Net({
     rules: async () => compile([]),
@@ -131,7 +136,7 @@ async function setup(
   })
   const drafted = await docs.draftProvider.run(
     docs.draftProvider.input.parse({
-      definition: definition(models),
+      definition: definition(models, more),
       credentials: { apiKey: { type: 'secret', title: 'API 密钥' } },
       hosts: ['cdn.pix.example'],
       docsUrl: 'https://docs.pix.example/api',
@@ -226,6 +231,7 @@ describe('trial_provider', () => {
         title: 'Agent 想试用平台「pix」一次',
         accept: '试用一次',
         danger: true,
+        scope: 'manage',
         client: 'tab-1',
         fields: {
           'credentials.apiKey': { type: 'secret', title: 'API 密钥' },
@@ -278,6 +284,33 @@ describe('trial_provider', () => {
     expect(result).toMatchObject({ isError: true, text: expect.stringContaining('size must be one of 1:1, 16:9') })
     expect(result.spent).toBeUndefined()
   })
+
+  const KEY = 'sk-live-7f3a9'
+  it.each([
+    [
+      'the address of a result on plain http, signed in by query',
+      { [SUBMIT]: () => Response.json({ images: [{ url: 'http://api.pix.example/out.png' }] }) },
+      {
+        auth: { query: 'key', value: '{{credentials.apiKey}}' },
+        operations: {
+          image: { submit: { url: 'images', json: { prompt: '{{prompt}}' } }, outputs: { list: 'images[]', url: 'url', auth: true } },
+        },
+      },
+      'http://api.pix.example/out.png?key=••••',
+    ],
+    [
+      'the platform echoing the key in its error',
+      { [SUBMIT]: () => Response.json({ error: { message: `Invalid API key ${KEY}` } }, { status: 400 }) },
+      {},
+      'Invalid API key ••••',
+    ],
+  ])('keeps the key out of what a failed trial says, as in %s', async (_, pages, more, shown) => {
+    const { trial } = await setup(undefined, pages, { 'credentials.apiKey': KEY, cap: 0.1 }, undefined, more)
+    const result = await trial()
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain(shown)
+    expect(result.text).not.toContain(KEY)
+  })
 })
 
 describe('propose_provider_install', () => {
@@ -326,17 +359,44 @@ describe('propose_provider_install', () => {
     expect(registered).toEqual([{ backend: 'pix' }])
   })
 
-  it('sets the key from the trial only once the person allows the plugin', async () => {
-    const { trial, install, saved, tools } = await setup()
+  it('saves the key the trial worked with for the plugin it installs', async () => {
+    const { trial, install, saved } = await setup()
     await trial()
-    await install()
-    // Until the admin channel says the person allowed it, nothing is set, whatever else happens.
-    await tools.consented('agent.other')
     expect(saved).toEqual([])
-    await tools.consented('agent.pix')
+    await install()
     expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1']])
   })
 })
+
+it.each(['trial_provider', 'propose_provider_install'])(
+  'refuses %s to a caller without manage before asking or sending anything',
+  async (name) => {
+    const { tools, questions, sent } = await setup()
+    const registry = new ToolRegistry()
+    registry.register(tools.trialProvider)
+    registry.register(tools.proposeProviderInstall)
+    const dispatcher = new Dispatcher({
+      registry,
+      session: () => expect.fail('a refused call reads no project'),
+      grants: new Grants(),
+      plans: new Plans(),
+      spend: { run: () => expect.fail('a refused call spends nothing') },
+      ask: () => expect.fail('a refused call asks nothing'),
+      error: (message) => expect.fail(message),
+      newId: () => 'turn',
+    })
+    const caller = {
+      actor: 'agent:a' as const,
+      turn: 't1',
+      client: 'tab-1',
+      signal: new AbortController().signal,
+      progress: () => undefined,
+    }
+    const result = await dispatcher.call(name, { draft: 'd1', name: 'Pix AI' }, caller, { audience: 'builtin', tier: 'run' })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('may not do') })
+    expect({ questions, sent }).toEqual({ questions: [], sent: [] })
+  },
+)
 
 it('offers the trial and the install to the built-in agent only', async () => {
   const { tools } = await setup()

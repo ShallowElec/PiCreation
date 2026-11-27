@@ -83,8 +83,6 @@ export interface KernelParts {
   tools: ToolRegistry
   /** Where every tool call passes, held to what its caller may do. */
   dispatcher: Dispatcher
-  /** The provider plugins agents draft; told when the person allows one, which then gets the key from its trial. */
-  generatedProviders: { consented(plugin: string): Promise<void> }
   net(): NetSettings
   /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
   proxyChanged(proxy: string): void

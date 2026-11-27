@@ -524,7 +524,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     tools,
     dispatcher,
-    generatedProviders,
     net,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
     network,

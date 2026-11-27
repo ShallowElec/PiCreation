@@ -543,6 +543,38 @@ describe('PluginManager', () => {
       expect(plugins.pending('acme.tool').notices).toContain('由 Agent 根据文档编写：https://docs.example.com/api')
     })
 
+    /** Plugin `acme.tool` declaring an API key, with host code that answers `key` with the one it was given. */
+    async function keyed(): Promise<string> {
+      const at = await source('1.0.0', NET)
+      const manifest = JSON.parse(await readFile(join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
+      const contributes = { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
+      await writeFile(join(at, 'manifest.json'), JSON.stringify({ ...manifest, contributes }))
+      await writeFile(
+        join(at, 'host.mjs'),
+        `export function activate(context) { context.handle('key', () => context.credentials.get('apiKey')) }`,
+      )
+      return at
+    }
+
+    it('a key saved while a plugin waits for consent reaches it once allowed, and not before', async () => {
+      const { plugins } = await start({})
+      await plugins.install(await keyed(), { written: true })
+      await plugins.saveCredential('acme.tool', 'apiKey', 'sk-1')
+      expect(plugins.credentialsInfo('acme.tool')).toMatchObject([{ key: 'apiKey', saved: true }])
+      expect(plugins.running('acme.tool')).toBe(false)
+      await plugins.consent('acme.tool')
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      expect(await plugins.pluginCall('acme.tool', 'key', [])).toBe('sk-1')
+    })
+
+    it('what the user reads before allowing a plugin names the saved keys it will get', async () => {
+      const { plugins } = await start({})
+      await plugins.install(await keyed(), { written: true })
+      expect(plugins.pending('acme.tool').notices).not.toContain('允许后，插件会拿到已保存的凭据：API 密钥')
+      await plugins.saveCredential('acme.tool', 'apiKey', 'sk-1')
+      expect(plugins.pending('acme.tool').notices).toContain('允许后，插件会拿到已保存的凭据：API 密钥')
+    })
+
     it.each([
       ['built in', (plugins: string) => ({ builtIn: plugins, pluginDirs: [] })],
       ['in a --plugins folder', (plugins: string) => ({ pluginDirs: [plugins] })],
