@@ -365,6 +365,18 @@ describe('edit tools', () => {
     expect(doc().nodes).toEqual({ ...before.nodes, ...tidied })
   })
 
+  it('refuses to tidy a frame whose pictures, tidied, would not fit in it, and moves nothing', async () => {
+    const { call, user } = await setup()
+    const id = untidy(user)
+    // Too narrow for the two side by side, too short for one under the other.
+    user('node.move', { moves: [{ id: id.d, position: { x: 2150, y: 150 } }] })
+    user('node.setParams', { id: id.f, params: { w: 600, h: 460 } })
+    await call('look', {})
+    const before = doc()
+    expect(await call('arrange', { items: ['f1'], tidy: true })).toEqual({ isError: true, text: expect.stringContaining('Not tidied') })
+    expect(doc().nodes).toBe(before.nodes)
+  })
+
   it('refuses to tidy a frame when the person has moved a picture in it since the agent looked', async () => {
     const { call, user } = await setup()
     const id = untidy(user)
