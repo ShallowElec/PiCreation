@@ -1,0 +1,116 @@
+import type { NodeRecord } from '@picreation/core'
+import { defaultRecipe, IMAGE, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { expect, it } from 'vitest'
+import { search } from './search'
+
+/** A day of November 2026 in local time; the 26th is a Thursday. */
+const on = (day: number, hour = 12) => new Date(2026, 10, day, hour).getTime()
+const NOW = on(26, 15)
+const MODELS = [
+  { id: 'flux-dev', name: 'FLUX.1 Dev' },
+  { id: 'moss-image', name: 'MOSS 图像' },
+]
+
+const recipe = (prompt: string, o: { model?: string; negative?: string } = {}): Recipe => ({
+  ...defaultRecipe(
+    { model: o.model ?? 'moss-image', tier: '', width: 512, height: 512, count: 1 },
+    { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+    prompt,
+  ),
+  negative: o.negative ?? '',
+})
+
+const run = (r: Recipe, seed: number, at?: number, liked?: boolean): Result => ({
+  asset: `${'a'.repeat(64)}.png`,
+  width: 512,
+  height: 512,
+  made: { recipe: r, inputs: [], seed, ...(at === undefined ? {} : { at }) },
+  ...(liked ? { liked } : {}),
+})
+
+const picture = (id: string, r: Recipe, results: Result[], name = id): NodeRecord => ({
+  id,
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: { name, recipe: r, results, current: Math.max(0, results.length - 1), size: 260 },
+})
+
+const lighthouse = recipe('海边的灯塔，黄昏')
+const forest = recipe('misty forest at dawn', { model: 'flux-dev', negative: 'blurry' })
+const cabin = recipe('Forest cabin')
+const DOC = {
+  nodes: Object.fromEntries(
+    [
+      picture('lighthouse', lighthouse, [run(lighthouse, 41, on(26, 9)), run(lighthouse, 42, on(26, 10), true)], '灯塔'),
+      picture('forest', forest, [run(forest, 7, on(25))]),
+      // Made before results kept when they were made.
+      picture('cabin', cabin, [run(cabin, 42)]),
+      picture('monday', recipe('river'), [run(recipe('river'), 3, on(23, 8))]),
+      picture('friday', recipe('mountain'), [run(recipe('mountain'), 5, on(20))]),
+    ].map((n) => [n.id, n]),
+  ),
+}
+const found = (query: string) => search(query, { doc: DOC, models: MODELS, now: NOW }).map((h) => h.node)
+
+it.each<[string, string[]]>([
+  ['海边', ['lighthouse']],
+  ['灯塔', ['lighthouse']],
+  ['ＦＯＲＥＳＴ', ['cabin', 'forest']],
+  ['blurry', ['forest']],
+  ['misty dawn', ['forest']],
+  ['misty cabin', []],
+  ['seed:42', ['cabin', 'lighthouse']],
+  ['种子：42', ['cabin', 'lighthouse']],
+  ['seed:abc', []],
+  ['model:flux', ['forest']],
+  ['模型:dev', ['forest']],
+  ['model:"flux.1 dev"', ['forest']],
+  ['date:今天', ['lighthouse']],
+  ['日期:昨天', ['forest']],
+  ['date:本周', ['forest', 'lighthouse', 'monday']],
+  ['date:2026-11-20', ['friday']],
+  ['date:2026-11-23..2026-11-20', ['friday', 'monday']],
+  ['date:2026-02-30', []],
+  ['date:soon', []],
+  ['喜欢', ['lighthouse']],
+  ['liked', ['lighthouse']],
+  ['"liked"', []],
+  // A filter is met by one result with every other filter and word, not by several between them.
+  ['seed:41 liked', []],
+  ['forest seed:7', ['forest']],
+  // A key not finished yet asks nothing.
+  ['forest seed:', ['cabin', 'forest']],
+  ['seed:', []],
+  ['  ', []],
+])('the query %j finds %j', (query, ids) => {
+  expect(found(query).sort()).toEqual(ids)
+})
+
+it('ranks a word at the start of a field before one on its own before one inside another, then the newest', () => {
+  const r = (prompt: string) => recipe(prompt)
+  const doc = {
+    nodes: Object.fromEntries(
+      [
+        picture('inside', r('rainforest'), [run(r('rainforest'), 1, on(26))]),
+        picture('own', r('misty forest'), [run(r('misty forest'), 1, on(26))]),
+        picture('startOld', r('forest path'), [run(r('forest path'), 1, on(20))]),
+        picture('startNew', r('forest lake'), [run(r('forest lake'), 1, on(25))]),
+      ].map((n) => [n.id, n]),
+    ),
+  }
+  expect(search('forest', { doc, models: [], now: NOW }).map((h) => h.node)).toEqual(['startNew', 'startOld', 'own', 'inside'])
+})
+
+it('never finds a result made before results kept their time by a date, however wide', () => {
+  expect(found('date:2000-01-01..2100-01-01')).not.toContain('cabin')
+})
+
+it('says which result matched and where', () => {
+  const [seed] = search('seed:41', { doc: DOC, models: MODELS, now: NOW })
+  expect(seed).toMatchObject({ node: 'lighthouse', result: 0, why: '种子：41' })
+  const [text] = search('dawn model:flux', { doc: DOC, models: MODELS, now: NOW })
+  expect(text?.why).toBe('描述：…st at dawn · 模型：FLUX.1 Dev')
+  // Named by its description, it says the description, not the name the list shows anyway.
+  const [named] = search('mountain', { doc: DOC, models: MODELS, now: NOW })
+  expect(named?.why).toBe('描述：mountain')
+})

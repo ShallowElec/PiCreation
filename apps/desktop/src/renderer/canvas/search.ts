@@ -1,0 +1,227 @@
+/**
+ * Finding pictures again by what they were made from. A query is words, all of which a picture's name, description or
+ * negative must hold, and filters a run must meet: `模型:` (`model:`) part of the model's name or id, `种子:` (`seed:`)
+ * the exact seed, `日期:` (`date:`) 今天, 昨天, 本周, a day `2026-11-26` or days `2026-11-01..2026-11-26`, and `喜欢`
+ * (`liked`). Filters and words are met together by one result, or by the picture's own recipe. Full-width characters
+ * count as their half-width forms, so `种子：４２` is `seed:42`, and a word in quotes is only a word.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import type { ModelChoice } from '@picreation/plugin-api'
+import { readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+
+export interface Hit {
+  node: string
+  /** The result that matched best; absent when it was the picture's own recipe. */
+  result?: number
+  score: number
+  /** Where it matched, as the list of hits says it: `描述：…海边的灯塔…`. */
+  why: string
+}
+
+type Filter =
+  | { kind: 'model'; text: string }
+  /** null for a seed that is not a number, which nothing has. */
+  | { kind: 'seed'; seed: number | null }
+  /** From and to, half-open, in ms since the epoch; null for a date that cannot be read, which nothing was made on. */
+  | { kind: 'date'; range: [number, number] | null }
+  | { kind: 'liked' }
+
+const KEYS = new Map<string, 'model' | 'seed' | 'date'>([
+  ['模型', 'model'],
+  ['model', 'model'],
+  ['种子', 'seed'],
+  ['seed', 'seed'],
+  ['日期', 'date'],
+  ['date', 'date'],
+])
+const LIKED = new Set(['喜欢', 'liked'])
+
+/** Matched without case and with full-width forms as half-width ones. */
+const fold = (text: string) => text.normalize('NFKC').toLowerCase()
+
+/**
+ * Local midnight of the day `days` after the one of `at`, counted by the calendar: a day across a change of the clocks
+ * is not 24 hours long.
+ */
+const midnight = (at: number, days = 0) => {
+  const d = new Date(at)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime()
+}
+
+/** A `YYYY-MM-DD` day's midnight, or null when it is not a day of the calendar, such as 2026-02-30. */
+function day(text: string): number | null {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text)
+  if (!m) return null
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  const at = new Date(y, mo - 1, d)
+  return at.getFullYear() === y && at.getMonth() === mo - 1 && at.getDate() === d ? at.getTime() : null
+}
+
+function dates(text: string, now: number): Filter {
+  const today = midnight(now)
+  if (text === '今天') return { kind: 'date', range: [today, midnight(now, 1)] }
+  if (text === '昨天') return { kind: 'date', range: [midnight(now, -1), today] }
+  // From Monday, as the week starts on a Chinese calendar.
+  if (text === '本周') return { kind: 'date', range: [midnight(now, -((new Date(now).getDay() + 6) % 7)), midnight(now, 1)] }
+  const [a, b = a, ...more] = text.split('..').map(day)
+  if (a == null || b == null || more.length) return { kind: 'date', range: null }
+  const [first, last] = a <= b ? [a, b] : [b, a]
+  return { kind: 'date', range: [first, midnight(last, 1)] }
+}
+
+/** The query's words and filters. A key with nothing after it yet, as while typing `seed:`, asks nothing. */
+function parse(query: string, now: number): { words: string[]; filters: Filter[] } {
+  const words: string[] = []
+  const filters: Filter[] = []
+  for (const token of fold(query).match(/"[^"]*"?|[^\s"]+(?:"[^"]*"?)?/g) ?? []) {
+    const quoted = token.startsWith('"')
+    const bare = token.replaceAll('"', '')
+    if (!quoted && LIKED.has(bare)) {
+      filters.push({ kind: 'liked' })
+      continue
+    }
+    const colon = token.indexOf(':')
+    const kind = !quoted && colon > 0 ? KEYS.get(token.slice(0, colon)) : undefined
+    const value = token.slice(colon + 1).replaceAll('"', '')
+    if (!kind) {
+      if (bare) words.push(bare)
+    } else if (value) {
+      filters.push(
+        kind === 'model'
+          ? { kind, text: value }
+          : kind === 'seed'
+            ? { kind, seed: /^\d+$/.test(value) ? Number(value) : null }
+            : dates(value, now),
+      )
+    }
+  }
+  return { words, filters }
+}
+
+/** What a run of the picture, or its own recipe, gives to match against. */
+interface Facet {
+  result?: number
+  recipe: Recipe | null
+  seed?: number | undefined
+  at?: number | undefined
+  liked: boolean
+}
+
+function facets(p: ImageParams): Facet[] {
+  const own: Facet = { recipe: p.recipe, seed: p.recipe?.seed ?? undefined, liked: false }
+  return [
+    own,
+    ...p.results.map((r, result) => ({ result, recipe: r.made?.recipe ?? null, seed: r.made?.seed, at: r.made?.at, liked: !!r.liked })),
+  ]
+}
+
+/**
+ * Where words are looked for, the first of equally good matches saying where: the description before the name, which
+ * the list of hits shows anyway and which is usually the description's start.
+ */
+const FIELDS = [
+  ['描述', 'prompt'],
+  ['名称', 'name'],
+  ['负面', 'negative'],
+] as const
+
+/** How well `word` is in `text`: 3 at its start, 2 as a word of its own, 1 inside one, 0 not at all. */
+function grade(text: string, word: string): { score: number; at: number } {
+  const first = text.indexOf(word)
+  if (first <= 0) return { score: first === 0 ? 3 : 0, at: first }
+  // A word of its own begins after something that is not a letter or digit; Chinese, written without spaces, rarely does.
+  for (let at = first; at !== -1; at = text.indexOf(word, at + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(text[at - 1] ?? '')) return { score: 2, at }
+  }
+  return { score: 1, at: first }
+}
+
+/** A few characters either side of a match, so the hit says what it was found by. */
+function snippet(text: string, at: number, length: number): string {
+  const from = Math.max(0, at - 6)
+  const to = Math.min(text.length, at + length + 10)
+  return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
+}
+
+/** Whether rank `a` comes before `b`, comparing in order. */
+function ahead(a: readonly number[], b: readonly number[]): boolean {
+  const i = a.findIndex((v, k) => v !== b[k])
+  return i !== -1 && (a[i] ?? 0) > (b[i] ?? 0)
+}
+
+const pad = (n: number) => String(n).padStart(2, '0')
+const when = (at: number) => {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** How a facet meets the query, or null when it does not. */
+function meet(
+  name: string,
+  facet: Facet,
+  query: ReturnType<typeof parse>,
+  modelName: (id: string) => string,
+): { score: number; why: string } | null {
+  const why: string[] = []
+  let score = 0
+  for (const [i, word] of query.words.entries()) {
+    let best: { score: number; at: number; label: string; text: string } | null = null
+    for (const [label, field] of FIELDS) {
+      const text = (field === 'name' ? name : facet.recipe?.[field]) ?? ''
+      const g = grade(fold(text), word)
+      if (g.score > (best?.score ?? 0)) best = { ...g, label, text: text.normalize('NFKC') }
+    }
+    if (!best) return null
+    score += best.score
+    if (i === 0) why.push(`${best.label}：${snippet(best.text, best.at, word.length)}`)
+  }
+  for (const f of query.filters) {
+    if (f.kind === 'liked') {
+      if (!facet.liked) return null
+      why.push('喜欢')
+    } else if (f.kind === 'seed') {
+      if (f.seed === null || facet.seed !== f.seed) return null
+      why.push(`种子：${f.seed}`)
+    } else if (f.kind === 'model') {
+      const model = facet.recipe?.model
+      if (!model || !(fold(model).includes(f.text) || fold(modelName(model)).includes(f.text))) return null
+      why.push(`模型：${modelName(model)}`)
+    } else {
+      const at = facet.at
+      if (!f.range || at === undefined || at < f.range[0] || at >= f.range[1]) return null
+      why.push(`日期：${when(at)}`)
+    }
+  }
+  return { score, why: why.join(' · ') }
+}
+
+/**
+ * The pictures of `doc` that `query` finds, best first: a word at the start of a field before one on its own before
+ * one inside another, then the newest made. A query that asks nothing finds nothing. `models` give the names the model
+ * filter also matches; `now` is when 今天 is.
+ */
+export function search(
+  query: string,
+  ctx: { doc: Pick<ProjectDocument, 'nodes'>; models: readonly Pick<ModelChoice, 'id' | 'name'>[]; now: number },
+): Hit[] {
+  const parsed = parse(query, ctx.now)
+  if (!parsed.words.length && !parsed.filters.length) return []
+  const names = new Map(ctx.models.map((m) => [m.id, m.name]))
+  const modelName = (id: string) => names.get(id) ?? id
+  const found: { hit: Hit; at: number }[] = []
+  for (const node of Object.values(ctx.doc.nodes)) {
+    const p = readImage(node)
+    if (!p) continue
+    // Of equally good matches, the result the picture shows, then the newest.
+    const rank = (f: Facet, score: number) => [score, f.result === p.current ? 1 : 0, f.at ?? -1] as const
+    let best: { facet: Facet; score: number; why: string } | null = null
+    for (const facet of facets(p)) {
+      const met = meet(p.name, facet, parsed, modelName)
+      if (met && (!best || ahead(rank(facet, met.score), rank(best.facet, best.score)))) best = { facet, ...met }
+    }
+    if (!best) continue
+    const { facet, score, why } = best
+    found.push({ hit: { node: node.id, ...(facet.result === undefined ? {} : { result: facet.result }), score, why }, at: facet.at ?? -1 })
+  }
+  return found.sort((a, b) => b.hit.score - a.hit.score || b.at - a.at).map((f) => f.hit)
+}

@@ -56,6 +56,7 @@ export function NodesLayer({
   ghost,
   quiet,
   pulsed,
+  found,
 }: {
   store: Store
   doc: ProjectDocument
@@ -87,6 +88,8 @@ export function NodesLayer({
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
   pulsed: Pulse | null
+  /** The pictures the search finds, while it has a query; null when it has none. */
+  found: ReadonlySet<string> | null
 }) {
   const openNode = open?.node.id
   const zones: DropZones | null =
@@ -147,6 +150,7 @@ export function NodesLayer({
               show={editing === id ? frame : undefined}
               quiet={quiet}
               pulse={pulsed?.id === id ? pulsed : null}
+              dimmed={found !== null && !found.has(id)}
             />
           </NodeBoundary>
         )

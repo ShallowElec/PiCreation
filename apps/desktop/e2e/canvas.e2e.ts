@@ -514,6 +514,39 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
   }
 })
 
+test('Ctrl+F finds a picture by a word of its description, Enter glides there and flashes it, and Escape lets the others back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Far apart, so the camera has to move to have either in the middle.
+    await makePicture(window, [0.15, 0.3], '海边的灯塔')
+    await makePicture(window, [0.85, 0.3], '雪山下的木屋')
+    await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
+    await window.mouse.click(40, 600)
+    await window.keyboard.press('Control+f')
+    await window.getByRole('textbox', { name: '搜索图片' }).fill('灯塔')
+    await expect(window.locator('.flyout .hit')).toHaveCount(1)
+    await expect(node(window, '雪山下的木屋')).toHaveClass(/\bdimmed\b/)
+    await window.keyboard.press('Enter')
+    const lighthouse = node(window, '海边的灯塔')
+    await expect(lighthouse.locator('.pulse')).toHaveCount(1)
+    await expect
+      .poll(() =>
+        lighthouse.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          const [x, y] = [innerWidth / 2, innerHeight / 2]
+          return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+        }),
+      )
+      .toBe(true)
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('textbox', { name: '搜索图片' })).toHaveCount(0)
+    await expect(window.locator('.node.dimmed')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the minimap starts folded with one picture, M unfolds it, dragging its view pans by as much, and it stays as left after a restart', async () => {
   const home = newHome()
   const first = await launch(home)
