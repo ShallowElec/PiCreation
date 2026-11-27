@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type Route } from '@playwright/test'
 import { launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
@@ -229,6 +229,28 @@ test('clicking an object in a redraw step fills the mask, another click adds to 
     await click(0.5, 0.5, true)
     await expect.poll(() => shade(0.5, 0.5)).toBe(0)
     expect([await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0])
+  } finally {
+    await app.close()
+  }
+})
+
+test('inverting the mask while an object is being found drops the answer and stops saying the picture is being analysed', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { status, click, shade } = await objectMode(window)
+    let hold: (route: Route) => void = () => undefined
+    const held = new Promise<Route>((resolve) => (hold = resolve))
+    await app.context().route('**/rpc/selectObject', (route) => hold(route))
+    await click(0.5, 0.5)
+    await expect(status).toHaveText('正在分析图片…')
+    await window.locator('.step-panel').getByRole('button', { name: '反选' }).click()
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    const answered = window.waitForResponse('**/rpc/selectObject')
+    await (await held).continue()
+    await answered
+    await expect(status).toHaveText('参数已更改，运行后更新')
+    expect([await shade(0.5, 0.5), await shade(0, 0)]).toEqual([255, 255])
   } finally {
     await app.close()
   }

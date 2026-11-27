@@ -5,7 +5,16 @@
  * stores the mask in the project and puts it in the step. The tool works on the picture (`MaskTool`); its mode, the
  * brush size and the actions on the whole mask are in the step's panel (`MaskPanel`).
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
@@ -113,6 +122,23 @@ async function pixelsOf(asset: string, width: number, height: number): Promise<U
   return ctx.getImageData(0, 0, width, height).data
 }
 
+/** An object being selected: its clicks so far, and the mask before the first. */
+interface Selecting {
+  points: ObjectPoint[]
+  before: ImageData
+}
+
+/**
+ * Ends the object being selected: later clicks start another, an answer still on its way is dropped (`asked` numbers
+ * the requests, and only the last one's answer counts), and what it was doing leaves the panel's footer, which would
+ * otherwise keep saying so, or show its failure under the next mask step.
+ */
+function endObject(object: RefObject<Selecting | null>, asked: RefObject<number>): void {
+  object.current = null
+  asked.current++
+  if (state.status) update({ status: null })
+}
+
 /** Stores what `canvas` shows in the project as a PNG; its asset id, or nothing when that failed, which a toast says. */
 async function store(canvas: HTMLCanvasElement): Promise<string | void> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
@@ -166,17 +192,10 @@ export function MaskTool({
   const drawn = useRef('')
   /** Each store is numbered, so one that ends after a later one does not put back an older mask. */
   const stores = useRef(0)
-  /** The object being selected: its clicks so far, and the mask before its first, which each answer replaces it in. */
-  const object = useRef<{ points: ObjectPoint[]; before: ImageData } | null>(null)
-  /** Each selection asked is numbered, so only the answer to the last one counts. */
+  /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
+  const object = useRef<Selecting | null>(null)
   const asked = useRef(0)
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
-
-  /** Ends the object being selected: later clicks start another, and an answer still on its way is dropped. */
-  const endObject = () => {
-    object.current = null
-    asked.current++
-  }
 
   // A mask from elsewhere (another step, an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
@@ -184,8 +203,7 @@ export function MaskTool({
     if (mask !== null && mask === stored.current && size === drawn.current) return
     stored.current = mask
     drawn.current = size
-    object.current = null
-    asked.current++
+    endObject(object, asked)
     const ctx = canvas.current?.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
     ctx.fillStyle = '#000'
@@ -199,12 +217,9 @@ export function MaskTool({
       current = false
     }
   }, [mask, width, height])
-  useEffect(() => {
-    object.current = null
-    asked.current++
-  }, [mode])
-  // What a selection was doing belongs to this step's mask.
-  useEffect(() => () => update({ status: null }), [])
+  useEffect(() => endObject(object, asked), [mode])
+  // A step left with an answer on its way: the answer must not reach the footer of the step shown next.
+  useEffect(() => () => endObject(object, asked), [])
 
   const save = async () => {
     const el = canvas.current
@@ -278,7 +293,7 @@ export function MaskTool({
           void pick(e)
           return
         }
-        endObject()
+        endObject(object, asked)
         e.currentTarget.setPointerCapture(e.pointerId)
         if (mode === 'brush') paint(e)
         else setLasso({ path: [at(e)], erase: e.altKey })
