@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -68,6 +69,58 @@ test('makes a short video from a picture connected as its first frame, plays and
         .update(readFileSync(join(folder, '海浪.mp4')))
         .digest('hex')}.mp4`,
     ).toBe(src)
+  } finally {
+    await app.close()
+  }
+})
+
+/** The frame rate of the project asset at `src` (/assets/<hash>.mp4), as the machine's ffprobe reads it. */
+function frameRate(home: string, src: string): number {
+  const name = src.split('/').pop() ?? ''
+  const file = readdirSync(home, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(name))
+  if (!file) throw new Error(`no asset ${name} in the app's home`)
+  // prettier-ignore
+  const rate = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate',
+    '-of', 'default=nw=1:nk=1', join(home, file)], { encoding: 'utf8' })
+  const [n, d] = rate.trim().split('/').map(Number)
+  return (n ?? 0) / (d ?? 1)
+}
+
+// The step runs on the fake backend's interpolation and reads its answer with FFmpeg, which the app takes from PATH.
+test('interpolating a video doubles its frame rate', async () => {
+  const home = newHome()
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.4)
+    const bar = window.locator('.bar')
+    await bar.getByTitle('生成图片还是视频').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await bar.locator('.prompt').click()
+    await window.keyboard.type('海浪')
+    await window.keyboard.press('Enter')
+    const video = window.locator('video[aria-label="海浪"]')
+    await expect(video).toHaveAttribute('src', /^\/assets\//)
+    const made = (await video.getAttribute('src')) ?? ''
+    await window.keyboard.press('Escape')
+
+    // Not selected, the video shows its poster; it is the only node.
+    const clip = window.locator('.node')
+    await clip.dblclick()
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '插帧' }).click()
+    await window.locator('.step-panel').getByRole('button', { name: '运行' }).click()
+    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await clip.click()
+    await expect(video).toHaveAttribute('src', /^\/assets\//)
+    await expect(video).not.toHaveAttribute('src', made)
+    const interpolated = (await video.getAttribute('src')) ?? ''
+    expect(frameRate(home, interpolated)).toBe(frameRate(home, made) * 2)
   } finally {
     await app.close()
   }

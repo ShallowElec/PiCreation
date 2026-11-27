@@ -3,7 +3,7 @@
   "workspaces": {
     "apps/desktop": {
       "entry": ["e2e/fixtures/**/host.ts", "e2e/fixtures/**/ui/*.js", "scripts/screens.mjs"],
-      "ignoreBinaries": ["Xvfb"]
+      "ignoreBinaries": ["Xvfb", "ffprobe"]
     },
     "apps/extension": {
       "entry": ["src/popup.ts", "src/options.ts", "src/background.ts"]

@@ -43,12 +43,14 @@ async function exec(
   return out
 }
 
-/** What ffprobe tells of a video: its size as shown, frames per second, length, and the codec of its first audio stream. */
+/** What ffprobe tells of a video: its size as shown, frames per second, length, and the codecs of its first streams. */
 export interface Probed {
   width: number
   height: number
   fps?: number
   duration: number
+  /** The codec of its first video stream. */
+  codec: string
   audio?: string
 }
 
@@ -87,6 +89,7 @@ export function probedOf(json: string): Probed {
     height: turned ? video.width! : video.height!,
     ...(fps ? { fps } : {}),
     duration,
+    codec: video.codec_name ?? '',
     ...(audio ? { audio } : {}),
   }
 }
@@ -157,6 +160,30 @@ const VIDEO_ENCODERS: { name: string; args: string[] }[] = [
  */
 const MP4_AUDIO = new Set(['aac', 'mp3', 'opus', 'flac'])
 
+/** The first of VIDEO_ENCODERS that `encoders` has, with its arguments. */
+function videoEncoder(encoders: readonly string[]): string[] {
+  const video = VIDEO_ENCODERS.find((e) => encoders.includes(e.name))
+  if (!video) throw new Error('这个 FFmpeg 没有能用的视频编码器（libx264、SVT-AV1 或 VP9）')
+  return ['-c:v', video.name, ...video.args]
+}
+
+/**
+ * yuv420p: browsers play no other pixel format; a 10-bit or 4:4:4 source would make a file the page cannot show. It
+ * halves the colour in both directions, so libx264 refuses an odd width or height (853×480 is the usual 480p): the last
+ * row or column is cropped off, which leaves every other pixel as it was, where scaling would soften them all.
+ */
+const EVEN = 'crop=trunc(iw/2)*2:trunc(ih/2)*2'
+const PIXELS = ['-pix_fmt', 'yuv420p']
+/** Sound written again, as AAC, which every FFmpeg has and every MP4 player plays. */
+const AAC = ['-c:a', 'aac', '-b:a', '192k']
+const FASTSTART = ['-movflags', '+faststart']
+
+/**
+ * Video codecs MP4 holds and the page plays as they are, so a step that changes only the sound copies the picture.
+ * HEVC is left out: Chromium plays it only where the system has a decoder for it.
+ */
+const MP4_VIDEO = new Set(['h264', 'vp9', 'av1'])
+
 export interface Cut {
   input: string
   /** The MP4 file to write. */
@@ -178,12 +205,79 @@ const seconds = (t: number) => String(Number(t.toFixed(6)))
  */
 export function cutArgs(c: Cut): string[] {
   const head = ['-ss', seconds(c.start), '-i', c.input, '-t', seconds(c.end - c.start), '-map', '0:v:0', '-map', '0:a:0?']
-  const video = VIDEO_ENCODERS.find((e) => c.encoders.includes(e.name))
-  if (!video) throw new Error('这个 FFmpeg 没有能用的视频编码器（libx264、SVT-AV1 或 VP9）')
-  const audio = !c.audio || MP4_AUDIO.has(c.audio) ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']
-  // yuv420p: browsers play no other pixel format; a 10-bit or 4:4:4 source would make a file the page cannot show. It
-  // halves the colour in both directions, so libx264 refuses an odd width or height (853×480 is the usual 480p): the
-  // last row or column is cropped off, which leaves every other pixel as it was, where scaling would soften them all.
-  const even = ['-vf', 'crop=trunc(iw/2)*2:trunc(ih/2)*2', '-pix_fmt', 'yuv420p']
-  return [...head, '-c:v', video.name, ...video.args, ...even, ...audio, '-movflags', '+faststart', c.output]
+  const audio = !c.audio || MP4_AUDIO.has(c.audio) ? ['-c:a', 'copy'] : AAC
+  return [...head, ...videoEncoder(c.encoders), '-vf', EVEN, ...PIXELS, ...audio, ...FASTSTART, c.output]
+}
+
+/** A video file, with what a probe of it said. */
+export type Clip = Probed & { path: string }
+
+export interface Join {
+  /** The video the continuation follows; the joined video has its size and frame rate. */
+  input: Clip
+  continuation: Clip
+  /** The MP4 file to write. */
+  output: string
+  encoders: readonly string[]
+}
+
+/**
+ * The ffmpeg arguments that write `continuation` after `input`, as one video. The concat filter needs both parts at one
+ * size and pixel shape, and a steady rate needs one frame rate: the continuation is fitted inside the input's size, with
+ * bars where its shape differs, at the input's rate. A part without sound gets silence, and each part's sound is padded
+ * or cut to its picture's length, so picture and sound stay together after the join.
+ */
+export function joinArgs(j: Join): string[] {
+  const { width: w, height: h, fps } = j.input
+  const sound = !!(j.input.audio || j.continuation.audio)
+  const fit = `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,`
+  const parts = [j.input, j.continuation].flatMap((clip, i) => {
+    const video = `[${i}:v:0]${i ? fit : ''}setsar=1${fps ? `,fps=${seconds(fps)}` : ''},format=yuv420p[v${i}]`
+    const from = clip.audio ? `[${i}:a:0]` : 'anullsrc=r=48000:cl=stereo,'
+    const audio = `${from}aformat=sample_rates=48000:channel_layouts=stereo,apad,atrim=end=${seconds(clip.duration)}[a${i}]`
+    return sound ? [video, audio] : [video]
+  })
+  const joined = sound ? '[v0][a0][v1][a1]concat=n=2:v=1:a=1[j][a]' : '[v0][v1]concat=n=2:v=1:a=0[j]'
+  const graph = [...parts, joined, `[j]${EVEN}[v]`].join(';')
+  return [
+    ...['-i', j.input.path, '-i', j.continuation.path, '-filter_complex', graph, '-map', '[v]'],
+    ...videoEncoder(j.encoders),
+    ...PIXELS,
+    ...(sound ? ['-map', '[a]', ...AAC] : []),
+    ...FASTSTART,
+    j.output,
+  ]
+}
+
+export interface Mux {
+  video: Clip
+  /** A file whose first audio stream is the new sound: a sound file, or a video an engine gave sound to. */
+  sound: string
+  /** Keeps the video's own sound under the new one; else the new one replaces it. */
+  keep: boolean
+  /** The MP4 file to write. */
+  output: string
+  encoders: readonly string[]
+}
+
+/**
+ * The ffmpeg arguments that give `video` the new sound. The picture is copied where MP4 holds it and the page plays it.
+ * Kept, the video's own sound goes 6 dB down, so a voice or music is heard over it, and is mixed in without amix's
+ * default scaling, which would lower both by the number of inputs. The result lasts as long as the video: a longer
+ * sound is cut, a shorter one ends early.
+ */
+export function muxArgs(m: Mux): string[] {
+  const video = MP4_VIDEO.has(m.video.codec) ? ['-c:v', 'copy'] : [...videoEncoder(m.encoders), '-vf', EVEN, ...PIXELS]
+  const audio =
+    m.keep && m.video.audio
+      ? ['-filter_complex', '[0:a:0]volume=-6dB[own];[own][1:a:0]amix=inputs=2:duration=longest:normalize=0[a]', '-map', '[a]']
+      : ['-map', '1:a:0']
+  return [
+    ...['-i', m.video.path, '-i', m.sound, '-map', '0:v:0', ...audio],
+    ...video,
+    ...AAC,
+    ...['-t', seconds(m.video.duration)],
+    ...FASTSTART,
+    m.output,
+  ]
 }
