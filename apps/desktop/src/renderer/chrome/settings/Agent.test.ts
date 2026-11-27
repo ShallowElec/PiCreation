@@ -1,7 +1,7 @@
 import type { AgentProvider } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
 import { describe, expect, it, vi } from 'vitest'
-import { loginButtons, loginState, modelLabel, providerInUse } from './Agent'
+import { loginButtons, loginState, modelLabel, modelNote, providerInUse } from './Agent'
 import { typedAmount } from './primitives'
 
 // The page's modules read its window and location at import, which unit tests do not have: this is the page in a
@@ -63,6 +63,20 @@ describe('providerInUse', () => {
   it('is none when no provider is logged in and none is chosen', () => {
     expect(providerInUse([provider('a')], prefs())).toBeUndefined()
   })
+})
+
+it.each<[string, string | null, AgentProvider[], string]>([
+  ['to log in when nothing is logged in', null, [provider('a')], '登录一个提供方后即可选择模型。'],
+  ['that the chosen provider is logged out', 'a', [provider('a')], 'a 尚未登录，登录后即可使用。'],
+  [
+    'that the chosen provider is gone, though another is logged in',
+    'gone',
+    [provider('a', { loggedIn: 'api_key' })],
+    '所选的提供方 gone 已不可用，请改选或选自动。',
+  ],
+  ['how the newest follows new versions', null, [provider('a', { loggedIn: 'oauth' })], '选最新时，提供方推出新版本后自动改用新版本。'],
+])('tells in the model note %s', (_, chosen, providers, text) => {
+  expect(modelNote(providers, prefs({ provider: chosen }))).toBe(text)
 })
 
 describe('modelLabel', () => {

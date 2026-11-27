@@ -39,6 +39,18 @@ export function providerInUse(providers: readonly AgentProvider[], prefs: AgentP
   return prefs.provider === null ? providers.find((p) => p.loggedIn !== null) : providers.find((p) => p.id === prefs.provider)
 }
 
+/**
+ * What the model row says about the provider in use. A chosen provider that is no longer offered, as when its plugin is
+ * turned off, is named, since every turn fails until another one is chosen.
+ */
+export function modelNote(providers: readonly AgentProvider[], prefs: AgentPreferences): string {
+  const inUse = providerInUse(providers, prefs)
+  if (inUse === undefined)
+    return prefs.provider === null ? '登录一个提供方后即可选择模型。' : `所选的提供方 ${prefs.provider} 已不可用，请改选或选自动。`
+  if (inUse.loggedIn === null) return `${inUse.name} 尚未登录，登录后即可使用。`
+  return '选最新时，提供方推出新版本后自动改用新版本。'
+}
+
 /** The model a turn would use, as its chip reads: the one chosen, or the newest with the id that resolves to. */
 export function modelLabel(provider: AgentProvider, prefs: AgentPreferences): string {
   // The kernel honours a model only together with the provider it belongs to.
@@ -98,21 +110,17 @@ export function Agent({ store }: { store: Store }) {
         <Row label="提供方" note="选自动时，使用第一个已登录的提供方。">
           <Choice
             value={prefs.provider ?? ''}
-            options={[{ value: '', label: '自动' }, ...providers.map((p) => ({ value: p.id, label: p.name }))]}
+            options={[
+              { value: '', label: '自动' },
+              ...providers.map((p) => ({ value: p.id, label: p.name })),
+              // Kept checked so the choice that no longer works stays visible until another is made.
+              ...(prefs.provider !== null && inUse === undefined ? [{ value: prefs.provider, label: `${prefs.provider}（不可用）` }] : []),
+            ]}
             // A model belongs to its provider, so another provider starts again from its newest.
             onChange={(id) => saveAgent({ provider: id || null, model: null })}
           />
         </Row>
-        <Row
-          label="模型"
-          note={
-            inUse === undefined
-              ? '登录一个提供方后即可选择模型。'
-              : inUse.loggedIn === null
-                ? `${inUse.name} 尚未登录，登录后即可使用。`
-                : '选最新时，提供方推出新版本后自动改用新版本。'
-          }
-        >
+        <Row label="模型" note={modelNote(providers, prefs)}>
           {inUse && (
             <Chip label={modelLabel(inUse, prefs)} title="Agent 使用的模型">
               {(close) => (
