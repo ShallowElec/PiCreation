@@ -38,6 +38,31 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
   }
 })
 
+it('keeps the agent preferences saved, and refuses a prompt while no provider is logged in', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' }
+  const agent = {
+    provider: 'anthropic',
+    model: 'claude-opus-5-5',
+    effort: 'high' as const,
+    turnCap: { amount: 2, currency: 'USD' as const },
+  }
+  const kernel = await createKernel(options)
+  try {
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, agent })
+    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在设置里登录一个模型提供方')
+  } finally {
+    await kernel.close()
+  }
+  const again = await createKernel(options)
+  try {
+    expect((await again.session()).preferences.agent).toEqual(agent)
+  } finally {
+    await again.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })

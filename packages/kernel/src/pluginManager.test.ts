@@ -16,6 +16,7 @@ import { ModelLibrary } from './modelLibrary'
 import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
+import type { SecretStore, Secrets } from './secrets'
 import type { PluginEvent } from './shared/api'
 import { DEFAULT_NET, Workspace } from './workspace'
 
@@ -130,7 +131,12 @@ async function start(
       name: `test.${name}`,
       engines: { '@picreation/plugin-api': '^0.5.0' },
       host: 'host.mjs',
-      contributes: name in BACKENDS ? { backends: [{ id: name, name }] } : {},
+      contributes:
+        name in BACKENDS
+          ? { backends: [{ id: name, name }] }
+          : name === 'keys'
+            ? { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
+            : {},
       ...(name === 'proc' ? { capabilities: { process: { reason: '运行测试程序' } } } : {}),
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
@@ -307,6 +313,25 @@ describe('PluginManager', () => {
     const pid = await program()
     await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('插件进程意外退出')
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
+  })
+
+  it('a plugin credential and an agent login saved at once both stay in the vault', async () => {
+    const saved: Secrets[] = []
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    // The first save waits, so the second is asked for while it is under way.
+    const vault: SecretStore = { load: async () => ({}), save: async (secrets) => void saved.push(await held.then(() => secrets)) }
+    const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
+    const both = Promise.all([
+      plugins.saveCredential('test.keys', 'apiKey', 'sk-plugin'),
+      plugins.agentSecrets().set('picreation.agent.credentials', { anthropic: '{"type":"api_key"}' }),
+    ])
+    release()
+    await both
+    expect(saved.at(-1)).toEqual({
+      'test.keys': { apiKey: 'sk-plugin' },
+      'picreation.agent.credentials': { anthropic: '{"type":"api_key"}' },
+    })
   })
 
   describe('the page’s calls and events', () => {

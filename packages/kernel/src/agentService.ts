@@ -1,0 +1,581 @@
+/**
+ * The built-in agent in the kernel: one conversation per open project and page, its turns run as the actor
+ * `agent:builtin` through the dispatcher, each turn's writes undone as one step under its prompt, what its model calls
+ * cost put in the project's ledger and weighed against the turn's caps, and its logins asked of the person through
+ * Ask. `@picreation/agent` holds no policy; everything a turn may do is decided here, by the dispatcher and by the bus.
+ */
+import { readFile } from 'node:fs/promises'
+import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost } from '@picreation/agent'
+import type { Actor } from '@picreation/core'
+import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
+import type { Ask } from './ask'
+import type { Contributions } from './contributions'
+import { refusal } from './auth'
+import type { Session } from './session'
+import type { AgentState, AgentTurn, Receipt } from './shared/agent'
+import type { AgentPreferences } from './shared/api'
+import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
+import type { Principal } from './shared/auth'
+import { KernelError, type CallContext } from './shared/rpc'
+import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
+import type { CallerContext, ToolRegistry } from './tools/registry'
+
+type Interaction = Parameters<AgentModels['login']>[2]
+type AuthPrompt = Parameters<Interaction['prompt']>[0]
+type AuthEvent = Parameters<Interaction['notify']>[0]
+
+/** Who the built-in agent is in the history, the ledger and the bus; its turns tell its conversations apart. */
+const ACTOR: Actor = 'agent:builtin'
+const RECEIPTS = 20
+/** How much of the prompt names the turn in the undo history. */
+const LABEL_LENGTH = 20
+const THINKING = '思考中'
+const NO_PROVIDER = '先在设置里登录一个模型提供方'
+const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
+/** The questions a turn puts to its page, which go with the turn when it stops. */
+const TURN_ASKS = new Set<AskOrigin['kind']>(['agent', 'plan'])
+/** Why a login did not finish, by how its question ended. */
+const NOT_LOGGED_IN: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
+  decline: '已取消登录',
+  cancel: '登录的询问已取消',
+  timeout: '登录等待太久，已取消',
+  unavailable: '没有打开的页面可以完成登录',
+}
+/** The one field of a login question. */
+const FIELD = 'value'
+
+export interface AgentServiceOptions {
+  /** The open project's session; null while none is open. */
+  open(): Session | null
+  /** The agent's part of the vault, where pi keeps the logins. */
+  secrets: AgentSecrets
+  /** Makes the models of the login providers read; `createAgentModels` over `secrets` when left out. */
+  models?(providers: readonly LoginProvider[]): AgentModels
+  registry: Pick<ToolRegistry, 'list' | 'schema'>
+  dispatcher: Pick<Dispatcher, 'call'>
+  plans: Pick<Plans, 'of'>
+  asks: Pick<Ask, 'ask' | 'cancel'>
+  preferences(): AgentPreferences
+  systemPrompt: string
+  emit(state: AgentState): void
+  newId(): string
+  /** Hears a login provider file left out, and why. */
+  warn(message: string): void
+  /** Hears what failed outside any turn's receipt, such as a ledger entry not written. */
+  error(message: string): void
+}
+
+interface Conversation {
+  agent: BuiltInAgent
+  running?: Running
+}
+
+interface Running {
+  turn: string
+  session: Session
+  conversation: Conversation
+  client?: string
+  label: string
+  status: string
+  scope: Scope
+  /** What the turn's model calls may cost, as the preferences said when it started. */
+  modelCap: Cost
+  /** Stops what the turn does before the agent has started it. */
+  stop: AbortController
+  /** Set once the agent started the turn, which a steer then reaches; until then steers wait in `steers`. */
+  started: boolean
+  steers: string[]
+  /** Stopped because what it spent reached a cap. */
+  capped: boolean
+}
+
+type Ended = Omit<Receipt, 'entries' | 'total'>
+
+/** The provider, model and effort a turn runs with. */
+interface Choice {
+  provider: string
+  model?: string
+  effort: AgentPreferences['effort']
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (c.currency === currency ? sum + c.amount : sum), 0)
+
+/**
+ * What a turn asked for by `principal` may do: what its token may, as an MCP agent with that token could; an
+ * in-process caller, with none, may do anything.
+ */
+const scopeOf = (principal: Principal | undefined): Scope => ({
+  audience: 'builtin',
+  tier: principal ? (tierOf(principal.scopes) ?? 'read') : 'run',
+  manage: refusal(principal, 'manage') === null,
+})
+
+/** A login provider file as the agent reads it, or why it cannot be used. */
+async function parse(path: string | undefined): Promise<LoginProvider | string> {
+  if (path === undefined) return 'not a file inside the plugin’s folder'
+  let json: unknown
+  try {
+    json = JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    // The parser's message quotes the file, and the log reaches pages and remote clients.
+    if (error instanceof SyntaxError) return 'not valid JSON'
+    throw error
+  }
+  const result = loginProviderSchema.safeParse(json)
+  return result.success ? result.data : result.error.message
+}
+
+/**
+ * The login providers of the plugins turned on: the built-in plugins' first, so a third-party file that takes an id
+ * or a pi provider of theirs is the one left out. A file that cannot be read is told to `warn` and left out.
+ */
+async function loginProviders(index: Pick<Contributions, 'list' | 'fileOf'>, warn: (message: string) => void): Promise<LoginProvider[]> {
+  const declared = index.list('agentProviders', { enabled: true }).toSorted((a, b) => Number(b.builtIn) - Number(a.builtIn))
+  const read = await Promise.all(
+    declared.map(async ({ plugin, data: { file } }) => ({ plugin, file, read: await parse(await index.fileOf(plugin, file)) })),
+  )
+  return read.flatMap(({ plugin, file, read }) => {
+    if (typeof read !== 'string') return [read]
+    warn(`left out the agent login ${plugin}: ${file}: ${read}`)
+    return []
+  })
+}
+
+/** The question a login prompt of pi becomes; pi's own words are English, so the common prompts get the app's. */
+function question(prompt: AuthPrompt, name: string): Pick<AskRequest, 'message' | 'fields'> {
+  switch (prompt.type) {
+    case 'secret':
+      return { message: `填写 ${name} 的 API 密钥。`, fields: { [FIELD]: { type: 'secret', title: 'API 密钥' } } }
+    case 'manual_code':
+      return {
+        message: '在浏览器里完成登录。浏览器没有自动回到应用时，把它最后打开的网址粘贴到这里。',
+        fields: { [FIELD]: { type: 'text', title: '跳转后的网址或授权码' } },
+      }
+    case 'text':
+      return { message: prompt.message, fields: { [FIELD]: { type: 'text', title: prompt.message } } }
+    case 'select':
+      return {
+        message: prompt.message,
+        fields: {
+          [FIELD]: { type: 'choice', title: prompt.message, options: prompt.options.map((o) => ({ value: o.id, title: o.label })) },
+        },
+      }
+  }
+}
+
+/** What a login's notice adds to the questions it asks after it, such as the page to sign in on. */
+function noticed(event: Exclude<AuthEvent, { type: 'progress' }>): AskDetail[] {
+  switch (event.type) {
+    case 'auth_url':
+      return [{ type: 'link', url: event.url, label: '在浏览器里登录' }]
+    case 'device_code':
+      return [
+        { type: 'text', text: `打开下面的网址，输入代码 ${event.userCode}` },
+        { type: 'link', url: event.verificationUri, label: event.verificationUri },
+      ]
+    case 'info':
+      return [
+        { type: 'text', text: event.message },
+        ...(event.links ?? []).map((l) => ({ type: 'link' as const, url: l.url, label: l.label ?? l.url })),
+      ]
+  }
+}
+
+export class AgentService {
+  readonly #o: AgentServiceOptions
+  readonly #make: (providers: readonly LoginProvider[]) => AgentModels
+  #models: AgentModels
+  /** Counts the reads of the login providers, so one that ends after a later one is dropped. */
+  #reads = 0
+  /** The conversations of each open project, by page; a project opened again starts them afresh. */
+  readonly #conversations = new WeakMap<Session, Map<string, Conversation>>()
+  readonly #turns = new Map<string, Running>()
+  /** The turns that ended in each project, newest first. */
+  readonly #ended = new WeakMap<Session, Ended[]>()
+  readonly #listened = new WeakSet<Session>()
+  /** The logins under way, by provider, with what each is doing. */
+  readonly #logins = new Map<string, string>()
+  #emitting: Promise<void> = Promise.resolve()
+  readonly #host: ToolHost
+
+  constructor(options: AgentServiceOptions) {
+    this.#o = options
+    this.#make = options.models ?? ((providers) => createAgentModels({ providers, secrets: options.secrets }))
+    this.#models = this.#make([])
+    this.#host = {
+      tools: () =>
+        options.registry.list('builtin').map((def) => ({
+          name: def.name,
+          label: def.title,
+          description: def.description,
+          parameters: options.registry.schema(def),
+        })),
+      call: (name, args, turn, signal) => this.#call(name, args, turn.turn, signal),
+    }
+  }
+
+  /** Reads the login providers the plugins turned on declare, and offers those from now on. */
+  read(index: Pick<Contributions, 'list' | 'fileOf'>): void {
+    const read = ++this.#reads
+    loginProviders(index, this.#o.warn).then(
+      (providers) => {
+        if (read !== this.#reads) return
+        this.#models = this.#make(providers)
+        for (const { entry, reason } of this.#models.skipped) this.#o.warn(`left out the agent login ${entry.id}: ${reason}`)
+        this.#changed()
+      },
+      (error: unknown) => this.#o.error(`could not read the agent logins: ${messageOf(error)}`),
+    )
+  }
+
+  /**
+   * Starts a turn of the calling page's conversation on `text` and answers with its id while it runs; a turn of that
+   * page already running is steered with `text` instead.
+   */
+  async prompt(text: string, caller: CallContext = {}): Promise<{ turn: string }> {
+    const session = this.#o.open()
+    if (!session) throw new KernelError('unavailable', '没有打开的项目')
+    const conversation = this.#conversation(session, caller.client)
+    if (conversation.running) return this.#steer(conversation.running, text)
+    const choice = await this.#choose()
+    // Another prompt of the page may have started a turn while the logins were looked at.
+    if (conversation.running) return this.#steer(conversation.running, text)
+    const running: Running = {
+      turn: this.#o.newId(),
+      session,
+      conversation,
+      ...(caller.client === undefined ? {} : { client: caller.client }),
+      label: `Agent：${[...text].slice(0, LABEL_LENGTH).join('')}`,
+      status: THINKING,
+      scope: scopeOf(caller.principal),
+      modelCap: this.#o.preferences().turnCap,
+      stop: new AbortController(),
+      started: false,
+      steers: [],
+      capped: false,
+    }
+    conversation.running = running
+    this.#turns.set(running.turn, running)
+    this.#listen(session)
+    this.#changed()
+    void this.#run(running, text, choice)
+    return { turn: running.turn }
+  }
+
+  /** Stops the turn of the page `client`, if one runs, with the questions it put to that page. */
+  abort(client?: string): void {
+    const running = [...this.#turns.values()].find((r) => r.client === client)
+    if (running) this.#stop(running)
+  }
+
+  /** Starts the conversation of the page `client` over, stopping its turn. */
+  reset(client?: string): void {
+    this.abort(client)
+    const session = this.#o.open()
+    if (session) this.#conversations.get(session)?.delete(client ?? '')
+  }
+
+  /** Logs in with provider `id`, asking the page `client` what the login needs; refused when the person says no. */
+  async login(id: string, type: 'api_key' | 'oauth', client?: string): Promise<void> {
+    const models = this.#models
+    const provider = (await models.status()).find((p) => p.id === id)
+    if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
+    if (this.#logins.has(id)) throw new KernelError('conflict', `正在登录 ${provider.name}`)
+    const stop = new AbortController()
+    const notes: AskDetail[] = []
+    const origin: AskOrigin = { kind: 'login', label: `登录 ${provider.name}` }
+    let ended: Exclude<AskAnswer['action'], 'accept'> | undefined
+    const interaction: Interaction = {
+      signal: stop.signal,
+      prompt: async (prompt) => {
+        const answer = await this.#o.asks.ask(
+          {
+            title: origin.label,
+            ...question(prompt, provider.name),
+            ...(notes.length ? { details: [...notes] } : {}),
+            accept: '继续',
+            origin,
+            // The page that asked, whose token reaches credentials; the client id alone is no credential.
+            scope: 'manage',
+            ...(client === undefined ? {} : { client }),
+          },
+          prompt.signal ? AbortSignal.any([prompt.signal, stop.signal]) : stop.signal,
+        )
+        if (answer.action === 'accept') return String(answer.values[FIELD])
+        // A question the flow took back itself, as when the browser's callback came first, leaves the login going.
+        if (!prompt.signal?.aborted) {
+          ended = answer.action
+          stop.abort()
+        }
+        throw new Error(`the login question ended: ${answer.action}`)
+      },
+      notify: (event) => {
+        if (event.type !== 'progress') {
+          notes.push(...noticed(event))
+          return
+        }
+        this.#logins.set(id, '正在完成登录')
+        this.#changed()
+      },
+    }
+    this.#logins.set(id, '等待登录')
+    this.#changed()
+    try {
+      await models.login(id, type, interaction)
+    } catch (error) {
+      if (ended !== undefined) throw new KernelError('refused', NOT_LOGGED_IN[ended])
+      throw error
+    } finally {
+      this.#logins.delete(id)
+      this.#changed()
+    }
+  }
+
+  async logout(id: string): Promise<void> {
+    if (!(await this.#models.status()).some((p) => p.id === id)) throw new KernelError('not-found', `没有登录方式 ${id}`)
+    await this.#models.logout(id)
+    this.#changed()
+  }
+
+  async state(): Promise<AgentState> {
+    const providers = (await this.#models.status()).map((p) => {
+      const login = this.#logins.get(p.id)
+      return login === undefined ? p : { ...p, login }
+    })
+    const session = this.#o.open()
+    if (!session) return { providers, running: [], receipts: [] }
+    return {
+      providers,
+      running: [...this.#turns.values()].filter((r) => r.session === session).map((r) => this.#turnState(r)),
+      receipts: (this.#ended.get(session) ?? []).map((ended) => {
+        const { entries, total } = session.ledger.turn(ended.turn)
+        return {
+          ...ended,
+          entries: entries.map(({ kind, title, targets, cost, estimated, billing }) => ({
+            kind,
+            title,
+            ...(targets ? { targets } : {}),
+            cost,
+            estimated,
+            ...(billing ? { billing } : {}),
+          })),
+          total,
+        }
+      }),
+    }
+  }
+
+  #turnState(running: Running): AgentTurn {
+    const { entries, total } = running.session.ledger.turn(running.turn)
+    const { currency } = running.modelCap
+    const llm = entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
+    const plan = this.#o.plans.of(running.session, ACTOR, running.turn)
+    return {
+      turn: running.turn,
+      ...(running.client === undefined ? {} : { client: running.client }),
+      label: running.label,
+      status: running.status,
+      spent: total,
+      model: { spent: { amount: amountIn(llm, currency), currency }, cap: running.modelCap },
+      ...(plan ? { plan: plan.cap } : {}),
+    }
+  }
+
+  async #choose(): Promise<Choice> {
+    const prefs = this.#o.preferences()
+    const chosen = (await this.#models.status()).find((p) => p.loggedIn !== null && (prefs.provider === null || p.id === prefs.provider))
+    if (!chosen) throw new KernelError('refused', NO_PROVIDER)
+    // A model is one of the provider's; with no provider chosen, it is that provider's newest.
+    const model = prefs.provider !== null && prefs.model !== null ? { model: prefs.model } : {}
+    return { provider: chosen.id, ...model, effort: prefs.effort }
+  }
+
+  #conversation(session: Session, client: string | undefined): Conversation {
+    const byClient = this.#conversations.get(session) ?? new Map<string, Conversation>()
+    this.#conversations.set(session, byClient)
+    const known = byClient.get(client ?? '')
+    if (known) return known
+    // The agent reads the models through the service, so a turn keeps working while the providers are read again.
+    const models: ConstructorParameters<typeof BuiltInAgent>[0]['models'] = {
+      resolve: (id, model) => this.#models.resolve(id, model),
+      billing: (id) => this.#models.billing(id),
+      stream: (model, context, options) => this.#models.stream(model, context, options),
+    }
+    const conversation: Conversation = {
+      agent: new BuiltInAgent({
+        models,
+        host: this.#host,
+        systemPrompt: this.#o.systemPrompt,
+        onEvent: (event) => {
+          const running = this.#turns.get(event.turn)
+          if (!running) return
+          if (event.type === 'started') {
+            running.started = true
+            for (const steer of running.steers.splice(0)) conversation.agent.steer(steer)
+          } else if (event.type === 'tool_start') running.status = event.label
+          else if (event.type === 'tool_end') running.status = THINKING
+          else return
+          this.#changed()
+        },
+        onUsage: ({ cost, billing }) => {
+          const running = conversation.running
+          if (!running) return
+          running.session.ledger
+            .add({
+              at: Date.now(),
+              actor: ACTOR,
+              turn: running.turn,
+              kind: 'llm',
+              title: '模型对话',
+              // A plan's requests are paid by the person's subscription; pi prices them by its list all the same.
+              cost: [billing === 'plan' ? { ...cost, amount: 0 } : cost],
+              estimated: true,
+              billing,
+            })
+            .catch((error: unknown) => this.#o.error(`could not record a model call of the agent in the ledger: ${messageOf(error)}`))
+        },
+      }),
+    }
+    byClient.set(client ?? '', conversation)
+    return conversation
+  }
+
+  #steer(running: Running, text: string): { turn: string } {
+    if (running.started) running.conversation.agent.steer(text)
+    else running.steers.push(text)
+    return { turn: running.turn }
+  }
+
+  async #run(running: Running, text: string, choice: Choice): Promise<void> {
+    const { turn, session, conversation } = running
+    let ended: Pick<Ended, 'outcome' | 'reply' | 'message'>
+    const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
+      running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
+    try {
+      const viewNote = await this.#viewNote(running)
+      if (running.stop.signal.aborted) ended = stopped('')
+      else {
+        const summary = await conversation.agent.prompt(text, {
+          turn,
+          ...(running.client === undefined ? {} : { client: running.client }),
+          ...choice,
+          viewNote,
+        })
+        if (summary.error !== undefined) ended = { outcome: 'error', reply: summary.text, message: summary.error }
+        else ended = summary.aborted ? stopped(summary.text) : { outcome: 'done', reply: summary.text }
+      }
+    } catch (error) {
+      // Such as the model no longer there: the receipt says so, the log keeps it.
+      this.#o.error(`the agent's turn failed: ${messageOf(error)}`)
+      ended = { outcome: 'error', reply: '', message: messageOf(error) }
+    } finally {
+      session.bus.endTurn(turn)
+      this.#turns.delete(turn)
+      if (conversation.running === running) delete conversation.running
+    }
+    const receipt: Ended = {
+      turn,
+      ...(running.client === undefined ? {} : { client: running.client }),
+      label: running.label,
+      at: Date.now(),
+      ...ended,
+    }
+    this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
+    this.#changed()
+  }
+
+  /**
+   * The canvas as the page sees it, read with `canvas_view` as the turn's own first call, so the handles it names are
+   * the agent's and the pictures in it count as seen.
+   */
+  async #viewNote(running: Running): Promise<string> {
+    const result = await this.#o.dispatcher.call('canvas_view', {}, this.#caller(running, running.stop.signal), running.scope)
+    if (!result.isError) return result.text
+    this.#o.warn(`the agent's turn starts without the canvas note: ${result.text}`)
+    return ''
+  }
+
+  async #call(name: string, args: unknown, turn: string, signal: AbortSignal): ReturnType<ToolHost['call']> {
+    const running = this.#turns.get(turn)
+    if (!running) throw new Error(`no turn ${turn} of the agent is running`)
+    // The dispatcher acts on the project open now; a turn of one that was closed must not act on the next.
+    if (this.#o.open() !== running.session) {
+      this.#stop(running)
+      return { content: [{ type: 'text', text: 'The project was closed, so the turn stops.' }], isError: true }
+    }
+    const result = await this.#o.dispatcher.call(name, args, this.#caller(running, signal), running.scope)
+    return {
+      content: [
+        { type: 'text', text: result.text },
+        ...(result.images ?? []).map(({ data, mime }) => ({ type: 'image' as const, data, mimeType: mime })),
+      ],
+      ...(result.isError ? { isError: true } : {}),
+    }
+  }
+
+  #caller(running: Running, signal: AbortSignal): CallerContext {
+    return {
+      actor: ACTOR,
+      ...(running.client === undefined ? {} : { client: running.client }),
+      turn: running.turn,
+      turnLabel: running.label,
+      signal,
+      progress: (text) => {
+        running.status = text
+        this.#changed()
+      },
+    }
+  }
+
+  /**
+   * Stops `running` with the questions it put to its page: a budget question of the spend gate is not passed the
+   * turn's signal, so it is ended here by who asked it.
+   */
+  #stop(running: Running): void {
+    running.stop.abort()
+    running.conversation.agent.abort()
+    this.#o.asks.cancel((ask) => TURN_ASKS.has(ask.origin.kind) && ask.client === running.client)
+  }
+
+  /** Has each entry of a running turn weighed against its caps, and the pages told what the turns spent. */
+  #listen(session: Session): void {
+    if (this.#listened.has(session)) return
+    this.#listened.add(session)
+    session.ledger.listen((entry) => {
+      if (entry.turn === undefined) return
+      const running = this.#turns.get(entry.turn)
+      if (running && !running.capped && this.#reached(running)) {
+        running.capped = true
+        this.#stop(running)
+      }
+      if (running || this.#ended.get(session)?.some((e) => e.turn === entry.turn)) this.#changed()
+    })
+  }
+
+  /**
+   * Whether `running` spent what it may: its model calls their cap (in USD, as models are priced), or everything it
+   * spent in the currency of the plan approved for it that plan's cap. The two are weighed apart, as no rate converts
+   * one currency into the other, so a turn always has a cap on its model calls.
+   */
+  #reached(running: Running): boolean {
+    const { entries, total } = running.session.ledger.turn(running.turn)
+    const cap = running.modelCap
+    if (
+      amountIn(
+        entries.flatMap((e) => (e.kind === 'llm' ? e.cost : [])),
+        cap.currency,
+      ) >= cap.amount
+    )
+      return true
+    const plan = this.#o.plans.of(running.session, ACTOR, running.turn)
+    return plan !== undefined && amountIn(total, plan.cap.currency) >= plan.cap.amount
+  }
+
+  /** Tells the pages the state, in the order the changes came. */
+  #changed(): void {
+    this.#emitting = this.#emitting
+      .then(async () => this.#o.emit(await this.state()))
+      .catch((error: unknown) => this.#o.error(`could not tell the pages what the agent does: ${messageOf(error)}`))
+  }
+}

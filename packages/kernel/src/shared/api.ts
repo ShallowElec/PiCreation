@@ -16,9 +16,11 @@ import type {
   ProcessState,
   RequestDescription,
 } from '@picreation/plugin-api'
+import type { AgentState } from './agent'
 import type { PendingAsk } from './ask'
 import type { PrincipalInfo, Scope } from './auth'
 import { accessCalls } from './calls/access'
+import { agentCalls } from './calls/agent'
 import { askCalls } from './calls/ask'
 import { assetsCalls } from './calls/assets'
 import { backendsCalls } from './calls/backends'
@@ -170,6 +172,18 @@ export interface Preferences {
   autoUpdate: boolean
   /** What each project may spend before a run that would go past it asks first; null asks never. */
   budget: Cost | null
+  /** How the built-in agent works. */
+  agent: AgentPreferences
+}
+
+export interface AgentPreferences {
+  /** The login provider to use; null takes the first one logged in. */
+  provider: string | null
+  /** A model of that provider; null takes the newest its rule finds. */
+  model: string | null
+  effort: 'low' | 'medium' | 'high'
+  /** What a turn's model calls may cost before it is stopped; models are priced in USD. A plan approved for the turn caps the rest. */
+  turnCap: { amount: number; currency: 'USD' }
 }
 
 /** A plugin found on this machine, and where it stands. */
@@ -496,6 +510,7 @@ export interface PictureInfo {
  * the kernel's machine, which is not always the one the page runs on.
  */
 export const CALLS = {
+  ...agentCalls,
   ...documentCalls,
   ...assetsCalls,
   ...projectCalls,
@@ -528,6 +543,8 @@ const event = <T>(scope: Scope) => ({ scope }) as { scope: Scope; payload: T }
 
 /** What the kernel pushes, by channel. A new channel is one line here. */
 export const EVENTS = {
+  /** The built-in agent's providers, turns under way and receipts, after any of them changed. */
+  agent: event<AgentState>('edit'),
   update: event<Update>('view'),
   runs: event<RunState[]>('view'),
   /** What the open project's calls to language models have cost, per currency, after another was recorded. */

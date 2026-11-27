@@ -4,6 +4,7 @@
  */
 import { mkdir, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
+import type { AgentSecrets } from '@picreation/agent'
 import type { Invocation, Outcome } from '@picreation/core'
 import type {
   CapabilityLine,
@@ -53,6 +54,8 @@ const MAX_WAITING_BYTES = 1024 * 1024
 const MAX_TOPIC_LENGTH = 128
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
+/** Where in the vault the built-in agent's namespaces are. */
+const AGENT_SECRETS = 'picreation.agent.'
 /**
  * The library methods that may switch the engine, which restarts it: its environment can download a runtime library the
  * first time, and the library's state shows how that goes. Download, cancel and refresh answer within the usual limit.
@@ -164,6 +167,8 @@ export class PluginManager {
   /** Plugin folders that could not be used, and declarations the index left out, from the last look. */
   #problems: PluginProblem[] = []
   #secrets: Secrets = {}
+  /** The last save of the vault; the next waits for it and starts from what it saved, so no save undoes another. */
+  #saving: Promise<unknown> = Promise.resolve()
   readonly #gates = new Map<string, EventGate>()
   readonly #trust: Trust
   /** The installed plugins that wait for the user's consent, with what to allow, from the last look. */
@@ -659,14 +664,44 @@ export class PluginManager {
 
   async saveCredential(plugin: string, key: string, value: string): Promise<void> {
     if (!this.#o.contributions.get('credentials', plugin, key)) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
-    const { [key]: _replaced, ...others } = this.#secrets[plugin] ?? {}
-    const values = value.trim() ? { ...others, [key]: value.trim() } : others
-    const next = { ...this.#secrets, [plugin]: values }
-    await this.#o.vault.save(next)
-    this.#secrets = next
+    const saved = await this.#save((secrets) => {
+      const { [key]: _replaced, ...others } = secrets[plugin] ?? {}
+      return { ...secrets, [plugin]: value.trim() ? { ...others, [key]: value.trim() } : others }
+    })
+    const values = saved[plugin] ?? {}
     this.#hosts.get(plugin)?.credentials(values)
     this.#o.changed(this.info())
     this.#o.backends.refresh()
+  }
+
+  /**
+   * The built-in agent's part of the vault, over the same copy and saves as the plugins' credentials. Its namespaces
+   * have three parts (`picreation.agent.*`) and a plugin id two, so no plugin is ever handed one of them.
+   */
+  agentSecrets(): AgentSecrets {
+    const own = (namespace: string) => {
+      if (!namespace.startsWith(AGENT_SECRETS)) throw new Error(`the agent keeps no secrets under ${namespace}`)
+      return namespace
+    }
+    return {
+      get: async (namespace) => ({ ...this.#secrets[own(namespace)] }),
+      set: async (namespace, entries) => {
+        const key = own(namespace)
+        await this.#save((secrets) => ({ ...secrets, [key]: entries }))
+      },
+    }
+  }
+
+  /** Saves the vault changed by `change`, after the saves before it; the copy in memory follows once it is on disk. */
+  #save(change: (secrets: Secrets) => Secrets): Promise<Secrets> {
+    const saving = this.#saving.then(async () => {
+      const next = change(this.#secrets)
+      await this.#o.vault.save(next)
+      this.#secrets = next
+      return next
+    })
+    this.#saving = saving.catch(() => undefined)
+    return saving
   }
 
   async enable(id: string, on: boolean): Promise<void> {

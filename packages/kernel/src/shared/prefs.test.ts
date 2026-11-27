@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { netSchema } from './prefs'
+import { netSchema, preferencesSchema } from './prefs'
 
 const net = (proxy: string) => netSchema.safeParse({ proxy, bandwidth: 0, parallel: 2 }).success
 
@@ -21,4 +21,17 @@ it.each([
   ['fastest', false],
 ])('takes %j as the mirror setting: %s', (mirrors, taken) => {
   expect(netSchema.safeParse({ proxy: '', bandwidth: 0, parallel: 2, mirrors }).success).toBe(taken)
+})
+
+const agent = { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }
+
+it.each([
+  ['the defaults', agent, true],
+  ['a provider and a model', { ...agent, provider: 'anthropic', model: 'claude-opus-5-5' }, true],
+  // A turn's model calls are priced in USD, so a cap in yuan would never be reached.
+  ['a turn cap in yuan', { ...agent, turnCap: { amount: 7, currency: 'CNY' } }, false],
+  ['a turn cap of nothing', { ...agent, turnCap: { amount: 0, currency: 'USD' } }, false],
+  ['an effort pi has but the settings do not offer', { ...agent, effort: 'max' }, false],
+])('takes %s as the agent preferences: %s', (_, value, taken) => {
+  expect(preferencesSchema.shape.agent.safeParse(value).success).toBe(taken)
 })

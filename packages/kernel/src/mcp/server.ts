@@ -17,9 +17,9 @@ import {
   type Tool,
 } from '@modelcontextprotocol/server'
 import { isLoopback } from '../admin'
-import type { Principal, Scope as TokenScope } from '../shared/auth'
+import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
-import type { Dispatcher, Scope, Tier } from '../tools/dispatcher'
+import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
 import type { JsonSchema, ToolDef, ToolRegistry } from '../tools/registry'
 
 export interface McpOptions {
@@ -41,17 +41,6 @@ export interface Mcp {
   /** Ends the exchanges under way. */
   close(): Promise<void>
 }
-
-/** The scopes each tier needs, all of them: a token with fewer is of the tier below. */
-const TIERS: [Tier, TokenScope[]][] = [
-  ['run', ['view', 'edit', 'run']],
-  ['edit', ['view', 'edit']],
-  ['read', ['view']],
-]
-
-/** How far an agent's token lets it go, by its scopes; null for one that may not even look at the project. */
-const tierOf = (scopes: readonly TokenScope[]): Tier | null =>
-  TIERS.find(([, needs]) => needs.every((scope) => scopes.includes(scope)))?.[0] ?? null
 
 /**
  * Why a request to `/mcp` from `peer` with these `Host` and `Origin` headers is turned away, before its token is
