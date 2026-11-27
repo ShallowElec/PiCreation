@@ -30,6 +30,16 @@ it('consent text for a new version that brings host code lists that first', () =
   expect(consentText({ plugin, capabilities: [], added: [], addedHost: true, notices }).lines).toEqual(['运行插件自带的代码', ...notices])
 })
 
+it('consent text for a repair asks to update, listing what it changes and then what it adds', () => {
+  const plugin = { id: 'agent.pix', name: 'Pix AI', version: '0.1.1' }
+  const added = [{ key: 'net' as const, text: '访问网络：cdn.pix.example', reason: '下载结果' }]
+  const update = { from: '0.1.0', changes: ['改动 currency："CNY" → "USD"'] }
+  expect(consentText({ plugin, capabilities: added, added, addedHost: false, update, notices: ['未经目录审查'] })).toEqual({
+    question: '把插件「Pix AI」（agent.pix）从 0.1.0 更新到 0.1.1？',
+    lines: ['改动 currency："CNY" → "USD"', '新增：访问网络：cdn.pix.example（下载结果）', '未经目录审查'],
+  })
+})
+
 describe('the tokens, pair and plugins CLI', () => {
   let dir = ''
   let kernel: Kernel

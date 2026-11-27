@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
+import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
 
 let requests: RequestFolders
@@ -698,5 +699,80 @@ describe('Backends', () => {
       expect(masked).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
       expect(check).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('the errors of a provider an agent wrote', () => {
+  // With characters an address encodes, as a key sent by query shows in an error's URL.
+  const KEY = 'sk/live+7f3a9='
+  const REFUSED = '内容未通过平台的安全审核，请修改描述或输入图片后重试'
+  const offering = {
+    ready: true,
+    cloud: true,
+    models: [{ id: 'm', name: 'M', tiers: ['standard'] }],
+    capabilities: ['text-to-image' as const],
+    vaes: [],
+    loras: [],
+    samplers: [],
+    schedulers: [],
+    controls: [],
+  }
+
+  it.each([
+    ['three errors in a row', ['e1', 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
+    ['the last three of more', ['e1', 'e2', 'e3', 'e4'], true, ['e2', 'e3', 'e4']],
+    ['nothing once a request worked between them', ['e1', 'e2', 'ok', 'e3', 'e4'], true, undefined],
+    ['no cancelled run', ['e1', 'e2', 'cancel'], true, undefined],
+    ['nothing of the version before a new one', ['e1', 'e2', 'e3', 'update'], true, undefined],
+    ['nothing for a plugin a person wrote', ['e1', 'e2', 'e3'], false, undefined],
+    ['the key masked', ['e1', 'e2', `Invalid API key ${KEY}`], true, ['e1', 'e2', 'Invalid API key ••••']],
+    [
+      'the key masked as an address carries it',
+      ['e1', 'e2', `HTTP 404 at https://api.pix.example/v1?key=${encodeURIComponent(KEY)}`],
+      true,
+      ['e1', 'e2', 'HTTP 404 at https://api.pix.example/v1?key=••••'],
+    ],
+    ['no refusal of the content', ['e1', 'e2', REFUSED], true, undefined],
+    ['no request that found no connection', ['e1', 'e2', '无法连接到平台：fetch failed'], true, undefined],
+    ['no request sent too often', ['e1', 'e2', '平台的请求过多，暂时不接受新的请求，请稍后重试'], true, undefined],
+    ['no account short of money', ['e1', 'e2', '账户余额不足，请充值后重试'], true, undefined],
+    ['errors on either side of a refusal in a row', ['e1', REFUSED, 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
+  ])('count towards a repair: %s', async (_, outcomes, generated, failing) => {
+    const health = new ProviderHealth(() => {})
+    const backends = new Backends(
+      'pix',
+      () => [],
+      () => ({ fields: [], values: { apiKey: KEY } }),
+      () => {},
+      requests,
+      health,
+    )
+    let declared = { id: 'pix', name: 'Pix', plugin: 'agent.pix', version: '0.1.0', ...(generated ? { generated } : {}) }
+    let next = ''
+    let stop = new AbortController()
+    const calls = {
+      generate: async (_backend: string, request: GenerateRequest) => {
+        if (next === 'cancel') stop.abort()
+        if (next !== 'ok') throw new Error(next)
+        return { outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }] }
+      },
+    } as unknown as BackendCalls
+    backends.attach([declared], calls)
+    backends.catalog('pix', offering)
+    for (const outcome of outcomes) {
+      if (outcome === 'update') {
+        declared = { ...declared, version: '0.1.1' }
+        backends.attach([declared], calls)
+        continue
+      }
+      next = outcome
+      stop = new AbortController()
+      const hooks = { signal: stop.signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+      await backends
+        .runner(files)
+        .generate(job([], { model: 'm', count: 1 }), hooks)
+        .catch(() => undefined)
+    }
+    expect(health.failing('agent.pix', declared.version)).toEqual(failing)
   })
 })

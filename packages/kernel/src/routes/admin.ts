@@ -23,7 +23,7 @@ export function adminRoutes(
     'remote.get': () => remote.get(),
     'remote.set': (change) => remote.set(change),
     'plugins.pending': ({ id }) => plugins.pending(id),
-    'plugins.consent': ({ id }) => plugins.consent(id),
+    'plugins.consent': ({ id, version }) => plugins.consent(id, version),
     async 'projects.downgrade'({ to, force = false }) {
       // What the open project would lose is read from its file, so a save still on its way must land first.
       await saved()

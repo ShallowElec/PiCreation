@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { CatalogPlugin, PluginCatalogInfo, PluginInfo, PluginProcess, Plugins } from '@picreation/kernel/shared/api'
 import type { CapabilityLine } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Coin, Download, Folder, Globe, IconButton, Log, Plugin, Settings, Sheet } from '../../icons'
@@ -35,10 +36,15 @@ const PROCESS_STATE: Record<PluginProcess['state'], string> = {
 /** The states in which a plugin runs nothing, or not as it should, which its row marks. */
 const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'needs-consent', 'blocked'])
 
-/** Where an installed plugin stands, with why when it does not run as it should, as its row says it. */
-function stateText(p: Pick<PluginInfo, 'state' | 'reason' | 'restartIn'>): string {
+/**
+ * Where an installed plugin stands, with why when it does not run as it should, as its row says it: a provider an
+ * agent wrote that needs repair says what the platform said last, and a new version waiting for consent is named.
+ */
+function stateText(p: Pick<PluginInfo, 'state' | 'reason' | 'restartIn' | 'repair' | 'update'>): string {
+  const waiting = p.update && `新版本 v${p.update} 等待确认`
+  if (p.repair) return [`需要修复：${p.repair.errors.at(-1) ?? ''}`, waiting].filter(Boolean).join(' · ')
   if (p.state === 'crashed' && p.restartIn !== undefined) return `已崩溃，${Math.ceil(p.restartIn / 1000)} 秒后重启`
-  return [PLUGIN_STATE[p.state], p.reason].filter(Boolean).join(' · ')
+  return [PLUGIN_STATE[p.state], p.reason, waiting].filter(Boolean).join(' · ')
 }
 
 /** A program a plugin runs, as its row lists it: what it is, where it stands, and why it last went down. */
@@ -99,14 +105,14 @@ function useCatalog(plugins: Plugins): PluginCatalogInfo | null {
 }
 
 /**
- * How the user allows a plugin that waits for consent: a native dialog the shell opens, or, in a browser, which no
- * page may let grant it, the command to run where the kernel runs.
+ * How the user allows a plugin that waits for consent, or a new version waiting for it: a native dialog the shell
+ * opens, or, in a browser, which no page may let grant it, the command to run where the kernel runs.
  */
-export function Consent({ plugin }: { plugin: Pick<PluginInfo, 'id' | 'name'> }) {
+export function Consent({ plugin }: { plugin: Pick<PluginInfo, 'id' | 'name' | 'update'> }) {
   if (!shell) return <span className="path">在运行内核的电脑上执行 picreation-kernel plugins consent --data &lt;dir&gt; {plugin.id}</span>
   return (
     <button className="link" onClick={() => void act.allowPlugin(plugin)}>
-      需要确认…
+      {plugin.update ? '确认更新…' : '需要确认…'}
     </button>
   )
 }
@@ -142,7 +148,7 @@ export function PluginList({ store }: { store: Store }) {
                       <span className="badge">{p.builtIn ? '内置' : `v${p.version}`}</span>
                       <Capabilities lines={p.capabilities} />
                     </span>
-                    <small className={BAD.has(p.state) ? 'bad' : ''}>
+                    <small className={p.repair || BAD.has(p.state) ? 'bad' : ''}>
                       {[stateText(p), p.builtIn ? `v${p.version}` : p.id, p.license].filter(Boolean).join(' · ')}
                     </small>
                     {p.processes.map((proc) => (
@@ -154,7 +160,9 @@ export function PluginList({ store }: { store: Store }) {
                       <small className="caps-added">{`v${update.version} 新增权限：${update.added.map((a) => a.text).join('；')}`}</small>
                     )}
                     <span className="links">
-                      {p.state === 'needs-consent' && <Consent plugin={p} />}
+                      {(p.state === 'needs-consent' || p.update) && <Consent plugin={p} />}
+                      {/* Beside a repair waiting too: another proposal takes its place, as after the person said no. */}
+                      {p.repair && <RepairLink store={store} plugin={{ ...p, repair: p.repair }} />}
                       {update &&
                         (installing.has(p.id) ? (
                           <span className="quiet">正在更新…</span>

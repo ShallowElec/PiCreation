@@ -788,6 +788,84 @@ export function activate(context) {
       expect(plugins.pending('acme.tool').notices).toContain('允许后，插件会拿到已保存的凭据：API 密钥')
     })
 
+    /** Version `version` of `acme.tool` as an agent writes it, whose host code answers `version` with its version. */
+    async function written(version: string): Promise<string> {
+      const at = await source(version, NET)
+      const manifest = JSON.parse(await readFile(join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
+      const meta = { generatedBy: 'agent', docs: 'https://docs.example.com/api' }
+      await writeFile(join(at, 'manifest.json'), JSON.stringify({ ...manifest, meta }))
+      await writeFile(join(at, 'host.mjs'), `export function activate(context) { context.handle('version', () => '${version}') }`)
+      return at
+    }
+
+    const CHANGE = '改动 operations.image.submit.url："images" → "v2/images"'
+
+    /** A manager running version 1.0.0 of `acme.tool` as an agent wrote it, allowed, with a repair 1.0.1 staged. */
+    async function repaired(): Promise<PluginManager> {
+      const { plugins } = await start({})
+      await plugins.install(await written('1.0.0'), { written: true })
+      await plugins.consent('acme.tool')
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      await plugins.stage(await written('1.0.1'), [CHANGE])
+      return plugins
+    }
+
+    it('a repair waits beside the version running, which runs on until the user allows the repair', async () => {
+      const plugins = await repaired()
+      expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.0', state: 'active', update: '1.0.1' })
+      expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
+      expect(plugins.pending('acme.tool')).toMatchObject({
+        plugin: { version: '1.0.1' },
+        added: [],
+        update: { from: '1.0.0', changes: [CHANGE] },
+      })
+      await plugins.consent('acme.tool', '1.0.1')
+      expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.1', state: 'active' })
+      expect(plugins.info().plugins[0]).not.toHaveProperty('update')
+      expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.1')
+    })
+
+    it('consent to a repair refuses a version other than the one the user read about', async () => {
+      const plugins = await repaired()
+      await expect(plugins.consent('acme.tool', '1.0.2')).rejects.toMatchObject({ code: 'conflict' })
+      expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
+    })
+
+    it('a repair allowed that does not start gives way to the version before, with only what it was allowed', async () => {
+      const { plugins } = await start({})
+      await plugins.install(await written('1.0.0'), { written: true })
+      await plugins.consent('acme.tool')
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      const trust = join(dir, 'data', 'trust.json')
+      const before = JSON.parse(await readFile(trust, 'utf8')) as Record<string, unknown>
+      const broken = await written('1.0.1')
+      const manifest = JSON.parse(await readFile(join(broken, 'manifest.json'), 'utf8')) as { capabilities: Capabilities }
+      await writeFile(join(broken, 'manifest.json'), JSON.stringify({ ...manifest, capabilities: { ...manifest.capabilities, ...WIDER } }))
+      await writeFile(join(broken, 'host.mjs'), `export function activate() { throw new Error('broken') }`)
+      await plugins.stage(broken, [CHANGE])
+      await expect(plugins.consent('acme.tool', '1.0.1')).rejects.toThrow('broken')
+      expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.0' })
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
+      const after = JSON.parse(await readFile(trust, 'utf8')) as Record<string, { at: number }>
+      expect(after).toEqual({ 'acme.tool': { ...(before['acme.tool'] as object), at: expect.any(Number) } })
+    })
+
+    it('a repair is refused while the version it repairs still waits for consent', async () => {
+      const { plugins } = await start({})
+      await plugins.install(await written('1.0.0'), { written: true })
+      await expect(plugins.stage(await written('1.0.1'), [CHANGE])).rejects.toMatchObject({ code: 'conflict' })
+      expect(plugins.info().plugins[0]).not.toHaveProperty('update')
+    })
+
+    it('a kernel started again deletes the copy of a repair that waited when it stopped', async () => {
+      await (await repaired()).stop()
+      // The staged copy is all that is left of the plugin, so the next kernel has nothing to wait for as it starts.
+      await rm(join(dir, 'data', 'installed-plugins'), { recursive: true })
+      await start({})
+      expect((await readdir(join(dir, 'data', 'plugin-staging'))).filter((name) => name.startsWith('update_'))).toEqual([])
+    })
+
     describe('from the catalog', () => {
       it('a catalog plugin installs without the startup flag and waits for consent, not marked unreviewed', async () => {
         const { plugins, catalog } = await start({})
