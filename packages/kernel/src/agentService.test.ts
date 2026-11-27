@@ -1,0 +1,451 @@
+import type { AgentModels } from '@picreation/agent'
+import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
+import type { Cost, Kind } from '@picreation/plugin-api'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { AgentService } from './agentService'
+import { Ask } from './ask'
+import { KeptRuns } from './keptRuns'
+import { Ledger } from './ledger'
+import { NodeTypes } from './nodeTypes'
+import { Grants } from './permissions'
+import { Project } from './project'
+import { Session, type SessionBackends } from './session'
+import type { Receipt } from './shared/agent'
+import type { Principal } from './shared/auth'
+import type { Contribution } from './shared/api'
+import type { AskReply, PendingAsk } from './shared/ask'
+import { Dispatcher, Plans } from './tools/dispatcher'
+import { ToolRegistry } from './tools/registry'
+
+const unused = () => {
+  throw new Error('not used by these tests')
+}
+const backends: SessionBackends = {
+  runner: () => ({ generate: unused, edit: unused, passes: unused }),
+  check: unused,
+  priced: () => false,
+  steps: { check: unused, run: unused, contribution: unused },
+  newRecipe: unused,
+  provenance: () => undefined,
+  embed: unused,
+  pipeline: unused,
+}
+const PROMPT = '在画布上加两张便签，一张灯塔一张海，然后排好'
+const holder = (id: string): Principal => ({ id, name: id, kind: 'person', scopes: ['view', 'edit', 'run'], createdAt: 0, expiresAt: null })
+
+/** A reply that says whether the model was sent `text`, as a steer reaches it. */
+const replySeeing =
+  (text: string): FauxResponseStep =>
+  (context) =>
+    fauxAssistantMessage(JSON.stringify(context.messages).includes(text) ? `看到了：${text}` : '好')
+
+let dir: string
+let sessions: Session[] = []
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-agent-'))
+})
+afterEach(async () => {
+  await Promise.all(sessions.map((s) => s.close()))
+  sessions = []
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** A project opened in the folder `at`. */
+async function openSession(at: string, grants: Grants): Promise<Session> {
+  let ids = 0
+  await mkdir(at, { recursive: true })
+  const opened = new Session(
+    await Project.open(at, 'p', '0.1.0'),
+    backends,
+    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    () => `node-${++ids}`,
+    await KeptRuns.open(join(at, 'runs.json'), (e) => expect.fail(String(e))),
+    grants,
+    new NodeTypes([]),
+    await Ledger.open(join(at, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+  )
+  sessions.push(opened)
+  return opened
+}
+
+/** A response that calls the tools named, with their arguments. */
+const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =>
+  fauxAssistantMessage(
+    tools.map(([name, args]) => fauxToolCall(name, args)),
+    { stopReason: 'toolUse' },
+  )
+
+/**
+ * A service over a project with fixture tools: `canvas_view` reads, `add_note` adds a note under the caller's turn,
+ * `pay` puts 2 CNY for a run of the turn in the ledger, `ask_page` asks the turn's page as the spend gate does, without
+ * the turn's signal, and `hold` waits for `release`, taking no signal as the spend gate's weighing does, then pays as
+ * `pay` does. `reply` answers each question as it is asked; `use` opens another project in the first one's place.
+ */
+async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => AskReply } = {}) {
+  const grants = new Grants()
+  const opened = await openSession(dir, grants)
+  let current = opened
+  const asked: PendingAsk[] = []
+  const asks: Ask = new Ask({
+    present: () => true,
+    emit: (list) => {
+      for (const ask of list.filter((a) => !asked.some((b) => b.id === a.id))) {
+        asked.push(ask)
+        const { reply } = o
+        if (reply) queueMicrotask(() => asks.answer(ask.id, reply(ask), ask.client ?? 'tab'))
+      }
+    },
+  })
+  const registry = new ToolRegistry()
+  const none = z.object({})
+  registry.register({
+    name: 'canvas_view',
+    title: '看画布',
+    description: 'What the person sees.',
+    effect: 'read',
+    input: none,
+    source: 'builtin',
+    run: async () => ({ text: 'Nothing is selected.' }),
+  })
+  registry.register({
+    name: 'add_note',
+    title: '添加便签',
+    description: 'Adds a note.',
+    effect: 'edit',
+    input: z.object({ name: z.string() }),
+    source: 'builtin',
+    async run({ name }, ctx) {
+      const outcome = ctx.session.bus.execute({
+        command: 'node.create',
+        args: { type: 'note', position: { x: 0, y: 0 }, params: { name } },
+        actor: ctx.actor,
+        ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+        ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
+      })
+      if (!outcome.ok) throw new Error(outcome.message)
+      return { text: 'added' }
+    },
+  })
+  registry.register({
+    name: 'pay',
+    title: '付钱',
+    description: 'Spends on a run.',
+    effect: 'read',
+    input: none,
+    source: 'builtin',
+    async run(_args, ctx) {
+      const cost = [{ amount: 2, currency: 'CNY' }]
+      await ctx.session.ledger.add({ at: 0, actor: ctx.actor, turn: ctx.turn, kind: 'run', title: '生成', cost, estimated: false })
+      return { text: 'paid' }
+    },
+  })
+  registry.register({
+    name: 'ask_page',
+    title: '询问',
+    description: 'Asks the person.',
+    effect: 'read',
+    input: none,
+    source: 'builtin',
+    async run(_args, ctx) {
+      const answer = await asks.ask({ title: '要继续吗', accept: '继续', origin: { kind: 'agent', label: 'Agent' }, client: ctx.client })
+      return { text: answer.action }
+    },
+  })
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  registry.register({
+    name: 'hold',
+    title: '等待',
+    description: 'Waits.',
+    effect: 'read',
+    input: none,
+    source: 'builtin',
+    async run(_args, ctx) {
+      await held
+      await ctx.session.ledger.add({
+        at: 0,
+        actor: ctx.actor,
+        turn: ctx.turn,
+        kind: 'run',
+        title: '生成',
+        cost: [{ amount: 2, currency: 'CNY' }],
+        estimated: false,
+      })
+      return { text: 'paid' }
+    },
+  })
+  const plans = new Plans()
+  const dispatcher = new Dispatcher({
+    registry,
+    session: () => current,
+    grants,
+    plans,
+    spend: { run: unused },
+    ask: (request, signal) => asks.ask(request, signal),
+    error: (message) => expect.fail(message),
+    newId: unused,
+  })
+  let turns = 0
+  const agent = new AgentService({
+    open: () => current,
+    secrets: { get: async () => ({}), set: unused },
+    models: () => o.models ?? fauxAgentModels([]),
+    registry,
+    dispatcher,
+    plans,
+    asks,
+    preferences: () => ({ provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } }),
+    systemPrompt: 'You keep notes on a canvas.',
+    emit: () => undefined,
+    newId: () => `turn-${++turns}`,
+    warn: (message) => expect.fail(message),
+    error: (message) => expect.fail(message),
+  })
+  /** The receipt of `turn`, once it ended. */
+  const receipt = async (turn: string): Promise<Receipt> => {
+    const find = async () => (await agent.state()).receipts.find((r) => r.turn === turn)
+    await expect.poll(find).toBeDefined()
+    return (await find())!
+  }
+  const use = (next: Session) => {
+    current = next
+  }
+  return { agent, session: opened, asks, asked, plans, receipt, release, use, grants }
+}
+
+describe('AgentService', () => {
+  it('runs a prompt from a page as one turn whose writes undo as one step named after the prompt', async () => {
+    const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }]), fauxAssistantMessage('加好了。')])
+    const { agent, session, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await receipt(turn)).toMatchObject({
+      outcome: 'done',
+      reply: '加好了。',
+      label: 'Agent：在画布上加两张便签，一张灯塔一张海，然后',
+    })
+    expect(session.bus.undoLabel).toBe('Agent：在画布上加两张便签，一张灯塔一张海，然后')
+    session.bus.undo({ actor: 'user' })
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('ends the turn on the bus, so a later write under its id is a step of its own', async () => {
+    const { agent, session, receipt } = await setup({
+      models: fauxAgentModels([calls(['add_note', { name: '灯塔' }]), fauxAssistantMessage('好')]),
+    })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await receipt(turn)
+    session.bus.execute({
+      command: 'node.create',
+      args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '海' } },
+      actor: 'agent:builtin',
+      turn,
+      turnLabel: 'Agent：后来的',
+    })
+    expect(session.bus.undoLabel).toBe('Agent：后来的')
+  })
+
+  it.each<[string, { cost: number; first: FauxResponseStep; plan?: Cost }]>([
+    ['its model calls reach the turn cap', { cost: 0.6, first: calls(['add_note', { name: '灯塔' }]) }],
+    [
+      'what it spends in the plan’s currency reaches the plan’s cap',
+      { cost: 0, first: calls(['pay', {}]), plan: { amount: 2, currency: 'CNY' } },
+    ],
+  ])('stops a turn when %s and says so on its receipt', async (_, { cost, first, plan }) => {
+    const models = fauxAgentModels([first, calls(['add_note', { name: '海' }]), fauxAssistantMessage('不该到这里')], { cost })
+    const { agent, session, plans, receipt } = await setup({ models })
+    if (plan) plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: plan, destructive: [] })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await receipt(turn)).toMatchObject({ outcome: 'capped', message: expect.stringContaining('上限') })
+  })
+
+  it.each<[string, (asks: Ask) => Promise<void>]>([
+    ['before the agent has started it', async () => undefined],
+    ['while a tool of it runs', async (asks) => expect.poll(() => asks.pending()).toHaveLength(1)],
+  ])('a prompt of the page %s steers its running turn', async (_, when) => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), replySeeing('换成蓝色'), fauxAssistantMessage('不该到这里')])
+    const { agent, asks, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await when(asks)
+    expect(await agent.prompt('换成蓝色', { client: 'tab' })).toEqual({ turn })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: {} }, 'tab')
+    expect((await receipt(turn)).reply).toBe('看到了：换成蓝色')
+  })
+
+  it('a turn whose project was closed stops at its next tool call and leaves the project opened next alone', async () => {
+    let close = () => {}
+    const closing: FauxResponseStep = () => {
+      close()
+      return fauxAssistantMessage([fauxToolCall('add_note', { name: '灯塔' })], { stopReason: 'toolUse' })
+    }
+    const { agent, session, asks, grants, use, receipt } = await setup({
+      models: fauxAgentModels([closing, fauxAssistantMessage('不该到这里')]),
+    })
+    const next = await openSession(join(dir, 'next'), grants)
+    close = () => use(next)
+    // A question of the turn's page, which ends when the turn stops.
+    const question = asks.ask({ title: '要继续吗', accept: '继续', origin: { kind: 'agent', label: 'Agent' }, client: 'tab' })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await question).toEqual({ action: 'cancel' })
+    expect(next.bus.document.nodes).toEqual({})
+    use(session)
+    expect((await receipt(turn)).outcome).toBe('aborted')
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('stopping a turn ends the questions it put to its page', async () => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), fauxAssistantMessage('好')])
+    const { agent, asks, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    agent.abort({ client: 'tab' })
+    expect(asks.pending()).toEqual([])
+    expect((await receipt(turn)).outcome).toBe('aborted')
+  })
+
+  it('stopping a page stops every turn it runs, the one before its 新对话 included', async () => {
+    const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
+    const { agent, asks, receipt, release } = await setup({ models })
+    const before = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(async () => (await agent.state()).running.map((r) => r.status)).toEqual(['等待'])
+    agent.reset({ client: 'tab' })
+    const after = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    agent.abort({ client: 'tab' })
+    release()
+    expect([(await receipt(before.turn)).outcome, (await receipt(after.turn)).outcome]).toEqual(['aborted', 'aborted'])
+  })
+
+  it('a turn stopped by 新对话 that spends to its cap afterwards leaves the next turn and its questions alone', async () => {
+    const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
+    const { agent, session, asks, plans, receipt, release } = await setup({ models })
+    plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: { amount: 2, currency: 'CNY' }, destructive: [] })
+    const before = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(async () => (await agent.state()).running.map((r) => r.status)).toEqual(['等待'])
+    agent.reset({ client: 'tab' })
+    await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    release()
+    expect((await receipt(before.turn)).outcome).toBe('aborted')
+    expect(asks.pending()).toHaveLength(1)
+  })
+
+  it.each<[string, (agent: AgentService, other: Principal) => Promise<unknown>]>([
+    ['steer it', (agent, other) => expect(agent.prompt('删掉所有图', { client: 'tab', principal: other })).rejects.toThrow('另一个令牌')],
+    ['stop it', async (agent, other) => agent.abort({ client: 'tab', principal: other })],
+    ['start it over', async (agent, other) => agent.reset({ client: 'tab', principal: other })],
+  ])('another principal sending the same client id cannot %s', async (_, act) => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), replySeeing('删掉所有图'), fauxAssistantMessage('不该到这里')])
+    const { agent, asks, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab', principal: holder('owner') })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    await act(agent, holder('other'))
+    expect(asks.pending()).toHaveLength(1)
+    asks.answer(asks.pending()[0]!.id, { action: 'accept', values: {} }, 'tab')
+    expect(await receipt(turn)).toMatchObject({ outcome: 'done', reply: '好' })
+  })
+
+  it('offers the built-in plugins’ login providers before a third-party one that takes the same id', async () => {
+    const file = (name: string) => ({
+      schemaVersion: 1,
+      id: 'anthropic',
+      name,
+      piProvider: 'anthropic',
+      auth: ['api_key'],
+      billing: 'metered',
+      defaultModel: { pattern: '^claude-opus-(\\d+)$', fallback: 'claude-opus-5' },
+    })
+    await writeFile(join(dir, 'third.json'), JSON.stringify(file('Third')))
+    await writeFile(join(dir, 'builtin.json'), JSON.stringify(file('Anthropic')))
+    const entry = (plugin: string, builtIn: boolean): Contribution<'agentProviders'> => {
+      const file = `${plugin}.json`
+      return { plugin, version: '1.0.0', enabled: true, builtIn, kind: 'agentProviders', id: file, data: { file } }
+    }
+    const warned: string[] = []
+    const agent = new AgentService({
+      open: () => null,
+      secrets: { get: async () => ({}), set: unused },
+      registry: new ToolRegistry(),
+      dispatcher: { call: unused },
+      plans: new Plans(),
+      asks: { ask: unused, cancel: unused },
+      preferences: unused,
+      systemPrompt: '',
+      emit: () => undefined,
+      newId: unused,
+      warn: (message) => warned.push(message),
+      error: (message) => expect.fail(message),
+    })
+    // Listed in the order plugins were found, the third-party one first.
+    const listed = [entry('third', false), entry('builtin', true)]
+    const index = {
+      list: <K extends Kind>() => listed as Contribution<K>[],
+      fileOf: async (_plugin: string, name: string) => join(dir, name),
+    }
+    agent.read(index)
+    await expect.poll(async () => (await agent.state()).providers.map((p) => p.name)).toEqual(['Anthropic'])
+    expect(warned).toEqual([expect.stringContaining('anthropic is given twice')])
+  })
+
+  describe('login', () => {
+    /** Models whose login asks for a region, then a key, and keeps what it got. */
+    function asking() {
+      const got: { values?: string[]; stopped?: boolean } = {}
+      const models: AgentModels = {
+        ...fauxAgentModels([]),
+        async login(_id, _type, interaction) {
+          try {
+            const region = await interaction.prompt({
+              type: 'select',
+              message: 'Region',
+              options: [
+                { id: 'eu', label: 'EU' },
+                { id: 'us', label: 'US' },
+              ],
+            })
+            got.values = [region, await interaction.prompt({ type: 'secret', message: 'Enter Faux API key' })]
+          } finally {
+            got.stopped = interaction.signal?.aborted
+          }
+        },
+      }
+      return { got, models }
+    }
+
+    it('asks the requesting page what the login needs, as a choice and then a secret', async () => {
+      const { got, models } = asking()
+      const values: Record<string, string> = { choice: 'us', secret: 'sk-1' }
+      const reply = (ask: PendingAsk): AskReply => ({ action: 'accept', values: { value: values[ask.fields!.value!.type]! } })
+      const { agent, asked } = await setup({ models, reply })
+      await agent.login('faux', 'api_key', 'tab')
+      expect(got.values).toEqual(['us', 'sk-1'])
+      expect(asked.map((a) => ({ field: a.fields?.value, client: a.client, scope: a.scope, origin: a.origin.kind }))).toEqual([
+        {
+          field: {
+            type: 'choice',
+            title: 'Region',
+            options: [
+              { value: 'eu', title: 'EU' },
+              { value: 'us', title: 'US' },
+            ],
+          },
+          client: 'tab',
+          scope: 'manage',
+          origin: 'login',
+        },
+        { field: { type: 'secret', title: 'API 密钥' }, client: 'tab', scope: 'manage', origin: 'login' },
+      ])
+    })
+
+    it('declining a question of the login stops the login', async () => {
+      const { got, models } = asking()
+      const { agent } = await setup({ models, reply: () => ({ action: 'decline' }) })
+      await expect(agent.login('faux', 'api_key', 'tab')).rejects.toThrow('已取消登录')
+      expect(got).toEqual({ stopped: true })
+    })
+  })
+})

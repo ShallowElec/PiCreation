@@ -1,0 +1,69 @@
+/** What a page shows of the built-in agent: its login providers, the turns running and the receipts of the last turns. */
+import type { Cost } from '@picreation/plugin-api'
+
+/** A way to log the built-in agent in, as the agent providers plugins declare it, and whether the person is. */
+export interface AgentProvider {
+  id: string
+  name: string
+  auth: ('api_key' | 'oauth')[]
+  /** `plan`: paid by the person's subscription, so its requests cost nothing per call. */
+  billing: 'metered' | 'plan'
+  /** How the person is logged in, or null. */
+  loggedIn: 'api_key' | 'oauth' | null
+  /** What a login under way is doing, in words for the person; absent while none is. */
+  login?: string
+}
+
+/** A turn of the built-in agent under way. */
+export interface AgentTurn {
+  turn: string
+  /** The page that asked for it. */
+  client?: string
+  /** What the turn is called in the undo history, `Agent：` and the start of the prompt. */
+  label: string
+  /** What it does now, such as the title of the tool running. */
+  status: string
+  /** What the turn has spent so far, per currency: its model calls, its runs and its tools. */
+  spent: Cost[]
+  /** What its model calls have cost, against the cap they may reach (USD, the currency models are priced in). */
+  model: { spent: Cost; cap: Cost }
+  /** The cap of the plan the person approved for the turn, which everything it spends in that currency counts against. */
+  plan?: Cost
+}
+
+/** One action of a turn, as the project's ledger has it. */
+export interface ReceiptEntry {
+  kind: 'llm' | 'tool' | 'run'
+  title: string
+  targets?: string[]
+  cost: Cost[]
+  /** The provider's price list applied to the usage, not what the provider charged. */
+  estimated: boolean
+  billing?: 'metered' | 'plan'
+}
+
+/** How a turn ended: `capped` is stopped because what it spent reached its cap. */
+export type TurnOutcome = 'done' | 'aborted' | 'capped' | 'error'
+
+/** A turn that ended, with what it did and spent; runs it started keep adding to it after it ends. */
+export interface Receipt {
+  turn: string
+  client?: string
+  label: string
+  /** When it ended, in ms since the epoch. */
+  at: number
+  outcome: TurnOutcome
+  /** The model's last reply. */
+  reply: string
+  /** Why it stopped, in words for the person, when it did not end by itself. */
+  message?: string
+  entries: ReceiptEntry[]
+  total: Cost[]
+}
+
+export interface AgentState {
+  providers: AgentProvider[]
+  running: AgentTurn[]
+  /** The last 20 turns of the open project, newest first. */
+  receipts: Receipt[]
+}

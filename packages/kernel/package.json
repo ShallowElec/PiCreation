@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "2.4.0",
+    "@picreation/agent": "workspace:*",
     "@picreation/core": "workspace:*",
     "@picreation/plugin-api": "workspace:*",
     "@picreation/provider-kit": "workspace:*",

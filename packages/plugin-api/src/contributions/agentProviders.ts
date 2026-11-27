@@ -10,8 +10,41 @@ export function modelPattern(pattern: string): RegExp | undefined {
   }
 }
 
-/** How many capture groups a compiled pattern has: an alternative that matches nothing leaves each group unset. */
-const groups = (regex: RegExp) => (new RegExp(`${regex.source}|`).exec('')?.length ?? 1) - 1
+const CHAR = String.raw`[A-Za-z0-9_/:@-]|\\[.\-/]`
+/** Text after a version, which must not start with a digit, or the version's digits could end in two places. */
+const LEAD = String.raw`[A-Za-z_/:@-]|\\[.\-/]`
+const VERSION = String.raw`\(\\d(?:\+|\{\d(?:,\d)?\})\)`
+/** One piece of a model pattern: text, a version such as `(\d+)`, or one that may be missing, such as `(?:\.(\d+))?`. */
+const PIECE = new RegExp(
+  String.raw`(?<text>(?:${CHAR})+)|(?<version>${VERSION})|(?<optional>\(\?:(?:${LEAD})(?:${CHAR})*${VERSION}\)\?)`,
+  'y',
+)
+const MAX_VERSIONS = 4
+
+/**
+ * Whether `pattern` is text and one to four version groups, as `^claude-opus-(\d+)(?:-(\d{1,2}))?$`. A plugin's
+ * pattern runs on the kernel's thread (ruling 48), so it is held to a shape that matches any model id in time linear
+ * in its length: quantifiers only on digits, nothing after a version that could take its digits, and few versions.
+ */
+function isModelPattern(pattern: string): boolean {
+  const body = pattern.replace(/^\^/, '').replace(/\$$/, '')
+  let versions = 0
+  let afterVersion = false
+  PIECE.lastIndex = 0
+  while (PIECE.lastIndex < body.length) {
+    const piece = PIECE.exec(body)?.groups
+    if (!piece) return false
+    if (piece.text !== undefined) {
+      if (afterVersion && /^\d/.test(piece.text)) return false
+      afterVersion = false
+    } else {
+      if (afterVersion && piece.version !== undefined) return false
+      versions++
+      afterVersion = true
+    }
+  }
+  return versions > 0 && versions <= MAX_VERSIONS
+}
 
 /**
  * One way to log the built-in agent in, as a data file: which of the app's pi providers it uses, which login methods
@@ -33,7 +66,10 @@ export const loginProviderSchema = z
     /** `plan`: paid by the person's subscription, so a request never adds to a budget. */
     billing: z.enum(['metered', 'plan']),
     defaultModel: z.strictObject({
-      /** Matches a whole model id; its capture groups are the version, compared as numbers from the first. */
+      /**
+       * Matches a whole model id; its capture groups are the version, compared as numbers from the first. Text and
+       * version groups only, as `isModelPattern` says.
+       */
       pattern: z.string().min(1),
       /** The id used while the provider's list is empty; it must match the pattern. */
       fallback: z.string().min(1),
@@ -47,12 +83,12 @@ export const loginProviderSchema = z
         message: "anthropic offers API-key login only: Anthropic's terms forbid other apps from offering Claude.ai login",
       })
     }
-    const regex = modelPattern(defaultModel.pattern)
-    if (!regex || groups(regex) === 0) {
+    const regex = isModelPattern(defaultModel.pattern) ? modelPattern(defaultModel.pattern) : undefined
+    if (!regex) {
       ctx.addIssue({
         code: 'custom',
         path: ['defaultModel', 'pattern'],
-        message: `${defaultModel.pattern} is not a regular expression with a capture group for the version`,
+        message: `${defaultModel.pattern} is not model id text with one to ${MAX_VERSIONS} capture groups for the version, such as (\\d+) or (?:\\.(\\d+))?`,
       })
     } else if (!regex.test(defaultModel.fallback)) {
       ctx.addIssue({

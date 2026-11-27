@@ -6,10 +6,12 @@
  * (`routes/<domain>.ts`), so a new domain adds a line here rather than code.
  */
 import type { LogLevel } from '@picreation/plugin-api'
+import { SYSTEM_PROMPT } from '@picreation/agent'
 import { mkdir } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { Principals } from './auth'
 import { Backends } from './backend'
@@ -40,6 +42,7 @@ import { Projects } from './projects'
 import { PythonEnvs } from './pythonEnvs'
 import { Remote, type Listener } from './remote'
 import { bindCalls } from './routes'
+import { agentRoutes } from './routes/agent'
 import { assetsRoutes, importImage } from './routes/assets'
 import { backendsRoutes } from './routes/backends'
 import { bundleRoutes, uploadProject } from './routes/bundle'
@@ -196,6 +199,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     mirrorRules.read(contributions)
     network.rulesChanged()
     sites.read(contributions)
+    agent.read(contributions)
     envs
       .read(contributions)
       .catch((error: unknown) =>
@@ -383,6 +387,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
+  const agent = new AgentService({
+    open: () => session,
+    secrets: plugins.agentSecrets(),
+    registry: tools,
+    dispatcher,
+    plans,
+    asks,
+    preferences: () => preferences().agent,
+    systemPrompt: SYSTEM_PROMPT,
+    emit: (state) => emit('agent', state),
+    newId: randomUUID,
+    warn: (message) => logs.add('kernel', 'warn', message),
+    error: (message) => logs.add('kernel', 'error', message),
+  })
   tools.register(startTask)
   for (const tool of editTools({
     views,
@@ -414,8 +432,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plans,
     ask: (request, signal) => asks.ask(request, signal),
     budget: () => preferences().budget,
-    // A plan's cap is offered at no less than what one agent turn may spend: 1 USD.
-    turnCap: () => ({ amount: 1, currency: 'USD' }),
+    // A plan's cap is offered at no less than what one agent turn's model calls may spend.
+    turnCap: () => preferences().agent.turnCap,
   })
   const projects = new Projects({
     workspace,
@@ -509,6 +527,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }))
     tools.register(tool)
   const handlers = {
+    ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),

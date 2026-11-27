@@ -5,7 +5,8 @@
   "description": "The built-in agent inside the kernel: pi's models with login providers from plugin data and credentials in the kernel's vault.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

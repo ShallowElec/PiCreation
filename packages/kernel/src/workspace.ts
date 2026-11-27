@@ -23,6 +23,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     updateChannel: version.includes('-nightly') ? 'nightly' : 'stable',
     autoUpdate: true,
     budget: null,
+    agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
   }
 }
 

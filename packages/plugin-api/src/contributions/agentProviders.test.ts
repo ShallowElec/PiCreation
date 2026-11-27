@@ -31,6 +31,16 @@ describe('loginProviderSchema', () => {
       'capture group',
     ],
     [
+      'a pattern that repeats a group, which can take exponential time to match',
+      { ...valid, defaultModel: { pattern: '^(a+)+(\\d+)$', fallback: 'a1' } },
+      'capture group',
+    ],
+    [
+      'versions next to each other, which could split the same digits',
+      { ...valid, defaultModel: { pattern: '^v(\\d+)(?:\\.(\\d+))?(\\d+)$', fallback: 'v1.11' } },
+      'capture group',
+    ],
+    [
       'a fallback the pattern does not match',
       { ...valid, defaultModel: { ...valid.defaultModel, fallback: 'claude-sonnet-5-5' } },
       'does not match',
