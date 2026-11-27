@@ -2,7 +2,9 @@
  * Makes pictures and videos with ComfyUI: one the user runs, at the address in the plugin's credentials, else the one PiCreation
  * installed and runs itself (see managed.ts), else one at ComfyUI's usual http://127.0.0.1:8188. Each checkpoint it can
  * load is a model that runs in a built-in picture workflow; each workflow the user exported in API format into one of
- * the folders in the settings is a model of its own, filled in from the request, which makes a video when it saves one.
+ * the folders in the settings is a model of its own, filled in from the request, which makes a video when it saves one;
+ * so is each picture and video template the ComfyUI serves, converted from the editor's format, whose model files the
+ * plugin's own ComfyUI downloads through the app's queue.
  * A queued workflow outlives the app, so a run cut off by a restart is picked up from ComfyUI's queue or history.
  * The node classes a workflow uses that ComfyUI lacks are named on its model; for the plugin's own ComfyUI, the Comfy
  * Registry packs that provide them are items of its library, installed once the user said yes to it.
@@ -18,19 +20,25 @@ import type {
   Capability,
   GenerateRequest,
   JobContext,
+  DownloadInfo,
+  DownloadQueue,
+  DownloadRequest,
   JobState,
   Library,
   LibraryItem,
   LogLevel,
   Made,
   ModelChoice,
+  ModelLibrary,
   Output,
   PluginContext,
   RequestDescription,
 } from '@picreation/plugin-api'
 import { Comfy, type Image, type Queued } from './client.ts'
+import { toApi, type ObjectInfo } from './editor.ts'
 import { ENV, Managed } from './managed.ts'
 import type { Nodes } from './nodes.ts'
+import { downloadOf, lacking, libraryKindOf, listedFiles, relocate, templatesOf, type ModelFile, type Template } from './templates.ts'
 import {
   builtIn,
   capabilitiesOf,
@@ -51,8 +59,12 @@ const REFRESH_MS = 30_000
 const LIST_TIMEOUT_MS = 10_000
 /** An imported workflow's model id is this, then its file's path. */
 const WORKFLOW = 'workflow:'
+/** A template's model id is this, then its name. */
+const TEMPLATE = 'template:'
 /** A node pack's library item id is this, then its Registry id. */
 const PACK = 'node:'
+/** A template's model file's library item id is this, then its ComfyUI folder and name. */
+const FILE = 'file:'
 const notApi = (path: string) => `${basename(path)} 不是 API 格式的 ComfyUI 工作流：请在 ComfyUI 中用「导出（API）」保存`
 /**
  * The device types whose `torch_vram_total` in `/system_stats` is what torch reserves there; for `cpu` and `mps` it is
@@ -76,12 +88,26 @@ interface Offers {
   vaes: string[]
 }
 
-/** A workflow file in the folders: a model when it is in API format (with its capabilities), else only what it needs. */
+/**
+ * A workflow file in the folders, a model when it is in API format (with its capabilities), else only what it needs;
+ * or a template, converted once the server says what its nodes take, with the model files it lacks.
+ */
 interface Workflow {
-  path: string
+  /** Its model's id. */
+  id: string
   name: string
   uses: Use[]
   capabilities?: Capability[]
+  path?: string
+  template?: Template & { graph?: Graph; missing: ModelFile[]; renamed: Map<string, string> }
+}
+
+/** A model file a template lacks, as a library item, with how the queue fetches it, where to, and its download if queued. */
+interface Lacking {
+  item: LibraryItem
+  request: DownloadRequest
+  target: string
+  download?: DownloadInfo
 }
 
 /** What the workflows need of the ComfyUI at `base` that it lacks, worked out again only once either changed. */
@@ -90,7 +116,9 @@ interface Needs {
   base: string
   /** It is the plugin's own ComfyUI, which packs can be installed into. */
   managed: boolean
-  /** By workflow path, the node classes it uses that the server has not. */
+  /** What the server says of its node classes. */
+  info: ObjectInfo
+  /** By workflow id, the node classes it uses that the server has not. */
   missing: Map<string, string[]>
   /**
    * By node class missing, the Registry pack that provides it, and the version the editor recorded, else the newest; one
@@ -119,9 +147,14 @@ export type Runner = Library & {
   nodes: Pick<Nodes, 'state' | 'add' | 'remove' | 'find' | 'listing'>
 }
 
-/** What the backend needs of its plugin's context: FFmpeg, run by the kernel, makes a video's poster. */
-export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask' | 'process'> & {
+/**
+ * What the backend needs of its plugin's context: FFmpeg, run by the kernel, makes a video's poster; the library has,
+ * and the queue fetches, the templates' model files.
+ */
+export type Host = Pick<PluginContext, 'credentials' | 'settings' | 'gpu' | 'ask' | 'process' | 'dataDir'> & {
   components: Pick<PluginContext['components'], 'need'>
+  models: Pick<ModelLibrary, 'dir' | 'list'>
+  downloads: Pick<DownloadQueue, 'enqueue' | 'list' | 'onProgress' | 'cancel'>
   log(message: string, level: LogLevel): void
 }
 
@@ -141,7 +174,7 @@ async function outputOf(file: string, r: GenerateRequest): Promise<Output | null
 
 export class ComfyBackend implements Backend {
   readonly id = 'comfyui'
-  /** The plugin's own ComfyUI's engines, and the node packs its workflows need or it has. */
+  /** The plugin's own ComfyUI's engines, the node packs its workflows need or it has, and the files its templates lack. */
   readonly library: Library | undefined
   readonly #runner: Runner | undefined
   readonly #host: Host
@@ -162,8 +195,12 @@ export class ComfyBackend implements Backend {
   #runs = 0
   /** The ComfyUI the last run used, which holds the models it loaded until asked to free them. */
   #used: string | undefined
-  /** Workflow files already reported as unusable, so each is logged once and not every refresh. */
+  /** Workflow files and templates already reported as unusable, so each is logged once and not every refresh. */
   readonly #skipped = new Set<string>()
+  /** The templates of the ComfyUI at `base`, read once, as they change only with its release. */
+  #templates: { base: string; list: Template[] } | null = null
+  /** What the server said, at the last refresh, of the nodes that load the templates' model files. */
+  #loaders: ObjectInfo = {}
   readonly #freePollMs: number
   readonly #freeWaitMs: number
 
@@ -173,7 +210,7 @@ export class ComfyBackend implements Backend {
     this.library = managed && {
       state: () => {
         const own = managed.state()
-        return { ...own, items: [...own.items, ...this.#packItems()] }
+        return { ...own, items: [...own.items, ...this.#items()] }
       },
       onChange: (listener) => {
         this.#libraryListeners.add(listener)
@@ -183,12 +220,17 @@ export class ComfyBackend implements Backend {
           this.#libraryListeners.delete(listener)
         }
       },
-      download: (id) => (id.startsWith(PACK) ? void this.#install(id.slice(PACK.length)) : managed.download(id)),
+      download: (id) =>
+        id.startsWith(PACK) ? void this.#install(id.slice(PACK.length)) : id.startsWith(FILE) ? this.#fetch(id) : managed.download(id),
       // A pack's install is called off while it is asked about, from the question; after, it is done in one go.
       cancel: (id) => {
-        if (!id.startsWith(PACK)) managed.cancel(id)
+        const download = id.startsWith(FILE) ? this.#lackingFiles().get(id)?.download : undefined
+        if (download) host.downloads.cancel(download.id)
+        else if (!id.startsWith(PACK) && !id.startsWith(FILE)) managed.cancel(id)
       },
-      remove: (id) => (id.startsWith(PACK) ? this.#uninstall(id.slice(PACK.length)) : managed.remove(id)),
+      // A file is listed only while it is not in the library, which is where it is removed.
+      remove: (id) =>
+        id.startsWith(PACK) ? this.#uninstall(id.slice(PACK.length)) : id.startsWith(FILE) ? Promise.resolve() : managed.remove(id),
       ...(managed.use ? { use: (id: string) => managed.use!(id) } : {}),
       // Asks the Registry again about the classes it could not be asked about.
       refresh: async () => {
@@ -199,6 +241,10 @@ export class ComfyBackend implements Backend {
     this.#freePollMs = options.freePollMs ?? FREE_POLL_MS
     this.#freeWaitMs = options.freeWaitMs ?? FREE_WAIT_MS
     host.gpu.onReclaim(() => this.#free())
+    if (managed)
+      host.downloads.onProgress(({ file }) => {
+        if ([...this.#lackingFiles().values()].some((f) => f.target === file)) this.#libraryChanged()
+      })
   }
 
   catalog(): BackendCatalog {
@@ -215,9 +261,17 @@ export class ComfyBackend implements Backend {
         tiers: [],
         ...file('checkpoints', name),
       })),
-      ...(offers ? this.#workflows : []).flatMap(({ path, name, capabilities }) =>
-        capabilities
-          ? [{ id: `${WORKFLOW}${path}`, name, note: this.#lacking(path, this.#needs) ?? '工作流', tiers: [], capabilities }]
+      ...(offers ? this.#workflows : []).flatMap((w) =>
+        w.capabilities
+          ? [
+              {
+                id: w.id,
+                name: w.name,
+                note: this.#lacking(w, this.#needs) ?? (w.template ? 'ComfyUI 模板' : '工作流'),
+                tiers: [],
+                capabilities: w.capabilities,
+              },
+            ]
           : [],
       ),
     ]
@@ -277,24 +331,75 @@ export class ComfyBackend implements Backend {
       if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
         problem = '未找到 ComfyUI：可在「设置 › 引擎」中安装由 PiCreation 运行的 ComfyUI，或在插件设置中填写已在运行的 ComfyUI 的地址'
     }
-    const workflows = await this.#readWorkflows()
+    const files = await this.#readWorkflows()
+    const templates = offers ? await this.#templatesOf(comfy) : []
+    const made = templates.map((t) => ({ id: `${TEMPLATE}${t.name}`, name: t.title, uses: usesOf(t.workflow) ?? [] }))
     let needs: Needs | null = null
-    if (offers)
-      needs = await this.#need(comfy, workflows, managed).catch((error: unknown) => {
+    let loaders: ObjectInfo = {}
+    if (offers) {
+      const failed = (error: unknown) => {
         problem = message(error)
         return null
-      })
+      }
+      needs = await this.#need(comfy, [...files, ...made], managed).catch(failed)
+      // Asked every time, as a file put into ComfyUI's folders is listed by them from then on.
+      const classes = [...new Set(templates.flatMap((t) => t.files.map((f) => f.loader)))]
+      loaders = (await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS), classes).catch(failed)) ?? {}
+    }
     if (refresh !== this.#refreshes) return
     const before = JSON.stringify(this.catalog())
-    const packs = JSON.stringify(this.#packItems())
+    const items = JSON.stringify(this.#items())
     this.#base = comfy.base
     this.#offers = offers
     this.#managed = managed
     this.#problem = problem
-    this.#workflows = workflows
+    this.#workflows = [...files, ...this.#converted(templates, made, needs, loaders)]
     this.#needs = needs
+    this.#loaders = loaders
     if (JSON.stringify(this.catalog()) !== before) for (const listener of this.#listeners) listener()
-    if (JSON.stringify(this.#packItems()) !== packs) this.#libraryChanged()
+    if (JSON.stringify(this.#items()) !== items) this.#libraryChanged()
+  }
+
+  /** The templates of the ComfyUI `comfy`, read once for its address; ones that cannot be read are no templates of it. */
+  async #templatesOf(comfy: Comfy): Promise<Template[]> {
+    if (this.#templates?.base === comfy.base) return this.#templates.list
+    const refused = new Map<string, string[]>()
+    const refuse = (name: string, why: string) => refused.set(why, [...(refused.get(why) ?? []), name])
+    try {
+      const list = await templatesOf(comfy, refuse, AbortSignal.timeout(LIST_TIMEOUT_MS))
+      // Most of a release's templates that are left out are for the same reason, so it is said once for them all.
+      for (const [why, names] of refused) this.#host.log(`left out ${names.length} ComfyUI templates (${names.join(', ')}): ${why}`, 'info')
+      this.#templates = { base: comfy.base, list }
+      return list
+    } catch (error) {
+      this.#host.log(`could not read the templates of ${comfy.base}: ${message(error)}`, 'warn')
+      return []
+    }
+  }
+
+  /**
+   * The templates as workflows (`made` for each), converted with what the server says of their nodes and each with the
+   * model files it lacks, which neither the `loaders` nor the library have. One lacking nodes is offered by the kind of
+   * template it is, to name them; one that cannot be converted is logged and left out.
+   */
+  #converted(templates: Template[], made: Workflow[], needs: Needs | null, loaders: ObjectInfo): Workflow[] {
+    if (!needs) return []
+    const models = this.#host.models.list()
+    const listed = listedFiles(loaders)
+    return templates.flatMap((template, i): Workflow[] => {
+      const workflow = made[i]!
+      const files = { ...template, ...lacking(template.files, models, listed) }
+      if (needs.missing.has(workflow.id))
+        return [{ ...workflow, capabilities: [template.video ? 'text-to-video' : 'text-to-image'], template: files }]
+      const graph = toApi(template.workflow, needs.info)
+      const why = 'problem' in graph ? graph.problem : whyNotOffered(graph)
+      if (why) {
+        if (!this.#skipped.has(workflow.id)) this.#host.log(`skipped ComfyUI template ${template.name}: ${why}`, 'warn')
+        this.#skipped.add(workflow.id)
+        return []
+      }
+      return [{ ...workflow, capabilities: capabilitiesOf(graph as Graph), template: { ...files, graph: graph as Graph } }]
+    })
   }
 
   /**
@@ -304,17 +409,17 @@ export class ComfyBackend implements Backend {
    * keeps its address; a class it lacked before keeps the pack found for it, so the Registry is asked once.
    */
   async #need(comfy: Comfy, workflows: Workflow[], managed: boolean): Promise<Needs> {
-    const key = JSON.stringify([comfy.base, managed, workflows.map((w) => [w.path, w.uses])])
+    const key = JSON.stringify([comfy.base, managed, workflows.map((w) => [w.id, w.uses])])
     const before = this.#needs?.key === key ? this.#needs : null
     if (before && !before.missing.size) return before
-    const classes = await comfy.classes(AbortSignal.timeout(LIST_TIMEOUT_MS))
+    const info = await comfy.objectInfo(AbortSignal.timeout(LIST_TIMEOUT_MS))
     const missing = new Map<string, string[]>()
     const packs = new Map<string, { id: string; name: string; version: string }>()
-    for (const { path, uses } of workflows) {
-      const lacks = uses.filter((use) => !classes.has(use.type))
+    for (const { id, uses } of workflows) {
+      const lacks = uses.filter((use) => !info[use.type])
       if (lacks.length)
         missing.set(
-          path,
+          id,
           lacks.map((use) => use.type),
         )
       for (const { type, pack } of lacks) if (pack) packs.set(type, { ...pack, name: pack.id })
@@ -334,12 +439,20 @@ export class ComfyBackend implements Backend {
         if (found) packs.set(type, found)
       }),
     )
-    return { key, base: comfy.base, managed, missing, packs, unreached }
+    return { key, base: comfy.base, managed, info, missing, packs, unreached }
   }
 
-  /** Why workflow `path` cannot run on the ComfyUI `needs` is about, and what to do: the node classes it lacks. */
-  #lacking(path: string, needs: Needs | null): string | undefined {
-    const types = needs?.missing.get(path)
+  /**
+   * Why `workflow` cannot run on the ComfyUI `needs` is about, and what to do: the node classes it lacks, else the
+   * model files.
+   */
+  #lacking(workflow: Workflow, needs: Needs | null): string | undefined {
+    const types = needs?.missing.get(workflow.id)
+    const files = workflow.template?.missing.map((f) => f.name).join('、')
+    if (needs && !types?.length && files)
+      return needs.managed
+        ? `缺少模型文件：${files}（在「设置 › 引擎」中下载）`
+        : `缺少模型文件：${files} — 请放入 ${needs.base} 上的 ComfyUI 的模型文件夹`
     if (!needs || !types?.length) return undefined
     const unfound = types.filter((type) => !needs.packs.has(type))
     const installed = new Set(this.#runner?.nodes.state().packs.map((p) => p.id))
@@ -353,6 +466,54 @@ export class ComfyBackend implements Backend {
             ? '节点包已安装，ComfyUI 重新启动后可用'
             : '在「设置 › 引擎」中安装'
     return `缺少节点：${types.join('、')} — ${hint}`
+  }
+
+  #items(): LibraryItem[] {
+    return [...this.#packItems(), ...[...this.#lackingFiles().values()].map(({ item }) => item)]
+  }
+
+  /** On the plugin's own ComfyUI, by library item id, the model files its templates lack, with the templates that need each. */
+  #lackingFiles(): Map<string, Lacking> {
+    const files = new Map<string, Lacking>()
+    if (!this.#needs?.managed) return files
+    const downloads = this.#host.downloads.list()
+    for (const { template } of this.#workflows)
+      for (const file of template?.missing ?? []) {
+        const id = `${FILE}${file.directory}/${file.name}`
+        const known = files.get(id)
+        if (known) {
+          known.item.note = known.item.note!.replace(/需要$/, `「${template!.title}」需要`)
+          continue
+        }
+        const request = downloadOf(file, template!.video)
+        const target = join(request.into === 'models' ? this.#host.models.dir : this.#host.dataDir, request.file)
+        const download = downloads.find((d) => d.file === target && d.state !== 'done' && d.state !== 'cancelled')
+        const item: LibraryItem = {
+          id,
+          kind: libraryKindOf(file),
+          name: basename(file.name),
+          note: `模板「${template!.title}」需要`,
+          state: 'available',
+        }
+        if (download?.state === 'failed') Object.assign(item, { state: 'failed', problem: download.problem ?? '下载失败' })
+        else if (download) {
+          const { bytes, size, bytesPerSecond, etaSeconds } = download
+          const speed = { ...(bytesPerSecond === undefined ? {} : { bytesPerSecond }), ...(etaSeconds === undefined ? {} : { etaSeconds }) }
+          Object.assign(item, { state: 'downloading', progress: { fraction: size ? bytes / size : 0, ...speed } })
+        }
+        files.set(id, { item, request, target, ...(download ? { download } : {}) })
+      }
+    return files
+  }
+
+  /** Queues the download of a model file a template lacks, which lands in the library or in the ComfyUI's own folder. */
+  #fetch(id: string): void {
+    const file = this.#lackingFiles().get(id)
+    if (!file || (file.download && file.download.state !== 'failed')) return
+    this.#host.downloads.enqueue(file.request).then(
+      () => this.#libraryChanged(),
+      (error: unknown) => this.#host.log(`could not queue ${file.item.name}: ${message(error)}`, 'error'),
+    )
   }
 
   /**
@@ -395,8 +556,8 @@ export class ComfyBackend implements Backend {
   #wanted(): Map<string, { name: string; version: string; workflows: string[] }> {
     const wanted = new Map<string, { name: string; version: string; workflows: string[] }>()
     const needs = this.#needs
-    for (const { path, name: workflow } of this.#workflows)
-      for (const type of needs?.missing.get(path) ?? []) {
+    for (const { id, name: workflow } of this.#workflows)
+      for (const type of needs?.missing.get(id) ?? []) {
         const pack = needs!.packs.get(type)
         if (!pack) continue
         const entry = wanted.get(pack.id) ?? { name: pack.name, version: pack.version, workflows: [] }
@@ -478,7 +639,7 @@ export class ComfyBackend implements Backend {
             return undefined
           })
         if (json === undefined) continue
-        const workflow = { path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
+        const workflow = { id: `${WORKFLOW}${path}`, path, name: name.replace(/\.json$/i, ''), uses: usesOf(json) ?? [] }
         const why = isGraph(json) ? whyNotOffered(json) : notApi(path)
         if (isGraph(json) && !why) {
           found.push({ ...workflow, capabilities: capabilitiesOf(json) })
@@ -498,9 +659,17 @@ export class ComfyBackend implements Backend {
     return graph
   }
 
-  /** The imported workflow that is model `model`, if it is one. */
+  /** The imported workflow or template that is model `model`, if it is one. */
   #workflowOf(model: string): Workflow | undefined {
-    return model.startsWith(WORKFLOW) ? this.#workflows.find((w) => w.capabilities && `${WORKFLOW}${w.path}` === model) : undefined
+    return this.#workflows.find((w) => w.capabilities && w.id === model)
+  }
+
+  /** The API format `workflow` runs in: its file's, or its template's with its files named as the server lists them. */
+  async #apiOf(workflow: Workflow): Promise<Graph> {
+    const { template } = workflow
+    if (!template) return this.#read(workflow.path!)
+    if (!template.graph) throw new Error(this.#lacking(workflow, this.#needs) ?? '这个模板无法转换')
+    return relocate(template.graph, { ...this.#needs?.info, ...this.#loaders }, template.renamed)
   }
 
   /**
@@ -510,10 +679,11 @@ export class ComfyBackend implements Backend {
   async #graph(r: GenerateRequest, seed: Asked['seed'], upload: (r: GenerateRequest) => Promise<Uploaded>): Promise<Graph> {
     const workflow = this.#workflowOf(r.model)
     if (r.model.startsWith(WORKFLOW) && !workflow) throw new Error('找不到这个工作流：它的文件夹已不在插件设置中')
+    if (r.model.startsWith(TEMPLATE) && !workflow) throw new Error('找不到这个模板：ComfyUI 已不提供它')
     const uploaded = await upload(r)
     const asked = { ...r, seed }
     return workflow
-      ? fill(await this.#read(workflow.path), asked, uploaded)
+      ? fill(await this.#apiOf(workflow), asked, uploaded)
       : builtIn(asked, uploaded, this.#offers ?? { samplers: [], schedulers: [] })
   }
 
@@ -583,7 +753,8 @@ export class ComfyBackend implements Backend {
 
   async #run(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
     if (r.kind === 'audio') throw new Error('ComfyUI 后端只能生成图片和视频')
-    if (r.kind === 'video' && !r.model.startsWith(WORKFLOW)) throw new Error('ComfyUI 的检查点只能生成图片：视频要用保存视频的工作流')
+    if (r.kind === 'video' && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
+      throw new Error('ComfyUI 的检查点只能生成图片：视频要用保存视频的工作流或模板')
     if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
     this.#runs++
     try {
@@ -603,13 +774,13 @@ export class ComfyBackend implements Backend {
     const gone = kept?.managed && kept.server !== address.url
     if (gone) this.#host.log(`the ComfyUI ${kept.prompt} was queued on has started again since; running it again`, 'info')
     const workflow = this.#workflowOf(r.model)
-    const lacksFrame = workflow && r.kind === 'video' ? frameLacking(await this.#read(workflow.path), r) : undefined
-    if (lacksFrame) throw new Error(lacksFrame)
     // Checked against the server it is about to go to: one started again since has the packs installed meanwhile.
     if (workflow && (!kept || gone)) {
-      const lacking = this.#lacking(workflow.path, await this.#need(this.#comfy(address.url), this.#workflows, address.managed))
+      const lacking = this.#lacking(workflow, await this.#need(this.#comfy(address.url), this.#workflows, address.managed))
       if (lacking) throw new Error(lacking)
     }
+    const lacksFrame = workflow && r.kind === 'video' ? frameLacking(await this.#apiOf(workflow), r) : undefined
+    if (lacksFrame) throw new Error(lacksFrame)
     // What a workflow needs is not known before ComfyUI runs it, so every runtime that used the GPU before frees its memory.
     const lease = await this.#host.gpu.acquire({ label: basename(r.model), signal: job.signal })
     let images: Image[] | null
@@ -695,6 +866,9 @@ export function activate(context: PluginContext): void {
       ask: (question) => context.ask(question),
       process: context.process,
       components: context.components,
+      models: context.models,
+      downloads: context.downloads,
+      dataDir: context.dataDir,
       log,
     },
     managed,
@@ -702,6 +876,8 @@ export function activate(context: PluginContext): void {
   context.backends.register(backend)
   context.credentials.onChange(() => void backend.refresh())
   context.settings.onChange(() => void backend.refresh())
+  // A template's model file that landed in the library is no longer lacking.
+  context.models.onChange(() => void backend.refresh())
   // An install that finished or was removed, or another release put in use, changes which ComfyUI there is; its
   // progress does not.
   let installed = ''

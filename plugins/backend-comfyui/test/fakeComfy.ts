@@ -34,6 +34,8 @@ export interface FakeComfy {
   stats: Record<string, unknown>
   /** `/view` answers, by file name. */
   files: Record<string, Uint8Array>
+  /** What `/templates/<file>` answers, by file; a file not here is not found, as on a ComfyUI without templates. */
+  templates: Record<string, unknown>
   /** Called with every request before it is answered, so a test can change what the answer will be. */
   before(received: Received): void
   /** Called once a workflow is queued; plays it out. */
@@ -76,6 +78,7 @@ export async function fakeComfy(): Promise<FakeComfy> {
     nodes: {},
     stats: { devices: [{ type: 'cuda', torch_vram_total: 0 }] },
     files: {},
+    templates: {},
     before: () => {},
     play: () => {},
     send: (client, message) => {
@@ -98,6 +101,8 @@ export async function fakeComfy(): Promise<FakeComfy> {
       if (r.method === 'GET' && route === 'history') return json(fake.history[rest!] ? { [rest!]: fake.history[rest!] } : {})
       if (r.method === 'GET' && route === 'queue') return json(fake.queue)
       if (r.method === 'GET' && route === 'system_stats') return json(fake.stats)
+      if (r.method === 'GET' && route === 'templates')
+        return decodeURIComponent(rest!) in fake.templates ? json(fake.templates[decodeURIComponent(rest!)]) : res.writeHead(404).end()
       if (r.method === 'GET' && route === 'view') return res.writeHead(200).end(fake.files[r.query.get('filename')!])
       if (r.method === 'POST' && route === 'upload') {
         const image = r.form?.get('image') as File
