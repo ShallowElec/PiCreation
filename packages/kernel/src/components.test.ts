@@ -2,10 +2,35 @@ import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Manifest } from '@picreation/plugin-api'
+import { APP_MANIFEST } from './appManifest'
 import type { ComponentInfo } from './shared/api'
-import { Components } from './components'
+import { Components, pluginRuntime, type ComponentPlugins } from './components'
+import { Contributions } from './contributions'
 import type { NetRequest, Progress } from './net/service'
 import { pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
+
+/** The index with the app's manifest and plugin `acme.ffmpeg`, which declares ffmpeg while `on`. */
+function index(on = true): Contributions {
+  const contributions = new Contributions(APP_MANIFEST, () => {})
+  const components = [{ id: 'ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }]
+  const manifest: Manifest = {
+    schemaVersion: 2,
+    id: 'acme.ffmpeg',
+    version: '1.0.0',
+    name: 'FFmpeg 工具',
+    engines: { '@picreation/plugin-api': '^0.5.0' },
+    contributes: { components },
+  }
+  contributions.rebuild([{ manifest, builtIn: false, enabled: on }])
+  return contributions
+}
+/** The plugins of `contributions`, each done starting once `settled` resolves: at once unless given. */
+const pluginsOf = (contributions: Contributions, settled = async () => {}): ComponentPlugins => ({
+  declared: () => contributions.list('components', { enabled: true }),
+  settled,
+})
+const appOnly = pluginsOf(new Contributions(APP_MANIFEST, () => {}))
 
 let root: string
 beforeEach(async () => {
@@ -76,7 +101,7 @@ const driver = (version: string) => ({
 })
 
 async function states(m: Machine): Promise<Record<string, Pick<ComponentInfo, 'state' | 'path'>>> {
-  const components = new Components(root, fakeNet(), () => {}, m)
+  const components = new Components(root, fakeNet(), () => {}, appOnly, m)
   await components.detect()
   return Object.fromEntries(components.list().map((c) => [c.id, { state: c.state, ...(c.path ? { path: c.path } : {}) }]))
 }
@@ -149,7 +174,7 @@ describe('Components', () => {
   })
 
   it('gives what it found on the machine without downloading anything', async () => {
-    const components = new Components(root, fakeNet(), () => {}, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
     expect(await components.need('uv')).toBe('/usr/bin/uv')
   })
 
@@ -169,14 +194,14 @@ describe('Components', () => {
       await writeFile(own, '')
       return ''
     }
-    const components = new Components(root, fakeNet(), () => {}, m)
+    const components = new Components(root, fakeNet(), () => {}, appOnly, m)
     const python = await components.found('python', (found) => !!found.version?.startsWith('3.12.'))
     expect(python).toEqual({ path: own, version: '3.12.7' })
   })
 
   it('asks the driver again when it looks again, so an updated driver counts', async () => {
     const answers: Record<string, string> = driver('570.86.10')
-    const components = new Components(root, fakeNet(), () => {}, machine([], answers))
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([], answers))
     await components.detect()
     expect(components.list().find((c) => c.id === 'cuda-13')?.state).toBe('unavailable')
     Object.assign(answers, driver('580.95.05'))
@@ -188,7 +213,7 @@ describe('Components', () => {
     await mkdir(join(root, 'uv', '0.13.9'), { recursive: true })
     await writeFile(join(root, 'uv', '0.13.9', 'uv'), '')
     const m = machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })
-    const components = new Components(root, fakeNet(), () => {}, m)
+    const components = new Components(root, fakeNet(), () => {}, appOnly, m)
     await components.detect()
     expect(components.list()[0]).toMatchObject({ state: 'installed', path: join(root, 'uv', '0.13.9', 'uv') })
     await components.remove('uv')
@@ -221,7 +246,7 @@ describe('Components', () => {
         throw new Error('stopped here')
       },
     })
-    await new Components(root, net, () => {}, machine([], {})).install('uv')
+    await new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')
     expect(asked).toEqual([{ urls: [UV_URL], target: join(root, 'uv', '.downloads', UV_ASSET), size: 100, sha256: SHA }])
   })
 
@@ -239,7 +264,7 @@ describe('Components', () => {
         },
       },
     )
-    const components = new Components(root, net, () => {}, machine([], {}))
+    const components = new Components(root, net, () => {}, appOnly, machine([], {}))
     const installing = components.install('uv')
     await midway
     expect(components.list()[0]?.progress).toEqual({ fraction: 0.25, bytesPerSecond: 50, etaSeconds: 1.5 })
@@ -250,8 +275,135 @@ describe('Components', () => {
   it('installs Python with the variables the network gives its downloads', async () => {
     const mirror = { UV_PYTHON_INSTALL_MIRROR: 'https://mirror.example/python-build-standalone' }
     const net = fakeNet({}, { env: { 'python-build-standalone': mirror } })
-    await new Components(root, net, () => {}, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })).install('python')
+    await new Components(root, net, () => {}, appOnly, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })).install('python')
     expect(ran.find((r) => r.command.startsWith('/usr/bin/uv python install'))?.env).toEqual(mirror)
+  })
+})
+
+/**
+ * A plugin's ffmpeg as its process answers for it: found nowhere on the machine, and in the plugin's data folder once
+ * installed, or at `path` when given.
+ */
+function ffmpeg(path = '/data/acme.ffmpeg/ffmpeg'): ReturnType<typeof pluginRuntime> {
+  let installed = false
+  return pluginRuntime(async (method, options) => {
+    if (method === 'ours') return installed ? { path, version: '7.1' } : null
+    if (method === 'install') {
+      options?.progress?.('progress', { bytes: 50, total: 100 })
+      installed = true
+    }
+    if (method === 'remove') installed = false
+    return null
+  })
+}
+
+describe('Components from plugins', () => {
+  const offline = machine([], {})
+
+  it('a plugin component is listed with its owner', async () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
+    await components.detect()
+    const listed = components.list()
+    expect(listed.find((c) => c.id === 'uv')?.owner).toBe('picreation.app')
+    expect(listed.at(-1)).toEqual({ id: 'ffmpeg', owner: 'acme.ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。', state: 'missing' })
+  })
+
+  it('need reaches a plugin component, which installs through its plugin', async () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
+    expect(await components.need('ffmpeg')).toBe('/data/acme.ffmpeg/ffmpeg')
+    expect(components.list().at(-1)).toMatchObject({ state: 'installed', version: '7.1' })
+  })
+
+  it('a plugin component whose path is not a full one is not given', async () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg('ffmpeg'))
+    await expect(components.need('ffmpeg')).rejects.toThrow('插件对 ours 的回答不对')
+  })
+
+  it('built-in ids cannot be shadowed', () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    expect(() => components.register('uv', 'acme.ffmpeg', ffmpeg())).toThrow('组件「uv」由应用提供，插件不能替换')
+    expect(components.list().find((c) => c.id === 'uv')?.owner).toBe('picreation.app')
+  })
+
+  it('undeclared ids are refused', () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    expect(() => components.register('ffmpeg', 'acme.other', ffmpeg())).toThrow('插件 acme.other 的清单没有声明组件「ffmpeg」')
+    expect(() => components.register('sox', 'acme.ffmpeg', ffmpeg())).toThrow('插件 acme.ffmpeg 的清单没有声明组件「sox」')
+  })
+
+  it('a removed provider makes need fail', async () => {
+    let contributions = index()
+    const plugins = { ...appOnly, declared: () => contributions.list('components', { enabled: true }) }
+    const components = new Components(root, fakeNet(), () => {}, plugins, offline)
+    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
+    contributions = index(false)
+    components.unregister('acme.ffmpeg')
+    expect(components.list().map((c) => c.id)).not.toContain('ffmpeg')
+    await expect(components.need('ffmpeg')).rejects.toThrow('缺少提供组件「ffmpeg」的插件')
+  })
+
+  it('need waits for a plugin that is starting to provide its component', async () => {
+    const starting = pluginsOf(index(), () => new Promise(() => {}))
+    const components = new Components(root, fakeNet(), () => {}, starting, offline)
+    const path = components.need('ffmpeg')
+    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
+    expect(await path).toBe('/data/acme.ffmpeg/ffmpeg')
+  })
+
+  it('need fails once the plugin has started without providing its component', async () => {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    await expect(components.need('ffmpeg')).rejects.toThrow('提供组件「ffmpeg」的插件 acme.ffmpeg 没有在运行')
+  })
+
+  const FFMPEG = { id: 'ffmpeg', owner: 'acme.ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }
+
+  /**
+   * A component whose plugin answers `ours` with `answer.ours` as it is at each look, and nothing else; the methods it
+   * is asked go into `asked`.
+   */
+  function answering(answer: { ours: unknown }, asked: string[] = []): Components {
+    const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
+    components.register(
+      'ffmpeg',
+      'acme.ffmpeg',
+      pluginRuntime(async (method) => {
+        asked.push(method)
+        return method === 'ours' ? answer.ours : null
+      }),
+    )
+    return components
+  }
+
+  it('a look that fails, then succeeds, leaves no problem behind', async () => {
+    const answer: { ours: unknown } = { ours: 'not a place' }
+    const components = answering(answer)
+    await components.detect()
+    answer.ours = null
+    await components.detect()
+    expect(components.list().at(-1)).toEqual({ ...FFMPEG, state: 'missing' })
+  })
+
+  it('a look that fails forgets what an earlier one found, and says why', async () => {
+    const answer: { ours: unknown } = { ours: { path: '/data/acme.ffmpeg/ffmpeg' } }
+    const components = answering(answer)
+    await components.detect()
+    answer.ours = 'ffmpeg'
+    await components.detect()
+    expect(components.list().at(-1)).toEqual({ ...FFMPEG, state: 'missing', problem: expect.stringContaining('插件对 ours 的回答不对') })
+  })
+
+  it('need after a look that fails says why and does not download it again', async () => {
+    const answer: { ours: unknown } = { ours: { path: '/data/acme.ffmpeg/ffmpeg' } }
+    const asked: string[] = []
+    const components = answering(answer, asked)
+    await components.detect()
+    answer.ours = 'ffmpeg'
+    await components.detect()
+    await expect(components.need('ffmpeg')).rejects.toThrow('插件对 ours 的回答不对')
+    expect(asked).not.toContain('install')
   })
 })
 

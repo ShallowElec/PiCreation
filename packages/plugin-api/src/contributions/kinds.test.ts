@@ -27,6 +27,11 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
     [{ id: 'addNote', data: { title: '添加便签', effect: 'edit', when: 'canvas' } }],
   ],
   [
+    'components',
+    [{ id: 'ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }],
+    [{ id: 'ffmpeg', data: { name: 'FFmpeg', purpose: '转换视频格式。' } }],
+  ],
+  [
     'credentials',
     { apiKey: { type: 'secret', title: 'API 密钥' }, region: { type: 'text', title: '区域', optional: true } },
     [

@@ -49,8 +49,9 @@ export class Contributions {
   #index(plugins: ContributionSource[]): { entries: Contribution[]; problems: ContributionProblem[] } {
     const entries: Contribution[] = []
     const problems: ContributionProblem[] = []
-    // Runs store their backend by its bare id, so one id can belong to one enabled plugin only.
-    const backendOwner = new Map<string, string>()
+    // Runs store their backend by its bare id, and plugins need a component by its bare id, so one id of either can
+    // belong to one enabled plugin only; the app comes first, so none can take one of its own.
+    const owners = { backends: new Map<string, string>(), components: new Map<string, string>() }
     for (const { manifest, builtIn, enabled } of [{ manifest: this.#app, builtIn: true, enabled: true }, ...plugins]) {
       const { id: plugin, version, contributes } = manifest
       for (const kind of Object.keys(KINDS) as Kind[]) {
@@ -59,13 +60,13 @@ export class Contributions {
         // Each kind's entries take its own schema's value, which the manifest was checked against.
         const declared = (KINDS[kind].entries as (value: unknown) => { id: string; data: unknown }[])(value)
         for (const { id, data } of declared) {
-          if (kind === 'backends' && enabled) {
-            const owner = backendOwner.get(id)
+          if ((kind === 'backends' || kind === 'components') && enabled) {
+            const owner = owners[kind].get(id)
             if (owner) {
-              problems.push({ plugin, reason: `backend ${id} is already declared by ${owner}` })
+              problems.push({ plugin, reason: `${kind === 'backends' ? 'backend' : 'component'} ${id} is already declared by ${owner}` })
               continue
             }
-            backendOwner.set(id, plugin)
+            owners[kind].set(id, plugin)
           }
           entries.push({ plugin, version, enabled, builtIn, kind, id, data } as Contribution)
         }

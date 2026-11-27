@@ -289,12 +289,14 @@ export interface ContributionsState {
 }
 
 /**
- * A runtime the app provides to plugins. `system` was found on the machine (and is never removed by the app),
- * `installed` was downloaded by the app, `update` is downloaded with a newer version out (`latest`), `missing` is
- * neither and is downloaded when a plugin needs it or the user asks.
+ * A runtime the app or a plugin provides to plugins. `system` was found on the machine (and is never removed by the
+ * app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a newer version out (`latest`),
+ * `missing` is neither and is downloaded when a plugin needs it or the user asks.
  */
 export interface ComponentInfo {
   id: ComponentId
+  /** Who provides it: the app (`picreation.app`) or a plugin, by id. */
+  owner: string
   name: string
   /** What it is for, in words for the user. */
   purpose: string
@@ -309,7 +311,7 @@ export interface ComponentInfo {
   /** Bytes to download, when known. */
   size?: number
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
-  /** Why the last download failed, or why it is `unavailable`. */
+  /** Why the last download failed, why it is `unavailable`, or, while `missing`, why the last look for it failed. */
   problem?: string
 }
 

@@ -72,6 +72,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     command: ids(manifest.contributes?.commands),
     'agent tool': manifest.contributes?.agentTools?.map((t) => t.name) ?? [],
     'site hook': sites.flatMap((read) => (read.ok && read.site.hook ? [read.site.id] : [])),
+    component: ids(manifest.contributes?.components),
   }
   const register = (kind: keyof typeof declared, id: string) => {
     if (!declared[kind].includes(id)) contract.undeclared.push(`${kind} ${id}`)
@@ -100,6 +101,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
     ask: async () => ({ action: 'unavailable' }),
     name: (plugin) => plugin,
+    invoke: offline,
     processes: supervisor,
     // The environments the manifest declares, as built: one it does not declare is refused, as in the app.
     envs: {
@@ -177,6 +179,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
         for (const id of ids) await request('components.need', id)
         return {}
       },
+      provide: (id) => register('component', id),
     },
     gpu: gpuClient({ request, notify }).service,
     ask: async (question) => (await request('ask', question)) === true,

@@ -1,14 +1,49 @@
 /**
- * The runtimes plugins share, kept by the app: each is looked for on the machine first and downloaded only when it is
- * missing, once for every plugin, under userData/components. A plugin asks with `need`, which waits for a download
- * when there must be one; the settings show where each one stands and let the user install, update or remove it.
+ * The runtimes plugins share: each is looked for on the machine first and downloaded only when it is missing, once for
+ * every plugin. The app provides its own (runtimes.ts, under userData/components); a plugin provides the ones its
+ * manifest declares under `components`, which run in its process and stay here while it runs. A plugin asks with
+ * `need`, which waits for a download when there must be one; the settings show where each one stands, with who
+ * provides it, and let the user install, update or remove it.
  */
 import { rm } from 'node:fs/promises'
+import { z } from 'zod'
 import type { ComponentId } from '@picreation/plugin-api'
 import type { ComponentInfo } from './shared/api'
+import { APP } from './shared/nodeTypes'
+import { absolutePath } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
 import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
+
+/** A component as the index declares it: by the app or a plugin turned on, with what settings list it by. */
+export interface DeclaredComponent {
+  id: ComponentId
+  plugin: string
+  data: { name: string; purpose: string }
+}
+
+/** What the registry knows of the plugins: the components they declare, and when one has done starting. */
+export interface ComponentPlugins {
+  /** The components the app and the plugins turned on declare, the app's first. */
+  declared(): DeclaredComponent[]
+  /**
+   * Resolves once plugin `id`'s process has activated or failed to, or has exited; at once when none of it is starting.
+   * A component it declares and has not provided by then is not coming.
+   */
+  settled(id: string): Promise<void>
+}
+
+/** How the registry runs a component: one of the app's runtimes, or one of a plugin's through its process. */
+export type Provided = Omit<Runtime, 'id' | 'dir'> & {
+  /** Deletes what the app or the plugin downloaded; a runtime found on the machine is never touched. */
+  remove(): Promise<void>
+}
+
+/** Calls `method` of a plugin's target `component:<id>` in its process. */
+export type ComponentCall = (
+  method: string,
+  options?: { signal?: AbortSignal; progress?(kind: string, value: unknown): void; timeoutMs?: null },
+) => Promise<unknown>
 
 interface Status {
   system: Found | null
@@ -16,83 +51,192 @@ interface Status {
   latest?: { version: string; size: number }
   job?: { done: Promise<void>; abort: AbortController; fraction: number; bytesPerSecond?: number; etaSeconds?: number }
   problem?: string
+  /** Why the last look for it failed. */
+  unlooked?: string
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
   unusable?: { reason: string; link?: string } | null
 }
 
-export class Components {
-  readonly #runtimes: Runtime[]
-  readonly #gpu: Pick<Gpu, 'forget'>
-  readonly #status = new Map<ComponentId, Status>()
-  readonly #changed: (list: ComponentInfo[]) => void
+interface Entry {
+  id: ComponentId
+  /** The app, or the plugin whose process runs it. */
+  owner: string
+  runtime: Provided
+  status: Status
   /** The last look on the machine; `need` waits for it so it never downloads what is there. */
-  #detected: Promise<void> | null = null
+  looked?: Promise<void>
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+// A plugin's process is not trusted: what it answers is checked before the settings show it or a plugin runs it.
+const foundSchema = z.object({ path: absolutePath('组件的位置'), version: z.string().min(1).max(100).optional() }).nullable()
+const latestSchema = z.object({ version: z.string().min(1).max(100), size: z.number().nonnegative() }).nullable()
+const unusableSchema = z
+  .object({
+    reason: z
+      .string()
+      .min(1)
+      .max(300)
+      .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u),
+    link: z.url({ protocol: /^https?$/ }).optional(),
+  })
+  .nullable()
+const progressSchema = z.object({ bytes: z.number().nonnegative(), total: z.number().nonnegative().optional() })
+
+/** A plugin's runtime as the registry runs it: each method a call into the plugin's process, its answer checked. */
+export function pluginRuntime(call: ComponentCall): Provided {
+  const ask = async <T>(method: string, schema: z.ZodType<T>): Promise<T> => {
+    const answer = schema.safeParse(await call(method))
+    if (!answer.success) throw new Error(`插件对 ${method} 的回答不对：${z.prettifyError(answer.error)}`)
+    return answer.data
+  }
+  return {
+    system: () => ask('system', foundSchema),
+    ours: () => ask('ours', foundSchema),
+    latest: () => ask('latest', latestSchema),
+    unusable: () => ask('unusable', unusableSchema),
+    async install({ signal, progress }) {
+      // A download takes as long as it takes; the user sees its progress and can call it off by removing it.
+      await call('install', {
+        signal,
+        timeoutMs: null,
+        progress: (_, value) => {
+          // Progress only shows in settings, and the install's own answer says how it went, so a bad report is left out.
+          const told = progressSchema.safeParse(value)
+          if (told.success) progress(told.data)
+        },
+      })
+    },
+    remove: async () => {
+      await call('remove')
+    },
+  }
+}
+
+export class Components {
+  readonly #gpu: Pick<Gpu, 'forget'>
+  readonly #entries = new Map<ComponentId, Entry>()
+  readonly #changed: (list: ComponentInfo[]) => void
+  readonly #plugins: ComponentPlugins
+  /** Who waits in `need` for a plugin that is starting to provide a component, by the component's id. */
+  readonly #waiting = new Map<ComponentId, Set<() => void>>()
 
   constructor(
     root: string,
     net: RuntimeNet,
     changed: (list: ComponentInfo[]) => void,
+    plugins: ComponentPlugins,
     machine: Machine = thisMachine,
     gpu: Pick<Gpu, 'devices' | 'forget'> = new Gpu(machine),
   ) {
     this.#gpu = gpu
-    this.#runtimes = runtimes(machine, root, net, gpu)
     this.#changed = changed
-    for (const r of this.#runtimes) this.#status.set(r.id, { system: null, ours: null })
+    this.#plugins = plugins
+    for (const r of runtimes(machine, root, net, gpu)) {
+      const runtime = { ...r, remove: () => rm(r.dir, { recursive: true, force: true }) }
+      this.#entries.set(r.id, { id: r.id, owner: APP, runtime, status: { system: null, ours: null } })
+    }
   }
 
+  /** The components declared and provided, in the index's order: the app's, then the plugins'. */
   list(): ComponentInfo[] {
-    return this.#runtimes.map((r) => {
-      const s = this.#status.get(r.id)!
-      const found = s.ours ?? s.system
-      const base = {
-        id: r.id,
-        name: r.name,
-        purpose: r.purpose,
-        ...(found ? { path: found.path, ...(found.version ? { version: found.version } : {}) } : {}),
-        ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
-        ...(s.problem ? { problem: s.problem } : {}),
-      }
-      if (s.job) {
-        const { fraction, bytesPerSecond, etaSeconds } = s.job
-        return {
-          ...base,
-          state: 'downloading',
-          progress: { fraction, ...(bytesPerSecond ? { bytesPerSecond } : {}), ...(etaSeconds ? { etaSeconds } : {}) },
-        }
-      }
-      if (s.ours) {
-        const update = s.latest && s.ours.version && newer(s.latest.version, s.ours.version)
-        return { ...base, state: update ? 'update' : 'installed', ...(update ? { latest: s.latest!.version, size: s.latest!.size } : {}) }
-      }
-      if (s.unusable && !s.system)
-        return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
-      return { ...base, state: s.system ? 'system' : s.problem ? 'failed' : 'missing' }
+    return this.#plugins.declared().flatMap(({ id, plugin, data }) => {
+      const e = this.#entries.get(id)
+      return e?.owner === plugin ? [this.#info(e, data)] : []
     })
+  }
+
+  #info({ id, owner, status: s }: Entry, { name, purpose }: DeclaredComponent['data']): ComponentInfo {
+    const found = s.ours ?? s.system
+    const base = {
+      id,
+      name,
+      purpose,
+      owner,
+      ...(found ? { path: found.path, ...(found.version ? { version: found.version } : {}) } : {}),
+      ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
+      ...(s.problem ? { problem: s.problem } : {}),
+    }
+    if (s.job) {
+      const { fraction, bytesPerSecond, etaSeconds } = s.job
+      return {
+        ...base,
+        state: 'downloading',
+        progress: { fraction, ...(bytesPerSecond ? { bytesPerSecond } : {}), ...(etaSeconds ? { etaSeconds } : {}) },
+      }
+    }
+    if (s.ours) {
+      const update = s.latest && s.ours.version && newer(s.latest.version, s.ours.version)
+      return { ...base, state: update ? 'update' : 'installed', ...(update ? { latest: s.latest!.version, size: s.latest!.size } : {}) }
+    }
+    if (s.unusable && !s.system)
+      return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
+    if (s.system) return { ...base, state: 'system' }
+    if (s.problem) return { ...base, state: 'failed' }
+    return { ...base, state: 'missing', ...(s.unlooked ? { problem: s.unlooked } : {}) }
   }
 
   #emit(): void {
     this.#changed(this.list())
   }
 
+  /**
+   * Adds plugin `owner`'s runtime for component `id`, which its manifest declares, looks for it and tells of the list.
+   * The app's own ids are refused, as is an id another plugin provides.
+   */
+  register(id: ComponentId, owner: string, runtime: Provided): void {
+    const taken = this.#entries.get(id)
+    if (taken?.owner === APP) throw new Error(`组件「${id}」由应用提供，插件不能替换`)
+    if (!this.#plugins.declared().some((d) => d.id === id && d.plugin === owner))
+      throw new Error(`插件 ${owner} 的清单没有声明组件「${id}」`)
+    if (taken) throw new Error(`组件「${id}」已由插件 ${taken.owner} 提供`)
+    const entry: Entry = { id, owner, runtime, status: { system: null, ours: null } }
+    this.#entries.set(id, entry)
+    for (const wake of this.#waiting.get(id) ?? []) wake()
+    void this.#look(entry).then(() => this.#emit())
+  }
+
+  /** Drops the components of plugin `owner`, whose process is gone, calling off their downloads under way. */
+  unregister(owner: string): void {
+    const gone = [...this.#entries.values()].filter((e) => e.owner === owner)
+    for (const e of gone) {
+      e.status.job?.abort.abort()
+      this.#entries.delete(e.id)
+    }
+    if (gone.length) this.#emit()
+  }
+
   /** Looks on the machine and in the app's own folder again, asking the GPU driver again too. */
   detect(): Promise<void> {
     this.#gpu.forget()
-    this.#detected = Promise.all(
-      this.#runtimes.map(async (r) => {
-        const s = this.#status.get(r.id)!
-        ;[s.ours, s.system, s.unusable] = await Promise.all([r.ours(), r.system(), r.unusable?.() ?? null])
-      }),
-    ).then(() => this.#emit())
-    return this.#detected
+    return Promise.all([...this.#entries.values()].map((e) => this.#look(e))).then(() => this.#emit())
+  }
+
+  /** Where it is on the machine and where its own download is; a look that fails says why in the state. */
+  #look(e: Entry): Promise<void> {
+    const { runtime, status: s } = e
+    e.looked = Promise.all([runtime.ours(), runtime.system(), runtime.unusable?.() ?? null]).then(
+      ([ours, system, unusable]) => {
+        ;[s.ours, s.system, s.unusable] = [ours, system, unusable]
+        delete s.unlooked
+      },
+      (error: unknown) => {
+        // What an earlier look found may be gone since, and `need` must not give it.
+        ;[s.ours, s.system, s.unusable] = [null, null, null]
+        s.unlooked = messageOf(error)
+        console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
+      },
+    )
+    return e.looked
   }
 
   /** Asks what the newest versions are, which marks older downloads as `update`; a source that cannot be reached is skipped. */
   async check(): Promise<void> {
     await Promise.all(
-      this.#runtimes.map(async (r) => {
-        const latest = await r.latest?.().catch(() => null)
-        if (latest) this.#status.get(r.id)!.latest = latest
+      [...this.#entries.values()].map(async ({ runtime, status }) => {
+        const latest = await runtime.latest?.().catch(() => null)
+        if (latest) status.latest = latest
       }),
     )
     this.#emit()
@@ -108,8 +252,12 @@ export class Components {
    * e.g. a Python of another version than a lock is made for, the app's own is downloaded and given instead.
    */
   async found(id: ComponentId, fits: (found: Found) => boolean = () => true): Promise<Found> {
-    const s = this.#statusOf(id)
-    await (this.#detected ?? this.detect())
+    const e = await this.#provided(id)
+    const s = e.status
+    await (e.looked ?? this.#look(e))
+    // A failed look knows nothing of what is installed, and installing on it would download again what may be there.
+    if (s.unlooked) await this.#look(e)
+    if (s.unlooked) throw new Error(s.unlooked)
     // The app's download is given even when it does not fit: downloading it again would give the same.
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
@@ -121,9 +269,8 @@ export class Components {
 
   /** Downloads it (again, for an update); resolves when done, and says why it failed in the state as well. */
   install(id: ComponentId): Promise<void> {
-    const s = this.#statusOf(id)
+    const { runtime, status: s } = this.#entryOf(id)
     if (s.job) return s.job.done
-    const runtime = this.#runtimes.find((r) => r.id === id)!
     const abort = new AbortController()
     let shown = 0
     const job: NonNullable<Status['job']> = { abort, fraction: 0, done: Promise.resolve() }
@@ -145,7 +292,7 @@ export class Components {
         s.ours = await runtime.ours()
       })
       .catch((error: unknown) => {
-        s.problem = error instanceof Error ? error.message : String(error)
+        s.problem = messageOf(error)
         console.warn(`[components] ${id} did not install: ${s.problem}`)
       })
       .finally(() => {
@@ -158,19 +305,41 @@ export class Components {
     return job.done
   }
 
-  /** Deletes what the app downloaded; a runtime found on the machine is never touched. */
+  /** Deletes what the app or the plugin downloaded; a runtime found on the machine is never touched. */
   async remove(id: ComponentId): Promise<void> {
-    const s = this.#statusOf(id)
+    const { runtime, status: s } = this.#entryOf(id)
     s.job?.abort.abort()
     await s.job?.done
-    await rm(this.#runtimes.find((r) => r.id === id)!.dir, { recursive: true, force: true })
+    await runtime.remove()
     s.ours = null
     this.#emit()
   }
 
-  #statusOf(id: ComponentId): Status {
-    const s = this.#status.get(id)
-    if (!s) throw new Error(`没有叫 ${id} 的组件`)
-    return s
+  /**
+   * The entry of `id`, waiting first when a plugin turned on declares it and has not provided it yet: plugins start in
+   * parallel and again after an update, a crash or being turned on, so one may ask before the other has started.
+   */
+  async #provided(id: ComponentId): Promise<Entry> {
+    const owner = this.#entries.has(id) ? undefined : this.#plugins.declared().find((d) => d.id === id)?.plugin
+    if (owner !== undefined) {
+      const waiting = this.#waiting.get(id) ?? new Set()
+      this.#waiting.set(id, waiting)
+      let wake!: () => void
+      const registered = new Promise<void>((resolve) => waiting.add((wake = resolve)))
+      try {
+        await Promise.race([registered, this.#plugins.settled(owner)])
+      } finally {
+        waiting.delete(wake)
+        if (!waiting.size) this.#waiting.delete(id)
+      }
+    }
+    return this.#entryOf(id)
+  }
+
+  #entryOf(id: ComponentId): Entry {
+    const e = this.#entries.get(id)
+    if (e) return e
+    const declared = this.#plugins.declared().find((d) => d.id === id)
+    throw new Error(declared ? `提供组件「${id}」的插件 ${declared.plugin} 没有在运行` : `缺少提供组件「${id}」的插件`)
   }
 }

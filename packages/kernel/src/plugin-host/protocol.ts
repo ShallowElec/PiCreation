@@ -24,6 +24,8 @@ export interface HostedPlugin {
   commands: string[]
   /** The agent tool names its manifest declares; it may register a handler for these only. */
   agentTools: string[]
+  /** The component ids its manifest declares and the index kept, none of the app's; it may provide only these. */
+  components: string[]
   /** The environment variables its manifest declares (`capabilities.env`), which its process gets besides the usual. */
   env: string[]
 }

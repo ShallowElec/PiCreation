@@ -39,9 +39,9 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     dataDir: '/data',
     agentTools: untouched as PluginApiServices['agentTools'],
     backends: untouched as Backends,
-    components: untouched as Components,
+    // Its plugin's exit reaches the components and the arbiter whatever the plugin did.
+    components: { ...(untouched as Components), unregister: () => {} } as unknown as Components,
     gpu: untouched as PluginApiServices['gpu'],
-    // Its plugin's exit reaches the arbiter whatever the plugin did.
     arbiter: { ...(untouched as PluginApiServices['arbiter']), exited: () => {} },
     library: untouched as ModelLibrary,
     queue: untouched as Downloads,
@@ -52,6 +52,7 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     tell: () => {},
     ask: untouched as PluginApiServices['ask'],
     name: (plugin) => plugin,
+    invoke: untouched as PluginApiServices['invoke'],
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
     execute: () => {
       throw new Error('a refused call ran')

@@ -7,16 +7,9 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import type { Effect, Invocation, Outcome } from '@picreation/core'
-import {
-  allowsHost,
-  type BackendCatalog,
-  type Capabilities,
-  type ComponentId,
-  type DocumentSnapshot,
-  type LibraryState,
-} from '@picreation/plugin-api'
+import { allowsHost, type BackendCatalog, type Capabilities, type DocumentSnapshot, type LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
-import type { Components } from './components'
+import { pluginRuntime, type Components } from './components'
 import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
 import type { GpuArbiter, Lease } from './gpu/arbiter'
 import type { Gpu } from './gpu/probe'
@@ -24,6 +17,7 @@ import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
 import type { Topics } from './plugin-host/protocol'
+import type { InvokeOptions } from './pluginHost'
 import { processSpecSchema, runSpecSchema, type ProcessOwner, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
@@ -118,6 +112,8 @@ export interface PluginApiServices {
   ask(request: AskRequest, signal: AbortSignal): Promise<AskAnswer>
   /** The name `plugin`'s manifest gives it, for the user. */
   name(plugin: string): string
+  /** Calls `method` of a target that `plugin` registered in its process, such as `ours` of `component:ffmpeg`. */
+  invoke(plugin: string, target: string, method: string, args: unknown[], options?: InvokeOptions): Promise<unknown>
   /** Tells `plugin`'s process what one of its programs did, or how far one of its downloads got. */
   tell<T extends 'process.line' | 'process.state' | 'net.progress' | 'python.changed'>(plugin: string, topic: T, payload: Topics[T]): void
 }
@@ -350,7 +346,17 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'components.need': {
       capability: ({ capabilities }) => (capabilities.process ? undefined : 'process'),
       args: z.tuple([z.string()]),
-      run: (_, [id]) => s.components.need(id as ComponentId),
+      run: (_, [id]) => s.components.need(id),
+    },
+    // Providing needs no capability of its own: the runtime's code runs in the plugin's process, under what it declares.
+    'components.provide': {
+      args: z.tuple([z.string()]),
+      run: ({ id }, [component]) =>
+        s.components.register(
+          component,
+          id,
+          pluginRuntime((method, options) => s.invoke(id, `component:${component}`, method, [], options)),
+        ),
     },
     'document.execute': {
       capability: (caller, [command]) => needsWrite(caller) ?? needsSpend(caller, command),
@@ -562,6 +568,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       for (const abort of asking.get(plugin) ?? []) abort.abort()
       leases.delete(plugin)
       s.arbiter.exited(plugin)
+      s.components.unregister(plugin)
     },
     envs: (list) => {
       for (const { plugin, id } of list) {
