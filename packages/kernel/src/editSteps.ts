@@ -252,6 +252,8 @@ export class EditSteps implements StepRuns {
       this.#runs.set(run, scope)
       try {
         const made = await this.#d.invoke(prepared.plugin, prepared.step, 'run', [prepared.call, { run, dir } satisfies StepRunScope], {
+          // Like a generation, a step's run may take as long as it takes; the user sees its progress and can cancel it.
+          timeoutMs: null,
           signal: hooks.signal,
           progress: (kind, value) => kind === 'progress' && progress(value as Progress),
         })

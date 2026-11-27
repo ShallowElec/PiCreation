@@ -26,13 +26,13 @@ import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
-import { NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
+import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin } from './pluginInstall'
-import type { ProcessSupervisor } from './processes'
+import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
-import type { Contribution, CredentialInfo, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
+import type { Contribution, CredentialInfo, LibraryMethod, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
 import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
@@ -46,6 +46,13 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
+/** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
+const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
+/**
+ * The library methods that may switch the engine, which restarts it: its environment can download a runtime library the
+ * first time, and the library's state shows how that goes. Download, cancel and refresh answer within the usual limit.
+ */
+const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
 
@@ -180,10 +187,14 @@ export class PluginManager {
     // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
     this.#calls = {
       check: async (backend, request, credentials) =>
-        (await hostOf(backend).invoke(`backend:${backend}`, 'check', [request, credentials])) as CheckResult,
+        (await hostOf(backend).invoke(`backend:${backend}`, 'check', [request, credentials], {
+          timeoutMs: CHECK_TIMEOUT_MS,
+        })) as CheckResult,
       generate: async (backend, request, { credentials, signal, progress, submitted, state }) => {
         const [method, args] = state === undefined ? ['generate', [request, credentials]] : ['resume', [request, credentials, state]]
         const made = await hostOf(backend).invoke(`backend:${backend}`, method, args, {
+          // A run may take as long as it takes; the user sees its progress and can cancel it.
+          timeoutMs: null,
           signal,
           progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
         })
@@ -194,7 +205,7 @@ export class PluginManager {
       balance: async (backend, credentials) =>
         (await hostOf(backend).invoke(`backend:${backend}`, 'balance', [credentials])) as Cost | null,
       libraryCall: async (backend, method, args) => {
-        await hostOf(backend).invoke(`library:${backend}`, method, args)
+        await hostOf(backend).invoke(`library:${backend}`, method, args, RESTARTS_ENGINE.has(method) ? { timeoutMs: null } : {})
       },
     }
   }
@@ -330,7 +341,9 @@ export class PluginManager {
       .list('backends', { enabled: true })
       .map(({ id, data, plugin, version }) => ({ id, name: data.name, plugin, version }))
     const wanted = new Map(
-      this.#found.flatMap(({ manifest, entry }) => (entry && !off.has(manifest.id) ? [[manifest.id, entry] as const] : [])),
+      this.#found.flatMap(({ manifest, entry }) =>
+        entry && !off.has(manifest.id) ? [[manifest.id, { entry, name: manifest.name }] as const] : [],
+      ),
     )
     await Promise.all(
       [...this.#hosts].flatMap(([id, host]) => {
@@ -343,7 +356,7 @@ export class PluginManager {
     const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
     await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
     if (this.#stopped) return
-    for (const [id, entry] of starting) {
+    for (const [id, { entry, name }] of starting) {
       const plugin = {
         id,
         entry,
@@ -373,7 +386,7 @@ export class PluginManager {
           .map((t) => t.id),
         env: contributions.capabilitiesOf(id).env?.names ?? [],
       }
-      this.#hosts.set(id, new PluginHost(plugin, this.#events))
+      this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
     }
     backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())
