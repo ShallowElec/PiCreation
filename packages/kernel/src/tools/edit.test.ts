@@ -19,6 +19,7 @@ import type { ClientView, ViewCommand } from '../shared/view'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools } from './edit'
+import { registerReadTools } from './read'
 import { ToolRegistry, type CallerContext } from './registry'
 
 const unused = () => {
@@ -102,24 +103,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
       return { text: outcome.ok ? 'noted' : outcome.message, ...(outcome.ok ? {} : { isError: true }) }
     },
   })
-  // What the read tools do for the edits: show each record and note that the agent has read it. Those `unread` are
-  // only named, as a frame's pictures are when it is folded or they are out of view.
-  registry.register({
-    name: 'look',
-    title: '查看',
-    description: 'Lists the pictures.',
-    effect: 'read',
-    input: z.object({ unread: z.array(z.string()).optional() }),
-    source: 'builtin',
-    async run({ unread = [] }, ctx) {
-      const all = Object.values(ctx.session.bus.document.nodes)
-      ctx.handles.saw(
-        all.flatMap((n) => (unread.includes(n.id) ? [] : [n.id])),
-        ctx.session.bus.rev,
-      )
-      return { text: all.map((n) => ctx.handles.of(n.type === FRAME ? 'f' : 'p', n.id)).join(' ') }
-    },
-  })
+  registerReadTools(registry, { views, backends: unused, budget: () => null, spend: { spent: () => [] }, thumbnailAt: unused })
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry,
@@ -228,19 +212,35 @@ describe('edit tools', () => {
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
     const [first] = pictureIds()
     user('image.setRecipe', { id: first, recipe: { loras: [{ id: 'ink', strength: 1 }] } })
-    await call('look', {})
+    await call('inspect_item', { item: 'p1' })
     await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
   })
 
-  it('changes a picture someone changed once the agent has looked at it again', async () => {
-    const { call, user } = await setup()
+  const recipeEdit = { items: ['p1'], prompt: { append: '，夜景' } }
+  it.each([
+    ['a picture inspect_item shows', 'inspect_item', { item: 'p1' }, 'edit_recipes', recipeEdit],
+    ['a picture find_items lists', 'find_items', {}, 'edit_recipes', recipeEdit],
+    ['a picture canvas_view lists', 'canvas_view', {}, 'edit_recipes', recipeEdit],
+    ['a frame canvas_view lists', 'canvas_view', {}, 'arrange', { items: ['f1'], rename: '海边夜景' }],
+  ])('changes %s after someone changed it, but not once it changes again unseen', async (_, read, args, edit, change) => {
+    const { call, user, views } = await setup()
+    views.report('tab', view(0, 0))
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('arrange', { items: ['p1'], frame: '海边' })
     const [first] = pictureIds()
-    user('image.setRecipe', { id: first, recipe: { prompt: '人改的灯塔' } })
-    await call('look', {})
-    expect(await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜景' } })).not.toHaveProperty('isError')
-    expect(picture(first!)?.recipe?.prompt).toBe('人改的灯塔，夜景')
+    const frame = Object.keys(doc().nodes).find((id) => id !== first)
+    let edits = 0
+    const someoneChanges = () => {
+      edits++
+      user('image.setRecipe', { id: first, recipe: { prompt: `人改的灯塔${edits}` } })
+      user('node.setParams', { id: frame, params: { name: `人改的海边${edits}` } })
+    }
+    someoneChanges()
+    await call(read, args)
+    expect(await call(edit, change)).not.toHaveProperty('isError')
+    someoneChanges()
+    expect(await call(edit, change)).toEqual({ isError: true, text: expect.stringContaining('Look at it again') })
   })
 
   it.each([
@@ -319,7 +319,7 @@ describe('edit tools', () => {
       position: { x: 0, y: 0 },
       params: { name: '灯塔', recipe: null, results: [{ asset, width: 8, height: 8 }], current: 0, size: 260 },
     })
-    await call('look', {})
+    await call('find_items', {})
     expect(await call('set_liked', { items: ['p1'], liked: true })).toEqual({ text: 'Liked p1.' })
     expect(picture(id)?.results[0]?.liked).toBe(true)
   })
