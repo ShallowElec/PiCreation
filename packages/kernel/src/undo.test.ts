@@ -57,7 +57,7 @@ describe('undoAsking', () => {
   it('asks the page that undoes before a turn deletes what the person edited since, naming each thing', async () => {
     const { parts, asked, edited } = setup()
     edited()
-    await undoAsking(parts, 'tab-1', 't1')
+    await undoAsking(parts, 'user', 'tab-1', 't1')
     expect(asked).toEqual([
       {
         title: '撤销这一轮会删掉你之后改过的 2 处',
@@ -83,7 +83,7 @@ describe('undoAsking', () => {
     const tower = edited()
     answering({ answer })
     const before = bus().document
-    expect(await undoAsking(parts, 'tab-1')).toMatchObject(outcome)
+    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject(outcome)
     expect(bus().document.nodes[tower] !== undefined).toBe(stays)
     expect(bus().document === before).toBe(stays)
   })
@@ -96,7 +96,7 @@ describe('undoAsking', () => {
     const tower = s.edited()
     const bus = s.bus()
     s.answer({ answer: { action: 'accept', values: {} }, meanwhile: () => meanwhile(s) })
-    expect(await undoAsking(s.parts, 'tab-1', 't1')).toMatchObject({ ok: false, code })
+    expect(await undoAsking(s.parts, 'user', 'tab-1', 't1')).toMatchObject({ ok: false, code })
     expect(bus.document.nodes[tower]).toBeDefined()
   })
 
@@ -106,17 +106,30 @@ describe('undoAsking', () => {
     run('node.setParams', { id: fog, params: { prompt: 'night', steps: 20 } }, agent)
     run('node.setParams', { id: fog, params: { prompt: 'day' } })
     const later = create('后来')
-    expect(await undoAsking(parts, 'tab-1', 't1')).toMatchObject({ ok: true, result: { label: 'Agent：换成夜景', kept: 1 } })
+    expect(await undoAsking(parts, 'user', 'tab-1', 't1')).toMatchObject({ ok: true, result: { label: 'Agent：换成夜景', kept: 1 } })
     expect(asked).toEqual([])
     expect(bus().document.nodes[fog]?.params).toEqual({ name: '雾', prompt: 'day' })
     expect(bus().document.nodes[later]).toBeDefined()
+  })
+
+  it.each([
+    ['agrees', { action: 'accept', values: {} }, false],
+    ['keeps it', { action: 'decline' }, true],
+  ] as const)('asks before a person’s own undo deletes what someone else edited since: %s', async (_, answer, stays) => {
+    const { bus, parts, asked, run, create, answer: answering } = setup()
+    const tower = create('灯塔', { actor: 'user:p1' })
+    run('node.setParams', { id: tower, params: { prompt: 'mine' } })
+    answering({ answer })
+    await undoAsking(parts, 'user:p1', 'tab-1')
+    expect(asked.map((a) => a.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
+    expect(bus().document.nodes[tower] !== undefined).toBe(stays)
   })
 
   it('undoes a plain step at once, even one deleting a picture a run wrote results into since', async () => {
     const { bus, parts, asked, run, create } = setup()
     const fog = create('雾')
     run('node.setParams', { id: fog, params: { results: ['a'] } }, { actor: 'system' })
-    expect(await undoAsking(parts, 'tab-1')).toMatchObject({ ok: true, result: { label: '添加图', kept: 0 } })
+    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject({ ok: true, result: { label: '添加图', kept: 0 } })
     expect(asked).toEqual([])
     expect(bus().document.nodes).toEqual({})
   })
@@ -127,7 +140,7 @@ describe('undoAsking', () => {
     // The turn writes the picture again after making it, so the turn's own writes do not count as someone else's either.
     run('node.setParams', { id: tower, params: { prompt: 'night' } }, agent)
     run('node.setParams', { id: tower, params: { results: ['a'] } }, { actor: 'system' })
-    expect(await undoAsking(parts, 'tab-1', 't1')).toMatchObject({ ok: true, result: { label: 'Agent：换成夜景', kept: 0 } })
+    expect(await undoAsking(parts, 'user', 'tab-1', 't1')).toMatchObject({ ok: true, result: { label: 'Agent：换成夜景', kept: 0 } })
     expect(asked).toEqual([])
     expect(bus().document.nodes).toEqual({})
   })

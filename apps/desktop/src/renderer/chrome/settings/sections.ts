@@ -7,7 +7,7 @@ import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { About } from './About'
 import { Agent } from './Agent'
 import { ComponentList } from './Components'
@@ -40,6 +40,8 @@ export interface SectionDef {
   /** One sentence under the section's title. */
   intro: string
   Component: (props: { store: Store }) => ReactNode
+  /** Shown to a page whose token may not `manage` too, as it changes nothing; the others save through calls that need it. */
+  anyone?: true
 }
 
 // A tuple type, so the first section, the fallback, exists without a check.
@@ -53,7 +55,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '在画布空白处双击新建图片时使用的默认参数。创建后，每张图片可单独修改。',
     Component: NewPictures,
   },
-  { id: 'keys', group: '偏好设置', name: '快捷键', intro: '画布与图片的常用操作。', Component: Keys },
+  { id: 'keys', group: '偏好设置', name: '快捷键', intro: '画布与图片的常用操作。', Component: Keys, anyone: true },
   {
     id: 'engine',
     group: '生成',
@@ -126,6 +128,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     // In a browser there is no app to update, only the kernel it talks to.
     ...(shell ? { name: '关于与更新', intro: '版本信息与软件更新。' } : { name: '关于', intro: '版本信息。' }),
     Component: About,
+    anyone: true,
   },
 ]
 
@@ -133,9 +136,9 @@ type Sections = [SectionDef, ...SectionDef[]]
 
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
- * the component of its page module it names.
+ * the component of its page module it names. Without `manage`, only those `anyone` may see.
  */
-export function sectionsOf(entries: readonly Contribution[]): Sections {
+export function sectionsOf(entries: readonly Contribution[], manage: boolean): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
     const { name, group, intro, fields = [], component } = e.data
@@ -148,13 +151,16 @@ export function sectionsOf(entries: readonly Contribution[]): Sections {
       )
     return [{ id: contributionId(e), group, name, intro, Component }]
   })
-  return [...SECTIONS, ...declared]
+  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => manage || s.anyone)
+  if (!first) throw new Error('no settings section is open to every page')
+  return [first, ...rest]
 }
 
-/** The sections as the index has them now. */
+/** The sections as the index has them now, for the page's token. */
 export function useSections(store: Store): Sections {
   const { entries } = useStore(store, (s) => s.contributions)
-  return useMemo(() => sectionsOf(entries), [entries])
+  const manage = useStore(store, (s) => holds(s, 'manage'))
+  return useMemo(() => sectionsOf(entries, manage), [entries, manage])
 }
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */

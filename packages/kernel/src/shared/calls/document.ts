@@ -33,8 +33,12 @@ export const documentCalls = {
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`.
    */
   execute: call('view', request).returns<Outcome>(),
-  /** Takes back the newest step; when that is a turn whose undo deletes what the person edited since, it asks them first. */
+  /**
+   * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
+   * deletes what the person edited since, it asks them first.
+   */
   undo: call('edit', baseRev).returns<UndoOutcome>(),
+  /** Brings back the newest undone step, of anyone for the owner and only one's own for anyone else, as `undo` takes them. */
   redo: call('edit', baseRev).returns<Outcome>(),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
   undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>(),

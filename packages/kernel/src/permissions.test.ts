@@ -6,6 +6,7 @@ describe('permissions', () => {
   it.each<[Actor, Effect, 'allowed' | 'grant']>([
     ['user', 'destructive', 'allowed'],
     ['user', 'run', 'allowed'],
+    ['user:0123456789abcdef', 'destructive', 'allowed'],
     ['system', 'destructive', 'allowed'],
     ['agent:built-in', 'read', 'allowed'],
     ['agent:built-in', 'edit', 'allowed'],

@@ -24,10 +24,10 @@ import type {
 } from '@picreation/kernel/shared/api'
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
-import type { PrincipalInfo } from '@picreation/kernel/shared/auth'
+import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
-import { api, onConnection, start } from './bridge'
+import { api, client, onConnection, start } from './bridge'
 import { shell } from './shell'
 import { toast } from './toast'
 
@@ -62,6 +62,8 @@ export interface State {
   unseenLogs: number
   /** Whose token the page holds, and what it may do. */
   principal: PrincipalInfo
+  /** Who has a page open on the project, this page's holder too, each once; empty until the kernel has told. */
+  clients: Presence[]
   /** False while the connection to the kernel is lost and the page tries again. */
   online: boolean
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
@@ -134,6 +136,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   asks: (asks) => ({ asks }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),
+  clients: (clients) => ({ clients }),
 }
 
 /** Hands each kept channel's part of the state to `apply`, as it arrives. */
@@ -181,6 +184,7 @@ export class Store {
     this.#state = {
       ...fromSession(session),
       updates,
+      clients: [],
       online: true,
       onlyLiked: false,
       search: '',
@@ -275,6 +279,12 @@ export class Store {
   }
 }
 
+/** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
+export const holds = (state: State, scope: Scope): boolean => state.principal.scopes.includes(scope)
+
+/** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
+const SWITCHED_BY = 'picreation.switchedBy'
+
 /** What this page asked for that opens a project and answers what the next page needs; reloading waits for it. */
 let opening: Promise<unknown> = Promise.resolve()
 
@@ -299,7 +309,15 @@ export async function connect(): Promise<Store> {
   api.on('update', (update) => (store ? store.update(update) : early.push(update)))
   keepSlices((patch) => (store ? store.set(patch) : (earlySlices = { ...earlySlices, ...patch })))
   api.on('error', toast)
-  api.on('project', () => void opening.then(() => location.reload()))
+  api.on(
+    'project',
+    ({ by, client: from }) =>
+      void opening.then(() => {
+        // Someone else's switch is told after the reload; the page that switched knows.
+        if (from !== client) sessionStorage.setItem(SWITCHED_BY, by)
+        location.reload()
+      }),
+  )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
   onConnection((online) => {
@@ -309,6 +327,11 @@ export async function connect(): Promise<Store> {
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])
   if (session.notice) toast(session.notice, 8000)
+  const switchedBy = sessionStorage.getItem(SWITCHED_BY)
+  if (switchedBy !== null) {
+    sessionStorage.removeItem(SWITCHED_BY)
+    toast(`${switchedBy} 打开了另一个项目`)
+  }
   const ready = new Store(session, updates)
   for (const update of early) ready.update(update)
   ready.set(earlySlices)

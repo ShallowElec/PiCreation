@@ -10,11 +10,12 @@ import type { Actor, CommandDef, Effect, Invocation } from '@picreation/core'
 type Tier = 'allowed' | 'grant'
 
 /**
- * Only the person at a page and the app's own bookkeeping are trusted outright. Every other actor, including kinds of
- * actor added later, may read and edit, which undo takes back, but needs a grant to spend on a run or to delete.
+ * Only the people at pages and the app's own bookkeeping are trusted outright: what a person may do is their token's
+ * scopes, which the kernel checks before a call gets here. Every other actor, including kinds of actor added later, may
+ * read and edit, which undo takes back, but needs a grant to spend on a run or to delete.
  */
 export function effectTier(actor: Actor, effect: Effect): Tier {
-  if (actor === 'user' || actor === 'system') return 'allowed'
+  if (actor === 'user' || actor.startsWith('user:') || actor === 'system') return 'allowed'
   return effect === 'read' || effect === 'edit' ? 'allowed' : 'grant'
 }
 

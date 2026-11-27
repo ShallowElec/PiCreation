@@ -6,17 +6,27 @@
 import { stepKind, when, type WhenContext } from '@picreation/plugin-api'
 import { useEffect, useMemo, useState } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { reason } from './actions/commands'
 import { api } from './bridge'
 import { keymapOf, type KeyBinding } from './keymap'
-import { useStore, type Focus, type Store } from './store'
+import { useStore, type Focus, type State, type Store } from './store'
+
+/** What the page is, beside what the canvas is in: whether there are downloads, its token's scopes, who else is there. */
+export interface PageContext {
+  downloads: boolean
+  scopes: readonly Scope[]
+  /** Someone other than the page's holder has a page open on the project. */
+  others: boolean
+}
 
 /**
  * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `review`,
- * `depth` or `library` instead of it; `downloads` while there are any.
+ * `depth` or `library` instead of it; `downloads` while there are any; `scope.<scope>` for each scope the page's token
+ * holds; `presence` while someone else is there.
  */
-export function whenContext(focus: Focus, downloads: boolean): WhenContext {
+export function whenContext(focus: Focus, page: PageContext): WhenContext {
   const mode = focus.review
     ? { review: true }
     : focus.depth
@@ -24,14 +34,20 @@ export function whenContext(focus: Focus, downloads: boolean): WhenContext {
       : focus.library
         ? { library: true }
         : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
-  return { ...mode, downloads }
+  const scopes = Object.fromEntries(page.scopes.map((scope) => [`scope.${scope}`, true]))
+  return { ...mode, downloads: page.downloads, ...scopes, presence: page.others }
 }
+
+/** Whether someone other than the page's holder has a page open: the list has each principal once, the holder too. */
+const othersThere = (state: State): boolean => state.clients.length > 1
 
 /** The context as the page is now. */
 export function useWhenContext(store: Store): WhenContext {
   const focus = useStore(store, (s) => s.focus)
   const downloads = useStore(store, (s) => s.downloads.downloads.length > 0)
-  return useMemo(() => whenContext(focus, downloads), [focus, downloads])
+  const scopes = useStore(store, (s) => s.principal.scopes)
+  const others = useStore(store, othersThere)
+  return useMemo(() => whenContext(focus, { downloads, scopes, others }), [focus, downloads, scopes, others])
 }
 
 const orderOf = (e: Contribution) => ('order' in e.data && e.data.order !== undefined ? e.data.order : Infinity)

@@ -11,7 +11,7 @@ import * as act from '../actions'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { MOD } from '../labels'
-import type { Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { PulseRing } from './ImageNode'
 import type { Pulse } from './view'
 
@@ -73,26 +73,35 @@ function FrameNodeView({ node, f, box, selected, count, thumbs, pulse }: Props) 
 
 export const FrameNode = memo(FrameNodeView)
 
-/** The bar under a selected frame: fold or unfold it, tidy what is in it, undo the group, or run its pictures. */
+/**
+ * The bar under a selected frame: fold or unfold it, tidy what is in it, undo the group, or run its pictures, as far as
+ * the page's token allows.
+ */
 export function FrameBar({ store, id, f, members }: { store: Store; id: string; f: FrameParams; members: string[] }) {
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   return (
     <div className="bar selection-bar">
       <span className="bar-status">
         {f.name} · {members.length} 张图
       </span>
       <div className="bar-actions">
-        <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => void act.setFrame(id, { collapsed: !f.collapsed })}>
-          <icon.Layers />
-        </icon.IconButton>
-        {members.length > 1 && (
+        {mayEdit && (
+          <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => void act.setFrame(id, { collapsed: !f.collapsed })}>
+            <icon.Layers />
+          </icon.IconButton>
+        )}
+        {mayEdit && members.length > 1 && (
           <icon.IconButton label="整理分组 ⇧T" onClick={() => act.tidy(store.state.doc, { frame: id })}>
             <icon.Tidy />
           </icon.IconButton>
         )}
-        <icon.IconButton label={`取消编组 ${MOD}⇧G`} onClick={() => void act.remove([id])}>
-          <icon.Frame />
-        </icon.IconButton>
-        {members.length > 0 && (
+        {mayEdit && (
+          <icon.IconButton label={`取消编组 ${MOD}⇧G`} onClick={() => void act.remove([id])}>
+            <icon.Frame />
+          </icon.IconButton>
+        )}
+        {mayRun && members.length > 0 && (
           <icon.IconButton label="全部生成" primary onClick={() => void act.run(store, members)}>
             <icon.Generate />
           </icon.IconButton>

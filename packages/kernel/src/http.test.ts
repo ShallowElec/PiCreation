@@ -14,7 +14,7 @@ import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
 import type { AskRequest, PendingAsk } from './shared/ask'
-import { ROLES, type Principal, type Scope } from './shared/auth'
+import { ROLES, type Presence, type Principal, type Scope } from './shared/auth'
 import {
   PROTOCOL,
   type BackendInfo,
@@ -755,6 +755,35 @@ describe('tokens and their scopes', () => {
       })
     } finally {
       await call('saveNetSettings', DEFAULT_NET)
+    }
+  })
+
+  it('undoes only the steps of the person who asks, and names only theirs to them', async () => {
+    const [a, b] = [await makeToken([...ROLES.editor]), await makeToken([...ROLES.editor])]
+    const send = async (token: string, command: string, args: unknown) =>
+      ((await callAs(token, 'execute', { command, args })).body as { result: { id: string } }).result
+    const mine = (await send(a.token, 'node.create', note.args)).id
+    const theirs = (await send(b.token, 'node.create', note.args)).id
+    await send(b.token, 'node.setParams', { id: theirs, params: { name: 'B 改的' } })
+    const history = async (token: string) => ((await callAs(token, 'session')).body as Session).history.undo
+    expect([await history(a.token), await history(b.token)]).toEqual(['添加图', '修改'])
+    expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加图' } })
+    const { document } = (await call('session')).body as Session
+    expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的' }])
+  })
+
+  it('lists each connected principal once on clients', async () => {
+    const { principal, token } = await makeToken([...ROLES.viewer])
+    const tabs = [await openStream('viewer-tab-1', token), await openStream('viewer-tab-2', token)]
+    const owner = await openStream('owner-tab')
+    try {
+      const joined = await owner.next<Presence[]>('clients', () => true)
+      expect(joined.filter((p) => p.principalId === principal.id)).toEqual([expect.objectContaining({ name: '测试', kind: 'person' })])
+      expect(joined.filter((p) => p.kind === 'owner')).toHaveLength(1)
+      for (const tab of tabs) await tab.close()
+      await owner.next<Presence[]>('clients', (list) => !list.some((p) => p.principalId === principal.id))
+    } finally {
+      await owner.close()
     }
   })
 

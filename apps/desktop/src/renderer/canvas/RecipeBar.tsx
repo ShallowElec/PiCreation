@@ -3,7 +3,8 @@
  * in place; whether it makes a picture or a video, model, size, a video's length and frame rate, count, seed and what
  * must not appear are chips, each offering only what the model takes; the run button is always at the right, with what
  * a run would cost when the backend says. A picture not made yet (a draft) gets the same bar under an empty frame.
- * Details that are rarely touched live in the picture's depth layers instead.
+ * Details that are rarely touched live in the picture's depth layers instead. A page whose token may not edit sees the
+ * recipe without being able to change it, and one that may not run gets no run button.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
@@ -38,7 +39,7 @@ import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
 import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
 import { shell } from '../shell'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
@@ -110,6 +111,8 @@ interface BarProps {
   onKeys(plugin: string): void
   /** The 扫描 chip, for a picture on the canvas, and its fields, shown under the chips while it is on. */
   sweep?: { on: boolean; toggle(): void; fields: ReactNode }
+  /** For a page that may not edit: the recipe shows, and nothing in it can be changed. */
+  readOnly?: boolean
 }
 
 /**
@@ -246,6 +249,7 @@ function Bar({
   lastSeed,
   onKeys,
   sweep,
+  readOnly = false,
 }: BarProps) {
   const [negative, setNegative] = useState(false)
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -264,213 +268,216 @@ function Bar({
     <div className="bar">
       <div className="bar-head">{head}</div>
       {results}
-      {inputs.length > 0 && (
-        <div className="bar-inputs">
-          {inputs.map((i) => (
-            <span key={i.key} className="input-chip">
-              {i.asset ? <img src={thumbUrl(i.asset)} alt="" /> : <span className="thumb-empty" />}
-              {roleName[i.role]} · {i.name}
-              <button aria-label={`断开「${i.name}」`} title="断开" onClick={i.remove}>
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      <Text
-        className="prompt"
-        value={recipe.prompt}
-        placeholder="描述这张图，回车生成"
-        autoFocus={autoFocus}
-        onCommit={setPrompt}
-        onSubmit={submit}
-        onEscape={onEscape}
-      />
-      {triggers.length > 0 && (
-        <div className="triggers">
-          <span>触发词</span>
-          {triggers.map((word) =>
-            hasTrigger(recipe.prompt, word) ? (
-              <span key={word} className="trigger">
-                {word}
-                <button
-                  aria-label={`从描述里去掉「${word}」`}
-                  title="从描述里去掉"
-                  onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
-                >
+      {/* One switch for every field, so none is left that a page that may not edit could change. */}
+      <fieldset className="bar-fields" disabled={readOnly}>
+        {inputs.length > 0 && (
+          <div className="bar-inputs">
+            {inputs.map((i) => (
+              <span key={i.key} className="input-chip">
+                {i.asset ? <img src={thumbUrl(i.asset)} alt="" /> : <span className="thumb-empty" />}
+                {roleName[i.role]} · {i.name}
+                <button aria-label={`断开「${i.name}」`} title="断开" onClick={i.remove}>
                   ×
                 </button>
               </span>
-            ) : (
-              <button
-                key={word}
-                className="trigger missing"
-                title="加回描述"
-                onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
-              >
-                + {word}
-              </button>
-            ),
+            ))}
+          </div>
+        )}
+        <Text
+          className="prompt"
+          value={recipe.prompt}
+          placeholder="描述这张图，回车生成"
+          autoFocus={autoFocus}
+          onCommit={setPrompt}
+          onSubmit={submit}
+          onEscape={onEscape}
+        />
+        {triggers.length > 0 && (
+          <div className="triggers">
+            <span>触发词</span>
+            {triggers.map((word) =>
+              hasTrigger(recipe.prompt, word) ? (
+                <span key={word} className="trigger">
+                  {word}
+                  <button
+                    aria-label={`从描述里去掉「${word}」`}
+                    title="从描述里去掉"
+                    onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : (
+                <button
+                  key={word}
+                  className="trigger missing"
+                  title="加回描述"
+                  onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
+                >
+                  + {word}
+                </button>
+              ),
+            )}
+          </div>
+        )}
+        {(negative || recipe.negative) && (
+          <label className="negative">
+            <span>不要出现</span>
+            <Text
+              value={recipe.negative}
+              placeholder="比如：文字、水印"
+              autoFocus={negative && !recipe.negative}
+              onCommit={(v) => set({ negative: v })}
+            />
+          </label>
+        )}
+        <div className="chips">
+          {outputs.length > 1 && (
+            <Chip label={OUTPUTS.find((o) => o.output === recipe.output)?.name ?? recipe.output} title="生成图片还是视频">
+              {(close) =>
+                outputs.map(({ output, name }) => (
+                  <MenuItem
+                    key={output}
+                    picked={output === recipe.output}
+                    onPick={() => {
+                      if (output !== recipe.output) fit({ output })
+                      close()
+                    }}
+                  >
+                    {name}
+                  </MenuItem>
+                ))
+              }
+            </Chip>
+          )}
+          <Chip label={`${modelName(backend, recipe.model, recipe.tier)}${others.length ? ` +${others.length}` : ''}`} title="模型和档位">
+            {(close) => (
+              <ModelMenu
+                doc={doc}
+                backend={backend}
+                recipe={recipe}
+                roles={inputs.map((i) => i.role)}
+                also={others}
+                pick={(m, tier) => {
+                  fit({ model: m, tier })
+                  close()
+                }}
+                toggle={(pick) =>
+                  setOthers(
+                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                      : [...others, pick],
+                  )
+                }
+                onKeys={(plugin) => {
+                  close()
+                  onKeys(plugin)
+                }}
+              />
+            )}
+          </Chip>
+          <Chip label={size ? size.label : `${recipe.width}×${recipe.height}`} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+            {(close) =>
+              sizes.map((s) => (
+                <MenuItem
+                  key={s.label}
+                  picked={s === size}
+                  onPick={() => {
+                    set({ width: s.width, height: s.height })
+                    close()
+                  }}
+                >
+                  {s.label}
+                  <span className="quiet-inline">
+                    {s.width}×{s.height}
+                  </span>
+                </MenuItem>
+              ))
+            }
+          </Chip>
+          {video && (
+            <Chip label={`${recipe.duration} 秒`} title="视频时长">
+              {(close) =>
+                (limits?.durations ?? DURATIONS).map((d) => (
+                  <MenuItem
+                    key={d}
+                    picked={d === recipe.duration}
+                    onPick={() => {
+                      set({ duration: d })
+                      close()
+                    }}
+                  >
+                    {d} 秒
+                  </MenuItem>
+                ))
+              }
+            </Chip>
+          )}
+          {video && (
+            <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
+              {(close) =>
+                (limits?.fps ?? FRAME_RATES).map((f) => (
+                  <MenuItem
+                    key={f}
+                    picked={f === recipe.fps}
+                    onPick={() => {
+                      set({ fps: f })
+                      close()
+                    }}
+                  >
+                    {f} 帧/秒
+                  </MenuItem>
+                ))
+              }
+            </Chip>
+          )}
+          <Chip label={`${recipe.count} ${video ? '段' : '张'}`} title={video ? '每次生成几段' : '每次生成几张'}>
+            {(close) =>
+              [1, 2, 3, 4].map((n) => (
+                <MenuItem
+                  key={n}
+                  picked={n === recipe.count}
+                  onPick={() => {
+                    set({ count: n })
+                    close()
+                  }}
+                >
+                  {n} {video ? '段' : '张'}
+                </MenuItem>
+              ))
+            }
+          </Chip>
+          <Chip label={recipe.seed === null ? '随机种子' : `种子 ${recipe.seed}`} title="种子：固定后同样的配方画出同样的图">
+            {() => (
+              <>
+                <MenuItem picked={recipe.seed === null} onPick={() => set({ seed: null })}>
+                  每次随机
+                </MenuItem>
+                <MenuItem picked={recipe.seed !== null} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
+                  固定
+                </MenuItem>
+                {recipe.seed !== null && <NumberField value={recipe.seed} min={0} max={2 ** 32 - 1} onCommit={(seed) => set({ seed })} />}
+              </>
+            )}
+          </Chip>
+          {!negative && !recipe.negative && (
+            <button className="chip quiet" onClick={() => setNegative(true)}>
+              + 不要出现
+            </button>
+          )}
+          {sweep && (
+            <button
+              className="chip quiet"
+              aria-pressed={sweep.on}
+              title="按一两个参数的几个值各生成一张，排成网格对比"
+              onClick={sweep.toggle}
+            >
+              扫描
+            </button>
           )}
         </div>
-      )}
-      {(negative || recipe.negative) && (
-        <label className="negative">
-          <span>不要出现</span>
-          <Text
-            value={recipe.negative}
-            placeholder="比如：文字、水印"
-            autoFocus={negative && !recipe.negative}
-            onCommit={(v) => set({ negative: v })}
-          />
-        </label>
-      )}
-      <div className="chips">
-        {outputs.length > 1 && (
-          <Chip label={OUTPUTS.find((o) => o.output === recipe.output)?.name ?? recipe.output} title="生成图片还是视频">
-            {(close) =>
-              outputs.map(({ output, name }) => (
-                <MenuItem
-                  key={output}
-                  picked={output === recipe.output}
-                  onPick={() => {
-                    if (output !== recipe.output) fit({ output })
-                    close()
-                  }}
-                >
-                  {name}
-                </MenuItem>
-              ))
-            }
-          </Chip>
-        )}
-        <Chip label={`${modelName(backend, recipe.model, recipe.tier)}${others.length ? ` +${others.length}` : ''}`} title="模型和档位">
-          {(close) => (
-            <ModelMenu
-              doc={doc}
-              backend={backend}
-              recipe={recipe}
-              roles={inputs.map((i) => i.role)}
-              also={others}
-              pick={(m, tier) => {
-                fit({ model: m, tier })
-                close()
-              }}
-              toggle={(pick) =>
-                setOthers(
-                  others.some((o) => o.model === pick.model && o.tier === pick.tier)
-                    ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
-                    : [...others, pick],
-                )
-              }
-              onKeys={(plugin) => {
-                close()
-                onKeys(plugin)
-              }}
-            />
-          )}
-        </Chip>
-        <Chip label={size ? size.label : `${recipe.width}×${recipe.height}`} title={`尺寸 ${recipe.width}×${recipe.height}`}>
-          {(close) =>
-            sizes.map((s) => (
-              <MenuItem
-                key={s.label}
-                picked={s === size}
-                onPick={() => {
-                  set({ width: s.width, height: s.height })
-                  close()
-                }}
-              >
-                {s.label}
-                <span className="quiet-inline">
-                  {s.width}×{s.height}
-                </span>
-              </MenuItem>
-            ))
-          }
-        </Chip>
-        {video && (
-          <Chip label={`${recipe.duration} 秒`} title="视频时长">
-            {(close) =>
-              (limits?.durations ?? DURATIONS).map((d) => (
-                <MenuItem
-                  key={d}
-                  picked={d === recipe.duration}
-                  onPick={() => {
-                    set({ duration: d })
-                    close()
-                  }}
-                >
-                  {d} 秒
-                </MenuItem>
-              ))
-            }
-          </Chip>
-        )}
-        {video && (
-          <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
-            {(close) =>
-              (limits?.fps ?? FRAME_RATES).map((f) => (
-                <MenuItem
-                  key={f}
-                  picked={f === recipe.fps}
-                  onPick={() => {
-                    set({ fps: f })
-                    close()
-                  }}
-                >
-                  {f} 帧/秒
-                </MenuItem>
-              ))
-            }
-          </Chip>
-        )}
-        <Chip label={`${recipe.count} ${video ? '段' : '张'}`} title={video ? '每次生成几段' : '每次生成几张'}>
-          {(close) =>
-            [1, 2, 3, 4].map((n) => (
-              <MenuItem
-                key={n}
-                picked={n === recipe.count}
-                onPick={() => {
-                  set({ count: n })
-                  close()
-                }}
-              >
-                {n} {video ? '段' : '张'}
-              </MenuItem>
-            ))
-          }
-        </Chip>
-        <Chip label={recipe.seed === null ? '随机种子' : `种子 ${recipe.seed}`} title="种子：固定后同样的配方画出同样的图">
-          {() => (
-            <>
-              <MenuItem picked={recipe.seed === null} onPick={() => set({ seed: null })}>
-                每次随机
-              </MenuItem>
-              <MenuItem picked={recipe.seed !== null} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
-                固定
-              </MenuItem>
-              {recipe.seed !== null && <NumberField value={recipe.seed} min={0} max={2 ** 32 - 1} onCommit={(seed) => set({ seed })} />}
-            </>
-          )}
-        </Chip>
-        {!negative && !recipe.negative && (
-          <button className="chip quiet" onClick={() => setNegative(true)}>
-            + 不要出现
-          </button>
-        )}
-        {sweep && (
-          <button
-            className="chip quiet"
-            aria-pressed={sweep.on}
-            title="按一两个参数的几个值各生成一张，排成网格对比"
-            onClick={sweep.toggle}
-          >
-            扫描
-          </button>
-        )}
-      </div>
-      {sweep?.on && sweep.fields}
+        {sweep?.on && sweep.fields}
+      </fieldset>
       <div className="bar-foot">
         <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
         <div className="bar-actions">{actions}</div>
@@ -698,6 +705,8 @@ export function NodeBar({
   const library = useStore(store, (s) => s.models.models)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const run = useStore(store, (s) => s.runs.get(id))
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const p = readImage(doc.nodes[id])
   const others = p?.recipe
     ? othersOf(
@@ -759,7 +768,7 @@ export function NodeBar({
     />
   ) : (
     <>
-      <span className="name" onDoubleClick={() => setRenaming(true)} title="双击改名">
+      <span className="name" onDoubleClick={mayEdit ? () => setRenaming(true) : undefined} title={mayEdit ? '双击改名' : undefined}>
         {p.name}
       </span>
       {result?.made?.cost && (
@@ -782,6 +791,7 @@ export function NodeBar({
               <button
                 key={r.asset + i}
                 className={i === p.current ? 'current' : ''}
+                disabled={!mayEdit}
                 onClick={() => void act.setCurrent(id, i)}
                 aria-label={`第 ${i + 1} 张`}
                 title={[`第 ${i + 1} 张`, r.made && `种子 ${r.made.seed}`, r.made?.cost && `花费 ${money(r.made.cost)}`]
@@ -810,9 +820,11 @@ export function NodeBar({
           <span />
           <div className="bar-actions">
             {save}
-            <IconButton label="用它画一张新图" primary onClick={onDraw}>
-              <Variant />
-            </IconButton>
+            {mayEdit && (
+              <IconButton label="用它画一张新图" primary onClick={onDraw}>
+                <Variant />
+              </IconButton>
+            )}
           </div>
         </div>
       </div>
@@ -847,6 +859,7 @@ export function NodeBar({
           : withCheck(statusOf(run, fresh), check, busy, p.recipe.count)
       }
       lastSeed={result?.made?.seed}
+      readOnly={!mayEdit}
       sweep={{
         on: sweeping,
         toggle: () => setSweeping(!sweeping),
@@ -855,22 +868,25 @@ export function NodeBar({
       details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
       actions={
         <>
-          <ReadinessChip store={store} state={ready} onUse={use} />
+          {mayEdit && <ReadinessChip store={store} state={ready} onUse={use} />}
           {save}
-          {result && (
+          {result && mayEdit && (
             <IconButton label={result.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [id], !result.liked)}>
               <Heart filled={!!result.liked} />
             </IconButton>
           )}
-          <IconButton label={`变体：同样的配方换个种子 ${MOD}D`} onClick={onVariant}>
-            <Variant />
-          </IconButton>
+          {mayEdit && mayRun && (
+            <IconButton label={`变体：同样的配方换个种子 ${MOD}D`} onClick={onVariant}>
+              <Variant />
+            </IconButton>
+          )}
           {depthView && (
             <IconButton label="细节：采样、LoRA、模型和输入 Enter" onClick={onOpen}>
               <Layers />
             </IconButton>
           )}
-          {busy ? <CancelButton onClick={() => void api.cancel(id)} /> : <RunButton label={runLabel(run, fresh)} onClick={go} />}
+          {mayRun &&
+            (busy ? <CancelButton onClick={() => void api.cancel(id)} /> : <RunButton label={runLabel(run, fresh)} onClick={go} />)}
         </>
       }
     />

@@ -8,7 +8,7 @@ import type { Project } from '../project'
 import { BUNDLE_EXTENSION, type bundleCalls } from '../shared/calls/bundle'
 import { cleanName, day } from '../shared/delivery'
 import { IMAGE } from '../shared/image'
-import { KernelError, type Handlers } from '../shared/rpc'
+import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import type { PreparedDownloads } from './delivery'
 
 /** Where uploads to `POST /projects/import` wait to be imported. */
@@ -28,9 +28,9 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
     return { project: s.project, document: s.bus.document }
   }
 
-  async function unpack(archive: string) {
+  async function unpack(archive: string, by: CallContext) {
     const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
-    await openProject(dir, name)
+    await openProject(dir, name, by)
     const info = backends.info()
     const found = plugins.info().plugins
     return {
@@ -67,8 +67,8 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       const id = prepared.add({ name, type: 'application/octet-stream', send: (write) => writeBundle(bundle, write) })
       return { download: `/export/${id}/${encodeURIComponent(name)}` }
     },
-    async importProject(source) {
-      if ('path' in source) return unpack(source.path)
+    async importProject(source, ctx) {
+      if ('path' in source) return unpack(source.path, ctx)
       const path = uploadPath(uploadsOf(dataDir), source.upload)
       const there = await stat(path).then(
         () => true,
@@ -79,7 +79,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       )
       if (!there) throw new KernelError('not-found', '上传的项目包已经不在了，请重新上传')
       try {
-        return await unpack(path)
+        return await unpack(path, ctx)
       } finally {
         await rm(path, { force: true })
       }

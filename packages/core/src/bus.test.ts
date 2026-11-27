@@ -286,6 +286,18 @@ describe('CommandBus', () => {
     expect(bus.undoLabel).toBe('修改')
   })
 
+  it("redoByActor brings back one actor's undone step and leaves another's to redo", () => {
+    const { bus, create } = setup()
+    const a = create({ actor: 'user:p1' })
+    const b = create({ actor: 'user:p2' })
+    bus.undoByActor('user:p1', { actor: 'user:p1' })
+    bus.undoByActor('user:p2', { actor: 'user:p2' })
+    expect([bus.redoLabelOf('user:p1'), bus.undoLabelOf('user:p1')]).toEqual(['添加图', undefined])
+    expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: true })
+    expect([bus.document.nodes[a], bus.document.nodes[b]]).toEqual([expect.anything(), undefined])
+    expect([bus.redoLabelOf('user:p1'), bus.undoLabelOf('user:p1'), bus.redoLabelOf('user:p2')]).toEqual([undefined, '添加图', '添加图'])
+  })
+
   it('previews the later writes an undo keeps or deletes without changing the document', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1', turnLabel: 'Agent：换成夜景' } as const

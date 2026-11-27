@@ -144,6 +144,16 @@ export class CommandBus {
     return this.#redo.at(-1)?.label
   }
 
+  /** The label of the step `undoByActor(actor)` would take back, if any. */
+  undoLabelOf(actor: Actor): string | undefined {
+    return this.#undo.findLast((entry) => entry.actor === actor)?.label
+  }
+
+  /** The label of the step `redoByActor(actor)` would bring back, if any. */
+  redoLabelOf(actor: Actor): string | undefined {
+    return this.#redo.findLast((entry) => entry.actor === actor)?.label
+  }
+
   /**
    * The revision at which `table`'s record `id` was last written, by anyone, undo and redo too; 0 when it has not been
    * since the document was loaded. A sender checks with it a record it relies on but does not change.
@@ -213,6 +223,11 @@ export class CommandBus {
   /** Takes back the newest step `actor` made and leaves the steps others made after it. */
   undoByActor(actor: Actor, travel: Travel): Outcome {
     return this.#travel(travel, this.#undo, this.#redo, 'undo', { actor })
+  }
+
+  /** Brings back the newest undone step `actor` made and leaves the other undone steps to redo. */
+  redoByActor(actor: Actor, travel: Travel): Outcome {
+    return this.#travel(travel, this.#redo, this.#undo, 'redo', { actor })
   }
 
   /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */

@@ -6,11 +6,11 @@ import { NEW_PROJECT } from '../workspace'
 
 export function projectRoutes({ version, current, prefs, workspace, projects, openProject }: KernelParts): Handlers<typeof projectCalls> {
   return {
-    async newProject() {
+    async newProject(ctx) {
       const name = await workspace.freeName(NEW_PROJECT)
-      await openProject(workspace.dirOf(name), name)
+      await openProject(workspace.dirOf(name), name, ctx)
     },
-    openProject: (dir) => openProject(dir, basename(dir)),
+    openProject: (dir, ctx) => openProject(dir, basename(dir), ctx),
     async renameProject(name, dir) {
       if (dir !== undefined && !projects.isOpen(dir)) {
         const other = await projects.other(dir, version)
