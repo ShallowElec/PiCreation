@@ -5,7 +5,7 @@
  * plugin's own Node process, not the programs the kernel runs for it, and Node calls it a seat belt rather than a
  * sandbox: open file descriptors and symlinks get around it.
  */
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import type { Capabilities } from '@picreation/plugin-api'
 
 export const PLUGIN_PERMISSIONS = ['off', 'audit', 'enforce'] as const
@@ -76,12 +76,18 @@ export function permissionFlags(capabilities: Capabilities, paths: PermissionPat
 const FS_FLAGS: Record<string, string> = { FileSystemRead: '--allow-fs-read=', FileSystemWrite: '--allow-fs-write=' }
 
 /**
- * Whether `flags` allow what Node denied a process, by its name for the `permission` and the `resource` reached for: a
- * file inside one of the folders of that kind of access, or the network. Nothing else is ever allowed.
+ * Whether `flags` allow what Node denied a process, by its name for the `permission` and the `resource` reached for: one
+ * of the folders of that kind of access or a file inside it, or the network. Nothing else is ever allowed.
  */
 export function allows(flags: readonly string[], permission: string, resource: string): boolean {
   if (permission === 'Net') return flags.includes('--allow-net')
   const flag = FS_FLAGS[permission]
   const file = resolve(resource)
-  return flag !== undefined && flags.some((f) => f.startsWith(flag) && file.startsWith(f.slice(flag.length, -1)))
+  if (flag === undefined) return false
+  return flags.some((f) => {
+    if (!f.startsWith(flag)) return false
+    // Node lets `<dir>/*` reach the folder itself as well as what it holds, so a stat or listing of it is allowed.
+    const dir = f.slice(flag.length, -2)
+    return file === dir || file.startsWith(dir + sep)
+  })
 }

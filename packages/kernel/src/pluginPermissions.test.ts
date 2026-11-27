@@ -61,6 +61,7 @@ describe('allows', () => {
   const flags = permissionFlags({ fs: { read: ['models'], reason: R } }, paths, none)
   it.each([
     ['a file in a folder it reads', 'FileSystemRead', '/m/a/model.safetensors', true],
+    ['a folder it reads itself, as Node allows', 'FileSystemRead', '/m', true],
     ['a file beside a folder it reads, whose name starts the same', 'FileSystemRead', '/mm/model.safetensors', false],
     ['a write into a folder it only reads', 'FileSystemWrite', '/m/model.safetensors', false],
     ['a write into its data folder', 'FileSystemWrite', '/d/state.json', true],
