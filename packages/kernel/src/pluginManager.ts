@@ -6,6 +6,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { Invocation, Outcome } from '@picreation/core'
 import type {
+  CapabilityLine,
   CheckResult,
   Cost,
   DownloadInfo,
@@ -16,6 +17,7 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
+import { capabilityLines } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
 import type { Components } from './components'
@@ -33,11 +35,13 @@ import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import type { SecretStore, Secrets } from './secrets'
+import type { PendingConsent } from './shared/admin'
 import type { Contribution, CredentialInfo, EnvInfo, LibraryMethod, PluginEvent, PluginInfo, PluginSetting, Plugins } from './shared/api'
 import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
+import { Trust } from './trust'
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
 const MAX_EVENT_BYTES = 256 * 1024
@@ -56,6 +60,15 @@ const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
 const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
+
+/** Characters that could break a consent dialog's or a terminal's lines, reorder its text or send escape codes. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
+
+/** Text a plugin wrote, as one line of at most `max` characters, so it cannot pass for the app's own lines. */
+function plain(text: string, max: number): string {
+  const chars = [...text.replace(UNPRINTABLE, ' ').trim()]
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
+}
 
 /**
  * The files a page module's folder serves: scripts, styles, data, pictures and fonts. Not HTML, which would open as a
@@ -95,8 +108,10 @@ export interface PluginManagerOptions {
   dataDir: string
   /** The plugins that come with the app: they can be turned off but not removed. */
   builtIn?: string
-  /** More folders of plugins, such as ones being developed. */
+  /** More folders of plugins, such as ones being developed; trusted, as the developer named them at start. */
   pluginDirs?: string[]
+  /** Installs plugins from a folder or an archive, not only from the plugin catalog (`--allow-unlisted-plugins`). */
+  allowUnlisted?: boolean
   /** Where plugins' credentials are kept. */
   vault: SecretStore
   prefs: PrefsStore
@@ -150,10 +165,14 @@ export class PluginManager {
   #problems: PluginProblem[] = []
   #secrets: Secrets = {}
   readonly #gates = new Map<string, EventGate>()
+  readonly #trust: Trust
+  /** The installed plugins that wait for the user's consent, with what to allow, from the last look. */
+  #pending = new Map<string, CapabilityLine[]>()
 
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
+    this.#trust = new Trust(join(options.dataDir, 'trust.json'), (message) => options.logs.add('kernel', 'warn', message))
     const { dataDir, agentTools, logs, components, gpu, arbiter, backends, library, queue, steps, execute, processes, network, envs } =
       options
     const api = pluginApi({
@@ -282,7 +301,13 @@ export class PluginManager {
           dir,
           builtIn: this.#isBuiltIn(dir),
           enabled: !off.has(manifest.id),
-          state: off.has(manifest.id) ? 'off' : !entry ? 'idle' : (status?.state ?? 'starting'),
+          state: off.has(manifest.id)
+            ? 'off'
+            : this.#pending.has(manifest.id)
+              ? 'needs-consent'
+              : !entry
+                ? 'idle'
+                : (status?.state ?? 'starting'),
           ...(status?.state === 'failed' ? { reason: status.reason } : {}),
           settings: this.settingsOf(manifest.id),
           credentials: this.credentialsInfo(manifest.id),
@@ -332,9 +357,23 @@ export class PluginManager {
     const { builtIn, pluginDirs, prefs, logs, contributions } = this.#o
     const { plugins, problems } = await discoverPlugins([...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])])
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
+    await this.#trust.load()
+    // Only what the user installed waits: built-in plugins come with the app, and `--plugins` folders are named at start.
+    this.#pending = new Map(
+      plugins.flatMap(({ manifest, dir }) => {
+        const lines = dirname(dir) === this.#installed ? this.#trust.needsConsent(manifest) : null
+        return lines ? [[manifest.id, lines] as const] : []
+      }),
+    )
     const off = new Set(prefs.value.disabledPlugins)
+    // A plugin waiting for consent declares nothing that runs, as if it were off.
     const left = contributions.rebuild(
-      plugins.map(({ manifest, dir }) => ({ manifest, dir, builtIn: this.#isBuiltIn(dir), enabled: !off.has(manifest.id) })),
+      plugins.map(({ manifest, dir }) => ({
+        manifest,
+        dir,
+        builtIn: this.#isBuiltIn(dir),
+        enabled: !off.has(manifest.id) && !this.#pending.has(manifest.id),
+      })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
     this.#found = plugins
@@ -352,7 +391,7 @@ export class PluginManager {
       .map(({ id, data, plugin, version }) => ({ id, name: data.name, plugin, version }))
     const wanted = new Map(
       this.#found.flatMap(({ manifest, entry }) =>
-        entry && !off.has(manifest.id) ? [[manifest.id, { entry, name: manifest.name }] as const] : [],
+        entry && !off.has(manifest.id) && !this.#pending.has(manifest.id) ? [[manifest.id, { entry, name: manifest.name }] as const] : [],
       ),
     )
     await Promise.all(
@@ -415,9 +454,13 @@ export class PluginManager {
     return { id: plugin, actor: `plugin:${plugin}`, dir: found.dir, capabilities: this.#o.contributions.capabilitiesOf(plugin) }
   }
 
-  /** The folder of a plugin's page module while the page may load it: the plugin is on, not struck and declares `ui`. */
+  /**
+   * The folder of a plugin's page module while the page may load it: the plugin is on, has the user's consent, is not
+   * struck and declares `ui`.
+   */
   #uiFolder({ manifest, ui }: FoundPlugin): string | undefined {
-    if (!ui || !manifest.capabilities?.ui || this.#o.prefs.value.disabledPlugins?.includes(manifest.id)) return undefined
+    if (!ui || !manifest.capabilities?.ui || this.#pending.has(manifest.id)) return undefined
+    if (this.#o.prefs.value.disabledPlugins?.includes(manifest.id)) return undefined
     return this.#hosts.get(manifest.id)?.status().state === 'struck' ? undefined : dirname(ui)
   }
 
@@ -514,6 +557,7 @@ export class PluginManager {
     if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
     const { name } = found.manifest
     if (this.#o.prefs.value.disabledPlugins?.includes(plugin)) throw new KernelError('refused', `插件「${name}」已停用`)
+    if (this.#pending.has(plugin)) throw new KernelError('refused', `插件「${name}」需要确认后才能运行`)
     const host = this.#hosts.get(plugin)
     const state = host?.status().state
     if (state === 'struck') throw new KernelError('refused', `插件「${name}」多次崩溃，已停用`)
@@ -620,13 +664,55 @@ export class PluginManager {
     await this.load(on ? id : undefined)
   }
 
-  /** Installs the plugin folder or archive at `source`; returns its name. */
+  /**
+   * Installs the plugin folder or archive at `source`, which only a kernel started with `--allow-unlisted-plugins`
+   * does; returns its name. The plugin then waits for the user's consent, as does a new version that allows more.
+   */
   async install(source: string): Promise<string> {
+    if (!this.#o.allowUnlisted) throw new KernelError('refused', '只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动')
     const taken = new Set(this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id))
     const manifest = await installPlugin(source, this.#installed, taken, { models: this.#o.library.dir })
     // A new version of an installed plugin replaced the files its process runs.
     await this.load(manifest.id)
     return manifest.name
+  }
+
+  /**
+   * What the user reads before allowing installed plugin `id` to run, for the admin channel: everything it declares,
+   * what it adds to what was allowed when it was allowed before, and the fixed notices. Text the plugin wrote comes
+   * as plain single lines.
+   */
+  pending(id: string): PendingConsent {
+    const found = this.#found.find((p) => p.manifest.id === id)
+    const lines = this.#pending.get(id)
+    if (!found || !lines) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
+    const { manifest } = found
+    const shown = (all: CapabilityLine[]) => all.map((l) => ({ ...l, reason: plain(l.reason, 200) }))
+    return {
+      plugin: { id, name: plain(manifest.name, 64), version: manifest.version },
+      capabilities: shown(capabilityLines(manifest.capabilities ?? {})),
+      ...(this.#trust.known(id) ? { added: shown(lines) } : {}),
+      notices: [
+        ...(manifest.host ? ['代码插件以你的权限运行，不是沙箱'] : []),
+        ...(manifest.capabilities?.ui ? ['插件界面在页面里运行，拥有与应用相同的全部权限，远程连接的每个浏览器也会运行它'] : []),
+        // Every install comes from a folder or an archive, which no catalog review saw.
+        '未经目录审查',
+      ],
+    }
+  }
+
+  /**
+   * Records the user's consent to installed plugin `id` as its manifest is now, whatever the caller thinks it allows,
+   * and starts it. Only the admin channel calls this, after the user confirmed.
+   */
+  consent(id: string): Promise<void> {
+    return this.#serially(async () => {
+      const found = this.#found.find((p) => p.manifest.id === id)
+      if (!found || !this.#pending.has(id)) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
+      await this.#trust.grant(found.manifest)
+      await this.#discover()
+      await this.#start()
+    })
   }
 
   async remove(id: string): Promise<void> {

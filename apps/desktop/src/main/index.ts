@@ -133,6 +133,8 @@ async function startKernel(token: string): Promise<number> {
     ...['--web', webRoot()],
     ...['--builtin-plugins', builtInPlugins()],
     ...extra.flatMap((dir) => ['--plugins', dir]),
+    // From the shell's own environment only: the page cannot set it, so a page cannot open installs to any folder.
+    ...(process.env['PICREATION_ALLOW_UNLISTED_PLUGINS'] === '1' ? ['--allow-unlisted-plugins'] : []),
     ...(backend ? ['--backend', backend] : []),
     ...['--app-version', app.getVersion()],
   ]
@@ -227,6 +229,7 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.setRemote, fromWindow(access.setRemote))
   ipcMain.handle(shellChannels.pair, fromWindow(access.pair))
   ipcMain.handle(shellChannels.createToken, fromWindow(access.createToken))
+  ipcMain.handle(shellChannels.consentPlugin, fromWindow(access.consentPlugin))
 }
 
 async function openWindow(port: number, token: string): Promise<void> {

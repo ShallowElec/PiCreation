@@ -95,6 +95,8 @@ export interface KernelOptions {
   builtInPlugins?: string
   /** More folders of plugins, such as ones being developed. */
   pluginDirs?: string[]
+  /** Lets `installPlugin` install from a folder or an archive, each plugin still waiting for consent. */
+  allowUnlistedPlugins?: boolean
   /** The app's version, written into every project saved and shown to the user. */
   version: string
   /** The backend to use whatever the user picked last, as tests do with `fake`. */
@@ -323,6 +325,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dataDir,
     builtIn: options.builtInPlugins,
     pluginDirs: options.pluginDirs,
+    allowUnlisted: options.allowUnlistedPlugins ?? false,
     vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
     prefs,
     logs,

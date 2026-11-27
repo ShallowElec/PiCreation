@@ -4,7 +4,10 @@ import { ROLES } from '../shared/auth'
 import type { Handlers } from '../shared/rpc'
 
 /** `saved` waits for the open project's last save, if a project is open. */
-export function adminRoutes({ principals, projects, remote }: KernelParts, saved: () => Promise<void>): Handlers<typeof ADMIN_CALLS> {
+export function adminRoutes(
+  { plugins, principals, projects, remote }: KernelParts,
+  saved: () => Promise<void>,
+): Handlers<typeof ADMIN_CALLS> {
   return {
     'tokens.create': (request) => principals.create(request),
     'tokens.list': () => principals.list(),
@@ -15,6 +18,8 @@ export function adminRoutes({ principals, projects, remote }: KernelParts, saved
     }),
     'remote.get': () => remote.get(),
     'remote.set': (change) => remote.set(change),
+    'plugins.pending': ({ id }) => plugins.pending(id),
+    'plugins.consent': ({ id }) => plugins.consent(id),
     async 'projects.downgrade'({ to, force = false }) {
       // What the open project would lose is read from its file, so a save still on its way must land first.
       await saved()

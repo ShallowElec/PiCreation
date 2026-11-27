@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import type { GenerateRequest } from '@picreation/plugin-api'
+import type { Capabilities, GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Backends, type BackendCalls, type Call } from './backend'
 import { codec } from './codec'
@@ -13,7 +13,7 @@ import { EditSteps } from './editSteps'
 import { Logs } from './logs'
 import { Net } from './net/service'
 import { ModelLibrary } from './modelLibrary'
-import { PluginManager } from './pluginManager'
+import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import type { PluginEvent } from './shared/api'
@@ -114,9 +114,13 @@ export function activate(context) {
 
 /**
  * A manager over a plugin `test.<name>` with each of `sources` as its host code, where `a` and `b` declare backends of
- * those names and `proc` the process capability; resolves once all are active.
+ * those names and `proc` the process capability, in a `--plugins` folder unless `options` say otherwise; resolves once
+ * all are active.
  */
-async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[] }> {
+async function start(
+  sources = BACKENDS,
+  options: Partial<PluginManagerOptions> = {},
+): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[] }> {
   for (const [name, source] of Object.entries(sources)) {
     await mkdir(join(dir, 'plugins', name), { recursive: true })
     const manifest = {
@@ -181,6 +185,7 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
     agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
+    ...options,
   })
   await plugins.load()
   const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
@@ -386,6 +391,94 @@ describe('PluginManager', () => {
         ['test.ui', 'a', 99],
         ['test.ui', 'b', 'last'],
       ])
+    })
+  })
+
+  describe('consent', () => {
+    /** Answers `ping`, and runs page code that does nothing. */
+    const PINGS = `export function activate(context) { context.handle('ping', () => 'pong') }`
+    const NET = { net: { hosts: ['api.example.com'], reason: '调用接口' } }
+    const WIDER = { ...NET, process: { reason: '运行程序' } }
+
+    /** A folder of version `version` of plugin `acme.tool`, declaring `capabilities` and a page module; returns its path. */
+    async function source(version: string, capabilities: Capabilities): Promise<string> {
+      const at = join(dir, 'src', version)
+      await mkdir(join(at, 'ui'), { recursive: true })
+      const manifest = {
+        schemaVersion: 2,
+        id: 'acme.tool',
+        version,
+        name: '工具',
+        engines: { '@picreation/plugin-api': '^0.5.0' },
+        host: 'host.mjs',
+        ui: 'ui/index.js',
+        capabilities: { ...capabilities, ui: { reason: '显示面板' } },
+      }
+      await writeFile(join(at, 'manifest.json'), JSON.stringify(manifest))
+      await writeFile(join(at, 'host.mjs'), PINGS)
+      await writeFile(join(at, 'ui', 'index.js'), 'export const Panel = () => null\n')
+      return at
+    }
+
+    const stateOf = () => states()['acme.tool']
+
+    it('an unconsented plugin is not started, and starts once consented', async () => {
+      const { plugins } = await start({}, { allowUnlisted: true })
+      await plugins.install(await source('1.0.0', NET))
+      expect(stateOf()).toBe('needs-consent')
+      await expect(plugins.pluginCall('acme.tool', 'ping', [])).rejects.toMatchObject({ code: 'refused' })
+      expect(await plugins.pluginFile('acme.tool', 'index.js')).toBeNull()
+      expect(plugins.pending('acme.tool').capabilities.map((l) => l.key)).toEqual(['net', 'ui'])
+      await plugins.consent('acme.tool')
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      expect(await plugins.pluginCall('acme.tool', 'ping', [])).toBe('pong')
+    })
+
+    /** A manager where version 1.0.0 of `acme.tool`, declaring NET, was installed and allowed, and is running. */
+    async function allowed(): Promise<PluginManager> {
+      const { plugins } = await start({}, { allowUnlisted: true })
+      await plugins.install(await source('1.0.0', NET))
+      await plugins.consent('acme.tool')
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+      return plugins
+    }
+
+    it('an update that widens capabilities stops the plugin and asks again, for only what was added', async () => {
+      const plugins = await allowed()
+      await plugins.install(await source('2.0.0', WIDER))
+      expect(stateOf()).toBe('needs-consent')
+      expect(plugins.running('acme.tool')).toBe(false)
+      expect(plugins.pending('acme.tool').added?.map((l) => l.key)).toEqual(['process'])
+    })
+
+    it('an update that narrows capabilities keeps the consent', async () => {
+      const plugins = await allowed()
+      await plugins.install(await source('2.0.0', {}))
+      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+    })
+
+    it('consent records the manifest’s capabilities in trust.json', async () => {
+      const { plugins } = await start({}, { allowUnlisted: true })
+      await plugins.install(await source('1.0.0', NET))
+      await plugins.consent('acme.tool')
+      const records = JSON.parse(await readFile(join(dir, 'data', 'trust.json'), 'utf8')) as Record<string, unknown>
+      expect(records).toEqual({
+        'acme.tool': { version: '1.0.0', capabilities: { ...NET, ui: { reason: '显示面板' } }, at: expect.any(Number) },
+      })
+    })
+
+    it('unlisted installs need the startup flag', async () => {
+      const { plugins } = await start({})
+      await expect(plugins.install(await source('1.0.0', NET))).rejects.toThrow('只能从插件目录安装')
+      await expect(access(join(dir, 'data', 'installed-plugins'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it.each([
+      ['built in', (plugins: string) => ({ builtIn: plugins, pluginDirs: [] })],
+      ['in a --plugins folder', (plugins: string) => ({ pluginDirs: [plugins] })],
+    ])('a plugin %s needs no consent', async (_, options) => {
+      await start({ proc: PROC }, options(join(dir, 'plugins')))
+      expect(states()).toEqual({ 'test.proc': 'active' })
     })
   })
 })

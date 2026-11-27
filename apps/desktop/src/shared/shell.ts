@@ -71,8 +71,9 @@ export interface Shell {
   /** Signs the app out of model site `site`: forgets its window's cookies, storage and cache. */
   clearSiteSession(site: string): Promise<void>
   /**
-   * Who may reach the kernel, through its admin channel, which no page can call. Each call that lets more in first asks
-   * the user in a native dialog, which no script can answer; cancelled, it changes nothing.
+   * Who may reach the kernel and which installed plugins run, through its admin channel, which no page can call. Each
+   * call that lets more in first asks the user in a native dialog, which no script can answer; cancelled, it changes
+   * nothing.
    */
   security: {
     remote(): Promise<RemoteState>
@@ -82,6 +83,8 @@ export interface Shell {
     pair(request: PairRequest): Promise<{ code: string; expiresAt: number; urls: string[] } | null>
     /** A token for an external agent, shown in this answer only; null when the user cancels. */
     createToken(request: AgentTokenRequest): Promise<{ token: string } | null>
+    /** Lets installed plugin `id` run with what it declares, which the dialog lists; whether the user allowed it. */
+    consentPlugin(id: string): Promise<boolean>
   }
 }
 
@@ -105,4 +108,5 @@ export const shellChannels = {
   setRemote: 'security:set-remote',
   pair: 'security:pair',
   createToken: 'security:create-token',
+  consentPlugin: 'security:consent-plugin',
 } as const

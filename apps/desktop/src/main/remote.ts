@@ -1,12 +1,12 @@
 /**
- * The shell's `security` calls: remote access, pairing and agent tokens, each answered through the kernel's admin
- * channel. The page asks for them, and plugin code runs in the page, so every call that lets more in first asks the
- * user in a native dialog, which no script can answer. Turning remote access off, which only takes access away, asks
- * nothing. Each request is checked as the kernel checks it before anything is asked, so the user never allows one the
+ * The shell's `security` calls: remote access, pairing, agent tokens and consent to installed plugins, each answered
+ * through the kernel's admin channel. The page asks for them, and plugin code runs in the page, so every call that lets
+ * more in first asks the user in a native dialog, which no script can answer. Turning remote access off, which only
+ * takes access away, asks nothing. Each request is checked as the kernel checks it before anything is asked, so the user never allows one the
  * kernel then refuses.
  */
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
-import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, consentText, remoteSettingsSchema, type RemoteSettings } from '@picreation/kernel/shared/admin'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
 import type { PairRequest, Shell } from '../shared/shell'
@@ -116,6 +116,13 @@ export function security(admin: Admin, window: () => BrowserWindow | null): Shel
       if (!(await confirm('创建 Agent 令牌？', detail))) return null
       const { token } = await admin('tokens.create', request)
       return { token }
+    },
+    async consentPlugin(id) {
+      // The kernel says what the plugin declares now; nothing from the page goes into the dialog but the id it names.
+      const { question, lines } = consentText(await admin('plugins.pending', { id: String(id) }))
+      if (!(await confirm(question, lines.join('\n\n')))) return false
+      await admin('plugins.consent', { id: String(id) })
+      return true
     },
   }
 }
