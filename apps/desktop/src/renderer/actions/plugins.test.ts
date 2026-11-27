@@ -57,6 +57,13 @@ it.each<[string, CatalogPlugin[], string | undefined, CatalogOffer]>([
     { installable: false, why: '插件目录已封禁「便签本」：会删除文件' },
   ],
   ['in no catalog read yet says that, not that it is missing', [], undefined, { installable: false, why: '还没有读到插件目录' }],
+  // The page's plugins have yet to list it: the kernel would refuse to install it again.
+  [
+    'the catalog says is installed is not offered',
+    [{ ...entry('someone.notes'), installed: '1.0.0' }],
+    GENERATED,
+    { installable: false, why: '已经装有「便签本」' },
+  ],
 ])('a card’s plugin %s', async (_, plugins, generated, offer) => {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins, ...(generated ? { generated } : {}) })
   expect(await catalogOffer('someone.notes')).toEqual(offer)

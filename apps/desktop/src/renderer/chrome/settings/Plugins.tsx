@@ -9,7 +9,8 @@ import { toast } from '../../toast'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { Foot, Group } from './primitives'
 
-const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
+/** What each state of a plugin is called, as its settings and the cards of what it provides say. */
+export const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   starting: '启动中',
   active: '运行中',
   failed: '启动失败',

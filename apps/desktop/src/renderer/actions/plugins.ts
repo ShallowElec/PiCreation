@@ -12,9 +12,13 @@ import { failed, reason } from './commands'
 /** Whether the catalog can provide a missing plugin, and why not when it cannot. */
 export type CatalogOffer = { installable: true } | { installable: false; why: string }
 
-/** What `catalog` offers for plugin `id`. A blocked version is not offered: the kernel would refuse to install it. */
+/**
+ * What `catalog` offers for plugin `id`. An installed or blocked version is not offered: the kernel would refuse to
+ * install it. Installed shows while the page's list of plugins has yet to catch up with the kernel's.
+ */
 function offerOf(catalog: PluginCatalogInfo, id: string): CatalogOffer {
   const entry = catalog.plugins.find((p) => p.id === id)
+  if (entry?.installed) return { installable: false, why: `已经装有「${entry.name}」` }
   if (entry?.blocked) return { installable: false, why: `插件目录已封禁「${entry.name}」：${entry.blocked}` }
   if (entry) return { installable: true }
   // No catalog read yet, offline from the first start on, says nothing about what it lists.
