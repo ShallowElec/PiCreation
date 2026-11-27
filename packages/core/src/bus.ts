@@ -48,7 +48,10 @@ export interface UndoPreview {
   turn?: string
 }
 
-/** The step a selective undo takes back: a turn's newest, or the newest an actor made, wherever it is in history. */
+/**
+ * The step a selective undo takes back: a turn's newest, or the newest an actor made, wherever it is in history. With
+ * none, the undo is the owner's (`CommandBus.undo`).
+ */
 export type UndoTarget = { turn: string } | { actor: Actor }
 
 export type Outcome =
@@ -137,11 +140,11 @@ export class CommandBus {
 
   /** The label of the step `undo` would take back, if any. */
   get undoLabel(): string | undefined {
-    return this.#undo.at(-1)?.label
+    return this.#undo.findLast((entry) => matches(entry, undefined))?.label
   }
 
   get redoLabel(): string | undefined {
-    return this.#redo.at(-1)?.label
+    return this.#redo.findLast((entry) => matches(entry, undefined))?.label
   }
 
   /** The label of the step `undoByActor(actor)` would take back, if any. */
@@ -206,11 +209,16 @@ export class CommandBus {
     return { ok: true, result, rev: this.#rev }
   }
 
-  /** Takes back the latest step that still has an effect, whoever made it; history is one timeline. */
+  /**
+   * The owner's undo: takes back the latest step that still has an effect, whoever made it, except another person at a
+   * page (`user:<id>`). A person's steps are theirs to take back (`undoByActor`), so the owner's undo never quietly
+   * removes what someone else just did.
+   */
   undo(travel: Travel): Outcome {
     return this.#travel(travel, this.#undo, this.#redo, 'undo', undefined)
   }
 
+  /** The owner's redo: brings back the newest undone step that is not another person's. */
   redo(travel: Travel): Outcome {
     return this.#travel(travel, this.#redo, this.#undo, 'redo', undefined)
   }
@@ -291,7 +299,10 @@ export class CommandBus {
     }
     this.#undo.push(entry)
     if (entry.turn) this.#open.add(entry)
-    this.#redo = []
+    // A new step ends only what its own actor could redo. Another's redo puts a value back only where it still holds
+    // what the undo left, so it keeps this step's writes, and one person's typing does not take away another's redo.
+    const own: UndoTarget | undefined = entry.actor === 'user' ? undefined : { actor: entry.actor }
+    this.#redo = this.#redo.filter((other) => !matches(other, own))
   }
 
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
@@ -341,7 +352,7 @@ const turnOf = ({ turn }: { turn?: string }) => (turn ? { turn } : {})
 const written = (changes: Change[], rev: number): Write[] => deepFreeze(changes.map((change) => ({ ...change, rev })))
 
 const matches = (entry: HistoryEntry, target: UndoTarget | undefined) =>
-  !target || ('turn' in target ? entry.turn === target.turn : entry.actor === target.actor)
+  !target ? !entry.actor.startsWith('user:') : 'turn' in target ? entry.turn === target.turn : entry.actor === target.actor
 
 /** Arguments are JSON by contract (they cross processes as JSON), so a JSON round trip is a full copy. */
 const jsonCopy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T))

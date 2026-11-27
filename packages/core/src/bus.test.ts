@@ -380,6 +380,31 @@ describe('CommandBus', () => {
     expect(bus.redo({ actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_redo' })
   })
 
+  it.each(['user', 'user:p2', 'agent:s1'] as const)(
+    "keeps a person's redo when %s edits after their undo, and the redo keeps that edit",
+    (other) => {
+      const { bus, run, create } = setup()
+      const a = create()
+      run('node.setParams', { id: a, params: { prompt: 'fox' } }, { actor: 'user:p1' })
+      bus.undoByActor('user:p1', { actor: 'user:p1' })
+      run('node.setParams', { id: a, params: { steps: 8 } }, { actor: other })
+      expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: true })
+      expect(bus.document.nodes[a]?.params).toEqual({ prompt: 'fox', steps: 8 })
+    },
+  )
+
+  it("leaves another person's steps out of the owner's undo and redo", () => {
+    const { bus, create } = setup()
+    const mine = create()
+    const theirs = create({ actor: 'user:p1' })
+    bus.undoByActor('user:p1', { actor: 'user:p1' })
+    expect(bus.redoLabel).toBeUndefined()
+    bus.redoByActor('user:p1', { actor: 'user:p1' })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true })
+    expect([bus.document.nodes[mine], bus.document.nodes[theirs]]).toEqual([undefined, expect.anything()])
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_undo' })
+  })
+
   it('keeps another write to one parameter when undoing a change to a different parameter', () => {
     const { bus, run, create } = setup()
     const a = create()

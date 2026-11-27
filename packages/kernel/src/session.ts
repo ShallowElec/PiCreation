@@ -165,8 +165,8 @@ export class Session {
   }
 
   /**
-   * The steps `actor`'s undo and redo would take: the owner's are the newest of anyone's, as history is one timeline;
-   * anyone else's are only their own.
+   * The steps `actor`'s undo and redo would take: the owner's are the newest of anyone's but the other people's at
+   * pages; anyone else's are only their own.
    */
   history(actor: Actor = 'user'): History {
     if (actor === 'user') return { undo: this.bus.undoLabel, redo: this.bus.redoLabel }

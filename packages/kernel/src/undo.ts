@@ -1,8 +1,8 @@
 /**
  * Undo for the person at a page. Taking back a turn (an agent's, a plugin action's) deletes what the turn made, also
- * what the person has edited since, and taking back one's own step under others' later ones can delete what they edited;
- * that loses work, so the person is asked first. Later writes the undo keeps need no
- * question: they survive, and the result counts them for the page to tell.
+ * what the person has edited since, and taking back a step under someone else's later ones can delete what they edited;
+ * that loses work, so the person is asked first. Later writes the undo keeps need no question: they survive, and the
+ * result counts them for the page to tell.
  */
 import type { Actor, CommandBus, Conflict, ProjectDocument, Travel, UndoTarget } from '@picreation/core'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -15,9 +15,9 @@ export interface UndoParts {
 }
 
 /**
- * Undoes as `actor`, the person at page `client`, the newest step: of anyone for the owner (`user`), of their own for
- * anyone else; or with `turn` that turn's newest step. A plain step is undone at once; a turn whose undo deletes
- * records edited since is undone only once the person agrees.
+ * Undoes as `actor`, the person at page `client`, the newest step: for the owner (`user`) of anyone but the other
+ * people at pages, for anyone else of their own; or with `turn` that turn's newest step. A step whose undo deletes
+ * records someone else edited since is undone only once the person agrees; any other at once.
  */
 export async function undoAsking(
   parts: UndoParts,
@@ -34,11 +34,9 @@ export async function undoAsking(
   // A page behind the document would be asked about a step it has not seen; the bus refuses that as stale instead.
   if (baseRev !== undefined && baseRev !== bus.rev) return undo(given)
   const preview = bus.undoPreview(target)
-  // A turn's step, and a person's own step under others' later ones, can delete what was edited since, so they ask. The
-  // owner's plain step is the newest that still does something: any step after it has been overwritten in full, so
-  // nothing written there is left to lose.
-  const asks = preview?.turn !== undefined || (target !== undefined && 'actor' in target)
-  const removed = preview && asks ? preview.conflicts.filter((c) => c.kind === 'removes-edited') : []
+  // Any undo but of the newest step can delete what was edited since: a turn's step, and anyone's plain step under the
+  // later steps of people whose steps their undo skips.
+  const removed = preview ? preview.conflicts.filter((c) => c.kind === 'removes-edited') : []
   if (!preview || removed.length === 0) return undo(given)
   const seen = bus.rev
   const answer = await parts.ask({

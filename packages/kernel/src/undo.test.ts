@@ -113,14 +113,15 @@ describe('undoAsking', () => {
   })
 
   it.each([
-    ['agrees', { action: 'accept', values: {} }, false],
-    ['keeps it', { action: 'decline' }, true],
-  ] as const)('asks before a person’s own undo deletes what someone else edited since: %s', async (_, answer, stays) => {
+    ['a person agrees', 'user:p1', 'user', { action: 'accept', values: {} }, false],
+    ['a person keeps it', 'user:p1', 'user', { action: 'decline' }, true],
+    ['the owner keeps it', 'user', 'user:p1', { action: 'decline' }, true],
+  ] as const)('asks before one’s own undo deletes what someone else edited since: %s', async (_, actor, other, answer, stays) => {
     const { bus, parts, asked, run, create, answer: answering } = setup()
-    const tower = create('灯塔', { actor: 'user:p1' })
-    run('node.setParams', { id: tower, params: { prompt: 'mine' } })
+    const tower = create('灯塔', { actor })
+    run('node.setParams', { id: tower, params: { prompt: 'mine' } }, { actor: other })
     answering({ answer })
-    await undoAsking(parts, 'user:p1', 'tab-1')
+    await undoAsking(parts, actor, 'tab-1')
     expect(asked.map((a) => a.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
     expect(bus().document.nodes[tower] !== undefined).toBe(stays)
   })
