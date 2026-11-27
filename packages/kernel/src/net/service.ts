@@ -5,8 +5,12 @@
  * keep and show canonical URLs. The processes the app starts get the proxy, and the mirror for each upstream they
  * reach, from here too, chosen on the same measurements.
  */
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { download, NO_PROXY, scopedFetch, useProxy, type Route, type Source } from '../download'
 import type { NetSettings, UpstreamStatus } from '../shared/models'
+import { KernelError } from '../shared/rpc'
+import { isPublicAddress } from './address'
 import { Health } from './health'
 import {
   enclosing,
@@ -60,6 +64,12 @@ export interface NetFetchInit {
    * mirror could vouch for its own bytes. On only for an answer the caller checks itself, by a signature.
    */
   mirrors?: boolean
+  /**
+   * Only https on the public internet, for a URL someone else chose, such as a page an agent reads: a URL, or a
+   * redirect, whose host is or resolves to an address of this machine or of a private or reserved network is refused
+   * before it is asked.
+   */
+  publicOnly?: boolean
 }
 
 export interface NetDeps {
@@ -71,6 +81,8 @@ export interface NetDeps {
   error(message: string): void
   health?: Health
   fetch?: typeof fetch
+  /** The addresses a host name resolves to. */
+  lookup?(host: string): Promise<string[]>
   now?(): number
   sleep?(ms: number): Promise<void>
 }
@@ -99,6 +111,7 @@ export class Net {
   readonly #deps: NetDeps
   readonly #health: Health
   readonly #fetch: typeof fetch
+  readonly #lookup: (host: string) => Promise<string[]>
   readonly #now: () => number
   readonly #sleep: (ms: number) => Promise<void>
   /** Bytes per second all transfers share; 0 for no limit. */
@@ -115,6 +128,7 @@ export class Net {
   constructor(deps: NetDeps) {
     this.#deps = deps
     this.#fetch = deps.fetch ?? fetch
+    this.#lookup = deps.lookup ?? (async (host) => (await lookup(host, { all: true })).map((a) => a.address))
     this.#health = deps.health ?? new Health({ fetch: this.#fetch })
     this.#now = deps.now ?? Date.now
     this.#sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -196,7 +210,7 @@ export class Net {
    * health record's order until one answers ok. When none does, the first answer comes back, else the last error.
    */
   async fetch(url: string, init: NetFetchInit = {}): Promise<Response> {
-    const { mirrors = false, timeoutMs = FETCH_TIMEOUT, signal, headers, method, body } = init
+    const { mirrors = false, publicOnly = false, timeoutMs = FETCH_TIMEOUT, signal, headers, method, body } = init
     const timeout = AbortSignal.timeout(timeoutMs)
     const abort = signal ? AbortSignal.any([signal, timeout]) : timeout
     const scoped = headers && { [new URL(url).origin]: headers }
@@ -213,7 +227,7 @@ export class Net {
           source.url,
           { signal: abort, ...(method ? { method } : {}), ...(body !== undefined ? { body } : {}) },
           source.headers,
-          this.#fetch,
+          publicOnly ? this.#publicFetch : this.#fetch,
         )
         route.report({ source, ok: response.ok, bytes: 0, ms: this.#now() - started, status: response.status })
         if (response.ok) {
@@ -223,13 +237,32 @@ export class Net {
         if (answer) await response.body?.cancel()
         else answer = response
       } catch (failure) {
-        if (abort.aborted) throw failure
+        // A refused address says nothing of how the host is doing, and no other source makes it allowed.
+        if (abort.aborted || failure instanceof KernelError) throw failure
         route.report({ source, ok: false, bytes: 0, ms: this.#now() - started })
         error = failure
       }
     }
     if (answer) return answer
     throw error
+  }
+
+  /** `fetch` for `publicOnly`; every hop of a redirect comes through it, so none can lead back into a private network. */
+  readonly #publicFetch: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.protocol !== 'https:') throw new KernelError('forbidden', `只能读取 https 地址，${url.href} 不是`)
+    const host = url.hostname.replace(/^\[(.*)\]$/, '$1')
+    // Checked when asked, so a name that resolves elsewhere a moment later is not caught; a proxy resolves on its side.
+    let addresses: string[]
+    try {
+      addresses = isIP(host) ? [host] : await this.#lookup(host)
+    } catch {
+      // A proxy may still reach a name this machine cannot resolve, so the host is unchecked, not down.
+      throw new KernelError('unavailable', `本机解析不了 ${url.hostname}，无法确认它不是内网地址，不能读取`)
+    }
+    const inside = addresses.find((address) => !isPublicAddress(address))
+    if (inside !== undefined) throw new KernelError('forbidden', `${url.host} 指向本机或内网地址 ${inside}，不能读取`)
+    return this.#fetch(input, init)
   }
 
   /** The JSON answer to a request as `fetch` makes it; an answer that is not ok is an error naming the host. */
