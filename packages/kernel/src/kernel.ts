@@ -14,7 +14,7 @@ import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
-import { Principals } from './auth'
+import { actorOf, Principals } from './auth'
 import { Backends } from './backend'
 import { Clients } from './clients'
 import { codec } from './codec'
@@ -57,7 +57,7 @@ import { askRoutes } from './routes/ask'
 import { accessRoutes } from './routes/access'
 import { adminRoutes } from './routes/admin'
 import { ADMIN_CALLS, type McpLaunch, type TlsFiles } from './shared/admin'
-import type { Principal, Scope } from './shared/auth'
+import type { Principal } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { logsRoutes } from './routes/logs'
@@ -77,7 +77,7 @@ import { siteTools } from './sites/tools'
 import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { CALLS, type Api, type Channel, type Events, type Settings } from './shared/api'
+import { CALLS, type Api, type Channel, type Events, type History, type Settings } from './shared/api'
 import { defaultRecipe, isPictureAsset } from './shared/image'
 import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
@@ -153,9 +153,11 @@ export interface Kernel extends Api {
   uploadProject(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
    * Counts the page `client` as there while its event stream is open; returns what to call when the stream closes.
-   * A page's last stream closing ends the questions put to it. `scopes` are those of the token it opened the stream with.
+   * A page's last stream closing ends the questions put to it. `principal` holds the token it opened the stream with.
    */
-  connect(client: string, scopes: readonly Scope[]): () => void
+  connect(client: string, principal: Principal): () => void
+  /** The steps `principal`'s undo and redo would take now, which an update names to them. */
+  historyOf(principal: Principal): History
   /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** A WebP of an asset `width` pixels wide at most, made on first use and kept; null when the project has no such asset. */
@@ -412,10 +414,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const asks = new Ask({ present: (client, scope) => clients.present(client, scope), emit: (list) => emit('asks', list) })
   const views = new Views({ present: (client) => clients.present(client), emit: (command) => emit('view', command) })
-  const clients = new Clients((client) => {
-    asks.cancel((ask) => ask.client === client)
-    views.forget(client)
-  })
+  const clients = new Clients(
+    (client) => {
+      asks.cancel((ask) => ask.client === client)
+      views.forget(client)
+    },
+    (present) => emit('clients', present),
+  )
   const grants = new Grants()
   const spend = new SpendGate({
     session: current,
@@ -556,9 +561,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     workspace,
     projects,
     current,
-    openProject: async (dir, name) => {
+    openProject: async (dir, name, { principal, client }) => {
       await openProject(dir, name)
-      emit('project', null)
+      emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
     },
     logs,
     components,
@@ -645,7 +650,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatch,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
-    connect: (client, scopes) => clients.connect(client, scopes),
+    connect: (client, principal) => clients.connect(client, principal),
+    // While another project opens, none is, and nothing is there to undo.
+    historyOf: (principal) => session?.history(actorOf(principal)) ?? {},
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,

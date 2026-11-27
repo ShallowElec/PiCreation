@@ -5,10 +5,11 @@ import type { Transaction } from './transaction'
 export type Effect = 'read' | 'edit' | 'run' | 'destructive'
 
 /**
- * Who sent a command. `system` is the app's own bookkeeping and is never an undo step; `plugin:<id>` is a plugin's
- * host code, such as a command of its own the user ran.
+ * Who sent a command. `user` is the person who started the app; `user:<id>` is anyone else working on the project at a
+ * page, by the id of the token they hold. `system` is the app's own bookkeeping and is never an undo step;
+ * `plugin:<id>` is a plugin's host code, such as a command of its own the user ran.
  */
-export type Actor = 'user' | `agent:${string}` | `external:${string}` | `plugin:${string}` | 'system'
+export type Actor = 'user' | `user:${string}` | `agent:${string}` | `external:${string}` | `plugin:${string}` | 'system'
 
 export interface CommandDef<A = unknown, R = unknown> {
   /** `area.verb`, e.g. `node.create`. */

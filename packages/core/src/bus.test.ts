@@ -286,6 +286,18 @@ describe('CommandBus', () => {
     expect(bus.undoLabel).toBe('修改')
   })
 
+  it("redoByActor brings back one actor's undone step and leaves another's to redo", () => {
+    const { bus, create } = setup()
+    const a = create({ actor: 'user:p1' })
+    const b = create({ actor: 'user:p2' })
+    bus.undoByActor('user:p1', { actor: 'user:p1' })
+    bus.undoByActor('user:p2', { actor: 'user:p2' })
+    expect([bus.redoLabelOf('user:p1'), bus.undoLabelOf('user:p1')]).toEqual(['添加图', undefined])
+    expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: true })
+    expect([bus.document.nodes[a], bus.document.nodes[b]]).toEqual([expect.anything(), undefined])
+    expect([bus.redoLabelOf('user:p1'), bus.undoLabelOf('user:p1'), bus.redoLabelOf('user:p2')]).toEqual([undefined, '添加图', '添加图'])
+  })
+
   it('previews the later writes an undo keeps or deletes without changing the document', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1', turnLabel: 'Agent：换成夜景' } as const
@@ -366,6 +378,51 @@ describe('CommandBus', () => {
     expect(bus.redoLabel).toBe('修改')
     run('node.setParams', { id: a, params: { steps: 2 } })
     expect(bus.redo({ actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_redo' })
+  })
+
+  it.each(['user', 'user:p2', 'agent:s1'] as const)(
+    "keeps a person's redo when %s edits after their undo, and the redo keeps that edit",
+    (other) => {
+      const { bus, run, create } = setup()
+      const a = create()
+      run('node.setParams', { id: a, params: { prompt: 'fox' } }, { actor: 'user:p1' })
+      bus.undoByActor('user:p1', { actor: 'user:p1' })
+      run('node.setParams', { id: a, params: { steps: 8 } }, { actor: other })
+      expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: true })
+      expect(bus.document.nodes[a]?.params).toEqual({ prompt: 'fox', steps: 8 })
+    },
+  )
+
+  it.each([
+    ['user:p2', 'sets its prompt', (a: string) => ({ command: 'node.setParams', args: { id: a, params: { prompt: 'B work' } } })],
+    [
+      'agent:s1',
+      'connects an edge to it',
+      (a: string, b: string) => ({ command: 'edge.connect', args: { from: { node: b, port: 'out' }, to: { node: a, port: 'in' } } }),
+    ],
+  ] as const)("ends a person's redo of a delete when %s %s after the undo, so the redo cannot remove that work", (other, _, step) => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const b = create()
+    run('node.delete', { ids: [a] }, { actor: 'user:p1' })
+    bus.undoByActor('user:p1', { actor: 'user:p1' })
+    const { command, args } = step(a, b)
+    run(command, args, { actor: other })
+    const after = bus.document
+    expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: false, code: 'nothing_to_redo' })
+    expect(bus.document).toBe(after)
+  })
+
+  it("leaves another person's steps out of the owner's undo and redo", () => {
+    const { bus, create } = setup()
+    const mine = create()
+    const theirs = create({ actor: 'user:p1' })
+    bus.undoByActor('user:p1', { actor: 'user:p1' })
+    expect(bus.redoLabel).toBeUndefined()
+    bus.redoByActor('user:p1', { actor: 'user:p1' })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true })
+    expect([bus.document.nodes[mine], bus.document.nodes[theirs]]).toEqual([undefined, expect.anything()])
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: false, code: 'nothing_to_undo' })
   })
 
   it('keeps another write to one parameter when undoing a change to a different parameter', () => {

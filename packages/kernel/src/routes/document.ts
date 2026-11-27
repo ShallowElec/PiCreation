@@ -1,4 +1,4 @@
-import { EFFECT_SCOPE, requireScope } from '../auth'
+import { actorOf, EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
@@ -22,7 +22,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         project: { name: s.project.name, dir: scopes.includes('edit') ? s.project.dir : '' },
         document: s.bus.document,
         rev: s.bus.rev,
-        history: s.history(),
+        history: s.history(actorOf(ctx.principal)),
         backend: backends.info(),
         runs: s.runs.states(),
         llmSpent: s.ledger.outsideRuns(),
@@ -47,11 +47,11 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     execute(request, ctx) {
       // A command that is not there needs `edit`, so a token that may not edit learns nothing of which ones are.
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(request.command) ?? 'edit'])
-      return current().execute(request)
+      return current().execute(request, actorOf(ctx.principal))
     },
-    undo: (baseRev, ctx) => undoAsking(undoing, ctx.client, undefined, baseRev),
-    redo: (baseRev) => current().bus.redo({ actor: 'user', baseRev }),
-    undoTurn: (turn, ctx) => undoAsking(undoing, ctx.client, turn),
+    undo: (baseRev, ctx) => undoAsking(undoing, actorOf(ctx.principal), ctx.client, undefined, baseRev),
+    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev),
+    undoTurn: (turn, ctx) => undoAsking(undoing, actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person.
     run: (nodes, options, ctx) => spend.run({ ...options, actor: 'user', kind: 'generate', nodes, client: ctx.client }),

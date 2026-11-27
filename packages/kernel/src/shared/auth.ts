@@ -46,3 +46,12 @@ export interface Principal {
 
 /** What a page learns about who it is in `session()`. */
 export type PrincipalInfo = Pick<Principal, 'name' | 'kind' | 'scopes'>
+
+/** Someone with a page open on the project, as the `clients` channel lists them: once however many tabs they have open. */
+export interface Presence {
+  principalId: string
+  name: string
+  kind: PrincipalKind
+  /** When their first page still open connected, in ms since the epoch. */
+  since: number
+}

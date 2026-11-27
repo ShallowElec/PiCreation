@@ -2,7 +2,8 @@
  * The one canvas the whole window is. Input follows design tools: two-finger scroll or the wheel pans, pinch or
  * Ctrl/⌘ + wheel zooms, dragging empty space selects, Space + drag or the middle button pans. On a touch screen it
  * follows phones: a finger on empty space pans, two pinch, a double tap is a double-click and a long press the right
- * button. Every gesture has a key or a visible control too.
+ * button. Every gesture has a key or a visible control too. A page whose token may not edit pans, zooms, selects, opens
+ * and compares, and nothing it does changes the project.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { freshness, readImage } from '@picreation/kernel/shared/image'
@@ -12,7 +13,7 @@ import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
 import { intersects } from './geometry'
 import { masking } from './EditLayer'
@@ -93,6 +94,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   /** The zoom in half steps, for choosing the width of a picture's thumbnail, or its full file. */
   const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.camera.z) * 2) / 2))
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
+  // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
 
   const { draft, draftRef, ghost, changeDraft, cancelDraft, startDraft, finishDraft, picks, setPicks, runModels, runPicture } = useDraft({
     store,
@@ -333,7 +336,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}`}
       style={{ perspective: PERSPECTIVE }}
       {...pointerHandlers}
       {...bring.handlers}

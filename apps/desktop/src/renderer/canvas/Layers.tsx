@@ -31,7 +31,7 @@ import { byFamily, loraName, tierName } from '../labels'
 import { duration } from '../motion'
 import { useWhenContext, visible } from '../registry'
 import { sparkleOutline } from '../sparkle'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { cardTransform, depthScale, LAYER_WIDTH, PERSPECTIVE, PULLED, type Point, type Rect } from './camera'
 import { Chip, Choice, Field, MenuItem, Slider } from './controls'
 import { flowLines, PipelineView } from './PipelineView'
@@ -337,7 +337,7 @@ export function CardFlight({ store, id, flight, rect, run, freshness, world, wor
   )
 }
 
-/** The settings on detail card `layer` of picture `id`, and its run button. */
+/** The settings on detail card `layer` of picture `id`, and its run button, each only as far as the page's token allows. */
 export function useCardContent(
   store: Store,
   id: string,
@@ -349,6 +349,8 @@ export function useCardContent(
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const section = useDetailLayers(store)[layer]?.section
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const Section = section === undefined ? undefined : SECTION_VIEWS[section]?.Body
   // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
   const [all, setAll] = useState(false)
@@ -512,15 +514,21 @@ export function useCardContent(
   ]
 
   return {
-    body: Section ? <Section store={store} id={id} /> : bodies[layer],
+    // As in the recipe bar, one switch for every field of the card.
+    body: (
+      <fieldset className="bar-fields" disabled={!mayEdit}>
+        {Section ? <Section store={store} id={id} /> : bodies[layer]}
+      </fieldset>
+    ),
     foot: (
       <>
         <span className={`bar-status${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
-        {busy ? (
-          <CancelButton onClick={() => void api.cancel(id)} />
-        ) : (
-          <RunButton label={runLabel(run, freshness)} onClick={() => void act.run(store, [id])} />
-        )}
+        {mayRun &&
+          (busy ? (
+            <CancelButton onClick={() => void api.cancel(id)} />
+          ) : (
+            <RunButton label={runLabel(run, freshness)} onClick={() => void act.run(store, [id])} />
+          ))}
       </>
     ),
   }

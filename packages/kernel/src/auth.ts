@@ -12,7 +12,7 @@
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import type { Effect } from '@picreation/core'
+import type { Actor, Effect } from '@picreation/core'
 import { writeAtomic } from './project'
 import type { TokenRequest } from './shared/admin'
 import { ROLES, type Needs, type Principal, type Scope } from './shared/auth'
@@ -66,6 +66,13 @@ export function requireScope(principal: Principal | undefined, scope: Needs): vo
   const why = refusal(principal, scope)
   if (why) throw new KernelError('forbidden', why)
 }
+
+/**
+ * Who a page's commands, undos and redos are by: the owner, and an in-process caller with no principal, are `user`;
+ * anyone else is `user:<id>`, so each person's steps are told apart and they undo only their own.
+ */
+export const actorOf = (principal: Principal | undefined): Actor =>
+  !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
 
 export class Principals {
   readonly #file: string

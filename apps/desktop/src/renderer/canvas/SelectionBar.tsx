@@ -1,11 +1,12 @@
 /**
- * The bar under several selected pictures: what can be done to all of them at once, each as one undoable step.
+ * The bar under several selected pictures: what can be done to all of them at once, each as one undoable step, as far
+ * as the page's token allows.
  */
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
 import { MOD } from '../labels'
-import type { Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { IconMenu, MenuAction } from './controls'
 import { aligned, distributed, type Alignment } from './geometry'
 import type { Rect } from './camera'
@@ -34,6 +35,9 @@ export function SelectionBar({
 }) {
   const ids = items.map((i) => i.id)
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const mayShare = useStore(store, (s) => holds(s, 'manage'))
   return (
     <div className="bar selection-bar">
       <span className="bar-status">已选 {items.length} 张</span>
@@ -41,52 +45,60 @@ export function SelectionBar({
         <icon.IconButton label="并排对比 C" onClick={onCompare}>
           <icon.Compare />
         </icon.IconButton>
-        <icon.IconButton label="全部喜欢 L" onClick={() => void act.like(store, ids, true)}>
-          <icon.Heart />
-        </icon.IconButton>
-        <IconMenu label="排列" icon={<icon.Align how="left" />}>
-          {(close) => (
-            <>
-              {ALIGNMENTS.map(({ how, name }) => (
-                <MenuAction
-                  key={how}
-                  icon={<icon.Align how={how} />}
-                  label={name}
-                  onPick={() => {
-                    move(aligned(items, how))
-                    close()
-                  }}
-                />
-              ))}
-              {items.length >= 3 && (
-                <>
+        {mayEdit && (
+          <icon.IconButton label="全部喜欢 L" onClick={() => void act.like(store, ids, true)}>
+            <icon.Heart />
+          </icon.IconButton>
+        )}
+        {mayEdit && (
+          <IconMenu label="排列" icon={<icon.Align how="left" />}>
+            {(close) => (
+              <>
+                {ALIGNMENTS.map(({ how, name }) => (
                   <MenuAction
-                    icon={<icon.Distribute axis="x" />}
-                    label="横向等距"
+                    key={how}
+                    icon={<icon.Align how={how} />}
+                    label={name}
                     onPick={() => {
-                      move(distributed(items, 'x'))
+                      move(aligned(items, how))
                       close()
                     }}
                   />
-                  <MenuAction
-                    icon={<icon.Distribute axis="y" />}
-                    label="纵向等距"
-                    onPick={() => {
-                      move(distributed(items, 'y'))
-                      close()
-                    }}
-                  />
-                </>
-              )}
-            </>
-          )}
-        </IconMenu>
-        <icon.IconButton label="整理 ⇧T" onClick={onTidy}>
-          <icon.Tidy />
-        </icon.IconButton>
-        <icon.IconButton label={`编组 ${MOD}G`} onClick={onGroup}>
-          <icon.Frame />
-        </icon.IconButton>
+                ))}
+                {items.length >= 3 && (
+                  <>
+                    <MenuAction
+                      icon={<icon.Distribute axis="x" />}
+                      label="横向等距"
+                      onPick={() => {
+                        move(distributed(items, 'x'))
+                        close()
+                      }}
+                    />
+                    <MenuAction
+                      icon={<icon.Distribute axis="y" />}
+                      label="纵向等距"
+                      onPick={() => {
+                        move(distributed(items, 'y'))
+                        close()
+                      }}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </IconMenu>
+        )}
+        {mayEdit && (
+          <icon.IconButton label="整理 ⇧T" onClick={onTidy}>
+            <icon.Tidy />
+          </icon.IconButton>
+        )}
+        {mayEdit && (
+          <icon.IconButton label={`编组 ${MOD}G`} onClick={onGroup}>
+            <icon.Frame />
+          </icon.IconButton>
+        )}
         <IconMenu label="交付" icon={<icon.Export />}>
           {(close, anchor) => (
             <>
@@ -107,14 +119,16 @@ export function SelectionBar({
                   openDelivery(store, 'sheet', ids, anchor)
                 }}
               />
-              <MenuAction
-                icon={<icon.Share />}
-                label="分享"
-                onPick={() => {
-                  close()
-                  openDelivery(store, 'share', ids, anchor)
-                }}
-              />
+              {mayShare && (
+                <MenuAction
+                  icon={<icon.Share />}
+                  label="分享"
+                  onPick={() => {
+                    close()
+                    openDelivery(store, 'share', ids, anchor)
+                  }}
+                />
+              )}
               <MenuAction
                 icon={<icon.Recipe />}
                 label="导出配方"
@@ -126,12 +140,16 @@ export function SelectionBar({
             </>
           )}
         </IconMenu>
-        <icon.IconButton label="删除 Delete" onClick={() => void act.remove(ids)}>
-          <icon.Trash />
-        </icon.IconButton>
-        <icon.IconButton label={`全部生成 ${MOD}Enter`} primary onClick={() => void act.run(store, ids)}>
-          <icon.Generate />
-        </icon.IconButton>
+        {mayEdit && (
+          <icon.IconButton label="删除 Delete" onClick={() => void act.remove(ids)}>
+            <icon.Trash />
+          </icon.IconButton>
+        )}
+        {mayRun && (
+          <icon.IconButton label={`全部生成 ${MOD}Enter`} primary onClick={() => void act.run(store, ids)}>
+            <icon.Generate />
+          </icon.IconButton>
+        )}
       </div>
     </div>
   )

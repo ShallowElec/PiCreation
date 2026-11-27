@@ -19,7 +19,7 @@ import type {
 } from '@picreation/plugin-api'
 import type { AgentState } from './agent'
 import type { PendingAsk } from './ask'
-import type { PrincipalInfo, Scope } from './auth'
+import type { Presence, PrincipalInfo, Scope } from './auth'
 import { accessCalls } from './calls/access'
 import { agentCalls } from './calls/agent'
 import { askCalls } from './calls/ask'
@@ -499,7 +499,13 @@ export interface Session {
   notice?: string
 }
 
-/** A change to the document, with the labels of the steps undo and redo would take next. */
+/** What the `project` channel says when another project opened. */
+export interface ProjectSwitch {
+  by: string
+  client?: string
+}
+
+/** A change to the document, with the labels of the steps the hearer's undo and redo would take next. */
 export interface Update {
   broadcast: Broadcast
   history: History
@@ -599,8 +605,13 @@ export const EVENTS = {
    * `gpuFree` does: it names the other programs running on the kernel's machine.
    */
   gpu: event<GpuState>('manage'),
-  /** Another project was opened; the session is a new one. */
-  project: event<null>('view'),
+  /**
+   * Another project was opened; the session is a new one. `by` names who opened it, and `client` is the page they did it
+   * from, if it was one, which needs no telling.
+   */
+  project: event<ProjectSwitch>('view'),
+  /** Who has a page open on the project, after someone came or left; each page hears it once its stream is open. */
+  clients: event<Presence[]>('view'),
   /** How far an export to a folder is. */
   export: event<ExportProgress>('manage'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */

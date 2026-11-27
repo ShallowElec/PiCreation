@@ -31,11 +31,15 @@ it('an unknown section id opens the first section', () => {
 })
 
 it("a plugin's section follows the app's, in a group of its own after the app's when the app has none by its name", () => {
-  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)])
+  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], true)
   expect(sections.slice(SECTIONS.length).map((s) => [s.id, s.group])).toEqual([
     ['test.notes.notes', '扩展'],
     ['test.notes.sync', '同步'],
   ])
   expect(groupsOf(sections)).toEqual([...GROUPS, '同步'])
   expect(sectionOf(sections, 'test.notes.sync').name).toBe('sync')
+})
+
+it('a page that may not manage sees only the sections that change nothing, and no plugin’s', () => {
+  expect(sectionsOf([section('notes', '扩展')], false).map((s) => s.id)).toEqual(['keys', 'about'])
 })

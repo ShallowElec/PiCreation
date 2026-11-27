@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { makePicture, newHome, node, startKernel, TWO_RUNS } from './app'
+import { makePicture, newHome, node, personToken, startKernel, TWO_RUNS } from './app'
+
+/** The smallest PNG there is: one transparent pixel, in base64. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
 
 /** The name the browser reaches the kernel by over the network: not a loopback name, so plain HTTP to it is not secure. */
 const NETWORK_NAME = 'picreation.test'
@@ -18,12 +21,15 @@ test.use({
  * address and the page reaches it by a name the browser resolves to this machine, as a phone on the same Wi-Fi would by
  * the computer's address: plain HTTP to such an origin gets no clipboard.
  */
-async function open(page: Page, { overNetwork = false } = {}): Promise<{ close(): Promise<void> }> {
-  const { kernel, url } = await startKernel(newHome(), overNetwork ? ['--host', '0.0.0.0'] : [])
+async function open(page: Page, { overNetwork = false } = {}): Promise<{ home: string; origin: string; close(): Promise<void> }> {
+  const home = newHome()
+  const { kernel, url } = await startKernel(home, overNetwork ? ['--host', '0.0.0.0'] : [])
   const address = new URL(url)
   if (overNetwork) address.hostname = NETWORK_NAME
   await page.goto(address.href)
   return {
+    home,
+    origin: address.origin,
     close: async () => {
       const exited = new Promise((resolve) => kernel.once('exit', resolve))
       kernel.kill('SIGTERM')
@@ -84,6 +90,44 @@ test('in a browser, a share link opens the shared pictures, and a viewer’s lik
       await expect(tile.getByRole('button', { name: '取消喜欢' })).toHaveText('1')
       await viewer.reload()
       await expect(viewer.getByRole('figure').filter({ hasText: '雾中灯塔' }).getByRole('button', { name: '取消喜欢' })).toHaveText('1')
+    } finally {
+      await viewer.close()
+    }
+  } finally {
+    await close()
+  }
+})
+
+test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
+  const { home, origin, close } = await open(page)
+  try {
+    await makePicture(page, [0.5, 0.4], '雾中灯塔')
+    await expect(node(page, '雾中灯塔')).toBeVisible()
+    // A context of its own, without the owner's cookie: the viewer's token alone lets it in.
+    const viewer = await browser.newPage()
+    try {
+      await viewer.goto(`${origin}/?token=${personToken(home, 'viewer')}`)
+      await node(viewer, '雾中灯塔').click()
+      const bar = viewer.locator('.bar')
+      await expect(bar.getByRole('textbox')).toBeDisabled()
+      await expect(bar.getByRole('button', { name: /生成|喜欢|变体/ })).toHaveCount(0)
+      await expect(viewer.locator('.node .port')).toBeHidden()
+
+      await viewer.getByRole('button', { name: '菜单' }).click()
+      await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
+      await expect(viewer.getByRole('button', { name: /撤销|引擎与模型|引擎日志|所有项目/ })).toHaveCount(0)
+
+      // Nothing new starts where a viewer double-clicks, and a picture dropped in is refused, saying why.
+      await viewer.mouse.dblclick(1300, 800)
+      await expect(viewer.locator('.quiet-name', { hasText: '新图' })).toHaveCount(0)
+      const dataTransfer = await viewer.evaluateHandle((png) => {
+        const data = new DataTransfer()
+        data.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], 'dot.png', { type: 'image/png' }))
+        return data
+      }, PNG)
+      await viewer.locator('.canvas').dispatchEvent('dragover', { dataTransfer, clientX: 1300, clientY: 800 })
+      await viewer.locator('.canvas').dispatchEvent('drop', { dataTransfer, clientX: 1300, clientY: 800 })
+      await expect(viewer.getByRole('status')).toContainText('只读访问')
     } finally {
       await viewer.close()
     }
