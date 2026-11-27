@@ -363,6 +363,7 @@ describe('a plugin tool through the plugin host', () => {
         agentTools: [tool!.id],
         env: [],
       },
+      'Test',
       events,
     )
     const started = host
