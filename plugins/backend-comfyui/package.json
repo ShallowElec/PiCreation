@@ -8,6 +8,7 @@
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
+    "@picreation/kernel": "workspace:*",
     "@picreation/plugin-api": "workspace:*",
     "@picreation/provider-kit": "workspace:*",
     "@types/node": "^26.6.6",
