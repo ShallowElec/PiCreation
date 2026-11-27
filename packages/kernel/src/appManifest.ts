@@ -57,7 +57,7 @@ export const APP_MANIFEST: Manifest = {
         id: 'ffmpeg',
         name: 'FFmpeg',
         purpose: `编码视频和生成视频封面，视频模型需要此组件。本机的 FFmpeg 需要 ${MIN_FFMPEG} 或更高版本。`,
-        licence: '应用下载的是 FFmpeg 的 LGPL 2.1 构建（BtbN/FFmpeg-Builds），不含 GPL 组件，源代码见 ffmpeg.org。',
+        licence: '应用下载的是 FFmpeg 的 LGPL 3.0 构建（BtbN/FFmpeg-Builds），不含 GPL 组件，源代码见 ffmpeg.org。',
       },
       { id: 'cuda-12', name: 'CUDA 12 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。' },
       { id: 'cuda-13', name: 'CUDA 13 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。' },
