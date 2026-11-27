@@ -764,12 +764,31 @@ describe('tokens and their scopes', () => {
       ((await callAs(token, 'execute', { command, args })).body as { result: { id: string } }).result
     const mine = (await send(a.token, 'node.create', note.args)).id
     const theirs = (await send(b.token, 'node.create', note.args)).id
-    await send(b.token, 'node.setParams', { id: theirs, params: { name: 'B 改的' } })
+    const page = await openStream('tab-a', a.token)
+    try {
+      await send(b.token, 'node.setParams', { id: theirs, params: { name: 'B 改的' } })
+      const heard = await page.next<Update>('update', (u) => u.broadcast.command === 'node.setParams')
+      expect(heard.history.undo).toBe('添加图')
+    } finally {
+      await page.close()
+    }
     const history = async (token: string) => ((await callAs(token, 'session')).body as Session).history.undo
     expect([await history(a.token), await history(b.token)]).toEqual(['添加图', '修改'])
     expect((await callAs(a.token, 'undo')).body).toMatchObject({ ok: true, result: { label: '添加图' } })
     const { document } = (await call('session')).body as Session
     expect([document.nodes[mine], document.nodes[theirs]?.params]).toEqual([undefined, { name: 'B 改的' }])
+  })
+
+  it('tells the other pages who opened another project and from which page', async () => {
+    const { token } = await makeToken([...ROLES.editor])
+    const page = await openStream('editor-tab', token)
+    try {
+      const res = await fetch(`${base}/rpc/newProject`, { method: 'POST', headers: { ...auth, [CLIENT_HEADER]: 'owner-tab' }, body: '[]' })
+      expect(res.status).toBe(200)
+      expect(await page.next('project', () => true)).toEqual({ by: '所有者', client: 'owner-tab' })
+    } finally {
+      await page.close()
+    }
   })
 
   it('lists each connected principal once on clients', async () => {
