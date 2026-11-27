@@ -8,7 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind } from '@picreation/plugin-api'
-import { assetUrl, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, money, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -33,24 +33,31 @@ const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
 
 /**
  * Why each of `steps` cannot run yet, by kind, for those that cannot: no model a ready backend of `backend` lists
- * offers one of the engine tasks it needs. A backend that offers it but lacks a credential says which, as the kernel
- * does when it is asked to run the step, so the hint leads somewhere.
+ * offers one of the engine tasks it needs. A backend that offers it but lacks a credential says which. The words are
+ * the kernel's, which the step's blocker shows once it is added.
  */
 export function availability(
   steps: readonly Contribution<'editSteps'>[],
-  backend: Pick<BackendInfo, 'models' | 'backends'>,
+  backend: Pick<BackendInfo, 'ready' | 'models' | 'backends'>,
 ): Map<string, string> {
   const reasons = new Map<string, string>()
+  // Until the active backend is ready, the models of the others are not listed yet, nor perhaps its own: what each
+  // step could run on is not known, so none is dimmed.
+  if (!backend.ready) return reasons
   for (const c of steps) {
     for (const task of c.data.needs) {
+      // Only ready backends' models are listed then, so a backend that offers the task and cannot run lacks a credential.
       const offering = backend.models.flatMap((m) =>
-        m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend) : [],
+        m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
       )
-      if (offering.some((b) => b.ready && !b.missing)) continue
-      const locked = offering.find((b) => b.ready && b.missing)
+      if (offering.some((b) => !b.missing)) continue
+      const verb = capabilityVerb(task)
+      const locked = offering[0]
       reasons.set(
         stepKind(c.plugin, c.id),
-        locked ? `请先在「设置 › 插件」中填写「${locked.name}」的${locked.missing}` : `没有可用的后端能「${c.data.name}」`,
+        locked
+          ? `「${locked.name}」能${verb}，但请先在「设置 › 插件」中填写「${locked.name}」的${locked.missing}`
+          : `没有可用的后端能「${verb}」`,
       )
       break
     }

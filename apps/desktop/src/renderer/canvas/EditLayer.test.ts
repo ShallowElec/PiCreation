@@ -135,32 +135,36 @@ const removal = {
   data: { name: '去背景', needs: ['remove-background'] },
 } as unknown as Contribution<'editSteps'>
 
-/** Backends `fal` and `local`, with model `m` of `fal` able to do `task`. */
-const offering = (task: string, fal: { ready: boolean; missing?: string }): Pick<BackendInfo, 'models' | 'backends'> =>
+/** Backends `fal` and `local`, with model `m` of `fal` able to do `task`; `ready` is whether the active one is. */
+const offering = (task: string, fal: { missing?: string } = {}, ready = true): Pick<BackendInfo, 'ready' | 'models' | 'backends'> =>
   ({
+    ready,
     models: [
       { id: 'm', backend: 'fal', capabilities: [task] },
       { id: 'sd', backend: 'local', capabilities: ['text-to-image', 'inpaint'] },
     ],
     backends: [
-      { id: 'fal', name: 'fal', ...fal },
+      { id: 'fal', name: 'fal', ready: true, ...fal },
       { id: 'local', name: '本机', ready: true },
     ],
-  }) as unknown as Pick<BackendInfo, 'models' | 'backends'>
+  }) as unknown as Pick<BackendInfo, 'ready' | 'models' | 'backends'>
 
 it.each([
-  ['no backend offers it', offering('segment', { ready: true }), '没有可用的后端能「去背景」'],
-  ['its backend is not ready', offering('remove-background', { ready: false }), '没有可用的后端能「去背景」'],
+  ['no backend offers it', offering('segment'), '没有可用的后端能「去除背景」'],
   [
     'its backend lacks a credential',
-    offering('remove-background', { ready: true, missing: 'API 密钥' }),
-    '请先在「设置 › 插件」中填写「fal」的API 密钥',
+    offering('remove-background', { missing: 'API 密钥' }),
+    '「fal」能去除背景，但请先在「设置 › 插件」中填写「fal」的API 密钥',
   ],
-])('a step whose task no ready backend offers is marked unavailable with the reason: %s', (_, backends, reason) => {
+])('a step whose task no ready backend offers is marked unavailable with the kernel’s reason: %s', (_, backends, reason) => {
   expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)
+})
+
+it('no step is marked unavailable while the active backend is still starting', () => {
+  expect(availability([removal], offering('segment', {}, false)).size).toBe(0)
 })
 
 it('a step whose tasks a ready backend offers, or that needs none, is available', () => {
   const free = { ...removal, id: 'crop', data: { name: '裁剪', needs: [] } } as unknown as Contribution<'editSteps'>
-  expect(availability([removal, free], offering('remove-background', { ready: true })).size).toBe(0)
+  expect(availability([removal, free], offering('remove-background')).size).toBe(0)
 })
