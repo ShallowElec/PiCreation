@@ -235,6 +235,7 @@ export async function classifyFile(path: string, rules: ClassifierRule[] = [], f
   if (!format) return null
   const header = format === 'safetensors' ? await readHeader(path) : null
   const found = header ? classifyTensors(header.names, header.metadata, rules, families) : { kind: 'other' as const }
-  if (found.kind !== 'other') return { ...found, format }
+  // A plugin's rule of kind other still names what the file is, such as a model that cuts out a picture's subject.
+  if (found.kind !== 'other' || found.architecture) return { ...found, format }
   return { kind: kindByFolder(path) ?? 'other', format }
 }
