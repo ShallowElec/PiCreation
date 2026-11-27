@@ -468,6 +468,10 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
             .array(z.string().regex(/^[a-z0-9]{1,32}$/))
             .max(8)
             .optional(),
+          unpin: z
+            .array(z.string().regex(/^[A-Za-z0-9][\w.-]{0,99}$/))
+            .max(500)
+            .optional(),
         }),
       ]),
       run: async ({ id }, [env, extra]) => {

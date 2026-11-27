@@ -402,6 +402,15 @@ describe('a derived environment', () => {
     expect(envs.list().map((e) => e.id)).toEqual(['diffusers'])
   })
 
+  it('leaves out the base’s pins of the packages named to unpin, so the requirements choose their versions', async () => {
+    const { envs } = await installed()
+    await envs.derive(PLUGIN, 'diffusers', { name: 'abc', requirements: ['pillow>=12.1'], unpin: ['Pillow'] })
+    const [lock] = await locks()
+    expect(lock!.pyproject).not.toContain('pillow==12.0.0')
+    for (const line of ['"pillow>=12.1"', `"numpy==2.5.5 ; python_full_version >= '3.12'"`, '"torch==2.14.1+cu130"'])
+      expect(lock!.pyproject).toContain(line)
+  })
+
   it('is resolved without building a source distribution, as building one runs the package’s own code', async () => {
     const { envs } = await installed()
     await envs.derive(PLUGIN, 'diffusers', ADDED)

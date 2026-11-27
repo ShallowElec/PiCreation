@@ -24,6 +24,15 @@
       }
     ],
     "settings": {
+      "channel": {
+        "type": "choice",
+        "title": "ComfyUI 版本",
+        "description": "预览版是 ComfyUI 在 GitHub 上的最新发布，在稳定版的运行环境上按它自己的依赖派生，PyTorch 不变。切换后在「设置 › 引擎」中安装；已安装的会直接换用，换下的版本保留，可以换回。",
+        "options": [
+          { "value": "stable", "title": "稳定版（PiCreation 验证过的版本）" },
+          { "value": "preview", "title": "预览版（最新发布，新模型最先支持）" }
+        ]
+      },
       "nodeSources": {
         "type": "choice",
         "title": "节点包来源",
