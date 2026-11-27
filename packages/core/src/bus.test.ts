@@ -393,6 +393,26 @@ describe('CommandBus', () => {
     },
   )
 
+  it.each([
+    ['user:p2', 'sets its prompt', (a: string) => ({ command: 'node.setParams', args: { id: a, params: { prompt: 'B work' } } })],
+    [
+      'agent:s1',
+      'connects an edge to it',
+      (a: string, b: string) => ({ command: 'edge.connect', args: { from: { node: b, port: 'out' }, to: { node: a, port: 'in' } } }),
+    ],
+  ] as const)("ends a person's redo of a delete when %s %s after the undo, so the redo cannot remove that work", (other, _, step) => {
+    const { bus, run, create } = setup()
+    const a = create()
+    const b = create()
+    run('node.delete', { ids: [a] }, { actor: 'user:p1' })
+    bus.undoByActor('user:p1', { actor: 'user:p1' })
+    const { command, args } = step(a, b)
+    run(command, args, { actor: other })
+    const after = bus.document
+    expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: false, code: 'nothing_to_redo' })
+    expect(bus.document).toBe(after)
+  })
+
   it("leaves another person's steps out of the owner's undo and redo", () => {
     const { bus, create } = setup()
     const mine = create()

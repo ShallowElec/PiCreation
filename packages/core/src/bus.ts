@@ -290,6 +290,7 @@ export class CommandBus {
   }
 
   #record(entry: HistoryEntry): void {
+    const touched = new Set(entry.changes.flatMap(touches))
     const open = entry.turn ? [...this.#open].find((e) => e.turn === entry.turn && e.actor === entry.actor) : undefined
     if (open) {
       // The turn's latest command is the newest thing in history, so undo takes the turn back before older steps.
@@ -299,10 +300,14 @@ export class CommandBus {
     }
     this.#undo.push(entry)
     if (entry.turn) this.#open.add(entry)
-    // A new step ends only what its own actor could redo. Another's redo puts a value back only where it still holds
-    // what the undo left, so it keeps this step's writes, and one person's typing does not take away another's redo.
+    // A new step ends what its own actor could redo. Another's redo puts a value back only where it still holds what the
+    // undo left, so it keeps this step's writes, and one person's typing does not take away another's redo. A redo that
+    // deletes a record this step wrote, or a node this step connected an edge to, would take this step's work with it,
+    // so that redo ends too.
     const own: UndoTarget | undefined = entry.actor === 'user' ? undefined : { actor: entry.actor }
-    this.#redo = this.#redo.filter((other) => !matches(other, own))
+    this.#redo = this.#redo.filter(
+      (other) => !matches(other, own) && !other.changes.some((w) => !w.before && touched.has(`${w.table}:${w.id}`)),
+    )
   }
 
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
@@ -350,6 +355,12 @@ export class CommandBus {
 const turnOf = ({ turn }: { turn?: string }) => (turn ? { turn } : {})
 
 const written = (changes: Change[], rev: number): Write[] => deepFreeze(changes.map((change) => ({ ...change, rev })))
+
+/** The records a change writes, and for an edge it leaves the nodes it joins, since removing a node removes its edges. */
+const touches = ({ table, id, after }: Change): string[] => {
+  const ends = table === 'edges' && after && 'from' in after ? [after.from.node, after.to.node] : []
+  return [`${table}:${id}`, ...ends.map((node) => `nodes:${node}`)]
+}
 
 const matches = (entry: HistoryEntry, target: UndoTarget | undefined) =>
   !target ? !entry.actor.startsWith('user:') : 'turn' in target ? entry.turn === target.turn : entry.actor === target.actor
