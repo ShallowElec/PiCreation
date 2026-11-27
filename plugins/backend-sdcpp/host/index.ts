@@ -1,18 +1,77 @@
 /**
- * Runs stable-diffusion.cpp's sd-server on this machine: the build that fits its GPU, installed from the plugin's
- * library, is started under the kernel once it is installed and again whenever the build in use changes. Making
- * pictures with it comes next, so the backend does not offer runs yet.
+ * Makes pictures and Wan videos with stable-diffusion.cpp's sd-server on this machine: the build that fits its GPU,
+ * installed from the plugin's library, runs under the kernel, started once it is installed and again whenever the
+ * build in use changes; the models are the model library's (models.ts). sd-server's API selects a model only among
+ * files under the folders it was started with, sorted into folders by kind, while the library's files stay wherever
+ * the user keeps them, so a run of another model than the server has starts it again with that model's files as its
+ * options, which take any path. Runs take turns, since one would otherwise restart the server under another, and take
+ * turns on the GPU with the other runtimes; when another needs its memory the server is stopped, as its API has no
+ * route that unloads a model, and the next run starts it again.
  */
+import { randomInt } from 'node:crypto'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Backend, BackendCatalog, Made, PluginContext, Supervised } from '@picreation/plugin-api'
-import { Engines, supervise } from './engine.ts'
+import type {
+  Backend,
+  BackendCatalog,
+  CheckResult,
+  GenerateRequest,
+  JobContext,
+  Made,
+  PluginContext,
+  Supervised,
+} from '@picreation/plugin-api'
+import { SdClient, type Job } from './client.ts'
+import { Engines, supervise, type Server } from './engine.ts'
+import { choicesFrom, type Found, type Model } from './models.ts'
+import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Submission } from './request.ts'
 
-const NOT_YET = '尚未支持生成'
+const NO_ENGINE = '未安装引擎：请在「设置 › 引擎」中下载推荐版本'
+const NO_MODELS =
+  '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5、SDXL、SD 3 的模型文件，或 Flux、Wan 2.1 的扩散模型及其文本编码器和 VAE'
+
+/**
+ * What a run needs on the GPU besides the weights: sd.cpp's compute buffers for sampling and the VAE's decode, at about
+ * a megapixel for a picture and for every frame of a video. Asking too much only has other runtimes free memory
+ * needlessly; asking too little ends the run out of memory.
+ */
+const HEADROOM = { image: 3 * 2 ** 30, video: 6 * 2 ** 30 }
+
+interface Picture {
+  images?: { b64_json: string }[]
+}
+interface Video {
+  b64_json: string
+  mime_type: string
+  fps: number
+  frame_count: number
+}
+
+/** The sd-server that runs: of which engine folder, with which options, and how to reach it once up. */
+interface Running {
+  dir: string
+  args: string[]
+  program: Supervised
+  ready(): Promise<Server>
+}
 
 export function activate(context: PluginContext): void {
   const backend = new SdcppBackend(context)
   context.backends.register(backend)
+  context.models.onChange(() => backend.find())
+  context.gpu.onReclaim(() => backend.free())
+  backend.find()
   void backend.start()
+}
+
+/** Runs `work` after what `chain` holds, and the chain after that, whether `work` resolved or not, which its caller hears. */
+function after<T>(chain: { tail: Promise<unknown> }, work: () => Promise<T>): Promise<T> {
+  const next = chain.tail.then(work)
+  chain.tail = next.then(
+    () => undefined,
+    () => undefined,
+  )
+  return next
 }
 
 class SdcppBackend implements Backend {
@@ -20,13 +79,16 @@ class SdcppBackend implements Backend {
   readonly library: Engines
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
-  #program: Supervised | null = null
+  #found: Found = choicesFrom([])
+  #running: Running | null = null
   #version: string | undefined
   #problem: string | undefined = '正在启动引擎'
   /** Bumped by every restart, so one that a newer one follows in the queue knows to leave the work to it. */
   #generation = 0
-  /** The restarts, one after another: two at once would each start a server and only one would be stopped. */
-  #restarts: Promise<void> = Promise.resolve()
+  /** Starts and stops of the server, one after another: two at once would each start a server and only one would be stopped. */
+  readonly #starts = { tail: Promise.resolve() as Promise<unknown> }
+  /** Runs, one after another. */
+  readonly #runs = { tail: Promise.resolve() as Promise<unknown> }
 
   constructor(context: PluginContext) {
     this.#context = context
@@ -39,17 +101,23 @@ class SdcppBackend implements Backend {
     })
   }
 
+  find(): void {
+    this.#found = choicesFrom(this.#context.models.list())
+    this.#changed()
+  }
+
   catalog(): BackendCatalog {
+    const problem = this.#problem ?? (this.#found.models.length ? undefined : NO_MODELS)
     return {
-      ready: false,
-      problem: this.#problem ?? NOT_YET,
+      ready: !problem,
+      ...(problem ? { problem } : {}),
       note: '使用 stable-diffusion.cpp 在本机运行 GGUF 等量化模型，支持 NVIDIA、AMD、Intel 显卡和 Apple 芯片。',
-      models: [],
-      capabilities: [],
+      models: this.#found.models,
+      capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
       vaes: [],
       loras: [],
-      samplers: [],
-      schedulers: [],
+      samplers: SAMPLER_NAMES,
+      schedulers: SCHEDULER_NAMES,
       controls: [],
       ...(this.#version ? { engine: { name: 'stable-diffusion.cpp', version: this.#version } } : {}),
     }
@@ -60,9 +128,13 @@ class SdcppBackend implements Backend {
     return () => this.#listeners.delete(listener)
   }
 
+  #changed(): void {
+    for (const listener of this.#listeners) listener()
+  }
+
   #say(problem: string | undefined): void {
     this.#problem = problem
-    for (const listener of this.#listeners) listener()
+    this.#changed()
   }
 
   /** Reads the installed builds, then starts the one in use; why either fails shows in the catalog. */
@@ -77,41 +149,45 @@ class SdcppBackend implements Backend {
   }
 
   /**
-   * Stops the sd-server that runs, if any, and starts the one of the engine in use, after the restarts asked before
-   * it; when another is asked for meanwhile, the server it started is left for that one to stop.
+   * Stops the sd-server that runs, if any, and starts the one of the engine in use with no model, after the starts
+   * asked before it; when another restart is asked for meanwhile, the server it started is left for that one to stop.
    */
   restart(): Promise<void> {
     const generation = ++this.#generation
-    this.#restarts = this.#restarts.then(() => this.#restart(generation))
-    return this.#restarts
-  }
-
-  async #restart(generation: number): Promise<void> {
-    const stale = () => generation !== this.#generation
-    if (stale()) return
-    try {
-      await this.#program?.dispose()
-      this.#program = null
+    return after(this.#starts, async () => {
+      const stale = () => generation !== this.#generation
+      if (stale()) return
+      const running = this.#running
+      this.#running = null
       this.#version = undefined
-      const engine = this.library.engine()
-      if (!engine) {
-        this.#say('未安装引擎：请在「设置 › 引擎」中下载推荐版本')
+      await running?.program.dispose()
+      if (!this.library.engine()) {
+        this.#say(NO_ENGINE)
         return
       }
       this.#say('正在启动引擎')
-      const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'))
-      this.#program = server.program
-      await server.ready()
-      if (stale()) return
-      // Once up, an exit shows until the next restart.
-      server.program.onExit((error) => {
-        if (this.#program === server.program) this.#say(`引擎已退出：${error.message}`)
-      })
-      this.#version = engine.tag
-      this.#say(undefined)
-    } catch (error) {
-      if (!stale()) this.#failed('引擎无法启动', error)
-    }
+      try {
+        await this.#launch([])
+        if (stale()) return
+        this.#version = this.library.engine()?.tag
+        this.#say(undefined)
+      } catch (error) {
+        if (!stale()) this.#failed('引擎无法启动', error)
+      }
+    })
+  }
+
+  /** The server of the engine in use with `args`: the one that runs, or a new one in its place. */
+  async #launch(args: string[]): Promise<Server> {
+    const engine = this.library.engine()
+    if (!engine) throw new Error(NO_ENGINE)
+    const running = this.#running
+    if (running?.dir === engine.dir && running.args.join('\0') === args.join('\0')) return running.ready()
+    this.#running = null
+    await running?.program.dispose()
+    const server = supervise(this.#context.process, engine, join(this.#context.dataDir, 'work'), args)
+    this.#running = { dir: engine.dir, args, program: server.program, ready: () => server.ready() }
+    return server.ready()
   }
 
   #failed(what: string, error: unknown): void {
@@ -120,7 +196,128 @@ class SdcppBackend implements Backend {
     this.#say(message)
   }
 
-  generate(): Promise<Made> {
-    return Promise.reject(new Error(NOT_YET))
+  /**
+   * Another runtime needs the GPU: the server stops, which frees all it held. The kernel grants a turn to one plugin at
+   * a time, so no run of this one is on the GPU now.
+   */
+  async free(): Promise<void> {
+    await this.#running?.program.stop()
+    this.#context.gpu.holding(0)
+  }
+
+  /** Why `r` cannot run on `model`, in words for the user. */
+  #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
+    if (!model) return '未找到该模型的文件'
+    if (model.missing.length) return `缺少 ${model.missing.join('、')}：请在「设置 › 模型」中下载或导入`
+    if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
+    return undefined
+  }
+
+  async check(r: GenerateRequest): Promise<CheckResult> {
+    const reason = this.#unrunnable(r, this.#found.runs.get(r.model))
+    return reason ? { ok: false, reason } : { ok: true }
+  }
+
+  async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
+    const model = this.#found.runs.get(r.model)
+    const reason = this.#unrunnable(r, model)
+    if (reason) throw new Error(reason)
+    return after(this.#runs, () => {
+      if (job.signal.aborted) throw job.signal.reason
+      return this.#run(r, model!, job)
+    })
+  }
+
+  async #run(r: GenerateRequest, model: Model, { signal, progress }: JobContext): Promise<Made> {
+    // Asked first, so a video whose FFmpeg cannot be had fails before it samples, not after.
+    const ffmpeg = model.kind === 'video' ? await this.#context.components.need('ffmpeg') : undefined
+    const gpu = this.library.engine()?.variant !== 'cpu'
+    const seed = r.seed ?? randomInt(2 ** 31)
+    const lease = gpu ? await this.#context.gpu.acquire({ bytes: model.bytes + HEADROOM[model.kind], label: model.name, signal }) : null
+    let job: Submission
+    let result: unknown
+    try {
+      progress({ phase: '启动引擎' })
+      const sd = new SdClient(await after(this.#starts, () => this.#launch(model.args)))
+      const capabilities = await sd.capabilities()
+      const preview = !!r.preview && (capabilities.preview_modes ?? []).includes('proj')
+      const format = (capabilities.output_formats_by_mode?.['vid_gen'] ?? []).includes('webm') ? 'webm' : 'avi'
+      job = submission(r, model, { seed, preview, format, ...(await this.#inputs(r)) })
+      let shown = ''
+      result = await sd.run(job.route, job.body, signal, async ({ progress: p, preview: frame }: Job) => {
+        // The job keeps its latest preview, so a look between two steps sees the one already written.
+        const at = preview && frame ? `${frame.pass}/${frame.step}` : shown
+        const fresh = at !== shown
+        if (fresh) {
+          shown = at
+          await writeFile(r.preview!, Buffer.from(frame!.b64_json, 'base64'))
+        }
+        progress({ ...progressOf(p), ...(fresh ? { preview: true } : {}) })
+      })
+      // Where the driver does not say what each process holds (Windows), this is how the kernel knows.
+      if (gpu) this.#context.gpu.holding(model.bytes)
+    } finally {
+      lease?.release()
+    }
+    return model.kind === 'video' ? this.#video(r.dir, result as Video, ffmpeg!, seed, job) : this.#picture(r.dir, result as Picture, seed)
+  }
+
+  async #inputs(r: GenerateRequest): Promise<{ init?: string; mask?: string }> {
+    const read = (path: string) => readFile(path).then((bytes) => bytes.toString('base64'))
+    if (!r.init) return {}
+    return { init: await read(r.init.path), ...(r.mask ? { mask: await read(r.mask) } : {}) }
+  }
+
+  async #picture(dir: string, result: Picture, seed: number): Promise<Made> {
+    const encoded = result.images?.[0]?.b64_json
+    if (!encoded) throw new Error('stable-diffusion.cpp 没有返回图片')
+    const png = Buffer.from(encoded, 'base64')
+    const file = join(dir, 'picture.png')
+    await writeFile(file, png)
+    // A PNG's width and height are the first fields of its IHDR chunk, right after the signature.
+    return { outputs: [{ kind: 'image', file, mime: 'image/png', width: png.readUInt32BE(16), height: png.readUInt32BE(20) }], seed }
+  }
+
+  async #video(dir: string, result: Video, ffmpeg: string, seed: number, job: Submission): Promise<Made> {
+    const file = join(dir, 'video.webm')
+    const bytes = Buffer.from(result.b64_json, 'base64')
+    if (result.mime_type === 'video/webm') await writeFile(file, bytes)
+    else {
+      // A build without WebM gives MJPEG in AVI, which no browser plays. VP9 is what both a machine's FFmpeg and the
+      // app's LGPL build encode, as the latter has no H.264.
+      const avi = join(dir, 'frames.avi')
+      await writeFile(avi, bytes)
+      await this.#ffmpeg(ffmpeg, dir, '编码视频', [
+        '-i',
+        avi,
+        '-c:v',
+        'libvpx-vp9',
+        '-crf',
+        '30',
+        '-b:v',
+        '0',
+        '-row-mt',
+        '1',
+        '-pix_fmt',
+        'yuv420p',
+        file,
+      ])
+      await rm(avi)
+    }
+    const poster = join(dir, 'poster.png')
+    await this.#ffmpeg(ffmpeg, dir, '生成视频封面', ['-i', file, '-frames:v', '1', poster])
+    const { width, height } = job
+    const video = { kind: 'video' as const, file, mime: 'video/webm', width, height, fps: result.fps, poster }
+    return { outputs: [{ ...video, duration: result.frame_count / result.fps }], seed }
+  }
+
+  async #ffmpeg(command: string, cwd: string, what: string, args: string[]): Promise<void> {
+    const { code, tail } = await this.#context.process.run({
+      name: 'FFmpeg',
+      command,
+      args: ['-hide_banner', '-loglevel', 'error', '-y', ...args],
+      cwd,
+    })
+    if (code !== 0) throw new Error(`FFmpeg 无法${what}：${tail.join('\n') || `退出码 ${code}`}`)
   }
 }
