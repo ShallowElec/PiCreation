@@ -49,8 +49,8 @@ export interface SharedState {
 
 /**
  * The `event` topics: the shared state after every change, the plugin's settings and credentials when the user changes
- * them, what its programs (`context.process`) write and where they stand, and how far its downloads (`context.net`)
- * got, by the handle the process gave each.
+ * them, what its programs (`context.process`) write and where they stand, how far its downloads (`context.net`) got,
+ * by the handle the process gave each, and which of its Python environments (`context.python`) changed.
  */
 export interface Topics extends SharedState {
   settings: Record<string, unknown>
@@ -61,6 +61,8 @@ export interface Topics extends SharedState {
   'process.state': { handle: string; state: ProcessState; ended?: string }
   /** How far one of its `net.download`s got, by the handle it gave the download; a few times a second at most. */
   'net.progress': { handle: string; bytes: number; total?: number }
+  /** The Python one of its environments gives, by the environment's id, is another than before, or none now. */
+  'python.changed': { id: string }
 }
 
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]

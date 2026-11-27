@@ -1,11 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { GpuDevice } from '@picreation/plugin-api'
-import { PythonEnvs, type EnvInfo, type EnvSpec } from './pythonEnvs'
+import { APP_MANIFEST } from './appManifest'
+import { Contributions } from './contributions'
+import { PythonEnvs, type EnvSpec } from './pythonEnvs'
+import type { EnvInfo } from './shared/api'
 
 const TEST = fileURLToPath(new URL('../test/', import.meta.url))
 const PLUGIN = 'picreation.test'
@@ -66,6 +69,7 @@ function make(
     version?: string
     started?: (child: ChildProcess) => void
     changed?: (list: EnvInfo[]) => void
+    warn?: (message: string) => void
   } = {},
 ) {
   const envs = new PythonEnvs({
@@ -94,6 +98,7 @@ function make(
       return child
     },
     changed: (list) => options.changed?.(list),
+    warn: (message) => options.warn?.(message),
   })
   return { envs, declare: () => envs.declare(PLUGIN, [SPEC], join(home, 'plugin')) }
 }
@@ -229,6 +234,47 @@ it('rolls back to the previous ready environment', async () => {
   expect(state(envs)).toBe('ready')
 })
 
+it('keeps giving a ready environment its Python while the plugins are read again during another install', async () => {
+  const options: NonNullable<Parameters<typeof make>[0]> = {}
+  const { envs } = make(options)
+  const both = () => envs.declare(PLUGIN, [SPEC, { ...SPEC, id: 'other' }], join(home, 'plugin'))
+  await both()
+  await envs.install(PLUGIN, 'diffusers')
+  const ready = envs.python(PLUGIN, 'diffusers')
+  const seen = new Set<string | null>()
+  // Every state the install reports is heard by the plugins, which tell a plugin whose Python changed.
+  options.changed = () => seen.add(envs.python(PLUGIN, 'diffusers'))
+  options.hang = true
+  let started!: () => void
+  const downloading = new Promise<void>((resolve) => (started = resolve))
+  options.started = (child) => child.stderr!.once('data', () => started())
+  const installing = envs.install(PLUGIN, 'other')
+  await downloading
+  let read = false
+  const reading = both().finally(() => (read = true))
+  // Looks once per turn of the event loop while the read waits on the disk.
+  while (!read) {
+    seen.add(envs.python(PLUGIN, 'diffusers'))
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  await reading
+  envs.cancel(PLUGIN, 'other')
+  await installing
+  expect([...seen]).toEqual([ready])
+})
+
+it('keeps a rollback that a read of the plugins overlaps', async () => {
+  const { envs, declare } = make()
+  await declare()
+  await envs.install(PLUGIN, 'diffusers')
+  const before = envs.python(PLUGIN, 'diffusers')
+  await appendFile(join(home, 'plugin/python/uv.lock'), '\n')
+  await declare()
+  await envs.install(PLUGIN, 'diffusers')
+  await Promise.all([envs.rollback(PLUGIN, 'diffusers'), declare()])
+  expect(envs.python(PLUGIN, 'diffusers')).toBe(before)
+})
+
 it('leaves no environment behind when an install is cancelled', async () => {
   let started!: () => void
   const downloading = new Promise<void>((resolve) => (started = resolve))
@@ -242,10 +288,63 @@ it('leaves no environment behind when an install is cancelled', async () => {
   expect(await readdir(join(home, 'envs', PLUGIN))).toEqual([])
 })
 
+it('stops the install under way and the repair asked for after it when it closes, leaving no uv running and no directory', async () => {
+  let started!: () => void
+  const downloading = new Promise<void>((resolve) => (started = resolve))
+  const { envs, declare } = make({ hang: true, started: (child) => child.stderr!.once('data', () => started()) })
+  await declare()
+  const installing = envs.install(PLUGIN, 'diffusers')
+  await downloading
+  const refused = expect(envs.repair(PLUGIN, 'diffusers')).rejects.toThrow('应用正在退出')
+  await envs.close()
+  expect(children.filter((child) => child.exitCode === null && child.signalCode === null)).toEqual([])
+  expect(await readdir(join(home, 'envs', PLUGIN))).toEqual([])
+  await installing
+  await refused
+})
+
 it('deletes the directory of an install that did not finish when it starts', async () => {
   const unfinished = join(home, 'envs', PLUGIN, 'diffusers-0123456789ab')
   await mkdir(join(unfinished, 'bin'), { recursive: true })
   const { declare } = make()
   await declare()
   await expect(readdir(unfinished)).rejects.toThrow(/ENOENT/)
+})
+
+/** The index, with `plugins` found in folders of `home` declaring SPEC; each is turned on unless `off`. */
+function index(plugins: { id: string; off?: boolean }[]): Contributions {
+  const contributions = new Contributions(APP_MANIFEST, () => {})
+  const { id, ...env } = SPEC
+  contributions.rebuild(
+    plugins.map((p) => ({
+      manifest: {
+        schemaVersion: 2,
+        id: p.id,
+        version: '1.0.0',
+        name: p.id,
+        engines: { '@picreation/plugin-api': '^0.1.0' },
+        contributes: { pythonEnvs: [{ id, ...env }] },
+      },
+      builtIn: false,
+      enabled: !p.off,
+      dir: join(home, p.id === PLUGIN ? 'plugin' : p.id),
+    })),
+  )
+  return contributions
+}
+
+it('declares the environments of a plugin turned off too, so they can still be removed', async () => {
+  const { envs } = make()
+  await envs.read(index([{ id: PLUGIN, off: true }]))
+  expect(envs.list()).toMatchObject([{ plugin: PLUGIN, id: 'diffusers', state: 'absent' }])
+})
+
+it('leaves out and logs an environment whose project links out of its plugin, declaring the others', async () => {
+  await mkdir(join(home, 'picreation.linked'))
+  await symlink(join(home, 'plugin/python'), join(home, 'picreation.linked/python'))
+  const warned: string[] = []
+  const { envs } = make({ warn: (message) => warned.push(message) })
+  await envs.read(index([{ id: 'picreation.linked' }, { id: PLUGIN }]))
+  expect(envs.list().map((e) => e.plugin)).toEqual([PLUGIN])
+  expect(warned).toEqual([expect.stringContaining('picreation.linked/diffusers')])
 })

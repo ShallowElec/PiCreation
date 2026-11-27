@@ -11,6 +11,7 @@ import type {
   Channel,
   ComponentInfo,
   ContributionsState,
+  EnvInfo,
   Events,
   History,
   Plugins,
@@ -46,6 +47,8 @@ export interface State {
   contributions: ContributionsState
   /** The runtimes the app provides to plugins (uv, Python, CUDA libraries). */
   components: ComponentInfo[]
+  /** The Python environments the plugins declare, which the kernel builds. */
+  envs: EnvInfo[]
   /** The app's model library: every model file and folder it downloaded or was pointed at. */
   models: ModelsState
   downloads: DownloadsState
@@ -91,6 +94,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   plugins: (plugins) => ({ plugins }),
   contributions: (contributions) => ({ contributions }),
   components: (components) => ({ components }),
+  envs: (envs) => ({ envs }),
   models: (models) => ({ models }),
   downloads: (downloads) => ({ downloads }),
   asks: (asks) => ({ asks }),

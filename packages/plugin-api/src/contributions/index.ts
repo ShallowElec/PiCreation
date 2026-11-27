@@ -14,6 +14,7 @@ import { menus } from './menus'
 import { mirrors } from './mirrors'
 import { modelFamilies } from './modelFamilies'
 import { nodeTypes } from './nodeTypes'
+import { pythonEnvs } from './pythonEnvs'
 import { recipeFields } from './recipeFields'
 import { settings } from './settings'
 import { settingsSections } from './settingsSections'
@@ -37,6 +38,7 @@ export const KINDS = {
   mirrors,
   modelFamilies,
   nodeTypes,
+  pythonEnvs,
   recipeFields,
   settings,
   settingsSections,

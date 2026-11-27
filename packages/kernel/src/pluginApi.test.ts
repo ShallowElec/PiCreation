@@ -10,6 +10,7 @@ import { definePluginApi, pluginApi, type PluginApiError, type PluginApiServices
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
+import type { EnvInfo } from './shared/api'
 
 /** A caller from plugin `id`, in /plugins/<id>, that declares `capabilities`. */
 const from = (id: string, capabilities: Capabilities = {}): PluginCaller => ({
@@ -41,6 +42,7 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     queue: untouched as Downloads,
     steps: untouched as StepRuns,
     processes: untouched as ProcessSupervisor,
+    envs: untouched as PluginApiServices['envs'],
     net: untouched as PluginApiServices['net'],
     tell: () => {},
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
@@ -271,6 +273,73 @@ describe('context.net at the facade', () => {
         (error: PluginApiError) => error.code,
       )
     expect(settled).toBe(outcome)
+  })
+})
+
+describe('context.python at the facade', () => {
+  const PYTHON = '/envs/test.a/torch-0123456789ab/bin/python'
+  const runner = from('test.a', { process: { reason: '运行 Python 服务' } })
+
+  /** test.a's environment `torch`, absent until an install, which builds it or fails for `problem`. */
+  function envs(problem?: string) {
+    let python: string | null = null
+    let built = false
+    const state = (): EnvInfo['state'] => (python ? 'ready' : problem && built ? 'failed' : 'absent')
+    return {
+      settled: async () => {},
+      list: (): EnvInfo[] => [
+        {
+          plugin: 'test.a',
+          id: 'torch',
+          name: 'Torch 运行环境',
+          state: state(),
+          previous: false,
+          ...(built && problem ? { problem } : {}),
+        },
+      ],
+      python: () => python,
+      install: async () => {
+        built = true
+        if (!problem) python = PYTHON
+      },
+    }
+  }
+
+  it('ready refuses in words for the user before the environment is installed, and gives its Python after', async () => {
+    const api = pluginApi(services({ envs: envs() }))
+    await expect(api.call(runner, 'python.ready', ['torch'])).rejects.toMatchObject({
+      code: 'refused',
+      message: '未安装运行环境：请在「设置 › 组件」中安装「Torch 运行环境」',
+    })
+    await api.call(runner, 'python.install', ['torch'])
+    expect(await api.call(runner, 'python.ready', ['torch'])).toBe(PYTHON)
+  })
+
+  it('install rejects with why the build failed, which the kernel only puts in the state', async () => {
+    const api = pluginApi(services({ envs: envs('uv pip install 失败：哈希不符') }))
+    await expect(api.call(runner, 'python.install', ['torch'])).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringContaining('uv pip install 失败：哈希不符'),
+    })
+  })
+
+  it.each([
+    ['another plugin', from('test.b', { process: { reason: '运行 Python 服务' } }), 'not-found'],
+    ['a plugin without the process capability', from('test.a'), 'capability'],
+  ])('refuses %s the environment', async (_, who, code) => {
+    await expect(pluginApi(services({ envs: envs() })).call(who, 'python.ready', ['torch'])).rejects.toMatchObject({ code })
+  })
+
+  it('tells the plugin once the Python its environment gives changed, not at the first look', async () => {
+    const told: [string, string, unknown][] = []
+    const env = envs()
+    const api = pluginApi(services({ envs: env, tell: (plugin, topic, payload) => told.push([plugin, topic, payload]) }))
+    api.envs(env.list())
+    api.envs(env.list())
+    expect(told).toEqual([])
+    await env.install()
+    api.envs(env.list())
+    expect(told).toEqual([['test.a', 'python.changed', { id: 'torch' }]])
   })
 })
 

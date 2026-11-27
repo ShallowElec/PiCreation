@@ -17,7 +17,8 @@ const actorOf = (principal: Principal | undefined): Actor => (principal?.kind ==
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
-  const { current, backends, plugins, contributions, components, library, queue, asks, logs, workspace, version, principals, spend } = parts
+  const { current, backends, plugins, contributions, components, envs, library, queue, asks, logs, workspace, version, principals, spend } =
+    parts
   const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
   /**
    * What an agent's token may spend without asking, of which it has spent what the open project's ledger puts down to
@@ -47,6 +48,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [] },
         contributions: contributions.state(),
         components: components.list(),
+        envs: envs.list(),
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads')
           ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() }
