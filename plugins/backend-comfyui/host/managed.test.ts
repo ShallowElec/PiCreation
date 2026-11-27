@@ -295,6 +295,17 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(managed.state().items[0]).toMatchObject({ state: 'installed', active: true })
   })
 
+  it('shows why an earlier release in use failed to start while the pinned one is not installed, not that ComfyUI is missing', async () => {
+    const ready = await prepared()
+    await unpacked(ready.data, 'v0.1.0')
+    await ready.managed.start()
+    await mkdir(ready.work, { recursive: true })
+    await writeFile(join(ready.work, 'exit'), '')
+    const backend = backendOn(ready.managed)
+    await backend.refresh()
+    expect(backend.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining('ComfyUI 已退出（代码 3）') as unknown })
+  })
+
   it('waits 30 s before starting again after a failed start, twice as long after each failure in a row up to 10 min', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const { managed, work } = await installed()
