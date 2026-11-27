@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "meta",
+  "name": "Meta",
+  "piProvider": "meta",
+  "auth": ["api_key", "oauth"]
+}

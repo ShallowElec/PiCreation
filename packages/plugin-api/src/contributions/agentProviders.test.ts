@@ -17,9 +17,14 @@ describe('loginProviderSchema', () => {
     expect(loginProviderSchema.safeParse(valid).success).toBe(true)
   })
 
+  it('accepts a provider that leaves its billing and default model to pi’s data', () => {
+    const { billing: _billing, defaultModel: _defaultModel, ...bare } = { ...valid, id: 'deepseek', piProvider: 'deepseek' }
+    expect(loginProviderSchema.safeParse(bare).success).toBe(true)
+  })
+
   it.each([
     ['Claude.ai login for Anthropic', { ...valid, auth: ['api_key', 'oauth'] }, "Anthropic's terms forbid"],
-    ['a pi provider the app does not ship', { ...valid, piProvider: 'github-copilot' }, 'piProvider'],
+    ['a pi provider id that is no id', { ...valid, piProvider: 'Open AI' }, 'piProvider'],
     [
       'a pattern that is no regular expression',
       { ...valid, defaultModel: { ...valid.defaultModel, pattern: 'claude-(' } },

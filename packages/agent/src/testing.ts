@@ -13,7 +13,10 @@ export { fauxAssistantMessage, fauxToolCall, type FauxResponseStep }
  * One provider `faux`, logged in with an API key, whose model answers with `responses` in order, each answer costing
  * `cost` USD (the faux provider prices nothing). It offers no login or logout.
  */
-export function fauxAgentModels(responses: FauxResponseStep[], o: { cost?: number; billing?: LoginProvider['billing'] } = {}): AgentModels {
+export function fauxAgentModels(
+  responses: FauxResponseStep[],
+  o: { cost?: number; billing?: NonNullable<LoginProvider['billing']> } = {},
+): AgentModels {
   const faux = fauxProvider({ models: [{ id: 'faux-opus', reasoning: true }] })
   const pi = createModels()
   pi.setProvider(faux.provider)
@@ -28,7 +31,7 @@ export function fauxAgentModels(responses: FauxResponseStep[], o: { cost?: numbe
     login: none,
     logout: none,
     resolve: async () => faux.getModel(),
-    billing: () => billing,
+    billing: async () => billing,
     stream: (model, context, options) => {
       const stream = pi.streamSimple(model, context, options)
       const result = stream.result.bind(stream)

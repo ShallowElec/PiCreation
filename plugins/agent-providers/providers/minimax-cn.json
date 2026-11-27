@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "minimax-cn",
+  "name": "MiniMax CN",
+  "piProvider": "minimax-cn",
+  "auth": ["api_key"]
+}

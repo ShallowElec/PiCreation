@@ -67,7 +67,7 @@ export interface BuiltInAgentOptions {
   systemPrompt: string
   onEvent(event: AgentRunEvent): void
   /** Called per model response, so the caller can weigh it against the turn's cap and abort. */
-  onUsage(usage: { cost: Cost; billing: LoginProvider['billing'] }): void
+  onUsage(usage: { cost: Cost; billing: NonNullable<LoginProvider['billing']> }): void
 }
 
 const SUMMARY_LENGTH = 120
@@ -103,7 +103,7 @@ export class BuiltInAgent {
     const summary: TurnSummary = { turn: ctx.turn, text: '', tools: [], aborted: false }
     try {
       const model = await this.#o.models.resolve(ctx.provider, ctx.model)
-      const billing = this.#o.models.billing(ctx.provider)
+      const billing = await this.#o.models.billing(ctx.provider)
       // Stopped while the model was being looked up: nothing has run, so nothing is sent.
       if (stop.signal.aborted) return this.#end(summary, { stopReason: 'aborted' })
 

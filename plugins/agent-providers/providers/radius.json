@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "radius",
+  "name": "Radius",
+  "piProvider": "radius",
+  "auth": ["api_key", "oauth"]
+}

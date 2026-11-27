@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "mistral",
+  "name": "Mistral",
+  "piProvider": "mistral",
+  "auth": ["api_key"]
+}

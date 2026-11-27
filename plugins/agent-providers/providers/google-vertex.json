@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "google-vertex",
+  "name": "Google Vertex AI",
+  "piProvider": "google-vertex",
+  "auth": ["api_key"]
+}

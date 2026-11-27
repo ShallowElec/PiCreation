@@ -1,25 +1,89 @@
 import type { StreamFn } from '@earendil-works/pi-agent-core'
-import { createModels, type Api, type AuthInteraction, type AuthType, type Model, type Provider } from '@earendil-works/pi-ai'
-import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai'
-import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
+import {
+  createModels,
+  type Api,
+  type AuthInteraction,
+  type AuthType,
+  type KnownProvider,
+  type Model,
+  type Provider,
+} from '@earendil-works/pi-ai'
 import type { LoginProvider } from '@picreation/plugin-api'
 import { agentVault, type AgentSecrets } from './credentials'
 import { latestModel } from './latest'
 
-/**
- * The pi providers the app ships, each from its own subpath: `providers/all` would bundle every provider's SDK into
- * the kernel. GitHub Copilot is not among them: its login borrows another app's client id.
- */
-const FACTORIES: Record<LoginProvider['piProvider'], () => Provider> = {
-  anthropic: anthropicProvider,
-  openai: openaiProvider,
-  openrouter: openrouterProvider,
+type Billing = NonNullable<LoginProvider['billing']>
+
+type Refused = 'github-copilot'
+/** pi providers no login may use, with why. */
+const REFUSED: Record<Refused, string> = {
+  'github-copilot': "its login borrows another app's OAuth client id",
 }
+
+/**
+ * Every provider pi ships but those refused, each imported the first time a login uses it, so the kernel starts
+ * without any provider's code or model list. Literal subpaths, so the kernel's bundle keeps each a chunk of its own;
+ * `providers/all` would load them all at once. Keyed by pi's own list of provider ids, so a pi that adds or drops one
+ * fails the type check here.
+ */
+const PI_PROVIDERS: Record<Exclude<KnownProvider, Refused>, () => Promise<Provider>> = {
+  'amazon-bedrock': async () => (await import('@earendil-works/pi-ai/providers/amazon-bedrock')).amazonBedrockProvider(),
+  'ant-ling': async () => (await import('@earendil-works/pi-ai/providers/ant-ling')).antLingProvider(),
+  anthropic: async () => (await import('@earendil-works/pi-ai/providers/anthropic')).anthropicProvider(),
+  azure: async () => (await import('@earendil-works/pi-ai/providers/azure')).azureProvider(),
+  baseten: async () => (await import('@earendil-works/pi-ai/providers/baseten')).basetenProvider(),
+  cerebras: async () => (await import('@earendil-works/pi-ai/providers/cerebras')).cerebrasProvider(),
+  'cloudflare-ai-gateway': async () =>
+    (await import('@earendil-works/pi-ai/providers/cloudflare-ai-gateway')).cloudflareAIGatewayProvider(),
+  'cloudflare-workers-ai': async () =>
+    (await import('@earendil-works/pi-ai/providers/cloudflare-workers-ai')).cloudflareWorkersAIProvider(),
+  deepseek: async () => (await import('@earendil-works/pi-ai/providers/deepseek')).deepseekProvider(),
+  fireworks: async () => (await import('@earendil-works/pi-ai/providers/fireworks')).fireworksProvider(),
+  google: async () => (await import('@earendil-works/pi-ai/providers/google')).googleProvider(),
+  'google-vertex': async () => (await import('@earendil-works/pi-ai/providers/google-vertex')).googleVertexProvider(),
+  groq: async () => (await import('@earendil-works/pi-ai/providers/groq')).groqProvider(),
+  huggingface: async () => (await import('@earendil-works/pi-ai/providers/huggingface')).huggingfaceProvider(),
+  'kimi-coding': async () => (await import('@earendil-works/pi-ai/providers/kimi-coding')).kimiCodingProvider(),
+  meta: async () => (await import('@earendil-works/pi-ai/providers/meta')).metaProvider(),
+  minimax: async () => (await import('@earendil-works/pi-ai/providers/minimax')).minimaxProvider(),
+  'minimax-cn': async () => (await import('@earendil-works/pi-ai/providers/minimax-cn')).minimaxCnProvider(),
+  mistral: async () => (await import('@earendil-works/pi-ai/providers/mistral')).mistralProvider(),
+  moonshotai: async () => (await import('@earendil-works/pi-ai/providers/moonshotai')).moonshotaiProvider(),
+  'moonshotai-cn': async () => (await import('@earendil-works/pi-ai/providers/moonshotai-cn')).moonshotaiCnProvider(),
+  nvidia: async () => (await import('@earendil-works/pi-ai/providers/nvidia')).nvidiaProvider(),
+  openai: async () => (await import('@earendil-works/pi-ai/providers/openai')).openaiProvider(),
+  'openai-codex': async () => (await import('@earendil-works/pi-ai/providers/openai-codex')).openaiCodexProvider(),
+  opencode: async () => (await import('@earendil-works/pi-ai/providers/opencode')).opencodeProvider(),
+  'opencode-go': async () => (await import('@earendil-works/pi-ai/providers/opencode-go')).opencodeGoProvider(),
+  openrouter: async () => (await import('@earendil-works/pi-ai/providers/openrouter')).openrouterProvider(),
+  'qwen-token-plan': async () => (await import('@earendil-works/pi-ai/providers/qwen-token-plan')).qwenTokenPlanProvider(),
+  'qwen-token-plan-cn': async () => (await import('@earendil-works/pi-ai/providers/qwen-token-plan-cn')).qwenTokenPlanCnProvider(),
+  'qwen-token-plan-individual': async () =>
+    (await import('@earendil-works/pi-ai/providers/qwen-token-plan-individual')).qwenTokenPlanIndividualProvider(),
+  'qwen-token-plan-individual-cn': async () =>
+    (await import('@earendil-works/pi-ai/providers/qwen-token-plan-individual-cn')).qwenTokenPlanIndividualCnProvider(),
+  radius: async () => (await import('@earendil-works/pi-ai/providers/radius')).radiusProvider(),
+  together: async () => (await import('@earendil-works/pi-ai/providers/together')).togetherProvider(),
+  typesafe: async () => (await import('@earendil-works/pi-ai/providers/typesafe')).typesafeProvider(),
+  'vercel-ai-gateway': async () => (await import('@earendil-works/pi-ai/providers/vercel-ai-gateway')).vercelAIGatewayProvider(),
+  xai: async () => (await import('@earendil-works/pi-ai/providers/xai')).xaiProvider(),
+  xiaomi: async () => (await import('@earendil-works/pi-ai/providers/xiaomi')).xiaomiProvider(),
+  'xiaomi-token-plan-ams': async () => (await import('@earendil-works/pi-ai/providers/xiaomi-token-plan-ams')).xiaomiTokenPlanAmsProvider(),
+  'xiaomi-token-plan-cn': async () => (await import('@earendil-works/pi-ai/providers/xiaomi-token-plan-cn')).xiaomiTokenPlanCnProvider(),
+  'xiaomi-token-plan-sgp': async () => (await import('@earendil-works/pi-ai/providers/xiaomi-token-plan-sgp')).xiaomiTokenPlanSgpProvider(),
+  zai: async () => (await import('@earendil-works/pi-ai/providers/zai')).zaiProvider(),
+  'zai-coding-cn': async () => (await import('@earendil-works/pi-ai/providers/zai-coding-cn')).zaiCodingCnProvider(),
+}
+
+// Own keys only: an id such as `constructor` is lower case letters too.
+const isRefused = (id: string): id is Refused => Object.hasOwn(REFUSED, id)
+const isPiProvider = (id: string): id is keyof typeof PI_PROVIDERS => Object.hasOwn(PI_PROVIDERS, id)
 
 /** Why `entry` cannot be offered beside the entries already taken, or undefined when it can. */
 function refusal(entry: LoginProvider, taken: ReadonlyMap<string, LoginProvider>): string | undefined {
   if (taken.has(entry.id)) return `login provider ${entry.id} is given twice`
+  if (isRefused(entry.piProvider)) return `login provider ${entry.id}: ${entry.piProvider} is left out, as ${REFUSED[entry.piProvider]}`
+  if (!isPiProvider(entry.piProvider)) return `login provider ${entry.id}: ${entry.piProvider} is not one of pi's providers`
   // pi keeps one credential per pi provider, so two logins on one would overwrite each other's.
   const other = [...taken.values()].find((e) => e.piProvider === entry.piProvider)
   if (other) return `login providers ${other.id} and ${entry.id} both use ${entry.piProvider}`
@@ -35,7 +99,7 @@ function refusal(entry: LoginProvider, taken: ReadonlyMap<string, LoginProvider>
  * `latestModel`, with a list it finds nothing in told as null: the status of every provider is read together, so one
  * provider's list must not keep the others from showing.
  */
-function newest(models: readonly { id: string }[], rule: LoginProvider['defaultModel']): string | null {
+function newest(models: Parameters<typeof latestModel>[0], rule: LoginProvider['defaultModel']): string | null {
   try {
     return latestModel(models, rule)
   } catch {
@@ -44,8 +108,7 @@ function newest(models: readonly { id: string }[], rule: LoginProvider['defaultM
 }
 
 /** The pi provider with only the login methods the data lists. */
-function piProvider(entry: LoginProvider): Provider {
-  const base = FACTORIES[entry.piProvider]()
+function restricted(base: Provider, entry: LoginProvider): Provider {
   return {
     ...base,
     auth: {
@@ -55,11 +118,17 @@ function piProvider(entry: LoginProvider): Provider {
   }
 }
 
+/** Who pays for a login's requests: what the data says, else a subscription account's plan, else the price per token. */
+function billingOf(entry: LoginProvider, provider: Provider, loggedIn: AuthType | null): Billing {
+  return entry.billing ?? (loggedIn === 'oauth' && provider.auth.oauth?.isSubscription ? 'plan' : 'metered')
+}
+
 export interface ProviderStatus {
   id: string
   name: string
   auth: AuthType[]
-  billing: LoginProvider['billing']
+  /** Who pays for the login's requests; while logged out, as the data says, else by the price per token. */
+  billing: Billing
   /** How the person is logged in, or null. */
   loggedIn: AuthType | null
   /** The ids of the models the login can use; none while logged out. */
@@ -87,8 +156,8 @@ export interface AgentModels {
   logout(id: string): Promise<void>
   /** The model to use: `model` when given, else the newest one the provider's rule finds. */
   resolve(id: string, model?: string): Promise<Model<Api>>
-  /** Whether the provider's requests are metered or paid by the person's plan, as its data says. */
-  billing(id: string): LoginProvider['billing']
+  /** Whether the login's requests are metered or paid by the person's plan, as `billingOf` tells. */
+  billing(id: string): Promise<Billing>
   /** Sends a request for a model `resolve` gave, with the login kept in the vault; pi's agent loop calls it. */
   stream: StreamFn
 }
@@ -105,38 +174,67 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
   const skipped: SkippedProvider[] = []
   for (const entry of o.providers) {
     const reason = refusal(entry, entries)
-    if (reason) {
-      skipped.push({ entry, reason })
-      continue
-    }
-    models.setProvider(piProvider(entry))
-    entries.set(entry.id, entry)
+    if (reason) skipped.push({ entry, reason })
+    else entries.set(entry.id, entry)
   }
   const find = (id: string) => {
     const entry = entries.get(id)
     if (!entry) throw new Error(`there is no login provider ${id}`)
     return entry
   }
+  // One import per pi provider, kept, so its OAuth flow and model list load once; refusal() has made sure it is one.
+  const loaded = new Map<string, Promise<Provider>>()
+  const ready = (entry: LoginProvider): Promise<Provider> => {
+    let provider = loaded.get(entry.piProvider)
+    if (!provider) {
+      provider = PI_PROVIDERS[entry.piProvider as keyof typeof PI_PROVIDERS]().then((base: Provider) => {
+        const only = restricted(base, entry)
+        models.setProvider(only)
+        return only
+      })
+      loaded.set(entry.piProvider, provider)
+    }
+    return provider
+  }
+  const loggedIn = async (entry: LoginProvider) => (await models.checkAuth(entry.piProvider))?.type ?? null
 
   return {
     skipped,
-    status: () =>
-      Promise.all(
-        [...entries.values()].map(async ({ id, name, auth, billing, piProvider, defaultModel }) => {
-          const available = await models.getAvailable(piProvider)
+    async status() {
+      // Only a provider with a credential in the vault can be logged in, so the others are told without loading them.
+      const stored = new Set((await vault.credentials.list()).map((c) => c.providerId))
+      return Promise.all(
+        [...entries.values()].map(async (entry): Promise<ProviderStatus> => {
+          const { id, name, auth, defaultModel } = entry
+          if (!stored.has(entry.piProvider)) {
+            return {
+              id,
+              name,
+              auth,
+              billing: entry.billing ?? 'metered',
+              loggedIn: null,
+              models: [],
+              latest: defaultModel?.fallback ?? null,
+            }
+          }
+          const provider = await ready(entry)
+          const login = await loggedIn(entry)
+          const available = await models.getAvailable(entry.piProvider)
           return {
             id,
             name,
             auth,
-            billing,
-            loggedIn: (await models.checkAuth(piProvider))?.type ?? null,
+            billing: billingOf(entry, provider, login),
+            loggedIn: login,
             models: available.map((m) => m.id),
             latest: newest(available, defaultModel),
           }
         }),
-      ),
+      )
+    },
     async login(id, type, interaction) {
       const entry = find(id)
+      await ready(entry)
       const deviceId = await vault.deviceId()
       await models.login(entry.piProvider, type, interaction, {
         agentName: entry.agentName ?? 'PiCreation',
@@ -146,13 +244,17 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
     logout: (id) => models.logout(find(id).piProvider),
     async resolve(id, model) {
       const entry = find(id)
-      if (!(await models.checkAuth(entry.piProvider))) throw new Error(`${entry.name} is not logged in`)
+      await ready(entry)
+      if (!(await loggedIn(entry))) throw new Error(`${entry.name} is not logged in`)
       const wanted = model ?? latestModel(await models.getAvailable(entry.piProvider), entry.defaultModel)
       const found = models.getModel(entry.piProvider, wanted)
       if (!found) throw new Error(`${entry.name} has no model ${wanted}`)
       return found
     },
-    billing: (id) => find(id).billing,
+    async billing(id) {
+      const entry = find(id)
+      return billingOf(entry, await ready(entry), await loggedIn(entry))
+    },
     stream: (model, context, options) => models.streamSimple(model, context, options),
   }
 }

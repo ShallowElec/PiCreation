@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "cloudflare-workers-ai",
+  "name": "Cloudflare Workers AI",
+  "piProvider": "cloudflare-workers-ai",
+  "auth": ["api_key"]
+}

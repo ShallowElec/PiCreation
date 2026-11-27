@@ -59,6 +59,7 @@ const boundaries = [
   {
     // The kernel hands the agent its vault and tools, so external agents keep working with the agent package removed.
     files: ['packages/agent/**'],
+    ignores: ['packages/agent/**/*.test.ts', 'packages/agent/scripts/**'],
     patterns: [
       '@picreation/*',
       '!@picreation/agent',
@@ -69,6 +70,13 @@ const boundaries = [
     regex: '^(\\.\\./)+kernel(/|$)',
     message:
       'The agent stands apart from the kernel that runs it: no Electron, no workspace package except plugin-api, and pi providers one subpath each, never providers/all or GitHub Copilot.',
+  },
+  {
+    // Its tests and the script that writes the built-in login providers read pi's whole list; neither is in the kernel.
+    files: ['packages/agent/**/*.test.ts', 'packages/agent/scripts/**'],
+    patterns: ['@picreation/*', '!@picreation/agent', '!@picreation/plugin-api', '@earendil-works/pi-ai/providers/github-copilot'],
+    regex: '^(\\.\\./)+kernel(/|$)',
+    message: 'The agent’s tests and scripts may read pi’s providers/all, and otherwise keep the agent’s boundary.',
   },
   {
     files: ['packages/kernel/**'],

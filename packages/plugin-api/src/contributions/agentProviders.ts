@@ -47,33 +47,42 @@ function isModelPattern(pattern: string): boolean {
 }
 
 /**
- * One way to log the built-in agent in, as a data file: which of the app's pi providers it uses, which login methods
- * it offers and how the newest default model is found in that provider's list.
+ * One way to log the built-in agent in, as a data file: which pi provider it uses, which login methods it offers and
+ * how the newest default model is found in that provider's list.
  */
 export const loginProviderSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
     id: z.string().regex(/^[a-z0-9-]+$/, 'an id is lower case letters, digits and dashes'),
     name: z.string().min(1),
-    /** A provider the app ships; a plugin has no node_modules, so it cannot bring its own. */
-    piProvider: z.enum(['anthropic', 'openai', 'openrouter']),
+    /**
+     * The id of a provider pi ships; a plugin has no node_modules, so it cannot bring its own. The agent checks it
+     * against pi's providers when it reads the file, which this contract cannot know.
+     */
+    piProvider: z.string().regex(/^[a-z0-9-]+$/, 'a pi provider id is lower case letters, digits and dashes'),
     auth: z
       .array(z.enum(['api_key', 'oauth']))
       .min(1)
       .refine((methods) => new Set(methods).size === methods.length, 'each login method is listed once'),
     /** The name the app introduces itself with during an OAuth login; the app's own name when absent. */
     agentName: z.string().min(1).optional(),
-    /** `plan`: paid by the person's subscription, so a request never adds to a budget. */
-    billing: z.enum(['metered', 'plan']),
-    defaultModel: z.strictObject({
-      /**
-       * Matches a whole model id; its capture groups are the version, compared as numbers from the first. Text and
-       * version groups only, as `isModelPattern` says.
-       */
-      pattern: z.string().min(1),
-      /** The id used while the provider's list is empty; it must match the pattern. */
-      fallback: z.string().min(1),
-    }),
+    /**
+     * `plan`: paid by the person's subscription, so a request never adds to a budget. Absent, pi tells it per login:
+     * an account login pi marks as a subscription is `plan`, any other `metered` at the prices in pi's model data.
+     */
+    billing: z.enum(['metered', 'plan']).optional(),
+    /** Absent, the default is the newest model by pi's data, as `latestModel` in the agent finds it. */
+    defaultModel: z
+      .strictObject({
+        /**
+         * Matches a whole model id; its capture groups are the version, compared as numbers from the first. Text and
+         * version groups only, as `isModelPattern` says.
+         */
+        pattern: z.string().min(1),
+        /** The id used while the provider's list is empty; it must match the pattern. */
+        fallback: z.string().min(1),
+      })
+      .optional(),
   })
   .superRefine(({ piProvider, auth, defaultModel }, ctx) => {
     if (piProvider === 'anthropic' && auth.includes('oauth')) {
@@ -83,6 +92,7 @@ export const loginProviderSchema = z
         message: "anthropic offers API-key login only: Anthropic's terms forbid other apps from offering Claude.ai login",
       })
     }
+    if (!defaultModel) return
     const regex = isModelPattern(defaultModel.pattern) ? modelPattern(defaultModel.pattern) : undefined
     if (!regex) {
       ctx.addIssue({

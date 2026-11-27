@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "qwen-token-plan-individual-cn",
+  "name": "Qwen Token Plan Individual CN",
+  "piProvider": "qwen-token-plan-individual-cn",
+  "auth": ["api_key"]
+}

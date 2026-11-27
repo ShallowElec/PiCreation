@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { AuthInteraction } from '@earendil-works/pi-ai'
-import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic'
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai'
-import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
+import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
 import { loginProviderSchema, manifestSchema, type LoginProvider } from '@picreation/plugin-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentSecrets } from './credentials'
@@ -95,6 +93,16 @@ describe('createAgentModels', () => {
     await expect(models.resolve('anthropic')).rejects.toThrow('Anthropic is not logged in')
   })
 
+  it.each<[string, Partial<LoginProvider>, string]>([
+    ['GitHub Copilot, whose login borrows another app’s client id', { piProvider: 'github-copilot' }, 'github-copilot is left out'],
+    ['a provider pi does not have', { piProvider: 'nope' }, "nope is not one of pi's providers"],
+    ['a name of pi’s list that is no provider', { piProvider: 'constructor' }, "constructor is not one of pi's providers"],
+  ])('leaves out a login on %s, and says why', async (_, change, reason) => {
+    const models = createAgentModels({ providers: [{ ...anthropic, id: 'other', ...change }], secrets: memoryStore() })
+    expect(models.skipped.map((s) => s.reason)).toEqual([expect.stringContaining(reason)])
+    expect(await models.status()).toEqual([])
+  })
+
   it.each<[string, LoginProvider, string]>([
     [
       'one pi provider, which keeps one credential',
@@ -110,21 +118,48 @@ describe('createAgentModels', () => {
     ])
   })
 
-  it('tells each provider’s billing from its own data', () => {
+  it('tells each provider’s billing from its own data', async () => {
     const models = createAgentModels({ providers: [anthropic, chatgpt], secrets: memoryStore() })
-    expect([models.billing('anthropic'), models.billing('chatgpt')]).toEqual(['metered', 'plan'])
+    expect([await models.billing('anthropic'), await models.billing('chatgpt')]).toEqual(['metered', 'plan'])
+  })
+
+  it.each([
+    ['an API key by the request', { type: 'api_key', key: 'sk-test' }, 'metered'],
+    ['a subscription account by the plan', { type: 'oauth', access: 'a', refresh: 'r', expires: Date.now() + 3_600_000 }, 'plan'],
+  ])('with no billing in its data, bills %s, as pi tells', async (_, credential, billing) => {
+    const secrets = memoryStore()
+    await secrets.set('picreation.agent.credentials', { openai: JSON.stringify(credential) })
+    const { billing: _data, ...openai } = { ...chatgpt, id: 'openai', auth: ['api_key', 'oauth'] as LoginProvider['auth'] }
+    const models = createAgentModels({ providers: [openai], secrets })
+    expect(await models.billing('openai')).toBe(billing)
+    expect((await models.status())[0]?.billing).toBe(billing)
   })
 })
 
 describe('the built-in login providers', () => {
   const folder = new URL('../../../plugins/agent-providers/', import.meta.url)
   const manifest = manifestSchema.parse(JSON.parse(readFileSync(new URL('manifest.json', folder), 'utf8')))
-  const catalogs = { anthropic: anthropicProvider, openai: openaiProvider, openrouter: openrouterProvider }
+  const files = (manifest.contributes?.agentProviders ?? []).map((file) =>
+    loginProviderSchema.parse(JSON.parse(readFileSync(new URL(file, folder), 'utf8'))),
+  )
+  const pi = new Map(builtinProviders().map((p) => [p.id, p]))
 
-  it.each(manifest.contributes?.agentProviders ?? [])('%s is valid and names models in pi’s catalog', (file) => {
-    const provider = loginProviderSchema.parse(JSON.parse(readFileSync(new URL(file, folder), 'utf8')))
-    const catalog = catalogs[provider.piProvider]().getModels()
-    expect(catalog.map((m) => m.id)).toContain(provider.defaultModel.fallback)
-    expect(catalog.map((m) => m.id)).toContain(latestModel(catalog, provider.defaultModel))
+  it('offer every pi provider with a chat model but GitHub Copilot, each with the login methods pi defines for it', async () => {
+    const models = createAgentModels({ providers: files, secrets: memoryStore() })
+    expect(models.skipped).toEqual([])
+    const offered = Object.fromEntries((await models.status()).map((p) => [p.id, p.auth]))
+    const expected = [...pi.values()]
+      .filter((p) => p.id !== 'github-copilot' && p.getModels().length > 0)
+      .map((p) => [p.id, [...(p.auth.apiKey ? ['api_key'] : []), ...(p.auth.oauth && p.id !== 'anthropic' ? ['oauth'] : [])]])
+    expect(offered).toEqual(Object.fromEntries(expected))
   })
+
+  it.each(files.flatMap((p) => (p.defaultModel ? [[p.id, p.piProvider, p.defaultModel] as const] : [])))(
+    '%s names a default model in pi’s catalog',
+    (_, piProvider, rule) => {
+      const catalog = pi.get(piProvider)?.getModels() ?? []
+      expect(catalog.map((m) => m.id)).toContain(rule.fallback)
+      expect(catalog.map((m) => m.id)).toContain(latestModel(catalog, rule))
+    },
+  )
 })

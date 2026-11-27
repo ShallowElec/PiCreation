@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "nvidia",
+  "name": "NVIDIA",
+  "piProvider": "nvidia",
+  "auth": ["api_key"]
+}

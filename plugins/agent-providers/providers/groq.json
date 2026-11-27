@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "groq",
+  "name": "Groq",
+  "piProvider": "groq",
+  "auth": ["api_key"]
+}
