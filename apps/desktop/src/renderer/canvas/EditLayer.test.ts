@@ -1,0 +1,46 @@
+import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { expect, it, vi } from 'vitest'
+import { stepChecksKey } from './EditLayer'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+})
+
+const picture = (model: string): ImageParams => {
+  const recipe = defaultRecipe(
+    { model, tier: '', width: 512, height: 512, count: 1 },
+    { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+  )
+  const params = { name: 'p', recipe, results: [], current: 0, size: 260 }
+  const p = readImage({ id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params })
+  if (!p) throw new Error('not a picture')
+  return p
+}
+
+/** The active backend, with only what a step's check reads of it and its downloads. */
+const backend = (change: { ready?: boolean; missing?: string; downloading?: number } = {}): BackendInfo => {
+  const { ready = true, missing, downloading = 0 } = change
+  const library = { items: [{ id: 'engine', progress: downloading }] }
+  return {
+    id: 'moss',
+    ready,
+    models: ready ? [{ id: 'm', backend: 'moss' }] : [],
+    backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, ...(missing ? { missing } : {}) }],
+    library,
+  } as unknown as BackendInfo
+}
+
+it.each([
+  ['the backend becomes ready', [picture('m'), backend({ ready: false })], [picture('m'), backend()]],
+  ['a credential the backend needs is filled in', [picture('m'), backend({ missing: 'API 密钥' })], [picture('m'), backend()]],
+  ['the picture’s model changes', [picture('m'), backend()], [picture('x'), backend()]],
+] as const)('checks a picture’s steps again when %s', (_, before, after) => {
+  expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))
+})
+
+it('does not check a picture’s steps again as the backend’s downloads progress', () => {
+  expect(stepChecksKey(picture('m'), backend({ downloading: 0.2 }))).toBe(stepChecksKey(picture('m'), backend({ downloading: 0.6 })))
+})

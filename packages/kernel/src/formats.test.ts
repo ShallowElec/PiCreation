@@ -1,7 +1,7 @@
 import type { NodeRecord } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
-import { IMAGE, readImage, type Recipe } from './shared/image'
+import { IMAGE, readImage, stepChain, type Recipe } from './shared/image'
 
 const asset = (n: number, ext = 'png') => `${n.toString(16).padStart(64, '0')}.${ext}`
 
@@ -28,7 +28,11 @@ const recipe: Recipe = {
   control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
   refs: [],
 }
-const adjust = { kind: 'adjust', crop: null, rotate: 90, flip: false, brightness: 0, contrast: 0, saturation: 0 } as const
+const adjust = {
+  kind: 'picreation.steps-basic:adjust',
+  version: 1,
+  settings: { crop: null, rotate: 90, flip: false, brightness: 0, contrast: 0, saturation: 0 },
+}
 const picture = (n: number, made?: object) => ({ asset: asset(n), width: 512, height: 512, ...(made ? { made } : {}) })
 
 /** A project of the current format with nothing an older one cannot hold: two pictures, an edit step and a line. */
@@ -52,7 +56,7 @@ const plain: RawProject = {
           current: 1,
           size: 300,
           steps: [{ id: 's', on: true, ...adjust }],
-          outputs: { s: { ...picture(4), made: { input: asset(2), edit: adjust } } },
+          outputs: { s: { ...picture(4), made: { input: asset(2), step: adjust } } },
         },
       },
       b: {
@@ -143,5 +147,74 @@ describe('downgrade', () => {
     }
     const params = (downgrade(file, 2).file['document'] as { nodes: Record<string, NodeRecord> }).nodes['a']?.params
     expect(params).toMatchObject({ results: [picture(1), picture(2), picture(8)], current: 1 })
+  })
+})
+
+/** The four kinds of step format 3 had, with settings of each. */
+const OLD = {
+  inpaint: { kind: 'inpaint', mask: asset(9), prompt: '', strength: 0.8, seed: 3 },
+  outpaint: { kind: 'outpaint', pad: { left: 64, top: 0, right: 0, bottom: 0 }, prompt: '海浪', seed: null },
+  upscale: { kind: 'upscale', factor: 2, strength: 0.3, seed: null },
+  adjust: { kind: 'adjust', crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90, flip: true, brightness: 0.1, contrast: 0, saturation: 0 },
+}
+
+/** A project of format 3 whose one picture went through `edit`, with its output current. */
+function format3(edits: Record<string, unknown>[]): RawProject {
+  const steps = edits.map((edit, i) => ({ id: `s${i}`, on: true, ...edit }))
+  const outputs = Object.fromEntries(
+    edits.map((edit, i) => [`s${i}`, { ...picture(10 + i), made: { input: asset(i === 0 ? 1 : 9 + i), edit, seed: 4, at: 5 } }]),
+  )
+  const params = { name: '灯塔', recipe, results: [picture(1, { recipe, inputs: [], seed: 1 })], current: 0, size: 300, steps, outputs }
+  return {
+    version: 3,
+    app: '0.3.0',
+    name: '海边',
+    document: { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+  }
+}
+const pictureOf = (file: RawProject) => readImage((file['document'] as { nodes: Record<string, NodeRecord> }).nodes['a'])
+
+describe('edit steps of format 3', () => {
+  it.each(Object.entries(OLD))('open as steps of steps-basic and stay current: %s', (name, edit) => {
+    const { kind: _, ...settings } = edit
+    const p = pictureOf(migrate(format3([edit])))
+    expect(p?.steps).toEqual([
+      {
+        id: 's0',
+        on: true,
+        kind: `picreation.steps-basic:${name}`,
+        version: 1,
+        settings: name === 'inpaint' ? { ...settings, count: 1 } : settings,
+      },
+    ])
+    expect(stepChain(p!).map((l) => l.fresh)).toEqual([true])
+  })
+
+  it.each(Object.entries(OLD))('come back as they were from the down step: %s', (_, edit) => {
+    const old = format3([edit])
+    expect(downgrade(migrate(old), 3)).toEqual({ file: old, lost: [] })
+  })
+
+  it('the down step lists steps of other plugins as lost, and drops them with their outputs', () => {
+    const current = migrate(format3([OLD.upscale]))
+    const nodes = (current['document'] as { nodes: Record<string, NodeRecord> }).nodes
+    const params = nodes['a']!.params as { steps: unknown[]; outputs: Record<string, unknown> }
+    const blur = (id: string) => ({ id, on: true, kind: 'acme.tools:blur', version: 1, settings: { radius: 2 } })
+    const made = { ...picture(20), made: { input: asset(10), step: { kind: 'acme.tools:blur', version: 1, settings: { radius: 2 } } } }
+    const file = {
+      ...current,
+      document: {
+        nodes: {
+          a: {
+            ...nodes['a']!,
+            params: { ...params, steps: [...params.steps, blur('b1'), blur('b2')], outputs: { ...params.outputs, b1: made } },
+          },
+        },
+        edges: {},
+      },
+    }
+    const { file: down, lost } = downgrade(file, 3)
+    expect(lost).toEqual(['2 个其他插件的编辑步骤'])
+    expect(down).toEqual(format3([OLD.upscale]))
   })
 })

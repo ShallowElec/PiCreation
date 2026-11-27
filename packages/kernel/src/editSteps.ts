@@ -31,7 +31,7 @@ import type { Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { sumCosts, type Recipe } from './shared/image'
-import { costSchema, sizeBlocker } from './shared/steps'
+import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
 export interface ContributedStep {
@@ -62,20 +62,6 @@ export interface StepJob {
   description: string
   /** The picture's recipe: its model is tried first for each engine call, and the calls' sampling starts from it. */
   recipe: Recipe
-}
-
-/** What a step would do as it is now, for its card and its panel. */
-export interface StepCheck {
-  id: string
-  /** Why it cannot run, in words for the user. */
-  blocker?: string
-  output?: { width: number; height: number; duration?: number }
-  /** What its engine calls would cost, by currency. */
-  costs: Cost[]
-  /** Who runs its engine calls, e.g. 「fal · BiRefNet」. */
-  runs?: string
-  /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */
-  settings?: Record<string, unknown>
 }
 
 /** What a run of steps reports and where their outputs go. */
@@ -129,14 +115,20 @@ const planSchema = z.object({
   blocker: z.string().min(1).optional(),
   output: z.object(size),
   calls: z.array(
-    z.object({
-      task: z.string().min(1),
-      ...size,
-      count: z.int().min(1).max(8).optional(),
-      masked: z.boolean().optional(),
-      mask: z.string().min(1).optional(),
-      model: z.string().min(1).optional(),
-    }),
+    z
+      .object({
+        task: z.string().min(1),
+        ...size,
+        count: z.int().min(1).max(8).optional(),
+        masked: z.boolean().optional(),
+        mask: z.string().min(1).optional(),
+        region: z.object({ x: z.int().min(0), y: z.int().min(0), width: z.int().positive(), height: z.int().positive() }).optional(),
+        model: z.string().min(1).optional(),
+      })
+      .refine(({ region: r, width, height }) => !r || (r.x + r.width <= width && r.y + r.height <= height), {
+        message: '重绘区域超出了图片',
+        path: ['region'],
+      }),
   ),
 })
 const madeSchema = z.object({
@@ -204,6 +196,12 @@ export class EditSteps implements StepRuns {
     return entry ? { id: entry.id, ...entry.data } : null
   }
 
+  /** The settings of a step of `kind` that name a project's file, such as a painted mask; none for a kind no plugin found declares. */
+  files(kind: string): string[] {
+    const c = this.contribution(kind)
+    return c ? assetFields(c) : []
+  }
+
   /**
    * What each step would do, in order: why it cannot run, the size it makes, what its engine calls cost and who runs
    * them. Each step is checked with the output of the one before it as its input, so a step after one that cannot
@@ -235,6 +233,11 @@ export class EditSteps implements StepRuns {
       const media = { ...this.#media(input), path }
       const prepared = await this.#prepare(step, media, job)
       if (typeof prepared === 'string') throw new Error(prepared)
+      // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
+      const plan = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
+      if (!plan.success) throw new Error(`插件出错：计划不对（${issues(plan.error)}）`)
+      const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
+      if (blocker) throw new Error(blocker)
       const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
       const dir = await mkdtemp(join(tmpdir(), 'picreation-step-'))
       const run = randomUUID()
@@ -367,8 +370,11 @@ export class EditSteps implements StepRuns {
           if (REDRAWS.has(c.task)) {
             // As `redraw` runs it: on the call's model or else the recipe's, with the tiles it would draw.
             const recipe = c.model ? { ...job.recipe, model: c.model } : job.recipe
-            const mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
-            return this.#d.backends.checkRedraw(recipe, c, mask, !!mask || !!c.masked || c.task === 'inpaint')
+            // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
+            let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
+            if (mask && (mask.width !== c.width || mask.height !== c.height)) mask = await this.#d.codec.resize(mask, c.width, c.height)
+            const region = mask ?? c.region ?? null
+            return this.#d.backends.checkRedraw(recipe, c, region, !!region || !!c.masked || c.task === 'inpaint')
           }
           return this.#d.backends.checkTask({
             task: c.task,

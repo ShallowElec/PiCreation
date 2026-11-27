@@ -1,10 +1,9 @@
 /**
- * Running one edit step on a picture, and the pixel work on raw bitmaps: crop, turn, tone, padding, masks, blending.
- * What the engine draws goes through the redraw service (redraw.ts), which composites with the helpers here. Decoding,
+ * The pixel work of the redraw service (redraw.ts) on raw bitmaps: padding to the engine's grid, crop and paste,
+ * masks grown and blurred, the tone match and the blend that put what the engine drew back into the picture. Decoding,
  * encoding and resizing are passed in as a codec (sharp's, in codec.ts), so the pixel work is tested on plain arrays.
  */
-import type { Redrawn, RedrawSpec } from './redraw'
-import { cropBox, outputSize, type Box, type Edit, type Size } from './shared/steps'
+import type { Box, Size } from './shared/steps'
 
 /** Raw pixels, four bytes each in R, G, B, A order. */
 export interface Bitmap {
@@ -22,81 +21,19 @@ export interface Codec {
   resize(bitmap: Bitmap, width: number, height: number): Promise<Bitmap>
 }
 
-interface EditTools {
-  codec: Codec
-  /** Decodes one of the project's assets, such as an inpaint mask. */
-  asset(id: string): Promise<Bitmap>
-  /** The redraw service, drawing with the model of the step's picture. */
-  redraw(spec: RedrawSpec): Promise<Redrawn[]>
-  /** What to draw when the step does not say: the picture's own description. */
-  prompt: string
-}
-
-/**
- * How far, in pixels, an extended picture's new area fades into the original, so the seam does not show: a share of
- * the picture's shorter side, since a fixed width that blends a small picture shows as a hard line on a large one. 6 %:
- * at 3 % the band still showed as a faint change of texture once the picture was upscaled afterwards.
- */
-export const feather = (input: Size): number => Math.max(32, Math.round(0.06 * Math.min(input.width, input.height)))
-
-/** A step that has the engine redraw its picture. */
-export type Redraw = Exclude<Edit, { kind: 'adjust' }>
-
-/**
- * What the engine call of `step` asks for, `prompt` being the picture's own description, and whether a mask limits it:
- * an upscale redraws all of its picture, the others only what their mask lets through.
- */
-export function engineAsk(step: Redraw, prompt: string): { prompt: string; strength: number; seed: number | null; masked: boolean } {
-  switch (step.kind) {
-    case 'upscale':
-      return { prompt: prompt || DETAIL, strength: step.strength, seed: step.seed, masked: false }
-    case 'inpaint':
-      return { prompt: step.prompt || prompt, strength: step.strength, seed: step.seed, masked: true }
-    case 'outpaint':
-      return { prompt: step.prompt || prompt, strength: 1, seed: step.seed, masked: true }
-  }
-}
-
-/** Whether a step has the engine draw: an upscale that adds no detail only resizes. */
-export const draws = (step: Redraw): boolean => step.kind !== 'upscale' || step.strength > 0
-
-/**
- * Where a step that draws has the engine draw on its output-sized picture, white over black: the painted area of an
- * inpaint, the new border of an extension, or null for all of an upscale.
- */
-export async function stepMask(step: Redraw, input: Size, tools: Pick<EditTools, 'codec' | 'asset'>): Promise<Bitmap | null> {
-  switch (step.kind) {
-    case 'upscale':
-      return null
-    case 'inpaint':
-      if (!step.mask) throw new Error('尚未涂抹需要重绘的区域')
-      return sized(tools.codec, gray(await tools.asset(step.mask)), input)
-    case 'outpaint':
-      return seam(input, step.pad, outputSize(step, input), feather(input))
-  }
-}
-
-/** Runs one step on `input`. */
-export async function runEdit(step: Edit, input: Bitmap, tools: EditTools): Promise<Redrawn> {
-  if (step.kind === 'adjust') return { bitmap: adjust(input, step) }
-  const canvas = outputSize(step, input)
-  const picture = step.kind === 'outpaint' ? extend(input, step.pad, canvas) : await sized(tools.codec, input, canvas)
-  if (!draws(step)) return { bitmap: picture }
-  const { masked: _, ...ask } = engineAsk(step, tools.prompt)
-  const [drawn] = await tools.redraw({ input: picture, mask: await stepMask(step, input, tools), ...ask })
-  if (!drawn) throw new Error('重绘没有画出图片')
-  return drawn
-}
-
-/**
- * What an upscale that adds detail asks for when the picture has no description of its own (an imported one): only
- * sharper detail, nothing new.
- */
-const DETAIL = 'high quality, sharp focus, fine detail'
-
 /** `b` at the top left of a picture of `size`, the rest filled by stretching its right and bottom edges. */
-export const padded = (b: Bitmap, size: Size): Bitmap =>
-  b.width === size.width && b.height === size.height ? b : extend(b, { left: 0, top: 0, right: 0, bottom: 0 }, size)
+export function padded(b: Bitmap, size: Size): Bitmap {
+  if (b.width === size.width && b.height === size.height) return b
+  const data = new Uint8Array(size.width * size.height * 4)
+  for (let y = 0; y < size.height; y++) {
+    const from = Math.min(b.height - 1, y) * b.width * 4
+    for (let x = 0; x < size.width; x++) {
+      const at = from + Math.min(b.width - 1, x) * 4
+      data.set(b.data.subarray(at, at + 4), (y * size.width + x) * 4)
+    }
+  }
+  return { ...size, data }
+}
 
 /** The top-left `size` of `b`: a padded picture cut back. */
 export function cut(b: Bitmap, size: Size): Bitmap {
@@ -106,20 +43,7 @@ export function cut(b: Bitmap, size: Size): Bitmap {
   return { width: size.width, height: size.height, data }
 }
 
-const sized = async (codec: Codec, b: Bitmap, size: Size) =>
-  b.width === size.width && b.height === size.height ? b : codec.resize(b, size.width, size.height)
-
 const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
-
-/** A mask read from any picture: its red channel (white strokes on transparent read as white), opaque gray. */
-function gray(b: Bitmap): Bitmap {
-  const data = new Uint8Array(b.data.length)
-  for (let i = 0; i < data.length; i += 4) {
-    data.fill(b.data[i] ?? 0, i, i + 3)
-    data[i + 3] = 255
-  }
-  return { ...b, data }
-}
 
 /**
  * `drawn` where `mask` is white and `kept` where it is black, mixed between. The engine only tells white from black,
@@ -204,77 +128,6 @@ export function matchTone(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
     }
   }
   return { ...drawn, data }
-}
-
-type Pad = Extract<Edit, { kind: 'outpaint' }>['pad']
-
-/**
- * `input` placed `pad.left`, `pad.top` into a picture of `size`, the new area filled by stretching the edge pixels
- * outward: enough for the engine, which draws that area anew, to see which colours meet it.
- */
-export function extend(input: Bitmap, pad: Pad, size: Size): Bitmap {
-  const data = new Uint8Array(size.width * size.height * 4)
-  for (let y = 0; y < size.height; y++) {
-    const sy = Math.max(0, Math.min(input.height - 1, y - pad.top))
-    for (let x = 0; x < size.width; x++) {
-      const sx = Math.max(0, Math.min(input.width - 1, x - pad.left))
-      const from = (sy * input.width + sx) * 4
-      data.set(input.data.subarray(from, from + 4), (y * size.width + x) * 4)
-    }
-  }
-  return { ...size, data }
-}
-
-/**
- * The mask of an extended picture: white over the new area, fading to black `feather` pixels into the original from
- * each edge that was extended.
- */
-export function seam(input: Size, pad: Pad, size: Size, feather: number): Bitmap {
-  const right = size.width - pad.left - input.width
-  const bottom = size.height - pad.top - input.height
-  const data = new Uint8Array(size.width * size.height * 4)
-  for (let y = 0; y < size.height; y++) {
-    for (let x = 0; x < size.width; x++) {
-      const [ix, iy] = [x - pad.left, y - pad.top]
-      let v = 255
-      if (ix >= 0 && iy >= 0 && ix < input.width && iy < input.height) {
-        const d = Math.min(
-          pad.left > 0 ? ix : Infinity,
-          pad.top > 0 ? iy : Infinity,
-          right > 0 ? input.width - 1 - ix : Infinity,
-          bottom > 0 ? input.height - 1 - iy : Infinity,
-        )
-        v = clamp(255 * Math.max(0, 1 - d / feather))
-      }
-      const i = (y * size.width + x) * 4
-      data.fill(v, i, i + 3)
-      data[i + 3] = 255
-    }
-  }
-  return { ...size, data }
-}
-
-type Adjust = Extract<Edit, { kind: 'adjust' }>
-
-/** Crops, turns, mirrors and tones, in that order. */
-export function adjust(input: Bitmap, e: Omit<Adjust, 'kind'>): Bitmap {
-  let b = e.crop ? crop(input, cropBox(e.crop, input)) : input
-  if (e.rotate) b = turn(b, e.rotate)
-  if (e.flip) b = mirror(b)
-  return e.brightness || e.contrast || e.saturation ? tone(b, e) : b
-}
-
-/** Picks pixels by where they land: `at(x, y)` is the source pixel of output pixel x, y. */
-function remap(b: Bitmap, width: number, height: number, at: (x: number, y: number) => [number, number]): Bitmap {
-  const data = new Uint8Array(width * height * 4)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const [sx, sy] = at(x, y)
-      const from = (sy * b.width + sx) * 4
-      data.set(b.data.subarray(from, from + 4), (y * width + x) * 4)
-    }
-  }
-  return { width, height, data }
 }
 
 /** The pixels of `b` inside `box`. */
@@ -375,31 +228,4 @@ export function blurred(mask: Bitmap, r: number): Bitmap {
     separable(values(mask), mask, (line) => mean(mean(line))),
     mask,
   )
-}
-
-/** Turns clockwise. */
-function turn(b: Bitmap, degrees: 90 | 180 | 270): Bitmap {
-  const { width: w, height: h } = b
-  if (degrees === 180) return remap(b, w, h, (x, y) => [w - 1 - x, h - 1 - y])
-  if (degrees === 90) return remap(b, h, w, (x, y) => [y, h - 1 - x])
-  return remap(b, h, w, (x, y) => [w - 1 - y, x])
-}
-
-const mirror = (b: Bitmap) => remap(b, b.width, b.height, (x, y) => [b.width - 1 - x, y])
-
-/**
- * Saturation moves each colour from its luma (-1 is gray, 1 twice as far), contrast from mid-gray (-1 is flat, 1
- * twice as steep), and brightness adds up to half the range either way.
- */
-function tone(b: Bitmap, e: Pick<Adjust, 'brightness' | 'contrast' | 'saturation'>): Bitmap {
-  const data = new Uint8Array(b.data)
-  for (let i = 0; i < data.length; i += 4) {
-    const [r, g, bl] = [data[i] ?? 0, data[i + 1] ?? 0, data[i + 2] ?? 0]
-    const luma = 0.299 * r + 0.587 * g + 0.114 * bl
-    for (let k = 0; k < 3; k++) {
-      const c = luma + ((data[i + k] ?? 0) - luma) * (1 + e.saturation)
-      data[i + k] = clamp((c - 128) * (1 + e.contrast) + 128 + 128 * e.brightness)
-    }
-  }
-  return { ...b, data }
 }

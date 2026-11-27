@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { codec } from './codec'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
@@ -34,10 +33,10 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   const session: Session = new Session(
     project,
     {
-      runner: (assetPath) => backends.runner(assetPath, codec),
+      runner: (assetPath) => backends.runner(assetPath),
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
-      checkEdit: (recipe, step, size) => backends.checkEdit(recipe, step, size),
+      steps: parts.steps,
       newRecipe: () => defaultRecipe(parts.settings(), backends.info()),
       provenance: (job) => {
         const made = backends.provenance(job)

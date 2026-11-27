@@ -52,6 +52,11 @@ export interface EngineCall {
   /** A redraw through a mask; `mask`, when known, is that mask's file, which tells the region it draws. */
   masked?: boolean
   mask?: string
+  /**
+   * For a redraw through a mask the run has yet to write: the box, in this call's size, of what that mask redraws
+   * (its pixels that are not black). Left out with no `mask`, all of the picture counts as the region.
+   */
+  region?: { x: number; y: number; width: number; height: number }
   /** A model id from a catalog; left out, the app picks one that offers `task`. */
   model?: string
 }

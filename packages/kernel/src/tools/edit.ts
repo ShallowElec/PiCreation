@@ -5,7 +5,9 @@
  * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
  */
 import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
+import { settingsSchema, stepKind } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { Contribution } from '../shared/api'
 import { FRAME, frameAround, readFrame } from '../shared/frame'
 import {
   connectBlocker,
@@ -26,7 +28,7 @@ import {
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
-import { STEP_KINDS, newEdit, stepSchema, type Step } from '../shared/steps'
+import type { Step } from '../shared/steps'
 import { tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
@@ -40,6 +42,8 @@ export interface EditToolsOptions {
   newRecipe(prompt: string): Recipe
   /** Makes ids for edit steps. */
   newId(): string
+  /** The edit steps of the plugins turned on. */
+  steps(): Contribution<'editSteps'>[]
 }
 
 const picture = handle('p')
@@ -189,7 +193,7 @@ const arrangeInput = z.object({
 const settings = z
   .record(z.string(), z.json())
   .describe(
-    'inpaint: prompt, strength 0–1, seed (the mask is painted by the person); outpaint: pad {left, top, right, bottom} in pixels, prompt, seed; upscale: factor 1–4, strength 0–1, seed; adjust: crop {x, y, w, h} as shares or null, rotate 0/90/180/270, flip, brightness, contrast, saturation −1–1.',
+    "Settings by the fields of the step's kind, laid over what it has (a new step's defaults); inspect_item shows a step's settings. A field that names a file, such as a painted mask, is the person's to set.",
   )
 
 const stepsInput = z.object({
@@ -198,7 +202,10 @@ const stepsInput = z.object({
     .array(
       z.union([
         z.object({
-          add: z.enum(STEP_KINDS),
+          add: z
+            .string()
+            .min(1)
+            .describe('The kind of step: <plugin>:<step>, or the step alone when one plugin offers it, such as upscale or inpaint.'),
           settings: settings.optional(),
           at: z.int().min(1).optional().describe('Position, from 1; left out, last.'),
         }),
@@ -214,18 +221,36 @@ const stepsInput = z.object({
     .describe('Applied in order; each position counts the steps as the ops before it left them.'),
 })
 
-/** `step` with `changes` laid over it, checked as the document checks a step; refused in words that name it. */
-function changedStep(step: Step, changes: Record<string, unknown> | undefined, at: number): Step {
-  const reserved = Object.keys(changes ?? {}).filter((key) => key === 'id' || key === 'kind' || key === 'on')
-  if (reserved.length) throw new KernelError('invalid', `Step ${at}: ${reserved.join(', ')} cannot be set in settings.`)
-  const parsed = stepSchema.safeParse({ ...step, ...changes })
+const kindOf = (c: Contribution<'editSteps'>) => stepKind(c.plugin, c.id)
+
+/** The step `name` names among `offered`: by its whole kind, or by its id when only one plugin offers that id. */
+function contributionNamed(name: string, offered: Contribution<'editSteps'>[]): Contribution<'editSteps'> {
+  const named = offered.filter((c) => kindOf(c) === name || c.id === name)
+  if (named.length === 1 && named[0]) return named[0]
+  const list = (named.length ? named : offered).map((c) => `${kindOf(c)} (${c.data.name})`).join(', ') || 'none'
+  throw new KernelError(
+    'invalid',
+    named.length ? `More than one plugin offers ${name}; name one: ${list}.` : `No plugin offers the edit step ${name}. Offered: ${list}.`,
+  )
+}
+
+/** `step` with `changes` laid over its settings, checked against its kind's fields; refused in words that name it. */
+function changedStep(
+  step: Step,
+  kind: Contribution<'editSteps'> | undefined,
+  changes: Record<string, unknown> | undefined,
+  at: number,
+): Step {
+  if (!changes) return step
+  if (!kind) throw new KernelError('invalid', `Step ${at} (${step.kind}): its plugin is missing or off, so its settings cannot change.`)
+  const parsed = settingsSchema(kind.data).safeParse({ ...step.settings, ...changes })
   if (!parsed.success) throw new KernelError('invalid', `Step ${at} (${step.kind}): ${z.prettifyError(parsed.error)}`)
-  return parsed.data
+  return { ...step, settings: parsed.data as Step['settings'] }
 }
 
 /** The tools that change the canvas, for the registry. */
 export function editTools(options: EditToolsOptions): ToolDef[] {
-  const { views, catalog, newRecipe, newId } = options
+  const { views, catalog, newRecipe, newId, steps: offered } = options
   /**
    * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
    * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
@@ -528,7 +553,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_steps',
     title: '修改编辑步骤',
     description:
-      'Adds, changes, turns on or off, or removes the edit steps a picture goes through after it is made (redraw a painted area, extend, upscale, crop and adjust). Each reads the output of the step before; generate with what: steps runs those out of date.',
+      'Adds, changes, turns on or off, or removes the edit steps a picture goes through after it is made, of the kinds plugins offer (the built-in ones redraw a painted area, extend, upscale, and crop and adjust). Each reads the output of the step before; generate with what: steps runs those out of date.',
     effect: 'edit',
     input: stepsInput,
     source: 'builtin',
@@ -539,14 +564,21 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         if (position > steps.length) throw new KernelError('invalid', `${handleOf(ctx, item)} has ${steps.length} steps, not ${position}.`)
         return position - 1
       }
+      const kinds = offered()
       for (const op of ops) {
         if ('add' in op) {
           const index = op.at === undefined ? steps.length : Math.min(op.at - 1, steps.length)
-          const step = changedStep({ id: newId(), on: true, ...newEdit(op.add) }, op.settings, index + 1)
-          steps.splice(index, 0, step)
+          const kind = contributionNamed(op.add, kinds)
+          const added = { id: newId(), on: true, kind: kindOf(kind), version: kind.data.version, settings: kind.data.defaults }
+          steps.splice(index, 0, changedStep(added, kind, op.settings, index + 1))
         } else if ('change' in op) {
           const index = at(op.change)
-          const step = changedStep(steps[index]!, op.settings, op.change)
+          const step = changedStep(
+            steps[index]!,
+            kinds.find((c) => kindOf(c) === steps[index]?.kind),
+            op.settings,
+            op.change,
+          )
           steps[index] = op.on === undefined ? step : { ...step, on: op.on }
         } else steps.splice(at(op.remove), 1)
       }

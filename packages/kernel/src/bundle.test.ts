@@ -11,7 +11,6 @@ import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo } from './shared/api'
 import type { Principal } from './shared/auth'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
-import { newEdit } from './shared/steps'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
@@ -107,8 +106,9 @@ describe('a project bundle', () => {
     const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), randomBytes(5000)])
     const video = `${sha(mp4)}.mp4`
     await writeFile(join(project, 'assets', video), mp4)
-    const adjust = { id: 's1', on: true, ...newEdit('adjust') }
-    const output = { asset: edited!, width: 1, height: 1, made: { input: first!, edit: newEdit('adjust') } }
+    const call = { kind: 'picreation.steps-basic:adjust', version: 1, settings: { crop: null, rotate: 90 } }
+    const adjust = { id: 's1', on: true, ...call }
+    const output = { asset: edited!, width: 1, height: 1, made: { input: first!, step: call } }
     const a = await picture({ results: [{ asset: first!, width: 1, height: 1 }], steps: [adjust], outputs: { s1: output } })
     const videoRecipe = { ...recipe('海浪'), output: 'video' as const }
     const b = await picture(
