@@ -7,6 +7,7 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
 import type { Session } from '../session'
 import { origin, type Allowance, type SpendGate } from '../spend'
@@ -81,7 +82,7 @@ export interface DispatcherOptions {
   grants: Grants
   plans: Plans
   spend: Pick<SpendGate, 'run'>
-  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
+  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
   /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
   error(message: string): void
   /** Makes the turn ids of tasks. */
@@ -181,7 +182,14 @@ export class Dispatcher {
       spend: (request) => {
         if (def.effect !== 'run') throw new Error(`${name} is not a run tool`)
         return this.#options.spend.run(
-          { ...request, actor: caller.actor, ...turnOf(caller), ...(caller.client ? { client: caller.client } : {}) },
+          {
+            ...request,
+            actor: caller.actor,
+            ...turnOf(caller),
+            ...(caller.client ? { client: caller.client } : {}),
+            ...(caller.via ? { via: caller.via } : {}),
+            signal: caller.signal,
+          },
           allowance,
         )
       },
@@ -231,15 +239,18 @@ export class Dispatcher {
     return this.#handlesOf(this.#options.session(), actor).id('t', handle, 'task')
   }
 
-  /** Asks the caller's page about a call of `def`; for a `manage` tool, only a page that holds `manage` may answer. */
-  #ask(def: ToolDef, confirm: Confirm, targets: string[], { actor, client, signal }: CallerContext): Promise<AskAnswer> {
+  /**
+   * Asks the caller's page about a call of `def`, or the person the caller's way when no page can; for a `manage` tool,
+   * only a page that holds `manage` may answer.
+   */
+  #ask(def: ToolDef, confirm: Confirm, targets: string[], { actor, client, signal, via }: CallerContext): Promise<AskAnswer> {
     const request: AskRequest = {
       ...confirm,
       origin: origin(actor, targets[0]),
       ...(client === undefined ? {} : { client }),
       ...(def.manage ? { scope: 'manage' as const } : {}),
     }
-    return this.#options.ask(request, signal)
+    return this.#options.ask(request, signal, via)
   }
 
   #handlesOf(session: Session, actor: Actor): Handles {

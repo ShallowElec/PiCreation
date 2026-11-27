@@ -1,7 +1,7 @@
 /**
  * The kernel's questions to the person at a page, for its own services: whoever needs a yes asks here and waits. It
- * fails closed: a question no page can see is `unavailable` at once, and one nobody answers ends as `timeout`, so a
- * caller that goes ahead only on `accept` never acts without the user.
+ * fails closed: a question no page can see, and no other way reaches, is `unavailable` at once, and one nobody answers
+ * ends as `timeout`, so a caller that goes ahead only on `accept` never acts without the user.
  */
 import { randomUUID } from 'node:crypto'
 import { refusal } from './auth'
@@ -11,6 +11,19 @@ import { KernelError } from './shared/rpc'
 
 /** How long a question waits when its asker gives no time: long enough to read a cost table, short enough to free a run. */
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000
+/**
+ * The bounds of an asker's own time: a shorter question ends before anyone could read it, and a longer one holds what
+ * its run would spend, and the call that waits on it, past any use.
+ */
+const MIN_TIMEOUT_MS = 1000
+const MAX_TIMEOUT_MS = 60 * 60 * 1000
+
+/**
+ * Another way to the person than a page, such as the MCP client of the agent that asks: it puts `ask` to them and gives
+ * their answer, which counts as a page's does, or gives null when it cannot carry this question. `over` aborts once the
+ * question ends another way, a page's answer or the timeout among them. Its answer never rejects.
+ */
+export type AskVia = (ask: PendingAsk, over: AbortSignal) => Promise<AskAnswer> | null
 
 export interface AskOptions {
   /** Whether the page `client` is connected; with no client, whether any page is. With `scope`, one whose token holds it. */
@@ -35,13 +48,21 @@ export class Ask {
     this.#options = options
   }
 
-  /** Asks and waits for the answer; never rejects. Aborting `signal` ends the question as `cancel`. */
-  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer> {
+  /**
+   * Asks and waits for the answer; never rejects. Aborting `signal` ends the question as `cancel`. With no page to ask,
+   * it goes `via` instead, when given; a page that comes meanwhile is shown it too, and the first answer wins. A
+   * question for a scope never goes `via`: whoever answers there is not a page that holds it.
+   */
+  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
     if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
-    if (!this.#options.present(request.client, request.scope)) return Promise.resolve({ action: 'unavailable' })
-    const { timeoutMs = DEFAULT_TIMEOUT_MS, ...shown } = request
+    const shown = this.#options.present(request.client, request.scope)
+    const { timeoutMs: asked = DEFAULT_TIMEOUT_MS, ...rest } = request
+    const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, asked))
     const at = Date.now()
-    const ask: PendingAsk = { ...shown, id: randomUUID(), at, expiresAt: at + timeoutMs }
+    const ask: PendingAsk = { ...rest, id: randomUUID(), at, expiresAt: at + timeoutMs }
+    const over = new AbortController()
+    const elsewhere = shown || request.scope !== undefined ? null : (via?.(ask, over.signal) ?? null)
+    if (!shown && !elsewhere) return Promise.resolve({ action: 'unavailable' })
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.#end(ask.id, { action: 'timeout' }), timeoutMs)
       const abort = () => this.#end(ask.id, { action: 'cancel' })
@@ -51,10 +72,12 @@ export class Ask {
         end(answer) {
           clearTimeout(timer)
           signal?.removeEventListener('abort', abort)
+          over.abort()
           resolve(answer)
         },
       })
       this.#changed()
+      void elsewhere?.then((answer) => this.#end(ask.id, answer))
     })
   }
 

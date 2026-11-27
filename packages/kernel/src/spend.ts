@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import type { AskVia } from './ask'
 import type { RunKind, RunOrigin } from './runs'
 import type { RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
@@ -24,6 +25,10 @@ export interface SpendRequest {
   turn?: string
   /** The page to ask; any page when left out. */
   client?: string
+  /** How to ask the person when no page can; see `Ask.ask`. */
+  via?: AskVia
+  /** The caller's end: once it aborts, the question about this request ends as `cancel` and nothing starts. */
+  signal?: AbortSignal
   kind: RunKind
   nodes: string[]
   /**
@@ -66,7 +71,7 @@ export interface SpendOptions {
   /** The open project's session; throws when none is open. */
   session(): Spending
   budget(): Cost | null
-  ask(request: AskRequest): Promise<AskAnswer>
+  ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
 }
 
 /** How long a grant for planned pictures lasts: they are added and started right after the approval. */
@@ -196,7 +201,7 @@ export class SpendGate {
     })
     if ('ok' in weighed) return weighed
     try {
-      const answer = await this.#options.ask(weighed.ask)
+      const answer = await this.#options.ask(weighed.ask, request.signal, request.via)
       return answer.action === 'accept'
         ? approved(weighed.more)
         : { ok: false, reason: `没有${VERB[request.kind]}：${REFUSED[answer.action]}` }

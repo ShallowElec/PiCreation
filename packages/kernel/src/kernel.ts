@@ -374,7 +374,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     views.forget(client)
   })
   const grants = new Grants()
-  const spend = new SpendGate({ session: current, budget: () => preferences().budget, ask: (request) => asks.ask(request) })
+  const spend = new SpendGate({
+    session: current,
+    budget: () => preferences().budget,
+    ask: (request, signal, via) => asks.ask(request, signal, via),
+  })
   const tools = new ToolRegistry()
   const pluginTools = new PluginTools({
     registry: tools,
@@ -412,7 +416,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     grants,
     plans,
     spend,
-    ask: (request, signal) => asks.ask(request, signal),
+    ask: (request, signal, via) => asks.ask(request, signal, via),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
@@ -453,6 +457,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
+  principals.onRevoke((id) => mcp.revoke(id))
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
   const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port, tls) => listen(kernel, host, port, tls)))

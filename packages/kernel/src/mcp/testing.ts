@@ -31,14 +31,25 @@ export const testServer = (options: Partial<McpOptions>): Mcp =>
     ...options,
   })
 
-const ENVELOPE = {
+const envelope = (capabilities: object) => ({
   'io.modelcontextprotocol/protocolVersion': '2026-07-28',
   'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
-  'io.modelcontextprotocol/clientCapabilities': {},
-}
+  'io.modelcontextprotocol/clientCapabilities': capabilities,
+})
 
-/** Sends one request of the 2026-07-28 protocol as `principal` and reads its JSON answer. */
-export async function modern(mcp: Mcp, principal: Principal, method: string, params: Record<string, unknown> = {}) {
+type Message = { result?: Record<string, unknown>; error?: { message: string }; method?: string; params?: unknown }
+
+/**
+ * Sends one request of the 2026-07-28 protocol as `principal`, from a client that declares `capabilities`, and reads its
+ * answer, and the notifications sent before it when it came as an event stream.
+ */
+export async function modern(
+  mcp: Mcp,
+  principal: Principal,
+  method: string,
+  params: Record<string, unknown> = {},
+  capabilities: object = {},
+) {
   // The header the protocol has a request repeat the tool or resource it names in.
   const named = params['name'] ?? params['uri']
   const res = await mcp.fetch(
@@ -51,9 +62,17 @@ export async function modern(mcp: Mcp, principal: Principal, method: string, par
         'mcp-method': method,
         ...(named === undefined ? {} : { 'mcp-name': String(named) }),
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: ENVELOPE } }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: { ...params, _meta: { ...(params['_meta'] as object | undefined), ...envelope(capabilities) } },
+      }),
     }),
     principal,
   )
-  return { status: res.status, body: (await res.json()) as { result?: Record<string, unknown>; error?: { message: string } } }
+  if (!res.headers.get('content-type')?.startsWith('text/event-stream'))
+    return { status: res.status, body: (await res.json()) as Message, notifications: [] }
+  const messages = [...(await res.text()).matchAll(/^data: (.+)$/gm)].map((m) => JSON.parse(m[1]!) as Message)
+  return { status: res.status, body: messages.at(-1)!, notifications: messages.slice(0, -1) }
 }
