@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { get as getPlain } from 'node:http'
+import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -783,6 +783,125 @@ describe('tokens and their scopes', () => {
     const request = { name: '页面', kind: 'person', scopes: ['view'], ttlMs: null }
     expect((await call('tokens.create', request)).status).toBe(404)
   })
+})
+
+describe('the MCP endpoint', () => {
+  type Era = '2025-11-25' | '2026-07-28'
+  /**
+   * Posts a request of protocol `era` to `/mcp` with `headers`; gives the status and the messages answered, one as JSON or
+   * several as an event stream. Node's own client, as fetch sends a Host of its own whatever it is given.
+   */
+  const post = (headers: Record<string, string>, method: string, params: object = {}, era: Era = '2025-11-25') =>
+    new Promise<{ status: number; messages: { result?: unknown }[] }>((resolve, reject) => {
+      const modern = era === '2026-07-28'
+      const name = 'name' in params ? { 'mcp-name': String(params.name) } : {}
+      const sent = {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': era,
+        ...(modern ? { 'mcp-method': method, ...name } : {}),
+        ...headers,
+      }
+      const envelope = {
+        'io.modelcontextprotocol/protocolVersion': era,
+        'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
+        'io.modelcontextprotocol/clientCapabilities': {},
+      }
+      request(`${base}/mcp`, { method: 'POST', headers: sent }, (res) => {
+        let text = ''
+        res
+          .setEncoding('utf8')
+          .on('data', (chunk: string) => (text += chunk))
+          .on('end', () => {
+            const bodies = text.startsWith('{') ? [text] : [...text.matchAll(/^data: (.+)$/gm)].map((m) => m[1]!)
+            resolve({ status: res.statusCode ?? 0, messages: bodies.map((body) => JSON.parse(body) as { result?: unknown }) })
+          })
+          .on('error', reject)
+      })
+        .on('error', reject)
+        .end(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: modern ? { ...params, _meta: envelope } : params }))
+    })
+  /** Calls tool `name` as the holder of `token`. */
+  const tool = async (token: string, name: string, args: object, era?: Era) =>
+    (await post({ authorization: `Bearer ${token}` }, 'tools/call', { name, arguments: args }, era)).messages[0]?.result as {
+      content: { text: string }[]
+      isError?: boolean
+    }
+  const agentToken = async (scopes: Scope[]) =>
+    (await kernel.admin('tokens.create', [{ name: '外部 Agent', kind: 'agent', scopes, ttlMs: null }])) as {
+      principal: Principal
+      token: string
+    }
+
+  /** Adds a picture named `name` and gives the handle the holder of `token` knows it by. */
+  async function pictureFor(token: string, name: string): Promise<string> {
+    const params = picture(name, await backendReady)
+    await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const found = await tool(token, 'find_items', { text: name })
+    return /\bp\d+\b/.exec(found.content[0]!.text)![0]
+  }
+
+  it.each<[string, number, () => Promise<Record<string, string>>]>([
+    ['no token', 401, () => Promise.resolve({})],
+    ['the launch token', 401, () => Promise.resolve(auth)],
+    ['the kernel’s cookie', 401, () => Promise.resolve({ cookie: `picreation-${server.port}=${TOKEN}` })],
+    ['a device’s token', 401, async () => ({ authorization: `Bearer ${(await makeToken([...ROLES.editor])).token}` })],
+    ['an agent’s token', 200, async () => ({ authorization: `Bearer ${(await agentToken(['view'])).token}` })],
+    [
+      'an agent’s token, posted by a site',
+      403,
+      async () => ({ authorization: `Bearer ${(await agentToken(['view'])).token}`, origin: 'https://evil.example' }),
+    ],
+    [
+      'an agent’s token, to a name rebound to this machine',
+      403,
+      async () => ({ authorization: `Bearer ${(await agentToken(['view'])).token}`, host: `evil.example:${server.port}` }),
+    ],
+  ])('answers %s with %i', async (_, status, headers) => {
+    expect((await post(await headers(), 'tools/list')).status).toBe(status)
+  })
+
+  it('refuses a read-only agent an edit tool without running it', async () => {
+    const { token } = await agentToken(['view'])
+    const result = await tool(token, 'create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ text: 'create_pictures edits the project, which this connection may not do.' }],
+    })
+  })
+
+  it('does not delete for an agent while no page is open to ask the person', { timeout: 20_000 }, async () => {
+    const { token } = await agentToken(['view', 'edit', 'run'])
+    const item = await pictureFor(token, '无人可问')
+    const result = await tool(token, 'delete_items', { items: [item] }, '2026-07-28')
+    expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('No page is open') as string }] })
+    expect((await tool(token, 'find_items', { text: '无人可问' })).content[0]!.text).toContain(item)
+  })
+
+  it(
+    'ends a call under way when its token is revoked, withdrawing its question, and refuses the token from then on',
+    { timeout: 20_000 },
+    async () => {
+      const { principal, token } = await agentToken(['view', 'edit'])
+      const item = await pictureFor(token, '吊销')
+      const page = await openStream('tab-mcp')
+      try {
+        // Of 2026-07-28, whose calls the SDK stops only by the request's signal, unlike 2025-11-25 ones, which also stop
+        // when their event stream is cut. Caught at once: the connection is cut while the revocation is being answered.
+        const deleting = tool(token, 'delete_items', { items: [item] }, '2026-07-28').then(
+          () => 'answered',
+          () => 'cut off',
+        )
+        await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
+        expect((await call('revokeDevice', principal.id)).status).toBe(200)
+        expect(await deleting).toBe('cut off')
+        await page.next<PendingAsk[]>('asks', (list) => list.length === 0)
+        expect((await post({ authorization: `Bearer ${token}` }, 'tools/list')).status).toBe(401)
+      } finally {
+        await page.close()
+      }
+    },
+  )
 })
 
 describe('pairing a device', () => {

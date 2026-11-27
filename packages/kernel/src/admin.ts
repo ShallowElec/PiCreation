@@ -22,11 +22,14 @@ const KERNEL_FILE = 'kernel.json'
 /** A loopback peer, IPv4 (also as an IPv4-mapped IPv6 address) or IPv6. */
 const LOOPBACK = /^(?:(?:::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}|::1)$/
 
+/** Whether `peer`, a socket's remote address, is this machine. */
+export const isLoopback = (peer: string | undefined): boolean => peer !== undefined && LOOPBACK.test(peer)
+
 export const adminSecret = () => randomBytes(32).toString('base64url')
 
 /** Whether a request from `peer` with the header `authorization` may use the admin channel whose secret is `secret`. */
 export function acceptsAdmin(peer: string | undefined, authorization: string | undefined, secret: string): boolean {
-  if (!peer || !LOOPBACK.test(peer)) return false
+  if (!isLoopback(peer)) return false
   const given = Buffer.from(authorization?.match(/^Admin (.+)$/)?.[1] ?? '')
   const expected = Buffer.from(secret)
   return given.length === expected.length && timingSafeEqual(given, expected)
