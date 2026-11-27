@@ -6,7 +6,7 @@
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { nodeRect, readImage, stillOf } from '@picreation/kernel/shared/image'
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import type { Navigation } from '../canvas/navigation'
 import { search, type Hit } from '../canvas/search'
 import * as icon from '../icons'
@@ -47,7 +47,10 @@ export function SearchPanel({
   const doc = useStore(store, (s) => s.doc)
   const hits = useSearchHits(store)
   const [chosen, setChosen] = useState(0)
+  const chosenHit = useRef<HTMLButtonElement>(null)
   useEffect(() => field.current?.focus(), [field])
+  // The list scrolls, and only fits some of its hits: the one Enter glides to stays in view.
+  useEffect(() => chosenHit.current?.scrollIntoView({ block: 'nearest' }), [chosen])
   // Closed, it lets every picture back.
   useEffect(() => () => store.set({ search: '' }), [store])
   const shown = hits?.slice(0, SHOWN) ?? []
@@ -102,6 +105,7 @@ export function SearchPanel({
               return (
                 <button
                   key={hit.node}
+                  ref={i === chosen ? chosenHit : undefined}
                   className={`item hit${i === chosen ? ' on' : ''}`}
                   onClick={() => {
                     setChosen(i)
