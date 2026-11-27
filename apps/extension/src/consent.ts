@@ -1,6 +1,6 @@
 /**
- * Handing the user's login on a site to the kernel, which the user decides site by site. The kernel may run on another
- * machine, so the cookies leave the browser only after the user said 交给 for that site, and only the cookies of the
+ * Handing the user's login on a site to the kernel, which the user decides site by site, for the kernel's address the
+ * question names. The kernel may run on another machine, so the cookies leave the browser only after the user said 交给 for that site, and only the cookies of the
  * site's own hosts: never those of the hosts it signs in through, nor any other site's. The extension holds the
  * `cookies` permission and the site's hosts only while a decision to give is remembered, or for the one download the
  * user agreed to.
@@ -9,11 +9,15 @@ import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 
 export type Site = Pick<SiteShellRule, 'id' | 'name' | 'hosts'>
 
-/** What the user said about handing over the login on a site, kept until taken back on the options page. */
+/**
+ * What the user said about handing over the login on a site to the kernel at `kernel`, the address the question named,
+ * kept until taken back on the options page.
+ */
 export interface Decision {
   site: string
   name: string
   hosts: string[]
+  kernel: string
   give: boolean
 }
 
@@ -28,18 +32,22 @@ export async function decisions(): Promise<Record<string, Decision>> {
 }
 
 /**
- * The decision remembered for `site`. A decision to give whose permission the user took away in the browser's own
- * settings counts as none, so the question comes again rather than a download going without the login it was meant to.
+ * The decision remembered for `site` and the kernel at `kernel`. One made for another kernel counts as none, as the
+ * user agreed to hand the login to the address the question named, not to whichever kernel the extension pairs with
+ * later. A decision to give whose permission the user took away in the browser's own settings counts as none too, so
+ * the question comes again rather than a download going without the login it was meant to.
  */
-export async function remembered(site: Site): Promise<Decision | undefined> {
+export async function remembered(site: Site, kernel: string): Promise<Decision | undefined> {
   const decision = (await decisions())[site.id]
-  if (!decision?.give) return decision
+  if (decision?.kernel !== kernel) return undefined
+  if (!decision.give) return decision
   return (await chrome.permissions.contains({ permissions: ['cookies'], origins: origins(decision.hosts) })) ? decision : undefined
 }
 
-export async function remember(site: Site, give: boolean): Promise<void> {
+export async function remember(site: Site, kernel: string, give: boolean): Promise<void> {
   const kept = await decisions()
-  await chrome.storage.local.set({ [DECISIONS]: { ...kept, [site.id]: { site: site.id, name: site.name, hosts: site.hosts, give } } })
+  const decision: Decision = { site: site.id, name: site.name, hosts: site.hosts, kernel, give }
+  await chrome.storage.local.set({ [DECISIONS]: { ...kept, [site.id]: decision } })
 }
 
 /**

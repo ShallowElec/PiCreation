@@ -103,11 +103,19 @@ it.each([
 })
 
 it.each([
-  { name: 'queued, with the login the user gave the site', give: true, refuse: false, cookie: 'session=l1', cancelled: [3] },
-  { name: 'refused, with no login the user did not give', give: undefined, refuse: true, cookie: undefined, cancelled: [] },
+  { name: 'queued, with the login the user gave the site', give: true, to: KERNEL, refuse: false, cookie: 'session=l1', cancelled: [3] },
+  {
+    name: 'queued, with no login the user gave another kernel',
+    give: true,
+    to: 'http://192.168.1.9:47600',
+    refuse: false,
+    cookie: undefined,
+    cancelled: [3],
+  },
+  { name: 'refused, with no login the user did not give', give: undefined, to: KERNEL, refuse: true, cookie: undefined, cancelled: [] },
 ])('hands a taken-over download to the kernel and cancels it in the browser once $name', async (row) => {
   items = [download()]
-  if (row.give) await remember(LIBLIB, row.give)
+  if (row.give) await remember(LIBLIB, row.to, row.give)
   refuse = row.refuse
 
   on.clicked?.('take-over:3')

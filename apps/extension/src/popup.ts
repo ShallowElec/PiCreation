@@ -80,13 +80,13 @@ export async function opened(): Promise<View> {
     const step = await lookUp(paired, tab.id, rule, page)
     if ('offer' in step) {
       if (!step.offer.files.length && !step.offer.groups.length) return { kind: 'note', text: '这个模型页没有可下载的文件' }
-      const login = (await remembered(rule))?.give
+      const login = (await remembered(rule, paired.address))?.give
       return { kind: 'offer', offer: step.offer, site: rule, kernel: paired.address, ...(login === undefined ? {} : { login }) }
     }
     // A site with no API that describes its models hands over only the downloads it starts itself.
     if ('capture' in step) {
       const watching = await chrome.permissions.contains({ permissions: WATCH_DOWNLOADS })
-      return watching && (await remembered(rule))
+      return watching && (await remembered(rule, paired.address))
         ? { kind: 'note', text: TAKING_OVER }
         : { kind: 'capture', site: rule, kernel: paired.address }
     }
@@ -141,11 +141,11 @@ export async function answer(view: ConsentView, give: boolean, keep: boolean): P
   const { site } = view.offer
   const offer: OfferView = { ...view.offer, ...(keep ? { login: give } : {}) }
   if (!asked) {
-    if (keep) await remember(site, false)
+    if (keep) await remember(site, view.offer.kernel, false)
     return send(offer, view.choice)
   }
   if (!(await asked)) return { ...view.offer, note: `浏览器没有允许读取 ${hostsOf(site)} 的登录信息，没有加入下载队列` }
-  if (keep) await remember(site, true)
+  if (keep) await remember(site, view.offer.kernel, true)
   return send(offer, view.choice, async () => {
     try {
       return await loginOn(site)
@@ -163,7 +163,7 @@ export async function answer(view: ConsentView, give: boolean, keep: boolean): P
 export async function takeOver(view: CaptureView, give: boolean): Promise<View> {
   const asked = give ? askForLogin(view.site, WATCH_DOWNLOADS) : chrome.permissions.request({ permissions: WATCH_DOWNLOADS })
   if (!(await asked)) return { ...view, note: '浏览器没有允许扩展接管下载' }
-  await remember(view.site, give)
+  await remember(view.site, view.kernel, give)
   return { kind: 'note', text: TAKING_OVER }
 }
 

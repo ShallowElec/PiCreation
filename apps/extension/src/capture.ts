@@ -69,7 +69,7 @@ async function accept(notification: string): Promise<void> {
     await tell(outcome, '没有交给 PiCreation', '这次下载已经结束，或者不再能改用 PiCreation 下载')
     return
   }
-  const cookie = (await remembered(taken.site))?.give ? await loginOn(taken.site) : undefined
+  const cookie = (await remembered(taken.site, taken.paired.address))?.give ? await loginOn(taken.site) : undefined
   try {
     await kernel(taken.paired).captureDownload({ ...taken.request, ...(cookie ? { cookie } : {}) })
   } catch (error) {

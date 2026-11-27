@@ -1,7 +1,7 @@
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { decisions, remember, revoke } from './consent'
-import { answer, type ConsentView, type OfferView, opened, pick, type View } from './popup'
+import { answer, type ConsentView, type OfferView, opened, pairWith, pick, type View } from './popup'
 
 const KERNEL = 'http://192.168.1.5:47600'
 const CIVITAI: SiteShellRule = {
@@ -83,8 +83,9 @@ beforeEach(() => {
     },
   })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
-    const [first] = JSON.parse(String(init.body)) as [unknown]
     const path = new URL(input).pathname
+    if (path === '/pair') return Response.json({ token: 'pc_ext_other', expiresAt: null })
+    const [first] = JSON.parse(String(init.body)) as [unknown]
     if (path === '/rpc/siteRules') return Response.json([CIVITAI, HF])
     if (path === '/rpc/siteStep') {
       const rule = tabUrl.includes('civitai') ? CIVITAI : HF
@@ -114,6 +115,16 @@ it('asks before sending cookies and remembers the choice per site', async () => 
 
   tabUrl = 'https://huggingface.co/stabilityai/sdxl'
   expect(await pick(asOffer(await opened()), FILE)).toMatchObject({ kind: 'consent' })
+})
+
+it('asks again, and sends no cookie, once paired with another kernel', async () => {
+  await answer((await pick(asOffer(await opened()), FILE)) as ConsentView, true, true)
+
+  const other = asOffer(await pairWith('http://192.168.1.9:47600', '123456'))
+
+  expect(other.login).toBeUndefined()
+  expect(await pick(other, FILE)).toMatchObject({ kind: 'consent', offer: { kernel: 'http://192.168.1.9:47600' } })
+  expect(downloads.map((d) => d.cookie)).toEqual(['session=s1; cf_clearance=c1'])
 })
 
 it('sends only cookies of the site’s own hosts', async () => {
@@ -146,8 +157,8 @@ it('sends no cookie when the user refuses, and asks no permission for it', async
 
 it('revoking removes the permission', async () => {
   granted = new Set(['cookies', 'https://*.civitai.com/*', 'https://*.huggingface.co/*'])
-  await remember(CIVITAI, true)
-  await remember(HF, true)
+  await remember(CIVITAI, KERNEL, true)
+  await remember(HF, KERNEL, true)
 
   await revoke('civitai')
   expect([...granted]).toEqual(['cookies', 'https://*.huggingface.co/*'])

@@ -8,7 +8,7 @@ export async function mount(root: HTMLElement): Promise<void> {
   const rows = Object.values(await decisions()).map((decision) => {
     const row = document.createElement('li')
     const said = document.createElement('span')
-    said.textContent = `${decision.name}（${decision.hosts.join('、')}）：${decision.give ? '交给登录信息' : '不交登录信息'}`
+    said.textContent = `${decision.name}（${decision.hosts.join('、')}）：登录信息${decision.give ? '交给' : '不交给'} ${decision.kernel}`
     const undo = document.createElement('button')
     undo.textContent = '撤回'
     undo.addEventListener('click', () => void revoke(decision.site).then(() => mount(root)))
