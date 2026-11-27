@@ -154,6 +154,36 @@ test('double-clicking a picture edits it on its own: a step on its timeline runs
   }
 })
 
+test('dragging a step card before another reorders the steps and undo puts them back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.veil')).toHaveCount(0)
+    await picture.dblclick()
+    for (const name of ['放大', '裁剪和调色', '扩图']) {
+      await window.locator('.timeline .chip').click()
+      await window.getByRole('menuitemradio', { name }).click()
+    }
+    const names = window.locator('.timeline-steps .step-card:not(.base) .step-name')
+    await expect(names).toHaveText(['放大', '裁剪和调色', '扩图'])
+    const faces = window.locator('.timeline-steps .step-face')
+    const third = await faces.nth(2).boundingBox()
+    const first = await faces.nth(0).boundingBox()
+    if (!third || !first) throw new Error('the cards are not on screen')
+    await window.mouse.move(third.x + third.width / 2, third.y + third.height / 2)
+    await window.mouse.down()
+    await window.mouse.move(first.x + first.width / 4, first.y + first.height / 2, { steps: 8 })
+    await window.mouse.up()
+    await expect(names).toHaveText(['扩图', '放大', '裁剪和调色'])
+    await window.keyboard.press('Control+z')
+    await expect(names).toHaveText(['放大', '裁剪和调色', '扩图'])
+  } finally {
+    await app.close()
+  }
+})
+
 test('undo brings back a deleted picture', async () => {
   const app = await launch()
   try {

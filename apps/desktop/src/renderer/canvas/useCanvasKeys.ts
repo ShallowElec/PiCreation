@@ -135,6 +135,10 @@ interface KeyTargets {
   runPicture(id: string): void
   openDepth(id: string): void
   variant(id: string): void
+  /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
+  moveStep(by: -1 | 1): void
+  /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
+  holdCompare(held: boolean): void
   compare(): void
   group(): void
   tidy(): void
@@ -160,6 +164,22 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       layerDown: () => view.open && focusLayer(view.open.layer + 1),
       layerUp: () => view.open && focusLayer(view.open.layer - 1),
       runOpen: () => view.open && t.runPicture(view.open.node),
+      stepEarlier: () => t.moveStep(-1),
+      stepLater: () => t.moveStep(1),
+      compareStep: (e) => {
+        // Held keys repeat; the hold began with the first press and ends when the key comes up, or the window loses the
+        // keys and with them the release.
+        if (e.repeat) return
+        t.holdCompare(true)
+        const up = (u: KeyboardEvent) => u.code === e.code && release()
+        const release = () => {
+          window.removeEventListener('keyup', up)
+          window.removeEventListener('blur', release)
+          t.holdCompare(false)
+        }
+        window.addEventListener('keyup', up)
+        window.addEventListener('blur', release)
+      },
       remove: () => {
         if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.remove([...selected])

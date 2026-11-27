@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fit, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
+import { fit, fitInto, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
 
 describe('zoomAt', () => {
   it('keeps the world point under the cursor where it is', () => {
@@ -82,5 +82,27 @@ describe('worldTransform', () => {
     expect(worldTransform(cam, { w: 1600, h: 1000 }, { rect, depth: 0, focus: 1, count: 5 })).toBe(
       worldTransform(cam, { w: 1600, h: 1000 }),
     )
+  })
+})
+
+describe('fitInto', () => {
+  // A landscape picture in edit mode's area: the window less the timeline below and the step's settings beside it.
+  const picture = { x: 100, y: 50, w: 400, h: 300 }
+  const area = { x: 380, y: 40, w: 1160, h: 868 }
+  const inside = (cam: ReturnType<typeof fitInto>, x: number, y: number) => {
+    const p = toScreen(cam, { x, y })
+    return p.x >= area.x - 1e-6 && p.x <= area.x + area.w + 1e-6 && p.y >= area.y - 1e-6 && p.y <= area.y + area.h + 1e-6
+  }
+
+  it.each([
+    ['right', { left: 0, top: 0, right: 200, bottom: 0 }],
+    ['left', { left: 200, top: 0, right: 0, bottom: 0 }],
+    ['top', { left: 0, top: 150, right: 0, bottom: 0 }],
+    ['bottom', { left: 0, top: 0, right: 0, bottom: 150 }],
+  ])('a pad grown to the %s keeps the whole frame in view', (_, border) => {
+    const cam = fitInto(picture, area, border)
+    const [x0, y0] = [picture.x - border.left, picture.y - border.top]
+    const [x1, y1] = [picture.x + picture.w + border.right, picture.y + picture.h + border.bottom]
+    expect([inside(cam, x0, y0), inside(cam, x1, y0), inside(cam, x0, y1), inside(cam, x1, y1)]).toEqual([true, true, true, true])
   })
 })

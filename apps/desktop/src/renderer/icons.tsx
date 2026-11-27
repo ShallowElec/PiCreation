@@ -250,6 +250,14 @@ export const Compare = () => (
   </Icon>
 )
 
+/** Before and after: one picture split down the middle, one half as it was. */
+export const BeforeAfter = () => (
+  <Icon>
+    <rect x="4" y="5" width="16" height="14" rx="2" />
+    <path d="M12 5v14M12 5h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6z" fill="currentColor" />
+  </Icon>
+)
+
 /** Out of the app: an arrow rising out of a tray. */
 export const Export = () => (
   <Icon>
