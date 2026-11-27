@@ -73,22 +73,36 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
   const [picks, setPicks] = useState<Record<string, act.ModelPick[]>>({})
-  const runModels = useCallback(
-    async (id: string, others: act.ModelPick[]) => {
+  // Counts the drafts started and the selection's changes. What is made comes back from the kernel a moment after it is
+  // asked for; by then the person may have started another draft or selected something else, which it must not undo.
+  const moves = useRef(0)
+  useEffect(() => {
+    moves.current += 1
+  }, [selection])
+  /** Selects `ids` unless a draft has started or the selection changed since `mark` was read from `moves`. */
+  const selectUnmoved = useCallback(
+    (mark: number, ids: string[]) => {
+      if (moves.current === mark) setSelection(new Set(ids))
+    },
+    [setSelection],
+  )
+  const withModels = useCallback(
+    async (id: string, others: act.ModelPick[], mark: number) => {
       const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
       const ids = await act.runWithModels(store, id, others)
       if (!ids.length) {
         // Nothing ran: the picture stays selected with its picks, as a new picture's draft had them, to try again.
         setPicks((p) => ({ ...p, [id]: others }))
-        setSelection(new Set([id]))
+        selectUnmoved(mark, [id])
         return
       }
       setPicks((p) => Object.fromEntries(Object.entries(p).filter(([key]) => key !== id)))
-      setSelection(new Set(ids))
+      selectUnmoved(mark, ids)
       if (ids.length > 1) setAwaiting({ ids, before: ids.map((i) => (i === id ? before : 0)), seen: new Set() })
     },
-    [store, setSelection],
+    [store, selectUnmoved],
   )
+  const runModels = useCallback((id: string, others: act.ModelPick[]) => withModels(id, others, moves.current), [withModels])
   const runPicture = (id: string) => {
     const recipe = readImage(store.state.doc.nodes[id])?.recipe
     const taking = inputEdges(store.state.doc, id).map((e) => e.role)
@@ -118,14 +132,17 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }
       setDraft(null)
       const several = start && others.length > 0
+      const mark = moves.current
       const id = await act.createPicture(store, d, start && !several)
-      if (id && several) await runModels(id, others)
-      else if (id) setSelection(new Set([id]))
+      if (id && several) await withModels(id, others, mark)
+      else if (id) selectUnmoved(mark, [id])
     },
-    [store, setDraft, runModels, setSelection],
+    [store, setDraft, withModels, selectUnmoved],
   )
   const startDraft = useCallback(
     (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store)) => {
+      // Counted here too: with nothing selected already, selecting nothing is no change for the effect above to count.
+      moves.current += 1
       setSelection(NOTHING)
       setDraft({ at, recipe, inputs })
     },
