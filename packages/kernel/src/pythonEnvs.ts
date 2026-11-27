@@ -271,7 +271,14 @@ export class PythonEnvs {
       env.spec = spec
       env.project = join(pluginDir, spec.project)
       this.#envs.set(key, env)
-      await this.#scan(env)
+      // Work under way knows best which directories there are; a new lock is all a second look could add.
+      if (env.pending) env.lock = await this.#lockOf(env)
+      else {
+        // In the queue, so an install asked for meanwhile does not start a directory this look takes as unfinished.
+        const scan = env.queue.then(() => this.#scan(env))
+        env.queue = scan.catch(() => undefined)
+        await scan
+      }
     }
     this.#emit()
   }
@@ -312,21 +319,27 @@ export class PythonEnvs {
     return this.#reading
   }
 
+  async #lockOf(env: Env): Promise<string> {
+    return sha256(await readFile(join(env.project, 'uv.lock')))
+  }
+
   async #scan(env: Env): Promise<void> {
     const folder = this.#folder(env)
-    env.lock = sha256(await readFile(join(env.project, 'uv.lock')))
-    env.pointer = (await readJson<Pointer>(this.#pointerFile(env))) ?? {}
-    env.markers.clear()
-    env.lost.clear()
+    const lock = await this.#lockOf(env)
+    const pointer = (await readJson<Pointer>(this.#pointerFile(env))) ?? {}
+    const markers = new Map<string, Marker>()
+    const lost = new Set<string>()
     for (const name of await entries(folder)) {
-      if (!isEnvDir(env.spec.id, name) || name === env.job?.dir) continue
+      if (!isEnvDir(env.spec.id, name)) continue
       const marker = await readJson<Marker>(join(folder, name, MARKER))
       if (!marker) await rm(join(folder, name), { recursive: true, force: true })
-      else if (name === env.pointer.active || name === env.pointer.previous) {
-        env.markers.set(name, marker)
-        if (!(await exists(marker.interpreter))) env.lost.add(name)
+      else if (name === pointer.active || name === pointer.previous) {
+        markers.set(name, marker)
+        if (!(await exists(marker.interpreter))) lost.add(name)
       }
     }
+    // All at once after the last wait: a plugin asking for its Python meanwhile is given the one it had, not none.
+    Object.assign(env, { lock, pointer, markers, lost })
   }
 
   list(): EnvInfo[] {

@@ -234,6 +234,47 @@ it('rolls back to the previous ready environment', async () => {
   expect(state(envs)).toBe('ready')
 })
 
+it('keeps giving a ready environment its Python while the plugins are read again during another install', async () => {
+  const options: NonNullable<Parameters<typeof make>[0]> = {}
+  const { envs } = make(options)
+  const both = () => envs.declare(PLUGIN, [SPEC, { ...SPEC, id: 'other' }], join(home, 'plugin'))
+  await both()
+  await envs.install(PLUGIN, 'diffusers')
+  const ready = envs.python(PLUGIN, 'diffusers')
+  const seen = new Set<string | null>()
+  // Every state the install reports is heard by the plugins, which tell a plugin whose Python changed.
+  options.changed = () => seen.add(envs.python(PLUGIN, 'diffusers'))
+  options.hang = true
+  let started!: () => void
+  const downloading = new Promise<void>((resolve) => (started = resolve))
+  options.started = (child) => child.stderr!.once('data', () => started())
+  const installing = envs.install(PLUGIN, 'other')
+  await downloading
+  let read = false
+  const reading = both().finally(() => (read = true))
+  // Looks once per turn of the event loop while the read waits on the disk.
+  while (!read) {
+    seen.add(envs.python(PLUGIN, 'diffusers'))
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  await reading
+  envs.cancel(PLUGIN, 'other')
+  await installing
+  expect([...seen]).toEqual([ready])
+})
+
+it('keeps a rollback that a read of the plugins overlaps', async () => {
+  const { envs, declare } = make()
+  await declare()
+  await envs.install(PLUGIN, 'diffusers')
+  const before = envs.python(PLUGIN, 'diffusers')
+  await appendFile(join(home, 'plugin/python/uv.lock'), '\n')
+  await declare()
+  await envs.install(PLUGIN, 'diffusers')
+  await Promise.all([envs.rollback(PLUGIN, 'diffusers'), declare()])
+  expect(envs.python(PLUGIN, 'diffusers')).toBe(before)
+})
+
 it('leaves no environment behind when an install is cancelled', async () => {
   let started!: () => void
   const downloading = new Promise<void>((resolve) => (started = resolve))
