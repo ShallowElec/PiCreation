@@ -90,11 +90,9 @@ interface Job {
   need(id: ComponentId): Promise<string>
 }
 
+/** One of the app's runtimes; its name and purpose are the app manifest's `components`. */
 export interface Runtime {
   id: ComponentId
-  name: string
-  /** What it is for, in words for the user. */
-  purpose: string
   /** Found on the machine, not downloaded by the app. */
   system(): Promise<Found | null>
   /** Downloaded by the app earlier. */
@@ -161,8 +159,6 @@ function uv(m: Machine, root: string, net: RuntimeNet): Runtime {
   }
   return {
     id: 'uv',
-    name: 'uv',
-    purpose: 'Python 及其软件包的安装工具，基于 Python 的插件需要此组件。',
     dir,
     async system() {
       const path = await onPath(m, 'uv')
@@ -197,7 +193,8 @@ function uv(m: Machine, root: string, net: RuntimeNet): Runtime {
   }
 }
 
-const MIN_PYTHON = [3, 10]
+/** The oldest Python the app takes, as major and minor. */
+export const MIN_PYTHON = [3, 10]
 const pythonVersion = (text: string | null) => /Python (\d+)\.(\d+)\.(\d+)/.exec(text ?? '')
 const recentEnough = (v: RegExpExecArray | null) =>
   !!v && (Number(v[1]) > MIN_PYTHON[0]! || (Number(v[1]) === MIN_PYTHON[0] && Number(v[2]) >= MIN_PYTHON[1]!))
@@ -212,8 +209,6 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
   }
   return {
     id: 'python',
-    name: 'Python',
-    purpose: `运行基于 Python 的插件与工具，需要 ${MIN_PYTHON.join('.')} 或更高版本。`,
     dir,
     async system() {
       // uv knows the Pythons it and the system installed; the plain names on PATH are the next best guess.
@@ -249,8 +244,6 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
  */
 const CUDA_LIBRARIES: {
   id: ComponentId
-  name: string
-  purpose: string
   major: 12 | 13
   pypi: string
   file: { linux: string; win32: string }
@@ -262,32 +255,24 @@ const CUDA_LIBRARIES: {
 }[] = [
   {
     id: 'cuda-12',
-    name: 'CUDA 12 · cuBLAS',
-    purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。',
     major: 12,
     pypi: 'nvidia-cublas-cu12',
     file: { linux: 'libcublasLt.so.12', win32: 'cublasLt64_12.dll' },
   },
   {
     id: 'cuda-13',
-    name: 'CUDA 13 · cuBLAS',
-    purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。',
     major: 13,
     pypi: 'nvidia-cublas',
     file: { linux: 'libcublasLt.so.13', win32: 'cublasLt64_13.dll' },
   },
   {
     id: 'cudart-12',
-    name: 'CUDA 12 · cudart',
-    purpose: 'CUDA 运行库，不自带 CUDA 运行库的引擎需要此组件。',
     major: 12,
     pypi: 'nvidia-cuda-runtime-cu12',
     file: { linux: 'libcudart.so.12', win32: 'cudart64_12.dll' },
   },
   {
     id: 'cudnn-12',
-    name: 'CUDA 12 · cuDNN',
-    purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要此组件。',
     major: 12,
     pypi: 'nvidia-cudnn-cu12',
     file: { linux: 'libcudnn.so.9', win32: 'cudnn64_9.dll' },
@@ -298,8 +283,6 @@ const CUDA_LIBRARIES: {
   },
   {
     id: 'cudnn-13',
-    name: 'CUDA 13 · cuDNN',
-    purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要此组件。',
     major: 13,
     pypi: 'nvidia-cudnn-cu13',
     file: { linux: 'libcudnn.so.9', win32: 'cudnn64_9.dll' },
@@ -375,8 +358,6 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
   }
   return {
     id: row.id,
-    name: row.name,
-    purpose: row.purpose,
     dir,
     async unusable() {
       // A driver that does not answer in time cannot be used either; its message says to try again.

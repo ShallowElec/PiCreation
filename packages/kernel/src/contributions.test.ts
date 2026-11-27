@@ -22,11 +22,18 @@ describe('Contributions', () => {
     expect(index.list('backends', { enabled: true })).toEqual([])
   })
 
-  it('refuses a backend id another enabled plugin declared', () => {
+  it.each<['backends' | 'components', Contributes, string]>([
+    ['backends', fal, 'backend fal'],
+    ['components', { components: [{ id: 'fal', name: 'FAL', purpose: '测试。' }] }, 'component fal'],
+  ])('refuses one of %s whose id another enabled plugin declared', (kind, contributes, what) => {
     const index = new Contributions(APP_MANIFEST, () => {})
-    const problems = index.rebuild([plugin('acme.fal', fal), plugin('other.fal', fal), plugin('off.fal', fal, false)])
-    expect(problems).toEqual([{ plugin: 'other.fal', reason: 'backend fal is already declared by acme.fal' }])
-    expect(index.list('backends').map((b) => b.plugin)).toEqual(['acme.fal', 'off.fal'])
+    const problems = index.rebuild([
+      plugin('acme.fal', contributes),
+      plugin('other.fal', contributes),
+      plugin('off.fal', contributes, false),
+    ])
+    expect(problems).toEqual([{ plugin: 'other.fal', reason: `${what} is already declared by acme.fal` }])
+    expect(index.list(kind).flatMap((e) => (e.builtIn ? [] : [e.plugin]))).toEqual(['acme.fal', 'off.fal'])
   })
 
   it('puts the app’s own contributions first, so no plugin takes an id the app declares', () => {

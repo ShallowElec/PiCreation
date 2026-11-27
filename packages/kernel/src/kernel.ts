@@ -237,7 +237,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
-  const components = new Components(join(dataDir, 'components'), network, (list) => emit('components', list), thisMachine, gpu)
+  const components = new Components(
+    join(dataDir, 'components'),
+    network,
+    (list) => emit('components', list),
+    () => contributions.list('components', { enabled: true }),
+    thisMachine,
+    gpu,
+  )
   // The uv cache sits by the environments on one disk, so uv links each package into every environment that has it.
   const envs = new PythonEnvs({
     root: join(dataDir, 'envs'),

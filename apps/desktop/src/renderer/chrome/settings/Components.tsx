@@ -1,4 +1,5 @@
 import type { ComponentInfo } from '@picreation/kernel/shared/api'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
 import { EnvRows } from './EnvRows'
@@ -64,17 +65,23 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
 }
 
 /**
- * What the local runtimes run on: who holds the GPU, the Python environments plugins declare, and the runtimes the
- * app provides in two groups, tools for Python and NVIDIA's CUDA libraries.
+ * What the local runtimes run on: who holds the GPU, the Python environments plugins declare, the runtimes the app
+ * provides in two groups, tools for Python and NVIDIA's CUDA libraries, and then those of each plugin under its name.
  */
 export function ComponentList({ store }: { store: Store }) {
   const components = useStore(store, (s) => s.components)
   const gpu = useStore(store, (s) => s.gpu)
   const envs = useStore(store, (s) => s.envs)
   const plugins = useStore(store, (s) => s.plugins.plugins)
+  const app = components.filter((c) => c.owner === APP)
+  const owners = [...new Set(components.map((c) => c.owner))].filter((owner) => owner !== APP)
   const groups = [
-    { label: 'Python 工具', list: components.filter((c) => c.id === 'uv' || c.id === 'python') },
-    { label: 'CUDA 库', list: components.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
+    { label: 'Python 工具', list: app.filter((c) => c.id === 'uv' || c.id === 'python') },
+    { label: 'CUDA 库', list: app.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
+    ...owners.map((owner) => ({
+      label: `插件「${plugins.find((p) => p.id === owner)?.name ?? owner}」`,
+      list: components.filter((c) => c.owner === owner),
+    })),
   ]
   return (
     <>

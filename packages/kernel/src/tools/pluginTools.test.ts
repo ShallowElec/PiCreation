@@ -365,6 +365,7 @@ describe('a plugin tool through the plugin host', () => {
         importers: [],
         commands: [],
         agentTools: [tool!.id],
+        components: [],
         env: [],
       },
       'Test',

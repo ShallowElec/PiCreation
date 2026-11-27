@@ -247,6 +247,7 @@ export class PluginManager {
       tell: (plugin, topic, payload) => this.#hosts.get(plugin)?.event(topic, payload),
       ask: options.ask,
       name: (plugin) => this.name(plugin),
+      invoke: (plugin, target, method, args, invokeOptions) => this.invoke(plugin, target, method, args, invokeOptions),
       declares: (plugin, backend) => this.#declared.some((d) => d.id === backend && d.plugin === plugin),
     })
     this.#api = api
@@ -533,6 +534,10 @@ export class PluginManager {
           .list('agentTools', { enabled: true })
           .filter((t) => t.plugin === id)
           .map((t) => t.id),
+        components: contributions
+          .list('components', { enabled: true })
+          .filter((c) => c.plugin === id)
+          .map((c) => c.id),
         env: contributions.capabilitiesOf(id).env?.names ?? [],
       }
       this.#hosts.set(id, new PluginHost(plugin, name, this.#events))

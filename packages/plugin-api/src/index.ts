@@ -75,7 +75,17 @@ export type {
 export type { DocumentEdge, DocumentNode, DocumentSnapshot, LogLevel, PluginContext, PluginModule } from './plugin'
 export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, Supervised } from './process'
 export type { Json, ProviderHooks } from './provider'
-export type { ComponentId, DownloadOptions, FetchAnswer, FetchInit, GpuDevice, NetDownloadOptions, PluginServices } from './services'
+export type {
+  ComponentFound,
+  ComponentId,
+  DownloadOptions,
+  FetchAnswer,
+  FetchInit,
+  GpuDevice,
+  NetDownloadOptions,
+  PluginRuntime,
+  PluginServices,
+} from './services'
 export type { SiteFileDraft, SiteHook, SiteOfferDraft, SitePageMatch } from './sites'
 export type { PluginComponentProps, PluginUiApi } from './ui'
 export { when, type When, type WhenContext } from './when'

@@ -124,7 +124,14 @@ export function activate(context) {
 async function start(
   sources = BACKENDS,
   options: Partial<PluginManagerOptions> = {},
-): Promise<{ plugins: PluginManager; calls: BackendCalls; logs: Logs; events: PluginEvent[]; catalog: PluginCatalog }> {
+): Promise<{
+  plugins: PluginManager
+  calls: BackendCalls
+  logs: Logs
+  events: PluginEvent[]
+  catalog: PluginCatalog
+  components: Components
+}> {
   for (const [name, source] of Object.entries(sources)) {
     await mkdir(join(dir, 'plugins', name), { recursive: true })
     const manifest = {
@@ -139,7 +146,9 @@ async function start(
           ? { backends: [{ id: name, name }] }
           : name === 'keys'
             ? { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
-            : {},
+            : name === 'ffmpeg'
+              ? { components: [{ id: 'ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }] }
+              : {},
       ...(name === 'proc' ? { capabilities: { process: { reason: '运行测试程序' } } } : {}),
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
@@ -158,7 +167,12 @@ async function start(
   const events: PluginEvent[] = []
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const net = new Net({ rules: async () => ({ upstreams: [], mirrors: [], problems: [] }), settings: () => DEFAULT_NET, error: () => {} })
-  const components = new Components(join(data, 'components'), net, () => {})
+  const components = new Components(
+    join(data, 'components'),
+    net,
+    () => {},
+    () => contributions.list('components', { enabled: true }),
+  )
   const catalog = new PluginCatalog({
     file: join(data, 'catalog.json'),
     source: join(dir, 'published', 'catalog.json'),
@@ -220,7 +234,7 @@ async function start(
   await plugins.load()
   const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
   await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
-  return { plugins, calls: attach.mock.lastCall![1], logs, events, catalog }
+  return { plugins, calls: attach.mock.lastCall![1], logs, events, catalog, components }
 }
 
 const CATALOG_KEY = generateKeyPairSync('ed25519')
@@ -357,6 +371,32 @@ describe('PluginManager', () => {
     const pid = await program()
     await expect(plugins!.pluginCall('test.proc', 'crash', [])).rejects.toThrow('插件进程意外退出')
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false)
+  })
+
+  it('a plugin’s component is listed with its owner, installs through its process, and is gone once it is off', async () => {
+    // Its download is an empty file in its data folder, there once installed.
+    const FFMPEG = `import { access, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+export function activate(context) {
+  const path = join(context.dataDir, 'ffmpeg')
+  context.components.provide('ffmpeg', {
+    system: async () => null,
+    ours: () => access(path).then(() => ({ path, version: '7.1' }), () => null),
+    install: async ({ progress }) => {
+      progress(0, 1)
+      await writeFile(path, '')
+    },
+    remove: async () => {},
+  })
+}`
+    const { plugins, components } = await start({ ffmpeg: FFMPEG })
+    await expect.poll(() => components.list().at(-1)).toMatchObject({ id: 'ffmpeg', owner: 'test.ffmpeg', state: 'missing' })
+    const path = join(dir, 'data', 'plugins', 'test.ffmpeg', 'ffmpeg')
+    expect(await components.need('ffmpeg')).toBe(path)
+    expect(components.list().at(-1)).toMatchObject({ state: 'installed', path })
+    await plugins.enable('test.ffmpeg', false)
+    expect(components.list().map((c) => c.id)).not.toContain('ffmpeg')
+    await expect(components.need('ffmpeg')).rejects.toThrow('缺少提供组件「ffmpeg」的插件')
   })
 
   it('a plugin credential and an agent login saved at once both stay in the vault', async () => {
