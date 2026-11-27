@@ -1,9 +1,13 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { createServer } from 'node:https'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import cert from '../fixtures/tls/cert.pem?raw'
+import key from '../fixtures/tls/key.pem?raw'
 import { ToolRegistry } from '../tools/registry'
 import { mcpCommand, NOT_RUNNING, proxyStdio, publishMcp } from './stdio'
 import { agent, testServer } from './testing'
@@ -48,6 +52,8 @@ async function run(fetch: (posted: Posted) => Response | Promise<Response>, line
 }
 
 const request = (id: number, method: string, params: object = {}) => ({ jsonrpc: '2.0', id, method, params })
+/** What Node's `fetch` rejects with when the connection fails with `code`. */
+const failed = (code: string, message: string) => new TypeError('fetch failed', { cause: Object.assign(new Error(message), { code }) })
 const sse = (text: string) => new Response(text, { headers: { 'content-type': 'text/event-stream' } })
 
 describe('picreation-kernel mcp', () => {
@@ -105,6 +111,28 @@ describe('picreation-kernel mcp', () => {
     expect(printed).toEqual([{ jsonrpc: '2.0', id: 3, error: { code: -32000, message: expect.stringContaining('MCP 需要 Agent 令牌') } }])
   })
 
+  it('reaches a kernel on this machine that serves HTTPS with a certificate for another name', async () => {
+    const answer = { jsonrpc: '2.0', id: 1, result: {} }
+    const kernel = createServer({ cert, key }, (_, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`data: ${JSON.stringify(answer)}\n\n`)
+    })
+    await new Promise<void>((resolve) => kernel.listen(0, '127.0.0.1', resolve))
+    try {
+      const input = new PassThrough()
+      input.end(`${JSON.stringify(request(1, 'ping'))}\n`)
+      const printed: unknown[] = []
+      const url = `https://127.0.0.1:${(kernel.address() as AddressInfo).port}/mcp`
+      await mcpCommand(
+        ['--url', url],
+        { PICREATION_MCP_TOKEN: TOKEN },
+        { input, print: (line) => printed.push(JSON.parse(line)), log: () => undefined },
+      )
+      expect(printed).toEqual([answer])
+    } finally {
+      await new Promise((resolve) => kernel.close(resolve))
+    }
+  })
+
   it('names the version initialize agreed on in every later 2025-11-25 request', async () => {
     const input = new PassThrough()
     const versions: (string | null)[] = []
@@ -136,13 +164,28 @@ describe('picreation-kernel mcp', () => {
     [
       'the published kernel does not answer',
       () => ['--url', URL],
-      () => Promise.reject(new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:4100') })),
+      () => Promise.reject(failed('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:4100')),
     ],
   ])('fails saying PiCreation is not running when %s', async (_, args, fetch) => {
     const input = new PassThrough()
     input.end(`${JSON.stringify(request(1, 'tools/list'))}\n`)
     const proxied = mcpCommand(args(dir), { PICREATION_MCP_TOKEN: TOKEN }, { input, print: () => undefined, log: () => undefined, fetch })
     await expect(proxied).rejects.toThrow(NOT_RUNNING)
+  })
+
+  it('fails with the reason, not saying PiCreation is not running, when a kernel answers but the connection is refused', async () => {
+    const input = new PassThrough()
+    input.end(`${JSON.stringify(request(1, 'tools/list'))}\n`)
+    const fetch = () => Promise.reject(failed('ERR_TLS_CERT_ALTNAME_INVALID', "Hostname/IP does not match certificate's altnames"))
+    const proxied = proxyStdio({
+      url: 'https://kernel.example.ts.net/mcp',
+      token: TOKEN,
+      input,
+      print: () => undefined,
+      log: () => undefined,
+      fetch,
+    })
+    await expect(proxied).rejects.toThrow(/^(?!.*找不到).*altnames/)
   })
 
   it('finds the kernel by the address it publishes without its token, readable by this user only and gone at close', async () => {

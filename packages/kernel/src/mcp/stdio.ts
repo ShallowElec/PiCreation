@@ -6,11 +6,13 @@
  * across restarts on a new port, and the token stays in the environment the client keeps.
  */
 import { readFile, rm } from 'node:fs/promises'
+import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Readable } from 'node:stream'
+import { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import { PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server'
+import { isLoopback } from '../admin'
 import { writeAtomic } from '../project'
 
 const MCP_FILE = 'mcp.json'
@@ -85,6 +87,32 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<string>
   }
 }
 
+/** How the proxy posts a message to the kernel; `fetch` is one. */
+type Post = (url: string, init: { method: 'POST'; headers: Record<string, string>; body: string }) => Promise<Response>
+
+/**
+ * Posts over HTTPS without checking the certificate, which names the machine on its network, never 127.0.0.1: on
+ * loopback the address in `mcp.json`, which only this user can read, is what says the kernel is there, as it is over
+ * HTTP. The global `fetch` cannot skip the check for one request.
+ */
+const postUnchecked: Post = (url, { method, headers, body }) =>
+  new Promise((resolve, reject) => {
+    httpsRequest(url, { method, headers, rejectUnauthorized: false }, (res) => {
+      const answered = new Headers()
+      for (const [name, values] of Object.entries(res.headersDistinct)) for (const value of values ?? []) answered.append(name, value)
+      resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status: res.statusCode ?? 0, headers: answered }))
+    })
+      .on('error', reject)
+      .end(body)
+  })
+
+/** How to post to `url`: unchecked over HTTPS to this machine, else with `fetch`. */
+function postTo(url: string): Post {
+  const { protocol, hostname } = new URL(url)
+  const local = hostname === 'localhost' || isLoopback(hostname.replace(/^\[(.*)\]$/, '$1'))
+  return protocol === 'https:' && local ? postUnchecked : globalThis.fetch
+}
+
 export interface ProxyOptions {
   /** The kernel's `/mcp`. */
   url: string
@@ -96,7 +124,8 @@ export interface ProxyOptions {
   print: (line: string) => void
   /** Writes one line for the person reading the client's log. */
   log: (line: string) => void
-  fetch?: typeof globalThis.fetch
+  /** How to post a message; by default `fetch`, without checking the certificate of HTTPS on this machine. */
+  fetch?: Post
 }
 
 /**
@@ -104,7 +133,7 @@ export interface ProxyOptions {
  * waiting for the answers before them, so a cancellation or a ping reaches the kernel while a long call runs. It rejects
  * when the kernel cannot be reached, since every message after would fail the same way.
  */
-export async function proxyStdio({ url, token, input, print, log, fetch = globalThis.fetch }: ProxyOptions): Promise<void> {
+export async function proxyStdio({ url, token, input, print, log, fetch = postTo(url) }: ProxyOptions): Promise<void> {
   /**
    * The protocol version to name in the header of a message whose body names none: the one the last request named, or,
    * from a 2025-11-25 client, the one `initialize` agreed on, which the protocol requires on every request after it.
@@ -161,7 +190,10 @@ export async function proxyStdio({ url, token, input, print, log, fetch = global
     const message = parsed(line)
     const response = await fetch(url, { method: 'POST', headers: headers(message), body: line }).catch((error: unknown) => {
       const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error
-      throw new Error(`${NOT_RUNNING}：${url} 连不上（${cause instanceof Error ? cause.message : String(cause)}）`)
+      const why = cause instanceof Error ? cause.message : String(cause)
+      // Only a refused connection says nothing listens there; a refused certificate, say, means something else is wrong.
+      const refused = cause instanceof Error && (cause as NodeJS.ErrnoException).code === 'ECONNREFUSED'
+      throw new Error(`${refused ? `${NOT_RUNNING}：` : ''}${url} 连不上（${why}）`)
     })
     if (response.status === 202) return void (await response.body?.cancel())
     const initialize = isObject(message) && message['method'] === 'initialize'
