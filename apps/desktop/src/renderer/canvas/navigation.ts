@@ -1,11 +1,11 @@
 /**
  * Sending the camera somewhere on purpose, and back again: fitting everything or the selection, stepping through the
  * groups in reading order, and a history of where the camera has been that Back and Forward walk, as a browser's does.
- * Keys, the ✦ 视图 panel, questions about a picture and searches all go through here, so every jump can be undone with
- * Back.
+ * Keys, the ✦ 视图 panel and its saved views, questions about a picture and searches all go through here, so every
+ * jump can be undone with Back.
  */
 import { useSyncExternalStore } from 'react'
-import { fit, toWorld, type Camera, type Rect, type Viewport } from './camera'
+import { fit, MAX_ZOOM, toWorld, type Camera, type Rect, type Viewport } from './camera'
 import { bounds, orderGroups } from './geometry'
 import type { View } from './view'
 
@@ -107,6 +107,17 @@ export class Navigation {
     const target = fit(rect, this.#view.viewport, o.pad ?? PAD, o.maxZoom ?? 1)
     const pulse = o.pulse
     this.#jump(target, pulse === undefined ? undefined : () => this.#view.pulse(pulse))
+  }
+
+  /** The part of the world the window shows: what saving the view keeps. */
+  here(): Rect {
+    const { camera, viewport } = this.#view
+    return { x: -camera.x / camera.z, y: -camera.y / camera.z, w: viewport.w / camera.z, h: viewport.h / camera.z }
+  }
+
+  /** Glides to a saved view's area: it fills the window again, at whatever zoom that takes, as when it was saved. */
+  show(area: Rect): void {
+    this.goTo(area, { pad: 0, maxZoom: MAX_ZOOM })
   }
 
   fitAll(): void {

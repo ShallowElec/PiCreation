@@ -180,6 +180,18 @@ describe('camera history', () => {
     expect([nav.canBack, nav.canForward]).toEqual([false, false])
   })
 
+  it('brings a saved view back at the camera it was saved at, from anywhere', () => {
+    const { view, nav } = setup()
+    view.move({ x: -730, y: 215, z: 2.5 })
+    const saved = nav.here()
+    const camera = { ...view.camera }
+    view.move({ x: 9000, y: -9000, z: 0.1 })
+    nav.show(saved)
+    expect(view.camera.z).toBeCloseTo(camera.z)
+    expect(view.camera.x).toBeCloseTo(camera.x)
+    expect(view.camera.y).toBeCloseTo(camera.y)
+  })
+
   it('pulses the target once the camera is there', async () => {
     const { view, nav } = setup()
     nav.goTo(B, { pulse: 'b' })

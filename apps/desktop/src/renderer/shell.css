@@ -2146,6 +2146,35 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* A saved view in the ✦ 视图 panel: its name, which goes there, then rename and delete. */
+.flyout .saved-view {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.flyout .saved-view .item {
+  flex: 1;
+}
+
+/* Tips end at their button's right edge: centred, the last one's would run past the panel and widen what it scrolls. */
+.flyout .saved-view [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(4px);
+}
+
+.flyout .saved-view [data-tip]:hover::after {
+  transform: none;
+}
+
+.flyout .saved-view input.rename {
+  flex: 1;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: inherit;
+}
+
 /* The model sites panel (chrome/SitesFlyout.tsx): the sites, the address field, and the files a pasted page offers.
    The row, not each icon, holds the sites' tooltips: one below an icon on the right would run past the panel's edge
    and, though unseen, widen what the panel scrolls. */

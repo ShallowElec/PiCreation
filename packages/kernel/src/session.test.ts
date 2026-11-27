@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, StepMade } from '@picreation/plugin-api'
 import type { RunState } from './shared/api'
+import { VIEW } from './shared/savedView'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
 import type { Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
@@ -371,6 +372,24 @@ describe('Session', () => {
     second.execute({ command: 'node.move', args: { moves: [{ id: raised!.id, position: { x: 9, y: 0 } }] } })
     await second.flush()
     expect(Object.values((await open([...APP_NODE_TYPES, box])).session.bus.document.nodes)).toMatchObject([{ params: { count: 3 } }])
+  })
+
+  it('refuses a saved view whose area has no width, saying why', async () => {
+    const { session } = await open()
+    const outcome = session.execute({
+      command: 'node.create',
+      args: { type: VIEW, position: { x: 0, y: 0 }, params: { name: '视图 1', w: 0, h: 800, order: 1 } },
+    })
+    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('视图的参数不对：w') })
+    expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('keeps a saved view in the project when it is opened again', async () => {
+    const first = (await open()).session
+    const saved = { type: VIEW, position: { x: -400, y: 120 }, params: { name: '海边', w: 1600, h: 900, order: 1 } }
+    expect(first.execute({ command: 'node.create', args: saved })).toMatchObject({ ok: true })
+    await first.flush()
+    expect(Object.values((await open()).session.bus.document.nodes)).toMatchObject([saved])
   })
 
   it.each([

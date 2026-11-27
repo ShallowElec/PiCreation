@@ -13,6 +13,7 @@ import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from '.
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, roles } from './shared/image'
 import { APP } from './shared/nodeTypes'
+import { VIEW, viewParamsSchema } from './shared/savedView'
 
 type System = 'linux' | 'darwin' | 'win32'
 
@@ -39,6 +40,7 @@ const INVOKE: ModelKind[] = ['model', 'lora', 'vae', 'control', 'embedding', 'te
 export const APP_NODE_TYPES: NodeTypeDef[] = [
   { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: roles, out: [OUT] } },
   { type: FRAME, name: '分组', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
+  { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]
 
 export const APP_MANIFEST: Manifest = {
