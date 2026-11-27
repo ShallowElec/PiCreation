@@ -80,6 +80,46 @@
         "image-to-video": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/image-to-video" } },
         "last-frame": { "operation": "wan", "params": { "endpoint": "fal-ai/wan/v2.2-a14b/image-to-video" } }
       }
+    },
+    {
+      "id": "fal-ai/birefnet/v2",
+      "name": "BiRefNet v2",
+      "note": "去掉图片背景，边缘和发丝清晰；按算力秒计费，无法预估",
+      "seconds": 5,
+      "unpriced": true,
+      "uses": { "remove-background": { "operation": "cutout" } }
+    },
+    {
+      "id": "fal-ai/sam2/image",
+      "name": "SAM 2",
+      "note": "按点选出图中的物体；按算力秒计费，无法预估",
+      "seconds": 5,
+      "unpriced": true,
+      "uses": { "segment": { "operation": "segment" } }
+    },
+    {
+      "id": "fal-ai/rife/video",
+      "name": "RIFE",
+      "note": "在视频的帧之间插帧；按算力秒计费，无法预估",
+      "seconds": 60,
+      "unpriced": true,
+      "uses": { "video-interpolate": { "operation": "interpolate" } }
+    },
+    {
+      "id": "fal-ai/seedvr/upscale/video",
+      "name": "SeedVR2",
+      "note": "放大视频，前后帧一致；按像素和帧数计费，无法预估",
+      "seconds": 120,
+      "unpriced": true,
+      "uses": { "video-upscale": { "operation": "upscaleVideo" } }
+    },
+    {
+      "id": "fal-ai/mmaudio-v2",
+      "name": "MMAudio V2",
+      "note": "按描述给视频配上与画面同步的声音",
+      "seconds": 30,
+      "price": [{ "amount": 0.001, "per": "second" }],
+      "uses": { "video-to-audio": { "operation": "soundtrack" } }
     }
   ],
   "operations": {
@@ -175,6 +215,119 @@
       "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
       "outputs": { "list": "video", "url": "url", "mime": "content_type" },
       "seed": "response.seed"
+    },
+    "cutout": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": { "image_url": "{{media.0.url}}", "output_format": "png" }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 1,
+        "max": 5,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "image", "url": "url", "mime": "content_type", "width": "width", "height": "height" }
+    },
+    "segment": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": {
+          "image_url": "{{media.0.url}}",
+          "prompts": [{ "$each": "points", "do": { "x": "{{item.x}}", "y": "{{item.y}}", "label": "{{item.label}}" } }],
+          "apply_mask": false,
+          "output_format": "png"
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 1,
+        "max": 5,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "image", "url": "url", "mime": "content_type", "width": "width", "height": "height" }
+    },
+    "interpolate": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": { "video_url": "{{media.0.url}}", "num_frames": "{{between}}", "use_scene_detection": true }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 5,
+        "max": 15,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "video", "url": "url", "mime": "content_type" }
+    },
+    "upscaleVideo": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": {
+          "video_url": "{{media.0.url}}",
+          "upscale_mode": "factor",
+          "upscale_factor": "{{params.factor}}",
+          "seed": "{{seed}}",
+          "output_format": "X264 (.mp4)"
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 5,
+        "max": 15,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "video", "url": "url", "mime": "content_type" },
+      "seed": "response.seed"
+    },
+    "soundtrack": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": {
+          "video_url": "{{media.0.url}}",
+          "prompt": "{{prompt}}",
+          "negative_prompt": "{{negative}}",
+          "seed": "{{seed}}",
+          "duration": "{{duration}}"
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 5,
+        "max": 15,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "video", "url": "url", "mime": "content_type" }
     }
   },
   "errors": {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import type { GenerateRequest } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
 import definition from '../provider.json' with { type: 'json' }
@@ -7,6 +8,7 @@ import contentPolicy from './fixtures/content-policy.json' with { type: 'json' }
 import rejectedKey from './fixtures/rejected-key.json' with { type: 'json' }
 import resultFlagged from './fixtures/result-flagged.json' with { type: 'json' }
 import resultImage from './fixtures/result-image.json' with { type: 'json' }
+import resultMask from './fixtures/result-mask.json' with { type: 'json' }
 import resultVideo from './fixtures/result-video.json' with { type: 'json' }
 import completed from './fixtures/status-completed.json' with { type: 'json' }
 import failed from './fixtures/status-failed.json' with { type: 'json' }
@@ -102,6 +104,68 @@ describe('fal.ai', () => {
     const backend = await fal(queue('fal-ai/wan/v2.2-a14b/text-to-video', resultVideo))
     await runOn(backend, { kind: 'video', model: 'fal-ai/wan/v2.2-a14b', width: 854, height: 480, duration: 5, fps: 16 })
     expect(fake.received[0]?.json).toMatchObject({ resolution: '480p', aspect_ratio: '16:9', num_frames: 81, frames_per_second: 16 })
+  })
+
+  // The bodies follow each endpoint's input schema at https://fal.ai/models/<endpoint>/api, read on 2026-11-26.
+  it.each<[string, string, Partial<GenerateRequest>, unknown, 'image' | 'video', Record<string, unknown>, string]>([
+    ['remove-background', 'fal-ai/birefnet/v2', {}, resultMask, 'image', { output_format: 'png' }, 'image_url'],
+    [
+      'segment',
+      'fal-ai/sam2/image',
+      {
+        params: {
+          points: [
+            { x: 10.4, y: 20, include: true },
+            { x: 30, y: 40, include: false },
+          ],
+        },
+      },
+      resultMask,
+      'image',
+      {
+        prompts: [
+          { x: 10, y: 20, label: 1 },
+          { x: 30, y: 40, label: 0 },
+        ],
+        apply_mask: false,
+        output_format: 'png',
+      },
+      'image_url',
+    ],
+    [
+      'video-interpolate',
+      'fal-ai/rife/video',
+      { kind: 'video', params: { multiplier: 2 } },
+      resultVideo,
+      'video',
+      { num_frames: 1, use_scene_detection: true },
+      'video_url',
+    ],
+    [
+      'video-upscale',
+      'fal-ai/seedvr/upscale/video',
+      { kind: 'video', params: { factor: 2 } },
+      resultVideo,
+      'video',
+      { upscale_mode: 'factor', upscale_factor: 2, seed: 7, output_format: 'X264 (.mp4)' },
+      'video_url',
+    ],
+    [
+      'video-to-audio',
+      'fal-ai/mmaudio-v2',
+      { kind: 'video', duration: 5 },
+      resultVideo,
+      'video',
+      { prompt: 'a lighthouse at dusk', seed: 7, duration: 5 },
+      'video_url',
+    ],
+  ])('a %s request becomes the documented request body', async (task, model, request, result, kind, body, input) => {
+    const backend = await fal({ ...queue(model, result), ...uploads })
+    const file = kind === 'video' ? await inputPicture(1, 1, mp4()) : await inputPicture()
+    const { made } = await runOn(backend, { model, task, media: [file], ...request })
+    const sent = fake.received.find((r) => r.url.pathname === `/${model}`)
+    expect(sent?.json).toEqual({ [input]: uploadInitiate.file_url, ...body })
+    expect(made.outputs[0]?.kind).toBe(kind)
   })
 
   it.each([

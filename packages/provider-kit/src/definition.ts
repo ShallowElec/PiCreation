@@ -16,11 +16,13 @@
  * Variables: `prompt`, `negative` (absent when empty), `seed` (absent when the app leaves it to the provider), `steps`,
  * `cfg`, `width`, `height`, `size` (`1024x768`), `aspect` (the nearest common ratio, `16:9`), `resolution` (`720p`,
  * from the shorter side), `megapixels`, `duration`, `fps`, `tier`, `model` (the model's id), `strength` (how far a
- * redraw may move), `params.*` (the model's and its use's `params`), `credentials.*`, and once a job is submitted
- * `job.*` (what `job` kept of the submit's answer). Input pictures are `init`, `mask` (white is drawn again),
- * `maskAlpha` (the mask as a PNG that is transparent where the picture is drawn again), `firstFrame`, `lastFrame`, the
- * list `references` and `input` (the picture a request starts from: `init`, else the first reference); each offers
- * `.dataUrl`, `.base64`, `.mime`, `.url` (uploaded through `upload` first) and, in a multipart body, `.file`.
+ * redraw may move), `params.*` (the model's and its use's `params`, then the request's own, such as `params.factor` of
+ * a video upscale), `credentials.*`, and once a job is submitted `job.*` (what `job` kept of the submit's answer).
+ * Input pictures are `init`, `mask` (white is drawn again), `maskAlpha` (the mask as a PNG that is transparent where
+ * the picture is drawn again), `firstFrame`, `lastFrame`, the list `references` and `input` (the picture a request
+ * starts from: `init`, else the first reference); the list `media` holds the files a task works on, pictures or
+ * videos, as `media.0`. Each offers `.dataUrl`, `.base64`, `.mime`, `.url` (uploaded through `upload` first) and, in a
+ * multipart body, `.file`. An input file over 200 MB is refused.
  *
  * Paths into an answer are dotted keys, with `[]` for every item of an array: `data[].b64_json`.
  */
@@ -52,7 +54,7 @@ export const TEMPLATE_VARIABLES = {
   ],
   objects: ['params', 'credentials', 'job'],
   pictures: ['init', 'mask', 'maskAlpha', 'firstFrame', 'lastFrame', 'input'],
-  lists: ['references'],
+  lists: ['references', 'media'],
 } as const
 
 /** What a template can ask of an input picture. */
@@ -220,7 +222,7 @@ const providerSchema = z
       })
       .prefault({}),
     /**
-     * Uploads a picture for its `.url`. The call sees it as `file` (with `.name` too); `url` is where the answer has the
+     * Uploads an input file for its `.url`. The call sees it as `file` (with `.name` too); `url` is where the answer has the
      * address to use. With `put`, the answer instead has, at that path, an address the bytes are PUT to.
      */
     upload: z.strictObject({ call, url: path, put: path.optional() }).optional(),

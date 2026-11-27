@@ -4,7 +4,7 @@
  * made into the request's folder. A submitted job is handed to the app (`JobContext.submitted`) with what the
  * definition keeps of it, which is all `resume` needs.
  */
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
   Backend,
@@ -71,7 +71,17 @@ function alphaMask(png: Uint8Array): Uint8Array {
   return encodePng(out, width, height)
 }
 
-/** An input picture, encoded only in the forms a template asks for. */
+/** The largest input file sent to a provider: it is held in memory whole to be sent, and providers cap uploads too. */
+const INPUT_LIMIT = 200 * 2 ** 20
+
+/** An input file's bytes, refused before anything is sent when it is over the limit. */
+async function readInput(path: string): Promise<Uint8Array> {
+  const { size } = await stat(path)
+  if (size > INPUT_LIMIT) throw new Error(`「${basename(path)}」有 ${Math.ceil(size / 2 ** 20)} MB，超过了上传的上限 200 MB`)
+  return readFile(path)
+}
+
+/** An input file, a picture or a video, encoded only in the forms a template asks for. */
 class Picture implements Lazy {
   readonly path: string
   readonly read: () => Promise<Uint8Array>
@@ -271,11 +281,12 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       tier: r.tier,
       model: r.model,
       ...(r.init ? { strength: r.init.strength } : {}),
-      params,
+      // The definition's own params win over the request's, so a request cannot point a call at another endpoint.
+      params: { ...r.params, ...params },
       credentials: job.credentials,
       job: kept,
     }
-    const picture = (path: string, read: () => Promise<Uint8Array> = () => readFile(path)) =>
+    const picture = (path: string, read: () => Promise<Uint8Array> = () => readInput(path)) =>
       new Picture(path, read, (p) => {
         job.progress({ phase: '上传输入图片' })
         return upload(p, vars, job.signal)
@@ -289,6 +300,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     if (r.firstFrame) vars['firstFrame'] = picture(r.firstFrame)
     if (r.lastFrame) vars['lastFrame'] = picture(r.lastFrame)
     if (r.references?.length) vars['references'] = r.references.map((p) => picture(p))
+    if (r.media?.length) vars['media'] = r.media.map((p) => picture(p))
     const input = vars['init'] ?? (vars['references'] as Picture[] | undefined)?.[0]
     if (input) vars['input'] = input
     return hooks.variables ? hooks.variables(vars, r) : vars
@@ -350,7 +362,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         bytes = new Uint8Array(await response.arrayBuffer())
       } else continue
       const said = spec.mime ? first(item, spec.mime) : undefined
-      const mime = sniff(bytes) ?? (typeof said === 'string' ? said : r.kind === 'video' ? 'video/mp4' : 'image/png')
+      const mime =
+        sniff(bytes) ??
+        (typeof said === 'string' ? said : r.kind === 'video' ? 'video/mp4' : r.kind === 'audio' ? 'audio/mpeg' : 'image/png')
       const file = join(r.dir, `output-${i + 1}.${extension(mime)}`)
       await writeFile(file, bytes)
       const number = (path: string | undefined) => {
@@ -360,7 +374,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       const size = pictureSize(bytes) ?? { width: number(spec.width) ?? r.width, height: number(spec.height) ?? r.height }
       if (mime.startsWith('video/')) {
         outputs.push({ kind: 'video', file, mime, width: size.width, height: size.height, duration: r.duration ?? 0, fps: r.fps ?? 24 })
-      } else outputs.push({ kind: 'image', file, mime, ...size })
+      } else if (mime.startsWith('audio/')) outputs.push({ kind: 'audio', file, mime, duration: r.duration ?? 0 })
+      else outputs.push({ kind: 'image', file, mime, ...size })
     }
     if (outputs.length) return outputs
     const refused = spec.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))

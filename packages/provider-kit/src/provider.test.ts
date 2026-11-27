@@ -1,6 +1,7 @@
+import { truncate } from 'node:fs/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createProvider } from './provider'
-import { fakeProvider, inputPicture, png, runOn, type FakeProvider, type Routes } from '../test/fake'
+import { fakeProvider, inputPicture, mp4, png, runOn, type FakeProvider, type Routes } from '../test/fake'
 
 /** A small provider: a sync image call and an async video job, with every template form in its bodies. */
 const definition = {
@@ -180,6 +181,73 @@ describe('a provider definition', () => {
     await runOn(backend, { model: 'pic', task: 'remove-background' })
     await runOn(backend, { model: 'pic' })
     expect(fake.received.map((r) => r.url.pathname)).toEqual(['/v1/cutout', '/v1/images'])
+  })
+
+  /** `definition` with a video upscale whose request carries the video and a `factor` of the request's own. */
+  const upscaler = async (routes: Routes) => {
+    const clip = { id: 'clip', name: 'Clip', params: { quality: 'high' }, uses: { 'video-upscale': { operation: 'upscale' } } }
+    const upscale = {
+      submit: {
+        url: '/upscale',
+        json: { video: '{{media.0.url}}', again: '{{media.0.url}}', factor: '{{params.factor}}', quality: '{{params.quality}}' },
+      },
+      outputs: { list: 'video', url: 'url' },
+    }
+    const upload = { call: { url: '/uploads', json: { type: '{{file.mime}}' } }, url: 'url', put: 'put' }
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/uploads': { json: { url: 'https://files.demo.test/in.mp4', put: 'https://up.demo.test/in' } },
+      'PUT up.demo.test/in': { json: {} },
+      'POST api.demo.test/v1/upscale': { json: { video: { url: 'https://files.demo.test/out.mp4' } } },
+      'GET files.demo.test/out.mp4': { bytes: mp4() },
+      ...routes,
+    })
+    return createProvider({ ...definition, models: [clip], operations: { upscale }, upload }, {}, fake)
+  }
+  const upscaling = (media: string, params: Record<string, number | string> = { factor: 2 }) => ({
+    model: 'clip',
+    task: 'video-upscale',
+    kind: 'video' as const,
+    media: [media],
+    params,
+  })
+
+  it('uploads a media file once and passes its URL', async () => {
+    const backend = await upscaler({})
+    await runOn(backend, upscaling(await inputPicture(1, 1, mp4())))
+    const [initiate, put, sent] = fake.received
+    expect(initiate?.json).toEqual({ type: 'video/mp4' })
+    expect(put?.headers.get('content-type')).toBe('video/mp4')
+    expect(sent?.json).toMatchObject({ video: 'https://files.demo.test/in.mp4', again: 'https://files.demo.test/in.mp4' })
+    expect(fake.received).toHaveLength(4)
+  })
+
+  it("fills params from the request, with the definition's own params winning", async () => {
+    const backend = await upscaler({})
+    await runOn(backend, upscaling(await inputPicture(1, 1, mp4()), { factor: 4, quality: 'low' }))
+    expect(fake.received[2]?.json).toMatchObject({ factor: 4, quality: 'high' })
+  })
+
+  it('refuses an input file over 200 MB before sending anything', async () => {
+    const backend = await upscaler({})
+    const big = await inputPicture(1, 1, mp4())
+    await truncate(big, 200 * 2 ** 20 + 1)
+    await expect(runOn(backend, upscaling(big))).rejects.toThrow('「input.png」有 201 MB，超过了上传的上限 200 MB')
+    expect(fake.received).toEqual([])
+  })
+
+  it('saves a sound an answer links to as audio', async () => {
+    const voice = { ...definition.models[0], uses: { 'text-to-speech': { operation: 'speak' } } }
+    const speak = { submit: { url: '/speak', json: { text: '{{prompt}}' } }, outputs: { list: 'audio', url: 'url', mime: 'content_type' } }
+    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt ')])
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/speak': { json: { audio: { url: 'https://files.demo.test/a', content_type: 'application/octet-stream' } } },
+      'GET files.demo.test/a': { bytes: wav },
+    })
+    const backend = createProvider({ ...definition, models: [voice], operations: { speak } }, {}, fake)
+    const { made } = await runOn(backend, { model: 'pic', task: 'text-to-speech', kind: 'audio', duration: 3 })
+    expect(made.outputs).toEqual([
+      { kind: 'audio', file: expect.stringMatching(/output-1\.wav$/) as unknown, mime: 'audio/wav', duration: 3 },
+    ])
   })
 
   it.each([
