@@ -4,7 +4,7 @@
  * the kernel's console and to a file in the data folder, which a user can send along with a problem.
  */
 import { appendFile, mkdir, rename, stat } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { LogLevel } from '@picreation/plugin-api'
 import type { LogBatch, LogEntry, LogState } from './shared/api'
 
@@ -29,8 +29,8 @@ export class Logs {
   #unseen = 0
   #seq = 0
   #file: string | undefined
-  /** The file's size, once known; writes go one after another so the count stays true. */
-  #size: number | undefined
+  /** Each file's size, once known; writes go one after another so the counts stay true. */
+  readonly #sizes = new Map<string, number>()
   #writing = Promise.resolve()
 
   constructor(push: (batch: LogBatch) => void, { file, keep = 1000, fileBytes = 2 * 1024 * 1024 }: LogOptions = {}) {
@@ -41,6 +41,23 @@ export class Logs {
   }
 
   add(source: string, level: LogLevel, message: string): void {
+    this.#add(source, level, message)
+  }
+
+  /**
+   * Puts a line in the log under plugin `plugin`, and in the plugin's own file too, `plugins/<plugin>.log` beside the
+   * log's file, which starts over past the same size. `plugin` must be a plugin's id, which names no other folder.
+   */
+  addForPlugin(plugin: string, level: LogLevel, message: string): void {
+    const entry = this.#add(plugin, level, message)
+    if (!this.#file) return
+    const file = join(dirname(this.#file), 'plugins', `${plugin}.log`)
+    this.#writing = this.#writing
+      .then(() => this.#write(file, entry))
+      .catch((error: unknown) => console.error(`[logs] could not write ${file}:`, error))
+  }
+
+  #add(source: string, level: LogLevel, message: string): LogEntry {
     const entry: LogEntry = { seq: ++this.#seq, time: Date.now(), source, level, message }
     this.#entries.push(entry)
     if (this.#entries.length > this.#keep) this.#entries.shift()
@@ -49,9 +66,21 @@ export class Logs {
     if (level === 'error') console.error(line)
     else if (level === 'warn') console.warn(line)
     else console.log(line)
-    if (this.#file) this.#writing = this.#writing.then(() => this.#write(entry))
+    if (this.#file) {
+      this.#writing = this.#writing.then(async () => {
+        // Read when the line's turn comes: a write before it may have failed and turned the file off.
+        const file = this.#file
+        if (!file) return
+        await this.#write(file, entry).catch((error: unknown) => {
+          // The lines stay in memory and on the console; a file that cannot be written is not offered to pages.
+          this.#file = undefined
+          console.error(`[logs] stopped writing ${file}:`, error)
+        })
+      })
+    }
     this.#pending.push(entry)
     this.#timer ??= setTimeout(() => this.#flush(), PUSH_EVERY_MS)
+    return entry
   }
 
   state(): LogState {
@@ -82,32 +111,25 @@ export class Logs {
     this.#push({ entries, unseen: this.#unseen })
   }
 
-  async #write(entry: LogEntry): Promise<void> {
-    const file = this.#file
-    if (!file) return
+  async #write(file: string, entry: LogEntry): Promise<void> {
     const text = `${new Date(entry.time).toISOString()} ${entry.level.toUpperCase().padEnd(5)} [${entry.source}] ${entry.message}\n`
     const bytes = Buffer.byteLength(text)
-    try {
-      if (this.#size === undefined) {
-        await mkdir(dirname(file), { recursive: true })
-        this.#size = await stat(file).then(
-          (s) => s.size,
-          (error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return 0
-            throw error
-          },
-        )
-      }
-      if (this.#size > 0 && this.#size + bytes > this.#fileBytes) {
-        await rename(file, file.replace(/(\.[^./\\]+)?$/, '.1$1'))
-        this.#size = 0
-      }
-      await appendFile(file, text)
-      this.#size += bytes
-    } catch (error) {
-      // The lines stay in memory and on the console; a file that cannot be written is not offered to pages.
-      this.#file = undefined
-      console.error(`[logs] stopped writing ${file}:`, error)
+    let size = this.#sizes.get(file)
+    if (size === undefined) {
+      await mkdir(dirname(file), { recursive: true })
+      size = await stat(file).then(
+        (s) => s.size,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return 0
+          throw error
+        },
+      )
     }
+    if (size > 0 && size + bytes > this.#fileBytes) {
+      await rename(file, file.replace(/(\.[^./\\]+)?$/, '.1$1'))
+      size = 0
+    }
+    await appendFile(file, text)
+    this.#sizes.set(file, size + bytes)
   }
 }

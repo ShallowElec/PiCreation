@@ -98,13 +98,14 @@ beforeAll(async () => {
       },
     }),
   )
-  // Plugins with a page module and nothing else: one declaring ui, with files beside its ui folder and links out of it,
-  // one to turn off, and one that does not declare ui.
+  // Plugins with a page module and nothing else: one declaring ui and that it writes the project, with files beside its
+  // ui folder and links out of it, one to turn off, one that only reads the project, and one that does not declare ui.
   await writeFile(join(dir, 'outside.js'), 'export const outside = true\n')
-  for (const [name, ui] of [
-    ['ui-panel', true],
-    ['ui-off', true],
-    ['ui-undeclared', false],
+  for (const [name, ui, access] of [
+    ['ui-panel', true, 'write'],
+    ['ui-off', true, 'write'],
+    ['ui-reader', true, 'read'],
+    ['ui-undeclared', false, 'write'],
   ] as const) {
     const plugin = join(dir, 'plugins', name)
     await mkdir(join(plugin, 'ui'), { recursive: true })
@@ -117,7 +118,10 @@ beforeAll(async () => {
         name: '面板',
         engines: { '@picreation/plugin-api': '^0.5.0' },
         ui: 'ui/index.js',
-        ...(ui ? { capabilities: { ui: { reason: '在步骤面板里显示控件' } } } : {}),
+        capabilities: {
+          project: { access, reason: '在画布上添加便签' },
+          ...(ui ? { ui: { reason: '在步骤面板里显示控件' } } : {}),
+        },
       }),
     )
     await writeFile(join(plugin, 'ui', 'index.js'), 'export const Panel = () => null\n')
@@ -544,7 +548,9 @@ describe('plugin page modules', () => {
   it('a plugin’s ui module is served with its type', async () => {
     await backendReady
     const entry = (await infoOf('acme.ui-panel'))?.ui?.entry
-    expect(entry).toBe('/plugins/acme.ui-panel/ui/index.js?v=0.1.0')
+    expect(entry).toBe('/plugins/acme.ui-panel@0.1.0/ui/index.js')
+    // What a page adds after the version, to import the module afresh, names the same files.
+    expect(await statusOf('/plugins/acme.ui-panel@0.1.0~2/ui/index.js')).toBe(200)
     const res = await fetch(`${base}${entry}`, { headers: auth })
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
@@ -587,6 +593,34 @@ describe('plugin page modules', () => {
   it('the route needs the token', async () => {
     await backendReady
     expect(await statusOf('/plugins/acme.ui-panel/ui/index.js', {})).toBe(401)
+  })
+
+  it("a plugin's page components edit the document as the plugin", async () => {
+    await backendReady
+    const update = await nextEvent<Update>(
+      'update',
+      (u) => u.broadcast.command === 'node.create',
+      () =>
+        call('pluginExecute', 'acme.ui-panel', { command: 'node.create', args: { type: 'note', position: { x: 3, y: 4 }, params: {} } }),
+    )
+    expect(update.broadcast.actor).toBe('plugin:acme.ui-panel')
+  })
+
+  it.each([
+    ['only reads the project', 'acme.ui-reader', 422],
+    ['does not declare ui', 'acme.ui-undeclared', 422],
+    ['is not there', 'acme.missing', 404],
+  ])('a plugin that %s cannot edit the document from the page', async (_, plugin, status) => {
+    await backendReady
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 5, y: 6 }, params: {} } }
+    expect((await call('pluginExecute', plugin, note)).status).toBe(status)
+  })
+
+  it("a page's error in a plugin's module goes to that plugin's own log file, and only a plugin's id names a file", async () => {
+    expect((await call('pluginLog', 'acme.ui-panel', 'Panel: it failed')).status).toBe(200)
+    expect((await call('pluginLog', '../outside', 'it failed')).status).toBe(404)
+    const file = join(dir, 'data', 'logs', 'plugins', 'acme.ui-panel.log')
+    await expect.poll(() => readFile(file, 'utf8').catch(() => '')).toContain('[acme.ui-panel] page: Panel: it failed')
   })
 })
 

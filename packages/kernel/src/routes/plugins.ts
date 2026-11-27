@@ -3,7 +3,7 @@ import type { KernelParts } from '../parts'
 import type { pluginsCalls } from '../shared/calls/plugins'
 import type { Handlers } from '../shared/rpc'
 
-export function pluginsRoutes({ plugins }: KernelParts): Handlers<typeof pluginsCalls> {
+export function pluginsRoutes({ plugins, current }: KernelParts): Handlers<typeof pluginsCalls> {
   return {
     savePluginSetting: (plugin, key, value) => plugins.saveSetting(plugin, key, value),
     saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
@@ -16,5 +16,11 @@ export function pluginsRoutes({ plugins }: KernelParts): Handlers<typeof plugins
       return plugins.runCommand(command, args)
     },
     pluginCall: (plugin, method, args) => plugins.pluginCall(plugin, method, args),
+    pluginExecute: (plugin, { command, args, baseRev }, ctx) => {
+      // As `execute`: a command that is not there needs `edit`, so a token that may not edit learns nothing of which ones are.
+      requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(command) ?? 'edit'])
+      const actor = plugins.pageActor(plugin)
+      return current().bus.execute({ command, args, actor, ...(baseRev === undefined ? {} : { baseRev }) })
+    },
   }
 }

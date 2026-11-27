@@ -1,7 +1,9 @@
 /** Calls that turn plugins on and off, install and remove them, and fill in what they ask for. */
+import type { Outcome } from '@picreation/core'
 import type { Json } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { absolutePath, call, type CallTable } from '../rpc'
+import { request } from './document'
 
 export const pluginsCalls = {
   savePluginSetting: call('manage', z.string(), z.string(), z.unknown()).returns(),
@@ -23,4 +25,9 @@ export const pluginsCalls = {
    * `edit`, since nothing holds the plugin's code to what it does.
    */
   pluginCall: call('edit', z.string().min(1), z.string().min(1), z.array(z.json())).returns<Json>(),
+  /**
+   * Runs a document command for plugin `plugin`'s page components as the actor `plugin:<id>`, so the history names the
+   * plugin, while the page may load its module and it declares `project.access: write`. Its scope is that of `execute`.
+   */
+  pluginExecute: call('view', z.string().min(1), request).returns<Outcome>(),
 } satisfies CallTable

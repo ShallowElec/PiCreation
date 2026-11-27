@@ -42,8 +42,10 @@ export function runPluginCommand(id: string): void {
   void api.runPluginCommand(id).catch(failed)
 }
 
-export async function send(command: string, args: unknown): Promise<Outcome> {
-  const outcome = await api.execute({ command, args }).catch((error: unknown) => {
+/** Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. */
+export async function send(command: string, args: unknown, plugin?: string): Promise<Outcome> {
+  const request = { command, args }
+  const outcome = await (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
     failed(error)
     return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
   })

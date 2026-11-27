@@ -16,6 +16,9 @@ export type UndoOutcome = Outcome | { ok: false; code: 'declined'; message: stri
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
 
+/** A command a page runs, without the actor, which the kernel fills in. */
+export const request = z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })
+
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
 const planned = z.strictObject({ on: nodeId, recipe: recipeSchema })
 
@@ -25,7 +28,7 @@ export const documentCalls = {
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`.
    */
-  execute: call('view', z.strictObject({ command: z.string().min(1), args: z.unknown(), baseRev })).returns<Outcome>(),
+  execute: call('view', request).returns<Outcome>(),
   /** Takes back the newest step; when that is a turn whose undo deletes what the person edited since, it asks them first. */
   undo: call('edit', baseRev).returns<UndoOutcome>(),
   redo: call('edit', baseRev).returns<Outcome>(),

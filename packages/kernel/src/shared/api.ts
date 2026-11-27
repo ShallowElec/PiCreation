@@ -193,7 +193,10 @@ export interface PluginInfo {
   credentials: CredentialInfo[]
   /** The programs the kernel keeps running for it (`context.process`). */
   processes: PluginProcess[]
-  /** Its page module while the page may load it, with the address to import it from. */
+  /**
+   * Its page module while the page may load it, with the address to import it from, `/plugins/<id>@<version>/ui/<file>`.
+   * The kernel serves the same files whatever follows the `@`, so a page that must import the module afresh adds to it.
+   */
   ui?: { entry: string }
 }
 
