@@ -167,10 +167,11 @@ describe('a video request in the terms of its pipeline', () => {
   })
 
   it.each<[string, VideoRow, Partial<GenerateRequest>, number | null]>([
-    ["Wan's at 480p is 3", WAN_13B, {}, 3],
-    ["Wan's at 720p is 5", WAN_13B, { width: 1280, height: 720 }, 5],
-    ["the recipe's, when it sets one", WAN_13B, { shift: 8 }, 8],
-    ["HunyuanVideo's is its folder's", row('HunyuanVideoPipeline'), {}, null],
+    ["the recipe's, even a new recipe's 5 on Wan at 480p", WAN_13B, { shift: 5 }, 5],
+    ["the recipe's over HunyuanVideo's folder's", row('HunyuanVideoPipeline'), { shift: 5 }, 5],
+    ["Wan's at 480p, 3, for a recipe whose shift is 0", WAN_13B, {}, 3],
+    ["Wan's at 720p, 5, for a recipe whose shift is 0", WAN_13B, { width: 1280, height: 720 }, 5],
+    ["HunyuanVideo's folder's for a recipe whose shift is 0", row('HunyuanVideoPipeline'), {}, null],
     ["CogVideoX's scheduler takes none, whatever the recipe says", row('CogVideoXPipeline'), { shift: 8 }, null],
   ])('the flow shift: %s', (_, r, rest, shift) => {
     expect(videoShape(request(rest), r).flowShift).toBe(shift)

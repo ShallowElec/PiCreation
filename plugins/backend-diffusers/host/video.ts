@@ -31,6 +31,8 @@ export interface VideoRow {
   /**
    * How a flow shift applies: `none` where its scheduler takes none or computes it (CogVideoX's DDIM and DPM, LTX's
    * dynamic shifting), `own` where the folder's scheduler config holds the right default, else the defaults by size.
+   * A default applies only to a recipe whose shift is 0, which the recipe bar cannot set: a new recipe's is 5, and the
+   * recipe's wins.
    */
   shift: 'none' | 'own' | { sd: number; hd: number }
 }
@@ -242,7 +244,7 @@ export const snapSide = (side: number, grid: number): number => Math.max(grid, M
 /**
  * The frames, size and shift of `r` on `row`: its length at the row's frame rate (the recipe's, when the row offers
  * it) snapped to a count the model takes, so 5 s at 16 fps is 81 frames and a longer one the row's most; its size down
- * to the grid; the recipe's shift when it sets one and the scheduler takes it, else the row's default for the size.
+ * to the grid; the recipe's shift when it is above 0 and the scheduler takes one, else the row's default.
  */
 export function videoShape(r: GenerateRequest, row: VideoRow): VideoShape {
   const fps = r.fps !== undefined && row.limits.fps.includes(r.fps) ? r.fps : row.limits.fps[0]!
