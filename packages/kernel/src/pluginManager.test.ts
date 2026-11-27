@@ -176,7 +176,14 @@ async function start(
       components,
       changed: () => {},
     }),
-    envs: { settled: async () => {}, list: () => [], python: () => null, install: async () => {}, uninstalled: async () => {} },
+    envs: {
+      settled: async () => {},
+      info: () => undefined,
+      python: () => null,
+      install: async () => {},
+      derive: async () => ({ added: [] }),
+      uninstalled: async () => {},
+    },
     network: net,
     net: () => DEFAULT_NET,
     execute: () => {

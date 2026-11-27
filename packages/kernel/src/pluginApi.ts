@@ -97,7 +97,7 @@ export interface PluginApiServices {
   /** The programs run for plugins (`context.process`). */
   processes: ProcessSupervisor
   /** The plugins' Python environments (`context.python`); a plugin reaches only its own, by their ids. */
-  envs: Pick<PythonEnvs, 'settled' | 'list' | 'python' | 'install'>
+  envs: Pick<PythonEnvs, 'settled' | 'info' | 'python' | 'install' | 'derive'>
   /** Where plugins' downloads and requests (`context.net`) go, with the kernel's own. */
   net: Pick<Net, 'download' | 'fetch' | 'env' | 'resolve'>
   /** Tells `plugin`'s process what one of its programs did, or how far one of its downloads got. */
@@ -210,7 +210,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
   }
   const ownEnv = async (plugin: string, env: string) => {
     await s.envs.settled()
-    const info = s.envs.list().find((e) => e.plugin === plugin && e.id === env)
+    const info = s.envs.info(plugin, env)
     if (!info) throw new PluginApiError('not-found', `插件没有声明运行环境 ${env}`)
     return info
   }
@@ -423,6 +423,21 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'process.write': {
       args: z.tuple([handleSchema, z.string()]),
       run: ({ id }, [handle, line]) => supervised(id, handle).write(line),
+    },
+    'python.derive': {
+      capability: needsProcess,
+      args: z.tuple([
+        z.string(),
+        z.strictObject({
+          name: z.string().regex(/^[a-z0-9]{1,32}$/),
+          // One requirement a line, as a requirements file has them; a line break would start another.
+          requirements: z.array(z.string().regex(/^[^\r\n]{1,500}$/)).max(500),
+        }),
+      ]),
+      run: async ({ id }, [env, extra]) => {
+        await ownEnv(id, env)
+        return s.envs.derive(id, env, extra)
+      },
     },
     'python.install': {
       capability: needsProcess,

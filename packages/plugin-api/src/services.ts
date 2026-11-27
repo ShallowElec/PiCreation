@@ -109,6 +109,18 @@ export interface PluginServices {
     /** Builds it for the plugin's lock, when it is not built yet; rejects with why it failed. */
     install(id: string): Promise<void>
     /**
+     * Builds environment `<base>+<name>` (`name` lower-case letters and digits): `base`'s exact pins with
+     * `requirements` added (one requirement each, as a requirements file has them), which may not move any of those
+     * pins; `ready` gives its Python once built. `base` itself is never changed. One derived already from the same pins
+     * and requirements is not built again; a derived one is dropped once `base` is replaced, so derive again after
+     * `ready` refuses it, and the two derived last are kept. Resolves with the packages added, or with uv's reason when
+     * the requirements cannot be resolved with the pins; rejects while `base` is not ready, or with why the build failed.
+     */
+    derive(
+      base: string,
+      extra: { name: string; requirements: string[] },
+    ): Promise<{ added: { name: string; version: string }[] } | { conflict: string }>
+    /**
      * Calls `listener` once the Python `ready` gives has changed: installed, removed, repaired or rolled back. A server
      * started with the old one is to be stopped. Returns how to stop listening.
      */

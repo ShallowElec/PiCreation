@@ -3,7 +3,7 @@ import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlin
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { GpuDevice } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
@@ -34,11 +34,31 @@ const EXPORT = [
   '    --hash=sha256:dddd',
   '',
 ].join('\n')
+/** What `uv lock` writes for a project derived from the fixture's cu130 pins with imageio added; `{pypi}` is the index it was resolved from. */
+const DERIVED_LOCK = [
+  'version = 1',
+  ...[
+    ['numpy', '2.5.5', '{pypi}'],
+    ['pillow', '12.0.0', '{pypi}'],
+    ['torch', '2.14.1+cu130', TORCH],
+    ['imageio', '2.37.0', '{pypi}'],
+  ].flatMap(([name, version, index]) => [
+    '',
+    '[[package]]',
+    `name = "${name}"`,
+    `version = "${version}"`,
+    `source = { registry = "${index}" }`,
+  ]),
+  '',
+].join('\n')
+/** What `uv export` prints for that lock. */
+const DERIVED_EXPORT = `${EXPORT}imageio==2.37.0 \\\n    --hash=sha256:ffff\n`
 
 interface Call {
   args: string[]
   env: Record<string, string>
   requirements?: string
+  pyproject?: string
 }
 
 let home: string
@@ -65,6 +85,8 @@ function make(
     fail?: string[]
     stale?: boolean
     hang?: boolean
+    /** Why uv finds no solution for a derived project. */
+    conflict?: string
     /** The version of the app's Python, 3.12.7 unless given. */
     version?: string
     started?: (child: ChildProcess) => void
@@ -88,6 +110,9 @@ function make(
           ...env,
           FAKE_UV_LOG: join(home, 'uv.log'),
           FAKE_UV_EXPORT: EXPORT,
+          FAKE_UV_DERIVED_EXPORT: DERIVED_EXPORT,
+          FAKE_UV_LOCK: DERIVED_LOCK,
+          ...(options.conflict ? { FAKE_UV_CONFLICT: options.conflict } : {}),
           FAKE_UV_FAIL: (options.fail ?? []).join(' '),
           ...(options.stale ? { FAKE_UV_STALE: '1' } : {}),
           ...(options.hang && args[0] === 'pip' ? { FAKE_UV_HANG: '1' } : {}),
@@ -347,4 +372,78 @@ it('leaves out and logs an environment whose project links out of its plugin, de
   await envs.read(index([{ id: 'picreation.linked' }, { id: PLUGIN }]))
   expect(envs.list().map((e) => e.plugin)).toEqual([PLUGIN])
   expect(warned).toEqual([expect.stringContaining('picreation.linked/diffusers')])
+})
+
+describe('a derived environment', () => {
+  const ADDED = { name: 'abc', requirements: ['imageio>=2'] }
+  /** The fixture's environment, installed, and its Python. */
+  async function installed(options: Parameters<typeof make>[0] = {}) {
+    const made = make(options)
+    await made.declare()
+    await made.envs.install(PLUGIN, 'diffusers')
+    return { ...made, base: made.envs.python(PLUGIN, 'diffusers')! }
+  }
+  const locks = async () => (await calls()).filter((c) => c.args[0] === 'lock')
+  const derivedFiles = async () => (await readdir(join(home, 'envs', PLUGIN))).filter((name) => name.includes('+'))
+
+  it('is locked from the base’s exact pins with the requirements added, and installed by index beside the base', async () => {
+    const { envs, base } = await installed()
+    expect(await envs.derive(PLUGIN, 'diffusers', ADDED)).toEqual({ added: [{ name: 'imageio', version: '2.37.0' }] })
+    const [lock] = await locks()
+    for (const line of [`"numpy==2.5.5 ; python_full_version >= '3.12'"`, '"torch==2.14.1+cu130"', '"imageio>=2"'])
+      expect(lock!.pyproject).toContain(line)
+    // PyPI has a torch 2.14.1 of its own, without CUDA.
+    expect(lock!.pyproject).toContain('"torch" = [{ index = "index-1" }]')
+    const derived = envs.python(PLUGIN, 'diffusers+abc')!
+    const installs = (await pips()).filter((c) => c.args.includes(derived))
+    expect(installs.map(indexOf)).toEqual([PYPI, TORCH])
+    expect(installs[0]!.requirements).toContain('imageio==2.37.0')
+    expect(envs.python(PLUGIN, 'diffusers')).toBe(base)
+    expect(envs.list().map((e) => e.id)).toEqual(['diffusers'])
+  })
+
+  it('is refused with uv’s reason when the requirements cannot be resolved with the base’s pins, and nothing is built', async () => {
+    const reason = 'Because you require torch==2.0.0 and torch==2.14.1+cu130, we can conclude that your requirements are unsatisfiable.'
+    const { envs, base } = await installed({ conflict: reason })
+    const before = (await pips()).length
+    expect(await envs.derive(PLUGIN, 'diffusers', { name: 'abc', requirements: ['torch==2.0.0'] })).toEqual({
+      conflict: expect.stringContaining(reason) as unknown,
+    })
+    expect(await pips()).toHaveLength(before)
+    expect(envs.info(PLUGIN, 'diffusers+abc')).toBeUndefined()
+    expect(await derivedFiles()).toEqual([])
+    expect(envs.python(PLUGIN, 'diffusers')).toBe(base)
+  })
+
+  it('is resolved from each mirror in turn and locked against the canonical index', async () => {
+    const [first, second] = ['https://one.example/simple', 'https://two.example/simple']
+    const { envs } = await installed({ mirrors: [first!, second!], fail: [first!] })
+    await envs.derive(PLUGIN, 'diffusers', ADDED)
+    const resolved = (await locks()).map((c) => /^name = "pypi"\nurl = "(.+)"$/m.exec(c.pyproject!)?.[1])
+    expect(resolved).toEqual([first, second])
+    const lock = await readFile(join(home, 'envs', PLUGIN, 'diffusers+abc', 'uv.lock'), 'utf8')
+    expect(lock).toContain(`registry = "${PYPI}"`)
+    expect(lock).not.toContain(second)
+  })
+
+  it('is kept across a restart without being resolved again', async () => {
+    const { envs } = await installed()
+    await envs.derive(PLUGIN, 'diffusers', ADDED)
+    const derived = envs.python(PLUGIN, 'diffusers+abc')
+    const again = make()
+    await again.declare()
+    expect(again.envs.python(PLUGIN, 'diffusers+abc')).toBe(derived)
+    await again.envs.derive(PLUGIN, 'diffusers', ADDED)
+    expect(await locks()).toHaveLength(1)
+  })
+
+  it('is dropped once the base is built from another lock, as it pins what the base had', async () => {
+    const { envs, declare } = await installed()
+    await envs.derive(PLUGIN, 'diffusers', ADDED)
+    await appendFile(join(home, 'plugin/python/uv.lock'), '\n')
+    await declare()
+    await envs.install(PLUGIN, 'diffusers')
+    expect(envs.info(PLUGIN, 'diffusers+abc')).toBeUndefined()
+    expect(await derivedFiles()).toEqual([])
+  })
 })

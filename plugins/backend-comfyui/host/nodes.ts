@@ -1,0 +1,305 @@
+/**
+ * The custom node packs of the ComfyUI PiCreation runs, pinned in `comfyui/nodes.lock.json` of the plugin's data
+ * folder: a Comfy Registry pack at an exact version, which the Registry never changes, or, only while the setting
+ * 节点包来源 allows GitHub, a repository there at a commit; each with the SHA-256 its archive had when first
+ * downloaded, which every later download must match. A lock is a profile: its packs are unpacked into
+ * `comfyui/nodes/<profile>/`, the folder ComfyUI is given for custom nodes, and their Python requirements go into an
+ * environment the kernel derives from ComfyUI's, so a pack never changes the environment ComfyUI runs in and cannot
+ * move one of its pins. A pack's install script is never run, so a pack that needs one is refused, as is a
+ * requirement that is not a package of an index, since it cannot be pinned by hash.
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { LogLevel, PluginContext } from '@picreation/plugin-api'
+
+export interface NodePack {
+  /** The Registry's id of the pack, or the repository's name for one from GitHub; the folder it is unpacked into. */
+  id: string
+  name: string
+  source: 'registry' | 'git'
+  version?: string
+  commit?: string
+  /** Where its archive is downloaded from. */
+  url: string
+  sha256: string
+  /** Its Python requirements, as its requirements.txt and pyproject.toml declare them. */
+  requirements: string[]
+}
+
+export interface NodeLock {
+  schemaVersion: 1
+  /** The ComfyUI release the packs were installed for. */
+  comfyui: string
+  packs: NodePack[]
+}
+
+/** A pack to add: a Registry pack at a version, or a GitHub repository (`owner/name`) at a full commit hash. */
+export type PackRef = { source: 'registry'; id: string; version: string } | { source: 'git'; repository: string; commit: string }
+
+/**
+ * The setting saying where packs may come from: `github` adds GitHub to the Registry, whose packs are scanned before
+ * they are listed.
+ */
+export const SOURCES = 'nodeSources'
+const REGISTRY = 'https://api.comfy.org'
+/** The profile without packs. */
+const EMPTY = 'empty'
+
+/** What the node packs need of the plugin's context. */
+export type NodeServices = Pick<PluginContext, 'dataDir' | 'net' | 'archive' | 'python' | 'settings'> & {
+  log(message: string, level: LogLevel): void
+}
+
+const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** A name that is a folder of its own: not `.`, `..` or a path. */
+const FOLDER = /^[A-Za-z0-9][\w.-]{0,99}$/
+
+/** JSON with every object's keys in order, so that the same lock always has the same profile. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`)
+      .join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+/** The profile of a lock: the folder of its packs, and the name of their environment. */
+const profileOf = (lock: NodeLock) => (lock.packs.length ? sha256(canonical(lock)).slice(0, 12) : EMPTY)
+
+async function readOptional(file: string): Promise<string | undefined> {
+  try {
+    return await readFile(file, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+
+/** The strings of `dependencies = [...]` under `[project]` in a pyproject.toml. */
+function dependencies(pyproject: string): string[] {
+  const head = /^\[project\]\s*$/m.exec(pyproject)
+  if (!head) return []
+  const rest = pyproject.slice(head.index + head[0].length)
+  const section = rest.slice(0, /^\[/m.exec(rest)?.index ?? rest.length)
+  const start = /^dependencies\s*=\s*\[/m.exec(section)
+  if (!start) return []
+  // Strings, comments and the closing bracket, in order: a bracket inside a string (`pkg[extra]`) does not close it.
+  const token = /"((?:[^"\\]|\\.)*)"|'([^']*)'|#[^\n]*|(\])/g
+  token.lastIndex = start.index + start[0].length
+  const found: string[] = []
+  for (let match = token.exec(section); match && !match[3]; match = token.exec(section)) {
+    if (match[1] !== undefined) found.push(JSON.parse(`"${match[1]}"`) as string)
+    else if (match[2] !== undefined) found.push(match[2])
+  }
+  return found
+}
+
+/**
+ * The requirements a pack's folder declares, refusing one that is not a package of an index: a URL, a git or local
+ * source, an editable install or a pip option such as another index.
+ */
+async function requirementsOf(dir: string, name: string): Promise<string[]> {
+  const listed = (await readOptional(join(dir, 'requirements.txt')))?.split(/\r?\n/) ?? []
+  const all = [
+    ...listed.map((line) => line.replace(/(^|\s)#.*$/, '').trim()),
+    ...dependencies((await readOptional(join(dir, 'pyproject.toml'))) ?? ''),
+  ]
+  const requirements = [...new Set(all.filter(Boolean))]
+  const refused = requirements.find((r) => !/^[A-Za-z0-9]/.test(r) || /@|:\/\/|\s-/.test(r))
+  if (refused) throw new Error(`节点包「${name}」的依赖「${refused}」不是软件包索引上的版本，无法按校验值锁定，所以没有安装`)
+  return requirements
+}
+
+export class Nodes {
+  readonly #services: NodeServices
+  /** The Python environment the packs' environments are derived from. */
+  readonly #env: string
+  readonly #comfyui: () => string
+  #lock: NodeLock
+  /** The last add or remove; the next waits for it, as both rebuild the profile from the lock. */
+  #work: Promise<void> = Promise.resolve()
+
+  constructor(services: NodeServices, env: string, comfyui: () => string) {
+    this.#services = services
+    this.#env = env
+    this.#comfyui = comfyui
+    this.#lock = this.#empty()
+  }
+
+  get #root() {
+    return join(this.#services.dataDir, 'comfyui', 'nodes')
+  }
+
+  get #lockFile() {
+    return join(this.#services.dataDir, 'comfyui', 'nodes.lock.json')
+  }
+
+  #empty(): NodeLock {
+    return { schemaVersion: 1, comfyui: this.#comfyui(), packs: [] }
+  }
+
+  /** Reads the lock; none means no packs. */
+  async start(): Promise<void> {
+    const text = await readOptional(this.#lockFile)
+    if (text === undefined) {
+      this.#lock = this.#empty()
+      return
+    }
+    const lock = JSON.parse(text) as Partial<NodeLock> | null
+    if (lock?.schemaVersion !== 1 || !Array.isArray(lock.packs) || lock.packs.some((pack) => !FOLDER.test(pack.id)))
+      throw new Error(`${this.#lockFile} 不是 PiCreation 能读的节点包锁定文件`)
+    this.#lock = lock as NodeLock
+  }
+
+  /** The packs installed, and their profile. */
+  state(): { packs: NodePack[]; profile: string } {
+    return { packs: this.#lock.packs, profile: profileOf(this.#lock) }
+  }
+
+  /** The folder ComfyUI loads the installed packs from. */
+  folder(): string {
+    return join(this.#root, profileOf(this.#lock))
+  }
+
+  /** The Python environment ComfyUI runs in with the installed packs: ComfyUI's own while they require nothing. */
+  env(): string {
+    return this.#requirements().length ? `${this.#env}+${profileOf(this.#lock)}` : this.#env
+  }
+
+  /** That environment's Python; rejects in words for the user while it cannot be had. */
+  async python(): Promise<string> {
+    if (!this.#requirements().length) return this.#services.python.ready(this.#env)
+    const env = this.env()
+    try {
+      return await this.#services.python.ready(env)
+    } catch (error) {
+      // The kernel drops the packs' environment once ComfyUI's own is replaced, as it pins what that one had.
+      this.#services.log(`the node packs' environment ${env} is derived again: ${message(error)}`, 'info')
+    }
+    await this.#derive(profileOf(this.#lock), this.#requirements())
+    return this.#services.python.ready(env)
+  }
+
+  /** Installs `ref`, in place of the pack of the same id; rejects with why it was not installed, leaving the packs as they were. */
+  add(ref: PackRef): Promise<void> {
+    return this.#serial(async () => {
+      const pack = await this.#resolve(ref)
+      const same = this.#lock.packs.find((p) => p.id === pack.id)
+      if (same && same.url === pack.url) return
+      await this.#build([...this.#lock.packs.filter((p) => p.id !== pack.id), { ...pack, sha256: '', requirements: [] }])
+    })
+  }
+
+  /** Uninstalls the pack `id`; the profile with it stays, to go back to. */
+  remove(id: string): Promise<void> {
+    return this.#serial(async () => {
+      if (this.#lock.packs.some((p) => p.id === id)) await this.#build(this.#lock.packs.filter((p) => p.id !== id))
+    })
+  }
+
+  #serial(work: () => Promise<void>): Promise<void> {
+    const turn = this.#work.then(work)
+    this.#work = turn.catch(() => undefined)
+    return turn
+  }
+
+  #requirements(): string[] {
+    return [...new Set(this.#lock.packs.flatMap((pack) => pack.requirements))]
+  }
+
+  /** Where `ref` is downloaded from, after checking it names a pack and may be installed. */
+  async #resolve(ref: PackRef): Promise<Omit<NodePack, 'sha256' | 'requirements'>> {
+    if (ref.source === 'git') {
+      if (this.#services.settings.get(SOURCES) !== 'github')
+        throw new Error(
+          '只能安装 Comfy Registry 上的节点包：要从 GitHub 安装，请先在 ComfyUI 的设置中把「节点包来源」改为「也允许 GitHub」',
+        )
+      const [owner, name] = ref.repository.split('/')
+      if (!owner || !name || !FOLDER.test(owner) || !FOLDER.test(name) || ref.repository.split('/').length !== 2)
+        throw new Error(`「${ref.repository}」不是 GitHub 上的仓库名（所有者/仓库）`)
+      if (!/^[0-9a-f]{40}$/.test(ref.commit)) throw new Error('从 GitHub 安装节点包要给出完整的提交哈希（40 位）')
+      return { id: name, name, source: 'git', commit: ref.commit, url: `https://github.com/${owner}/${name}/archive/${ref.commit}.tar.gz` }
+    }
+    if (!FOLDER.test(ref.id) || !/^[\w.+-]{1,64}$/.test(ref.version))
+      throw new Error(`「${ref.id}」${ref.version} 不是 Comfy Registry 上的节点包版本`)
+    const answer = await this.#services.net.fetch(`${REGISTRY}/nodes/${ref.id}/install?version=${encodeURIComponent(ref.version)}`)
+    if (answer.status !== 200) throw new Error(`Comfy Registry 上没有节点包「${ref.id}」的 ${ref.version} 版（HTTP ${answer.status}）`)
+    const { downloadUrl } = answer.json<{ downloadUrl?: unknown }>()
+    if (typeof downloadUrl !== 'string' || !downloadUrl.startsWith('https://'))
+      throw new Error(`Comfy Registry 没有给出节点包「${ref.id}」${ref.version} 的下载地址`)
+    return { id: ref.id, name: ref.id, source: 'registry', version: ref.version, url: downloadUrl }
+  }
+
+  /**
+   * Unpacks `packs` into a new profile and derives their environment; only once both are done does the lock name them,
+   * so a pack refused or a failed build leaves the packs in use as they were. A pack without a SHA-256 is new: it is
+   * recorded from this download.
+   */
+  async #build(packs: NodePack[]): Promise<void> {
+    const staging = join(this.#root, `.staging-${randomBytes(4).toString('hex')}`)
+    const downloads = join(this.#root, '.downloads')
+    try {
+      await mkdir(staging, { recursive: true })
+      const built: NodePack[] = []
+      for (const pack of packs) built.push(await this.#unpack(pack, downloads, join(staging, pack.id)))
+      const lock: NodeLock = { schemaVersion: 1, comfyui: this.#comfyui(), packs: built }
+      const profile = profileOf(lock)
+      const requirements = [...new Set(built.flatMap((pack) => pack.requirements))]
+      if (requirements.length) await this.#derive(profile, requirements)
+      const before = profileOf(this.#lock)
+      await rm(join(this.#root, profile), { recursive: true, force: true })
+      await rename(staging, join(this.#root, profile))
+      // Written beside it and renamed over it, so a crash mid-write leaves the old lock whole.
+      const next = `${this.#lockFile}.${randomBytes(4).toString('hex')}`
+      await writeFile(next, `${JSON.stringify(lock, null, 2)}\n`)
+      await rename(next, this.#lockFile)
+      this.#lock = lock
+      // The profile before stays for going back; older ones go.
+      for (const name of await readdir(this.#root))
+        if (!name.startsWith('.') && name !== profile && name !== before) await rm(join(this.#root, name), { recursive: true, force: true })
+    } finally {
+      await rm(staging, { recursive: true, force: true })
+      await rm(downloads, { recursive: true, force: true })
+    }
+  }
+
+  async #derive(profile: string, requirements: string[]): Promise<void> {
+    const derived = await this.#services.python.derive(this.#env, { name: profile, requirements })
+    if ('conflict' in derived) throw new Error(`节点包的依赖与 ComfyUI 运行环境冲突，没有安装：${derived.conflict}`)
+  }
+
+  /** Downloads `pack` and unpacks it into `into`, checking what it holds; resolves with its SHA-256 and requirements. */
+  async #unpack(pack: NodePack, downloads: string, into: string): Promise<NodePack> {
+    const archive = join(downloads, `${pack.id}${pack.source === 'git' ? '.tar.gz' : '.zip'}`)
+    await mkdir(downloads, { recursive: true })
+    await this.#services.net.download(pack.url, archive, pack.sha256 ? { sha256: pack.sha256 } : {})
+    const hash = sha256(await readFile(archive))
+    if (pack.sha256 && hash !== pack.sha256)
+      throw new Error(`节点包「${pack.name}」这次下载到的文件与第一次的不同（SHA-256 不符），所以没有安装`)
+    const unpacked = `${into}.unpacked`
+    await this.#services.archive.extract(archive, unpacked)
+    await rm(archive)
+    // GitHub's archives hold one folder named after the commit; the Registry's hold the pack itself.
+    const top = await readdir(unpacked)
+    const only = top.length === 1 ? join(unpacked, top[0]!) : undefined
+    const root = only && (await stat(only)).isDirectory() ? only : unpacked
+    if (await exists(join(root, 'install.py')))
+      throw new Error(`节点包「${pack.name}」：这个节点包需要运行它自己的安装脚本，PiCreation 不运行安装脚本`)
+    const requirements = await requirementsOf(root, pack.name)
+    await rename(root, into)
+    await rm(unpacked, { recursive: true, force: true })
+    return { ...pack, sha256: hash, requirements }
+  }
+}

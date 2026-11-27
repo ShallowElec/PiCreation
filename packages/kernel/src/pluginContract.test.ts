@@ -96,16 +96,13 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     // The environments the manifest declares, as built: one it does not declare is refused, as in the app.
     envs: {
       settled: async () => {},
-      list: () =>
-        (manifest.contributes?.pythonEnvs ?? []).map(({ id, name }) => ({
-          plugin: manifest.id,
-          id,
-          name,
-          state: 'ready',
-          previous: false,
-        })),
+      info: (plugin, id) => {
+        const declared = (manifest.contributes?.pythonEnvs ?? []).find((env) => plugin === manifest.id && env.id === id)
+        return declared && { plugin, id, name: declared.name, state: 'ready', previous: false }
+      },
       python: (_, id) => join(dataDir, 'envs', id, 'bin', 'python'),
       install: async () => {},
+      derive: async () => ({ added: [] }),
     },
     net: { download: offline, fetch: offline, env: offline, resolve: offline },
     tell: () => {},

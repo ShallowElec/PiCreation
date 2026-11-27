@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import type { Library, LibraryItem, LibraryState, LogLevel, ModelEntry, ModelKind, PluginContext, Supervised } from '@picreation/plugin-api'
+import { Nodes } from './nodes.ts'
 
 /** The release installed, its archive's address and SHA-256; `python/pyproject.toml` names the same tag. */
 export const RELEASE = {
@@ -115,6 +116,8 @@ const itemId = (tag: string) => (tag === RELEASE.tag ? ENGINE : `${ENGINE}:${tag
  */
 interface Server {
   tag: string
+  /** The Python environment it runs in: ComfyUI's, or one derived from it for the node packs. */
+  env: string
   python: string
   paths: string
   program: Supervised
@@ -122,11 +125,13 @@ interface Server {
 }
 
 /** What a managed ComfyUI needs of the plugin's context. */
-export type Services = Pick<PluginContext, 'downloads' | 'archive' | 'models' | 'dataDir' | 'python' | 'process'> & {
+export type Services = Pick<PluginContext, 'downloads' | 'archive' | 'models' | 'dataDir' | 'python' | 'process' | 'net' | 'settings'> & {
   log(message: string, level: LogLevel): void
 }
 
 export class Managed implements Library {
+  /** The custom node packs it runs with. */
+  readonly nodes: Nodes
   readonly #services: Services
   readonly #startTimeoutMs: number
   readonly #listeners = new Set<() => void>()
@@ -147,6 +152,7 @@ export class Managed implements Library {
   constructor(services: Services, options: { startTimeoutMs?: number } = {}) {
     this.#services = services
     this.#startTimeoutMs = options.startTimeoutMs ?? START_TIMEOUT_MS
+    this.nodes = new Nodes(services, ENV, () => this.#active ?? RELEASE.tag)
     // A server started with a Python that was replaced or removed must not go on running from it.
     services.python.onChange(ENV, () => void this.stop())
   }
@@ -170,6 +176,7 @@ export class Managed implements Library {
       const saved = await this.#saved()
       this.#active = saved.active ?? this.#releases[0] ?? null
       this.#previous = saved.previous
+      await this.nodes.start()
     } catch (error) {
       this.#failed = `无法读取 ComfyUI 的安装：${error instanceof Error ? error.message : String(error)}`
       this.#services.log(this.#failed, 'error')
@@ -306,7 +313,10 @@ export class Managed implements Library {
     else if (this.#previous === tag) await this.#use(this.#active)
     if (this.#releases.length) await rm(join(this.#releasesDir, tag), { recursive: true, force: true })
     // The last release goes with everything of the install: the download, the node packs, which release was in use.
-    else await rm(this.#root, { recursive: true, force: true })
+    else {
+      await rm(this.#root, { recursive: true, force: true })
+      await this.nodes.start()
+    }
     this.#changed()
   }
 
@@ -375,19 +385,22 @@ export class Managed implements Library {
 
   /**
    * The address of the running ComfyUI, started first when it is not running; null when none is installed. It is
-   * started again for another release or a library whose folders changed, since it reads them at start, only when
-   * `idle` (no run is under way but the one asking), as starting again ends what it is doing; and at once for another
-   * Python, as the one it runs from may be gone. While it waits to be started again after a failure, it says why.
+   * started again for another release, other node packs or a library whose folders changed, since it reads them at
+   * start, only when `idle` (no run is under way but the one asking), as starting again ends what it is doing; and at
+   * once for another Python of the same environment, as the one it runs from may be gone. While it waits to be started
+   * again after a failure, it says why.
    */
   async url(idle: boolean): Promise<string | null> {
     const tag = this.#active
     if (!tag) return null
-    const python = await this.#services.python.ready(ENV)
-    const paths = modelPaths(this.#services.models.list(), this.#nodes)
+    const env = this.nodes.env()
+    const python = await this.nodes.python()
+    const paths = modelPaths(this.#services.models.list(), this.nodes.folder())
     const running = this.#server
-    if (running && (running.python !== python || (idle && (running.tag !== tag || running.paths !== paths)))) await this.stop()
+    const moved = running && (running.tag !== tag || running.env !== env || running.paths !== paths)
+    if (running && ((running.env === env && running.python !== python) || (idle && moved))) await this.stop()
     await this.#stopping
-    const server = (this.#server ??= this.#supervise(tag, python, paths))
+    const server = (this.#server ??= this.#supervise(tag, env, python, paths))
     try {
       await server.prepared
     } catch (error) {
@@ -406,18 +419,13 @@ export class Managed implements Library {
     return `http://127.0.0.1:${port}`
   }
 
-  /** The folder of the node packs in use, which ComfyUI loads besides those in its base folder. */
-  get #nodes() {
-    return join(this.#root, 'nodes', 'empty')
-  }
-
   #wentDown(tag: string, message: string): void {
     this.#down = { tag, message }
     this.#services.log(`ComfyUI ${tag}: ${message}`, 'error')
     this.#changed()
   }
 
-  #supervise(tag: string, python: string, paths: string): Server {
+  #supervise(tag: string, env: string, python: string, paths: string): Server {
     const work = join(this.#services.dataDir, 'work')
     const yaml = join(this.#services.dataDir, 'extra_model_paths.yaml')
     const program = this.#services.process.supervise({
@@ -442,9 +450,9 @@ export class Managed implements Library {
     })
     // ComfyUI reads custom_nodes under its base folder at start and stops when there is none. The paths file is read
     // only at start, so a server still running keeps the folders it started with.
-    const folders = [join(work, 'custom_nodes'), this.#nodes].map((dir) => mkdir(dir, { recursive: true }))
+    const folders = [join(work, 'custom_nodes'), this.nodes.folder()].map((dir) => mkdir(dir, { recursive: true }))
     const prepared = Promise.all(folders).then(() => writeFile(yaml, paths))
-    return { tag, python, paths, program, prepared }
+    return { tag, env, python, paths, program, prepared }
   }
 
   /** The library's file for `name` in ComfyUI's model folder `folder` (see `libraryFile`). */

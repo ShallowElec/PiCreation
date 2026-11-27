@@ -1,0 +1,154 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { Nodes, SOURCES, type NodeLock, type NodeServices } from './nodes.ts'
+
+const sh = promisify(execFile)
+const COMMIT = 'a'.repeat(40)
+const VIDEO = { source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' } as const
+const OTHER = { source: 'registry', id: 'comfyui-kjnodes', version: '1.1.0' } as const
+/** Where the fake Registry says a pack's archive is. */
+const urlOf = (id: string, version: string) => `https://cdn.comfy.org/${id}/${version}/node.zip`
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-nodes-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** An archive of a pack folder holding `files`; `top` puts them in one folder, as GitHub's archives do. */
+async function archive(files: Record<string, string>, top?: string): Promise<string> {
+  const folder = await mkdtemp(join(dir, 'pack-'))
+  const inner = top ? join(folder, top) : folder
+  await mkdir(inner, { recursive: true })
+  for (const [name, text] of Object.entries({ '__init__.py': '', ...files })) await writeFile(join(inner, name), text)
+  const file = `${folder}.tar.gz`
+  await sh('tar', ['-czf', file, '-C', folder, '.'])
+  return file
+}
+
+/** Node packs on a fake Registry and network, which serve the archive `served` has for each URL. */
+function setup(options: { github?: boolean; conflict?: string } = {}) {
+  const served = new Map<string, string>()
+  const derived: { name: string; requirements: string[] }[] = []
+  const data = join(dir, 'data')
+  const services: NodeServices = {
+    dataDir: data,
+    log: () => {},
+    settings: { get: (key) => (key === SOURCES && options.github ? 'github' : undefined), onChange: () => () => {} },
+    archive: {
+      extract: async (file, into) => void (await mkdir(into, { recursive: true }), await sh('tar', ['-xzf', file, '-C', into])),
+    },
+    python: {
+      ready: async (id) => `/envs/${id}/bin/python`,
+      install: async () => {},
+      derive: async (_, extra) => (derived.push(extra), options.conflict ? { conflict: options.conflict } : { added: [] }),
+      onChange: () => () => {},
+    },
+    net: {
+      fetch: async (url) => {
+        const [, id, version] = /\/nodes\/(.+)\/install\?version=(.+)$/.exec(url)!
+        const answer = { downloadUrl: urlOf(id!, version!) }
+        return { status: 200, headers: {}, body: new Uint8Array(), text: () => JSON.stringify(answer), json: () => answer as never }
+      },
+      download: async (url, file) => {
+        await mkdir(dirname(file), { recursive: true })
+        await copyFile(served.get(url as string)!, file)
+      },
+      env: async () => ({}),
+      resolve: async (url) => url,
+    },
+  }
+  const lock = async () => JSON.parse(await readFile(join(data, 'comfyui', 'nodes.lock.json'), 'utf8')) as NodeLock
+  return { nodes: new Nodes(services, 'comfyui', () => 'v0.45.0'), served, derived, lock, root: join(data, 'comfyui', 'nodes') }
+}
+
+it('adds a Registry pack at its version, recording its archive’s SHA-256 and requirements, and derives their environment', async () => {
+  const { nodes, served, derived, lock } = setup()
+  const pack = await archive({
+    'requirements.txt': 'imageio>=2\n# for the video nodes\nopencv-python  # cv2\n',
+    'pyproject.toml': '[project]\nname = "vhs"\ndependencies = ["imageio>=2", "av[extras]>=12"]\n\n[tool.comfy]\nPublisherId = "x"\n',
+  })
+  served.set(urlOf(VIDEO.id, VIDEO.version), pack)
+  await nodes.add(VIDEO)
+  const requirements = ['imageio>=2', 'opencv-python', 'av[extras]>=12']
+  const sha256 = createHash('sha256')
+    .update(await readFile(pack))
+    .digest('hex')
+  expect(await lock()).toEqual({
+    schemaVersion: 1,
+    comfyui: 'v0.45.0',
+    packs: [{ id: VIDEO.id, name: VIDEO.id, source: 'registry', version: '1.7.9', url: urlOf(VIDEO.id, '1.7.9'), sha256, requirements }],
+  })
+  const { profile } = nodes.state()
+  expect(derived).toEqual([{ name: profile, requirements }])
+  expect(nodes.env()).toBe(`comfyui+${profile}`)
+  expect(await readdir(join(nodes.folder(), VIDEO.id))).toContain('__init__.py')
+})
+
+it('refuses a later download whose bytes differ from the SHA-256 recorded at the first, keeping the packs in use', async () => {
+  const { nodes, served, lock } = setup()
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive({}))
+  served.set(urlOf(OTHER.id, OTHER.version), await archive({}))
+  await nodes.add(VIDEO)
+  const before = await lock()
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'nodes.py': 'changed' }))
+  await expect(nodes.add(OTHER)).rejects.toThrow('SHA-256 不符')
+  expect(await lock()).toEqual(before)
+})
+
+it.each([
+  ['an install script of its own', { 'install.py': 'import subprocess' }, 'PiCreation 不运行安装脚本'],
+  ['a requirement from git', { 'requirements.txt': 'git+https://github.com/o/r.git' }, '无法按校验值锁定'],
+  ['a requirement from a URL', { 'requirements.txt': 'pkg @ https://example.com/pkg-1.0-py3-none-any.whl' }, '无法按校验值锁定'],
+  ['an editable requirement', { 'requirements.txt': '-e ./vendor/pkg' }, '无法按校验值锁定'],
+  ['another package index', { 'requirements.txt': 'pkg\n--extra-index-url https://example.com/simple' }, '无法按校验值锁定'],
+])('refuses a pack with %s, saying why', async (_, files, reason) => {
+  const { nodes, served, derived, root } = setup()
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive(files))
+  await expect(nodes.add(VIDEO)).rejects.toThrow(reason)
+  expect(nodes.state().packs).toEqual([])
+  expect(derived).toEqual([])
+  expect(await readdir(root)).toEqual([])
+})
+
+it('installs a pack from GitHub, at its commit, only while the setting allows GitHub', async () => {
+  const ref = { source: 'git', repository: 'Kosinkadink/ComfyUI-VideoHelperSuite', commit: COMMIT } as const
+  const url = `https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite/archive/${COMMIT}.tar.gz`
+  const off = setup()
+  await expect(off.nodes.add(ref)).rejects.toThrow('只能安装 Comfy Registry 上的节点包')
+  const on = setup({ github: true })
+  on.served.set(url, await archive({}, `ComfyUI-VideoHelperSuite-${COMMIT}`))
+  await on.nodes.add(ref)
+  expect((await on.lock()).packs).toMatchObject([{ id: 'ComfyUI-VideoHelperSuite', source: 'git', commit: COMMIT, url }])
+  expect(await readdir(join(on.nodes.folder(), 'ComfyUI-VideoHelperSuite'))).toContain('__init__.py')
+})
+
+it('keeps the packs in use when the requirements conflict with ComfyUI’s environment, saying uv’s reason', async () => {
+  const reason = 'Because you require torch==2.0.0 and torch==2.14.1+cu130, we can conclude that your requirements are unsatisfiable.'
+  const { nodes, served, root } = setup({ conflict: reason })
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'requirements.txt': 'torch==2.0.0' }))
+  await expect(nodes.add(VIDEO)).rejects.toThrow(reason)
+  expect(nodes.state()).toEqual({ packs: [], profile: 'empty' })
+  expect(nodes.env()).toBe('comfyui')
+  expect(await readdir(root)).toEqual([])
+})
+
+it('removes a pack into a profile without it, keeping the profile before for going back', async () => {
+  const { nodes, served } = setup()
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'requirements.txt': 'imageio' }))
+  served.set(urlOf(OTHER.id, OTHER.version), await archive({}))
+  await nodes.add(VIDEO)
+  await nodes.add(OTHER)
+  const both = nodes.state().profile
+  await nodes.remove(OTHER.id)
+  expect(nodes.state().packs.map((p) => p.id)).toEqual([VIDEO.id])
+  expect(await readdir(nodes.folder())).toEqual([VIDEO.id])
+  expect(await readdir(dirname(nodes.folder()))).toEqual(expect.arrayContaining([nodes.state().profile, both]))
+})
