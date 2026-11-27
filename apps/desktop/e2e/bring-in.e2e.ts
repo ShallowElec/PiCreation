@@ -1,3 +1,4 @@
+import { crc32 } from 'node:zlib'
 import { expect, type Page } from '@playwright/test'
 import { launch, makePicture, node, test } from './app'
 
@@ -98,6 +99,46 @@ test('two image files dragged over the canvas glow where they will land, and lan
     const [red, blue, still] = [await boxOf(window, '红'), await boxOf(window, '蓝'), await boxOf(window, '原图')]
     expect([overlap(red, blue), overlap(red, still), overlap(blue, still)]).toEqual([false, false, false])
     expect(Math.abs(red.y + red.height / 2 - (blue.y + blue.height / 2))).toBeLessThan(2)
+  } finally {
+    await app.close()
+  }
+})
+
+/** `png` with a text chunk `keyword` holding `text`, placed after its header as A1111 writes its `parameters`. */
+function withText(png: Buffer, keyword: string, text: string): Buffer {
+  const data = Buffer.from(`${keyword}\0${text}`, 'latin1')
+  const chunk = Buffer.alloc(12 + data.length)
+  chunk.writeUInt32BE(data.length, 0)
+  chunk.write('tEXt', 4, 'latin1')
+  data.copy(chunk, 8)
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 8 + data.length)), 8 + data.length)
+  // The signature (8 bytes) and the IHDR chunk (25) come first.
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)])
+}
+
+test('a picture brought in whose model no site was asked about says what it lacks, with the hash', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const png = await app.evaluate(({ nativeImage }) =>
+      Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
+    )
+    const parameters = 'lighthouse\nSteps: 20, Seed: 42, Size: 512x512, Model hash: 0123456789, Model: dreamshaper_8'
+    const bytes = Array.from(withText(Buffer.from(png), 'parameters', parameters))
+    const dataTransfer = await window.evaluateHandle((bytes) => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
+      return data
+    }, bytes)
+    const at = { clientX: 320, clientY: 240 }
+    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    await node(window, 'lighthouse').click()
+    const chip = window.locator('.bar .readiness .chip')
+    await expect(chip).toHaveText('缺 1 项')
+    await chip.click()
+    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8AutoV2 0123456789下载'])
   } finally {
     await app.close()
   }
