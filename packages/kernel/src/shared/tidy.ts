@@ -1,18 +1,16 @@
 /**
  * Tidying: laying pictures out again, without overlaps, in an order that reads. Pictures joined by lines go left to
  * right along them, so what feeds what reads in the direction it runs; the rest are packed in rows in reading order.
- * Pure, so an Agent tool can tidy as the canvas does.
+ * The page (⇧T) and the agents' `arrange` tool both tidy by it, so either moves the same pictures to the same places.
  */
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { membersOf, readFrame } from '@picreation/kernel/shared/frame'
-import { readImage } from '@picreation/kernel/shared/image'
-import type { Point, Rect } from './camera'
-import { bounds, cardRect, nodeRect } from './geometry'
-import { orderGroups } from './navigation'
+import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation/core'
+import { membersOf, readFrame, type Box as Rect } from './frame'
+import { nodeRect, readImage } from './image'
+import { bounds, cardRect, orderGroups } from './layout'
 
 /** The space between tidied pictures, in world units. */
 const GAP = 48
-/** The margin inside a frame: what a new frame leaves around its pictures (actions/frame.ts `group`). */
+/** The margin inside a frame: what a new frame leaves around its pictures (`frameAround`). */
 const PAD = 40
 
 export interface Move {
@@ -107,7 +105,7 @@ const middleIn = (r: Rect, box: Rect) => {
 /** What can be tidied: some nodes, the pictures in one frame, or the whole canvas. */
 export type TidyTarget = { ids: readonly string[] } | { frame: string } | 'canvas'
 
-/** Where a node other than a frame is drawn, as the canvas draws it (hooks/useScene.ts). */
+/** Where a node other than a frame is drawn, as the canvas draws it (renderer/canvas/hooks/useScene.ts). */
 const drawn = (node: NodeRecord): Rect | null => {
   if (readFrame(node)) return null
   const p = readImage(node)

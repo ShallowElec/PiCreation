@@ -1,14 +1,20 @@
 /** Where pictures sit on the canvas and how edges run between them. */
-import type { NodeRecord } from '@picreation/core'
 import { rolesFor, type Role } from '@picreation/kernel/shared/image'
 import type { Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
 export { nodeRect } from '@picreation/kernel/shared/image'
-export { aligned, besides, bounds, distributed, intersects, placeAround, type Alignment } from '@picreation/kernel/shared/layout'
-
-/** The box of a node drawn as a card, which has no picture to take its shape from. */
-export const cardRect = (node: NodeRecord): Rect => ({ x: node.position.x, y: node.position.y, w: 240, h: 160 })
+export {
+  aligned,
+  besides,
+  bounds,
+  cardRect,
+  distributed,
+  intersects,
+  orderGroups,
+  placeAround,
+  type Alignment,
+} from '@picreation/kernel/shared/layout'
 
 /** The gap, in world units, between a picture and the status line under it. */
 export const STATUS_GAP = 10
