@@ -72,7 +72,7 @@ export type {
   ModelQuery,
   ModelSource,
 } from './models'
-export type { LogLevel, PluginContext, PluginModule } from './plugin'
+export type { DocumentEdge, DocumentNode, DocumentSnapshot, LogLevel, PluginContext, PluginModule } from './plugin'
 export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, Supervised } from './process'
 export type { Json, ProviderHooks } from './provider'
 export type { ComponentId, DownloadOptions, FetchAnswer, FetchInit, GpuDevice, NetDownloadOptions, PluginServices } from './services'

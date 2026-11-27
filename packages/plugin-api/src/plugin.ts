@@ -10,6 +10,28 @@ import type { PluginServices } from './services'
 /** How much a log line matters: `warn` and `error` are marked in the app until the user has seen them. */
 export type LogLevel = 'info' | 'warn' | 'error'
 
+/** A record of the document: a picture, a frame, a note, or a line between two of them. */
+export interface DocumentNode {
+  id: string
+  type: string
+  position: { x: number; y: number }
+  params: Record<string, unknown>
+  /** The version of its type's params that `params` follow; absent is 1. */
+  version?: number
+}
+
+export interface DocumentEdge {
+  id: string
+  from: { node: string; port: string }
+  to: { node: string; port: string }
+}
+
+/** The open project's document as `context.document.read` gives it, and the revision it is at. */
+export interface DocumentSnapshot {
+  document: { nodes: Readonly<Record<string, DocumentNode>>; edges: Readonly<Record<string, DocumentEdge>> }
+  rev: number
+}
+
 /** What a plugin's host entry exports. */
 export interface PluginModule {
   /** Runs when the plugin starts, in a process of its own. */
@@ -56,12 +78,16 @@ export interface PluginContext extends PluginServices {
     register(id: string, handler: (args: unknown) => unknown): void
   }
   readonly document: {
+    /** The open project's document and its revision; needs `project` `read` or `write`, and is refused when no project is open. */
+    read(): Promise<DocumentSnapshot>
     /**
      * Runs a command on the open project's document, such as `node.create`, and resolves with its result. The history
      * names the plugin for the change; like any actor other than the person, it needs the person's approval to delete
-     * or to spend, and it is refused when no project is open.
+     * or to spend, a `run` command needs `spend` besides, and it is refused when no project is open. What a handler runs
+     * while the kernel waits for it (a command, a page's call) undoes as one step. With `baseRev`, the `rev` of a
+     * `read`, it is refused with the code `stale` when a record it changes was written since.
      */
-    execute(command: string, args: unknown): Promise<unknown>
+    execute(command: string, args: unknown, options?: { baseRev?: number }): Promise<unknown>
   }
   /**
    * Answers the page's `pluginCall(plugin, method, args)` for `method`: `fn` gets the page's arguments, and what it

@@ -351,6 +351,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     network,
     net,
     execute: (invocation) => current().bus.execute(invocation),
+    read: () => ({ document: current().bus.document, rev: current().bus.rev }),
+    effectOf: (command) => current().effectOf(command),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
     changed: (info) => {
       // A plugin's tools are offered while its process runs, which is what changed here.
