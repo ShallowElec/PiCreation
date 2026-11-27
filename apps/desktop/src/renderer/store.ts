@@ -76,6 +76,8 @@ export interface State {
   library: boolean
   /** Settings to open from elsewhere on the page, unfolded at a plugin's settings; null once open. */
   settingsAt: { section: string; plugin?: string } | null
+  /** The plugins the page is installing from the plugin catalog, until the kernel answers; see `installFromCatalog`. */
+  installing: ReadonlySet<string>
   /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
   openLogs: boolean
   /** What the canvas is in, as the canvas last drew; a `when` is tested against it (registry.ts `whenContext`). */
@@ -159,6 +161,7 @@ export class Store {
       openSearch: false,
       library: false,
       settingsAt: null,
+      installing: new Set(),
       openLogs: false,
       focus: NO_FOCUS,
     }

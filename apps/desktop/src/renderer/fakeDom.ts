@@ -1,0 +1,91 @@
+/**
+ * For the page's tests: just enough of a DOM for React to mount, update and click what a test renders, which keeps its
+ * state and runs its effects between renders as on the page. The tests run in Node, without a browser's DOM.
+ *
+ * A test file that mounts stubs, before its modules load, `window` as `{ HTMLIFrameElement: class {} }` or more (React
+ * checks the window for a focused iframe on each commit) and `IS_REACT_ACT_ENVIRONMENT` as true (`act` warns otherwise).
+ */
+import { act, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { vi } from 'vitest'
+
+class FakeNode {
+  childNodes: FakeNode[] = []
+  parentNode: FakeNode | null = null
+  attrs: Record<string, string> = {}
+  listeners: Record<string, ((event: object) => void)[]> = {}
+  style: Record<string, string> = {}
+  readonly nodeName: string
+  readonly nodeType: number
+  nodeValue: string
+  constructor(nodeName: string, nodeValue = '') {
+    this.nodeName = nodeName
+    this.nodeType = nodeName === '#text' ? 3 : 1
+    this.nodeValue = nodeValue
+  }
+  get ownerDocument() {
+    return document
+  }
+  get tagName() {
+    return this.nodeName
+  }
+  appendChild(node: FakeNode) {
+    return this.insertBefore(node, null)
+  }
+  insertBefore(node: FakeNode, before: FakeNode | null) {
+    node.parentNode?.removeChild(node)
+    this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, node)
+    node.parentNode = this
+    return node
+  }
+  removeChild(node: FakeNode) {
+    this.childNodes.splice(this.childNodes.indexOf(node), 1)
+    node.parentNode = null
+    return node
+  }
+  setAttribute(name: string, value: string) {
+    this.attrs[name] = value
+  }
+  removeAttribute(name: string) {
+    delete this.attrs[name]
+  }
+  addEventListener(type: string, listener: (event: object) => void) {
+    ;(this.listeners[type] ??= []).push(listener)
+  }
+  get textContent(): string {
+    return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((n) => n.textContent).join('')
+  }
+  set textContent(text: string) {
+    this.childNodes = []
+    if (text) this.appendChild(new FakeNode('#text', text))
+  }
+}
+
+/** `first` mounted on the fake DOM: rendered again with `show`, its text, and its buttons by the names they are read out by. */
+export function mount(first: ReactNode) {
+  vi.stubGlobal('document', {
+    createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
+    createElementNS: (_: string, tag: string) => new FakeNode(tag),
+    createTextNode: (text: string) => new FakeNode('#text', text),
+    addEventListener: () => undefined,
+  })
+  const page = new FakeNode('DIV')
+  const root = createRoot(page as unknown as HTMLElement)
+  const show = (node: ReactNode) => act(() => root.render(node))
+  const buttons = (node = page): FakeNode[] => [
+    ...(node.nodeName === 'BUTTON' ? [node] : []),
+    ...node.childNodes.flatMap((n) => buttons(n)),
+  ]
+  const name = (button: FakeNode) => button.attrs['aria-label'] ?? button.textContent
+  const said = () => buttons().map(name)
+  const text = () => page.textContent
+  const click = (label: string) =>
+    act(async () => {
+      const target = buttons().find((b) => name(b) === label)
+      for (const listener of page.listeners.click ?? []) listener({ type: 'click', target, timeStamp: 0 })
+    })
+  /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
+  const settle = (change?: () => void) => act(async () => change?.())
+  show(first)
+  return { show, said, text, click, settle }
+}
