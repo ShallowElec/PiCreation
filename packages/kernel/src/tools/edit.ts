@@ -5,7 +5,7 @@
  * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
  */
 import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
-import { settingsSchema, stepKind } from '@picreation/plugin-api'
+import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contribution } from '../shared/api'
 import { FRAME, frameAround, readFrame } from '../shared/frame'
@@ -73,11 +73,11 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
 }
 
 /** The handle a record goes by: frames are `f`, everything else on the canvas a picture. */
-const handleOf = (ctx: ToolContext, id: string): string =>
+export const handleOf = (ctx: ToolContext, id: string): string =>
   ctx.handles.of(ctx.session.bus.document.nodes[id]?.type === FRAME ? 'f' : 'p', id)
 
 /** The picture `id`, or an error naming its handle when it is none. */
-function pictureOf(ctx: ToolContext, id: string): ImageParams {
+export function pictureOf(ctx: ToolContext, id: string): ImageParams {
   const p = readImage(ctx.session.bus.document.nodes[id])
   if (!p) throw new KernelError('invalid', `${handleOf(ctx, id)} is not a picture.`)
   return p
@@ -221,7 +221,7 @@ const stepsInput = z.object({
     .describe('Applied in order; each position counts the steps as the ops before it left them.'),
 })
 
-const kindOf = (c: Contribution<'editSteps'>) => stepKind(c.plugin, c.id)
+export const kindOf = (c: Contribution<'editSteps'>) => stepKind(c.plugin, c.id)
 
 /** The step `name` names among `offered`: by its whole kind, or by its id when only one plugin offers that id. */
 function contributionNamed(name: string, offered: Contribution<'editSteps'>[]): Contribution<'editSteps'> {
@@ -234,8 +234,12 @@ function contributionNamed(name: string, offered: Contribution<'editSteps'>[]): 
   )
 }
 
-/** `step` with `changes` laid over its settings, checked against its kind's fields; refused in words that name it. */
-function changedStep(
+/**
+ * `step` with `changes` laid over its settings, checked against its kind's fields; refused in words that name it. A
+ * setting that holds a file of the project, such as a painted mask, is refused too: only the person makes one, on the
+ * picture, and every agent write of step settings comes through here.
+ */
+export function changedStep(
   step: Step,
   kind: Contribution<'editSteps'> | undefined,
   changes: Record<string, unknown> | undefined,
@@ -243,39 +247,45 @@ function changedStep(
 ): Step {
   if (!changes) return step
   if (!kind) throw new KernelError('invalid', `Step ${at} (${step.kind}): its plugin is missing or off, so its settings cannot change.`)
+  const painted = assetFields(kind.data).filter((key) => key in changes)
+  if (painted.length)
+    throw new KernelError(
+      'invalid',
+      `Step ${at} (${step.kind}): the person paints ${painted.join(', ')} on the picture, so it cannot be set here. Leave it out.`,
+    )
   const parsed = settingsSchema(kind.data).safeParse({ ...step.settings, ...changes })
   if (!parsed.success) throw new KernelError('invalid', `Step ${at} (${step.kind}): ${z.prettifyError(parsed.error)}`)
   return { ...step, settings: parsed.data as Step['settings'] }
 }
 
+/**
+ * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
+ * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
+ * when one of them, or a record it changes, was written after the caller last read those pictures. They are then read
+ * as of this write, so the caller's next change to them or their lines goes through.
+ */
+export function write(ctx: ToolContext, command: string, args: unknown, read: string[], grant?: string): unknown {
+  const { bus } = ctx.session
+  // The bus checks only the records a command changes; a picture the write relies on but leaves alone, such as an
+  // end of a new line, is checked here, so the caller is never taken to have read an edit it has not seen.
+  if (read.some((id) => bus.writtenAt('nodes', id) > ctx.handles.readAt([id]))) throw new KernelError('conflict', STALE)
+  const outcome = bus.execute({
+    command,
+    args,
+    actor: ctx.actor,
+    ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+    ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
+    ...(read.length ? { baseRev: ctx.handles.readAt(read) } : {}),
+    ...(grant === undefined ? {} : { grant }),
+  })
+  if (!outcome.ok) throw refusal(outcome)
+  ctx.handles.saw(read, outcome.rev)
+  return outcome.result
+}
+
 /** The tools that change the canvas, for the registry. */
 export function editTools(options: EditToolsOptions): ToolDef[] {
   const { views, catalog, newRecipe, newId, steps: offered } = options
-  /**
-   * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
-   * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
-   * when one of them, or a record it changes, was written after the caller last read those pictures. They are then read
-   * as of this write, so the caller's next change to them or their lines goes through.
-   */
-  function write(ctx: ToolContext, command: string, args: unknown, read: string[], grant?: string): unknown {
-    const { bus } = ctx.session
-    // The bus checks only the records a command changes; a picture the write relies on but leaves alone, such as an
-    // end of a new line, is checked here, so the caller is never taken to have read an edit it has not seen.
-    if (read.some((id) => bus.writtenAt('nodes', id) > ctx.handles.readAt([id]))) throw new KernelError('conflict', STALE)
-    const outcome = bus.execute({
-      command,
-      args,
-      actor: ctx.actor,
-      ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
-      ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
-      ...(read.length ? { baseRev: ctx.handles.readAt(read) } : {}),
-      ...(grant === undefined ? {} : { grant }),
-    })
-    if (!outcome.ok) throw refusal(outcome)
-    ctx.handles.saw(read, outcome.rev)
-    return outcome.result
-  }
-
   /**
    * Runs `ops` one after another, each saying what it did. One that fails stops the rest and the result says what was
    * done before it, which stays done.

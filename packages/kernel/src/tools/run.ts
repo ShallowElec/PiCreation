@@ -17,7 +17,7 @@ import type { Plans } from './dispatcher'
 import { handle } from './handles'
 import { downscale } from './picture'
 import { costText, excerpt, plural } from './read'
-import type { ToolRegistry, ToolResult } from './registry'
+import type { ToolContext, ToolRegistry, ToolResult } from './registry'
 
 export interface RunToolsOptions {
   spend: Pick<SpendGate, 'estimate'>
@@ -138,15 +138,46 @@ const NOT_APPROVED = {
   unavailable: 'Not approved: no page is open to ask the person. Do not proceed with this plan.',
 } as const
 
-export function registerRunTools(registry: ToolRegistry, options: RunToolsOptions): void {
-  /** The runs each project's `generate` calls started, by the id their handles stand for. */
-  const started = new WeakMap<Session, Map<string, Started>>()
-  const startedIn = (session: Session) => {
-    const runs = started.get(session) ?? new Map<string, Started>()
-    started.set(session, runs)
-    return runs
-  }
+/** The runs agents started in each project, by the id their handles stand for: the runs `wait_for_run` waits on. */
+const started = new WeakMap<Session, Map<string, Started>>()
+const startedIn = (session: Session) => {
+  const runs = started.get(session) ?? new Map<string, Started>()
+  started.set(session, runs)
+  return runs
+}
 
+/**
+ * Starts `what` runs of `nodes` through the budget gate as the caller, and says in a line for each picture the handle
+ * of the run it started and where that run is, or that there was nothing to run. Refuses when the gate does.
+ */
+export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind): Promise<string[]> {
+  const { session, handles } = ctx
+  const before = new Map(nodes.map((node) => [node, session.runs.latest(node)]))
+  const under = new Set(session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
+  const since = Date.now()
+  await ctx.spend({ kind: what, nodes })
+  const runs = startedIn(session)
+  const lines: string[] = []
+  for (const node of nodes) {
+    const seq = session.runs.latest(node)
+    const picture = handles.of('p', node)
+    // Edit steps that are all up to date queue no run, so the newest run is still the one from before.
+    if (seq === undefined || (seq === before.get(node) && !under.has(node))) {
+      lines.push(`${picture}: nothing to run, its edit steps are up to date.`)
+      continue
+    }
+    const id = `${node}#${seq}`
+    if (!runs.has(id)) runs.set(id, { node, seq, kind: what, since })
+    const place = session.runs.where(node, seq)
+    lines.push(
+      `${handles.of('r', id)} for ${picture}: ${placeText(place, 0, session.runs, node)}` +
+        `${under.has(node) ? ', already under way, so not started again' : ''}.`,
+    )
+  }
+  return lines
+}
+
+export function registerRunTools(registry: ToolRegistry, options: RunToolsOptions): void {
   registry.register({
     name: 'generate',
     title: '生成',
@@ -169,29 +200,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       if (gone !== undefined)
         throw new KernelError('not-found', `${handles.of('p', gone)} is no longer on the canvas. Find it again with find_items.`)
       const estimate = await options.spend.estimate({ actor: ctx.actor, kind: what, nodes })
-      const before = new Map(nodes.map((node) => [node, session.runs.latest(node)]))
-      const under = new Set(session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
-      const since = Date.now()
-      await ctx.spend({ kind: what, nodes })
-      const runs = startedIn(session)
-      const lines = [`Estimate: ${costText(estimate)}.`]
-      for (const node of nodes) {
-        const seq = session.runs.latest(node)
-        const picture = handles.of('p', node)
-        // Edit steps that are all up to date queue no run, so the newest run is still the one from before.
-        if (seq === undefined || (seq === before.get(node) && !under.has(node))) {
-          lines.push(`${picture}: nothing to run, its edit steps are up to date.`)
-          continue
-        }
-        const id = `${node}#${seq}`
-        if (!runs.has(id)) runs.set(id, { node, seq, kind: what, since })
-        const place = session.runs.where(node, seq)
-        lines.push(
-          `${handles.of('r', id)} for ${picture}: ${placeText(place, 0, session.runs, node)}` +
-            `${under.has(node) ? ', already under way, so not started again' : ''}.`,
-        )
-      }
-      return { text: lines.join('\n') }
+      return { text: [`Estimate: ${costText(estimate)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
     },
   })
 

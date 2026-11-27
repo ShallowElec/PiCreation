@@ -1,0 +1,269 @@
+import type { Actor } from '@picreation/core'
+import { editStepContributionSchema, type Cost } from '@picreation/plugin-api'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { KeptRuns } from '../keptRuns'
+import { Ledger } from '../ledger'
+import { NodeTypes } from '../nodeTypes'
+import { Grants } from '../permissions'
+import { Project } from '../project'
+import { Session, type SessionBackends } from '../session'
+import type { Contribution } from '../shared/api'
+import type { AskAnswer, AskRequest } from '../shared/ask'
+import { IMAGE, readImage, type Recipe } from '../shared/image'
+import { SpendGate } from '../spend'
+import { Dispatcher, Plans } from './dispatcher'
+import { editTools } from './edit'
+import { editPicture } from './editPicture'
+import { ToolRegistry } from './registry'
+
+const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
+const unused = () => {
+  throw new Error('not used by these tests')
+}
+/** What no backend offers, so checking a cutout step says it cannot run. */
+const NO_CUTOUT = '没有能去除背景的模型'
+
+/** Each step checks at ¥0.25 except a cutout, which cannot run; a run waits until it is cancelled. */
+const backends: SessionBackends = {
+  runner: () => ({ generate: unused }),
+  check: unused,
+  priced: () => true,
+  steps: {
+    check: async (job) =>
+      job.steps.map((s) =>
+        s.kind === 'acme.steps:cutout' ? { id: s.id, blocker: NO_CUTOUT, costs: [] } : { id: s.id, costs: [yuan(0.25)] },
+      ),
+    run: (_job, hooks) => new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled')))),
+    contribution: () => null,
+  },
+  newRecipe: unused,
+  provenance: () => undefined,
+  embed: unused,
+  pipeline: unused,
+}
+
+/** An upscale by a factor of 2 or 4 with a strength of 0 to 0.7, a redraw of a painted area, and a cutout. */
+const steps: Contribution<'editSteps'>[] = [
+  {
+    id: 'upscale',
+    name: '放大',
+    settings: {
+      factor: { type: 'choice', title: '倍数', options: [2, 4].map((value) => ({ value, title: `${value}×` })) },
+      strength: { type: 'number', title: '细节增强', min: 0, max: 0.7 },
+    },
+    defaults: { factor: 2, strength: 0.3 },
+    agent: { description: 'Enlarges the picture by factor.' },
+  },
+  {
+    id: 'inpaint',
+    name: '局部重绘',
+    settings: { mask: { type: 'mask', title: '区域', required: '尚未涂抹' }, prompt: { type: 'text', title: '内容' } },
+    defaults: { mask: null, prompt: '' },
+  },
+  { id: 'cutout', name: '去背景', needs: ['remove-background'], settings: {}, defaults: {} },
+].map(({ id, ...data }) => ({
+  plugin: 'acme.steps',
+  version: '1.0.0',
+  enabled: true,
+  builtIn: false,
+  kind: 'editSteps',
+  id,
+  data: editStepContributionSchema.parse({ id, hue: 0, version: 1, media: ['image'], ...data }),
+}))
+
+const recipe: Recipe = {
+  output: 'image',
+  prompt: '雾中灯塔',
+  negative: '',
+  model: 'cloud',
+  tier: 'high',
+  loras: [],
+  sampler: 'euler',
+  scheduler: 'normal',
+  vae: '',
+  shift: 5,
+  steps: 4,
+  cfg: 4.5,
+  seed: 7,
+  width: 64,
+  height: 64,
+  count: 1,
+  duration: 5,
+  fps: 24,
+  strength: 0.6,
+  control: { adapter: '', kind: 'depth', strength: 1, start: 0, end: 1 },
+  refs: [],
+}
+
+let dir: string
+let session: Session
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-edit-picture-'))
+})
+afterEach(async () => {
+  await session.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+/**
+ * edit_picture and edit_steps over two made pictures, p1 and p2, which the agent has looked at; the person answers
+ * questions with `answers`.
+ */
+async function setup(answers: AskAnswer['action'][] = []) {
+  let records = 0
+  session = new Session(
+    await Project.open(dir, 'p', '0.1.0'),
+    backends,
+    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    () => `id${++records}`,
+    await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
+    new Grants(),
+    new NodeTypes([]),
+    await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+  )
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }]
+  const params = { name: '灯塔', recipe, results, current: 0, size: 200, steps: [], outputs: {} }
+  const nodes = [0, 300].map((x) => {
+    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  })
+  const asked: AskRequest[] = []
+  const ask = async (request: AskRequest): Promise<AskAnswer> => {
+    asked.push(request)
+    const action = answers.shift() ?? 'decline'
+    return action === 'accept' ? { action, values: {} } : { action }
+  }
+  const registry = new ToolRegistry()
+  registry.register({
+    name: 'look',
+    title: '查看',
+    description: 'Shows the pictures.',
+    effect: 'read',
+    input: z.object({}),
+    source: 'builtin',
+    async run(_args, ctx) {
+      ctx.handles.saw(nodes, ctx.session.bus.rev)
+      return { text: nodes.map((id) => ctx.handles.of('p', id)).join(', ') }
+    },
+  })
+  let ids = 0
+  const newId = () => `step-${++ids}`
+  editPicture({ registry, steps: () => steps, newId }).sync()
+  const views = { of: unused, active: unused, command: unused }
+  for (const tool of editTools({ views, catalog: unused, newRecipe: unused, newId, steps: () => steps })) registry.register(tool)
+  const spend = new SpendGate({ session: () => session, budget: () => null, ask })
+  const dispatcher = new Dispatcher({
+    registry,
+    session: () => session,
+    grants: new Grants(),
+    plans: new Plans(),
+    spend,
+    ask,
+    error: (message) => expect.fail(message),
+    newId: unused,
+  })
+  const caller = (turn: string) => ({
+    actor: 'agent:a' as Actor,
+    turn,
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+  })
+  const callTool = (tool: string, args: unknown, turn = 't1') =>
+    dispatcher.call(tool, args, caller(turn), { audience: 'builtin', tier: 'run' })
+  const call = (args: unknown, turn = 't1') => callTool('edit_picture', args, turn)
+  await callTool('look', {})
+  const picture = (index = 0) => readImage(session.bus.document.nodes[nodes[index]!])
+  const queued = () => session.runs.states().map((r) => r.node)
+  return { call, callTool, asked, picture, queued }
+}
+
+describe('edit_picture', () => {
+  it('adds a step with its defaults under the settings given, as part of the agent’s turn', async () => {
+    const { call, picture } = await setup()
+    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale', settings: { factor: 4 } }] })
+    expect(result.text).toBe('p1 edit steps, in order:\ns1 acme.steps:upscale (放大) · not run since changed · costs ¥0.25')
+    expect(picture()?.steps).toEqual([
+      { id: 'step-1', on: true, kind: 'acme.steps:upscale', version: 1, settings: { factor: 4, strength: 0.3 } },
+    ])
+    expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(picture()?.steps).toEqual([])
+  })
+
+  it('refuses a setting outside its field’s range with the reason, changing nothing', async () => {
+    const { call, picture } = await setup()
+    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale', settings: { strength: 0.9 } }] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('strength') })
+    expect(picture()?.steps).toEqual([])
+  })
+
+  const mask = { mask: `${'b'.repeat(64)}.png` }
+  it.each([
+    ['edit_picture adding a step', 'edit_picture', { picture: 'p1', add: [{ step: 'acme.steps:inpaint', settings: mask }] }],
+    ['edit_steps adding a step', 'edit_steps', { item: 'p1', ops: [{ add: 'inpaint', settings: mask }] }],
+    ['edit_steps changing a step', 'edit_steps', { item: 'p1', ops: [{ change: 1, settings: mask }] }],
+  ])('refuses a painted area from %s with the reason, changing nothing', async (_, tool, args) => {
+    const { call, callTool, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:inpaint' }] })
+    const before = picture()?.steps
+    const result = await callTool(tool, args)
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('the person paints mask on the picture') })
+    expect(picture()?.steps).toEqual(before)
+  })
+
+  it('takes out the steps named by their handles, and undoing the turn puts them back', async () => {
+    const { call, picture } = await setup()
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }, { step: 'acme.steps:inpaint' }] })
+    const both = picture()?.steps
+    const result = await call({ picture: 'p1', remove: ['s1'] }, 't2')
+    expect(result.text).toMatch(/^p1 edit steps, in order:\ns2 acme.steps:inpaint /)
+    expect(picture()?.steps.map((s) => s.id)).toEqual(['step-2'])
+    expect(session.bus.undoTurn('t2', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(picture()?.steps).toEqual(both)
+  })
+
+  it('refuses to take out a step of another picture, changing nothing', async () => {
+    const { call, picture } = await setup()
+    await call({ picture: 'p2', add: [{ step: 'acme.steps:upscale' }] })
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    const [first, second] = [picture(0)?.steps, picture(1)?.steps]
+    const result = await call({ picture: 'p1', remove: ['s1'] })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('s1 is no step of p1') })
+    expect([picture(0)?.steps, picture(1)?.steps]).toEqual([first, second])
+  })
+
+  it.each([
+    ['declines', 'decline', 'Not run: 没有运行：没有同意这笔花费', 0],
+    ['agrees', 'accept', 'r1 for p1: running', 1],
+  ] as const)('running asks for permission through the run effect, and when the person %s', async (_, answer, said, ran) => {
+    const { call, asked, queued } = await setup([answer])
+    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    expect(asked.map((a) => a.origin.kind)).toEqual(['agent'])
+    expect(result.text).toContain(said)
+    expect(queued()).toHaveLength(ran)
+  })
+
+  it('reports a step that cannot run with its reason, and runs nothing', async () => {
+    const { call, asked, queued } = await setup()
+    const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }, { step: 'acme.steps:cutout' }], run: true })
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining(`Not run: s2 cannot run: ${NO_CUTOUT}`) })
+    expect(asked).toEqual([])
+    expect(queued()).toEqual([])
+  })
+
+  it('is offered with the kinds of step the plugins turned on offer, and not while they offer none', () => {
+    const registry = new ToolRegistry()
+    let offered = steps
+    const tool = editPicture({ registry, steps: () => offered, newId: unused })
+    tool.sync()
+    expect(registry.get('edit_picture')?.description).toContain('- acme.steps:upscale (放大): Enlarges the picture by factor.')
+    offered = []
+    tool.sync()
+    expect(registry.get('edit_picture')).toBeUndefined()
+  })
+})
