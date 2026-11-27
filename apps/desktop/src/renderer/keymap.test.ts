@@ -62,6 +62,10 @@ describe('matchKey', () => {
     ['L', press('l'), on('canvas', 'selection'), 'like'],
     ['Shift+L', press('L', { shiftKey: true }), on('canvas', 'selection'), 'onlyLiked'],
     ['C', press('c'), on('canvas', 'selection'), 'compare'],
+    ['R', press('r'), on('canvas', 'selection'), 'review'],
+    ['L in review, which likes the result shown', press('l'), on('review'), 'reviewLike'],
+    ['Enter in review', press('Enter'), on('review'), 'reviewPick'],
+    ['→ in review', press('ArrowRight'), on('review'), 'reviewNext'],
     ['Mod++, which needs Shift on a US keyboard', press('+', { ...MOD, shiftKey: true }), on('canvas'), 'zoomIn'],
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
     ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
@@ -80,6 +84,7 @@ describe('matchKey', () => {
     ['] outside edit mode', press(']'), on('canvas', 'selection')],
     ['Delete in the depth view', press('Delete'), on('depth')],
     ['Delete in the library', press('Delete'), on('library')],
+    ['N in review, which keeps the camera still', press('n'), on('review')],
     ["a plugin's key whose command's when is false", press('p'), on('canvas')],
   ])('does not match a binding outside its context: %s', (_, event, contexts) => {
     expect(matchKey(event, contexts, NOTES)).toBeUndefined()

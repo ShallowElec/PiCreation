@@ -1064,6 +1064,7 @@ button.menu-also:hover:not(:disabled) {
   margin: 4px 6px 2px;
 }
 
+.bar-stack,
 .bar-results {
   display: flex;
   align-items: center;
@@ -3976,7 +3977,13 @@ input.frame-name {
 .canvas.comparing .edge-chip,
 .canvas.comparing .frame,
 .canvas.comparing .bar-anchor,
-.canvas.comparing .minimap {
+.canvas.comparing .minimap,
+.canvas.reviewing .node,
+.canvas.reviewing .edges,
+.canvas.reviewing .edge-chip,
+.canvas.reviewing .frame,
+.canvas.reviewing .bar-anchor,
+.canvas.reviewing .minimap {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sr-slow) var(--sr-drift);
@@ -4065,6 +4072,97 @@ input.frame-name {
 
 .compare-pager button:disabled {
   opacity: 0.3;
+}
+
+/* ---- reviewing a stack of results ---- */
+
+.review {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+}
+
+.review-slot {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--sr-s1);
+  box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.7);
+  transform-origin: 0 0;
+}
+
+.review.grid .review-slot {
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.review-slot.current {
+  box-shadow:
+    0 0 36px oklch(0.975 0.014 85 / 0.42),
+    0 30px 90px oklch(0.04 0.006 60 / 0.7);
+}
+
+.review-slot img,
+.review-slot video,
+.review-slot .thumb-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.review-liked {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  color: var(--sr-t1);
+  filter: drop-shadow(0 1px 4px oklch(0.04 0.006 60 / 0.8));
+}
+
+.review-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--sr-t3);
+  font-size: 14px;
+}
+
+.review-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--sr-t2);
+  transition: opacity var(--sr-medium);
+}
+
+.review-label {
+  display: flex;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-hint {
+  font-size: 12.5px;
+  color: var(--sr-t4);
+}
+
+.review.leaving .review-foot,
+.review.leaving .review-empty {
+  opacity: 0;
 }
 
 /* ---- the first run: a constellation in the middle of the empty canvas ---- */

@@ -32,7 +32,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Variant } from '../icons'
+import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
 import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
 import { shell } from '../shell'
 import { useStore, type Store } from '../store'
@@ -586,6 +586,7 @@ export function NodeBar({
   setAlso,
   onModels,
   onSweep,
+  onReview,
 }: {
   store: Store
   id: string
@@ -602,6 +603,8 @@ export function NodeBar({
   onModels(others: act.ModelPick[]): void
   /** Makes the picture's sweep grid of `cells`, in a frame named `title`. */
   onSweep(cells: Cell[], title: string): void
+  /** Reviews the picture's results. */
+  onReview(): void
 }) {
   const depthView = useStore(store, (s) => s.preferences.depthView)
   const doc = useStore(store, (s) => s.doc)
@@ -668,26 +671,32 @@ export function NodeBar({
     </>
   )
 
+  // The stack of the recipe's results, each to show on the canvas, and all of them to review.
   const results =
     p.results.length > 1 ? (
-      <div className="bar-results">
-        {p.results
-          .map((r, i) => ({ r, i, still: stillOf(r) }))
-          .slice(-SHOWN)
-          .map(({ r, i, still }) => (
-            <button
-              key={r.asset + i}
-              className={i === p.current ? 'current' : ''}
-              onClick={() => void act.setCurrent(id, i)}
-              aria-label={`第 ${i + 1} 张`}
-              title={[`第 ${i + 1} 张`, r.made && `种子 ${r.made.seed}`, r.made?.cost && `花费 ${money(r.made.cost)}`]
-                .filter(Boolean)
-                .join(' · ')}
-            >
-              {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
-            </button>
-          ))}
-        {p.results.length > SHOWN && <span className="quiet-inline">共 {p.results.length} 张</span>}
+      <div className="bar-stack">
+        <div className="bar-results">
+          {p.results
+            .map((r, i) => ({ r, i, still: stillOf(r) }))
+            .slice(-SHOWN)
+            .map(({ r, i, still }) => (
+              <button
+                key={r.asset + i}
+                className={i === p.current ? 'current' : ''}
+                onClick={() => void act.setCurrent(id, i)}
+                aria-label={`第 ${i + 1} 张`}
+                title={[`第 ${i + 1} 张`, r.made && `种子 ${r.made.seed}`, r.made?.cost && `花费 ${money(r.made.cost)}`]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
+              </button>
+            ))}
+          {p.results.length > SHOWN && <span className="quiet-inline">共 {p.results.length} 张</span>}
+        </div>
+        <IconButton label="检阅 R" small onClick={onReview}>
+          <Stack />
+        </IconButton>
       </div>
     ) : null
 

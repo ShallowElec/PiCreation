@@ -12,12 +12,14 @@ import { Minimap } from '../Minimap'
 import type { MapFrame, MapPicture } from '../minimapModel'
 import { Mount } from '../Mount'
 import type { Navigation } from '../navigation'
+import { ReviewView } from '../ReviewView'
+import type { ReviewState } from '../hooks/useReview'
 import type { View } from '../view'
 import type { Picture } from './NodesLayer'
 
 /**
  * What is drawn flat on the window over the world: the minimap in its corner, the editing timeline at the bottom, and
- * on the stage comparing, the selection box, cards out of the open picture's stack, the first-run constellation and
+ * on the stage comparing or reviewing, the selection box, cards out of the open picture's stack, the first-run constellation and
  * the empty canvas's hint. Each of the three places is a mount of its own.
  */
 export function ScreenLayer({
@@ -38,6 +40,7 @@ export function ScreenLayer({
   exitEdit,
   comparing,
   closeCompare,
+  reviewing,
   rectOf,
   marquee,
   open,
@@ -69,6 +72,7 @@ export function ScreenLayer({
   exitEdit(): void
   comparing: string[] | null
   closeCompare(): void
+  reviewing: ReviewState
   rectOf(id: string): Rect | null
   /** Where a box being dragged to select started and is now, on screen. */
   marquee: { start: Point; now: Point } | null
@@ -89,6 +93,13 @@ export function ScreenLayer({
     return worldTransform(view.camera, view.viewport, o ? { rect, depth: o.depth, focus: o.focus, count: layers } : undefined)
   }
   const box = marquee ? spanned(marquee.start, marquee.now) : null
+  /** Where picture `id` is on screen now, for pictures to fly from and back to. */
+  const onScreen = (id: string): Rect | null => {
+    const r = rectOf(id)
+    if (!r) return null
+    const at = toScreen(view.camera, r)
+    return { x: at.x, y: at.y, w: r.w * view.camera.z, h: r.h * view.camera.z }
+  }
   return (
     <>
       <Mount id="canvas.screen.corner" store={store}>
@@ -100,18 +111,15 @@ export function ScreenLayer({
         {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onHold={onHold} onExit={exitEdit} />}
       </Mount>
       <Mount id="canvas.screen.stage" store={store}>
-        {comparing && (
-          <CompareView
-            store={store}
-            ids={comparing}
+        {comparing && <CompareView store={store} ids={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
+        {reviewing.review && (
+          <ReviewView
+            review={reviewing.review}
+            pictures={reviewing.pictures}
+            commands={reviewing.commands}
+            from={onScreen}
             viewport={view.viewport}
-            from={(id) => {
-              const r = rectOf(id)
-              if (!r) return null
-              const at = toScreen(view.camera, r)
-              return { x: at.x, y: at.y, w: r.w * view.camera.z, h: r.h * view.camera.z }
-            }}
-            onClose={closeCompare}
+            onClosed={reviewing.closed}
           />
         )}
         {box && <div className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
