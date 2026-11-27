@@ -184,9 +184,10 @@ export interface PluginInfo {
   enabled: boolean
   /**
    * `off` is turned off by the user; `crashed` waits to restart after its process exited, and `struck` is left off
-   * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code).
+   * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code);
+   * `needs-consent` was installed, or updated to allow more, and runs nothing until the user allows it natively.
    */
-  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle'
+  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'needs-consent'
   reason?: string
   settings: PluginSetting[]
   credentials: CredentialInfo[]

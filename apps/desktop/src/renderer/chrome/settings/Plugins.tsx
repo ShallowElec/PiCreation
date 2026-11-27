@@ -17,6 +17,22 @@ const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   struck: '已停用：插件进程多次崩溃',
   off: '已停用',
   idle: '无需运行',
+  'needs-consent': '需要确认后才能运行',
+}
+
+/**
+ * How the user allows a plugin that waits for consent: a native dialog the shell opens, or, in a browser, which no
+ * page may let grant it, the command to run where the kernel runs.
+ */
+function Consent({ plugin }: { plugin: PluginInfo }) {
+  if (!shell) return <span className="path">在运行内核的电脑上执行 picreation-kernel plugins consent --data &lt;dir&gt; {plugin.id}</span>
+  const security = shell.security
+  const allow = () => void security.consentPlugin(plugin.id).then((allowed) => allowed && toast(`已允许「${plugin.name}」运行`), act.failed)
+  return (
+    <button className="link" onClick={allow}>
+      需要确认…
+    </button>
+  )
 }
 
 /** Each plugin on this machine: what it is, whether it runs, its settings, and where it lives. */
@@ -40,10 +56,11 @@ export function PluginList({ store }: { store: Store }) {
                     {p.name}
                     <span className="badge">{p.builtIn ? '内置' : `v${p.version}`}</span>
                   </span>
-                  <small className={p.state === 'failed' || p.state === 'struck' ? 'bad' : ''}>
+                  <small className={p.state === 'failed' || p.state === 'struck' || p.state === 'needs-consent' ? 'bad' : ''}>
                     {[PLUGIN_STATE[p.state], p.reason, p.builtIn ? `v${p.version}` : p.id].filter(Boolean).join(' · ')}
                   </small>
                   <span className="links">
+                    {p.state === 'needs-consent' && <Consent plugin={p} />}
                     {p.settings.length + p.credentials.length > 0 && (
                       <button className="link" onClick={() => setOpen(open === p.id ? null : p.id)}>
                         {open === p.id ? '收起设置' : `设置（${p.settings.length + p.credentials.length}）`}

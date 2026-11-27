@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -730,6 +730,16 @@ describe('tokens and their scopes', () => {
   it('offers pages no call that makes a token', async () => {
     const request = { name: '页面', kind: 'person', scopes: ['view'], ttlMs: null }
     expect((await call('tokens.create', request)).status).toBe(404)
+  })
+
+  it('no page call or launch token allows a plugin, and the admin channel takes no capabilities from its caller', async () => {
+    const asked = { id: 'acme.ui-panel', capabilities: { process: { reason: '运行程序' } } }
+    expect((await call('plugins.consent', { id: asked.id })).status).toBe(404)
+    const admin = (headers: Record<string, string>, body: unknown) =>
+      fetch(`${base}/admin/plugins.consent`, { method: 'POST', headers, body: JSON.stringify([body]) })
+    expect((await admin(auth, { id: asked.id })).status).toBe(403)
+    expect((await admin({ authorization: `Admin ${ADMIN}` }, asked)).status).toBe(400)
+    await expect(access(join(dir, 'data', 'trust.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 

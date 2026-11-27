@@ -2,8 +2,8 @@
  * Both ends of the admin channel. The kernel answers `POST /admin/<name>` (`ADMIN_CALLS`) only from this machine and
  * only with `Authorization: Admin <secret>`, the secret being made new at each start and kept in `<data>/admin.secret`,
  * readable by this user alone, beside `<data>/kernel.json` with the port. Holding the launch token is not enough: a
- * page and a plugin's page code have it, and neither may make tokens. The CLI's `tokens` and `pair` subcommands are the
- * other end.
+ * page and a plugin's page code have it, and neither may make tokens or allow a plugin. The CLI's `tokens`, `pair` and
+ * `plugins` subcommands are the other end.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
@@ -12,7 +12,7 @@ import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeAtomic } from './project'
-import type { ADMIN_CALLS, TokenRequest } from './shared/admin'
+import { consentText, type ADMIN_CALLS, type TokenRequest } from './shared/admin'
 import { ROLES, SCOPES, type Principal, type Scope } from './shared/auth'
 import type { ClientCalls } from './shared/rpc'
 
@@ -197,4 +197,26 @@ export async function pairCommand(argv: string[], print: (line: string) => void)
   const { code, urls } = await adminCall(data, 'pair.start', request)
   print(code)
   for (const url of urls) print(url)
+}
+
+const PLUGINS_USAGE = 'picreation-kernel plugins consent --data <dir> <id>'
+
+/**
+ * `picreation-kernel plugins consent …` against the kernel running on `--data`: prints what installed plugin `<id>`
+ * waits for the user to allow, asks with `ask`, and allows it only when the answer is y.
+ */
+export async function pluginsCommand(
+  argv: string[],
+  print: (line: string) => void,
+  ask: (question: string) => Promise<string>,
+): Promise<void> {
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { data: { type: 'string' } } })
+  const [command, id, ...extra] = positionals
+  if (command !== 'consent' || !id || extra.length || !values.data) throw new Error(PLUGINS_USAGE)
+  const { question, lines } = consentText(await adminCall(values.data, 'plugins.pending', { id }))
+  print(question)
+  for (const text of lines) print(`  ${text}`)
+  if ((await ask('输入 y 允许，其他任何输入取消：')).trim().toLowerCase() !== 'y') return print('已取消，插件保持停用。')
+  await adminCall(values.data, 'plugins.consent', { id })
+  print('已允许，插件正在启动。')
 }

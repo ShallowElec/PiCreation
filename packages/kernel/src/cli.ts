@@ -1,7 +1,8 @@
 /**
  * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
  * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
- * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel.
+ * `--data`, `picreation-kernel pair …` makes a code a device pairs with, and `picreation-kernel plugins consent …`
+ * allows an installed plugin to run, all through its admin channel.
  *
  * `--host` and `--port` are where the kernel always listens; turning on remote access through the admin channel adds a
  * second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
@@ -12,9 +13,11 @@
  */
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
+import { stdin, stdout } from 'node:process'
+import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { version } from '../package.json'
-import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
+import { adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 
@@ -29,19 +32,32 @@ export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--backend <id>] [--app-version <version>]
+  [--allow-unlisted-plugins] [--backend <id>] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
+picreation-kernel plugins consent --data <dir> <id>
 
 HTTPS with Tailscale, either way:
   tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
     (renewed files are picked up without a restart);
   or keep the kernel on 127.0.0.1 and put tailscale serve <port> in front of it, which brings its own certificate.`
 
-const subcommand = process.argv[2] === 'tokens' ? tokensCommand : process.argv[2] === 'pair' ? pairCommand : null
+/** Asks in the terminal; an input that ends before an answer rejects, which allows nothing. */
+async function ask(question: string): Promise<string> {
+  const terminal = createInterface({ input: stdin, output: stdout })
+  try {
+    return await terminal.question(question)
+  } finally {
+    terminal.close()
+  }
+}
+
+const subcommands = { tokens: tokensCommand, pair: pairCommand, plugins: pluginsCommand }
+const named = process.argv[2]
+const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
-    await subcommand(process.argv.slice(3), (line) => console.log(line))
+    await subcommand(process.argv.slice(3), (line) => console.log(line), ask)
     process.exit(0)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
@@ -61,6 +77,7 @@ const { values } = parseArgs({
     web: { type: 'string' },
     'builtin-plugins': { type: 'string' },
     plugins: { type: 'string', multiple: true, default: [] },
+    'allow-unlisted-plugins': { type: 'boolean', default: false },
     backend: { type: 'string' },
     'app-version': { type: 'string' },
   },
@@ -90,6 +107,7 @@ try {
     projectsDir: resolve(values.projects),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
+    allowUnlistedPlugins: values['allow-unlisted-plugins'],
     version: values['app-version'] ?? version,
     ...(values.backend ? { backend: values.backend } : {}),
     token,
