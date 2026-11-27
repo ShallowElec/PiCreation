@@ -3,9 +3,10 @@
  * host; this keeps what each one offers, knows which one the user picked, and turns a node's run into the requests that
  * backend takes: one per picture asked for, each writing into a temporary folder that the project then stores from.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type {
   BackendCatalog,
   Capability,
@@ -30,6 +31,7 @@ import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } fr
 import { autoV2, entryFor, familyOf } from './shared/models'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
+import type { RequestFolders } from './requestFolders'
 import {
   engineLimits,
   redraw,
@@ -352,17 +354,20 @@ export class Backends {
   #declared: DeclaredBackend[] = []
   #calls: BackendCalls | null = null
   #active: string
+  readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
 
   constructor(
     active: string,
     settings: (plugin: string) => PluginSetting[],
     credentials: (plugin: string) => PluginCredentials,
     changed: (info: BackendInfo) => void,
+    requests: Pick<RequestFolders, 'root' | 'folder'>,
   ) {
     this.#active = active
     this.#settings = settings
     this.#credentials = credentials
     this.#changed = changed
+    this.#requests = requests
   }
 
   /** The backends the plugins declare, and how to reach them, once the plugins are found. */
@@ -517,7 +522,7 @@ export class Backends {
   ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
     const owner = this.#ownerOf(job.recipe.model)
     const declared = this.#declared.find((d) => d.id === owner)
-    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#active), assetPath, join(tmpdir(), 'picreation-run'))
+    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#active), assetPath, join(this.#requests.root, 'run'))
     const made = this.provenance(job)
     const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
     const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []
@@ -564,7 +569,7 @@ export class Backends {
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
     const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model)
-    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
+    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
   }
 
   /**
@@ -597,7 +602,7 @@ export class Backends {
       sizes.set(key, { size: pass.size, calls: (sizes.get(key)?.calls ?? 0) + 1 })
     }
     const ask = { prompt: recipe.prompt, strength: 1, seed: null }
-    const dir = join(tmpdir(), 'picreation-check')
+    const dir = join(this.#requests.root, 'check')
     const results = await Promise.all(
       [...sizes.values()].map(async ({ size: s, calls: n }) => ({
         result: await calls.check(backend, editRequest(recipe, ask, s, masked, dir), credentials),
@@ -625,7 +630,7 @@ export class Backends {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') return { ok: false, reason: chosen }
     const { ready, model } = chosen
-    const request = taskRequest(call, ready.catalog, model, join(tmpdir(), 'picreation-check'))
+    const request = taskRequest(call, ready.catalog, model, join(this.#requests.root, 'check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
   }
 
@@ -653,6 +658,7 @@ export class Backends {
     if (typeof chosen === 'string') throw new Error(chosen)
     const on = chosen.model
     const engine: InstructEngine = async (reference, size, ask, report) => {
+      // The kernel's own: `task` hands the backend a copy of the reference.
       const dir = await mkdtemp(join(tmpdir(), 'picreation-instruct-'))
       try {
         const file = join(dir, 'reference.png')
@@ -693,31 +699,80 @@ export class Backends {
     if (mask && !box) return { ok: true }
     const plan = instructPlan(size, box, engineLimits(on.limits), on.limits?.sizes)
     if (typeof plan === 'string') return { ok: false, reason: plan }
-    const reference = join(tmpdir(), 'picreation-check', 'reference.png')
+    const reference = join(this.#requests.root, 'check', 'reference.png')
     const result = await this.checkTask({ ...call, model: on.id, references: [reference], ...plan.pass.size })
     return { ...result, ...(plan.note ? { note: plan.note } : {}) }
   }
 
-  /** Runs a task on the model `checkTask` names, into `dir`, an empty folder the caller owns and later removes. */
+  /**
+   * Runs a task on the model `checkTask` names, into `dir`, an empty folder the caller owns and later removes. The
+   * backend works in a folder of its plugin's own, with copies of the files the task names, since those may be in a
+   * folder only another plugin or the kernel reaches, such as an edit step's; what it makes is moved into `dir`.
+   */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void): Promise<Made> {
     await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') throw new Error(chosen)
     const { ready, model } = chosen
-    const started = Date.now()
-    let last = 0
-    const made = await ready.calls.generate(ready.backend, taskRequest(call, ready.catalog, model, dir), {
-      credentials: ready.credentials,
-      signal,
-      // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to keep.
-      submitted: () => undefined,
-      progress: (p) => {
-        const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
-        last = now.fraction
-        progress(now)
-      },
-    })
-    return validOutputs(made, dir)
+    const own = await this.#folder(ready.backend, 'task')
+    try {
+      // A copy-on-write clone where the file system makes one, so a video is not copied byte by byte.
+      const copies = (files: string[] | undefined, kind: string) =>
+        files &&
+        Promise.all(
+          files.map(async (file, i) => {
+            const copy = join(own, `${kind}-${i}-${basename(file)}`)
+            await copyFile(file, copy, constants.COPYFILE_FICLONE)
+            return copy
+          }),
+        )
+      const [media, references] = await Promise.all([copies(call.media, 'media'), copies(call.references, 'reference')])
+      const out = join(own, 'out')
+      await mkdir(out)
+      const started = Date.now()
+      let last = 0
+      const request = taskRequest(
+        { ...call, ...(media ? { media } : {}), ...(references ? { references } : {}) },
+        ready.catalog,
+        model,
+        out,
+      )
+      const made = validOutputs(
+        await ready.calls.generate(ready.backend, request, {
+          credentials: ready.credentials,
+          signal,
+          // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to keep.
+          submitted: () => undefined,
+          progress: (p) => {
+            const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
+            last = now.fraction
+            progress(now)
+          },
+        }),
+        out,
+      )
+      const moved = async (file: string) => {
+        const to = join(dir, relative(out, file))
+        await mkdir(dirname(to), { recursive: true })
+        await rename(file, to)
+        return to
+      }
+      const outputs: Output[] = []
+      for (const o of made.outputs) {
+        const file = await moved(o.file)
+        outputs.push(o.kind === 'video' && o.poster ? { ...o, file, poster: await moved(o.poster) } : { ...o, file })
+      }
+      return { ...made, outputs }
+    } finally {
+      await rm(own, { recursive: true, force: true })
+    }
+  }
+
+  /** A new folder for one call of `backend`, in its plugin's folder of calls. */
+  #folder(backend: string, kind: string): Promise<string> {
+    const plugin = this.#declared.find((d) => d.id === backend)?.plugin
+    if (plugin === undefined) throw new Error(`没有找到后端 ${backend}`)
+    return this.#requests.folder(plugin, kind)
   }
 
   /**
@@ -814,7 +869,7 @@ export class Backends {
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {
-      const dir = await mkdtemp(join(tmpdir(), 'picreation-run-'))
+      const dir = await this.#folder(backend, 'run')
       try {
         const request = { ...requestFor(job, i, catalog, assetPath, dir), preview: join(dir, 'preview.png') }
         const started = Date.now()
@@ -857,7 +912,7 @@ export class Backends {
     const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
     const blocker = redrawBlocker(catalog, recipe.model, !!mask)
     if (blocker) throw new Error(blocker)
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-edit-'))
+    const dir = await this.#folder(backend, 'edit')
     try {
       // A control the backend has no adapter for is left out: the call draws as well as it can without it.
       const adapter = o.control && catalog.controls.find((c) => c.kinds.includes(o.control?.kind ?? ''))?.id

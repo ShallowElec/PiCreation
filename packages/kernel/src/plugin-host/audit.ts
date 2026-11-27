@@ -1,7 +1,7 @@
-// Preloaded with `--import` into a plugin's process when the kernel audits it (see pluginPermissions.ts), so it hears
-// what the process's own modules and native code load at start as well, which happens before the entry's first line.
-// Under `--permission-audit` Node denies nothing and prints nothing: it only publishes each access the flags do not
-// allow on these channels, which this passes on to the kernel.
+// Preloaded with `--import` into a plugin's process when the kernel audits or enforces its permissions (see
+// pluginPermissions.ts), so it hears what the process's own modules and native code load at start as well, which
+// happens before the entry's first line. Node publishes each access the flags do not allow on these channels, denied or,
+// under `--permission-audit`, only noted, and prints nothing; this passes them on to the kernel.
 import { subscribe } from 'node:diagnostics_channel'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'

@@ -10,6 +10,7 @@ import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, type StepInvoke } from './editSteps'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
+import { RequestFolders } from './requestFolders'
 import { defaultRecipe } from './shared/image'
 
 const PLUGIN = 'acme.steps'
@@ -18,15 +19,18 @@ const ROOT = mkdtempSync(join(tmpdir(), 'picreation-steps-test-'))
 const MASK = `${'a'.repeat(64)}.png`
 const picture = { width: 8, height: 6, data: new Uint8Array(8 * 6 * 4).fill(255) }
 
+let requests: RequestFolders
+
 beforeAll(async () => {
   await Promise.all(['base.png', MASK, 'other.png'].map((name) => writePicture(picture, join(ROOT, name))))
+  requests = await RequestFolders.create()
 })
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
-afterAll(() => rm(ROOT, { recursive: true, force: true }))
+afterAll(() => Promise.all([rm(ROOT, { recursive: true, force: true }), requests.close()]))
 const recipe = defaultRecipe(
   { model: 'm', tier: 'high', width: 1024, height: 768, count: 1 },
   { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
@@ -95,6 +99,7 @@ function editSteps(handlers: Record<string, Handler>, backends: Partial<EditStep
     backends: { checkTask: async () => ({ ok: true }), ...backends } as EditStepsDeps['backends'],
     codec,
     assetPath: (asset) => join(ROOT, asset),
+    requests,
   })
 }
 
@@ -397,7 +402,7 @@ describe('EditSteps.run', () => {
     ['a file in its own folder', (dir: string) => join(dir, 'drawn.png'), true],
     ['another asset of the project', () => join(ROOT, 'other.png'), false],
     ['a file elsewhere', () => '/etc/hosts', false],
-  ])('a run’s engine calls take only its own files: %s', async (_, file, allowed) => {
+  ])('a run’s engine calls and pictures take only its own files: %s', async (_, file, allowed) => {
     const redraw = vi.fn(async () => [])
     const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
     const outcomes: string[] = []
@@ -410,6 +415,7 @@ describe('EditSteps.run', () => {
           const asks = [
             steps.redraw(PLUGIN, run, { input: path, prompt: '', strength: 0.5, seed: null }),
             steps.engine(PLUGIN, run, 'segment', { media: [path] }),
+            steps.read(PLUGIN, run, path),
           ]
           for (const ask of asks)
             outcomes.push(
@@ -425,7 +431,7 @@ describe('EditSteps.run', () => {
     )
     await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing() })
     const refused = '编辑步骤只能使用它的输入、它设置里的文件和它自己文件夹里的文件'
-    expect(outcomes).toEqual(Array(2).fill(allowed ? 'taken' : refused))
+    expect(outcomes).toEqual(Array(3).fill(allowed ? 'taken' : refused))
     expect([redraw.mock.calls.length, task.mock.calls.length]).toEqual(allowed ? [1, 1] : [0, 0])
   })
 
@@ -448,6 +454,25 @@ describe('EditSteps.run', () => {
     const [recipeUsed, spec] = redraw.mock.calls[0] ?? []
     expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
+  })
+
+  it.each([
+    ['its own folder', (dir: string) => join(dir, 'made.webp'), 'written'],
+    ['the project', () => join(ROOT, 'base.png'), '编辑步骤只能写进它自己的文件夹'],
+  ])('a run writes pictures only into its own folder: %s', async (_, file, outcome) => {
+    let said: string | undefined
+    const steps: EditSteps = editSteps({
+      'cut.run': async (args) => {
+        const { run, dir } = args[1] as StepRunScope
+        said = await steps.write(PLUGIN, run, picture, file(dir)).then(
+          async () => ((await codec.read(file(dir))).width === picture.width ? 'written' : 'other'),
+          (error: Error) => error.message,
+        )
+        return doubles(args)
+      },
+    })
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing() })
+    expect(said).toBe(outcome)
   })
 
   it('refuses an output outside the run’s folder', async () => {

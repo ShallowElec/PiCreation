@@ -1,9 +1,18 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Input, Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
+import { RequestFolders } from './requestFolders'
+
+let requests: RequestFolders
+beforeAll(async () => {
+  requests = await RequestFolders.create()
+})
+afterAll(() => requests.close())
 
 const recipe: Recipe = {
   output: 'image',
@@ -106,6 +115,7 @@ describe('Backends', () => {
       () => [],
       () => ({ fields: [], values: {} }),
       (info) => shown.push(info.library),
+      requests,
     )
     backends.attach(
       [
@@ -131,6 +141,7 @@ describe('Backends', () => {
       (plugin): PluginCredentials =>
         plugin === 'q' ? { fields: [], values: { apiKey: 'k' } } : { fields: [], values: {}, missing: 'API 密钥' },
       () => undefined,
+      requests,
     )
     backends.attach(
       [
@@ -189,6 +200,7 @@ describe('Backends', () => {
         () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
+        requests,
       )
     const listed = (backends: Backends) => backends.info().models.map((m) => m.id)
 
@@ -225,6 +237,7 @@ describe('Backends', () => {
       () => [],
       () => ({ fields: [], values: {} }),
       () => undefined,
+      requests,
     )
     backends.attach(
       [
@@ -287,6 +300,7 @@ describe('Backends', () => {
       () => [],
       () => ({ fields: [], values: {} }),
       () => undefined,
+      requests,
     )
     backends.attach(
       [
@@ -344,6 +358,7 @@ describe('Backends', () => {
       () => [],
       () => ({ fields: [], values: { apiKey: 'sk-live-123456' } }),
       () => undefined,
+      requests,
     )
     const describe = async (_: string, request: GenerateRequest) => ({
       title: 'ComfyUI 工作流',
@@ -387,6 +402,7 @@ describe('Backends', () => {
       () => [],
       () => ({ fields: [], values: {}, missing: 'API 密钥' }),
       () => undefined,
+      requests,
     )
     backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], { check: vi.fn() } as unknown as BackendCalls)
     backends.catalog('cloud', {
@@ -429,6 +445,7 @@ describe('Backends', () => {
         () => [],
         (plugin) => (plugin === keyless ? { fields: [], values: {}, missing: 'API 密钥' } : { fields: [], values: {} }),
         () => undefined,
+        requests,
       )
       backends.attach(
         [
@@ -481,24 +498,35 @@ describe('Backends', () => {
       expect(check).not.toHaveBeenCalled()
     })
 
-    it('a task sends the files and parameters it works on to the backend, writing into the folder it is given', async () => {
-      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
-        outputs: [{ kind: 'image' as const, file: join(request.dir, 'cut.png'), mime: 'image/png', width: 64, height: 64 }],
-      }))
-      const made = await tasks({ active: [cut('a')], local: [], cloud: [] }, { generate }).task(
-        call({ media: ['/in.png'], params: { points: [{ x: 1, y: 2, include: true }] } }),
-        '/tmp/task',
-        new AbortController().signal,
-        () => {},
-      )
-      expect(generate.mock.calls[0]?.[1]).toMatchObject({
-        task: 'remove-background',
-        model: 'a',
-        media: ['/in.png'],
-        params: { points: [{ x: 1, y: 2, include: true }] },
-        dir: '/tmp/task',
-      })
-      expect(made.outputs[0]?.file).toBe('/tmp/task/cut.png')
+    it('a task gives the backend copies of its files in its plugin’s own folder, and moves what it makes into the folder it is given', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'picreation-task-'))
+      try {
+        await writeFile(join(dir, 'in.png'), 'picture')
+        const own = (file: string | undefined) => !!file?.startsWith(join(requests.of('a'), '/'))
+        let given: { copy: boolean; text: string; dir: boolean } | undefined
+        const generate = vi.fn(async (_backend: string, request: GenerateRequest) => {
+          const media = request.media ?? []
+          given = { copy: own(media[0]), text: await readFile(media[0] ?? '', 'utf8'), dir: own(request.dir) }
+          await writeFile(join(request.dir, 'cut.png'), 'cut')
+          return { outputs: [{ kind: 'image' as const, file: join(request.dir, 'cut.png'), mime: 'image/png', width: 64, height: 64 }] }
+        })
+        const out = join(dir, 'out')
+        const made = await tasks({ active: [cut('a')], local: [], cloud: [] }, { generate }).task(
+          call({ media: [join(dir, 'in.png')], params: { points: [{ x: 1, y: 2, include: true }] } }),
+          out,
+          new AbortController().signal,
+          () => {},
+        )
+        expect(generate.mock.calls[0]?.[1]).toMatchObject({
+          task: 'remove-background',
+          model: 'a',
+          params: { points: [{ x: 1, y: 2, include: true }] },
+        })
+        expect(given).toEqual({ copy: true, text: 'picture', dir: true })
+        expect([made.outputs[0]?.file, await readFile(join(out, 'cut.png'), 'utf8')]).toEqual([join(out, 'cut.png'), 'cut'])
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
     })
   })
 
@@ -518,6 +546,7 @@ describe('Backends', () => {
         () => [],
         () => ({ fields: [], values: { apiKey: 'k' } }),
         () => undefined,
+        requests,
       )
       backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], calls as BackendCalls)
       backends.catalog('cloud', {
@@ -630,6 +659,7 @@ describe('Backends', () => {
       const cost = { amount: 0.04, currency: 'USD' }
       const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
         const file = join(r.dir, 'edited.png')
+        await writeFile(file, '')
         return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost }
       })
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true, cost }))
