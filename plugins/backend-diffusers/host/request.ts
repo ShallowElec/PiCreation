@@ -3,10 +3,11 @@ import { basename } from 'node:path'
 import type { Capability, GenerateRequest, JobState, Progress } from '@picreation/plugin-api'
 import { loraFamily, type Source } from './models.ts'
 import type { ServerEvent } from './server.ts'
+import { videoShape } from './video.ts'
 
 /** A request to the server: its method and params. */
 export interface ServerCall {
-  method: 'generate' | 'remove_background' | 'segment'
+  method: 'generate' | 'generate_video' | 'remove_background' | 'segment'
   params: Record<string, unknown>
 }
 
@@ -33,6 +34,44 @@ export function serverCall(r: GenerateRequest, sources: Map<string, Source>, out
     return { method: 'generate', params: { ...drawing(r, model, sources, output), ...INSTRUCT, reference: input(r) } }
   if (DRAWINGS.has(r.task)) return { method: 'generate', params: drawing(r, model, sources, output) }
   throw new Error(`Diffusers 本地引擎不能执行「${r.task}」`)
+}
+
+/**
+ * The `generate_video` call for `r`, but for the ffmpeg to encode with: the server encodes the video to `files.output`
+ * and writes its first frame to `files.poster`; the frames, size and shift are the model's pipeline's (video.ts).
+ * Throws, in words for the user, when the model is not a video one, the request starts or ends on a picture the model
+ * cannot take, or it names a LoRA, which no video pipeline of the server loads.
+ */
+export function videoCall(r: GenerateRequest, sources: Map<string, Source>, files: { output: string; poster: string }): ServerCall {
+  const source = sources.get(r.model)
+  const row = source?.video
+  if (!source || !row) throw new Error('未找到该视频模型的文件')
+  const can = (c: Capability) => row.capabilities.includes(c)
+  if (r.firstFrame && !can('image-to-video')) throw new Error('这个视频模型不能从图片开始')
+  if (!r.firstFrame && !can('text-to-video')) throw new Error('这个视频模型需要一张起始图')
+  if (r.lastFrame && !can('last-frame')) throw new Error('这个视频模型不能指定结束画面')
+  if (r.loras.length) throw new Error('Diffusers 本地引擎的视频模型不能使用 LoRA')
+  const { cls, frames, fps, width, height, flowShift } = videoShape(r, row)
+  return {
+    method: 'generate_video',
+    params: {
+      model: { path: source.path, cls },
+      prompt: r.prompt,
+      negative: r.negative,
+      steps: r.steps,
+      cfg: r.cfg,
+      flow_shift: flowShift,
+      seed: r.seed,
+      width,
+      height,
+      frames,
+      fps,
+      ...(r.firstFrame ? { first: r.firstFrame } : {}),
+      ...(r.lastFrame ? { last: r.lastFrame } : {}),
+      ...files,
+      ...(r.preview ? { preview: r.preview } : {}),
+    },
+  }
 }
 
 /** The `generate` params of a drawing, redraw or inpainting. */
@@ -104,7 +143,7 @@ const SAMPLING = 0.95
 export function progressOf(event: ServerEvent): Progress {
   const { phase, step, steps, preview } = event
   const fraction = typeof step === 'number' && typeof steps === 'number' && steps > 0 ? (SAMPLING * step) / steps : undefined
-  const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : '采样'
+  const name = phase === 'load' ? '加载模型' : phase === 'decode' ? '解码' : phase === 'encode' ? '编码视频' : '采样'
   return { phase: name, ...(fraction !== undefined ? { fraction } : {}), ...(preview === true ? { preview: true } : {}) }
 }
 

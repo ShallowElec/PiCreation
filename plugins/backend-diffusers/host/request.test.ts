@@ -1,6 +1,8 @@
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { estimate, explain, progressOf, serverCall } from './request.ts'
+import type { Source } from './models.ts'
+import { estimate, explain, progressOf, serverCall, videoCall } from './request.ts'
+import { videoRow } from './video.ts'
 
 const request: GenerateRequest = {
   kind: 'image',
@@ -152,11 +154,88 @@ describe('what the server says, in the app’s terms', () => {
       { phase: 'sample', step: 4, steps: 8, preview: true },
       { phase: '采样', fraction: 0.475, preview: true },
     ],
+    [{ phase: 'encode' }, { phase: '编码视频' }],
   ])('reports %o as %o, short of done until the picture is written', (event, progress) => {
     expect(progressOf({ id: 1, event: 'progress', ...event })).toEqual(progress)
   })
 
   it('tells the user to make the picture smaller when the GPU runs out of memory', () => {
     expect(explain('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB')).toMatch(/^显存不足：请减小尺寸/)
+  })
+})
+
+describe('a video request, in the server’s terms', () => {
+  const folder = (path: string, cls: string, transformer: Record<string, unknown> = {}): [string, Source] => [
+    path,
+    { path, architecture: 'wan', size: 1, video: videoRow({ index: { _class_name: cls }, transformer })! },
+  ]
+  const videos = new Map([
+    folder('/wan-t2v', 'WanPipeline', { num_attention_heads: 12 }),
+    folder('/wan-i2v', 'WanImageToVideoPipeline'),
+    folder('/wan-flf2v', 'WanImageToVideoPipeline', { pos_embed_seq_len: 514 }),
+    folder('/ltx', 'LTXPipeline'),
+    folder('/ltx-condition', 'LTXConditionPipeline'),
+    ['/m.safetensors', sources.get('/m.safetensors')!],
+  ])
+  const video: GenerateRequest = { ...request, kind: 'video', model: '/wan-t2v', width: 832, height: 480, duration: 5, fps: 16, shift: 0 }
+  const files = { output: '/out/video.mp4', poster: '/out/poster.png' }
+  const params = (rest: Partial<GenerateRequest>) => videoCall({ ...video, ...rest }, videos, files).params
+
+  it('asks a Wan text-to-video model for 81 frames of 5 s at 16 fps, written to the request folder with a poster', () => {
+    expect(videoCall(video, videos, files)).toEqual({
+      method: 'generate_video',
+      params: {
+        model: { path: '/wan-t2v', cls: 'WanPipeline' },
+        prompt: 'a lighthouse',
+        negative: '',
+        steps: 20,
+        cfg: 5,
+        flow_shift: 3,
+        seed: 1,
+        width: 832,
+        height: 480,
+        frames: 81,
+        fps: 16,
+        output: '/out/video.mp4',
+        poster: '/out/poster.png',
+      },
+    })
+  })
+
+  it.each([
+    ['a Wan FLF2V model starts and ends on pictures', '/wan-flf2v', { model: { path: '/wan-flf2v', cls: 'WanImageToVideoPipeline' } }],
+    [
+      'an LTX condition model takes both frames as its conditions',
+      '/ltx-condition',
+      { model: { path: '/ltx-condition', cls: 'LTXConditionPipeline' } },
+    ],
+  ])('%s', (_, model, call) => {
+    expect(params({ model, firstFrame: '/first.png', lastFrame: '/last.png' })).toMatchObject({
+      ...call,
+      first: '/first.png',
+      last: '/last.png',
+    })
+  })
+
+  it('loads an LTX folder with its image-to-video pipeline when the request starts from a picture', () => {
+    expect(params({ model: '/ltx', firstFrame: '/first.png' })).toMatchObject({
+      model: { cls: 'LTXImageToVideoPipeline' },
+      first: '/first.png',
+    })
+    expect(params({ model: '/ltx' })).toMatchObject({ model: { cls: 'LTXPipeline' } })
+  })
+
+  it.each([
+    ['an image model', { model: '/m.safetensors' }, '未找到该视频模型的文件'],
+    ['a first frame for a text-to-video model', { firstFrame: '/first.png' }, '不能从图片开始'],
+    ['no first frame for an image-to-video model', { model: '/wan-i2v' }, '需要一张起始图'],
+    [
+      'a last frame for a model that cannot end on one',
+      { model: '/wan-i2v', firstFrame: '/f.png', lastFrame: '/l.png' },
+      '不能指定结束画面',
+    ],
+    ['a LoRA', { loras: [{ id: '/sd1-lora.safetensors', strength: 1 }] }, '不能使用 LoRA'],
+  ])('refuses %s, saying why', (_, rest, why) => {
+    expect(() => params(rest)).toThrow(why)
   })
 })
