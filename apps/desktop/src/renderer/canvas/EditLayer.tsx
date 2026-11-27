@@ -8,7 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind } from '@picreation/plugin-api'
-import { assetUrl, thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, money, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { chain, staleSteps, type Link, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -75,12 +75,36 @@ const setSteps = (store: Store, id: string, steps: Step[]) => void act.setSteps(
 const CHECK_AFTER_MS = 150
 
 /**
- * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever the steps, the picture they start
- * from, its description or the plugins change; `problem` is why the check itself failed.
+ * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
+ * steps, the picture they start from, its recipe (the model that redraws, the description), and which backends can
+ * run what, which says who runs a step, what it costs and whether it can run yet. Not the backend's downloads, which
+ * change often and none of that.
  */
-function useStepChecks(id: string, p: ImageParams, kinds: StepKinds): { checks: ReadonlyMap<string, StepCheck>; problem?: string } {
+export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
+  const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
+  return JSON.stringify([
+    p.steps,
+    currentResult(p)?.asset ?? null,
+    p.recipe ?? null,
+    backend.id,
+    backend.ready,
+    backends,
+    backend.models.map((m) => m.id),
+  ])
+}
+
+/**
+ * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
+ * plugins change; `problem` is why the check itself failed.
+ */
+function useStepChecks(
+  store: Store,
+  id: string,
+  p: ImageParams,
+  kinds: StepKinds,
+): { checks: ReadonlyMap<string, StepCheck>; problem?: string } {
   const [state, setState] = useState<{ checks: ReadonlyMap<string, StepCheck>; problem?: string }>({ checks: new Map() })
-  const key = JSON.stringify([p.steps, currentResult(p)?.asset ?? null, p.recipe?.prompt ?? ''])
+  const key = useStore(store, (s) => stepChecksKey(p, s.backend))
   useEffect(() => {
     let current = true
     const timer = setTimeout(() => {
@@ -136,7 +160,7 @@ function Timeline({
 }) {
   const kinds = useEditSteps(store)
   const models = useStore(store, (s) => s.backend.models)
-  const { checks, problem } = useStepChecks(id, p, kinds)
+  const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
   const busy = run?.state === 'running' || run?.state === 'queued'
