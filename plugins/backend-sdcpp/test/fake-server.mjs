@@ -3,8 +3,9 @@
 // only with a key from --api-key-file, as Authorization: Bearer or X-Api-Key. In its working folder it writes the
 // address it listens on to listening.json, the arguments it was started with to args.json, and each request to the
 // native API to requests.jsonl; fake.json there, when a test writes one, gives the video formats its capabilities
-// list. A job is done at the first look, a picture as a PNG of the size asked, a video as the format asked; a job
-// whose prompt is `wait` samples until it is cancelled.
+// list, and `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step. A job is done
+// at the first look, a picture as a PNG of the size asked, a video as the format asked; a job whose prompt is `wait`
+// samples until it is cancelled.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
@@ -30,6 +31,8 @@ function png(width, height) {
 
 const MIME = { webm: 'video/webm', avi: 'video/x-msvideo' }
 const jobs = new Map()
+/** When each job called off stops. */
+const cancels = new Map()
 
 const server = createServer((req, res) => {
   const given = req.headers['x-api-key'] ?? /^bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')?.[1]
@@ -75,7 +78,8 @@ const server = createServer((req, res) => {
     }
     const job = jobs.get(/^\/sdcpp\/v1\/jobs\/([^/]+)/.exec(req.url)?.[1])
     if (!job) return answer(404, { error: 'job not found' })
-    if (req.url.endsWith('/cancel'))
+    if (req.url.endsWith('/cancel')) cancels.set(job, Date.now() + (fake.cancelMs ?? 0))
+    if (cancels.get(job) <= Date.now())
       Object.assign(job, { status: 'cancelled', error: { code: 'cancelled', message: 'job cancelled by client' } })
     answer(200, job)
   })

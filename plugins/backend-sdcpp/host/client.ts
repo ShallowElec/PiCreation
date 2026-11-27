@@ -50,16 +50,16 @@ function explain(error: Job['error']): string {
 }
 
 /** Resolves after `ms`, or at once when `signal` aborts, so a run called off is cancelled without waiting a poll. */
-function pause(ms: number, signal: CancelSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
+function pause(ms: number, signal?: CancelSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer)
-      signal.removeEventListener('abort', done)
+      signal?.removeEventListener('abort', done)
       resolve()
     }
     const timer = setTimeout(done, ms)
-    signal.addEventListener('abort', done, { once: true })
+    signal?.addEventListener('abort', done, { once: true })
   })
 }
 
@@ -79,7 +79,9 @@ export class SdClient {
 
   /**
    * Submits a job and follows it, handing `seen` each look at it until it ends; resolves with its result. Once `signal`
-   * aborts, the job is cancelled and the run rejects with the signal's reason when the job has stopped.
+   * aborts, the job is cancelled and the run rejects with the signal's reason when the job has stopped. A job keeps
+   * generating until its next step, which on a large video model takes many seconds, so it is still looked at only
+   * every poll, and `seen` is no longer told.
    */
   async run(route: 'img_gen' | 'vid_gen', body: object, signal: CancelSignal, seen: (job: Job) => Promise<void>): Promise<unknown> {
     const { id } = await this.#call<{ id: string }>('POST', `/sdcpp/v1/${route}`, body)
@@ -95,8 +97,8 @@ export class SdClient {
       if (signal.aborted && (job.status === 'cancelled' || job.status === 'completed')) throw signal.reason
       if (job.status === 'cancelled') throw new Error('stable-diffusion.cpp 取消了这次生成')
       if (job.status === 'completed') return job.result
-      await seen(job)
-      await pause(this.#pollMs, signal)
+      if (!cancelled) await seen(job)
+      await pause(this.#pollMs, cancelled ? undefined : signal)
     }
   }
 

@@ -211,6 +211,21 @@ describe('runs', () => {
     )
   })
 
+  it('looks at a cancelled job only every poll until sd-server stops it, reporting no more progress', async () => {
+    // Longer than sd-server takes to answer, shorter than a poll: one look while the job still runs, one once it stopped.
+    const { backend, work } = await setUp('cpu', [SDXL], { cancelMs: 300 })
+    const abort = new AbortController()
+    let reported = 0
+    const progress = (p: { phase?: string }) =>
+      abort.signal.aborted ? reported++ : p.phase === '采样' && abort.abort(new Error('called off'))
+    await expect(backend.generate(request({ prompt: 'wait' }), job({ signal: abort.signal, progress }))).rejects.toThrow('called off')
+
+    const requests = (await lines(join(work, 'requests.jsonl'))) as { method: string; url: string }[]
+    const looks = requests.slice(requests.findIndex((r) => r.url.endsWith('/cancel'))).filter((r) => r.method === 'GET')
+    expect(looks.length).toBeLessThanOrEqual(2)
+    expect(reported).toBe(0)
+  })
+
   it('refuses a model whose parts are missing, naming them', async () => {
     const { backend } = await setUp('cpu', [FLUX, CLIP_L])
     await expect(backend.check!(request({ model: FLUX.path }), {})).resolves.toEqual({
