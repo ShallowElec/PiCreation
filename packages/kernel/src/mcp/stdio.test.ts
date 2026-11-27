@@ -111,6 +111,27 @@ describe('picreation-kernel mcp', () => {
     expect(printed).toEqual([{ jsonrpc: '2.0', id: 3, error: { code: -32000, message: expect.stringContaining('MCP 需要 Agent 令牌') } }])
   })
 
+  it('posts a message while the answer to an earlier one is still coming', async () => {
+    let cancelled!: () => void
+    const cancelPosted = new Promise<void>((resolve) => (cancelled = resolve))
+    const order: string[] = []
+    // Were messages sent one after the other, the call would wait for a cancellation that is never posted.
+    const { printed } = await run(
+      async ({ body }) => {
+        if (body.includes('notifications/cancelled')) {
+          order.push('cancel posted')
+          cancelled()
+          return new Response(null, { status: 202 })
+        }
+        await cancelPosted
+        order.push('call answered')
+        return Response.json({ jsonrpc: '2.0', id: 1, error: { code: -32800, message: 'cancelled' } })
+      },
+      [request(1, 'tools/call', { name: 'look' }), { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }],
+    )
+    expect([order, printed]).toEqual([['cancel posted', 'call answered'], [expect.objectContaining({ id: 1 })]])
+  })
+
   it('reaches a kernel on this machine that serves HTTPS with a certificate for another name', async () => {
     const answer = { jsonrpc: '2.0', id: 1, result: {} }
     const kernel = createServer({ cert, key }, (_, res) => {
