@@ -1,12 +1,14 @@
 /**
  * The card for a node the canvas cannot draw: its type's plugin is missing or off, nothing draws the type, or drawing it
- * failed. It says which, offers the way out, and is selected, moved and deleted like a picture.
+ * failed. It says which, offers the way out, and is selected, moved and deleted like a picture. Also the panel for an edit
+ * step whose plugin does not provide it, which offers the same ways out.
  */
 import type { NodeRecord } from '@picreation/core'
-import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import type { Store } from '../store'
+import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
+import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import type { NodeTypeView } from './nodeTypes'
 
@@ -16,6 +18,8 @@ const say = (view: NodeTypeView): string => {
       return `缺少插件「${view.plugin}」`
     case 'off':
       return `插件「${view.name}」已停用`
+    case 'consent':
+      return `插件「${view.name}」需要确认后才能运行`
     case 'undrawn':
       return `插件「${view.name}」未提供界面`
     case 'builtin':
@@ -46,15 +50,8 @@ export function MissingNode({
         <strong>{view.title}</strong>
         <span>{say(view)}</span>
         <span className="missing-actions">
-          {view.kind === 'missing' && (
-            <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins' } })}>
-              去安装
-            </button>
-          )}
-          {view.kind === 'off' && (
-            <button className="link" onClick={() => void api.enablePlugin(view.plugin, true).catch(act.failed)}>
-              启用
-            </button>
+          {(view.kind === 'missing' || view.kind === 'consent' || view.kind === 'off') && (
+            <PluginOffer store={store} plugin={view.plugin} />
           )}
           <button className="link" onClick={() => void act.remove([id])}>
             删除
@@ -62,6 +59,73 @@ export function MissingNode({
         </span>
       </div>
     </div>
+  )
+}
+
+/**
+ * The panel for an edit step whose plugin does not provide it: says what the plugin is, as the page lists it, and offers
+ * the way out. Its settings and results stay on the picture whatever is done here.
+ */
+export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin: string; onRemove(): void }) {
+  const found = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
+  // On and running, but without this step: a later version may have dropped it.
+  const state = found && (found.state === 'active' || found.state === 'idle' ? '没有提供这一步' : PLUGIN_STATE[found.state])
+  return (
+    <>
+      <p className="quiet">
+        {found
+          ? `这一步来自插件「${found.name}」（${state}）。它的设置和结果都还在。`
+          : `这一步来自插件「${plugin}」，本机没有安装。安装后，它的设置和结果都还在。`}
+      </p>
+      <span className="links">
+        <PluginOffer store={store} plugin={plugin} />
+        <button className="link" onClick={onRemove}>
+          删除
+        </button>
+      </span>
+    </>
+  )
+}
+
+/**
+ * What a card offers for plugin `plugin`, which does not run the card's part, by the plugin's state as the page lists
+ * it: installing it when it is not there, allowing it when it waits for consent, turning it on when it is off.
+ */
+function PluginOffer({ store, plugin }: { store: Store; plugin: string }) {
+  const found = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
+  if (!found) return <CatalogInstall store={store} plugin={plugin} />
+  if (found.state === 'needs-consent') return <Consent plugin={found} />
+  if (found.enabled) return null
+  return (
+    <button className="link" onClick={() => void api.enablePlugin(plugin, true).catch(act.failed)}>
+      启用
+    </button>
+  )
+}
+
+/**
+ * How a card gets plugin `plugin`, which this machine does not have: 去安装 from the plugin catalog, what installing it
+ * has reached, or why the catalog cannot provide it. Nothing shows until the catalog answers, so no button shows that
+ * would do nothing. It asks again whenever the page's plugins change, as they do once the kernel reads a new catalog.
+ */
+function CatalogInstall({ store, plugin }: { store: Store; plugin: string }) {
+  const installing = useStore(store, (s) => s.installing.has(plugin))
+  const plugins = useStore(store, (s) => s.plugins)
+  const [offer, setOffer] = useState<act.CatalogOffer | null>(null)
+  useEffect(() => {
+    let current = true
+    void act.catalogOffer(plugin).then((found) => current && setOffer(found))
+    return () => {
+      current = false
+    }
+  }, [plugin, plugins])
+  if (installing) return <span className="quiet">正在安装…</span>
+  if (!offer) return null
+  if (!offer.installable) return <span className="quiet">{offer.why}</span>
+  return (
+    <button className="link" onClick={() => void act.installFromCatalog(store, plugin)}>
+      去安装
+    </button>
   )
 }
 

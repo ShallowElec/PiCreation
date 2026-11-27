@@ -1,0 +1,122 @@
+import type { CatalogPlugin, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import type { ReactNode } from 'react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { MissingNode, MissingStep } from './MissingNode'
+
+// The page in the desktop app, whose preload set the shell before the page's modules read it at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    picreationShell: { security: { consentPlugin: () => Promise.resolve(false) } },
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+
+beforeEach(() => vi.restoreAllMocks())
+
+const ID = 'someone.notes'
+const GENERATED = '2026-11-20T00:00:00.000Z'
+const entry = (id: string): CatalogPlugin => ({ id, name: '便签本', version: '1.0.0', size: 1, capabilities: [], update: false, added: [] })
+const LISTED: PluginCatalogInfo = { plugins: [entry(ID)], generated: GENERATED }
+const NOT_LISTED: PluginCatalogInfo = { plugins: [entry('someone.other')], generated: GENERATED }
+
+const plugin = (state: PluginInfo['state']): PluginInfo => ({
+  id: ID,
+  name: '便签本',
+  version: '1.0.0',
+  dir: `/data/installed-plugins/${ID}`,
+  builtIn: false,
+  enabled: state !== 'off',
+  state,
+  settings: [],
+  credentials: [],
+  processes: [],
+})
+
+const storeWith = (plugins: PluginInfo[] = []) => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], plugins: { plugins, problems: [] } }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+/** Each card that stands in for something a plugin provides, for plugin `ID`. */
+const CARDS: Record<string, (store: Store) => ReactNode> = {
+  'node card': (store) => (
+    <MissingNode
+      id="n1"
+      rect={{ x: 0, y: 0, w: 240, h: 160 }}
+      selected={false}
+      view={{ kind: 'missing', title: '便签', plugin: ID }}
+      store={store}
+    />
+  ),
+  'step panel': (store) => <MissingStep store={store} plugin={ID} onRemove={() => undefined} />,
+}
+
+it.each([
+  ['node card', 'the catalog lists', LISTED, false, '', ['去安装', '删除']],
+  ['node card', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['删除']],
+  ['node card', 'is being installed', LISTED, true, '正在安装…', ['删除']],
+  ['step panel', 'the catalog lists', LISTED, false, '', ['去安装', '删除']],
+  ['step panel', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['删除']],
+  ['step panel', 'is being installed', LISTED, true, '正在安装…', ['删除']],
+])('the %s of a plugin this machine lacks that %s shows what it can do then', async (card, _, catalog, installing, says, buttons) => {
+  vi.spyOn(api, 'pluginCatalog').mockResolvedValue(catalog)
+  const store = storeWith()
+  if (installing) store.set({ installing: new Set([ID]) })
+  const page = mount(CARDS[card]!(store))
+  await page.settle()
+  expect(page.text()).toContain(says)
+  expect(page.said()).toEqual(buttons)
+})
+
+it.each(Object.keys(CARDS))('去安装 on the %s installs its plugin from the catalog', async (card) => {
+  vi.spyOn(api, 'pluginCatalog').mockResolvedValue(LISTED)
+  const install = vi.spyOn(api, 'installFromCatalog').mockReturnValue(new Promise(() => undefined))
+  const page = mount(CARDS[card]!(storeWith()))
+  await page.settle()
+  await page.click('去安装')
+  expect(install).toHaveBeenCalledWith(ID)
+  expect(page.said()).toEqual(['删除'])
+})
+
+it('a card shows nothing to press until the catalog answers', async () => {
+  let answer: (catalog: PluginCatalogInfo) => void = () => undefined
+  vi.spyOn(api, 'pluginCatalog').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+  const page = mount(CARDS['node card']!(storeWith()))
+  await page.settle()
+  expect(page.said()).toEqual(['删除'])
+  await page.settle(() => answer(LISTED))
+  expect(page.said()).toEqual(['去安装', '删除'])
+})
+
+// The kernel reads its catalog after the page has drawn, offline on a first start for instance, then lists its plugins again.
+it('a card that found no catalog yet offers the install once the page’s plugins change and the catalog lists it', async () => {
+  const catalog = vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] })
+  const store = storeWith()
+  const page = mount(CARDS['step panel']!(store))
+  await page.settle()
+  expect(page.text()).toContain('还没有读到插件目录')
+  catalog.mockResolvedValue(LISTED)
+  await page.settle(() => store.set({ plugins: { plugins: [], problems: [] } }))
+  expect(page.said()).toEqual(['去安装', '删除'])
+})
+
+// The kernel refuses to install a plugin it has: such a button would only fail.
+it.each([
+  ['needs-consent', '需要确认后才能运行', ['需要确认…', '删除']],
+  ['off', '已停用', ['启用', '删除']],
+  ['starting', '启动中', ['删除']],
+] as const)('a step whose plugin is installed and %s says so and offers no install', async (state, says, buttons) => {
+  vi.spyOn(api, 'pluginCatalog').mockResolvedValue(LISTED)
+  const page = mount(CARDS['step panel']!(storeWith([plugin(state)])))
+  await page.settle()
+  expect(page.text()).toContain(`这一步来自插件「便签本」（${says}）`)
+  expect(page.said()).toEqual(buttons)
+})
