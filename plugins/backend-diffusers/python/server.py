@@ -236,8 +236,12 @@ def place_video(pipe, vram):
     """
     As `place`, but where no model fits, video models, which compute far more per weight than picture models, stream
     their layers in groups instead of one by one, as diffusers' memory guide advises: the transformers layer by layer,
-    overlapping each copy with the layer before when the system memory holds the pinned copies that takes, the text
-    and image encoders a few blocks at a time, the VAE whole on the GPU.
+    overlapping each copy with the layer before when the system memory holds the pinned copies that takes, the VAE
+    whole on the GPU. The text and image encoders (UMT5 and CLIP for Wan, T5 for LTX-Video and CogVideoX, Qwen2.5-VL
+    and ByT5 for HunyuanVideo-1.5) go layer by layer too, without a stream: diffusers' block level splits only lists of
+    blocks that are a module's own children, and these keep theirs inside a child (T5's `encoder.block`), so it would
+    move all of an 11 GB UMT5-XXL at once, the very module that did not fit. They run once a prompt, so the many small
+    copies cost little; the largest one is UMT5's 2 GB token embedding.
     """
     free, _ = torch.cuda.mem_get_info()
     modules = {name: m for name, m in pipe.components.items() if isinstance(m, torch.nn.Module)}
@@ -260,9 +264,7 @@ def place_video(pipe, vram):
             elif name == "vae":
                 module.to(cuda)
             else:
-                apply_group_offloading(
-                    module, onload_device=cuda, offload_device=cpu, offload_type="block_level", num_blocks_per_group=4
-                )
+                apply_group_offloading(module, onload_device=cuda, offload_device=cpu, offload_type="leaf_level")
     pipe.vae.enable_tiling()
     print(f"loaded {sum(sizes.values()) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
