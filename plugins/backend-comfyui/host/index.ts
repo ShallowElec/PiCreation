@@ -242,8 +242,11 @@ export class ComfyBackend implements Backend {
     this.#freeWaitMs = options.freeWaitMs ?? FREE_WAIT_MS
     host.gpu.onReclaim(() => this.#free())
     if (managed)
-      host.downloads.onProgress(({ file }) => {
-        if ([...this.#lackingFiles().values()].some((f) => f.target === file)) this.#libraryChanged()
+      host.downloads.onProgress(({ file, state }) => {
+        if (![...this.#lackingFiles().values()].some((f) => f.target === file)) return
+        // A file downloaded into ComfyUI's own folder changes nothing in the library, so ComfyUI is asked whether it lists it now.
+        if (state === 'done') void this.refresh()
+        else this.#libraryChanged()
       })
   }
 
@@ -384,7 +387,8 @@ export class ComfyBackend implements Backend {
    */
   #converted(templates: Template[], made: Workflow[], needs: Needs | null, loaders: ObjectInfo): Workflow[] {
     if (!needs) return []
-    const models = this.#host.models.list()
+    // Another ComfyUI is not given the library's folders, so it has only what it lists.
+    const models = needs.managed ? this.#host.models.list() : []
     const listed = listedFiles(loaders)
     return templates.flatMap((template, i): Workflow[] => {
       const workflow = made[i]!

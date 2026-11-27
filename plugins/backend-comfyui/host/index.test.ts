@@ -24,6 +24,8 @@ let processes: ReturnType<typeof localProcesses>
 let library: ModelEntry[]
 let enqueued: DownloadRequest[]
 let downloads: DownloadInfo[]
+/** Tells the backend how a download goes, as the queue does. */
+let progressed: (download: DownloadInfo) => void
 /** A fake FFmpeg, as the kernel's `ffmpeg` component gives it. */
 let ffmpeg: string
 beforeAll(async () => {
@@ -78,7 +80,7 @@ const backendOn = async (url: string | undefined, workflows: string[] = [], mana
       downloads: {
         enqueue: async (request) => (enqueued.push(request), 'download'),
         list: () => downloads,
-        onProgress: () => () => {},
+        onProgress: (listener) => ((progressed = listener), () => {}),
         cancel: () => {},
       },
       dataDir: '/data',
@@ -777,6 +779,34 @@ describe('the templates ComfyUI serves', () => {
     expect(fileItems(backend)).toEqual([])
   })
 
+  it('offers the other templates when one cannot be read, and says why it left that one out', async () => {
+    serving(['SDXL/sd_xl_base_1.0.safetensors'])
+    const index = fake.templates['index.zh.json'] as { templates: { name: string; title: string }[] }[]
+    index[0]!.templates.push({ name: 'image_broken', title: '读不出的模板' })
+    fake.templates['image_broken.json'] = 500
+    const backend = await backendOn(fake.url)
+    expect(
+      backend
+        .catalog()
+        .models.filter((m) => m.id.startsWith('template:'))
+        .map((m) => m.id),
+    ).toEqual([MODEL])
+    expect(logs.find((l) => l.includes('image_broken'))).toMatch(
+      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 返回 HTTP 500/,
+    )
+  })
+
+  it('finds a file a template lacked as soon as its download is done, without waiting for the next refresh', async () => {
+    serving([])
+    const target = '/library/checkpoints/sd_xl_base_1.0.safetensors'
+    const backend = await backendOn(undefined, [], ownComfy().managed)
+    expect(fileItems(backend)).toHaveLength(1)
+    serving(['sd_xl_base_1.0.safetensors'])
+    progressed({ id: 'd', name: 'x', owner: 'picreation.comfyui', file: target, state: 'done', priority: 0, bytes: 100, size: 100 })
+    await vi.waitFor(() => expect(fileItems(backend)).toEqual([]))
+    expect(backend.catalog().models.find((m) => m.id === MODEL)).toMatchObject({ note: 'ComfyUI 模板' })
+  })
+
   it('shows the download of a file a template lacks as it goes', async () => {
     serving([])
     downloads = [
@@ -786,8 +816,23 @@ describe('the templates ComfyUI serves', () => {
     expect(fileItems(backend)).toMatchObject([{ id: FILE, state: 'downloading', progress: { fraction: 0.25, bytesPerSecond: 5 } }])
   })
 
-  it('says to put a file a template lacks into the user’s own ComfyUI, which the app does not download into', async () => {
+  it.each<[string, string[]]>([
+    ['nobody has it', []],
+    ['only the library has it, whose folders that ComfyUI is not given', ['/library/checkpoints/sd_xl_base_1.0.safetensors']],
+  ])('says to put a file a template lacks into the user’s own ComfyUI when %s', async (_, held) => {
     serving([])
+    library = held.map((path) => ({
+      id: `path:${path}`,
+      path,
+      copies: [],
+      kind: 'model',
+      format: 'safetensors',
+      size: 1,
+      modified: 0,
+      downloaded: true,
+      source: {},
+      card: { name: 'sd_xl_base_1.0' },
+    }))
     const backend = await backendOn(fake.url)
     expect(backend.catalog().models.find((m) => m.id === MODEL)).toMatchObject({
       note: `缺少模型文件：sd_xl_base_1.0.safetensors — 请放入 ${fake.url} 上的 ComfyUI 的模型文件夹`,

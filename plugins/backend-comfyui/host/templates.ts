@@ -44,7 +44,7 @@ const leaf = (path: string) => path.split(/[\\/]/).pop()!
 
 /**
  * The picture and video templates `comfy` serves that run on it: not those of paid online services (`openSource`
- * false), which need a Comfy account. One that cannot be converted is passed to `skip` with the reason.
+ * false), which need a Comfy account. One that cannot be read or converted is passed to `skip` with the reason.
  */
 export async function templatesOf(comfy: Comfy, skip: (name: string, why: string) => void, signal?: AbortSignal): Promise<Template[]> {
   let index: unknown = null
@@ -57,7 +57,13 @@ export async function templatesOf(comfy: Comfy, skip: (name: string, why: string
           chosen.set(name, { title: typeof title === 'string' ? title : name, video: type === 'video' })
   const found = await Promise.all(
     [...chosen].map(async ([name, { title, video }]): Promise<Template[]> => {
-      const workflow = await comfy.template(`${encodeURIComponent(name)}.json`, signal)
+      const workflow = await comfy.template(`${encodeURIComponent(name)}.json`, signal).catch((error: unknown) => {
+        // Past the deadline the rest fail too, and a list read in part is not to be kept, so the whole read fails.
+        if (signal?.aborted) throw error
+        skip(name, `读取失败：${error instanceof Error ? error.message : String(error)}`)
+        return undefined
+      })
+      if (workflow === undefined) return []
       const why = !isEditor(workflow) ? '不是 ComfyUI 编辑器保存的工作流' : unsupported(workflow)
       if (why) skip(name, why)
       return why ? [] : [{ name, title, video, workflow: workflow as Editor, files: filesOf(workflow as Editor, (why) => skip(name, why)) }]
@@ -99,8 +105,9 @@ export function listedFiles(info: ObjectInfo): Set<string> {
 }
 
 /**
- * Which of `files` neither ComfyUI lists (`listed`) nor the library has, by the same name among the models of a kind
- * ComfyUI looks for in its folder, or by the same SHA-256; `renamed` gives the library's name for one found by its hash.
+ * Which of `files` neither ComfyUI lists (`listed`) nor the library has among the models of a kind ComfyUI looks for in
+ * its folder, by the same name or by the same SHA-256; `renamed` gives the library's name for one found by its hash.
+ * Only the plugin's own ComfyUI sees the library, so for another one `models` is to be empty.
  */
 export function lacking(
   files: ModelFile[],
@@ -110,10 +117,9 @@ export function lacking(
   const renamed = new Map<string, string>()
   const missing = files.filter((file) => {
     const name = leaf(file.name)
-    const named = (m: ModelEntry) =>
-      m.format !== 'folder' && !!FOLDERS[m.kind]?.includes(file.directory) && [m.path, ...m.copies].some((p) => leaf(p) === name)
-    if (listed.has(name) || models.some(named)) return false
-    const same = file.sha256 ? models.find((m) => m.sha256 === file.sha256) : undefined
+    const seen = models.filter((m) => m.format !== 'folder' && !!FOLDERS[m.kind]?.includes(file.directory))
+    if (listed.has(name) || seen.some((m) => [m.path, ...m.copies].some((p) => leaf(p) === name))) return false
+    const same = file.sha256 ? seen.find((m) => m.sha256 === file.sha256) : undefined
     if (same) renamed.set(file.name, leaf(same.path))
     return !same
   })

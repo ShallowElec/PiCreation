@@ -74,6 +74,13 @@ describe('the model files a template names', () => {
       [CHECKPOINT],
       [],
     ],
+    [
+      'the library has by its SHA-256 only among VAEs, where ComfyUI does not look for it',
+      [entry('/library/base.safetensors', 'vae', HASH)],
+      {},
+      [CHECKPOINT],
+      [],
+    ],
     ['nobody has', [entry('/library/other.safetensors', 'model')], {}, [CHECKPOINT], []],
   ])('count as there when %s', (_, models, info, missing, renamed) => {
     expect(lacking([CHECKPOINT], models, listedFiles(info))).toEqual({ missing, renamed: new Map(renamed) })
