@@ -661,6 +661,30 @@ describe('PluginManager', () => {
         expect(plugins.info().plugins.find((p) => p.id === 'acme.tool')?.version).toBe('2.0.0')
       })
 
+      it.each([
+        ['lacks the host file its manifest names', (at: string) => rm(join(at, 'host.mjs')), 'host host.mjs does not exist'],
+        [
+          'fails to activate',
+          (at: string) => writeFile(join(at, 'host.mjs'), `export function activate() { throw new Error('坏了') }`),
+          '新版本没有启动',
+        ],
+      ])('an update that %s leaves the previous version in place and running', async (_, breakIt, message) => {
+        const { plugins, catalog } = await start({})
+        await publish([await source('1.0.0', NET)])
+        await catalog.refresh()
+        await plugins.installFromCatalog('acme.tool')
+        await plugins.consent('acme.tool')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+        const broken = await source('2.0.0', NET)
+        await breakIt(broken)
+        await publish([broken])
+        await catalog.refresh()
+        await expect(plugins.updatePlugin('acme.tool')).rejects.toThrow(message)
+        expect(plugins.info().plugins.find((p) => p.id === 'acme.tool')?.version).toBe('1.0.0')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+        expect(await plugins.pluginCall('acme.tool', 'ping', [])).toBe('pong')
+      })
+
       /** Installs acme.tool 1.0.0, declaring NET, from the catalog, and allows it. */
       const installed = async (plugins: PluginManager, catalog: PluginCatalog) => {
         await publish([await source('1.0.0', NET)])

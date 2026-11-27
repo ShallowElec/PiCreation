@@ -95,6 +95,8 @@ export class PluginHost {
   /** When the process crashed, within the last CRASH_WINDOW_MS. */
   #crashes: number[] = []
   #status: PluginStatus = { state: 'starting' }
+  /** Who waits in `settled`. */
+  readonly #settled = new Set<(status: PluginStatus) => void>()
   #child: ChildProcess | undefined
   #restart: NodeJS.Timeout | undefined
   #quitting = false
@@ -111,6 +113,24 @@ export class PluginHost {
   }
 
   /**
+   * Resolves with the first status other than `starting`: `active`, `failed`, or `crashed` when the process exited
+   * before it said; or with `starting` once it is stopped, or after `timeoutMs`. Activation has a time limit inside
+   * the process, which a process stuck in a synchronous loop never reaches, so it needs one here too.
+   */
+  settled(timeoutMs: number): Promise<PluginStatus> {
+    if (this.#status.state !== 'starting' || this.#quitting) return Promise.resolve(this.#status)
+    return new Promise((resolve) => {
+      const late = setTimeout(() => done(this.#status), timeoutMs)
+      const done = (status: PluginStatus) => {
+        clearTimeout(late)
+        this.#settled.delete(done)
+        resolve(status)
+      }
+      this.#settled.add(done)
+    })
+  }
+
+  /**
    * Stops the plugin for good: its `deactivate` runs, then its process exits, or is killed after STOP_GRACE_MS. What
    * it was doing is called off at once. Resolves once the process has exited, so nothing it was writing in the
    * plugin's data folder is still being written when the caller goes on, e.g. to delete that folder.
@@ -118,6 +138,7 @@ export class PluginHost {
   stop(): Promise<void> {
     this.#quitting = true
     clearTimeout(this.#restart)
+    for (const done of [...this.#settled]) done(this.#status)
     this.#drop(new Error('插件已停止'))
     const child = this.#child
     if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
@@ -273,6 +294,7 @@ export class PluginHost {
 
   #setStatus(status: PluginStatus): void {
     this.#status = status
+    if (status.state !== 'starting') for (const done of [...this.#settled]) done(status)
     this.#events.status()
   }
 

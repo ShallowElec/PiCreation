@@ -67,6 +67,12 @@ const EVENT_GAP_MS = 50
 const MAX_WAITING_BYTES = 1024 * 1024
 /** A topic names what an event is about, such as `job`, not one per item: that is what the payload is for. */
 const MAX_TOPIC_LENGTH = 128
+/**
+ * How long an updated plugin has to activate before the copy it replaced comes back. Its process gives activation 10 s
+ * (plugin-host's ACTIVATE_TIMEOUT_MS), on top of starting Node and loading the plugin.
+ */
+const SETTLE_MS = 30_000
+
 /** A local backend's check may first start its engine, which has READY_TIMEOUT_MS to come up, then check as usual. */
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
 /** Where in the vault the built-in agent's namespaces are. */
@@ -903,8 +909,9 @@ export class PluginManager {
   }
 
   /**
-   * Puts the plugin folder `root` in place of installed plugin `id` and starts it. The copy it replaces waits at
-   * `previous` until the new one is found in its place, and comes back if it is not.
+   * Puts the plugin folder `root` in place of installed plugin `id` and starts it. The copy it replaces, installed at
+   * `previous` or built in, stays until the new one is found in its place and, when it runs at once, has activated;
+   * otherwise the new one goes and the old one comes back and starts again.
    */
   async #swapIn(id: string, root: string, previous: string): Promise<void> {
     const target = join(this.#installed, id)
@@ -913,6 +920,7 @@ export class PluginManager {
     this.#hosts.delete(id)
     this.#closeGate(id)
     await this.#stopHost(id, host)
+    const listed = this.#listed.get(id)
     const had = await rename(target, previous).then(
       () => true,
       (error: NodeJS.ErrnoException) => {
@@ -927,14 +935,24 @@ export class PluginManager {
       const found = this.#found.find((p) => p.manifest.id === id)
       if (found?.dir !== target) throw new Error(this.#problems.find((p) => p.dir === target)?.reason ?? `${id} 装好后没有被找到`)
       this.#listed.set(id, found.manifest.version)
+      await this.#start(id)
+      // Absent while it waits for consent, is off or has no host code: then nothing of it runs that could fail.
+      const status = await this.#hosts.get(id)?.settled(SETTLE_MS)
+      if (status && status.state !== 'active')
+        throw new Error(`新版本没有启动：${status.state === 'failed' ? status.reason : status.state === 'crashed' ? '进程意外退出' : '启动超时'}`)
     } catch (error) {
+      const started = this.#hosts.get(id)
+      this.#hosts.delete(id)
+      this.#closeGate(id)
+      await this.#stopHost(id, started)
+      if (listed === undefined) this.#listed.delete(id)
+      else this.#listed.set(id, listed)
       await rm(target, { recursive: true, force: true })
       if (had) await rename(previous, target)
       await this.#discover()
       await this.#start()
       throw error
     }
-    await this.#start(id)
   }
 
   /**
