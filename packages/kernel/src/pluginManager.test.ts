@@ -182,6 +182,7 @@ async function start(
   plugins = new PluginManager({
     dataDir: data,
     pluginDirs: [join(dir, 'plugins')],
+    projects: () => [join(dir, 'projects')],
     vault: { load: async () => ({}), save: async () => {} },
     prefs,
     logs,

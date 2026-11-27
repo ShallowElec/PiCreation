@@ -34,7 +34,6 @@ import type {
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
-import { codec, writePicture } from '../codec.ts'
 import { useProxy } from '../download.ts'
 import { extract } from '../extract.ts'
 import { libraryEnv } from '../processes.ts'
@@ -262,6 +261,9 @@ function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {
     }
     if (method !== 'run') throw unsupported(target, method)
     const [call, { run, dir }] = args as [StepCall, StepRunScope]
+    // Loaded here, not with the host: sharp's addon is what lets a process past Node's permission model, so only the
+    // processes of plugins with edit steps are allowed addons, and the others never load it.
+    const { codec, writePicture } = await import('../codec.ts')
     const context: StepRunContext = {
       signal,
       progress: (value: Progress) => progress('progress', value),

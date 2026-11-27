@@ -3,7 +3,7 @@
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
 import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, delimiter, dirname, extname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentSecrets } from '@picreation/agent'
 import type { Invocation, Outcome } from '@picreation/core'
@@ -35,6 +35,7 @@ import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
 import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
 import { permissionFlags, type PluginPermissions } from './pluginPermissions'
+import { REQUESTS_DIR } from './requestFolders'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
@@ -151,6 +152,8 @@ export interface PluginManagerOptions {
   allowUnlisted?: boolean
   /** How plugins' processes run under Node's permission model (`--plugin-permissions`); `off` when left out. */
   permissions?: PluginPermissions
+  /** The folders of the projects whose pictures go to plugins by path: the projects folder and the open project's. */
+  projects(): string[]
   /** What plugins install and update from, and its block list. */
   catalog: Pick<PluginCatalog, 'entries' | 'entry' | 'blocked' | 'download' | 'generated'>
   /** Where plugins' credentials are kept. */
@@ -546,16 +549,24 @@ export class PluginManager {
           .map((c) => c.id),
         env: capabilities.env?.names ?? [],
       }
-      // Read at each start of the process, as the library finds other tools' folders after the plugins have started.
+      // Read at each start of the process, as the library finds other tools' folders after the plugins have started,
+      // and the user opens other projects.
       const flags = () => {
         const { folders, found } = this.#o.library.state()
-        return permissionFlags(capabilities, {
-          plugin: dir,
-          host: HOST_READS,
-          data: plugin.dataDir,
-          models: folders.map((f) => f.path),
-          toolFolders: found.map((f) => f.path),
-        })
+        return permissionFlags(
+          capabilities,
+          {
+            plugin: dir,
+            host: HOST_READS,
+            data: plugin.dataDir,
+            requests: REQUESTS_DIR,
+            models: folders.map((f) => f.path),
+            toolFolders: found.map((f) => f.path),
+            projects: this.#o.projects(),
+            programs: (process.env['PATH'] ?? '').split(delimiter).filter(Boolean),
+          },
+          { media: plugin.backends.length + plugin.editSteps.length + plugin.importers.length > 0, addons: plugin.editSteps.length > 0 },
+        )
       }
       this.#hosts.set(id, new PluginHost(plugin, name, this.#events, { mode, flags }))
     }

@@ -7,7 +7,6 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import {
@@ -30,6 +29,7 @@ import type { Contributions } from './contributions'
 import type { Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
+import { requestFolder } from './requestFolders'
 import { sumCosts, type Recipe } from './shared/image'
 import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
 
@@ -241,7 +241,7 @@ export class EditSteps implements StepRuns {
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
       const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
-      const dir = await mkdtemp(join(tmpdir(), 'picreation-step-'))
+      const dir = await requestFolder('step')
       const run = randomUUID()
       const ended = new AbortController()
       const scope: RunScope = {

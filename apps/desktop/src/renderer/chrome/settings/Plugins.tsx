@@ -46,7 +46,7 @@ export function PluginList({ store }: { store: Store }) {
     void act.installPlugin(kind).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
     <>
-      <Group title="已安装的插件">
+      <Group title="已安装的插件" note="代码插件以你的权限运行，只能访问它声明的文件夹和网络；它启动的引擎子进程不受此限制。">
         <ul className="library">
           {plugins.map((p) => (
             <li key={p.id} ref={p.id === wanted ? unfolded : undefined} className={`library-item plugin${p.enabled ? '' : ' off'}`}>

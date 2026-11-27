@@ -26,7 +26,10 @@ export const INVOKE_TIMEOUT_MS = 60_000
  * the kernel runs from source in tests, which Node runs by stripping its types.
  */
 const HOST_ENTRY = fileURLToPath(new URL(`./plugin-host/index${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
-/** What an audited process preloads, beside the entry; a file URL, as `--import` reads a Windows drive letter as a scheme. */
+/**
+ * What a process under the permission model preloads, beside the entry, to report what it is denied, or in audit mode
+ * would be; a file URL, as `--import` reads a Windows drive letter as a scheme.
+ */
 const AUDIT = new URL(`./plugin-host/audit${extname(fileURLToPath(import.meta.url))}`, import.meta.url).href
 
 /**
@@ -59,13 +62,23 @@ const HOST_PACKAGES = [...packageFolders(fileURLToPath(import.meta.url), ['sharp
 /**
  * What the plugin host reads whatever the plugin, so that what is audited is the plugin's own: the kernel's code, which
  * the bundle keeps beside the CLI and so beside this module, the packages it loads, and the Node binary, which sharp
- * reads on Linux to tell glibc from musl.
+ * reads on Linux to tell glibc from musl. Run from source, as only the kernel's tests run it, the host loads the
+ * workspace's packages from the repository too, which the bundle takes in.
  */
 export const HOST_READS: readonly string[] = [
   dirname(fileURLToPath(import.meta.url)),
   ...HOST_PACKAGES,
+  ...(extname(fileURLToPath(import.meta.url)) === '.ts' ? [fileURLToPath(new URL('../../..', import.meta.url))] : []),
   ...(process.platform === 'linux' ? ['/proc/self/exe'] : []),
 ]
+/** What Node denies, by its name for it, as the user reads it. */
+const ACCESS: Record<string, string> = {
+  ChildProcess: '启动程序',
+  FileSystemRead: '读取',
+  FileSystemWrite: '写入',
+  Net: '联网',
+  WorkerThreads: '启动工作线程',
+}
 /**
  * Numbers every host's calls, rather than each its own: a call names the turn its edits are undone in, and a plugin
  * turned off and on again must not join a turn it began before.
@@ -153,6 +166,10 @@ export class PluginHost {
   #restart: NodeJS.Timeout | undefined
   #quitting = false
   readonly #permissions: ProcessPermissions
+  /** The flags the running process was started with. */
+  #flags: readonly string[] = []
+  /** The running process is being replaced by one with the flags derived now; see #denied. */
+  #renewing = false
 
   constructor(plugin: HostedPlugin, name: string, events: HostEvents, permissions: ProcessPermissions = { mode: 'off', flags: () => [] }) {
     this.#plugin = plugin
@@ -187,13 +204,14 @@ export class PluginHost {
   /**
    * Stops the plugin for good: its `deactivate` runs, then its process exits, or is killed after STOP_GRACE_MS. What
    * it was doing is called off at once. Resolves once the process has exited, so nothing it was writing in the
-   * plugin's data folder is still being written when the caller goes on, e.g. to delete that folder.
+   * plugin's data folder is still being written when the caller goes on, e.g. to delete that folder. The calls under way
+   * are rejected with `reason`.
    */
-  stop(): Promise<void> {
+  stop(reason = '插件已停止'): Promise<void> {
     this.#quitting = true
     clearTimeout(this.#restart)
     for (const done of [...this.#settled]) done(this.#status)
-    this.#drop(new Error('插件已停止'))
+    this.#drop(new Error(reason))
     const child = this.#child
     if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
     const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()))
@@ -275,8 +293,10 @@ export class PluginHost {
   #start(): void {
     this.#restart = undefined
     const { mode, flags } = this.#permissions
+    this.#flags = mode === 'off' ? [] : flags()
+    const model = mode === 'off' ? [] : [mode === 'audit' ? '--permission-audit' : '--permission', '--import', AUDIT, ...this.#flags]
     // The kernel's own flags first, as a fork inherits them when given none, such as those a test runner adds.
-    const execArgv = [...process.execArgv, ...(mode === 'audit' ? ['--permission-audit', '--import', AUDIT, ...flags()] : [])]
+    const execArgv = [...process.execArgv, ...model]
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
     const child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment(this.#plugin.env), execArgv })
     this.#child = child
@@ -292,8 +312,9 @@ export class PluginHost {
 
   #receive(from: ChildProcess, message: HostMessage): void {
     // A process being stopped still runs its deactivate, and its backends are already gone; what it reports now would
-    // bring them back, or queue work, for a plugin that is off. Only its log lines and what it touched still count.
-    if ((this.#quitting || from !== this.#child) && message.type !== 'log' && message.type !== 'audit') return
+    // bring them back, or queue work, for a plugin that is off; one being replaced speaks for a process about to go.
+    // Only their log lines and what they touched still count.
+    if ((this.#quitting || this.#renewing || from !== this.#child) && message.type !== 'log' && message.type !== 'audit') return
     const { id } = this.#plugin
     switch (message.type) {
       case 'status':
@@ -321,9 +342,10 @@ export class PluginHost {
         this.#events.emit(id, message.topic, message.payload)
         break
       case 'audit':
-        // The host loads sharp's addon in every process, whatever the plugin; it is the host's need, not the plugin's.
+        // The host loads sharp's addon to decode pictures for a plugin's edit steps; it is the host's need, not the plugin's.
         if (message.scope === 'addon' && HOST_PACKAGES.some((dir) => message.resource.startsWith(dir + sep))) break
-        this.#events.log('kernel', 'warn', `permission audit: ${id} ${message.permission} ${message.resource}`)
+        if (this.#permissions.mode === 'enforce') this.#denied(from, message)
+        else this.#events.log('kernel', 'warn', `permission audit: ${id} ${message.permission} ${message.resource}`)
         break
       case 'result': {
         const pending = this.#pending.get(message.call)
@@ -354,6 +376,26 @@ export class PluginHost {
     )
   }
 
+  /**
+   * Takes what the process was denied in enforce mode. Its flags are derived as it starts, so when they would be other
+   * ones now, such as after the user imported a model folder, the process starts again with them, which is no crash;
+   * one denied what its plugin's flags still do not allow is stopped and failed, saying what it reached for.
+   */
+  #denied(from: ChildProcess, { permission, resource }: Extract<HostMessage, { type: 'audit' }>): void {
+    const { id } = this.#plugin
+    this.#events.log('kernel', 'error', `permission denied: ${id} ${permission} ${resource}`)
+    if (this.#quitting || from !== this.#child || this.#renewing) return
+    if (this.#permissions.flags().join('\0') !== this.#flags.join('\0')) {
+      this.#events.log('kernel', 'info', `plugin ${id} starts again with the folders its flags allow now`)
+      this.#renewing = true
+      from.kill()
+      return
+    }
+    const reason = `插件「${this.#name}」没有声明的访问：${ACCESS[permission] ?? permission} ${resource}`
+    this.#setStatus({ state: 'failed', reason })
+    void this.stop(reason)
+  }
+
   #setStatus(status: PluginStatus): void {
     this.#status = status
     if (status.state !== 'starting') for (const done of [...this.#settled]) done(status)
@@ -372,6 +414,13 @@ export class PluginHost {
 
   #exited(code: number | string): void {
     if (this.#quitting) return
+    if (this.#renewing) {
+      this.#renewing = false
+      this.#drop(new Error('插件进程正在按新的权限重启'))
+      this.#setStatus({ state: 'starting' })
+      this.#start()
+      return
+    }
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((at) => now - at < CRASH_WINDOW_MS), now]
     const { id } = this.#plugin

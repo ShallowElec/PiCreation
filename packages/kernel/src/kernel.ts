@@ -379,6 +379,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
+    projects: () => [workspace.projects, ...(session ? [session.project.dir] : [])],
     catalog,
     vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
     prefs,

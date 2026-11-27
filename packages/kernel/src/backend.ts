@@ -3,8 +3,7 @@
  * host; this keeps what each one offers, knows which one the user picked, and turns a node's run into the requests that
  * backend takes: one per picture asked for, each writing into a temporary folder that the project then stores from.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import type {
   BackendCatalog,
@@ -30,6 +29,7 @@ import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } fr
 import { autoV2, entryFor, familyOf } from './shared/models'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
+import { REQUESTS_DIR, requestFolder } from './requestFolders'
 import {
   engineLimits,
   redraw,
@@ -517,7 +517,7 @@ export class Backends {
   ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
     const owner = this.#ownerOf(job.recipe.model)
     const declared = this.#declared.find((d) => d.id === owner)
-    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#active), assetPath, join(tmpdir(), 'picreation-run'))
+    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#active), assetPath, join(REQUESTS_DIR, 'run'))
     const made = this.provenance(job)
     const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
     const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []
@@ -564,7 +564,7 @@ export class Backends {
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
     const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model)
-    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
+    return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(REQUESTS_DIR, 'check')), credentials)
   }
 
   /**
@@ -597,7 +597,7 @@ export class Backends {
       sizes.set(key, { size: pass.size, calls: (sizes.get(key)?.calls ?? 0) + 1 })
     }
     const ask = { prompt: recipe.prompt, strength: 1, seed: null }
-    const dir = join(tmpdir(), 'picreation-check')
+    const dir = join(REQUESTS_DIR, 'check')
     const results = await Promise.all(
       [...sizes.values()].map(async ({ size: s, calls: n }) => ({
         result: await calls.check(backend, editRequest(recipe, ask, s, masked, dir), credentials),
@@ -625,7 +625,7 @@ export class Backends {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') return { ok: false, reason: chosen }
     const { ready, model } = chosen
-    const request = taskRequest(call, ready.catalog, model, join(tmpdir(), 'picreation-check'))
+    const request = taskRequest(call, ready.catalog, model, join(REQUESTS_DIR, 'check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
   }
 
@@ -653,7 +653,7 @@ export class Backends {
     if (typeof chosen === 'string') throw new Error(chosen)
     const on = chosen.model
     const engine: InstructEngine = async (reference, size, ask, report) => {
-      const dir = await mkdtemp(join(tmpdir(), 'picreation-instruct-'))
+      const dir = await requestFolder('instruct')
       try {
         const file = join(dir, 'reference.png')
         await writeFile(file, await codec.encode(reference))
@@ -693,7 +693,7 @@ export class Backends {
     if (mask && !box) return { ok: true }
     const plan = instructPlan(size, box, engineLimits(on.limits), on.limits?.sizes)
     if (typeof plan === 'string') return { ok: false, reason: plan }
-    const reference = join(tmpdir(), 'picreation-check', 'reference.png')
+    const reference = join(REQUESTS_DIR, 'check', 'reference.png')
     const result = await this.checkTask({ ...call, model: on.id, references: [reference], ...plan.pass.size })
     return { ...result, ...(plan.note ? { note: plan.note } : {}) }
   }
@@ -814,7 +814,7 @@ export class Backends {
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {
-      const dir = await mkdtemp(join(tmpdir(), 'picreation-run-'))
+      const dir = await requestFolder('run')
       try {
         const request = { ...requestFor(job, i, catalog, assetPath, dir), preview: join(dir, 'preview.png') }
         const started = Date.now()
@@ -857,7 +857,7 @@ export class Backends {
     const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
     const blocker = redrawBlocker(catalog, recipe.model, !!mask)
     if (blocker) throw new Error(blocker)
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-edit-'))
+    const dir = await requestFolder('edit')
     try {
       // A control the backend has no adapter for is left out: the call draws as well as it can without it.
       const adapter = o.control && catalog.controls.find((c) => c.kinds.includes(o.control?.kind ?? ''))?.id

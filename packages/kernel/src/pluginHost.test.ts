@@ -11,7 +11,8 @@ import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type PluginApiServices } from './pluginApi'
 import { HOST_READS, PluginHost, type HostEvents, type ProcessPermissions } from './pluginHost'
-import { permissionFlags } from './pluginPermissions'
+import { permissionFlags, type PermissionPaths } from './pluginPermissions'
+import { REQUESTS_DIR } from './requestFolders'
 import { DEFAULT_NET } from './workspace'
 
 let dir: string
@@ -80,6 +81,20 @@ async function start(
   )
   return host
 }
+
+/** The folders of a plugin in the test's folder, which is its data folder too, with `more` of them. */
+const allowed = (more: Partial<PermissionPaths> = {}): PermissionPaths => ({
+  plugin: dir,
+  host: HOST_READS,
+  data: dir,
+  requests: REQUESTS_DIR,
+  models: [],
+  toolFolders: [],
+  projects: [],
+  programs: [],
+  ...more,
+})
+const NO_NEEDS = { media: false, addons: false }
 
 /** A plugin whose backend's note is the `url` credential it reads, and that reports again when its credentials change. */
 const NOTES = `export function activate(context) {
@@ -381,7 +396,7 @@ export function activate(context) {
       const said: string[] = []
       const source = `import { readFileSync } from 'node:fs'
 export function activate() { const outside = ${JSON.stringify(outside)}; ${body} }`
-      const flags = permissionFlags(capabilities, { plugin: dir, host: HOST_READS, data: dir, models, toolFolders: [] })
+      const flags = permissionFlags(capabilities, allowed({ models }), NO_NEEDS)
       const host = await start(source, events({ log: auditLines(said) }), {}, { mode: 'audit', flags: () => flags })
       // Its process reports what it touched before it says it activated, over one channel, so all of it is in by then.
       expect(await host.settled(10_000)).toEqual({ state: 'active' })
@@ -416,7 +431,7 @@ export function activate() { const outside = ${JSON.stringify(outside)}; ${body}
 
     it('does not report what the plugin host reads and loads itself, whatever the plugin', async () => {
       const said: string[] = []
-      const flags = permissionFlags({}, { plugin: dir, host: HOST_READS, data: dir, models: [], toolFolders: [] })
+      const flags = permissionFlags({}, allowed(), NO_NEEDS)
       const host = await start(
         'export function activate() {}',
         events({ log: auditLines(said) }),
@@ -444,11 +459,7 @@ export function activate() {
   readFileSync(${JSON.stringify(join(tool, 'model.json'))})
 }`
       const found: string[] = []
-      const flags = () =>
-        permissionFlags(
-          { fs: { read: ['tool-folders'], reason: '读取模型' } },
-          { plugin: dir, host: HOST_READS, data: dir, models: [], toolFolders: found },
-        )
+      const flags = () => permissionFlags({ fs: { read: ['tool-folders'], reason: '读取模型' } }, allowed({ toolFolders: found }), NO_NEEDS)
       const said: string[] = []
       const host = await start(source, events({ log: auditLines(said) }), {}, { mode: 'audit', flags })
       await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('crashed')
@@ -456,6 +467,55 @@ export function activate() {
       vi.advanceTimersByTime(1_000)
       await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
       expect(said.filter((line) => line.includes(outside))).toEqual([])
+    })
+  })
+
+  describe('permission enforcement', () => {
+    let outside: string
+    beforeEach(async () => {
+      outside = await mkdtemp(join(tmpdir(), 'picreation-outside-'))
+    })
+    afterEach(() => rm(outside, { recursive: true, force: true }))
+
+    /** Starts a plugin whose activate runs `body` under the permission model, with the flags `flags` gives. */
+    const enforced = (body: string, flags = () => permissionFlags({}, allowed(), NO_NEEDS), on: Partial<HostEvents> = {}) =>
+      start(
+        `import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+export function activate() { ${body} }`,
+        events(on),
+        {},
+        { mode: 'enforce', flags },
+      )
+
+    it('enforce mode refuses writes outside the data folder', async () => {
+      const file = join(outside, 'note.txt')
+      const host = await enforced(`writeFileSync(${JSON.stringify(join(dir, 'own.txt'))}, ''); writeFileSync(${JSON.stringify(file)}, '')`)
+      expect(await host.settled(10_000)).toEqual({ state: 'failed', reason: `插件「Test」没有声明的访问：写入 ${file}` })
+      await expect(stat(file)).rejects.toThrow()
+      await stat(join(dir, 'own.txt'))
+    })
+
+    it('enforce mode refuses child_process', async () => {
+      const host = await enforced(`execFileSync(process.execPath, ['--version'])`)
+      expect(await host.settled(10_000)).toEqual({ state: 'failed', reason: `插件「Test」没有声明的访问：启动程序 ${process.execPath}` })
+    })
+
+    it('starts a process denied what its flags allow by now again with them, which is no crash', async () => {
+      const tool = join(outside, 'models')
+      await mkdir(tool)
+      await writeFile(join(tool, 'model.json'), '')
+      const found: string[] = []
+      const flags = () => permissionFlags({ fs: { read: ['tool-folders'], reason: '读取模型' } }, allowed({ toolFolders: found }), NO_NEEDS)
+      const statuses: string[] = []
+      const host = await enforced(`readFileSync(${JSON.stringify(join(tool, 'model.json'))})`, flags, {
+        status: () => statuses.push(host.status().state),
+      })
+      // Found after the process started with its flags, as the library's scan finds other tools' folders.
+      found.push(tool)
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      expect(statuses).not.toContain('crashed')
+      expect(statuses).not.toContain('failed')
     })
   })
 

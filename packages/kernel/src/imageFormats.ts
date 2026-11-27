@@ -5,11 +5,11 @@
  * exchange files by path; the kernel only picks them and puts a written file in place.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ExportMeta } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
+import { requestFolder } from './requestFolders'
 
 export interface ImageFormatsDeps {
   contributions: Pick<Contributions, 'list'>
@@ -72,7 +72,7 @@ export class ImageFormats {
   /** `bytes`, a picture of type `mime`, with `meta` inside; the same bytes when no exporter takes the type. */
   async embed(bytes: Uint8Array, mime: string, meta: ExportMeta): Promise<Uint8Array> {
     if (!this.#exporterFor(mime)) return bytes
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-embed-'))
+    const dir = await requestFolder('embed')
     try {
       const file = join(dir, 'picture')
       await writeFile(file, bytes)
