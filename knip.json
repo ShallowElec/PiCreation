@@ -5,6 +5,9 @@
       "entry": ["e2e/fixtures/**/host.ts", "e2e/fixtures/**/ui/*.js", "scripts/screens.mjs"],
       "ignoreBinaries": ["Xvfb"]
     },
+    "apps/extension": {
+      "entry": ["src/popup.ts"]
+    },
     "packages/agent": {
       "entry": ["**/*.test.ts"]
     },
