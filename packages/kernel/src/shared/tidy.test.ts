@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { membersOf, type Box as Rect } from './frame'
 import { cardRect, intersects } from './layout'
+import { VIEW } from './savedView'
 import { tidy, tidyMoves, type Move } from './tidy'
 
 /** A small deterministic generator (mulberry32), so each seed is the same layout on every run. */
@@ -109,6 +110,13 @@ describe('tidyMoves', () => {
     const moves = tidyMoves(doc, { ids: ['a', 'b', 'c'] })
     expect(moves?.length).toBeGreaterThan(0)
     expect(groups(applied(doc, moves!), ['f'])).toEqual([['a', 'b', 'c']])
+  })
+
+  it('leaves a saved view where it is when tidying the canvas, as it is not on it', () => {
+    const cards = docOf({ a: [0, 0], b: [900, 900] })
+    const saved = { id: 'v', type: VIEW, position: { x: 5000, y: 5000 }, params: { name: '视图 1', w: 1000, h: 800, order: 1 } }
+    const doc = { ...cards, nodes: { ...cards.nodes, v: saved } }
+    expect(tidyMoves(doc, 'canvas')?.map((m) => m.id)).toEqual(['b'])
   })
 
   it('refuses to tidy a selection into a frame it is not in', () => {

@@ -27,6 +27,8 @@ export const APP_COMMANDS = [
   { id: 'previousGroup', title: '上一组', category: '画布', effect: 'read' },
   { id: 'back', title: '后退', category: '画布', effect: 'read' },
   { id: 'forward', title: '前进', category: '画布', effect: 'read' },
+  // One digit per saved view, in their order (shared/savedView.ts), up to nine.
+  { id: 'savedView', title: '跳到第 1–9 个视图', category: '画布', effect: 'read' },
   { id: 'tidy', title: '整理', category: '画布', effect: 'edit', when: 'scope.edit' },
   { id: 'minimap', title: '展开或收起小地图', category: '画布', effect: 'read' },
   { id: 'search', title: '搜索', category: '画布', effect: 'read' },
@@ -99,6 +101,7 @@ export const APP_KEYBINDINGS = [
   bind('previousGroup', ['Shift+N'], 'canvas'),
   bind('back', ['Alt+ArrowLeft'], 'canvas'),
   bind('forward', ['Alt+ArrowRight'], 'canvas'),
+  bind('savedView', ['Alt+1', 'Alt+2', 'Alt+3', 'Alt+4', 'Alt+5', 'Alt+6', 'Alt+7', 'Alt+8', 'Alt+9'], 'canvas'),
   bind('tidy', ['Shift+T'], 'canvas'),
   bind('minimap', ['M'], 'canvas'),
   bind('search', ['Mod+F'], 'canvas'),

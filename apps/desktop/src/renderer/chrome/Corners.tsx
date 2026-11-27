@@ -1,9 +1,9 @@
 /**
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
- * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups), the search, the
- * agent, the queue, models, the model sites, downloads while there are any, the log and settings, who else has the
- * project open while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row,
+ * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups, saved views), the
+ * search, the agent, the queue, models, the model sites, downloads while there are any, the log and settings, who else
+ * has the project open while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row,
  * and the agent's line (agent/PromptLine.tsx) takes the row's place. The row is that menu's entries in the
  * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
  * stays visible folded: the way back out of depth, and a mark on the star while pictures are being made or have
@@ -16,6 +16,7 @@ import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readFrame } from '@picreation/kernel/shared/frame'
 import { money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { savedViews } from '@picreation/kernel/shared/savedView'
 import { tidyMoves } from '@picreation/kernel/shared/tidy'
 import { api, client } from '../bridge'
 import * as act from '../actions'
@@ -29,6 +30,7 @@ import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { shell } from '../shell'
 import * as icon from '../icons'
+import { isEnter } from '../keys'
 import { chordText } from '../keymap'
 import { costText, MOD } from '../labels'
 import { useKeymap, useMenu } from '../registry'
@@ -435,7 +437,10 @@ function useKeyOf(store: Store): (command: AppCommand) => string {
   }
 }
 
-/** Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward; and tidying the canvas. */
+/**
+ * Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward, the saved views; and
+ * tidying the canvas.
+ */
 function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
   const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const selection = useStore(store, (s) => s.focus.selection)
@@ -499,8 +504,81 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
           </Item>
         </>
       )}
+      <SavedViews store={store} navigation={navigation} />
       <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
     </Flyout>
+  )
+}
+
+/**
+ * The project's saved views: saving what the window shows, and each view to go back to (⌥1–⌥9 for the first nine),
+ * rename in place or delete. Each change is a command, so undo takes it back.
+ */
+function SavedViews({ store, navigation }: { store: Store; navigation: Navigation }) {
+  const doc = useStore(store, (s) => s.doc)
+  const views = useMemo(() => savedViews(doc), [doc])
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const chords = useKeymap(store).find((b) => b.plugin === APP && b.command === 'savedView')?.keys ?? []
+  const [renaming, setRenaming] = useState<string | null>(null)
+  if (!mayEdit && views.length === 0) return null
+  return (
+    <>
+      <hr />
+      {mayEdit && <Item onClick={() => void act.saveView(store, navigation.here())}>保存当前视图</Item>}
+      {views.map((v, i) => {
+        const chord = chords[i]
+        return (
+          <div key={v.id} className="saved-view">
+            {renaming === v.id ? (
+              <RenameField
+                name={v.name}
+                done={(name) => {
+                  setRenaming(null)
+                  if (name && name !== v.name) void act.rename(v.id, name)
+                }}
+              />
+            ) : (
+              <Item hint={chord ? chordText(chord) : ''} onClick={() => navigation.show(v.rect)}>
+                {v.name}
+              </Item>
+            )}
+            {mayEdit && (
+              <>
+                <icon.IconButton small label="重命名" onClick={() => setRenaming(v.id)}>
+                  <icon.Pencil />
+                </icon.IconButton>
+                <icon.IconButton small label="删除视图" onClick={() => void act.remove([v.id])}>
+                  <icon.Trash />
+                </icon.IconButton>
+              </>
+            )}
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+/** A view's name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. */
+function RenameField({ name, done }: { name: string; done: (name: string) => void }) {
+  return (
+    <input
+      className="rename"
+      aria-label="视图名称"
+      defaultValue={name}
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => done(e.currentTarget.value.trim())}
+      onKeyDown={(e) => {
+        if (isEnter(e)) e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          // Esc here only ends the edit: the panel and the canvas, which take it from the window too, must not see it.
+          e.stopPropagation()
+          e.currentTarget.value = name
+          e.currentTarget.blur()
+        }
+      }}
+    />
   )
 }
 

@@ -40,6 +40,7 @@ export {
 export { importPictures, placeIncoming } from './incoming'
 export { copyImage, download, exportRecipeFile, importRecipeFile, installPlugin, moveProjects, openProject, pasteRecipes } from './files'
 export { group, setFrame } from './frame'
+export { saveView } from './views'
 export { allowPlugin, catalogOffer, installFromCatalog, type CatalogOffer } from './plugins'
 export { importedReport, projects } from './projects'
 export { sites } from './sites'

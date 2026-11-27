@@ -3,6 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { WhenContext } from '@picreation/plugin-api'
 import type { KeyCommand } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { savedViews } from '@picreation/kernel/shared/savedView'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import { isTyping } from '../keys'
@@ -233,6 +234,10 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       nextGroup: () => navigation.group(1),
       previousGroup: () => navigation.group(-1),
       back: () => navigation.back(),
+      savedView: (e) => {
+        const saved = savedViews(doc)[Number(e.code.at(-1)) - 1]
+        if (saved) navigation.show(saved.rect)
+      },
       tidy: () => t.tidy(),
       minimap: () => {
         const shown = mapShown(store.state.preferences.minimap, scene.map, view.viewport)
