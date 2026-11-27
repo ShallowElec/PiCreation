@@ -1,6 +1,7 @@
 /** Who holds the GPU's memory: each of our local runtimes, the other programs, and what is free, with a way to free ours. */
 import type { CSSProperties } from 'react'
 import type { GpuState } from '@picreation/kernel/shared/api'
+import { gb, programName } from '@picreation/kernel/shared/gpu'
 import * as act from '../../actions'
 import { IconButton, Sweep } from '../../icons'
 import { Group } from './primitives'
@@ -13,12 +14,6 @@ interface Segment {
   bytes: number
   kind: 'ours' | 'others' | 'free'
 }
-
-// Video memory is sold and read in binary gigabytes: a "16 GB" card reports 16 376 MiB, which decimal units call 17.2.
-const gb = (n: number) => `${(n / 2 ** 30).toFixed(1)} GB`
-
-/** A program's name without its folder, as the driver gives the path it was started from. */
-const programName = (path: string) => path.split(/[\\/]/).pop() || path
 
 /**
  * The device's memory in parts that add up to its total: each holder in turn, the other programs (what is used beyond

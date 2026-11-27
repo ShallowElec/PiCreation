@@ -119,10 +119,20 @@ export type RunState =
   | { node: string; state: 'queued'; cost?: Cost }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `preview` counts the previews so far; the newest is
-   * at `previewUrl(node, preview)` until the run ends.
+   * at `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine.
    */
-  | { node: string; state: 'running'; progress: number; phase?: string; etaSeconds?: number; preview?: number; cost?: Cost }
-  | { node: string; state: 'failed'; message: string }
+  | {
+      node: string
+      state: 'running'
+      progress: number
+      phase?: string
+      etaSeconds?: number
+      preview?: number
+      cost?: Cost
+      vram?: { usedBytes: number; totalBytes: number }
+    }
+  /** `fixes` are what the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again. */
+  | { node: string; state: 'failed'; message: string; fixes?: { label: string }[] }
 
 /**
  * What a picture would run as now, to read and copy: the request its backend would be sent for its first picture, with

@@ -1,7 +1,7 @@
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { Source } from './models.ts'
-import { estimate, explain, progressOf, serverCall, videoCall } from './request.ts'
+import { estimate, progressOf, runError, serverCall, videoCall } from './request.ts'
 import { videoRow } from './video.ts'
 
 const request: GenerateRequest = {
@@ -159,8 +159,18 @@ describe('what the server says, in the app’s terms', () => {
     expect(progressOf({ id: 1, event: 'progress', ...event })).toEqual(progress)
   })
 
-  it('tells the user to make the picture smaller when the GPU runs out of memory', () => {
-    expect(explain('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB')).toMatch(/^显存不足：请减小尺寸/)
+  it.each([
+    ['gpu', [{ label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' }]],
+    ['model', [{ label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' }]],
+    ['sequential', []],
+    [undefined, []],
+  ])('fails a run out of memory placed %s with only a vram mode that rules that placement out as its fix', (placed, fixes) => {
+    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', placed)
+    expect(error).toMatchObject({ message: expect.stringMatching(/^显存不足/), code: 'out_of_memory', fixes })
+  })
+
+  it('offers no fix for a failure that is not running out of memory', () => {
+    expect(runError('lora', 'bad.safetensors: no such file', 'gpu')).toMatchObject({ code: 'lora', fixes: [] })
   })
 })
 

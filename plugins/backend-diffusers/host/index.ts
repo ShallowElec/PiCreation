@@ -9,7 +9,7 @@
 import { join } from 'node:path'
 import type { Backend, BackendCatalog, Capability, GenerateRequest, JobContext, Made, PluginContext } from '@picreation/plugin-api'
 import { choicesFrom, RULES, videoFolders, type Found } from './models.ts'
-import { estimate, explain, progressOf, serverCall, videoCall, type ServerCall } from './request.ts'
+import { estimate, progressOf, runError, serverCall, videoCall, vramMode, type ServerCall } from './request.ts'
 import { Server, ServerError } from './server.ts'
 import { readFolder, videoRow, type VideoRow } from './video.ts'
 
@@ -235,8 +235,10 @@ class DiffusersBackend implements Backend {
     // The turn starts before the server does, as its first look at the GPU already takes memory there.
     const bytes = estimate(this.#found.sources.get(r.model)!.size, kind)
     const lease = await this.#context.gpu.acquire({ bytes, label, signal: job.signal })
+    // Read per run, so a fix that lowered it is what the run it starts gets.
+    const vram = vramMode(this.#context.settings.get('vram'))
     try {
-      return await this.#make<T>(call, job)
+      return await this.#make<T>({ ...call, params: { ...call.params, vram } }, job)
     } finally {
       lease.release()
     }
@@ -255,7 +257,7 @@ class DiffusersBackend implements Backend {
       return made
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      throw error instanceof ServerError ? new Error(explain(error.code, error.message)) : error
+      throw error instanceof ServerError ? runError(error.code, error.message, error.data['placed']) : error
     } finally {
       signal.removeEventListener('abort', cancel)
     }

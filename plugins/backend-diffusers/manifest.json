@@ -23,6 +23,18 @@
         "name": "Diffusers 本地引擎"
       }
     ],
+    "settings": {
+      "vram": {
+        "type": "choice",
+        "title": "显存",
+        "description": "显存不够时，模型可以分批放进显卡，生成会更慢。自动会按剩余显存选择。",
+        "options": [
+          { "value": "auto", "title": "自动" },
+          { "value": "low", "title": "省显存（较慢）" },
+          { "value": "lowest", "title": "最低显存（很慢）" }
+        ]
+      }
+    },
     "modelFamilies": [
       {
         "id": "qwen-image",

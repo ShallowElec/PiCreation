@@ -1,14 +1,28 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Actor, Outcome } from '@picreation/core'
 import type { Manifest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from '../appManifest'
 import { Contributions } from '../contributions'
+import type { Fix } from '../gpu/fixes'
+import type { Request } from '../shared/api'
+import type { Principal } from '../shared/auth'
 import { runtimesCalls } from '../shared/calls/runtimes'
 import { bindCalls } from '.'
 import { runtimesRoutes } from './runtimes'
 
 const ENV = { id: 'diffusers', name: 'Diffusers 运行环境', project: 'python/', python: '3.12', torch: true }
 
-/** The calls over a fake PythonEnvs that lists plugin `picreation.a`'s one environment, the plugin turned on or off. */
+/** What node `n`'s failed run offers: freeing ComfyUI's memory, the diffusers plugin's lower-memory mode, a smaller size. */
+const FIXES: Fix[] = [
+  { label: '释放「ComfyUI」占用的 1.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.comfyui' } },
+  { label: '改用省显存模式（较慢）后重试', action: { kind: 'setting', plugin: 'picreation.diffusers', setting: 'vram', value: 'low' } },
+  { label: '改为 1728×1728 后重试', action: { kind: 'recipe', recipe: { width: 1728, height: 1728 } } },
+]
+
+/**
+ * The calls over a fake PythonEnvs that lists plugin `picreation.a`'s one environment, the plugin turned on or off,
+ * and a session whose node `n` failed with FIXES.
+ */
 function serve(enabled = true) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const manifest: Manifest = {
@@ -38,9 +52,36 @@ function serve(enabled = true) {
       pressure: 'ok' as const,
     }),
   }
-  const { dispatch } = bindCalls(runtimesCalls, runtimesRoutes({ envs, contributions, gpuArbiter, gpuMonitor }))
-  return { envs, gpuArbiter, call: (name: keyof typeof runtimesCalls, ...args: unknown[]) => dispatch(name, args, {}) }
+  const session = {
+    runs: { fix: (node: string, index: number) => (node === 'n' ? FIXES[index] : undefined) },
+    execute: vi.fn((_request: Request, _actor?: Actor): Outcome => ({ ok: true, result: undefined, rev: 1 })),
+  }
+  const plugins = { saveSetting: vi.fn(async () => {}) }
+  const spend = { run: vi.fn(async () => ({})) }
+  const { dispatch } = bindCalls(
+    runtimesCalls,
+    runtimesRoutes({ envs, contributions, gpuArbiter, gpuMonitor, current: () => session, plugins, spend }),
+  )
+  return {
+    envs,
+    gpuArbiter,
+    session,
+    plugins,
+    spend,
+    call: (name: keyof typeof runtimesCalls, ...args: unknown[]) => dispatch(name, args, {}),
+    as: (principal: Principal, name: keyof typeof runtimesCalls, ...args: unknown[]) => dispatch(name, args, { principal, client: 'page' }),
+  }
 }
+
+/** A person the owner shared the project with, who may do what `scopes` say. */
+const person = (...scopes: Principal['scopes']): Principal => ({
+  id: 'p1',
+  name: '小林',
+  kind: 'person',
+  scopes,
+  createdAt: 0,
+  expiresAt: null,
+})
 
 describe('runtimes routes', () => {
   it.each(['envInstall', 'envCancel', 'envRemove', 'envRepair', 'envRollback'] as const)(
@@ -85,6 +126,36 @@ describe('runtimes routes', () => {
     const { gpuArbiter, call } = serve()
     await call('gpuFree', 'picreation.comfyui')
     expect(gpuArbiter.free.mock.calls).toEqual([['picreation.comfyui']])
+  })
+
+  it('applyFix makes the fix the kernel stored for that place, then starts the picture again through the budget', async () => {
+    const { gpuArbiter, plugins, session, spend, as } = serve()
+    const owner: Principal = { ...person('view', 'edit', 'run', 'manage'), kind: 'owner' }
+    for (const index of [0, 1, 2]) await as(owner, 'applyFix', 'n', index)
+    expect(gpuArbiter.free.mock.calls).toEqual([['picreation.comfyui']])
+    expect(plugins.saveSetting.mock.calls).toEqual([['picreation.diffusers', 'vram', 'low']])
+    // One command, so one undo takes the new size back.
+    expect(session.execute.mock.calls).toEqual([
+      [{ command: 'image.setRecipe', args: { id: 'n', recipe: { width: 1728, height: 1728 } } }, 'user'],
+    ])
+    expect(spend.run.mock.calls).toEqual([0, 1, 2].map(() => [{ actor: 'user', kind: 'generate', nodes: ['n'], client: 'page' }]))
+  })
+
+  it("applyFix lets a person who may edit and run change the recipe, as their own step, but not free another runtime's memory", async () => {
+    const { gpuArbiter, session, spend, as } = serve()
+    const guest = person('view', 'edit', 'run')
+    await expect(as(guest, 'applyFix', 'n', 0)).rejects.toMatchObject({ code: 'forbidden' })
+    expect(gpuArbiter.free).not.toHaveBeenCalled()
+    await as(guest, 'applyFix', 'n', 2)
+    expect(session.execute.mock.calls.map(([, actor]) => actor)).toEqual(['user:p1'])
+    expect(spend.run).toHaveBeenCalledOnce()
+  })
+
+  it('applyFix refuses a fix the run no longer offers as not found, and starts nothing', async () => {
+    const { spend, call } = serve()
+    await expect(call('applyFix', 'n', 3)).rejects.toMatchObject({ code: 'not-found' })
+    await expect(call('applyFix', 'm', 0)).rejects.toMatchObject({ code: 'not-found' })
+    expect(spend.run).not.toHaveBeenCalled()
   })
 
   it('gpuFree refuses a plugin that holds nothing as not found, before anything is stopped', async () => {

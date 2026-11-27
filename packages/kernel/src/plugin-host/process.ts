@@ -39,10 +39,11 @@ export function jsonLines(program: Pick<Supervised, 'name' | 'state' | 'write' |
     }
     if (!asked) return
     waiting.delete(id!)
-    const error = fields['error'] as { code?: unknown; message?: unknown } | undefined
+    const error = fields['error'] as { code?: unknown; message?: unknown; data?: unknown } | undefined
     if (error && typeof error === 'object') {
       const code = typeof error.code === 'string' ? error.code : 'error'
-      asked.reject(Object.assign(new Error(typeof error.message === 'string' ? error.message : code), { code }))
+      const data = typeof error.data === 'object' && error.data !== null && !Array.isArray(error.data) ? { data: error.data } : {}
+      asked.reject(Object.assign(new Error(typeof error.message === 'string' ? error.message : code), { code, ...data }))
     } else asked.resolve(fields['result'])
   })
   return {

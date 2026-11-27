@@ -16,12 +16,17 @@ const SCRIPT = fileURLToPath(new URL('../python/server.py', import.meta.url))
  */
 const SHUTDOWN = JSON.stringify({ id: 'shutdown', method: 'shutdown' })
 
-/** An error the server answered with; its code says what went wrong (`out_of_memory`, `model`, `lora`, `no_gpu`…). */
+/**
+ * An error the server answered with; its code says what went wrong (`out_of_memory`, `model`, `lora`, `no_gpu`…), and
+ * its data what else the server told with it.
+ */
 export class ServerError extends Error {
   readonly code: string
-  constructor(code: string, message: string) {
+  readonly data: Record<string, unknown>
+  constructor(code: string, message: string, data: Record<string, unknown> = {}) {
     super(message)
     this.code = code
+    this.data = data
   }
 }
 
@@ -29,8 +34,8 @@ export type ServerEvent = { id: number; event: string } & Record<string, unknown
 
 /** The server's answered errors keep their code; others, such as its exit, pass as they are. */
 function serverError(error: unknown): unknown {
-  const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
-  return typeof code === 'string' ? new ServerError(code, (error as Error).message) : error
+  const { code, data } = error instanceof Error ? (error as Error & { code?: unknown; data?: Record<string, unknown> }) : {}
+  return typeof code === 'string' ? new ServerError(code, (error as Error).message, data) : error
 }
 
 export class Server {

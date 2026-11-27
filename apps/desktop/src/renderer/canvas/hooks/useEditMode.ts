@@ -90,6 +90,7 @@ export function useEditMode(m: EditMode) {
     () => ({
       run: (id) => void act.run(store, [id]),
       cancel: (id) => void api.cancel(id),
+      fix: (id, index) => void act.applyFix(id, index),
     }),
     [store],
   )

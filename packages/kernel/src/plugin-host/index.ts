@@ -79,6 +79,12 @@ const progressListeners = new Map<string, Set<(download: DownloadInfo) => void>>
 const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** What a plugin's error says besides its message (plugin-api's RunError), so it crosses to the kernel with it. */
+function detailsOf(error: unknown): { code?: string; fixes?: unknown[] } {
+  if (!(error instanceof Error)) return {}
+  const { code, fixes } = error as Error & { code?: unknown; fixes?: unknown }
+  return { ...(typeof code === 'string' ? { code } : {}), ...(Array.isArray(fixes) ? { fixes } : {}) }
+}
 const unsupported = (target: string, method: string) => new Error(`${target} 不支持 ${method}`)
 
 /** The `call` of a facade call made now: the invoke being answered, if any. */
@@ -494,7 +500,7 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
     const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress }))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
-    send({ type: 'result', call, ok: false, error: messageOf(error) })
+    send({ type: 'result', call, ok: false, error: messageOf(error), ...detailsOf(error) })
   } finally {
     calls.delete(call)
   }

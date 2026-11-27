@@ -1,7 +1,8 @@
 import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { RunState } from './shared/api'
-import { RunQueue, type Run } from './runs'
+import type { Fix } from './gpu/fixes'
+import { RunFailure, RunQueue, type Run } from './runs'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 
@@ -76,6 +77,27 @@ describe('RunQueue', () => {
     expect(states()).toEqual([{ node: 'a', state: 'failed', message: '显存不足' }])
     runs.start(['a'])
     expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0 }])
+  })
+
+  it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
+    const { runs, states, settle } = queue()
+    const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])))
+    await settle()
+    expect(states()).toEqual([{ node: 'a', state: 'failed', message: '显存不足', fixes: [{ label: free.label }] }])
+    expect(runs.fix('a', 0)).toBe(free)
+    runs.start(['a'])
+    expect(runs.fix('a', 0)).toBeUndefined()
+  })
+
+  it('shows the GPU memory in use that a running run reports with its progress', () => {
+    const { runs, states } = queue()
+    const vram = { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 }
+    runs.add('a', (_signal, progress) => {
+      progress({ fraction: 0.5, vram })
+      return new Promise(() => undefined)
+    })
+    expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0.5, vram }])
   })
 
   it('cancels a running node without reporting a failure, and moves on', async () => {

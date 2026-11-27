@@ -1,20 +1,31 @@
+import { actorOf, requireScope } from '../auth'
 import type { Contributions } from '../contributions'
 import type { GpuArbiter } from '../gpu/arbiter'
 import type { GpuMonitor } from '../gpu/monitor'
+import type { PluginManager } from '../pluginManager'
 import type { PythonEnvs } from '../pythonEnvs'
+import type { RunQueue } from '../runs'
+import type { Session } from '../session'
 import type { runtimesCalls } from '../shared/calls/runtimes'
 import { KernelError, type Handlers } from '../shared/rpc'
+import type { SpendGate } from '../spend'
 
 export function runtimesRoutes({
   envs,
   contributions,
   gpuArbiter,
   gpuMonitor,
+  current,
+  plugins,
+  spend,
 }: {
   envs: Pick<PythonEnvs, 'list' | 'install' | 'cancel' | 'remove' | 'repair' | 'rollback'>
   contributions: Pick<Contributions, 'get'>
   gpuArbiter: Pick<GpuArbiter, 'free'>
   gpuMonitor: Pick<GpuMonitor, 'state'>
+  current(): { runs: Pick<RunQueue, 'fix'>; execute: Session['execute'] }
+  plugins: Pick<PluginManager, 'saveSetting'>
+  spend: Pick<SpendGate, 'run'>
 }): Handlers<typeof runtimesCalls> {
   const known = (plugin: string, id: string) => {
     const info = envs.list().find((e) => e.plugin === plugin && e.id === id)
@@ -51,6 +62,22 @@ export function runtimesRoutes({
     gpuFree: (plugin) => {
       if (!gpuMonitor.state().holders.some((h) => h.plugin === plugin)) throw new KernelError('not-found', `${plugin} 没有占用显卡`)
       return gpuArbiter.free(plugin)
+    },
+    // The action is the one the kernel stored with the failure: the page names it only by its place in the list.
+    applyFix: async (node, index, ctx) => {
+      const session = current()
+      const fix = session.runs.fix(node, index)
+      if (!fix) throw new KernelError('not-found', '这个修复已经不能用了')
+      const { action } = fix
+      requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'manage')
+      if (action.kind === 'free') await gpuArbiter.free(action.plugin)
+      else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
+      else {
+        const outcome = session.execute({ command: 'image.setRecipe', args: { id: node, recipe: action.recipe } }, actorOf(ctx.principal))
+        if (!outcome.ok) throw new KernelError('refused', outcome.message)
+      }
+      // As `run` starts a picture: whoever reaches this call is the person.
+      await spend.run({ actor: 'user', kind: 'generate', nodes: [node], client: ctx.client })
     },
   }
 }

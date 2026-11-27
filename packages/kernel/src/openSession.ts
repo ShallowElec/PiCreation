@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
@@ -33,7 +34,18 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   const session: Session = new Session(
     project,
     {
-      runner: (assetPath) => backends.runner(assetPath),
+      runner: (assetPath) =>
+        gpuRunner(backends.runner(assetPath), {
+          model: (id) => {
+            const info = backends.info()
+            const model = info.models.find((m) => m.id === id)
+            if (!model) return undefined
+            const cloud = !!info.backends.find((b) => b.id === model.backend)?.cloud
+            return { cloud, ...(model.limits ? { limits: model.limits } : {}) }
+          },
+          settings: (plugin) => parts.plugins.settingsOf(plugin),
+          gpu: () => parts.gpuMonitor.state(),
+        }),
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
       steps: parts.steps,

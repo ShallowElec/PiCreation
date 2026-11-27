@@ -278,6 +278,28 @@ export interface JobContext {
   submitted(state: JobState): void
 }
 
+/**
+ * A fix a backend offers with a failed run: one of its plugin's own `choice` settings set to one of its options, after
+ * which the run goes again. The app shows `label` with the failure and makes the change when the user clicks it; a fix
+ * that names any other setting or value is dropped.
+ */
+export interface PluginFix {
+  label: string
+  setting: string
+  value: string
+}
+
+/**
+ * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
+ * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
+ * after the backend's `fixes`. Host code has no runtime import of this package, so a backend assigns the fields to an
+ * Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
+ */
+export interface RunError extends Error {
+  code: string
+  fixes?: PluginFix[]
+}
+
 export interface Backend {
   /** Unique among backends, and declared in the plugin's manifest. */
   readonly id: string
