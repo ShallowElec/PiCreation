@@ -11,6 +11,7 @@ import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
 import type { EnvInfo } from './shared/api'
+import { GpuArbiter } from './gpu/arbiter'
 
 /** A caller from plugin `id`, in /plugins/<id>, that declares `capabilities`. */
 const from = (id: string, capabilities: Capabilities = {}): PluginCaller => ({
@@ -38,6 +39,8 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     backends: untouched as Backends,
     components: untouched as Components,
     gpu: untouched as PluginApiServices['gpu'],
+    // Its plugin's exit reaches the arbiter whatever the plugin did.
+    arbiter: { ...(untouched as PluginApiServices['arbiter']), exited: () => {} },
     library: untouched as ModelLibrary,
     queue: untouched as Downloads,
     steps: untouched as StepRuns,
@@ -166,6 +169,55 @@ describe('pluginApi', () => {
       { index: 0, name: 'NVIDIA GeForce RTX 4090 Laptop GPU', vendor: 'nvidia' as const, driver: '580.95.05', totalBytes: 2 ** 34 },
     ]
     expect(await pluginApi(services({ gpu: { devices: async () => devices } })).call(caller, 'gpu.devices', [])).toEqual(devices)
+  })
+})
+
+describe('context.gpu at the facade', () => {
+  const R = '运行显卡上的程序'
+  const runs = (id: string) => from(id, { process: { reason: R } })
+  /** The facade over an arbiter with room for anything, and the plugins as their turns began. */
+  function leases() {
+    const arbiter = new GpuArbiter({
+      measure: async () => ({ free: 24 * 2 ** 30, held: new Map() }),
+      reclaim: async () => {},
+      stop: async () => {},
+      log: () => {},
+      changed: () => {},
+    })
+    const api = pluginApi(services({ arbiter }))
+    const answered: string[] = []
+    const acquire = (id: string, handle: string) =>
+      api.call(runs(id), 'gpu.acquire', [handle, { bytes: 0, label: id }]).then((value) => {
+        answered.push(`${id}/${handle}`)
+        return value
+      })
+    return { api, answered, acquire }
+  }
+
+  it.each([
+    ['releases its lease', (api: ReturnType<typeof pluginApi>) => api.call(runs('test.a'), 'gpu.release', ['l1'])],
+    ['has its process exit', async (api: ReturnType<typeof pluginApi>) => api.exited('test.a')],
+  ])('passes the turn on once its plugin %s', async (_, end) => {
+    const { api, answered, acquire } = leases()
+    await acquire('test.a', 'l1')
+    const waiting = acquire('test.b', 'l1')
+    await end(api)
+    await waiting
+    expect(answered).toEqual(['test.a/l1', 'test.b/l1'])
+  })
+
+  it('calls off a wait its plugin releases before its turn, answering nothing rather than failing', async () => {
+    const { api, answered, acquire } = leases()
+    await acquire('test.a', 'l1')
+    const called = acquire('test.b', 'gone')
+    const next = acquire('test.c', 'l1')
+    await api.call(runs('test.b'), 'gpu.release', ['gone'])
+    await expect(called).resolves.toBeUndefined()
+    expect(answered).toEqual(['test.a/l1', 'test.b/gone'])
+    // Were test.b's wait still queued, it would take the turn test.a ends, and test.c would wait for ever.
+    await api.call(runs('test.a'), 'gpu.release', ['l1'])
+    await next
+    expect(answered).toEqual(['test.a/l1', 'test.b/gone', 'test.c/l1'])
   })
 })
 

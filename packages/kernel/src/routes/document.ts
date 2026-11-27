@@ -32,6 +32,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         contributions: contributions.state(),
         components: components.list(),
         envs: envs.list(),
+        gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads')
           ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() }

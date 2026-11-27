@@ -11,6 +11,7 @@ import { allowsHost, type BackendCatalog, type Capabilities, type ComponentId, t
 import type { Backends } from './backend'
 import type { Components } from './components'
 import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
+import type { GpuArbiter, Lease } from './gpu/arbiter'
 import type { Gpu } from './gpu/probe'
 import type { StepRuns } from './editSteps'
 import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
@@ -83,6 +84,8 @@ export interface PluginApiServices {
   backends: Backends
   components: Components
   gpu: Pick<Gpu, 'devices'>
+  /** Turns on the GPU (`context.gpu.acquire`), and what each plugin says it holds there. */
+  arbiter: Pick<GpuArbiter, 'acquire' | 'holding' | 'exited'>
   library: ModelLibrary
   queue: Downloads
   /** The edit-step runs under way; a plugin's redraws and engine calls go to the run they name. */
@@ -190,7 +193,10 @@ function inside(dir: string, path: string): boolean {
 
 /** The methods every plugin process can call, over the kernel's services. */
 export function pluginApi(s: PluginApiServices): PluginApi & {
-  /** The plugin's process is gone: its downloads and requests under way are called off, as nobody waits for them. */
+  /**
+   * The plugin's process is gone: its downloads and requests under way are called off, as nobody waits for them, and
+   * its GPU turn and leases end.
+   */
   exited(plugin: string): void
   /** The environments moved on: each plugin whose environment now gives another Python, or none, is told. */
   envs(list: EnvInfo[]): void
@@ -215,6 +221,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     if (!program) throw new PluginApiError('not-found', `插件没有进程 ${handle}`)
     return program
   }
+  /** Each plugin's GPU leases by the handle its process gave them, with how to call off the wait for one not given yet. */
+  const leases = new Map<string, Map<string, { abort: AbortController; lease?: Lease }>>()
   /** Each plugin's `context.net` transfers under way, by handle, and the files being downloaded. */
   const transfers = new Map<string, Map<string, AbortController>>()
   const downloading = new Set<string>()
@@ -319,7 +327,41 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         return s.steps.redraw(id, run, request)
       },
     },
+    // Called off, it answers nothing rather than fail: the plugin has rejected its own wait, and no failure goes to its log.
+    'gpu.acquire': {
+      capability: needsProcess,
+      args: z.tuple([handleSchema, z.strictObject({ bytes: z.number().min(0).optional(), label: z.string().trim().min(1).max(200) })]),
+      run: async ({ id }, [handle, { bytes, label }]) => {
+        const own = leases.get(id) ?? new Map<string, { abort: AbortController; lease?: Lease }>()
+        if (own.has(handle)) throw new PluginApiError('invalid', `显卡租约 ${handle} 已经存在`)
+        const entry: { abort: AbortController; lease?: Lease } = { abort: new AbortController() }
+        leases.set(id, own.set(handle, entry))
+        try {
+          entry.lease = await s.arbiter.acquire(id, { ...(bytes !== undefined ? { bytes } : {}), label, signal: entry.abort.signal })
+        } catch (error) {
+          own.delete(handle)
+          if (entry.abort.signal.aborted) return
+          throw error
+        }
+      },
+    },
     'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
+    'gpu.holding': {
+      capability: needsProcess,
+      args: z.tuple([z.number().min(0)]),
+      run: ({ id }, [bytes]) => s.arbiter.holding(id, bytes),
+    },
+    'gpu.release': {
+      args: z.tuple([handleSchema]),
+      run: ({ id }, [handle]) => {
+        const own = leases.get(id)
+        const entry = own?.get(handle)
+        own?.delete(handle)
+        if (own?.size === 0) leases.delete(id)
+        if (entry?.lease) entry.lease.release()
+        else entry?.abort.abort()
+      },
+    },
     'net.cancel': { args: z.tuple([transferSchema]), run: ({ id }, [handle]) => transfers.get(id)?.get(handle)?.abort() },
     'net.download': {
       capability: (caller, [, { urls }]) => undeclaredHost(caller, urls),
@@ -420,6 +462,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     call: (caller, method, args) => api.call(caller, method, args),
     exited: (plugin) => {
       for (const abort of transfers.get(plugin)?.values() ?? []) abort.abort()
+      leases.delete(plugin)
+      s.arbiter.exited(plugin)
     },
     envs: (list) => {
       for (const { plugin, id } of list) {

@@ -154,6 +154,7 @@ async function start(sources = BACKENDS): Promise<{ plugins: PluginManager; call
     logs,
     components,
     gpu: { devices: async () => [] },
+    arbiter: { acquire: async () => ({ release: () => {} }), holding: () => {}, exited: () => {} },
     backends,
     library: new ModelLibrary(
       join(data, 'library.json'),

@@ -28,8 +28,18 @@ function serve(enabled = true) {
     repair: vi.fn(async () => {}),
     rollback: vi.fn(async () => {}),
   }
-  const { dispatch } = bindCalls(runtimesCalls, runtimesRoutes({ envs, contributions }))
-  return { envs, call: (name: keyof typeof runtimesCalls, ...args: unknown[]) => dispatch(name, args, {}) }
+  // ComfyUI holds memory on the GPU; nothing else of ours does.
+  const gpuArbiter = { free: vi.fn(async () => {}) }
+  const gpuMonitor = {
+    state: () => ({
+      devices: [],
+      holders: [{ plugin: 'picreation.comfyui', name: 'ComfyUI', bytes: 2 ** 30, busy: false }],
+      others: [],
+      pressure: 'ok' as const,
+    }),
+  }
+  const { dispatch } = bindCalls(runtimesCalls, runtimesRoutes({ envs, contributions, gpuArbiter, gpuMonitor }))
+  return { envs, gpuArbiter, call: (name: keyof typeof runtimesCalls, ...args: unknown[]) => dispatch(name, args, {}) }
 }
 
 describe('runtimes routes', () => {
@@ -69,5 +79,17 @@ describe('runtimes routes', () => {
       (error: { code: string }) => error.code,
     )
     expect(settled).toBe(outcome)
+  })
+
+  it('gpuFree asks the holder it names to free its memory', async () => {
+    const { gpuArbiter, call } = serve()
+    await call('gpuFree', 'picreation.comfyui')
+    expect(gpuArbiter.free.mock.calls).toEqual([['picreation.comfyui']])
+  })
+
+  it('gpuFree refuses a plugin that holds nothing as not found, before anything is stopped', async () => {
+    const { gpuArbiter, call } = serve()
+    await expect(call('gpuFree', 'picreation.a')).rejects.toMatchObject({ code: 'not-found' })
+    expect(gpuArbiter.free).not.toHaveBeenCalled()
   })
 })

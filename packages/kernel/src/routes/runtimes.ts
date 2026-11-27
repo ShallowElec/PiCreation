@@ -1,4 +1,6 @@
 import type { Contributions } from '../contributions'
+import type { GpuArbiter } from '../gpu/arbiter'
+import type { GpuMonitor } from '../gpu/monitor'
 import type { PythonEnvs } from '../pythonEnvs'
 import type { runtimesCalls } from '../shared/calls/runtimes'
 import { KernelError, type Handlers } from '../shared/rpc'
@@ -6,9 +8,13 @@ import { KernelError, type Handlers } from '../shared/rpc'
 export function runtimesRoutes({
   envs,
   contributions,
+  gpuArbiter,
+  gpuMonitor,
 }: {
   envs: Pick<PythonEnvs, 'list' | 'install' | 'cancel' | 'remove' | 'repair' | 'rollback'>
   contributions: Pick<Contributions, 'get'>
+  gpuArbiter: Pick<GpuArbiter, 'free'>
+  gpuMonitor: Pick<GpuMonitor, 'state'>
 }): Handlers<typeof runtimesCalls> {
   const known = (plugin: string, id: string) => {
     const info = envs.list().find((e) => e.plugin === plugin && e.id === id)
@@ -40,6 +46,11 @@ export function runtimesRoutes({
     envRollback: (plugin, id) => {
       known(plugin, id)
       return envs.rollback(plugin, id)
+    },
+    // Only what `gpu` lists: no page can have the kernel stop the programs of a plugin that holds nothing.
+    gpuFree: (plugin) => {
+      if (!gpuMonitor.state().holders.some((h) => h.plugin === plugin)) throw new KernelError('not-found', `${plugin} 没有占用显卡`)
+      return gpuArbiter.free(plugin)
     },
   }
 }

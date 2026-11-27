@@ -5,6 +5,8 @@ import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
+import type { GpuArbiter } from './gpu/arbiter'
+import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
 import type { Logs } from './logs'
 import type { Grants } from './permissions'
@@ -44,6 +46,10 @@ export interface KernelParts {
   components: Components
   /** The Python environments the plugins declare. */
   envs: PythonEnvs
+  /** Turns on the GPU the local runtimes share. */
+  gpuArbiter: GpuArbiter
+  /** Who holds the GPU's memory. */
+  gpuMonitor: GpuMonitor
   backends: Backends
   library: ModelLibrary
   queue: Downloads

@@ -20,7 +20,9 @@ import { Contributions } from './contributions'
 import { Downloads } from './downloads'
 import { EditSteps } from './editSteps'
 import { FORMAT } from './formats'
-import { Gpu } from './gpu/probe'
+import { GpuArbiter } from './gpu/arbiter'
+import { GpuMonitor } from './gpu/monitor'
+import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
 import { mcpHandler } from './mcp/server'
@@ -297,6 +299,26 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     components,
     changed: () => emit('plugins', plugins.info()),
   })
+  // The runtimes take turns on the GPU; the monitor tells whose its memory is, and the arbiter asks them to free it.
+  const gpuArbiter: GpuArbiter = new GpuArbiter({
+    measure: () => gpuMonitor.measure(),
+    reclaim: async (plugin, need, signal) => {
+      await plugins.invoke(plugin, 'gpu', 'reclaim', [need], { signal, timeoutMs: null })
+    },
+    stop: (plugin) => processes.stopGpu(plugin),
+    log: (level, message) => logs.add('kernel', level, message),
+    changed: () => gpuMonitor.changed(),
+  })
+  const gpuMonitor: GpuMonitor = new GpuMonitor({
+    devices: () => gpu.devices(),
+    processes: () => probeProcesses(thisMachine),
+    owners: () => processes.pids(),
+    holders: () => gpuArbiter.holders(),
+    busy: () => gpuArbiter.busy(),
+    name: (plugin) => plugins.name(plugin),
+    emit: (state) => emit('gpu', state),
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
@@ -306,6 +328,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     logs,
     components,
     gpu,
+    arbiter: gpuArbiter,
     backends,
     library,
     queue,
@@ -437,6 +460,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     logs,
     components,
     envs,
+    gpuArbiter,
+    gpuMonitor,
     backends,
     library,
     queue,
@@ -540,6 +565,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async close() {
       await remote.close()
       clearInterval(checking)
+      gpuMonitor.close()
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
       await mcp.close()
@@ -596,6 +622,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       logs.add('kernel', 'error', `could not serve the network: ${error instanceof Error ? error.message : String(error)}`),
     )
 
+  gpuMonitor.start()
   void components.detect().then(() => components.check())
   const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)
   checking.unref()

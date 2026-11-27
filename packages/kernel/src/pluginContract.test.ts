@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { API_VERSION, type GpuDevice, type PluginContext } from '@picreation/plugin-api'
+import { API_VERSION, type PluginContext } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import type { Backends } from './backend'
 import type { Components } from './components'
@@ -14,6 +14,7 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
 import { activatePlugin } from './plugin-host/activate'
+import { gpuClient } from './plugin-host/gpu'
 import { netClient } from './plugin-host/net'
 import { processClient } from './plugin-host/process'
 import { pythonClient } from './plugin-host/python'
@@ -84,6 +85,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     backends: { catalog: () => {}, library: () => {} } as unknown as Backends,
     components: { need: async () => join(dataDir, 'component') } as unknown as Components,
     gpu: { devices: async () => [] },
+    arbiter: { acquire: async () => ({ release: () => {} }), holding: () => {}, exited: () => {} },
     library: { dir: join(dataDir, 'models'), register: async () => {}, classify: () => {} } as unknown as ModelLibrary,
     queue: { add: () => 'download', list: () => [], cancel: async () => {} } as unknown as Downloads,
     steps: { running: () => false } as unknown as StepRuns,
@@ -167,7 +169,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
         return {}
       },
     },
-    gpu: { devices: async () => (await request('gpu.devices')) as GpuDevice[] },
+    gpu: gpuClient({ request, notify }).service,
     python: pythonClient(request).service,
     models: {
       dir: join(dataDir, 'models'),
