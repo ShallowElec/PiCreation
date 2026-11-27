@@ -8,7 +8,7 @@
  */
 import { API_VERSION, type Manifest, type ModelKind } from '@picreation/plugin-api'
 import type { NodeTypeDef } from './nodeTypes'
-import { MIN_PYTHON } from './runtimes'
+import { MIN_FFMPEG, MIN_PYTHON } from './runtimes'
 import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
 import { FRAME, frameParamsSchema } from './shared/frame'
 import { IMAGE, imageParamsSchema, OUT, roles } from './shared/image'
@@ -53,6 +53,12 @@ export const APP_MANIFEST: Manifest = {
     components: [
       { id: 'uv', name: 'uv', purpose: 'Python 及其软件包的安装工具，基于 Python 的插件需要此组件。' },
       { id: 'python', name: 'Python', purpose: `运行基于 Python 的插件与工具，需要 ${MIN_PYTHON.join('.')} 或更高版本。` },
+      {
+        id: 'ffmpeg',
+        name: 'FFmpeg',
+        purpose: `编码视频和生成视频封面，视频模型需要此组件。本机的 FFmpeg 需要 ${MIN_FFMPEG} 或更高版本。`,
+        licence: '应用下载的是 FFmpeg 的 LGPL 2.1 构建（BtbN/FFmpeg-Builds），不含 GPL 组件，源代码见 ffmpeg.org。',
+      },
       { id: 'cuda-12', name: 'CUDA 12 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。' },
       { id: 'cuda-13', name: 'CUDA 13 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。' },
       { id: 'cudart-12', name: 'CUDA 12 · cudart', purpose: 'CUDA 运行库，不自带 CUDA 运行库的引擎需要此组件。' },

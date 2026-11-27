@@ -146,8 +146,8 @@ async function start(
           ? { backends: [{ id: name, name }] }
           : name === 'keys'
             ? { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
-            : name === 'ffmpeg'
-              ? { components: [{ id: 'ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }] }
+            : name === 'sox'
+              ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
               : {},
       ...(name === 'proc' ? { capabilities: { process: { reason: '运行测试程序' } } } : {}),
     }
@@ -373,11 +373,11 @@ describe('PluginManager', () => {
 
   it('a plugin’s component is listed with its owner, installs through its process, and is gone once it is off', async () => {
     // Its download is an empty file in its data folder, there once installed.
-    const FFMPEG = `import { access, writeFile } from 'node:fs/promises'
+    const SOX = `import { access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 export function activate(context) {
-  const path = join(context.dataDir, 'ffmpeg')
-  context.components.provide('ffmpeg', {
+  const path = join(context.dataDir, 'sox')
+  context.components.provide('sox', {
     system: async () => null,
     ours: () => access(path).then(() => ({ path, version: '7.1' }), () => null),
     install: async ({ progress }) => {
@@ -387,14 +387,14 @@ export function activate(context) {
     remove: async () => {},
   })
 }`
-    const { plugins, components } = await start({ ffmpeg: FFMPEG })
-    await expect.poll(() => components.list().at(-1)).toMatchObject({ id: 'ffmpeg', owner: 'test.ffmpeg', state: 'missing' })
-    const path = join(dir, 'data', 'plugins', 'test.ffmpeg', 'ffmpeg')
-    expect(await components.need('ffmpeg')).toBe(path)
+    const { plugins, components } = await start({ sox: SOX })
+    await expect.poll(() => components.list().at(-1)).toMatchObject({ id: 'sox', owner: 'test.sox', state: 'missing' })
+    const path = join(dir, 'data', 'plugins', 'test.sox', 'sox')
+    expect(await components.need('sox')).toBe(path)
     expect(components.list().at(-1)).toMatchObject({ state: 'installed', path })
-    await plugins.enable('test.ffmpeg', false)
-    expect(components.list().map((c) => c.id)).not.toContain('ffmpeg')
-    await expect(components.need('ffmpeg')).rejects.toThrow('缺少提供组件「ffmpeg」的插件')
+    await plugins.enable('test.sox', false)
+    expect(components.list().map((c) => c.id)).not.toContain('sox')
+    await expect(components.need('sox')).rejects.toThrow('缺少提供组件「sox」的插件')
   })
 
   it('a plugin credential and an agent login saved at once both stay in the vault', async () => {

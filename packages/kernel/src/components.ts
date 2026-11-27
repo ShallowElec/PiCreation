@@ -19,7 +19,7 @@ import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, t
 export interface DeclaredComponent {
   id: ComponentId
   plugin: string
-  data: { name: string; purpose: string }
+  data: { name: string; purpose: string; licence?: string }
 }
 
 /** What the registry knows of the plugins: the components they declare, and when one has done starting. */
@@ -147,14 +147,21 @@ export class Components {
     })
   }
 
-  #info({ id, owner, status: s }: Entry, { name, purpose }: DeclaredComponent['data']): ComponentInfo {
+  #info({ id, owner, status: s }: Entry, { name, purpose, licence }: DeclaredComponent['data']): ComponentInfo {
     const found = s.ours ?? s.system
     const base = {
       id,
       name,
       purpose,
       owner,
-      ...(found ? { path: found.path, ...(found.version ? { version: found.version } : {}) } : {}),
+      ...(licence ? { licence } : {}),
+      ...(found
+        ? {
+            path: found.path,
+            ...(found.version ? { version: found.version } : {}),
+            ...(found.encoders ? { encoders: found.encoders } : {}),
+          }
+        : {}),
       ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
       ...(s.problem ? { problem: s.problem } : {}),
     }
