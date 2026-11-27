@@ -3608,19 +3608,22 @@ input.frame-name {
   text-decoration: underline;
 }
 
-/* The minimap in the bottom-right corner, with the button that folds it away, or only that button. EDGE, BUTTON and
-   GAP in Minimap.tsx follow these sizes. */
+/* The minimap in the bottom-right corner, with the button that folds it away on its own bottom-right corner, part of
+   the map; folded, only that button, where the corner was. EDGE, BUTTON and RADIUS in Minimap.tsx follow these sizes. */
 .minimap {
   position: fixed;
   right: 24px;
   bottom: 20px;
   z-index: 10;
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
 }
 
-.minimap > .icon-button,
+.minimap > .icon-button {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+
+.minimap:not(.open) > .icon-button,
 .minimap-map {
   background: oklch(0.15 0.007 62 / 0.72);
   backdrop-filter: blur(12px);
@@ -3648,7 +3651,8 @@ input.frame-name {
   transition: opacity var(--sr-medium);
 }
 
-.minimap-map:hover,
+/* Its button is part of it: pointing at the button lights the map too. */
+.minimap:hover .minimap-map,
 .minimap-map:focus-visible {
   opacity: 1;
 }
