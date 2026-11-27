@@ -336,8 +336,9 @@ export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
       ctx.signal,
     ).then(({ action }) => action)
     hosts.set(url.host, answer)
-    // Only a yes is kept, so a host the person turned down is asked about again should they ask for it later.
-    void answer.then((action) => action === 'accept' || hosts.delete(url.host))
+    // A yes or a no is the person's answer for the rest of the task, so a page cannot have the agent ask until they give
+    // in; a question that ended without one is asked again.
+    void answer.then((action) => action === 'accept' || action === 'decline' || hosts.delete(url.host))
     return answer
   }
 

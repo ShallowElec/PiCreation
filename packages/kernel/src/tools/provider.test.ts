@@ -95,14 +95,26 @@ describe('read_docs asks the person once per host and task', () => {
   })
 
   it.each([
-    ['a page on a host the person declined', API, 'docs.pix.example'],
-    ['a redirect to a host the person declined', OUT, 'api.other.example'],
-  ])('fetches nothing from %s and says they declined', async (_, url, declined) => {
-    const { read, asked } = setup(PAGES, (host) => (host === declined ? 'decline' : 'accept'))
-    const result = await read({ url })
-    expect(result.isError).toBe(true)
-    expect(result.text).toContain(`reading from ${declined} needs the person's yes. The person declined.`)
+    ['a page on a host the person declined', [API], 'docs.pix.example'],
+    ['a redirect to a host the person declined', [OUT], 'api.other.example'],
+    ['a second page in the same task on a host the person declined', [API, IMAGES], 'docs.pix.example'],
+  ])('fetches nothing from %s, asks once and says they declined', async (_, urls, declined) => {
+    const { read, asked, questions } = setup(PAGES, (host) => (host === declined ? 'decline' : 'accept'))
+    for (const url of urls) {
+      const result = await read({ url })
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain(`reading from ${declined} needs the person's yes. The person declined.`)
+    }
     expect(asked.filter((u) => new URL(u).host === declined)).toEqual([])
+    expect(questions.filter((q) => q.title.includes(`「${declined}」`))).toHaveLength(1)
+  })
+
+  it.each(['cancel', 'timeout', 'unavailable'] as const)('asks again in the same task after a question ended by %s', async (end) => {
+    const answers: Action[] = [end, 'accept']
+    const { read, questions } = setup(PAGES, () => answers.shift() ?? 'accept')
+    expect((await read({ url: API })).isError).toBe(true)
+    expect((await read({ url: API })).isError).toBeUndefined()
+    expect(questions).toHaveLength(2)
   })
 
   it('asks once for reads of a new host that run at the same time', async () => {
