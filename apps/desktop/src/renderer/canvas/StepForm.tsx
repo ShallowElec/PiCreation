@@ -1,11 +1,15 @@
 /**
  * An edit step's panel, made from the fields its plugin declares (contributions/editSteps.ts): each plain field as the
  * control for its type, and for the one field that binds an overlay tool, what the tool's work on the picture does not
- * show, such as the presets of an extension's border. The tool itself works on the picture (`EditTool`).
+ * show, such as the presets of an extension's border. The tool itself works on the picture (`EditTool`). A step whose
+ * plugin draws a panel of its own (`panel`) shows that one instead, and this one again if the plugin's fails.
  */
 import { useEffect, useState } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
-import type { BackendModel } from '@picreation/kernel/shared/api'
+import type { BackendModel, Contribution } from '@picreation/kernel/shared/api'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
+import { PluginMount } from '../plugins/PluginMount'
+import type { Store } from '../store'
 import { Choice, Field, NumberField, Slider, Text } from './controls'
 
 type Settings = Record<string, unknown>
@@ -36,7 +40,56 @@ function formatOf(f: Extract<StepField, { type: 'number' }>): (v: number) => str
   }
 }
 
-export function StepForm({
+/**
+ * The app's own controls, handed to a plugin's step panel so it looks and behaves like a generated one: each sends its
+ * value once the user is done with it, so one change is one undo step. They are the page's, outside the import map.
+ */
+const KIT = { Field, Text, Slider, NumberField, Choice }
+
+/**
+ * A step's settings: the panel its plugin's page module exports as `panel`, given `{ settings, onChange, input, check,
+ * kit }`, or the generated form. A plugin panel that fails to load or throws gives way to the generated form, which
+ * says so; one whose plugin is off or has no page module, to the form alone.
+ */
+export function StepSettings({
+  store,
+  step,
+  settings,
+  input,
+  check,
+  models,
+  onChange,
+}: {
+  store: Store
+  step: Contribution<'editSteps'>
+  settings: Settings
+  input: (StepInputSize & { kind: 'image' | 'video' }) | null
+  check: StepCheck | undefined
+  models: readonly BackendModel[]
+  onChange(patch: Settings): void
+}) {
+  const form = <StepForm step={step.data} settings={settings} input={input} models={models} onChange={onChange} />
+  if (!step.data.panel) return form
+  return (
+    <PluginMount
+      store={store}
+      plugin={step.plugin}
+      component={step.data.panel}
+      props={{ settings, onChange, input, check, kit: KIT }}
+      fallback={form}
+      failed={
+        <>
+          <p className="quiet bad" role="alert">
+            插件界面出错，已改用通用设置
+          </p>
+          {form}
+        </>
+      }
+    />
+  )
+}
+
+function StepForm({
   step,
   settings,
   input,

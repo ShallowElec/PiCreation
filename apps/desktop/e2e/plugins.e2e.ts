@@ -1,13 +1,13 @@
-import { cpSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
 import { launch as launchApp, makePicture, newHome, node, test } from './app'
 const fixtures = (name: string) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
 
-/** Launches the app with extra plugin folders and collects what the main process logs. */
-async function launch(pluginDir: string) {
-  const app = await launchApp(undefined, { PICREATION_PLUGIN_DIRS: pluginDir })
+/** Launches the app with extra plugin folders, in `home` or a new one, and collects what the main process logs. */
+async function launch(pluginDir: string, home?: string) {
+  const app = await launchApp(home, { PICREATION_PLUGIN_DIRS: pluginDir })
   const lines: string[] = []
   const collect = (chunk: Buffer) => lines.push(...chunk.toString().split('\n'))
   app.process().stdout?.on('data', collect)
@@ -179,5 +179,66 @@ test('a new version of a plugin replaces its page module', async () => {
     await expect(window.locator('.settings-page:not(.leaving)').getByRole('button', { name: '再加一（0）' })).toBeVisible()
   } finally {
     await app.close()
+  }
+})
+
+/** Makes a picture and opens it in edit mode. */
+async function editPicture(window: Page, name: string) {
+  await makePicture(window, [0.5, 0.4], name)
+  const picture = node(window, name)
+  await expect(picture.locator('.veil')).toHaveCount(0)
+  await picture.dblclick()
+}
+
+/** Adds the edit step `name` from the timeline's menu. */
+async function addStep(window: Page, name: string) {
+  await window.locator('.timeline .chip').click()
+  await window.getByRole('menuitemradio', { name }).click()
+}
+
+test("a step's plugin draws its panel, and one that throws gives way to the generated form, which says so", async () => {
+  const { app } = await launch(fixtures('steps'))
+  try {
+    const window = await app.firstWindow()
+    await editPicture(window, '灯塔')
+    const panel = window.locator('.step-panel')
+    await addStep(window, '自带面板')
+    await expect(panel.getByText('插件自己的强度')).toBeVisible()
+    await addStep(window, '出错的面板')
+    await expect(panel.getByRole('alert')).toHaveText('插件界面出错，已改用通用设置')
+    await expect(panel.getByText('强度', { exact: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a picture keeps a step whose plugin was removed, shown as a missing-plugin card that can be deleted', async () => {
+  const home = newHome()
+  const plugins = newHome()
+  const folder = join(plugins, 'panels')
+  cpSync(fixtures('steps/panels'), folder, { recursive: true })
+  const first = await launch(plugins, home)
+  try {
+    const window = await first.app.firstWindow()
+    await editPicture(window, '灯塔')
+    await addStep(window, '自带面板')
+    await expect(window.locator('.timeline-steps .step-card:not(.base) .step-name')).toHaveText(['自带面板'])
+  } finally {
+    await first.app.close()
+  }
+  rmSync(folder, { recursive: true })
+  const second = await launch(plugins, home)
+  try {
+    const window = await second.app.firstWindow()
+    await node(window, '灯塔').dblclick()
+    await window.getByRole('button', { name: '缺插件', exact: true }).click()
+    const panel = window.locator('.step-panel')
+    await expect(panel).toContainText('这一步来自插件「test.steps」')
+    await expect(panel.locator('.bar-status')).toHaveText('缺少插件 test.steps')
+    await expect(panel.getByRole('button', { name: '去安装', exact: true })).toBeVisible()
+    await panel.getByRole('button', { name: '删除', exact: true }).click()
+    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
+  } finally {
+    await second.app.close()
   }
 })

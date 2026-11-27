@@ -86,10 +86,12 @@ const boundaries = [
   {
     files: ['packages/kernel/src/shared/**'],
     ignores: ['packages/kernel/src/shared/calls/**'],
-    patterns: ['node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api'],
+    // provider-kit's verbs import only types, so the page can load them; the rest of the kit the page's build refuses.
+    patterns: ['node:*', '@picreation/*', '!@picreation/core', '!@picreation/plugin-api', '!@picreation/provider-kit'],
     builtins: true,
-    regex: '^\\.\\./',
-    message: "The kernel's shared modules run in the page too: no Node, and nothing of the kernel outside shared/.",
+    regex: '^(\\.\\./|@picreation/provider-kit(?!/verbs$))',
+    message:
+      "The kernel's shared modules run in the page too: no Node, nothing of the kernel outside shared/, and of provider-kit only its verbs.",
   },
   {
     // One folder down, so `../` is still shared/.

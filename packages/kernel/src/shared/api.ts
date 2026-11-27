@@ -46,6 +46,9 @@ import type { Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
 
+/** What a task does in words for the user, as the kernel's reasons say it, so a page that explains one agrees. */
+export { capabilityVerb } from '@picreation/provider-kit/verbs'
+
 /** A setting a plugin declares, with the value the user gave it. */
 export interface PluginSetting {
   plugin: string
