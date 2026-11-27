@@ -634,6 +634,36 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     expect(await readdir(releases)).toContain(LATEST_TAG)
   })
 
+  /** Leaves `tag` as a preview install left it: unpacked, its archive's SHA-256 and requirements recorded. */
+  async function previewed(data: string, tag: string, sha256: string) {
+    await unpacked(data, tag)
+    const releases = { [tag]: { sha256, requirements: ['numpy>=1.25.0'] } }
+    await writeFile(join(data, 'comfyui', 'previews.json'), JSON.stringify({ releases }))
+  }
+
+  it('runs a preview of the tag the plugin now pins, whose archive had the pinned SHA-256, in ComfyUI’s environment', async () => {
+    const ready = await prepared()
+    await previewed(ready.data, RELEASE.tag, RELEASE.sha256)
+    await ready.managed.start()
+    await mkdir(ready.work, { recursive: true })
+    await ready.managed.url(true)
+    expect(ready.env.asked.at(-1)).toBe(ENV)
+    expect(ready.env.derived).toEqual([])
+    expect(ready.managed.state().items).toMatchObject([{ id: 'comfyui', state: 'installed', active: true }])
+  })
+
+  it('downloads the pinned release again over a preview of its tag whose archive had another SHA-256', async () => {
+    const ready = await prepared()
+    await previewed(ready.data, RELEASE.tag, 'a'.repeat(64))
+    await ready.managed.start()
+    expect(ready.managed.state().items).toMatchObject([{ id: 'comfyui', state: 'available' }])
+    await install(ready.managed)
+    expect(ready.asked).toMatchObject([{ urls: [RELEASE.url], sha256: RELEASE.sha256 }])
+    await mkdir(ready.work, { recursive: true })
+    await ready.managed.url(true)
+    expect(ready.env.asked.at(-1)).toBe(ENV)
+  })
+
   it('says the newest release could not be looked up', async () => {
     const ready = await prepared({ channel: 'preview' })
     ready.github.status = 503

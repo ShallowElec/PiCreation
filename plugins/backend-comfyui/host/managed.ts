@@ -259,8 +259,9 @@ export class Managed implements Library {
     return this.#channel() === 'preview' && latest && older(RELEASE.tag, latest) ? latest : RELEASE.tag
   }
 
+  /** The pinned release runs in ComfyUI's environment as the plugin locked it, whatever a preview of its tag recorded. */
   #releaseOf(tag: string): Release {
-    return { tag, requirements: this.#previews.releases[tag]?.requirements ?? [] }
+    return { tag, requirements: tag === RELEASE.tag ? [] : (this.#previews.releases[tag]?.requirements ?? []) }
   }
 
   /**
@@ -269,11 +270,14 @@ export class Managed implements Library {
    */
   async start(): Promise<void> {
     try {
+      // Read first: a previews file that cannot be read leaves no release to run, rather than previews run without
+      // their requirements.
+      this.#previews = await this.#readPreviews()
+      await this.#adopt()
       await this.#read()
       const saved = await this.#saved()
       this.#active = saved.active ?? this.#releases[0] ?? null
       this.#previous = saved.previous
-      this.#previews = await this.#readPreviews()
       await this.nodes.start()
     } catch (error) {
       this.#failed = { tag: RELEASE.tag, message: `无法读取 ComfyUI 的安装：${message(error)}` }
@@ -298,6 +302,19 @@ export class Managed implements Library {
     // The SHA-256 recorded is all that checks a preview's archive, so a file that does not say it is not passed over.
     if (!isPreviews(saved)) throw new Error(`${this.#previewsFile} 不是 PiCreation 能读的文件`)
     return saved
+  }
+
+  /**
+   * A preview of the tag this plugin now pins was unpacked from an archive trusted as first downloaded: its folder is
+   * the pinned release only when that archive had the pinned SHA-256, and is removed to be downloaded again otherwise.
+   * The folder goes before the record, so a crash between the two removes it again at the next start.
+   */
+  async #adopt(): Promise<void> {
+    const { [RELEASE.tag]: pinned, ...releases } = this.#previews.releases
+    if (!pinned) return
+    if (pinned.sha256 !== RELEASE.sha256) await rm(join(this.#releasesDir, RELEASE.tag), { recursive: true, force: true })
+    this.#previews = { ...this.#previews, releases }
+    await replace(this.#previewsFile, JSON.stringify(this.#previews))
   }
 
   async #read(): Promise<void> {
