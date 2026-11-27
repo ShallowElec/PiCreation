@@ -3,15 +3,18 @@
  * it, signing out of one, and what the sites say of the library's models: a newer version to update to, and which
  * model a file is.
  */
-import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
+import { onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import { toast } from '../toast'
 import { failed, reason } from './commands'
 
-/** What a pasted address offers, or why it offers nothing, said for the user. */
-export type Found = { offer: SiteOffer } | { problem: string }
+/**
+ * What a pasted address offers, or why it offers nothing, said for the user: on a capture page, with that page and the
+ * site whose window downloads the model (`capture`); for an address of no known site's model page, `elsewhere`.
+ */
+export type Found = { offer: SiteOffer } | { problem: string; capture?: { site: SiteShellRule; page: string }; elsewhere?: true }
 
 /** A file of an offer by its id, or one of its groups whole. */
 export type Choice = { file: string } | { group: string }
@@ -52,11 +55,27 @@ export const sites = {
       const step = await api.siteOffer(url)
       if ('offer' in step) return step
       // A site with no API describing its models hands over only the downloads it starts itself on its pages.
-      if ('capture' in step) return { problem: '这个网站的模型要在网站上下载：打开网站，在模型页点下载' }
-      return { problem: '这个地址不是已知网站的模型页' }
+      if ('capture' in step) {
+        const { page } = step.capture
+        const site = (await api.siteRules()).find((r) => onHosts(page, r.hosts))
+        return { problem: '这个网站的模型要在网站上下载：打开网站，在模型页点下载', ...(site ? { capture: { site, page } } : {}) }
+      }
+      return { problem: '这个地址不是已知网站的模型页', elsewhere: true }
     } catch (error) {
       return { problem: reason(error) }
     }
+  },
+
+  /**
+   * Gets the model at `url`, an address a project file names as where a model came from: what `look` finds there, but
+   * an https address of no known site's model page opens in the browser instead, answering null. Only such an address
+   * leaves the app: the file came from elsewhere, and a javascript: address would run in this page.
+   */
+  acquire: async (url: string): Promise<Found | null> => {
+    const found = await sites.look(url)
+    if (!('elsewhere' in found) || !/^https:\/\//i.test(url)) return found
+    window.open(url, '_blank', 'noreferrer')
+    return null
   },
 
   /**

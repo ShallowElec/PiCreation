@@ -1,14 +1,16 @@
 /**
  * What an imported project brought and what this machine lacks for it, shown above the ✦ on the first page of that
  * project until it is closed: its pictures, the models missing, each with where it came from, and the plugins not
- * installed. A model page of a known site lists its files to download, as the ✦ 模型网站 panel does; any other https
- * address opens in the browser.
+ * installed. A model page of a known site lists its files to download, as the ✦ 模型网站 panel does; a capture page,
+ * whose files only the site's own downloads hand over, says so and offers the site's window, or in a browser the page
+ * in a new tab, where the extension sends the model; only an https address of no known site opens in the browser.
  */
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
 import { useState } from 'react'
 import * as act from '../actions'
 import type { Found } from '../actions/sites'
 import * as icon from '../icons'
+import { shell } from '../shell'
 import { OfferFiles } from './SitesFlyout'
 
 export function ImportNotice({ report, close }: { report: ImportReport; close(): void }) {
@@ -47,16 +49,8 @@ function MissingModel({ model }: { model: NeededModel }) {
   const [refused, setRefused] = useState<string>()
   const acquire = (url: string) => {
     setFound('looking')
-    void act.sites.look(url).then((answer) => {
-      if ('offer' in answer) {
-        setFound(answer)
-        return
-      }
-      setFound(null)
-      // Only https leaves the app: the bundle came from elsewhere, and a javascript: address would run in this page.
-      if (/^https:\/\//i.test(url)) window.open(url, '_blank', 'noreferrer')
-      else setRefused(answer.problem)
-    })
+    setRefused(undefined)
+    void act.sites.acquire(url).then(setFound)
   }
   return (
     <div className="needed-model">
@@ -68,10 +62,31 @@ function MissingModel({ model }: { model: NeededModel }) {
         </button>
       ))}
       {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
-      {found && found !== 'looking' && 'offer' in found && (
-        <OfferFiles offer={found.offer} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
-      )}
+      {found && found !== 'looking' && <Answer found={found} refused={setRefused} />}
       {refused && <p className="bad">{refused}</p>}
     </div>
+  )
+}
+
+/** What a source's address came to: the files to pick from, or why there are none, with the site to download it on. */
+function Answer({ found, refused }: { found: Found; refused(problem: string | undefined): void }) {
+  if ('offer' in found)
+    return <OfferFiles offer={found.offer} onPick={(choice) => void act.sites.download(found.offer, choice).then(refused)} />
+  const { capture } = found
+  return (
+    <>
+      <p className="bad">{found.problem}</p>
+      {capture &&
+        (shell ? (
+          <button className="link" onClick={() => act.sites.open(capture.site)}>
+            打开 {capture.site.name}
+          </button>
+        ) : (
+          // A browser has no site window; the page is on the site's hosts, so https.
+          <a className="link" href={capture.page} target="_blank" rel="noreferrer">
+            打开 {capture.site.name}
+          </a>
+        ))}
+    </>
   )
 }
