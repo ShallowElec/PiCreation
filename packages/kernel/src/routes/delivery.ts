@@ -38,13 +38,19 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
-  const { current, backends, shares, emit, formats } = parts
+  const { current, backends, shares, emit, formats, steps } = parts
   const embed = formats.embed.bind(formats)
 
   /** The pictures picked, resolved in the open project. */
   async function picturesOf(picks: PicturePick[]): Promise<Picture[]> {
     const s = current()
-    const found = await resolvePictures(s.bus.document, picks, (a) => s.project.assetPath(a), backends.info().models)
+    const found = await resolvePictures(
+      s.bus.document,
+      picks,
+      (a) => s.project.assetPath(a),
+      backends.info().models,
+      (kind) => steps.files(kind),
+    )
     if (found.length === 0) throw new KernelError('refused', '所选的图都还没有画面')
     return found
   }

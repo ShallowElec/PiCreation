@@ -10,7 +10,6 @@ import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
 import { defaultRecipe, fitRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
 import { importRecipes, recipeFile } from './shared/recipe'
-import { newEdit } from './shared/steps'
 
 let dir = ''
 let kernel: Kernel
@@ -216,16 +215,32 @@ describe('contact sheets', () => {
 })
 
 describe('recipe files', () => {
+  /** An inpaint step's call, painted with `mask`. */
+  const inpaint = (mask: string | null) => ({
+    kind: 'picreation.steps-basic:inpaint',
+    version: 1,
+    settings: { mask, prompt: '', strength: 1, seed: null, count: 1 },
+  })
+  /** What names a file among a step's settings: its mask. */
+  const maskOnly = () => ['mask']
+
   it('make the same pictures again, with their recipes, edit settings and the lines among them', async () => {
     const outside = await picture('外面', recipe('外面', 1))
     const a = await picture('甲', recipe('甲的描述', 2))
     const b = await picture('乙', recipe('乙的描述', 3), 64, 48, { x: 400, y: 0 })
     await kernel.execute({ command: 'edge.connect', args: { from: { node: a, port: 'image' }, to: { node: b, port: 'init' } } })
     await kernel.execute({ command: 'edge.connect', args: { from: { node: outside, port: 'image' }, to: { node: a, port: 'control' } } })
-    const painted = { id: 's1', on: true, ...newEdit('inpaint') }
-    await kernel.execute({ command: 'image.setSteps', args: { id: b, steps: [painted, { id: 's2', on: false, ...newEdit('upscale') }] } })
+    const painted = { id: 's1', on: true, ...inpaint(null) }
+    const upscale = {
+      id: 's2',
+      on: false,
+      kind: 'picreation.steps-basic:upscale',
+      version: 1,
+      settings: { factor: 2, strength: 0.3, seed: null },
+    }
+    await kernel.execute({ command: 'image.setSteps', args: { id: b, steps: [painted, upscale] } })
     const before = (await kernel.session()).document
-    const file = recipeFile(before, [a, b], [{ id: 'moss-image', name: 'MOSS Image' }])
+    const file = recipeFile(before, [a, b], [{ id: 'moss-image', name: 'MOSS Image' }], maskOnly)
     const plan = importRecipes(JSON.stringify(file), { x: 5000, y: 5000 })
     if (typeof plan === 'string') throw new Error(plan)
     const pasted = await kernel.execute({ command: 'canvas.paste', args: plan })
@@ -252,9 +267,9 @@ describe('recipe files', () => {
       ),
     )
     const a = await picture('甲', recipe('甲', 2))
-    await kernel.execute({ command: 'image.setSteps', args: { id: a, steps: [{ id: 's1', on: true, ...newEdit('inpaint'), mask }] } })
-    const file = recipeFile((await kernel.session()).document, [a], [])
-    expect(file?.pictures[0]?.edits).toEqual([{ id: 's1', on: true, ...newEdit('inpaint'), mask: null }])
+    await kernel.execute({ command: 'image.setSteps', args: { id: a, steps: [{ id: 's1', on: true, ...inpaint(mask) }] } })
+    const file = recipeFile((await kernel.session()).document, [a], [], maskOnly)
+    expect(file?.pictures[0]?.edits).toEqual([{ id: 's1', on: true, ...inpaint(null) }])
   })
 
   it.each([
@@ -283,5 +298,16 @@ describe('recipe files', () => {
     ],
   ])('refuse %s', (_, text, message) => {
     expect(importRecipes(text, { x: 0, y: 0 })).toMatch(message)
+  })
+
+  it('of version 1 import with their edits, as steps of steps-basic', () => {
+    const edit = { id: 's1', on: true, kind: 'upscale', factor: 3, strength: 0.2, seed: 4 }
+    const picture = { name: 'a', size: 1, position: { x: 0, y: 0 }, model: { id: 'm' }, recipe: recipe('a', 1), edits: [edit], inputs: [] }
+    const text = JSON.stringify({ app: 'PiCreation', kind: 'recipes', version: 1, exported: '', pictures: [picture] })
+    const plan = importRecipes(text, { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(plan.nodes[0]?.params.steps).toEqual([
+      { id: 's1', on: true, kind: 'picreation.steps-basic:upscale', version: 1, settings: { factor: 3, strength: 0.2, seed: 4 } },
+    ])
   })
 })

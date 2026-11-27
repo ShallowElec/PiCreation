@@ -164,12 +164,21 @@ describe('EditSteps.check', () => {
     ['on the model the call names', { task: 'image-to-image', model: 'x' }, 'x', null, false],
     ['through the mask it names', { task: 'inpaint', mask: join(ROOT, MASK) }, 'm', 8, true],
     ['through a mask not known yet', { task: 'inpaint' }, 'm', null, true],
+    ['through the box of a mask not written yet', { task: 'inpaint', region: { x: 2, y: 0, width: 6, height: 6 } }, 'm', 6, true],
   ])('checks a plan’s redraw as a run draws it: %s', async (_, call, model, maskWidth, masked) => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 8, height: 6 }, calls: [{ ...call, width: 8, height: 6 }] })
     await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
     const [recipeUsed, size, mask, maskedUsed] = checkRedraw.mock.calls[0] ?? []
     expect([recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
+  })
+
+  it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
+    const plan = () => ({ output: { width: 16, height: 12 }, calls: [{ task: 'inpaint', mask: join(ROOT, MASK), width: 16, height: 12 }] })
+    await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
+    const mask = checkRedraw.mock.calls[0]?.[2]
+    expect(mask && [mask.width, mask.height]).toEqual([16, 12])
   })
 
   it('blocks a plan’s redraw through a file the step may not read', async () => {
@@ -239,6 +248,20 @@ describe('EditSteps.run', () => {
       { phase: '抠图 · 2/2', fraction: 0.5 },
       { phase: '抠图 · 2/2 · 分析', fraction: 0.75 },
     ])
+  })
+
+  it.each([
+    ['its plan says why', { blocker: '原图没有描述', output: { width: 8, height: 6 }, calls: [] }, '原图没有描述'],
+    ['it would make a picture past the size cap', { output: { width: 20000, height: 6 }, calls: [] }, '20000×6'],
+  ])('does not run a step when %s', async (_, answer, reason) => {
+    const run = vi.fn(doubles)
+    const running = editSteps({ 'cut.plan': () => answer, 'cut.run': run }).run(job([step('one')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+    })
+    await expect(running).rejects.toThrow(reason)
+    expect(run).not.toHaveBeenCalled()
   })
 
   it('keeps the outputs of the steps before one that fails', async () => {

@@ -5,6 +5,7 @@ import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
+import type { EditSteps } from './editSteps'
 import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
@@ -60,6 +61,8 @@ export interface KernelParts {
   /** Which model a file is, by its hash, and which downloaded models have a newer version on their site. */
   updates: SiteUpdates
   contributions: Contributions
+  /** Checks and runs the edit steps plugins contribute, and answers the redraws and engine calls their runs make. */
+  steps: EditSteps
   /** Writes recipes into picture files through the plugins' exporters, and reads them through their importers. */
   formats: ImageFormats
   /** What each node type holds; every session checks its writes against it. */

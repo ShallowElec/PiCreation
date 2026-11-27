@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.steps-basic",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "基础编辑",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "host": "host/index.ts",
+  "contributes": {
+    "editSteps": [
+      {
+        "id": "adjust",
+        "name": "裁剪和调色",
+        "description": "裁剪、旋转、翻转，调整亮度、对比度和饱和度",
+        "hue": 22,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "crop": { "type": "crop", "title": "裁剪", "description": "在图片上拖出需要保留的区域；未框选时不裁剪。" },
+          "rotate": {
+            "type": "choice",
+            "title": "旋转",
+            "options": [
+              { "value": 0, "title": "不旋转" },
+              { "value": 90, "title": "顺时针 90°" },
+              { "value": 180, "title": "180°" },
+              { "value": 270, "title": "逆时针 90°" }
+            ]
+          },
+          "flip": { "type": "boolean", "title": "水平翻转" },
+          "brightness": { "type": "number", "title": "亮度", "min": -1, "max": 1, "step": 0.05, "format": "signed" },
+          "contrast": { "type": "number", "title": "对比度", "min": -1, "max": 1, "step": 0.05, "format": "signed" },
+          "saturation": { "type": "number", "title": "饱和度", "min": -1, "max": 1, "step": 0.05, "format": "signed" }
+        },
+        "defaults": { "crop": null, "rotate": 0, "flip": false, "brightness": 0, "contrast": 0, "saturation": 0 },
+        "agent": {
+          "description": "Crops (crop {x, y, w, h} as shares of the picture, or null), turns clockwise (rotate 0, 90, 180 or 270), mirrors (flip) and tones (brightness, contrast, saturation, each -1 to 1) the picture. No engine."
+        }
+      },
+      {
+        "id": "inpaint",
+        "name": "局部重绘",
+        "description": "在图片上涂抹一块区域，只重画这块",
+        "hue": 305,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "mask": {
+            "type": "mask",
+            "title": "重绘区域",
+            "description": "在图片上涂抹需要重绘的区域，按住 Alt 键可擦除。",
+            "required": "尚未涂抹需要重绘的区域"
+          },
+          "prompt": { "type": "text", "title": "重绘内容", "placeholder": "留空则使用原图的描述" },
+          "strength": { "type": "number", "title": "重绘强度", "min": 0.1, "max": 1, "step": 0.05 },
+          "seed": { "type": "seed" },
+          "count": { "type": "count", "title": "张数", "max": 4 }
+        },
+        "defaults": { "mask": null, "prompt": "", "strength": 1, "seed": null, "count": 1 },
+        "agent": {
+          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description) and strength (0.1 to 1)."
+        }
+      },
+      {
+        "id": "outpaint",
+        "name": "扩图",
+        "description": "向四周扩展画面，新的部分按原图画出",
+        "hue": 205,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "pad": {
+            "type": "pad",
+            "title": "扩展范围",
+            "description": "向外拖动图片的四条边以扩展画面，或选择下方的预设。",
+            "required": "尚未设置扩展范围"
+          },
+          "prompt": { "type": "text", "title": "扩展内容", "placeholder": "留空则使用原图的描述" },
+          "seed": { "type": "seed" }
+        },
+        "defaults": { "pad": { "left": 0, "top": 0, "right": 0, "bottom": 0 }, "prompt": "", "seed": null },
+        "agent": {
+          "description": "Adds pixels on each side (pad {left, top, right, bottom}) and draws them to fit the picture, from its own prompt or else the picture's description."
+        }
+      },
+      {
+        "id": "upscale",
+        "name": "放大",
+        "description": "放大图片，可以同时补充细节",
+        "hue": 62,
+        "version": 1,
+        "media": ["image"],
+        "settings": {
+          "factor": {
+            "type": "choice",
+            "title": "放大倍数",
+            "options": [
+              { "value": 1.5, "title": "1.5×" },
+              { "value": 2, "title": "2×" },
+              { "value": 3, "title": "3×" },
+              { "value": 4, "title": "4×" }
+            ]
+          },
+          "strength": {
+            "type": "number",
+            "title": "细节增强",
+            "description": "为 0 时只放大，不重绘。",
+            "min": 0,
+            "max": 0.7,
+            "step": 0.05
+          },
+          "seed": { "type": "seed" }
+        },
+        "defaults": { "factor": 2, "strength": 0.3, "seed": null },
+        "agent": {
+          "description": "Enlarges the picture by factor 1.5, 2, 3 or 4, adding detail by strength (0 to 0.7; 0 only resizes). Past what the model draws at once it goes in tiles."
+        }
+      }
+    ]
+  }
+}

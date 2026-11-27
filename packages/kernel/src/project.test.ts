@@ -77,14 +77,14 @@ describe('Project', () => {
     })
     expect(params.results[0]?.made.recipe).toEqual(params.recipe)
     expect(JSON.parse(await readFile(join(dir, 'project.v1.json'), 'utf8'))).toEqual(v1)
-    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 3, app: '0.2.0' })
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: FORMAT, app: '0.2.0' })
   })
 
   it('keeps a backup of the newer file when downgrading', async () => {
     await (await Project.open(dir, '海边', '0.3.0')).save({ nodes: { n: node }, edges: {} })
     const newer = await readFile(join(dir, 'project.json'), 'utf8')
     expect(await Project.downgrade(dir, 2)).toEqual([])
-    expect(await readFile(join(dir, 'project.v3.json'), 'utf8')).toBe(newer)
+    expect(await readFile(join(dir, `project.v${FORMAT}.json`), 'utf8')).toBe(newer)
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 2, name: '海边' })
   })
 

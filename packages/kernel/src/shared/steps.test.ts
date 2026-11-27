@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { chain, editOf, newEdit, shown, staleSteps, stepBlocker, type Output, type Step } from './steps'
+import { callOf, chain, shown, sizeBlocker, staleSteps, withoutFiles, type Output, type Step } from './steps'
 
 const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
 const base = { asset: asset(0), width: 64, height: 48 }
 
-const step = (id: string, on = true, brightness = 0): Step => ({ id, on, ...newEdit('adjust'), brightness }) as Step
+const step = (id: string, on = true, brightness = 0): Step => ({ id, on, kind: 'acme.tone:tone', version: 1, settings: { brightness } })
 /** An output of `s` made from `input`, as a run would store it. */
-const output = (s: Step, input: string, n: number): Output => ({ asset: asset(n), width: 64, height: 48, made: { input, edit: editOf(s) } })
+const output = (s: Step, input: string, n: number): Output => ({ asset: asset(n), width: 64, height: 48, made: { input, step: callOf(s) } })
 
 describe('chain', () => {
   it('makes a step and every step after it out of date when the step before it made a new output', () => {
@@ -47,32 +47,28 @@ describe('shown', () => {
   })
 })
 
-describe('stepBlocker', () => {
-  const upscale = (factor: number, strength = 0.3): Step => ({ id: 'u', on: true, kind: 'upscale', factor, strength, seed: null })
-  const outpaint: Step = { id: 'o', on: true, kind: 'outpaint', pad: { left: 1000, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null }
-  const inpaint: Step = { id: 'i', on: true, kind: 'inpaint', mask: `${'a'.repeat(64)}.png`, prompt: '', strength: 1, seed: null }
-
+describe('sizeBlocker', () => {
   it.each([
-    ['an upscale past what the engine draws at once, which is drawn in tiles', upscale(2), { width: 1024, height: 1056 }],
-    ['an upscale to 8192 a side', upscale(4), { width: 2048, height: 2048 }],
-    ['an extension past 4096 a side', outpaint, { width: 3100, height: 500 }],
-  ])('lets %s run', (_, s, input) => {
-    expect(stepBlocker(s, input)).toBeNull()
+    ['past 16384 a side', { width: 16500, height: 600 }, '16500×600'],
+    ['past 64 MP', { width: 8200, height: 8200 }, '8200×8200'],
+  ])('refuses a picture %s, naming its size', (_, size, named) => {
+    expect(sizeBlocker(size)).toContain(named)
   })
 
-  it.each([
-    ['an upscale past 16384 a side', upscale(3), { width: 5500, height: 200 }, '16500×600'],
-    ['an upscale past 64 MP', upscale(2), { width: 4100, height: 4100 }, '8200×8200'],
-    ['an extension past 16384 a side, widened to the grid of 16', outpaint, { width: 15390, height: 500 }, '16400×512'],
-  ])('refuses %s, naming the size it would make', (_, s, input, size) => {
-    expect(stepBlocker(s, input)).toContain(size)
+  it('lets a picture of 8192 a side be made', () => {
+    expect(sizeBlocker({ width: 8192, height: 8192 })).toBeNull()
   })
+})
 
-  it.each([
-    ['a redraw', inpaint, '重绘内容'],
-    ['an extension', { ...outpaint, pad: { left: 64, top: 0, right: 0, bottom: 0 } } as Step, '扩展内容'],
-  ])('asks for a description for %s of a picture that has none', (_, s, field) => {
-    expect(stepBlocker(s, { width: 512, height: 512 }, '')).toContain(field)
-    expect(stepBlocker(s, { width: 512, height: 512 }, '海边的灯塔')).toBeNull()
+describe('withoutFiles', () => {
+  it('sets the settings that name a file to null and keeps the others', () => {
+    const painted: Step = {
+      id: 'i',
+      on: true,
+      kind: 'acme.paint:paint',
+      version: 1,
+      settings: { mask: `${'a'.repeat(64)}.png`, prompt: '海' },
+    }
+    expect(withoutFiles(painted, ['mask']).settings).toEqual({ mask: null, prompt: '海' })
   })
 })

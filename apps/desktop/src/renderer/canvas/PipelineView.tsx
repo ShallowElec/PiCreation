@@ -7,12 +7,13 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
 import { currentInputs, inputEdges, outputName, readImage, roleName } from '@picreation/kernel/shared/image'
-import { stepName } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { tierName } from '../labels'
+import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
+import type { StepKinds } from './EditLayer'
 
 /** The 流程 card's face: how much goes into the picture, in short. */
 export function flowLines(doc: ProjectDocument, id: string): string[] {
@@ -49,8 +50,8 @@ function Stage({ name, children }: { name: string; children: ReactNode }) {
 
 const fixed = (n: number) => n.toFixed(2)
 
-/** The stages of `info` from the inputs down to the output. */
-function Stages({ info, doc }: { info: PipelineInfo; doc: ProjectDocument }) {
+/** The stages of `info` from the inputs down to the output; `steps` names its edit steps. */
+function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument; steps: StepKinds }) {
   const r = info.request
   const model = (kind: Model['kind'], id: string) => info.models.find((m) => m.kind === kind && m.id === id)
   const main = model('model', r.model)
@@ -114,7 +115,7 @@ function Stages({ info, doc }: { info: PipelineInfo; doc: ProjectDocument }) {
       <Stage name="编辑步骤">
         {info.steps.length === 0 && <span>无</span>}
         {info.steps.map((s) => (
-          <span key={s.id}>{stepName[s.kind]}</span>
+          <span key={s.id}>{steps.get(s.kind)?.data.name ?? s.kind}</span>
         ))}
       </Stage>
       <Stage name="输出">
@@ -128,6 +129,7 @@ function Stages({ info, doc }: { info: PipelineInfo; doc: ProjectDocument }) {
 export function PipelineView({ store, id }: { store: Store; id: string }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const steps = useEditSteps(store)
   const p = readImage(doc.nodes[id])
   const key = p?.recipe ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, backend.id, backend.ready]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
@@ -155,7 +157,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   return (
     <>
       {info.blocker && <p className="flow-problem">现在还不能生成：{info.blocker}</p>}
-      <Stages info={info} doc={doc} />
+      <Stages info={info} doc={doc} steps={steps} />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>
           原始数据

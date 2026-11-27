@@ -137,7 +137,7 @@ test('double-clicking a picture edits it on its own: a step on its timeline runs
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
-    await window.getByRole('button', { name: '顺时针旋转 90°' }).click()
+    await window.getByRole('radio', { name: '顺时针 90°' }).click()
     await window.locator('.step-panel').getByRole('button', { name: '运行' }).click()
     await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
     await window.keyboard.press('Escape')

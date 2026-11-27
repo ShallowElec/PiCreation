@@ -23,7 +23,7 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
-import { editOf, type Edit } from './shared/steps'
+import { callOf, withoutFiles, type StepCallRecord } from './shared/steps'
 import { ZipWriter } from './zip'
 
 /** One picture to write, resolved from the document. */
@@ -43,8 +43,8 @@ export interface Picture {
   seed?: number
   /** The model's name as the backend gives it, when it knows the model. */
   modelName?: string
-  /** The settings of the edit steps it went through. */
-  edits: Edit[]
+  /** The edit steps it went through, without the files their settings name. */
+  edits: StepCallRecord[]
   /** What made it, when the app recorded that. */
   provenance?: Provenance
 }
@@ -54,13 +54,15 @@ export type Embed = (bytes: Uint8Array, mime: string, meta: ExportMeta) => Promi
 
 /**
  * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped; a picture's
- * file that is missing from the project is an error, since the export would silently lack it.
+ * file that is missing from the project is an error, since the export would silently lack it. `files` names the
+ * settings of a step kind that name a project's file, such as a painted mask, which a picture's recipe leaves out.
  */
 export async function resolvePictures(
   doc: ProjectDocument,
   picks: PicturePick[],
   assetPath: (asset: string) => string | null,
   models: { id: string; name: string }[],
+  files: (kind: string) => readonly string[],
 ): Promise<Picture[]> {
   const found: Picture[] = []
   for (const pick of picks) {
@@ -80,11 +82,11 @@ export async function resolvePictures(
     const modelName = recipe && models.find((m) => m.id === recipe.model)?.name
     const poster = 'poster' in file && file.poster ? assetPath(file.poster) : null
     // What it shows went through the steps that are on, up to the first one out of date; a candidate went through none.
-    const edits: Edit[] = []
+    const edits: StepCallRecord[] = []
     for (const link of shows ? stepChain(p) : []) {
       if (!link.step.on) continue
       if (!link.fresh) break
-      edits.push(editOf(link.step))
+      edits.push(callOf(withoutFiles(link.step, files(link.step.kind))))
     }
     found.push({
       name: p.name,
@@ -98,7 +100,7 @@ export async function resolvePictures(
       recipe,
       ...(result?.made ? { seed: result.made.seed } : {}),
       ...(modelName ? { modelName } : {}),
-      edits: edits.map((e) => (e.kind === 'inpaint' ? { ...e, mask: null } : e)),
+      edits,
       ...(result?.made?.provenance ? { provenance: result.made.provenance } : {}),
     })
   }

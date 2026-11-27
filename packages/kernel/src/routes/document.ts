@@ -61,6 +61,6 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     },
     check: (node, recipe) => current().check(node, recipe),
     pipeline: (node) => current().pipeline(node),
-    stepsCost: (node) => current().stepsCost(node),
+    checkSteps: (node) => current().checkSteps(node),
   }
 }

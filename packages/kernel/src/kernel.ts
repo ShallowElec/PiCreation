@@ -386,6 +386,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     catalog: () => backends.info(),
     newRecipe: (prompt) => defaultRecipe(settings(), backends.info(), prompt),
     newId: randomUUID,
+    steps: () => contributions.list('editSteps', { enabled: true }),
   }))
     tools.register(tool)
   const mcp = mcpHandler({
@@ -470,6 +471,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     sites,
     updates,
     contributions,
+    steps,
     formats,
     nodeTypes,
     asks,

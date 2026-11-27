@@ -28,8 +28,8 @@ import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PipelineInfo, PluginSetting } from './shared/api'
 import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryFor, familyOf } from './shared/models'
-import { outputSize, type Size, type Step } from './shared/steps'
-import { draws, engineAsk, runEdit, stepMask, type Bitmap, type Codec, type Redraw } from './edits'
+import type { Box, Size } from './shared/steps'
+import type { Bitmap, Codec } from './edits'
 import {
   engineLimits,
   redraw,
@@ -38,7 +38,6 @@ import {
   type Engine,
   type EngineAsk,
   type EngineLimits,
-  type Pass,
   type Redrawn,
   type RedrawSpec,
 } from './redraw'
@@ -48,13 +47,6 @@ export interface Job {
   node: string
   recipe: Recipe
   inputs: Input[]
-}
-
-/** One edit step to run: the picture it reads, and the recipe whose model and sampling its engine calls use. */
-interface EditJob {
-  recipe: Recipe
-  step: Step
-  input: Size & { asset: string }
 }
 
 /**
@@ -97,14 +89,6 @@ export interface GenerateHooks {
 /** What runs a picture's jobs. */
 export interface Runner {
   generate(job: Job, hooks: GenerateHooks): Promise<void>
-  /** The step's output as PNG; `seed` is missing when no engine drew it, `cost` when that was free. */
-  edit(
-    job: EditJob,
-    signal: AbortSignal,
-    progress: (progress: RunProgress) => void,
-  ): Promise<{ bytes: Uint8Array; width: number; height: number; seed?: number; cost?: Cost }>
-  /** The engine calls running the step would make, for the picture's model; only the input's size counts. */
-  passes(job: Omit<EditJob, 'input'> & { input: Size }): Promise<Pass[]>
 }
 
 /** One call to a backend's `generate` (or its `resume`, with `state`). */
@@ -545,38 +529,9 @@ export class Backends {
     return calls.balance(backend, credentials)
   }
 
-  /** A runner that reads input pictures from a project's assets, and decodes them with `codec` for edit steps. */
-  runner(assetPath: (asset: string) => string | null, codec: Codec): Runner {
-    const read = (asset: string) => {
-      const file = assetPath(asset)
-      if (!file) throw new Error('要编辑的图在项目里找不到了')
-      return codec.read(file)
-    }
-    return {
-      generate: (job, hooks) => this.#generate(job, assetPath, hooks),
-      edit: async (job, signal, progress) => {
-        const { bitmap, seed, cost } = await runEdit(job.step, await read(job.input.asset), {
-          codec,
-          asset: read,
-          redraw: (spec) => this.redraw(job.recipe, spec, codec, signal, progress),
-          prompt: job.recipe.prompt,
-        })
-        return {
-          bytes: await codec.encode(bitmap),
-          width: bitmap.width,
-          height: bitmap.height,
-          ...(seed === undefined ? {} : { seed }),
-          ...(cost ? { cost } : {}),
-        }
-      },
-      passes: async ({ recipe, step, input }) => {
-        if (step.kind === 'adjust' || !draws(step)) return []
-        const mask = await stepMask(step, input, { codec, asset: read })
-        const plan = redrawPasses(outputSize(step, input), mask, this.#limits(recipe.model))
-        if (typeof plan === 'string') throw new Error(plan)
-        return plan
-      },
-    }
+  /** A runner that reads input pictures from a project's assets. */
+  runner(assetPath: (asset: string) => string | null): Runner {
+    return { generate: (job, hooks) => this.#generate(job, assetPath, hooks) }
   }
 
   /** `spec` drawn again by `recipe`'s model, within the limits its catalog declares; see redraw.ts. */
@@ -604,29 +559,28 @@ export class Backends {
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(tmpdir(), 'picreation-check')), credentials)
   }
 
-  /** Whether the engine call of edit `step` drawing a picture of `size` would run, and what it would cost. */
-  async checkEdit(recipe: Recipe, step: Redraw, size: Size): Promise<CheckResult> {
-    const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
-    const ask = engineAsk(step, recipe.prompt)
-    const blocker = redrawBlocker(catalog, recipe.model, ask.masked)
-    if (blocker) return { ok: false, reason: blocker }
-    return calls.check(backend, editRequest(recipe, ask, size, ask.masked, join(tmpdir(), 'picreation-check')), credentials)
-  }
-
   /**
    * Whether `redraw` would draw a picture of `size` again on `recipe`'s model, through `mask` when it is given, what all
-   * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `masked` with no mask is a
-   * redraw through a mask not known yet, so all of the picture counts as its region.
+   * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `mask` may be the box of
+   * what a mask not written yet redraws. `masked` with no mask is a redraw through a mask not known at all, so all of
+   * the picture counts as its region.
    */
-  async checkRedraw(recipe: Recipe, size: Size, mask: Bitmap | null, masked = mask !== null): Promise<CheckResult & { runs?: string }> {
+  async checkRedraw(
+    recipe: Recipe,
+    size: Size,
+    mask: Bitmap | Box | null,
+    masked = mask !== null,
+  ): Promise<CheckResult & { runs?: string }> {
     const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
     const blocker = redrawBlocker(catalog, recipe.model, masked)
     if (blocker) return { ok: false, reason: blocker }
-    if (mask && (mask.width !== size.width || mask.height !== size.height)) {
-      return { ok: false, reason: `遮罩是 ${mask.width}×${mask.height}，图片是 ${size.width}×${size.height}` }
+    const bitmap = mask && 'data' in mask ? mask : null
+    if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
+      return { ok: false, reason: `遮罩是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
     }
     const limits = this.#limits(recipe.model)
-    const plan = mask ? redrawPasses(size, mask, limits) : redrawPlan(size, masked ? { x: 0, y: 0, ...size } : null, limits)
+    const region = mask && !('data' in mask) ? mask : masked ? { x: 0, y: 0, ...size } : null
+    const plan = bitmap ? redrawPasses(size, bitmap, limits) : redrawPlan(size, region, limits)
     if (typeof plan === 'string') return { ok: false, reason: plan }
     // Calls of one size cost the same, so each size is asked once: an upscale may draw hundreds of tiles.
     const sizes = new Map<string, { size: Size; calls: number }>()
