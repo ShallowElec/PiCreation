@@ -1,10 +1,19 @@
 /**
  * The video steps. 剪切 keeps the part of a video between two times, cut to the frame with the app's FFmpeg. 插帧,
- * 视频放大, 续写 and 配乐配音 each ask the backends for one engine task, then use FFmpeg to read what came back, to join
+ * 视频放大, 续写, 配乐 and 配音 each ask the backends for one engine task, then use FFmpeg to read what came back, to join
  * a continuation to the video it continues and to put a new sound on the video.
  */
 import { join } from 'node:path'
-import type { EditStepRunner, EngineCall, Made, PluginContext, StepCall, StepMade, StepRunContext } from '@picreation/plugin-api'
+import type {
+  EditStepRunner,
+  EngineCall,
+  Made,
+  PluginContext,
+  StepCall,
+  StepMade,
+  StepRunContext,
+  TaskRequest,
+} from '@picreation/plugin-api'
 import { cutArgs, encode, encoders, ffmpegOf, joinArgs, muxArgs, poster, probe, type Clip, type Ffmpeg } from './ffmpeg.ts'
 
 type Context = Pick<PluginContext, 'components' | 'process'>
@@ -151,39 +160,30 @@ function extend(context: Context): EditStepRunner {
   }
 }
 
-/** 配乐配音's two ways: sound made for the picture from a description, or a voice reading a text. */
-type Mode = 'sound' | 'voice'
-
-function soundtrack(context: Context): EditStepRunner {
-  const modeOf = (call: StepCall) => call.settings['mode'] as Mode
-  const textOf = (call: StepCall) => (call.settings['text'] as string).trim()
-  const callOf = (call: StepCall): EngineCall => ({
-    task: modeOf(call) === 'voice' ? 'text-to-speech' : 'video-to-audio',
-    width: call.input.width,
-    height: call.input.height,
-    ...lengthOf(call),
-  })
+/**
+ * A step that puts on the video the sound one engine task makes, mixed over the video's own with 保留原声 on, else in its
+ * place. `blocker` says why a call cannot run yet, before any engine is asked.
+ */
+function sounding(
+  context: Context,
+  name: 'video-to-audio' | 'text-to-speech',
+  file: string,
+  ask: (call: StepCall) => TaskRequest,
+  blocker: (call: StepCall) => string | undefined = () => undefined,
+): EditStepRunner {
   return {
     plan(call) {
       const { width, height, duration } = call.input
       const output = { width, height, ...(duration === undefined ? {} : { duration }) }
-      if (modeOf(call) === 'voice' && !textOf(call)) return { blocker: '尚未填写要朗读的文字', output, calls: [] }
-      return { output, calls: [callOf(call)] }
+      const why = blocker(call)
+      if (why) return { blocker: why, output, calls: [] }
+      return { output, calls: [{ task: name, width, height, ...lengthOf(call) }] }
     },
     async run(call, ctx) {
       const f = await ffmpegOf(context)
-      const voice = modeOf(call) === 'voice'
-      const answer = voice
-        ? await ctx.engine('text-to-speech', { prompt: textOf(call) })
-        : await ctx.engine('video-to-audio', {
-            media: [call.input.path],
-            prompt: call.settings['prompt'] as string,
-            width: call.input.width,
-            height: call.input.height,
-            ...lengthOf(call),
-          })
+      const answer = await ctx.engine(name, ask(call))
       const video: Clip = { path: call.input.path, ...(await probe(f, call.input.path, ctx.signal)) }
-      const output = join(ctx.dir, voice ? 'voiced.mp4' : 'scored.mp4')
+      const output = join(ctx.dir, file)
       const keep = call.settings['keep'] as boolean
       const args = muxArgs({ video, sound: fileOf(answer, 'sound'), keep, output, encoders: await encoders(f, ctx.signal) })
       await encode(f, args, { duration: video.duration, signal: ctx.signal, progress: (fraction) => ctx.progress({ fraction }) })
@@ -192,10 +192,33 @@ function soundtrack(context: Context): EditStepRunner {
   }
 }
 
+/** 配乐: sound made for the picture, as a description says. */
+const soundtrack = (context: Context) =>
+  sounding(context, 'video-to-audio', 'scored.mp4', (call) => ({
+    media: [call.input.path],
+    prompt: call.settings['prompt'] as string,
+    width: call.input.width,
+    height: call.input.height,
+    ...lengthOf(call),
+  }))
+
+/** 配音: a voice reading a text. */
+function voiceover(context: Context): EditStepRunner {
+  const textOf = (call: StepCall) => (call.settings['text'] as string).trim()
+  return sounding(
+    context,
+    'text-to-speech',
+    'voiced.mp4',
+    (call) => ({ prompt: textOf(call) }),
+    (call) => (textOf(call) ? undefined : '尚未填写要朗读的文字'),
+  )
+}
+
 export function activate(context: PluginContext): void {
   context.editSteps.register('trim', trim(context))
   context.editSteps.register('interpolate', interpolate(context))
   context.editSteps.register('upscale', upscale(context))
   context.editSteps.register('extend', extend(context))
   context.editSteps.register('soundtrack', soundtrack(context))
+  context.editSteps.register('voiceover', voiceover(context))
 }

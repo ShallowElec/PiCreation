@@ -1,4 +1,4 @@
-// What 续写 and 配乐配音 do with FFmpeg to what an engine gave, against the FFmpeg on PATH, with a stand-in engine that
+// What 续写 and 配音 do with FFmpeg to what an engine gave, against the FFmpeg on PATH, with a stand-in engine that
 // answers with files made by ffmpeg. Run with `pnpm --filter @picreation/plugin-steps-video test:integration`; without
 // ffmpeg on PATH every test here is reported as skipped, with why.
 import assert from 'node:assert/strict'
@@ -38,7 +38,7 @@ for (const [name, keep, heard] of [
     // A silent voice, so what is heard is what was kept of the video's own tone.
     const voice = made('voice.wav', ['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '2'])
     const { ctx } = await context(answering('audio', voice))
-    const { outputs } = await runner('soundtrack').run(call(source, { mode: 'voice', prompt: '', text: '你好', keep }), ctx)
+    const { outputs } = await runner('voiceover').run(call(source, { text: '你好', keep }), ctx)
     const [video] = outputs
     assert.ok(Math.abs(video.duration - 4) <= 2 / FPS, `lasts ${video.duration} s`)
     const level = loudness(video.path)

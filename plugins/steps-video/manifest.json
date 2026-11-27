@@ -93,28 +93,36 @@
       },
       {
         "id": "soundtrack",
-        "name": "配乐配音",
-        "description": "按画面配上音效或音乐，或者朗读一段文字",
+        "name": "配乐",
+        "description": "按画面配上音效或音乐",
         "hue": 320,
         "version": 1,
         "media": ["video"],
-        "needs": [],
+        "needs": ["video-to-audio"],
         "settings": {
-          "mode": {
-            "type": "choice",
-            "title": "声音",
-            "options": [
-              { "value": "sound", "title": "音效/配乐" },
-              { "value": "voice", "title": "配音" }
-            ]
-          },
-          "prompt": { "type": "text", "title": "声音描述", "placeholder": "音效/配乐时使用，例如：海浪和远处的汽笛" },
-          "text": { "type": "text", "title": "朗读文字", "placeholder": "配音时朗读的文字" },
+          "prompt": { "type": "text", "title": "声音描述", "placeholder": "例如：海浪和远处的汽笛" },
           "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与新的声音混合；关闭则只留新的声音" }
         },
-        "defaults": { "mode": "sound", "prompt": "", "text": "", "keep": true },
+        "defaults": { "prompt": "", "keep": true },
         "agent": {
-          "description": "Give a video sound: effects or music that fit the picture, from a prompt (mode sound), or a voice reading the text (mode voice); mixed over the original sound when keep is on, else replacing it."
+          "description": "Give a video sound effects or music that fit the picture, as the prompt describes; mixed over the original sound when keep is on, else replacing it."
+        }
+      },
+      {
+        "id": "voiceover",
+        "name": "配音",
+        "description": "给视频配上一段朗读",
+        "hue": 350,
+        "version": 1,
+        "media": ["video"],
+        "needs": ["text-to-speech"],
+        "settings": {
+          "text": { "type": "text", "title": "朗读文字", "placeholder": "要朗读的文字" },
+          "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与朗读混合；关闭则只留朗读" }
+        },
+        "defaults": { "text": "", "keep": true },
+        "agent": {
+          "description": "Give a video a voice reading the text; mixed over the original sound when keep is on, else replacing it."
         }
       }
     ]

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import type { EditStepRunner, Made, PluginContext, RunSpec, StepCall, StepRunContext, TaskRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { activate } from './index.ts'
@@ -99,7 +100,16 @@ describe('剪切', () => {
   })
 })
 
-const sound = { mode: 'sound', prompt: '海浪', text: '', keep: true }
+const sound = { prompt: '海浪', keep: true }
+const voice = { text: '你好', keep: true }
+
+/** What the plugin's manifest says each step needs of the backends. */
+async function needs(): Promise<Map<string, string[]>> {
+  const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8')) as {
+    contributes: { editSteps: { id: string; needs: string[] }[] }
+  }
+  return new Map(manifest.contributes.editSteps.map((s) => [s.id, s.needs]))
+}
 
 describe('the steps on an engine', () => {
   it.each([
@@ -107,17 +117,29 @@ describe('the steps on an engine', () => {
     ['视频放大', 'upscale', { factor: 4 }, 'video-upscale', { width: 5120, height: 2880, duration: 4 }],
     ['续写', 'extend', { prompt: '', seconds: 5 }, 'video-extend', { width: 1280, height: 720, duration: 5 }],
     ['配乐', 'soundtrack', sound, 'video-to-audio', { width: 1280, height: 720, duration: 4 }],
-    ['配音', 'soundtrack', { ...sound, mode: 'voice', text: '你好' }, 'text-to-speech', { width: 1280, height: 720, duration: 4 }],
+    ['配音', 'voiceover', voice, 'text-to-speech', { width: 1280, height: 720, duration: 4 }],
   ])('%s plans its one engine call at the size and length the backends price', async (_, step, settings, task, size) => {
     const plan = await plugin().runner(step).plan(call(settings))
     expect(plan.calls).toEqual([{ task, ...size }])
     expect(plan.blocker).toBeUndefined()
   })
 
+  // The add menu dims a step whose `needs` no ready backend offers; one that needs less is offered where it cannot run.
+  it.each([
+    ['插帧', 'interpolate', { multiplier: 2 }],
+    ['视频放大', 'upscale', { factor: 2 }],
+    ['续写', 'extend', { prompt: '', seconds: 5 }],
+    ['配乐', 'soundtrack', sound],
+    ['配音', 'voiceover', voice],
+  ])('%s needs the task it plans', async (_, step, settings) => {
+    const plan = await plugin().runner(step).plan(call(settings))
+    expect((await needs()).get(step)).toEqual(plan.calls.map((c) => c.task))
+  })
+
   it('配音 without a text to read is blocked before it asks an engine', async () => {
     const plan = await plugin()
-      .runner('soundtrack')
-      .plan(call({ ...sound, mode: 'voice', text: '  ' }))
+      .runner('voiceover')
+      .plan(call({ ...voice, text: '  ' }))
     expect(plan).toMatchObject({ blocker: '尚未填写要朗读的文字', calls: [] })
   })
 
@@ -147,7 +169,7 @@ describe('the steps on an engine', () => {
       { duration: 9 },
     ],
     ['配乐', 'soundtrack', sound, 'video-to-audio', { kind: 'audio' }, { width: 1280, height: 720, duration: 4 }],
-    ['配音', 'soundtrack', { ...sound, mode: 'voice', text: '你好' }, 'text-to-speech', { kind: 'audio' }, { duration: 4 }],
+    ['配音', 'voiceover', voice, 'text-to-speech', { kind: 'audio' }, { duration: 4 }],
   ] as const)('%s asks its task once and returns a video of the expected length', async (_, step, settings, task, answer, expected) => {
     const { runner, videos } = plugin()
     const { ctx, asked } = context(videos, answer)
