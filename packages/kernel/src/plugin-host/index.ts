@@ -1,6 +1,6 @@
 // A plugin's process: activates the plugin's host entry, and answers the kernel's calls to the targets it registers
 // (`backend:<id>`, `library:<id>`, `editStep:<id>`, `exporter:<id>`, `importer:<id>`, `command:<id>`, `agentTool:<name>`,
-// `site:<id>`, `ui:<method>`) and to `gpu`, which every process has. The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
+// `site:<id>`, `component:<id>`, `ui:<method>`) and to `gpu`, which every process has. The kernel forks one per plugin with host code, with an IPC channel; see protocol.ts.
 import type {
   AgentToolHandler,
   Backend,
@@ -23,6 +23,7 @@ import type {
   ModelLibrary,
   PluginContext,
   PluginModule,
+  PluginRuntime,
   Progress,
   SiteHook,
   SiteOfferDraft,
@@ -317,6 +318,31 @@ function siteTarget(target: string, hook: SiteHook): TargetHandler {
   }
 }
 
+/**
+ * Target `component:<id>`: `system`, `ours`, `latest`, `unusable`, `install` (with `progress` reports of
+ * `{bytes, total}`) and `remove`. `latest` and `unusable` answer null for a runtime without them.
+ */
+function componentTarget(target: string, runtime: PluginRuntime): TargetHandler {
+  return async (method, _, { signal, progress }) => {
+    if (method === 'system') return runtime.system()
+    if (method === 'ours') return runtime.ours()
+    if (method === 'latest') return runtime.latest ? runtime.latest() : null
+    if (method === 'unusable') return runtime.unusable ? runtime.unusable() : null
+    if (method === 'install') {
+      await runtime.install({
+        signal,
+        progress: (bytes, total) => progress('progress', { bytes, ...(total === undefined ? {} : { total }) }),
+      })
+      return null
+    }
+    if (method === 'remove') {
+      await runtime.remove()
+      return null
+    }
+    throw unsupported(target, method)
+  }
+}
+
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
@@ -325,7 +351,17 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
     log: (message, level) => send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' ? level : 'info' }),
     dataDir: plugin.dataDir,
-    components: { need, env: componentsEnv },
+    components: {
+      need,
+      env: componentsEnv,
+      provide: (id, runtime) => {
+        if (!plugin.components.includes(id)) throw new Error(`component ${id} is not declared in the manifest`)
+        const target = `component:${id}`
+        if (targets.has(target)) throw new Error(`component ${id} is already provided`)
+        targets.set(target, componentTarget(target, runtime))
+        notify('components.provide', id)
+      },
+    },
     gpu: gpu.service,
     python: python.service,
     models: modelsFor(),

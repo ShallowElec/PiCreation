@@ -8,11 +8,39 @@ import type { CancelSignal } from './backend'
 import type { DownloadQueue, ModelLibrary } from './models'
 
 /**
- * Runtimes the app provides. `need` resolves to a path: `uv` and `python` to the program; the CUDA libraries to the
- * folder holding them: `cuda-<major>` cuBLAS (`libcublasLt.so.<major>` / `cublasLt64_<major>.dll`), `cudart-12` the
- * CUDA 12 runtime (`libcudart.so.12` / `cudart64_12.dll`), `cudnn-<major>` cuDNN 9 built for that CUDA major.
+ * A shared runtime, lower case letters, digits and dashes: one the app provides, or one a plugin declares under
+ * `components` and provides. `need` resolves to a path. The app's: `uv` and `python` to the program; the CUDA
+ * libraries to the folder holding them: `cuda-<major>` cuBLAS (`libcublasLt.so.<major>` / `cublasLt64_<major>.dll`),
+ * `cudart-12` the CUDA 12 runtime (`libcudart.so.12` / `cudart64_12.dll`), `cudnn-<major>` cuDNN 9 built for that
+ * CUDA major.
  */
-export type ComponentId = 'uv' | 'python' | 'cuda-12' | 'cuda-13' | 'cudart-12' | 'cudnn-12' | 'cudnn-13'
+export type ComponentId = string
+
+/** Where a runtime is, as a full path to the program or to the folder of a library, and its version when known. */
+export interface ComponentFound {
+  path: string
+  version?: string
+}
+
+/**
+ * A runtime a plugin provides to every plugin (`components.provide`): where it is found on the machine, where the
+ * plugin's own download of it is, and how to download and delete that, which the settings offer. Its name and purpose
+ * are the manifest's. The kernel calls each method in the plugin's process.
+ */
+export interface PluginRuntime {
+  /** Found on the machine, not downloaded by the plugin. */
+  system(): Promise<ComponentFound | null>
+  /** Downloaded by the plugin earlier, e.g. into its data folder. */
+  ours(): Promise<ComponentFound | null>
+  /** The newest version there is and its download size in bytes, when that can be known. */
+  latest?(): Promise<{ version: string; size: number } | null>
+  /** Downloads it (again, for an update), through `net`; `progress` shows in settings. */
+  install(job: { signal: CancelSignal; progress(bytes: number, total?: number): void }): Promise<void>
+  /** Deletes what `install` downloaded; never what `system` found. */
+  remove(): Promise<void>
+  /** Why it cannot be used on this machine at all, with a page to fix that, or null when it can. */
+  unusable?(): Promise<{ reason: string; link?: string } | null>
+}
 
 /** A GPU of the machine, as the kernel's one probe of the driver sees it. */
 export interface GpuDevice {
@@ -78,6 +106,11 @@ export interface PluginServices {
      * Windows), on top of the host's own environment.
      */
     env(ids: ComponentId[]): Promise<Record<string, string | undefined>>
+    /**
+     * Provides component `id`, which the manifest declares under `components`, to every plugin's `need` while this
+     * process runs; the app's own ids cannot be provided. Throws for an id the manifest does not declare.
+     */
+    provide(id: ComponentId, runtime: PluginRuntime): void
   }
   /** The machine's GPUs, and turns on them: local runtimes share one GPU, and each frees its memory when another needs it. */
   readonly gpu: {

@@ -58,7 +58,7 @@ async function hosted(source: string): Promise<{ host: PluginHost; said: string[
   await writeFile(entry, source)
   const said: string[] = []
   const plugin = { id: 'test.hub', entry, dataDir: dir, settings: {}, credentials: {}, env: [] }
-  const none = { backends: [], editSteps: [], exporters: [], importers: [], commands: [], agentTools: [] }
+  const none = { backends: [], editSteps: [], exporters: [], importers: [], commands: [], agentTools: [], components: [] }
   host = new PluginHost({ ...plugin, ...none }, 'Hub', {
     catalog: () => {},
     library: () => {},

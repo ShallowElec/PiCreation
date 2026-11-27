@@ -3,6 +3,7 @@ import { agentProviders } from './agentProviders'
 import { agentTools } from './agentTools'
 import { backends } from './backends'
 import { commands } from './commands'
+import { components } from './components'
 import { credentials } from './credentials'
 import { depthCards } from './depthCards'
 import { detailSections } from './detailSections'
@@ -27,6 +28,7 @@ export const KINDS = {
   agentTools,
   backends,
   commands,
+  components,
   credentials,
   depthCards,
   detailSections,

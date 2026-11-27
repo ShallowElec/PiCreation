@@ -347,7 +347,7 @@ class Launcher {
   async environment(spec: z.infer<typeof runSpecSchema>): Promise<Env> {
     let env: Env = { ...pluginEnvironment(this.#owner.env), ...(await this.#deps.net.env(spec.net ?? [])) }
     const components = spec.components ?? []
-    if (components.length) env = libraryEnv(await Promise.all(components.map((id) => this.#deps.components.need(id as ComponentId))), env)
+    if (components.length) env = libraryEnv(await Promise.all(components.map((id) => this.#deps.components.need(id))), env)
     return { ...env, ...spec.env }
   }
 
