@@ -11,6 +11,7 @@ import type { Grants } from '../permissions'
 import type { Session } from '../session'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import type { Scope as TokenScope } from '../shared/auth'
 import { readImage } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { Handles, resolveHandles } from './handles'
@@ -18,6 +19,17 @@ import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef
 
 /** How far a caller may go without the person: a read-only MCP token, one that may edit, one that may also spend. */
 export type Tier = 'read' | 'edit' | 'run'
+
+/** The scopes each tier needs, all of them: a token with fewer is of the tier below. */
+const TIERS: [Tier, TokenScope[]][] = [
+  ['run', ['view', 'edit', 'run']],
+  ['edit', ['view', 'edit']],
+  ['read', ['view']],
+]
+
+/** How far a caller with a token of `scopes` may go; null for one that may not even look at the project. */
+export const tierOf = (scopes: readonly TokenScope[]): Tier | null =>
+  TIERS.find(([, needs]) => needs.every((scope) => scopes.includes(scope)))?.[0] ?? null
 
 export interface Scope {
   audience: Audience

@@ -18,6 +18,13 @@ export const preferencesSchema = z.object({
   updateChannel: z.enum(['stable', 'nightly']),
   autoUpdate: z.boolean(),
   budget: z.object({ amount: z.number().positive(), currency: z.string().min(1) }).nullable(),
+  agent: z.object({
+    provider: z.string().min(1).nullable(),
+    model: z.string().min(1).nullable(),
+    effort: z.enum(['low', 'medium', 'high']),
+    // Models are priced in USD; a cap in another currency could never be reached, and a turn's model calls would have none.
+    turnCap: z.object({ amount: z.number().positive(), currency: z.literal('USD', '每轮的模型花费上限以美元计') }),
+  }),
 })
 
 /**
