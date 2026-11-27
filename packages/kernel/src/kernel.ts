@@ -340,7 +340,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args, options) => plugins.invoke(plugin, target, method, args, options),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
-  const providers = providerTools({ net: network, drafts: new Drafts() })
+  const providers = providerTools({ net: network, drafts: new Drafts(), ask: (request, signal) => asks.ask(request, signal) })
   tools.register(providers.readDocs)
   tools.register(providers.draftProvider)
   const plans = new Plans()

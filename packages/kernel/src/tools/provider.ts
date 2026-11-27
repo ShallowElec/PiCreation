@@ -11,6 +11,8 @@ import { isIP } from 'node:net'
 import { z } from 'zod'
 import { isPublicAddress } from '../net/address'
 import type { Net } from '../net/service'
+import type { AskAnswer, AskRequest } from '../shared/ask'
+import { KernelError } from '../shared/rpc'
 import { MAX_TEXT } from './dispatcher'
 import { htmlToText } from './docText'
 import type { ToolContext, ToolDef, ToolResult } from './registry'
@@ -52,6 +54,16 @@ const PAGE = MAX_TEXT - 1000
 const MAX_BYTES = 4 * 2 ** 20
 /** Pages whose text is kept for reading on, the newest; the first page is always read afresh. */
 const KEPT_PAGES = 4
+/** Tasks whose answers about hosts are kept, the newest; one older than these is asked again. */
+const KEPT_TASKS = 16
+
+/** Why a read did not go out, by how the question about its host ended. */
+const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
+  decline: 'The person declined.',
+  cancel: 'The question was cancelled.',
+  timeout: 'Nobody answered in time.',
+  unavailable: 'No page is open to ask the person.',
+}
 
 const TEXT = /^(text\/[\w.+-]+|application\/([\w.-]+\+)?(json|xml|yaml|x-yaml))$/
 const HTML = /^(text\/html|application\/xhtml\+xml)$/
@@ -281,21 +293,68 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
   return { draft: { definition: d, credentials: declared.data, hosts: [...hosts], docsUrl: args.docsUrl } }
 }
 
+type ReadContext = Pick<ToolContext, 'signal' | 'turn' | 'client'>
+
 export interface ProviderToolsOptions {
   net: Pick<Net, 'fetch'>
   drafts: Drafts
+  /** Asks the person at a page, as the dispatcher does. */
+  ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
 }
 
 /** `read_docs` and `draft_provider`. */
-export function providerTools({ net, drafts }: ProviderToolsOptions) {
+export function providerTools({ net, drafts, ask }: ProviderToolsOptions) {
   const kept = new Map<string, Read>()
+  /** Each task's hosts by how the question about them ends; an open one is shared by the reads that wait on it. */
+  const tasks = new Map<string, Map<string, Promise<AskAnswer['action']>>>()
 
-  async function read(url: string, signal: AbortSignal): Promise<Read | ToolResult> {
+  /**
+   * Whether the person lets the agent read from `url`'s host, asked once per host and task: a page the agent read may
+   * tell it to put project text into the address of another host, and asking for each new one shows the person every
+   * host the text could go to.
+   */
+  function allowed(url: URL, ctx: ReadContext): Promise<AskAnswer['action']> {
+    const hosts = ctx.turn === undefined ? new Map<string, Promise<AskAnswer['action']>>() : (tasks.get(ctx.turn) ?? new Map())
+    if (ctx.turn !== undefined) {
+      tasks.delete(ctx.turn)
+      tasks.set(ctx.turn, hosts)
+      const oldest = tasks.keys().next()
+      if (tasks.size > KEPT_TASKS && !oldest.done) tasks.delete(oldest.value)
+    }
+    const known = hosts.get(url.host)
+    if (known) return known
+    const answer = ask(
+      {
+        title: `Agent 要读取「${url.host}」上的文档`,
+        // The whole address, so the person sees what it would send.
+        details: [{ type: 'text', text: url.href }],
+        accept: '允许',
+        decline: '不允许',
+        origin: { kind: 'agent', label: 'Agent' },
+        ...(ctx.client === undefined ? {} : { client: ctx.client }),
+      },
+      ctx.signal,
+    ).then(({ action }) => action)
+    hosts.set(url.host, answer)
+    // A yes or a no is the person's answer for the rest of the task, so a page cannot have the agent ask until they give
+    // in; a question that ended without one is asked again.
+    void answer.then((action) => action === 'accept' || action === 'decline' || hosts.delete(url.host))
+    return answer
+  }
+
+  async function read(url: string, ctx: ReadContext): Promise<Read | ToolResult> {
     let response: Response
+    let refused: string | undefined
+    const beforeRequest = async (at: URL) => {
+      const action = await allowed(at, ctx)
+      if (action === 'accept') return
+      refused = `Nothing was read: reading from ${at.host} needs the person's yes. ${UNANSWERED[action]} Do not try again unless they ask for it.`
+      throw new KernelError('forbidden', refused)
+    }
     try {
-      response = await net.fetch(url, { publicOnly: true, signal })
+      response = await net.fetch(url, { publicOnly: true, signal: ctx.signal, beforeRequest })
     } catch (error) {
-      return failed(`Could not read ${url}: ${messageOf(error)}`)
+      return failed(refused ?? `Could not read ${url}: ${messageOf(error)}`)
     }
     const type = response.headers.get('content-type')?.toLowerCase() ?? ''
     const mime = type.split(';')[0]?.trim() ?? ''
@@ -328,8 +387,8 @@ export function providerTools({ net, drafts }: ProviderToolsOptions) {
       url: z.url().describe('The address of the page'),
       page: z.int().min(1).default(1).describe('Which part of the text, from 1'),
     }),
-    async run({ url, page }: { url: string; page: number }, ctx: Pick<ToolContext, 'signal'>): Promise<ToolResult> {
-      const got = (page > 1 && kept.get(url)) || (await read(url, ctx.signal))
+    async run({ url, page }: { url: string; page: number }, ctx: ReadContext): Promise<ToolResult> {
+      const got = (page > 1 && kept.get(url)) || (await read(url, ctx))
       if (!('pages' in got)) return got
       const { pages, cut } = got
       const text = pages[page - 1]
