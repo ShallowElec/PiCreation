@@ -2,18 +2,23 @@
  * The model sites in force: the site files the enabled plugins list under `contributes.sites`, read each time the
  * contributions index changes, and the offers the kernel made from them. A site is kept only when its plugin's `net`
  * capability allows its hosts, subdomains included, since every request and download of the site goes to them. A download names an offer's files by id, so
- * an offer is kept until it is downloaded from or goes stale.
+ * an offer is kept until it is downloaded from or goes stale. A site whose rule has `hook` makes its offers in its
+ * plugin's process (`siteHook`).
  */
 import { readFile } from 'node:fs/promises'
 import { allowsHost, readSite, type Site } from '@picreation/plugin-api'
 import type { Contributions } from '../contributions'
-import type { KitOffer } from './kit'
+import type { InvokeOptions } from '../pluginHost'
+import type { HookCall, KitOffer } from './kit'
 
 /** A site's rule and the plugin it comes from, whose credential signs its requests in. */
 export interface SiteEntry {
   plugin: string
   rule: Site
 }
+
+/** How long, in ms, a site's hook has to make an offer: a page waits for it, and a hook only maps answers it already has. */
+const HOOK_MS = 10_000
 
 /** How long, in ms, an offer can be downloaded from; past that the page is read again, as the site may have changed. */
 const OFFER_MS = 60 * 60 * 1000
@@ -82,6 +87,27 @@ export class SiteRegistry {
     for (const [id, { at }] of this.#offers) {
       if (at > stale) break
       this.#offers.delete(id)
+    }
+  }
+}
+
+/**
+ * The code hook of `entry`'s site, called in its plugin's process through `invoke` (PluginManager's); undefined for a
+ * site without one. It gets what the kit gives it, the answers, the page and the rule's draft, never the site's
+ * cookies or token. One that fails, or does not answer within HOOK_MS, makes no offer, and `log` hears why.
+ */
+export function siteHook(
+  { plugin, rule }: SiteEntry,
+  invoke: (plugin: string, target: string, method: string, args: unknown[], options: InvokeOptions) => Promise<unknown>,
+  log: (problem: string) => void,
+): HookCall | undefined {
+  if (!rule.hook) return undefined
+  return async (...args) => {
+    try {
+      return await invoke(plugin, `site:${rule.id}`, 'offer', args, { timeoutMs: HOOK_MS })
+    } catch (error) {
+      log(`site ${rule.id}: the hook made no offer: ${error instanceof Error ? error.message : String(error)}`)
+      return null
     }
   }
 }

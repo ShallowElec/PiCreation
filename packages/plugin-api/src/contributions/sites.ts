@@ -159,7 +159,7 @@ const page = z.strictObject({
   except: z.record(z.string(), z.array(z.string())).optional(),
   requests: z.record(name, request).optional(),
   let: z.record(name, binding).optional(),
-  /** What the page offers; a page without one has `capture` instead. */
+  /** What the page offers; a page without one has `capture` instead, or, on a site with a hook, leaves the offer to it. */
   offer: offer.optional(),
   /**
    * For a site with no API that describes a model: the page has no requests and no offer, and a download the site
@@ -261,6 +261,12 @@ const siteSchema = z
     updates: lookup.extend({ version: template }).optional(),
     /** Finds the page of a model an example picture was made with, by the resource's `ref`. */
     resolve: lookup.optional(),
+    /**
+     * The plugin's host code makes each page's offer from its answers and what its `offer` maps them to
+     * (`context.sites.hook`, plugin-api's sites.ts), for a site whose answers the mapping cannot say; the kit checks
+     * what the hook makes as it checks a mapped offer.
+     */
+    hook: z.boolean().optional(),
   })
   .superRefine((site, ctx) => {
     const problem = (message: string, ...at: (string | number)[]) => ctx.addIssue({ code: 'custom', message, path: at })
@@ -278,8 +284,13 @@ const siteSchema = z
     site.pages.forEach((page, i) => {
       steps(page, 'pages', i)
       const capture = page.capture === true
-      if (capture === (page.offer !== undefined) || (capture && (page.requests || page.let)))
-        problem('a page has an offer, or capture with no requests and no bindings', 'pages', i)
+      const offers = page.offer !== undefined || (site.hook === true && !capture)
+      if (capture === offers || (capture && (page.requests || page.let)))
+        problem(
+          'a page has an offer, or capture with no requests and no bindings; only a site with a hook may leave a page with neither',
+          'pages',
+          i,
+        )
       if (capture && !site.downloads?.length) problem('a site with a capture page names its downloads', 'downloads')
     })
     if (site.identify) steps(site.identify, 'identify')
