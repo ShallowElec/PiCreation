@@ -342,6 +342,7 @@ describe('PluginManager', () => {
     const pid = await pidOf(calls)
     await expect(calls.check('a', REQUEST, {})).rejects.toThrow('插件进程意外退出，正在重启')
     expect(states()).toEqual({ 'test.a': 'crashed', 'test.b': 'active' })
+    expect(plugins?.info().plugins.find((p) => p.id === 'test.a')?.restartIn).toBe(1_000)
     vi.advanceTimersByTime(1_000)
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     expect(await pidOf(calls)).toBe(pid)
@@ -617,6 +618,8 @@ export function activate(context) {
 
     it('unlisted installs need the startup flag', async () => {
       const { plugins } = await start({})
+      // The page offers none without it.
+      expect(plugins.info().allowsUnlisted).toBe(false)
       await expect(plugins.install(await source('1.0.0', NET))).rejects.toThrow('只能从插件目录安装')
       await expect(access(join(dir, 'data', 'installed-plugins'))).rejects.toMatchObject({ code: 'ENOENT' })
     })

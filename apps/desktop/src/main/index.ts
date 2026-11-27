@@ -137,8 +137,10 @@ async function startKernel(token: string): Promise<number> {
     ...(process.env['PICREATION_ALLOW_UNLISTED_PLUGINS'] === '1' ? ['--allow-unlisted-plugins'] : []),
     // Likewise, so neither the page nor a plugin can loosen what plugins' processes may touch.
     ...(process.env['PICREATION_PLUGIN_PERMISSIONS'] ? ['--plugin-permissions', process.env['PICREATION_PLUGIN_PERMISSIONS']] : []),
-    // Tests read their own catalog, not the published one.
+    // Tests read their own catalog, not the published one,
     ...(process.env['PICREATION_PLUGIN_CATALOG'] ? ['--plugin-catalog', process.env['PICREATION_PLUGIN_CATALOG']] : []),
+    // and check it with their own key.
+    ...(process.env['PICREATION_PLUGIN_CATALOG_KEY'] ? ['--plugin-catalog-key', process.env['PICREATION_PLUGIN_CATALOG_KEY']] : []),
     ...(backend ? ['--backend', backend] : []),
     // Tests run the agent on a scripted model, as they run pictures on the fake backend.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),

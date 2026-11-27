@@ -92,7 +92,7 @@ const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM
  * Where a test's kernel reads the plugin catalog: a file in its home that is not there unless the test writes it, so no
  * test asks the published catalog on the network.
  */
-const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
+export const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
 
 /**
  * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.

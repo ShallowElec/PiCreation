@@ -22,6 +22,7 @@ const plugin = (id: string, name: string, enabled: boolean, state: PluginInfo['s
   settings: [],
   credentials: [],
   processes: [],
+  capabilities: [],
 })
 const app = [declared('picreation.app', 'image', '图'), declared('picreation.app', 'frame', '分组')]
 

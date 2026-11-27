@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { catalogOffer, installFromCatalog, type CatalogOffer } from './plugins'
+import { catalogOffer, installFromCatalog, updateFromCatalog, type CatalogOffer } from './plugins'
 
 // The page in the desktop app, whose preload set the shell before the page's modules read it at import.
 const consentPlugin = vi.hoisted(() => {
@@ -40,6 +40,7 @@ const plugin = (id: string, state: PluginInfo['state']): PluginInfo => ({
   settings: [],
   credentials: [],
   processes: [],
+  capabilities: [],
 })
 
 const storeWith = (plugins: PluginInfo[] = []) => {
@@ -84,7 +85,7 @@ it('a card installs its plugin from the catalog and shows it as installing until
   answer('便签本')
   await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已安装「便签本」'))
   expect(store.state.installing.has('someone.notes')).toBe(true)
-  store.set({ plugins: { plugins: [plugin('someone.notes', 'active')], problems: [] } })
+  store.set({ plugins: { plugins: [plugin('someone.notes', 'active')], problems: [], allowsUnlisted: false } })
   await installing
   expect(store.state.installing.has('someone.notes')).toBe(false)
   expect(consentPlugin).not.toHaveBeenCalled()
@@ -98,7 +99,22 @@ it('a plugin installed from a card that waits for consent is asked about at once
   // The kernel's broadcast of its plugins may come after its answer.
   await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已安装「便签本」'))
   expect(consentPlugin).not.toHaveBeenCalled()
-  store.set({ plugins: { plugins: [plugin('someone.notes', 'needs-consent')], problems: [] } })
+  store.set({ plugins: { plugins: [plugin('someone.notes', 'needs-consent')], problems: [], allowsUnlisted: false } })
   await installing
+  expect(consentPlugin).toHaveBeenCalledWith('someone.notes')
+})
+
+it('an update that asks for more is asked about once the page lists the new version, whatever the old one did', async () => {
+  vi.spyOn(api, 'updatePlugin').mockResolvedValue('便签本')
+  const store = storeWith([plugin('someone.notes', 'active')])
+
+  const updating = updateFromCatalog(store, { id: 'someone.notes', version: '2.0.0' })
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已将「便签本」更新到 v2.0.0'))
+  // The page still lists the old version, which ran without asking.
+  expect(store.state.installing.has('someone.notes')).toBe(true)
+  const updated = { ...plugin('someone.notes', 'needs-consent'), version: '2.0.0' }
+  store.set({ plugins: { plugins: [updated], problems: [], allowsUnlisted: false } })
+  await updating
+  expect(store.state.installing.has('someone.notes')).toBe(false)
   expect(consentPlugin).toHaveBeenCalledWith('someone.notes')
 })
