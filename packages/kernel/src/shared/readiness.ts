@@ -1,65 +1,87 @@
 /**
- * Whether a recipe can run here, and if not, what it lacks: model files the library does not have yet, and the plugin
- * whose backend made it when that plugin is not installed or turned off. Each need is something the user can fetch,
- * install or turn on, so a picture brought in from elsewhere says what it takes instead of failing when it runs.
+ * Whether a recipe can run here, and if not, what it lacks: model files no backend offers yet, and the plugin whose
+ * backend made it when that plugin is not installed, turned off or not running. Each need says what gets it, so a
+ * picture brought in from elsewhere says what it takes instead of failing when it runs.
  */
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
 import type { PluginInfo } from './api'
-import { applyRefs, resolveRefs } from './refs'
+import { applyRefs, libraryFile, resolveRefs } from './refs'
 import type { Offering, Provenance, Recipe } from './image'
 
-export type Need =
-  /** A file the recipe names that no backend here offers; its hashes, when known, find it on a site. */
-  | { kind: ModelRef['kind']; ref: ModelRef }
-  /** The plugin whose backend made the picture; `installed` tells turning it on from installing it. */
-  | { kind: 'plugin'; id: string; name: string; installed: boolean }
+export type Need = FileNeed | PluginNeed
 
-export type Readiness = { ready: true } | { needs: Need[] }
+/**
+ * A file the recipe names that it does not use yet. `here` is `offered` when a backend here offers it, for the recipe
+ * to take; `library` when the library has the file but no running backend offers it, so it is not fetched again;
+ * `none` when only a site may have it, found by its hashes.
+ */
+type FileNeed = { kind: ModelRef['kind']; ref: ModelRef; here: 'offered' | 'library' | 'none' }
+/** The plugin whose backend made the picture, as it is on this machine: `missing` when it is not installed. */
+type PluginNeed = {
+  kind: 'plugin'
+  id: string
+  name: string
+  state: Exclude<PluginInfo['state'], 'starting' | 'active' | 'idle'> | 'missing'
+}
+
+/** The recipe's fields that take the files a backend here offers. */
+type Fill = Pick<Recipe, 'model' | 'loras' | 'vae' | 'refs'>
+
+/**
+ * `checking` while a plugin starts, as its backend may be about to offer what the recipe names; `fill` is the recipe
+ * with the `offered` needs put in place. Null when the recipe names no model, as when no backend offers any.
+ */
+export type Readiness = { ready: true } | { checking: true } | { needs: Need[]; fill?: Fill } | null
+
+type PluginState = Pick<PluginInfo, 'id' | 'name' | 'enabled' | 'state'>
 
 const offered = (info: Offering, model: string) => info.models.some((m) => m.id === model)
 
-/**
- * The refs that still stand for something the recipe lacks. A model ref counts only while no backend offers the
- * recipe's model: a model picked since the picture came in replaces the one its file named.
- */
-const pending = (recipe: Recipe, info: Offering) => recipe.refs.filter((r) => r.kind !== 'model' || !offered(info, recipe.model))
+/** Plugin `id` when it is not there to run its backend; `starting` while it may yet. */
+function pluginNeed(id: string, plugins: readonly PluginState[]): PluginNeed | 'starting' | undefined {
+  const plugin = plugins.find((p) => p.id === id)
+  const state = !plugin ? 'missing' : !plugin.enabled ? 'off' : plugin.state
+  if (state === 'starting') return state
+  if (state === 'active' || state === 'idle') return undefined
+  return { kind: 'plugin', id, name: plugin?.name ?? id, state }
+}
 
 /**
  * What `recipe` lacks to run with the backends of `info`, the library's `models` and the `plugins` on this machine.
- * `made` is how the picture was made, when it was made here or carries PiCreation's own record: its backend's plugin
- * missing or turned off is the one need for its model, since installing or turning it on brings the model back.
+ * `made` is how the picture was made, when it was made here: a model no backend offers stands for the file it used,
+ * or for its backend's plugin while that plugin cannot run, since getting it running brings the model back.
  */
 export function readiness(
   recipe: Recipe,
   info: Offering,
   models: ModelEntry[],
-  plugins: readonly Pick<PluginInfo, 'id' | 'name' | 'enabled'>[],
+  plugins: readonly PluginState[],
   made?: Provenance,
 ): Readiness {
-  const refs = pending(recipe, info)
-  const needs: Need[] = resolveRefs(refs, info, models).unresolved.map((ref) => ({ kind: ref.kind, ref }))
-  if (!offered(info, recipe.model) && !refs.some((r) => r.kind === 'model')) {
-    const used = made?.models.find((m) => m.kind === 'model' && m.id === recipe.model)
-    const owner = used ? made?.backend.plugin : undefined
-    const plugin = plugins.find((p) => p.id === owner)
-    if (owner && !plugin?.enabled) {
-      needs.unshift({ kind: 'plugin', id: owner, name: plugin?.name ?? owner, installed: !!plugin })
-    } else {
-      needs.unshift({
-        kind: 'model',
-        ref: { kind: 'model', name: used?.name ?? recipe.model, ...(used?.sha256 ? { sha256: used.sha256 } : {}) },
-      })
-    }
+  const lacking = recipe.model !== '' && !offered(info, recipe.model)
+  // A model ref counts only while no backend offers the recipe's model: a model picked since replaces the one it named.
+  const refs = recipe.refs.filter((r) => r.kind !== 'model' || lacking)
+  const used =
+    lacking && !refs.some((r) => r.kind === 'model') ? made?.models.find((m) => m.kind === 'model' && m.id === recipe.model) : undefined
+  const owner = used && made ? pluginNeed(made.backend.plugin, plugins) : undefined
+  if (owner === 'starting') return { checking: true }
+  if (lacking && !owner && !refs.some((r) => r.kind === 'model')) {
+    refs.unshift({ kind: 'model', name: used?.name ?? recipe.model, ...(used?.sha256 ? { sha256: used.sha256 } : {}) })
   }
-  return needs.length ? { needs } : { ready: true }
-}
-
-/**
- * `recipe` with the refs a choice here now answers to put in place, as when the picture came in; null when none does.
- * For a recipe whose missing files have since landed in the library.
- */
-export function filledRecipe(recipe: Recipe, info: Offering, models: ModelEntry[]): Recipe | null {
-  const refs = pending(recipe, info)
+  const { unresolved } = resolveRefs(refs, info, models, recipe.model)
+  const files = refs.map((ref): FileNeed => ({
+    kind: ref.kind,
+    ref,
+    here: !unresolved.includes(ref) ? 'offered' : libraryFile(ref, models) ? 'library' : 'none',
+  }))
+  // Until every plugin has started, a file no backend offers yet may be one a backend is about to.
+  if (plugins.some((p) => p.state === 'starting') && files.some((f) => f.here !== 'offered')) return { checking: true }
+  const needs: Need[] = owner ? [owner, ...files] : files
+  if (!needs.length) return recipe.model ? { ready: true } : null
+  if (!files.some((f) => f.here === 'offered')) return { needs }
   const filled = applyRefs({ ...recipe, refs }, info, models)
-  return filled.refs.length < refs.length ? filled : null
+  // The recipe keeps the refs it had that are still not in place; the file a picture made here used never was one.
+  const kept = recipe.refs.filter((r) => !refs.includes(r) || filled.refs.includes(r))
+  const fill = { model: filled.model, loras: filled.loras, vae: filled.vae, refs: kept }
+  return { needs, fill }
 }
