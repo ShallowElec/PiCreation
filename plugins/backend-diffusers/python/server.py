@@ -170,6 +170,8 @@ class Loaded:
     key = None
     pipe = None
     scheduler = None
+    # The guider the folder's config made, for the pipelines guided by one (HunyuanVideo-1.5); each run copies it.
+    guider = None
     # The LoRAs loaded into the pipeline, by path, with the adapter name each has there, and the names given so far.
     loras = {}
     adapters = 0
@@ -199,7 +201,7 @@ def tidy():
 
 
 def unload():
-    loaded.key = loaded.pipe = loaded.scheduler = loaded.placed = None
+    loaded.key = loaded.pipe = loaded.scheduler = loaded.guider = loaded.placed = None
     loaded.loras = {}
     loaded.embeddings = {}
     # An offloaded pipeline is held in cycles by its hooks; only a collection frees its memory.
@@ -385,6 +387,7 @@ def load(model, rid, vram="auto"):
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         raise Failure("model", str(error)) from error
     loaded.key, loaded.pipe, loaded.scheduler = key, pipe, getattr(pipe, "scheduler", None)
+    loaded.guider = getattr(pipe, "guider", None)
     return pipe
 
 
@@ -599,6 +602,9 @@ def generate_video(rid, p):
 
     scheduler.step = step
     pipe.scheduler = scheduler
+    # HunyuanVideo-1.5 takes no `guidance_scale`: its guider holds the scale, which the recipe's CFG sets for this run.
+    if loaded.guider is not None:
+        pipe.guider = loaded.guider.new(guidance_scale=p["cfg"])
     first, last = (Image.open(p[k]).convert("RGB") if p.get(k) else None for k in ("first", "last"))
     args = {
         "prompt": p["prompt"],
