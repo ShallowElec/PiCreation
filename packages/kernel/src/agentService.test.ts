@@ -28,7 +28,7 @@ const backends: SessionBackends = {
   runner: () => ({ generate: unused, edit: unused, passes: unused }),
   check: unused,
   priced: () => false,
-  checkEdit: unused,
+  steps: { check: unused, run: unused, contribution: unused },
   newRecipe: unused,
   provenance: () => undefined,
   embed: unused,
