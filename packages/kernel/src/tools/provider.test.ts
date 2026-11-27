@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Health } from '../net/health'
 import { compile } from '../net/mirrors'
 import { Net } from '../net/service'
+import type { AskAnswer, AskRequest } from '../shared/ask'
 import { DEFAULT_NET } from '../workspace'
 import { Handles } from './handles'
 import { Drafts, providerTools } from './provider'
@@ -10,12 +11,18 @@ import { ToolRegistry } from './registry'
 /** Where each host name leads; the fake fetch answers by URL. */
 const DNS: Record<string, string[]> = {
   'docs.pix.example': ['93.184.215.14'],
+  'api.other.example': ['93.184.215.15'],
   'inside.pix.example': ['10.0.0.5'],
 }
 
-function setup(pages: Record<string, () => Response>) {
+type Action = AskAnswer['action']
+
+/** The tools over a fake internet of `pages`, where the person answers each question about a host by `answer`. */
+function setup(pages: Record<string, () => Response>, answer: (host: string) => Action | Promise<Action> = () => 'accept') {
   const asked: string[] = []
-  const fetcher: typeof fetch = async (input) => {
+  const questions: AskRequest[] = []
+  const fetcher: typeof fetch = async (input, init) => {
+    init?.signal?.throwIfAborted()
     const url = String(input instanceof Request ? input.url : input)
     asked.push(url)
     return pages[url]?.() ?? new Response('', { status: 404 })
@@ -34,15 +41,95 @@ function setup(pages: Record<string, () => Response>) {
     },
   })
   const drafts = new Drafts()
-  const tools = providerTools({ net, drafts })
+  const ask = async (request: AskRequest): Promise<AskAnswer> => {
+    questions.push(request)
+    const action = await answer(/「(.*)」/.exec(request.title)?.[1] ?? '')
+    return action === 'accept' ? { action, values: {} } : { action }
+  }
+  const tools = providerTools({ net, drafts, ask })
   const handles = new Handles()
   const signal = new AbortController().signal
-  const read = (args: unknown) => tools.readDocs.run(tools.readDocs.input.parse(args), { signal })
+  const read = (args: unknown, turn = 't1') => tools.readDocs.run(tools.readDocs.input.parse(args), { signal, turn, client: 'tab-1' })
   const draft = (args: unknown) => tools.draftProvider.run(tools.draftProvider.input.parse(args), { handles })
-  return { asked, read, draft, drafts, handles, tools, health }
+  return { asked, questions, read, draft, drafts, handles, tools, health }
 }
 
 const html = (body: string) => () => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+
+const API = 'https://docs.pix.example/api'
+const IMAGES = 'https://docs.pix.example/images'
+const OUT = 'https://docs.pix.example/out'
+const ELSEWHERE = 'https://api.other.example/docs'
+const PAGES = {
+  [API]: html('<p>API</p>'),
+  [IMAGES]: html('<p>Images</p>'),
+  [OUT]: () => new Response(null, { status: 302, headers: { location: ELSEWHERE } }),
+  [ELSEWHERE]: html('<p>Elsewhere</p>'),
+}
+
+describe('read_docs asks the person once per host and task', () => {
+  it.each([
+    ['the first page on a host', [[API, 't1']], ['docs.pix.example']],
+    [
+      'a second page on that host in the same task, once',
+      [
+        [API, 't1'],
+        [IMAGES, 't1'],
+      ],
+      ['docs.pix.example'],
+    ],
+    [
+      'the same host in another task, again',
+      [
+        [API, 't1'],
+        [API, 't2'],
+      ],
+      ['docs.pix.example', 'docs.pix.example'],
+    ],
+    ['a redirect to another host, for that host too', [[OUT, 't1']], ['docs.pix.example', 'api.other.example']],
+  ])('before reading %s', async (_, reads, hosts) => {
+    const { read, questions } = setup(PAGES)
+    for (const [url, turn] of reads) expect((await read({ url }, turn)).isError).toBeUndefined()
+    expect(questions.map((q) => q.title)).toEqual(hosts.map((host) => `Agent 要读取「${host}」上的文档`))
+    expect(questions.every((q) => q.client === 'tab-1' && q.danger === undefined)).toBe(true)
+  })
+
+  it.each([
+    ['a page on a host the person declined', API, 'docs.pix.example'],
+    ['a redirect to a host the person declined', OUT, 'api.other.example'],
+  ])('fetches nothing from %s and says they declined', async (_, url, declined) => {
+    const { read, asked } = setup(PAGES, (host) => (host === declined ? 'decline' : 'accept'))
+    const result = await read({ url })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain(`reading from ${declined} needs the person's yes. The person declined.`)
+    expect(asked.filter((u) => new URL(u).host === declined)).toEqual([])
+  })
+
+  it('asks once for reads of a new host that run at the same time', async () => {
+    vi.useFakeTimers()
+    try {
+      const { read, questions } = setup(PAGES, () => new Promise((resolve) => setTimeout(() => resolve('accept'), 1000)))
+      const both = Promise.all([read({ url: API }), read({ url: IMAGES })])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect((await both).map((r) => r.isError)).toEqual([undefined, undefined])
+      expect(questions).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not count the time the person takes to answer against the read', async () => {
+    vi.useFakeTimers()
+    try {
+      const { read } = setup(PAGES, () => new Promise((resolve) => setTimeout(() => resolve('accept'), 60_000)))
+      const result = read({ url: API })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect((await result).isError).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
 
 describe('read_docs', () => {
   it.each([

@@ -70,6 +70,13 @@ export interface NetFetchInit {
    * before it is asked.
    */
   publicOnly?: boolean
+  /**
+   * Called before each request goes out, the first and every redirect hop, before its host is even resolved, since a
+   * lookup already tells the name's DNS server what is in the name. A KernelError it throws ends the fetch, as a refused
+   * address does. Its time does not count toward `timeoutMs`, which starts again once it returns: it may wait on the
+   * person.
+   */
+  beforeRequest?(url: URL): Promise<void>
 }
 
 export interface NetDeps {
@@ -210,12 +217,30 @@ export class Net {
    * health record's order until one answers ok. When none does, the first answer comes back, else the last error.
    */
   async fetch(url: string, init: NetFetchInit = {}): Promise<Response> {
-    const { mirrors = false, publicOnly = false, timeoutMs = FETCH_TIMEOUT, signal, headers, method, body } = init
-    const timeout = AbortSignal.timeout(timeoutMs)
-    const abort = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const { mirrors = false, publicOnly = false, timeoutMs = FETCH_TIMEOUT, signal, headers, method, body, beforeRequest } = init
+    const timeout = new AbortController()
+    let clock: ReturnType<typeof setTimeout> | undefined
+    const start = () => {
+      // Unref'd, as the timeout covers the body too and so outlives this call; it must not keep the kernel up.
+      clock = setTimeout(() => timeout.abort(new DOMException('The operation timed out.', 'TimeoutError')), timeoutMs).unref()
+    }
+    start()
+    const abort = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal
     const scoped = headers && { [new URL(url).origin]: headers }
     const sources = await this.#sources([url], scoped, { checked: true }, mirrors ? undefined : ORIGIN_ONLY)
     const route = await this.#health.route([...sources.keys()], {}, abort)
+    const base = publicOnly ? this.#publicFetch : this.#fetch
+    const fetcher: typeof fetch = beforeRequest
+      ? async (input, hop) => {
+          clearTimeout(clock)
+          try {
+            await beforeRequest(new URL(input instanceof Request ? input.url : input))
+          } finally {
+            start()
+          }
+          return base(input, hop)
+        }
+      : base
     const tried = new Set<Source>()
     let answer: Response | undefined
     let error: unknown
@@ -227,7 +252,7 @@ export class Net {
           source.url,
           { signal: abort, ...(method ? { method } : {}), ...(body !== undefined ? { body } : {}) },
           source.headers,
-          publicOnly ? this.#publicFetch : this.#fetch,
+          fetcher,
         )
         route.report({ source, ok: response.ok, bytes: 0, ms: this.#now() - started, status: response.status })
         if (response.ok) {
