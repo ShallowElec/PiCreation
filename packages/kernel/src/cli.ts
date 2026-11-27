@@ -2,7 +2,8 @@
  * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
  * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
  * `--data`, `picreation-kernel pair …` makes a code a device pairs with, and `picreation-kernel plugins consent …`
- * allows an installed plugin to run, all through its admin channel.
+ * allows an installed plugin to run, all through its admin channel. `picreation-kernel mcp` is an external agent's MCP
+ * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`).
  *
  * `--host` and `--port` are where the kernel always listens; turning on remote access through the admin channel adds a
  * second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
@@ -20,6 +21,7 @@ import { version } from '../package.json'
 import { adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 
 /** What the kernel tells the shell that started it. */
@@ -37,6 +39,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel plugins consent --data <dir> <id>
+picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
 
 HTTPS with Tailscale, either way:
   tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
@@ -53,8 +56,24 @@ async function ask(question: string): Promise<string> {
   }
 }
 
-const subcommands = { tokens: tokensCommand, pair: pairCommand, plugins: pluginsCommand }
 const named = process.argv[2]
+if (named === 'mcp') {
+  try {
+    await mcpCommand(process.argv.slice(3), process.env, {
+      input: stdin,
+      print: (line) => stdout.write(`${line}\n`),
+      log: (line) => console.error(line),
+    })
+    // Exiting drops what a pipe has not taken yet, which can be the last answer.
+    await new Promise((resolve) => stdout.write('', resolve))
+    process.exit(0)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
+
+const subcommands = { tokens: tokensCommand, pair: pairCommand, plugins: pluginsCommand }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
@@ -103,6 +122,7 @@ const secret = adminSecret()
 let kernel: Kernel
 let server: Server
 let unpublish: () => Promise<void>
+let unpublishMcp: () => Promise<void>
 try {
   kernel = await createKernel({
     dataDir,
@@ -128,6 +148,7 @@ try {
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
   })
   unpublish = await publishAdmin(dataDir, server.port, tls !== null, secret)
+  unpublishMcp = await publishMcp(dataDir, new URL('mcp', server.url).href)
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
@@ -143,6 +164,7 @@ let stopping = false
 async function stop(): Promise<void> {
   if (stopping) return
   stopping = true
+  await unpublishMcp()
   await unpublish()
   await server.close()
   await kernel.close()
