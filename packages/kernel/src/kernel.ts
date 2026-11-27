@@ -377,7 +377,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const spend = new SpendGate({
     session: current,
     budget: () => preferences().budget,
-    ask: (request, via) => asks.ask(request, undefined, via),
+    ask: (request, signal, via) => asks.ask(request, signal, via),
   })
   const tools = new ToolRegistry()
   const pluginTools = new PluginTools({

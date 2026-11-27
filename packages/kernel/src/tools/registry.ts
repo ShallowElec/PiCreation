@@ -49,7 +49,7 @@ export interface ToolContext extends CallerContext {
    * Starts runs through the budget gate as the caller, in its turn, weighed against its allowance; only a `run` call
    * may. Refuses with the reason when the person says no.
    */
-  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn' | 'via'>): Promise<{ grant?: string }>
+  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn' | 'via' | 'signal'>): Promise<{ grant?: string }>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
 }

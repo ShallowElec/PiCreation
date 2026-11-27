@@ -157,16 +157,17 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     session: () => session,
     grants,
     plans,
-    spend: new SpendGate({ session: () => spending, budget: () => null, ask: (request, way) => ask(request, undefined, way) }),
+    spend: new SpendGate({ session: () => spending, budget: () => null, ask }),
     ask,
     error: (message) => errors.push(message),
     newId: unused,
   })
+  const stop = new AbortController()
   const caller = {
     actor: 'agent:a' as Actor,
     turn: 't1',
     client: 'tab',
-    signal: new AbortController().signal,
+    signal: stop.signal,
     progress: () => undefined,
     ...(via ? { via } : {}),
   }
@@ -177,7 +178,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   // The model knows the pictures by the handles a read tool gave it.
   await call('look', {})
   ran.length = 0
-  return { a, b, call, ran, asked, started, errors, registry }
+  return { a, b, call, ran, asked, started, errors, registry, stop, asks }
 }
 
 describe('Dispatcher', () => {
@@ -247,6 +248,21 @@ describe('Dispatcher', () => {
       })
     },
   )
+
+  it('withdraws the question about a run past the allowance once its caller gives up, and starts nothing', async () => {
+    let reached!: () => void
+    const asking = new Promise<void>((resolve) => (reached = resolve))
+    const { call, ran, started, stop, asks } = await setup('accept', 2, () => {
+      reached()
+      return new Promise<never>(() => undefined)
+    })
+    const result = call('make', { items: ['p1'] })
+    await asking
+    stop.abort()
+    expect(asks.pending()).toEqual([])
+    expect(await result).toMatchObject({ isError: true })
+    expect({ ran, started }).toEqual({ ran: [], started: [] })
+  })
 
   it('with no page, deletes once the person agrees the caller’s way', async () => {
     const { a, call } = await setup('accept', 0.5, () => Promise.resolve({ action: 'accept', values: {} }))
