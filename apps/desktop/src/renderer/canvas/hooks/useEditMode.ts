@@ -14,7 +14,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import type { Store } from '../../store'
 import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
-import { moveStep, padOf, type StepKinds } from '../EditLayer'
+import { editable, moveStep, padOf, type StepKinds } from '../EditLayer'
 import { besides } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import type { Picture } from '../layers/NodesLayer'
@@ -107,16 +107,20 @@ export function useEditMode(m: EditMode) {
     },
     [store, view],
   )
-  /** Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline. */
+  /**
+   * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline; nothing
+   * for one no step can edit.
+   */
   const enterEdit = useCallback(
     (id: string) => {
-      const rect = itemsRef.current.get(id)?.rect
-      if (!rect) return
+      const item = itemsRef.current.get(id)
+      if (!item || !editable(item.p, steps)) return
+      const { rect } = item
       setSelection(new Set([id]))
       setEditing({ node: id, step: null, held: false, back: view.camera })
       view.glide(fitInto(rect, editArea(view.viewport)), 420)
     },
-    [view, itemsRef, setSelection, setEditing],
+    [view, itemsRef, setSelection, setEditing, steps],
   )
   const exitEdit = useCallback(() => {
     const e = editingRef.current

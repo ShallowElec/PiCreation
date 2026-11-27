@@ -219,7 +219,7 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
-/** What a result is; an edit step's output is always a picture. */
+/** What a result or an edit step's output is: a picture unless it says otherwise. */
 export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
 
 /** The picture a result shows when small or still: itself, a video's poster, nothing for sound. */

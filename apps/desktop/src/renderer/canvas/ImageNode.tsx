@@ -10,7 +10,6 @@ import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import {
-  currentResult,
   isStale,
   shownResult,
   roleName,
@@ -18,7 +17,6 @@ import {
   stillOf,
   type Freshness,
   type ImageParams,
-  type Result,
   type Role,
 } from '@picreation/kernel/shared/image'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
@@ -26,6 +24,7 @@ import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { duration } from '../motion'
 import { LAYER_WIDTH, type Rect } from './camera'
+import type { Frame } from './EditLayer'
 import { STATUS_GAP } from './geometry'
 import type { Lod } from './lod'
 import type { Pulse } from './view'
@@ -73,8 +72,8 @@ interface Props {
   zoom: number
   /** How much of it is drawn for its size on screen. */
   lod: Lod
-  /** Edited on its own: the state of the picture its timeline shows, instead of its current result. */
-  show?: { asset: string; width: number; height: number } | undefined
+  /** Edited on its own: the state of the picture its timeline shows, instead of what its edit steps make of it. */
+  show?: Frame | undefined
   /** A picture is being made on this machine's GPU: the veil's noise stands still. */
   quiet: boolean
   /** The flash that says "here" (navigation.ts), while this picture has one. */
@@ -93,7 +92,7 @@ const clock = (seconds: number): string => {
 }
 
 /**
- * A video result: its poster while small on screen and still, else the video itself, playing muted while `playing`. The scrubber
+ * A video: its poster while small on screen and still, else the video itself, playing muted while `playing`. The scrubber
  * takes the pointer before the canvas does, so dragging along it seeks instead of moving the picture. `src` is the address of
  * a still at the size the picture is shown.
  */
@@ -105,7 +104,7 @@ function Clip({
   hidden,
   src,
 }: {
-  result: Result
+  result: Pick<Frame, 'asset' | 'duration' | 'poster'>
   name: string
   small: boolean
   playing: boolean
@@ -116,7 +115,7 @@ function Clip({
   const [time, setTime] = useState(0)
   const [seeking, setSeeking] = useState(false)
   const length = result.duration ?? 0
-  const poster = stillOf(result)
+  const { poster } = result
   useEffect(() => {
     const v = video.current
     if (!v) return
@@ -200,9 +199,7 @@ function ImageNodeView({
   const thumb = open || show ? null : lod === 'block' ? THUMB_WIDTHS[0] : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   const result = show ?? shownResult(p)
-  // A video takes no edit steps, so what it shows is its current result.
-  const current = currentResult(p)
-  const clip = !show && current?.kind === 'video' ? current : undefined
+  const clip = result?.kind === 'video' ? result : undefined
   const busy = run?.state === 'running' || run?.state === 'queued'
   const preview = run?.state === 'running' ? run.preview : undefined
   const [hovered, setHovered] = useState(false)
@@ -275,7 +272,7 @@ function ImageNodeView({
   if (lod === 'dot') return <div {...shell}>{ring}</div>
   // A block is the picture, small: no veil to develop through, no previews and nothing said underneath.
   if (lod === 'block') {
-    const still = clip ? stillOf(clip) : result?.asset
+    const still = clip ? clip.poster : result?.asset
     return (
       <div {...shell}>
         <div className="pile">
@@ -301,6 +298,8 @@ function ImageNodeView({
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
           {clip ? (
             <Clip
+              // Another video, such as another step's chosen on the timeline, plays from its own start.
+              key={clip.asset}
               result={clip}
               name={p.name}
               small={rect.w * zoom < CLIP_STILL_BELOW && !open}
