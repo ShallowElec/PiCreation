@@ -1,9 +1,43 @@
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, node, test } from './app'
+import { launch, makePicture, newHome, node, test } from './app'
 
 /** The island of the project named `name`, exactly. */
 const island = (window: Page, name: string) =>
   window.locator('.island', { has: window.locator('.island-name').getByText(name, { exact: true }) })
+
+/** The button named `name`, exactly, on the bar under the selected island. */
+const onBar = (window: Page, name: string | RegExp) =>
+  window.locator('.project-bar').getByRole('button', { name, exact: typeof name === 'string' })
+
+/** Clicks the island of `name` once it stands still, which selects it and slides its bar out. */
+async function selectIsland(window: Page, name: string) {
+  const box = await still(island(window, name))
+  await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(window.locator('.project-bar')).toBeVisible()
+}
+
+/** A point of the sky between islands: half a step right and down of the open project's, in the gap the grid keeps. */
+async function skyPoint(window: Page) {
+  const box = await still(window.locator('.island.open'))
+  const step = box.width * 1.5
+  return { x: box.x + box.width / 2 + step * 1.5, y: box.y + box.height / 2 + step * 0.5 }
+}
+
+/** Drops the file at `path` on the canvas at screen point `at`, as the file manager would. */
+async function dropFile(window: Page, path: string, at: { x: number; y: number }) {
+  const file = { name: basename(path), bytes: readFileSync(path).toString('base64') }
+  await window.locator('.canvas').evaluate(
+    (canvas, { file, at }) => {
+      const data = new DataTransfer()
+      data.items.add(new File([Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0))], file.name))
+      for (const type of ['dragenter', 'dragover', 'drop'])
+        canvas.dispatchEvent(new DragEvent(type, { dataTransfer: data, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }))
+    },
+    { file, at },
+  )
+}
 
 /** The box of `target` once the camera has stopped moving it: the same for three frames in a row. */
 async function still(target: Locator) {
@@ -27,14 +61,9 @@ async function still(target: Locator) {
   return box
 }
 
-/**
- * Double-clicks the sky between islands: half a step right and down of the open project's, in the gap the grid keeps
- * between any two places.
- */
 async function doubleClickSky(window: Page) {
-  const box = await still(window.locator('.island.open'))
-  const step = box.width * 1.5
-  await window.mouse.dblclick(box.x + box.width / 2 + step * 1.5, box.y + box.height / 2 + step * 0.5)
+  const at = await skyPoint(window)
+  await window.mouse.dblclick(at.x, at.y)
 }
 
 /** Pinches out over the middle of the canvas: in one burst, or `sustained`, one step a frame until the library shows. */
@@ -147,6 +176,86 @@ test('the library moves with the camera, and Escape flies back to where the proj
     const after = await still(node(window, '雾中灯塔'))
     expect(Math.abs(after.x - before.x)).toBeLessThan(1)
     expect(Math.abs(after.y - before.y)).toBeLessThan(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('exporting a project and dropping the file back makes a second project with the same pictures', async () => {
+  const home = newHome()
+  const folder = mkdtempSync(join(home, 'export-'))
+  const app = await launch(home)
+  try {
+    // The folder dialog is the system's own, which a test cannot click; main is told the answer instead.
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
+    }, folder)
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.5], '雾中灯塔')
+    await expect(node(window, '雾中灯塔')).toBeVisible()
+    await window.keyboard.press('Escape')
+
+    await window.keyboard.press('Shift+P')
+    await selectIsland(window, '未命名项目')
+    await onBar(window, '导出为文件').click()
+    await expect(window.locator('.toasts')).toContainText('已导出「未命名项目」')
+    const [bundle] = readdirSync(folder)
+    expect(bundle).toMatch(/\.picreation$/)
+
+    await dropFile(window, join(folder, bundle ?? ''), await skyPoint(window))
+    await expect(window.locator('.import-notice')).toContainText('1 张图')
+    await expect(node(window, '雾中灯塔')).toBeVisible()
+    // A copy under the same name, in a folder of its own.
+    await window.keyboard.press('Shift+P')
+    await expect(island(window, '未命名项目')).toHaveCount(2)
+  } finally {
+    await app.close()
+  }
+})
+
+test('deleting a project and undoing from the toast keeps it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('Shift+P')
+    await doubleClickSky(window)
+    await expect(window.locator('.island')).toHaveCount(0)
+
+    await window.keyboard.press('Shift+P')
+    await selectIsland(window, '未命名项目')
+    await onBar(window, '删除').click()
+    await expect(island(window, '未命名项目')).toHaveCount(0)
+    await window.locator('.toasts').getByRole('button', { name: '撤销' }).click()
+    await expect(island(window, '未命名项目')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('cleaning unused files and undoing restores them', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.5], '雾中灯塔')
+    await expect(node(window, '雾中灯塔')).toBeVisible()
+    await window.keyboard.press('Escape')
+    await node(window, '雾中灯塔').click()
+    await window.keyboard.press('Delete')
+    await expect(node(window, '雾中灯塔')).toHaveCount(0)
+
+    await window.keyboard.press('Shift+P')
+    await selectIsland(window, '未命名项目')
+    // The open project is the one whose files can be cleaned, and the one that cannot be deleted.
+    await expect(onBar(window, '删除 · 先打开其他项目')).toBeDisabled()
+    const clean = onBar(window, /^清理未使用的文件/)
+    await expect(clean).toHaveAttribute('aria-label', /· \d+ 个，/)
+    const before = await clean.getAttribute('aria-label')
+    await clean.click()
+    await expect(window.locator('.toasts')).toContainText(/已移走 \d+ 个未使用的文件/)
+    await expect(clean).toHaveAttribute('aria-label', '清理未使用的文件 · 没有未使用的文件')
+    await window.locator('.toasts').getByRole('button', { name: '撤销' }).click()
+    await expect(clean).toHaveAttribute('aria-label', before ?? '')
   } finally {
     await app.close()
   }

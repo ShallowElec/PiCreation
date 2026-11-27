@@ -45,6 +45,7 @@ export const APP_COMMANDS = [
   { id: 'library', title: '查看所有项目，或回到当前项目', category: '项目', effect: 'read' },
   { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read' },
   { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read' },
+  { id: 'importProject', title: '导入项目文件', effect: 'edit' },
   { id: 'zoomMenu', title: '视图', effect: 'read' },
   { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入配方', effect: 'edit' },
@@ -108,6 +109,7 @@ type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 const STAR_ROW: [AppCommand, string?][] = [
   ['library'],
   ['openElsewhere', 'library'],
+  ['importProject', 'library'],
   ['undo', '!library'],
   ['redo', '!library'],
   ['back', '!library'],

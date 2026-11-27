@@ -12,10 +12,12 @@ import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import * as icon from '../../icons'
+import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { framing, type Camera, type Point, type Rect } from '../camera'
 import type { View } from '../view'
 import { islandsOf, newIsland, onIsland, overview, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
+import { ProjectBar } from './ProjectBar'
 
 const NOWHERE: Rect = { x: 0, y: 0, w: 0, h: 0 }
 /** How long the flights out of a project and into an island take, before the motion preferences. */
@@ -37,10 +39,20 @@ export interface LibraryState {
   open(island: Island): void
   /** Flies into a new island at `at`, in the library, and makes a new project. */
   create(at: Point): void
+  /** Flies into a new island at `at`, in the library, and imports project file `file` as its project. */
+  bring(file: File, at: Point): void
   /** The island of the project being made. */
   ghost: Placed | null
-  /** Drops a project whose folder is gone from those opened last. */
+  /** Drops a project from those opened last: one whose folder is gone, or one outside the projects folder. */
   forget(dir: string): void
+  /** Lists the projects again, after one changed. */
+  refresh(): void
+  /** The folder of the island whose name is being edited. */
+  renaming: string | null
+  /** Starts editing the name of the island of `dir`, or stops without a change. */
+  rename(dir: string | null): void
+  /** Stops editing a name, renaming the project to `name` when it is a new one. */
+  named(name: string): void
   /** The camera of the project behind the library: the star field follows it, so it never jumps when they trade. */
   projectCamera(): Camera
 }
@@ -62,6 +74,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
   const [back, setBack] = useState<Camera | null>(null)
   const [summaries, setSummaries] = useState<ProjectSummary[]>([])
   const [selected, select] = useState<string | null>(null)
+  const [renaming, rename] = useState<string | null>(null)
   const [ghost, setGhost] = useState<Placed | null>(null)
 
   const islands = useMemo(() => {
@@ -92,6 +105,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
         return
       }
       select(null)
+      rename(null)
       setBack(view.camera)
       list()
     } else if (!wanted && back && here.current && !leaving.current) {
@@ -145,8 +159,9 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     [store, view],
   )
 
-  const create = useCallback(
-    (at: Point) => {
+  /** Flies into a new island at `at`, then has `make` open the project it stands for. */
+  const arrive = useCallback(
+    (at: Point, make: () => Promise<unknown>) => {
       const place = newIsland(at)
       const before = view.camera
       select(null)
@@ -156,7 +171,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
           setGhost(null)
           return
         }
-        return api.newProject().catch((error: unknown) => {
+        return make().catch((error: unknown) => {
           setGhost(null)
           act.failed(error)
           view.glide(before, IN_MS)
@@ -165,6 +180,8 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     },
     [view],
   )
+  const create = useCallback((at: Point) => arrive(at, () => api.newProject()), [arrive])
+  const bring = useCallback((file: File, at: Point) => arrive(at, () => act.projects.importFile(file)), [arrive])
 
   const projectCamera = useCallback(() => {
     const island = here.current
@@ -173,7 +190,31 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
 
   const forget = useCallback((dir: string) => void api.forgetProject(dir).then(list, act.failed), [list])
 
-  return { shown: back !== null, islands, selected, select, open, create, ghost, forget, projectCamera }
+  const named = useCallback(
+    (name: string) => {
+      const p = islands.find((i) => i.project.dir === renaming)?.project
+      rename(null)
+      if (p && name && name !== p.name) void act.projects.rename(store, p, name).then(list, act.failed)
+    },
+    [islands, renaming, store, list],
+  )
+
+  return {
+    shown: back !== null,
+    islands,
+    selected,
+    select,
+    open,
+    create,
+    bring,
+    ghost,
+    forget,
+    refresh: list,
+    renaming,
+    rename,
+    named,
+    projectCamera,
+  }
 }
 
 const DAY = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
@@ -185,6 +226,7 @@ const dateOf = (ms: number) => (new Date(ms).getFullYear() === new Date().getFul
  * project's largest pictures where they lie, with its name and date at a fixed size on screen under it.
  */
 export function Library({ library, zoom }: { library: LibraryState; zoom: number }) {
+  const chosen = library.islands.find((i) => i.project.dir === library.selected && !i.project.missing)
   return (
     <div className="library">
       {library.islands.map((island) => (
@@ -192,18 +234,39 @@ export function Library({ library, zoom }: { library: LibraryState; zoom: number
           key={island.project.dir}
           island={island}
           selected={library.selected === island.project.dir}
+          renaming={library.renaming === island.project.dir}
+          library={library}
           zoom={zoom}
-          forget={() => library.forget(island.project.dir)}
         />
       ))}
       {library.ghost && <div className="island ghost" style={place(library.ghost.rect)} />}
+      {chosen && (
+        <div
+          className="bar-anchor"
+          style={{ transform: `translate(${chosen.rect.x}px, ${chosen.rect.y + chosen.rect.h}px) scale(var(--inv))` }}
+        >
+          <ProjectBar key={chosen.project.dir} island={chosen} library={library} />
+        </div>
+      )}
     </div>
   )
 }
 
 const place = (r: Rect) => ({ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h })
 
-function IslandCard({ island, selected, zoom, forget }: { island: Island; selected: boolean; zoom: number; forget(): void }) {
+function IslandCard({
+  island,
+  selected,
+  renaming,
+  library,
+  zoom,
+}: {
+  island: Island
+  selected: boolean
+  renaming: boolean
+  library: LibraryState
+  zoom: number
+}) {
   const { project: p, rect, content } = island
   const k = rect.w / content.w
   // The open project's pictures are this page's own; another's are asked for by its key, never by its folder.
@@ -228,10 +291,31 @@ function IslandCard({ island, selected, zoom, forget }: { island: Island; select
         )
       })}
       <div className="island-label">
-        <span className="island-name">{p.name}</span>
+        {renaming ? (
+          <input
+            className="island-name rename"
+            aria-label="项目名称"
+            defaultValue={p.name}
+            autoFocus
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={(e) => library.named(e.currentTarget.value.trim())}
+            onKeyDown={(e) => {
+              if (isEnter(e)) e.currentTarget.blur()
+              if (e.key === 'Escape') {
+                // The library's own Escape would fly back into the open project.
+                e.stopPropagation()
+                // A blur as the field goes then names the project as it was.
+                e.currentTarget.value = p.name
+                library.rename(null)
+              }
+            }}
+          />
+        ) : (
+          <span className="island-name">{p.name}</span>
+        )}
         <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
         {p.missing && (
-          <icon.IconButton label="从列表移除" small onClick={forget}>
+          <icon.IconButton label="从列表移除" small onClick={() => library.forget(p.dir)}>
             <icon.Close size={14} />
           </icon.IconButton>
         )}

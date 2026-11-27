@@ -308,17 +308,29 @@ export const Copy = () => (
   </Icon>
 )
 
+/** A broom: sweep away what nothing uses. */
+export const Sweep = () => (
+  <Icon>
+    <path d="M19.5 4.5l-7 7" />
+    <path d="M12.5 11.5l-6 1.5L4 20l7-2.5 1.5-6" />
+    <path d="M7.5 16.5l2-2" />
+  </Icon>
+)
+
 /** A round button showing only an icon; its name is read out and shown as a tip on hover. */
 export function IconButton({
   label,
   primary,
   small,
+  disabled,
   onClick,
   children,
 }: {
   label: string
   primary?: boolean
   small?: boolean
+  /** Greyed out, with `label` saying why. */
+  disabled?: boolean
   onClick(event: MouseEvent<HTMLButtonElement>): void
   children: ReactNode
 }) {
@@ -327,6 +339,7 @@ export function IconButton({
       className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}`}
       aria-label={label}
       data-tip={label}
+      disabled={disabled}
       onClick={onClick}
     >
       {children}

@@ -2161,6 +2161,12 @@ input.number {
   animation: toast-in 360ms var(--sr-drift);
 }
 
+/* A toast's one action, such as 撤销: the only part of a toast that takes the pointer. */
+.toasts button {
+  margin-left: 12px;
+  pointer-events: auto;
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -2845,6 +2851,53 @@ input.number {
 .island-name {
   font-weight: 500;
   color: var(--sr-t1);
+}
+
+input.island-name {
+  font-size: 13px;
+}
+
+/* The selected island's bar, below its name and lined up with its card, slides out of it as a drawer would. */
+.project-bar {
+  margin: 52px 0 0 -12px;
+  animation: project-bar-out var(--sr-medium) var(--sr-drift) both;
+}
+
+@keyframes project-bar-out {
+  from {
+    transform: translateY(-12px);
+    clip-path: inset(0 0 100% 0 round 16px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 16px);
+  }
+}
+
+:root[data-motion='off'] .project-bar {
+  animation: none;
+}
+
+/* What an imported project lacks, above the ✦ until it is closed. */
+.import-notice h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.import-notice p {
+  margin: 4px 0;
+}
+
+.needed-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 4px 0;
+}
+
+.needed-model .offer {
+  flex-basis: 100%;
 }
 
 /* ---- frames: a faint area behind the pictures it groups, no outline ---- */

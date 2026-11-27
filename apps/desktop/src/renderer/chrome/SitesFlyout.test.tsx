@@ -90,6 +90,50 @@ it.each<[string, () => Promise<SiteStep>, string]>([
   ['a site that refused', () => Promise.reject(new KernelError('unavailable', 'Civitai 回答 503')), 'Civitai 回答 503'],
 ])('says when a pasted address is not a model page it can list: %s', async (_, answer, said) => {
   vi.spyOn(api, 'siteOffer').mockImplementation(answer)
+  vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
   const found = await act.sites.look('https://example.com/models/1')
   expect('problem' in found && found.problem).toContain(said)
+})
+
+it.each<[string, string, () => Promise<SiteStep>, boolean, string]>([
+  ['an https address of no known site', 'https://example.com/m.safetensors', () => Promise.resolve({ none: true }), true, ''],
+  [
+    'an address of no known site that is not https',
+    'javascript:alert(1)',
+    () => Promise.resolve({ none: true }),
+    false,
+    '不是已知网站的模型页',
+  ],
+  [
+    'a capture page, downloaded in its site’s window',
+    'https://civitai.com/models/9',
+    () => Promise.resolve({ capture: { page: 'https://civitai.com/models/9' } }),
+    false,
+    '在模型页点下载',
+  ],
+  [
+    'a site that failed',
+    'https://civitai.com/models/9',
+    () => Promise.reject(new KernelError('unavailable', 'Civitai 回答 503')),
+    false,
+    '503',
+  ],
+])('sends only an https address of no known site to the browser: %s', async (_, url, answer, opened, said) => {
+  const open = vi.fn()
+  vi.stubGlobal('window', { open })
+  vi.spyOn(api, 'siteOffer').mockImplementation(answer)
+  vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
+  const found = await act.sites.acquire(url)
+  expect(open).toHaveBeenCalledTimes(opened ? 1 : 0)
+  // Opened in the browser, there is nothing left to say on the page.
+  expect(found === null).toBe(opened)
+  expect(found && 'problem' in found ? found.problem : '').toContain(said)
+})
+
+it('names the site whose window downloads the model of a capture page', async () => {
+  vi.spyOn(api, 'siteOffer').mockResolvedValue({ capture: { page: 'https://civitai.com/models/9' } })
+  vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
+  expect(await act.sites.look('https://civitai.com/models/9')).toMatchObject({
+    capture: { site: { id: 'civitai' }, page: 'https://civitai.com/models/9' },
+  })
 })

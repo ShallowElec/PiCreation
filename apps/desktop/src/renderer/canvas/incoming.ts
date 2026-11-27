@@ -1,9 +1,10 @@
 /**
- * What a paste or a drop brings to the canvas, read from its data in this order: pictures copied in PiCreation;
- * picture files (a screenshot, an image copied in a browser or another app, files from the file manager); the images
- * of a copied or dragged part of a web page, or an image's address; a recipe file's text; any other text, as the
- * description of a new picture.
+ * What a paste or a drop brings to the canvas, read from its data in this order: pictures copied in PiCreation; a
+ * project file, imported as a project of its own; picture files (a screenshot, an image copied in a browser or another
+ * app, files from the file manager); the images of a copied or dragged part of a web page, or an image's address; a
+ * recipe file's text; any other text, as the description of a new picture.
  */
+import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { readCopied, type Copied } from './clipboard'
 
 /** A picture to bring in: a file's bytes, or an address the kernel fetches (a `data:` address the page reads itself). */
@@ -11,6 +12,7 @@ export type Source = { file: File } | { url: string }
 
 export type Incoming =
   | { kind: 'copied'; copied: Copied }
+  | { kind: 'project'; file: File }
   | { kind: 'pictures'; sources: Source[] }
   | { kind: 'recipes'; text: string }
   | { kind: 'text'; text: string }
@@ -50,6 +52,9 @@ export function incoming(files: readonly File[], get: (type: string) => string):
   const text = get('text/plain').trim()
   const copied = readCopied(text)
   if (copied) return { kind: 'copied', copied }
+  // A system gives the file no type it knows, so its name says what it is.
+  const project = files.find((f) => f.name.toLowerCase().endsWith(`.${BUNDLE_EXTENSION}`))
+  if (project) return { kind: 'project', file: project }
   if (files.length) return { kind: 'pictures', sources: files.slice(0, MOST).map((file) => ({ file })) }
   const pictures = (urls: string[]): Incoming | null =>
     urls.length ? { kind: 'pictures', sources: urls.slice(0, MOST).map((url) => ({ url })) } : null
