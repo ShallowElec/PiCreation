@@ -440,7 +440,7 @@ export interface Session {
   history: History
   backend: BackendInfo
   runs: RunState[]
-  /** What the project's calls to language models have cost, as on `llmSpent`: no picture records it. */
+  /** What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: no picture records it. */
   llmSpent: Cost[]
   settings: Settings
   preferences: Preferences

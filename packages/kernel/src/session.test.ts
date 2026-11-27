@@ -427,6 +427,12 @@ describe('Session', () => {
       expect(spend.spent()).toEqual([yuan(0.4), usd(0.01)])
     })
 
+    it('counts what a tool spent itself, such as a provider trial, in what the project spent', async () => {
+      const { session, spend } = await gated(async () => ({ action: 'accept', values: {} }))
+      await session.ledger.add({ ...llmCall(0.04), kind: 'tool', title: '试用平台' })
+      expect(spend.spent()).toEqual([usd(0.04)])
+    })
+
     it('enqueues a run past the budget once the person agrees, asking once', async () => {
       const ask = vi.fn(async () => ({ action: 'accept', values: {} }) as const)
       const { session, spend, id, idle } = await gated(ask)
@@ -502,10 +508,11 @@ describe('Session', () => {
     expect(session.ledger.turn('t').total).toEqual([yuan(0.4)])
   })
 
-  it('tells the pages what calls to language models cost each time one is recorded', async () => {
+  it('tells the pages what was spent outside runs each time a call to a model or a tool records a cost', async () => {
     const { session, llm } = await open()
     await session.ledger.add(llmCall(0.01))
-    await session.ledger.add(llmCall(0.02))
+    await session.ledger.add({ ...llmCall(0.02), kind: 'tool', title: '试用平台' })
+    await session.ledger.add({ ...llmCall(0), kind: 'tool', title: '查看', cost: [] })
     expect(llm).toEqual([[usd(0.01)], [usd(0.03)]])
   })
 

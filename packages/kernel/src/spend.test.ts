@@ -56,7 +56,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       },
       origin: (node) => origins.get(node),
     },
-    ledger: { llmTotal: () => llm },
+    ledger: { outsideRuns: () => llm },
     estimate: async (node: string, kind: RunKind, planned?: Recipe) => (planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? [])),
     charged: (node) => charged[node] ?? [],
     runSteps: (node) => queued.push(`steps:${node}`),

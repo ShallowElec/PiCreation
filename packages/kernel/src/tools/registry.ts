@@ -4,6 +4,7 @@
  * and says what it does to the project by the same four effects as commands, which the dispatcher holds it to.
  */
 import type { Actor, Effect } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../session'
 import type { SpendRequest } from '../spend'
@@ -62,6 +63,8 @@ export interface ToolResult {
   text: string
   images?: ToolImage[]
   isError?: boolean
+  /** What the call spent outside any run, such as a trial request to a provider, for the ledger; never shown to the model. */
+  spent?: { cost: Cost[]; estimated: boolean }
 }
 
 /** What a tool asks the person before its call runs; the dispatcher adds who asks and which page answers. */

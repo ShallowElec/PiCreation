@@ -55,7 +55,7 @@ export interface Spending {
     start(nodes: string[], kind: 'generate', origin: RunOrigin): void
     origin(node: string): RunOrigin | undefined
   }
-  readonly ledger: { llmTotal(): Cost[] }
+  readonly ledger: { outsideRuns(): Cost[] }
   estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
@@ -139,12 +139,12 @@ export class SpendGate {
   }
 
   /**
-   * What the project has spent so far: what its pictures record, and its calls to language models, which no picture
-   * does. What runs spent is in the pictures already, so the ledger's entries for runs are not added again.
+   * What the project has spent so far: what its pictures record, and what the ledger has spent outside runs, which no
+   * picture does. What runs spent is in the pictures already, so the ledger's entries for runs are not added again.
    */
   spent(): Cost[] {
     const session = this.#options.session()
-    return sumCosts([...projectCost(session.bus.document), ...session.ledger.llmTotal()])
+    return sumCosts([...projectCost(session.bus.document), ...session.ledger.outsideRuns()])
   }
 
   /**

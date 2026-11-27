@@ -25,7 +25,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         history: s.history(),
         backend: backends.info(),
         runs: s.runs.states(),
-        llmSpent: s.ledger.llmTotal(),
+        llmSpent: s.ledger.outsideRuns(),
         settings: parts.settings(),
         preferences: parts.preferences(),
         plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [] },

@@ -117,9 +117,12 @@ export class Ledger {
     return { entries, total: sumCosts(entries.flatMap((e) => e.cost)) }
   }
 
-  /** What calls to language models cost, per currency: no picture records it, unlike what runs spend. */
-  llmTotal(): Cost[] {
-    return sumCosts(this.#entries.flatMap((e) => (e.kind === 'llm' ? e.cost : [])))
+  /**
+   * What was spent outside runs, per currency: calls to language models and what tools spent themselves, such as a
+   * provider trial. No picture records it, unlike what runs spend.
+   */
+  outsideRuns(): Cost[] {
+    return sumCosts(this.#entries.flatMap((e) => (e.kind === 'run' ? [] : e.cost)))
   }
 
   /** What `actor` has spent in the project, per currency, in runs that are over and in everything else it did. */

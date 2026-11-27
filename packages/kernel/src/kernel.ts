@@ -85,6 +85,7 @@ import { Dispatcher, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { PluginTools } from './tools/pluginTools'
 import { Drafts, providerTools } from './tools/provider'
+import { providerTrialTools } from './tools/providerTrial'
 import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
@@ -377,9 +378,22 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     invoke: (plugin, target, method, args, options) => plugins.invoke(plugin, target, method, args, options),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
-  const providers = providerTools({ net: network, drafts: new Drafts(), ask: (request, signal) => asks.ask(request, signal) })
+  const drafts = new Drafts()
+  const providers = providerTools({ net: network, drafts, ask: (request, signal) => asks.ask(request, signal) })
   tools.register(providers.readDocs)
   tools.register(providers.draftProvider)
+  const generatedProviders = providerTrialTools({
+    net: network,
+    drafts,
+    ask: (request, signal) => asks.ask(request, signal),
+    plugins: {
+      taken: () => ({ plugins: plugins.info().plugins.map((p) => p.id), backends: contributions.list('backends').map((b) => b.id) }),
+      install: (dir) => plugins.install(dir, { written: true }),
+      saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
+    },
+  })
+  tools.register(generatedProviders.trialProvider)
+  tools.register(generatedProviders.proposeProviderInstall)
   const plans = new Plans()
   const dispatcher = new Dispatcher({
     registry: tools,
