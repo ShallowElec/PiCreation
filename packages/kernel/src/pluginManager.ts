@@ -149,7 +149,7 @@ export interface PluginManagerOptions {
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
   /** Where the kernel makes the folders of the calls it hands to plugins. */
-  requests: Pick<RequestFolders, 'of'>
+  requests: Pick<RequestFolders, 'of' | 'root'>
   /** What plugins install and update from, and its block list. */
   catalog: Pick<PluginCatalog, 'entries' | 'entry' | 'blocked' | 'download' | 'generated'>
   /** Where plugins' credentials are kept. */
@@ -560,6 +560,9 @@ export class PluginManager {
         const { picked, refused } = pickedReads(this.settingsOf(id), [
           { path: dataDir, why: '内核的数据文件夹' },
           ...this.#found.filter((p) => p.manifest.id !== id).map((p) => ({ path: p.dir, why: `插件「${p.manifest.name}」的文件夹` })),
+          // The whole root, as it also holds what the calls of a plugin removed since left; the plugin reaches its own
+          // call folders without a pick.
+          { path: this.#o.requests.root, why: '插件调用的文件夹' },
         ])
         for (const { title, path, why } of refused) {
           const line = `不让插件「${name}」读取设置「${title}」中的 ${path}：${why}`

@@ -7,7 +7,7 @@
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, parse, resolve, sep } from 'node:path'
+import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import type { Capabilities } from '@picreation/plugin-api'
 
 export const PLUGIN_PERMISSIONS = ['off', 'audit', 'enforce'] as const
@@ -97,6 +97,20 @@ function forms(path: string): string[] | undefined {
   return [...new Set([resolve(path), realpathSync(path)])]
 }
 
+/**
+ * `path` and the real path of where it would be: that of its nearest folder that exists, with the rest joined on, as a
+ * guarded folder may not exist yet and still sit under a link, as the system's temporary folder does on macOS.
+ */
+function fenced(path: string): string[] {
+  let at = resolve(path)
+  let rest = ''
+  while (!existsSync(at) && dirname(at) !== at) {
+    rest = join(basename(at), rest)
+    at = dirname(at)
+  }
+  return [...new Set([resolve(path), join(realpathSync(at), rest)])]
+}
+
 /** A picked path left out, by the title of its setting, with why, as the user is told. */
 interface Refusal {
   title: string
@@ -112,8 +126,8 @@ const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.
  * capability. Writing still does. Each is granted as picked and as its real path, since Node checks the path a call
  * names without following links, and the plugin reads it as its setting says. A path that does not exist is left out
  * until the flags are derived again. One that is a root, the home folder or a folder above it, or that overlaps any of
- * `guarded` (the kernel's data folder, which holds the credentials, and other plugins' folders) is `refused`, with why;
- * its real path is checked too, so a link cannot reach them.
+ * `guarded` (the kernel's data folder, which holds the credentials, other plugins' folders and the folders of their
+ * calls) is `refused`, with why; its real path is checked too, so a link cannot reach them.
  */
 export function pickedReads(
   settings: readonly SettingValue[],
@@ -122,7 +136,7 @@ export function pickedReads(
   const folders: string[] = []
   const files: string[] = []
   const refused: Refusal[] = []
-  const fences = guarded.flatMap(({ path, why }) => (forms(path) ?? [resolve(path)]).map((at) => ({ at, why: `它与${why}重叠` })))
+  const fences = guarded.flatMap(({ path, why }) => fenced(path).map((at) => ({ at, why: `它与${why}重叠` })))
   const home = forms(homedir()) ?? []
   for (const { title, type, value } of settings) {
     const values = type === 'folders' && Array.isArray(value) ? value : type === 'file' ? [value] : []

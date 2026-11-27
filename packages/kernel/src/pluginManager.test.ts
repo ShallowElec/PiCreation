@@ -601,19 +601,17 @@ export function activate(context) {
       await expect(read(join(b, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(b, 'w.json')}`)
     })
 
-    it('does not grant a folder picked inside the kernel’s data folder, and logs why', async () => {
+    it.each([
+      ['inside the kernel’s data folder', () => join(dir, 'data', 'picked'), '内核的数据文件夹'],
+      ['of another plugin’s calls', () => requests.of('test.other'), '插件调用的文件夹'],
+    ])('does not grant a picked folder %s, and logs why', async (_, folder, why) => {
       const { pick, read, logs } = await picking()
       const add = vi.spyOn(logs, 'add')
-      const inData = join(dir, 'data', 'picked')
-      await mkdir(inData)
-      await writeFile(join(inData, 'w.json'), '')
-      await pick(inData)
-      await expect(read(join(inData, 'w.json'))).rejects.toThrow('没有声明的访问')
-      expect(add).toHaveBeenCalledWith(
-        'kernel',
-        'warn',
-        `不让插件「test.picks」读取设置「工作流文件夹」中的 ${inData}：它与内核的数据文件夹重叠`,
-      )
+      await mkdir(folder(), { recursive: true })
+      await writeFile(join(folder(), 'w.json'), '')
+      await pick(folder())
+      await expect(read(join(folder(), 'w.json'))).rejects.toThrow('没有声明的访问')
+      expect(add).toHaveBeenCalledWith('kernel', 'warn', `不让插件「test.picks」读取设置「工作流文件夹」中的 ${folder()}：它与${why}重叠`)
     })
 
     it('keeps the ComfyUI plugin running while it reads the workflow folder picked for it', { timeout: 20_000 }, async () => {
