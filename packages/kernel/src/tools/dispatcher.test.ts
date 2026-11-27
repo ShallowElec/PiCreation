@@ -248,6 +248,22 @@ describe('Dispatcher', () => {
     ])
   })
 
+  it('records what a tool spent outside any run in its ledger entry and keeps it out of the result', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'trial',
+      title: '试用',
+      description: 'Spends on one request.',
+      effect: 'run',
+      input: z.object({}),
+      source: 'builtin',
+      run: async () => ({ text: 'tried', spent: { cost: [usd(0.04)], estimated: true } }),
+    })
+    expect(await call('trial', {})).toEqual({ text: 'tried' })
+    expect(session.ledger.turn('t1').entries.at(-1)).toMatchObject({ kind: 'tool', title: '试用', cost: [usd(0.04)], estimated: true })
+    expect(session.ledger.turn('t1').total).toEqual([usd(0.04)])
+  })
+
   it.each([
     ['a raw id', 'id1', 'is not a handle'],
     ['an unknown handle', 'p9', 'is not a picture handle any tool has given'],

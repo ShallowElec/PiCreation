@@ -716,10 +716,11 @@ export class PluginManager {
 
   /**
    * Installs the plugin folder or archive at `source`, which only a kernel started with `--allow-unlisted-plugins`
-   * does; returns its name. The plugin then waits for the user's consent, as does a new version that allows more.
+   * does, or a folder the kernel `written` itself, such as a provider an agent drafted, which no catalog could have
+   * listed; returns its name. The plugin then waits for the user's consent, as does a new version that allows more.
    */
-  async install(source: string): Promise<string> {
-    if (!this.#o.allowUnlisted) throw new KernelError('refused', '只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动')
+  async install(source: string, { written = false }: { written?: boolean } = {}): Promise<string> {
+    if (!this.#o.allowUnlisted && !written) throw new KernelError('refused', '只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动')
     const taken = new Set(this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id))
     const manifest = await installPlugin(source, this.#installed, taken, { models: this.#o.library.dir })
     // A new version of an installed plugin replaced the files its process runs.
@@ -745,6 +746,7 @@ export class PluginManager {
       notices: [
         ...(manifest.host ? ['代码插件以你的权限运行，不是沙箱'] : []),
         ...(manifest.capabilities?.ui ? ['插件界面在页面里运行，拥有与应用相同的全部权限，远程连接的每个浏览器也会运行它'] : []),
+        ...(manifest.meta ? [`由 Agent 根据文档编写：${plain(manifest.meta.docs, 200)}`] : []),
         // Every install comes from a folder or an archive, which no catalog review saw.
         '未经目录审查',
       ],

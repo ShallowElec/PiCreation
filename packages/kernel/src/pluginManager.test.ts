@@ -525,6 +525,24 @@ describe('PluginManager', () => {
       await expect(access(join(dir, 'data', 'installed-plugins'))).rejects.toMatchObject({ code: 'ENOENT' })
     })
 
+    it('a folder the kernel wrote installs without the startup flag and waits for consent', async () => {
+      const { plugins } = await start({})
+      await plugins.install(await source('1.0.0', NET), { written: true })
+      expect(stateOf()).toBe('needs-consent')
+    })
+
+    it('a plugin an agent wrote says so, with its docs, in what the user reads before allowing it', async () => {
+      const { plugins } = await start({})
+      const at = await source('1.0.0', NET)
+      const manifest = JSON.parse(await readFile(join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
+      await writeFile(
+        join(at, 'manifest.json'),
+        JSON.stringify({ ...manifest, meta: { generatedBy: 'agent', docs: 'https://docs.example.com/api' } }),
+      )
+      await plugins.install(at, { written: true })
+      expect(plugins.pending('acme.tool').notices).toContain('由 Agent 根据文档编写：https://docs.example.com/api')
+    })
+
     it.each([
       ['built in', (plugins: string) => ({ builtIn: plugins, pluginDirs: [] })],
       ['in a --plugins folder', (plugins: string) => ({ pluginDirs: [plugins] })],

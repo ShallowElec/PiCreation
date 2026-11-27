@@ -206,8 +206,8 @@ export class Dispatcher {
         if (answer.action !== 'accept') return { text: `${name} did not run. ${UNANSWERED[answer.action]}`, isError: true }
       }
     }
-    const result = await def.run(args, ctx)
-    // Every call goes in the turn's receipt. It costs nothing of its own here: what its runs spend is in their entries.
+    const { spent, ...result } = await def.run(args, ctx)
+    // Every call goes in the turn's receipt, with what it spent itself; what its runs spend is in their own entries.
     session.ledger
       .add({
         at: Date.now(),
@@ -216,8 +216,8 @@ export class Dispatcher {
         kind: 'tool',
         title: def.title,
         ...(targets.length ? { targets } : {}),
-        cost: [],
-        estimated: false,
+        cost: spent?.cost ?? [],
+        estimated: spent?.estimated ?? false,
       })
       .catch((error: unknown) => this.#options.error(`could not record tool ${name} in the ledger: ${String(error)}`))
     return cap(def, registry.schema(def), args, result)

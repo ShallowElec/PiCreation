@@ -1,0 +1,348 @@
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { readManifest } from '@picreation/plugin-api'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Health } from '../net/health'
+import { compile } from '../net/mirrors'
+import { Net } from '../net/service'
+import { Project } from '../project'
+import type { AskAnswer, AskRequest, AskValues } from '../shared/ask'
+import { DEFAULT_NET } from '../workspace'
+import { Handles } from './handles'
+import { Drafts, providerTools } from './provider'
+import { providerTrialTools } from './providerTrial'
+import { ToolRegistry } from './registry'
+
+const DNS: Record<string, string[]> = {
+  'api.pix.example': ['93.184.215.14'],
+  'cdn.pix.example': ['93.184.215.15'],
+  'files.elsewhere.example': ['93.184.215.16'],
+}
+
+const SUBMIT = 'https://api.pix.example/v1/images'
+const PICTURE = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } })
+  .png()
+  .toBuffer()
+
+/** A platform that answers every submit with a link to its picture on the CDN. */
+const answers = (link = 'https://cdn.pix.example/out.png'): Record<string, () => Response> => ({
+  [SUBMIT]: () => Response.json({ images: [{ url: link }] }),
+  'https://cdn.pix.example/out.png': () => new Response(PICTURE, { headers: { 'content-type': 'image/png' } }),
+  'https://files.elsewhere.example/out.png': () => new Response(PICTURE, { headers: { 'content-type': 'image/png' } }),
+})
+
+const model = (id: string, more: Record<string, unknown> = {}) => ({
+  id,
+  name: id.toUpperCase(),
+  price: [{ amount: 0.04 }],
+  uses: { 'text-to-image': { operation: 'image' } },
+  ...more,
+})
+
+const definition = (models: unknown[]) => ({
+  schemaVersion: 1,
+  id: 'pix',
+  baseUrl: 'https://api.pix.example/v1',
+  auth: { header: 'Authorization', value: 'Bearer {{credentials.apiKey}}' },
+  currency: 'USD',
+  models,
+  operations: {
+    image: {
+      submit: { url: 'images', json: { model: '{{model}}', quality: '{{tier}}', size: '{{size}}', prompt: '{{prompt}}' } },
+      outputs: { list: 'images[]', url: 'url' },
+    },
+    edit: {
+      submit: { url: 'edits', json: { model: '{{model}}', image: '{{init.dataUrl}}' } },
+      outputs: { list: 'images[]', url: 'url' },
+    },
+  },
+  errors: { message: ['error.message'] },
+})
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-trial-test-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+interface Sent {
+  url: string
+  authorization?: string
+  json?: unknown
+}
+
+/**
+ * The tools over a fake internet of `pages`, a draft of `models` already kept as d1, and a person who answers the
+ * trial's question with `answer`: their key and cap, or another action.
+ */
+async function setup(
+  models: unknown[] = [model('pix-1')],
+  pages = answers(),
+  answer: AskValues | AskAnswer['action'] = { 'credentials.apiKey': 'sk-1', cap: 0.1 },
+  taken = { plugins: [] as string[], backends: [] as string[] },
+) {
+  const sent: Sent[] = []
+  const fetcher: typeof fetch = async (input, init) => {
+    init?.signal?.throwIfAborted()
+    const url = String(input instanceof Request ? input.url : input)
+    const headers = new Headers(init?.headers)
+    const body = init?.body instanceof Uint8Array ? JSON.parse(new TextDecoder().decode(init.body)) : undefined
+    sent.push({ url, ...(headers.has('authorization') ? { authorization: headers.get('authorization') ?? '' } : {}), json: body })
+    return pages[url]?.() ?? new Response('', { status: 404 })
+  }
+  const net = new Net({
+    rules: async () => compile([]),
+    settings: () => DEFAULT_NET,
+    error: (message) => expect.fail(message),
+    fetch: fetcher,
+    health: new Health({ fetch: fetcher }),
+    lookup: async (host) => DNS[host] ?? Promise.reject(new Error(`getaddrinfo ENOTFOUND ${host}`)),
+  })
+  const questions: AskRequest[] = []
+  const ask = async (request: AskRequest): Promise<AskAnswer> => {
+    questions.push(request)
+    return typeof answer === 'string' ? ({ action: answer } as AskAnswer) : { action: 'accept', values: answer }
+  }
+  const installed: string[] = []
+  const saved: [string, string, string][] = []
+  const drafts = new Drafts()
+  const handles = new Handles()
+  const docs = providerTools({ net, drafts, ask })
+  const tools = providerTrialTools({
+    net,
+    drafts,
+    ask,
+    plugins: {
+      taken: () => taken,
+      install: async (from) => {
+        const copy = join(dir, 'installed', String(installed.length))
+        await cp(from, copy, { recursive: true })
+        installed.push(copy)
+      },
+      saveCredential: async (...args) => {
+        saved.push(args)
+      },
+    },
+  })
+  const drafted = await docs.draftProvider.run(
+    docs.draftProvider.input.parse({
+      definition: definition(models),
+      credentials: { apiKey: { type: 'secret', title: 'API 密钥' } },
+      hosts: ['cdn.pix.example'],
+      docsUrl: 'https://docs.pix.example/api',
+    }),
+    { handles },
+  )
+  expect(drafted.isError).toBeUndefined()
+  const project = await Project.open(join(dir, 'project'), 'p', '0.1.0')
+  const ctx = { signal: new AbortController().signal, client: 'tab-1', handles, progress: () => undefined, session: { project } }
+  const id = handles.id('d', 'd1', 'draft')
+  const trial = (cap?: unknown) => tools.trialProvider.run(tools.trialProvider.input.parse({ draft: id, ...(cap ? { cap } : {}) }), ctx)
+  const install = () => tools.proposeProviderInstall.run(tools.proposeProviderInstall.input.parse({ draft: id, name: 'Pix AI' }))
+  return { sent, questions, installed, saved, tools, trial, install, project }
+}
+
+const submitted = (sent: Sent[]) => sent.filter((s) => s.url === SUBMIT).map((s) => s.json)
+
+describe('trial_provider', () => {
+  it.each([
+    [
+      'the cheaper of two models',
+      [model('pix-1'), model('pix-mini', { price: [{ amount: 0.01 }] })],
+      { model: 'pix-mini', size: '1024x1024' },
+    ],
+    [
+      'the smallest size of a model priced per megapixel',
+      [
+        model('pix-1', {
+          price: [{ amount: 0.04, per: 'megapixel' }],
+          limits: {
+            sizes: [
+              { width: 1024, height: 1024 },
+              { width: 512, height: 512 },
+            ],
+          },
+        }),
+      ],
+      { model: 'pix-1', size: '512x512' },
+    ],
+    [
+      'the cheaper tier',
+      [model('pix-1', { tiers: ['hd', 'standard'], price: [{ amount: 0.08, when: { tier: 'hd' } }, { amount: 0.02 }] })],
+      { model: 'pix-1', quality: 'standard' },
+    ],
+    [
+      'a priced model over an unpriced one listed first',
+      [model('pix-free', { price: undefined, unpriced: true }), model('pix-1')],
+      { model: 'pix-1' },
+    ],
+    [
+      'a model that needs no input picture over a cheaper one that does',
+      [model('pix-edit', { price: [{ amount: 0.001 }], uses: { 'image-to-image': { operation: 'edit' } } }), model('pix-1')],
+      { model: 'pix-1' },
+    ],
+  ])('sends one request, for %s', async (_, models, wanted) => {
+    const { trial, sent } = await setup(models)
+    expect((await trial()).isError).toBeUndefined()
+    expect(submitted(sent)).toEqual([expect.objectContaining(wanted)])
+  })
+
+  it.each([
+    [
+      'an estimate over the cap the agent gives',
+      [model('pix-1', { price: [{ amount: 0.2 }] })],
+      undefined,
+      undefined,
+      0,
+      'over the cap of',
+    ],
+    [
+      'an estimate over the cap the person sets',
+      [model('pix-1')],
+      undefined,
+      { 'credentials.apiKey': 'sk-1', cap: 0.02 },
+      1,
+      'set the cap to',
+    ],
+    ['an estimate in a currency the cap is not in', [model('pix-1')], { amount: 1, currency: 'CNY' }, undefined, 0, 'give a cap in USD'],
+  ])('refuses %s before sending anything', async (_, models, cap, answer, asked, why) => {
+    const { trial, sent, questions } = await setup(models, answers(), answer)
+    const result = await trial(cap)
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining(why) })
+    expect(questions).toHaveLength(asked)
+    expect(sent).toEqual([])
+  })
+
+  it('asks for the key and the cap, then signs the request in with the key the person entered', async () => {
+    const { trial, sent, questions } = await setup()
+    await trial()
+    expect(questions).toEqual([
+      expect.objectContaining({
+        title: 'Agent 想试用平台「pix」一次',
+        accept: '试用一次',
+        danger: true,
+        client: 'tab-1',
+        fields: {
+          'credentials.apiKey': { type: 'secret', title: 'API 密钥' },
+          cap: expect.objectContaining({ type: 'number', default: 0.1 }),
+        },
+      }),
+    ])
+    expect(sent.find((s) => s.url === SUBMIT)?.authorization).toBe('Bearer sk-1')
+  })
+
+  it('tries an unpriced model only when the person accepts it without a price', async () => {
+    const { trial, questions, sent } = await setup([model('pix-free', { price: undefined, unpriced: true })], answers(), {
+      'credentials.apiKey': 'sk-1',
+    })
+    expect((await trial()).isError).toBeUndefined()
+    expect(questions[0]).toMatchObject({ accept: '无报价，仍试一次' })
+    expect(questions[0]?.fields).not.toHaveProperty('cap')
+    expect(submitted(sent)).toHaveLength(1)
+  })
+
+  it('sends nothing when the person declines', async () => {
+    const { trial, sent } = await setup(undefined, answers(), 'decline')
+    expect((await trial()).isError).toBe(true)
+    expect(sent).toEqual([])
+  })
+
+  it('keeps the result in the project and gives it back with what it cost', async () => {
+    const { trial, project } = await setup()
+    const result = await trial()
+    const asset = result.images?.[0]?.asset ?? ''
+    expect(result.text).toContain('The trial worked')
+    expect(await readFile(project.assetPath(asset) ?? '')).toEqual(PICTURE)
+    expect(result.spent).toEqual({ cost: [{ amount: 0.04, currency: 'USD' }], estimated: true })
+  })
+
+  it('reaches only the hosts the draft declares', async () => {
+    const { trial, sent } = await setup(undefined, answers('https://files.elsewhere.example/out.png'))
+    const result = await trial()
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('files.elsewhere.example is not one of the hosts the draft declares')
+    expect(sent.map((s) => s.url)).toEqual([SUBMIT])
+    // The platform took the request, so it may have charged for it.
+    expect(result.spent?.cost).toEqual([{ amount: 0.04, currency: 'USD' }])
+  })
+
+  it("gives the platform's error for the agent to fix the definition by", async () => {
+    const pages = { [SUBMIT]: () => Response.json({ error: { message: 'size must be one of 1:1, 16:9' } }, { status: 400 }) }
+    const { trial } = await setup(undefined, pages)
+    const result = await trial()
+    expect(result).toMatchObject({ isError: true, text: expect.stringContaining('size must be one of 1:1, 16:9') })
+    expect(result.spent).toBeUndefined()
+  })
+})
+
+describe('propose_provider_install', () => {
+  it('installs only a draft whose trial worked', async () => {
+    const { install, installed } = await setup()
+    expect((await install()).text).toContain('trial_provider first')
+    expect(installed).toEqual([])
+  })
+
+  it.each([
+    ['a plugin under its id', { plugins: ['agent.pix'], backends: [] }, 'is installed already'],
+    ['a backend under its id', { plugins: [], backends: ['pix'] }, 'exists already'],
+  ])('installs nothing over %s', async (_, taken, why) => {
+    const { trial, install, installed } = await setup(undefined, answers(), undefined, taken)
+    await trial()
+    expect((await install()).text).toContain(why)
+    expect(installed).toEqual([])
+  })
+
+  it('writes a plugin whose manifest validates, says an agent wrote it and declares only the hosts and the key', async () => {
+    const { trial, install, installed } = await setup()
+    await trial()
+    expect((await install()).isError).toBeUndefined()
+    const read = readManifest(JSON.parse(await readFile(join(installed[0] ?? '', 'manifest.json'), 'utf8')))
+    expect(read.ok && read.manifest).toMatchObject({
+      id: 'agent.pix',
+      name: 'Pix AI',
+      meta: { generatedBy: 'agent', docs: 'https://docs.pix.example/api' },
+      capabilities: { net: { hosts: ['api.pix.example', 'cdn.pix.example'] }, spend: { reason: '按次付费生成：每次 US$0.04' } },
+      contributes: { backends: [{ id: 'pix', name: 'Pix AI' }], credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } },
+    })
+  })
+
+  it("activates as the draft's backend", async () => {
+    const { trial, install, installed } = await setup()
+    await trial()
+    await install()
+    const registered: unknown[] = []
+    const host = (await import(pathToFileURL(join(installed[0] ?? '', 'host', 'index.mjs')).href)) as {
+      activate(context: unknown): Promise<void>
+    }
+    await host.activate({
+      providers: { define: (definition: { id: string }) => ({ backend: definition.id }) },
+      backends: { register: (backend: unknown) => registered.push(backend) },
+    })
+    expect(registered).toEqual([{ backend: 'pix' }])
+  })
+
+  it('sets the key from the trial only once the person allows the plugin', async () => {
+    const { trial, install, saved, tools } = await setup()
+    await trial()
+    await install()
+    // Until the admin channel says the person allowed it, nothing is set, whatever else happens.
+    await tools.consented('agent.other')
+    expect(saved).toEqual([])
+    await tools.consented('agent.pix')
+    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1']])
+  })
+})
+
+it('offers the trial and the install to the built-in agent only', async () => {
+  const { tools } = await setup()
+  const registry = new ToolRegistry()
+  registry.register(tools.trialProvider)
+  registry.register(tools.proposeProviderInstall)
+  expect(registry.list('builtin').map((d) => d.name)).toEqual(['propose_provider_install', 'trial_provider'])
+  expect(registry.list('mcp')).toEqual([])
+})

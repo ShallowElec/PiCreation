@@ -37,6 +37,11 @@ export const manifestSchema = z.strictObject({
   ui: z.string().min(1).refine(insidePlugin, 'ui must be a path inside the plugin folder').optional(),
   contributes: contributesSchema.optional(),
   capabilities: capabilitiesSchema.optional(),
+  /**
+   * Where the plugin came from, which the user reads before allowing it: `generatedBy: 'agent'` for one an agent
+   * wrote from the platform's docs at `docs`.
+   */
+  meta: z.strictObject({ generatedBy: z.literal('agent'), docs: z.url({ protocol: /^https$/ }) }).optional(),
 })
 
 export type Manifest = z.infer<typeof manifestSchema>
