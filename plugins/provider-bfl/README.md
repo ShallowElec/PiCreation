@@ -12,11 +12,11 @@ Read on 2026-11-24:
 - https://docs.bfl.ml/flux_2/flux2_overview.md, https://docs.bfl.ml/kontext/kontext_image_editing.md, https://docs.bfl.ml/flux_1_fill.md
 - https://docs.bfl.ml/quick_start/pricing.md and https://bfl.ai/pricing
 - https://docs.bfl.ml/api-reference/get-the-users-credits.md
+- Read on 2026-11-26: https://help.bfl.ai/articles/7986977817-what-are-the-costs-associated-with-using-your-models (FLUX.2 [pro] editing from $0.045 per megapixel, against $0.03 for text to image: the input picture is billed by its megapixels too, and an instruct edit sends it at the output's size, so the estimate adds $0.015 for each megapixel of the output)
 - Read on 2026-11-26: https://docs.bfl.ai/api-reference/models/generate-or-edit-an-image-with-flux2-%5Bpro%5D and https://github.com/black-forest-labs/skills/blob/HEAD/skills/bfl-api/references/endpoints.md (FLUX.2 edits from `input_image`, a URL or base64, at the `width` and `height` given)
 
 Not settled by the docs:
 
 - Whether a wrong key is answered with 401 or 403; both are reported as a key problem.
 - Whether a 429 carries `Retry-After`; without one the backend backs off 1, 2 and 4 seconds.
-- What FLUX.2 charges for the input picture of an edit; the estimate counts the output's megapixels only.
 - How FLUX.2 counts megapixels; the estimate counts 1024 × 1024 pixels as one and charges each one started after the first.

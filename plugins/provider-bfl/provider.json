@@ -25,7 +25,10 @@
           { "width": 2048, "height": 2048 }
         ]
       },
-      "price": [{ "first": 0.03, "amount": 0.015, "per": "megapixel" }],
+      "price": [
+        { "first": 0.045, "amount": 0.03, "per": "megapixel", "when": { "capability": "instruct-edit" } },
+        { "first": 0.03, "amount": 0.015, "per": "megapixel" }
+      ],
       "params": { "sized": true },
       "uses": {
         "text-to-image": { "operation": "flux" },
