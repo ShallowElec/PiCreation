@@ -33,6 +33,7 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
       <div className="library-text">
         <span className="library-name">{c.name}</span>
         <small>{c.purpose}</small>
+        {c.licence && <small>{c.licence}</small>}
         <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
         {c.state === 'downloading' && (
           <span className="library-bar">
@@ -68,7 +69,8 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
 
 /**
  * What the local runtimes run on: who holds the GPU, the Python environments plugins declare, the runtimes the app
- * provides in two groups, tools for Python and NVIDIA's CUDA libraries, and then those of each plugin under its name.
+ * provides in three groups, tools for Python, for video and NVIDIA's CUDA libraries, and then those of each plugin
+ * under its name.
  */
 export function ComponentList({ store }: { store: Store }) {
   const components = useStore(store, (s) => s.components)
@@ -79,6 +81,7 @@ export function ComponentList({ store }: { store: Store }) {
   const owners = [...new Set(components.map((c) => c.owner))].filter((owner) => owner !== APP)
   const groups = [
     { label: 'Python 工具', list: app.filter((c) => c.id === 'uv' || c.id === 'python') },
+    { label: '视频工具', list: app.filter((c) => c.id === 'ffmpeg') },
     { label: 'CUDA 库', list: app.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
     ...owners.map((owner) => ({
       label: `插件「${plugins.find((p) => p.id === owner)?.name ?? owner}」`,

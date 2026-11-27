@@ -1,13 +1,13 @@
 /**
  * The runtimes the app provides to plugins, each looked for on the machine first: uv (the Python package manager),
- * Python itself (installed through uv), and NVIDIA's CUDA libraries from their PyPI wheels: cuBLAS (what the engines'
- * `-system-cuda` builds load) and cuDNN, per CUDA major, and the CUDA 12 runtime (cudart), for an engine built without it. The CUDA ones apply only with an NVIDIA driver new enough for
+ * Python itself (installed through uv), FFmpeg (which encodes videos and makes their posters), and NVIDIA's CUDA
+ * libraries from their PyPI wheels: cuBLAS (what the engines' `-system-cuda` builds load) and cuDNN, per CUDA major, and the CUDA 12 runtime (cudart), for an engine built without it. The CUDA ones apply only with an NVIDIA driver new enough for
  * that major, which the kernel's GPU probe tells. Each says where it is found, where its own download goes, and
  * how to fetch it. Everything that touches the machine goes through `Machine`, and everything that touches the network
  * through `Net`, so detection and installs can be tested.
  */
 import { execFile } from 'node:child_process'
-import { access, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ComponentId } from '@picreation/plugin-api'
@@ -74,6 +74,8 @@ export const thisMachine: Machine = {
 export interface Found {
   path: string
   version?: string
+  /** For FFmpeg: the encoders this build has, by FFmpeg's names, so a consumer picks one it can use; absent when unknown. */
+  encoders?: string[]
 }
 
 /**
@@ -234,6 +236,118 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
       // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it.
       const env = await net.env(['python-build-standalone'])
       if ((await m.run(tool, args, { env, timeout: 15 * 60_000 })) === null) throw new Error('uv 没能装好 Python 3.12')
+    },
+  }
+}
+
+/** The oldest FFmpeg major taken from the machine; with an older one the app's build is used, so consumers handle 6 and later only. */
+export const MIN_FFMPEG = 6
+
+/**
+ * The FFmpeg build the app downloads: BtbN's static LGPL builds (github.com/BtbN/FFmpeg-Builds, now published under
+ * FFmpeg-Builds/FFmpeg-Builds) of the 9.0 release branch. A month's last autobuild is kept for two years, where the
+ * daily ones go after two weeks, so the pin stays downloadable. LGPL keeps GPL code such as libx264 out of what the
+ * app hands the user; such a build encodes AV1 with SVT-AV1 and VP9 with libvpx. Nobody publishes a maintained
+ * static LGPL build for macOS, so there the machine's own FFmpeg is the one used.
+ */
+const FFMPEG = {
+  version: '9.0.2',
+  release: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59',
+  assets: {
+    'linux-x64': {
+      name: 'ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-lgpl-9.0.tar.xz',
+      size: 136027168,
+      sha256: '6046d6731b26f58887e953561551d254a6eec9fbca4100dfeab56e19af8328d5',
+    },
+    'linux-arm64': {
+      name: 'ffmpeg-n9.0.2-39-g7adfbe40dc-linuxarm64-lgpl-9.0.tar.xz',
+      size: 116688828,
+      sha256: '3d1f66827a73ce5a446312bc4924234dc1515726d3743e2df35c0177e1f82128',
+    },
+    'win32-x64': {
+      name: 'ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-9.0.zip',
+      size: 168715328,
+      sha256: '9d37c564e0d01c18cde184a079fa6ef04d7d2783ada41da81d04165cc8f1a650',
+    },
+    'win32-arm64': {
+      name: 'ffmpeg-n9.0.2-39-g7adfbe40dc-winarm64-lgpl-9.0.zip',
+      size: 117554579,
+      sha256: 'd1981518b99a1c05d6b864200b1ac9459b09e2ee174feffe84b6e6bb0bfa79e2',
+    },
+  } as Record<string, { name: string; size: number; sha256: string }>,
+}
+
+/** The pinned FFmpeg download for this platform and processor, or null when the app has none. */
+export function ffmpegAsset(platform: string, arch: string): { name: string; url: string; size: number; sha256: string } | null {
+  const asset = FFMPEG.assets[`${platform}-${arch}`]
+  return asset ? { ...asset, url: `${FFMPEG.release}/${asset.name}` } : null
+}
+
+/** The names in `ffmpeg -encoders`' list, which starts after a line of dashes that ends the legend. */
+const encodersOf = (text: string) => [...(text.split(/^ -+$/m)[1] ?? '').matchAll(/^ [VAS]\S{5} +(\S+)/gm)].map((e) => e[1]!)
+
+function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
+  const dir = join(root, 'ffmpeg')
+  /** The FFmpeg at `path` when it is recent enough and has its ffprobe beside it, which video consumers use too. */
+  const check = async (path: string): Promise<Found | null> => {
+    const v = /^ffmpeg version n?(\d+)\.(\d+)(?:\.(\d+))?/m.exec((await m.run(path, ['-version'])) ?? '')
+    if (!v || Number(v[1]) < MIN_FFMPEG || !(await m.exists(join(dirname(path), exe(m, 'ffprobe'))))) return null
+    const version = v.slice(1).filter(Boolean).join('.')
+    // A list that did not come (a timeout, a crash) is unknown, not empty, so it is left out rather than read as none.
+    const listed = await m.run(path, ['-hide_banner', '-encoders'])
+    return listed === null ? { path, version } : { path, version, encoders: encodersOf(listed) }
+  }
+  return {
+    id: 'ffmpeg',
+    dir,
+    async unusable() {
+      return ffmpegAsset(m.platform, m.arch)
+        ? null
+        : { reason: `应用不提供这个系统的 FFmpeg，请自行安装 ${MIN_FFMPEG} 或更高版本（macOS 可用 brew install ffmpeg），再点「重新检查」` }
+    },
+    async system() {
+      const path = await onPath(m, 'ffmpeg')
+      return path ? check(path) : null
+    },
+    async ours() {
+      for (const version of await versions(dir)) {
+        const found = await check(join(dir, version, 'bin', exe(m, 'ffmpeg')))
+        if (found) return found
+      }
+      return null
+    },
+    async latest() {
+      const asset = ffmpegAsset(m.platform, m.arch)
+      return asset ? { version: FFMPEG.version, size: asset.size } : null
+    },
+    async install(job) {
+      const asset = ffmpegAsset(m.platform, m.arch)
+      if (!asset) throw new Error('应用不提供这个系统的 FFmpeg')
+      let archive = join(dir, '.downloads', asset.name)
+      await net.download({ urls: [asset.url], target: archive, size: asset.size, sha256: asset.sha256 }, job.signal, job.progress)
+      if (archive.endsWith('.xz')) {
+        // Node reads no xz, and the Linux builds come only as .tar.xz; xz only unpacks it to a tar, which `extract`
+        // then reads with its own checks on every path. Every Linux distribution's package tools depend on xz.
+        const xz = await onPath(m, 'xz')
+        if (!xz) throw new Error('解压 FFmpeg 需要系统的 xz 工具，请先用系统的软件包管理器安装 xz（xz-utils）')
+        if ((await m.run(xz, ['--decompress', '--force', archive], { timeout: 10 * 60_000 })) === null)
+          throw new Error(`xz 没能解压 ${asset.name}`)
+        archive = archive.slice(0, -'.xz'.length)
+      }
+      const staging = join(dir, '.staging')
+      await rm(staging, { recursive: true, force: true })
+      // The archive also holds ffplay, the docs and the headers, which nothing here uses.
+      await extract(archive, staging, { only: (p) => /(^|\/)bin\/ff(mpeg|probe)(\.exe)?$/.test(p) })
+      const bin = (await readdir(staging, { recursive: true })).find((p) => /(^|[\\/])bin[\\/]ffmpeg(\.exe)?$/.test(p))
+      if (!bin || !(await m.exists(join(staging, dirname(bin), exe(m, 'ffprobe')))))
+        throw new Error(`${asset.name} 里没有 ffmpeg 和 ffprobe`)
+      await rm(join(dir, FFMPEG.version), { recursive: true, force: true })
+      await mkdir(join(dir, FFMPEG.version), { recursive: true })
+      await rename(join(staging, dirname(bin)), join(dir, FFMPEG.version, 'bin'))
+      for (const old of (await versions(dir)).filter((v) => v !== FFMPEG.version))
+        await rm(join(dir, old), { recursive: true, force: true })
+      await rm(join(dir, '.downloads'), { recursive: true, force: true })
+      await rm(staging, { recursive: true, force: true })
     },
   }
 }
@@ -405,6 +519,7 @@ export function runtimes(m: Machine, root: string, net: RuntimeNet, gpu: Pick<Gp
   return [
     tool,
     python(m, root, net, async () => (await tool.ours()) ?? (await tool.system())),
+    ffmpeg(m, root, net),
     ...CUDA_LIBRARIES.map((row) => cuda(m, root, net, row, gpu)),
   ]
 }

@@ -300,6 +300,8 @@ export interface ComponentInfo {
   name: string
   /** What it is for, in words for the user. */
   purpose: string
+  /** Under what licence the app's download of it comes, in words for the user. */
+  licence?: string
   /** `unavailable`: it cannot run on this machine (see `problem`), e.g. a CUDA library without a new enough driver. */
   state: 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
   /** Where to fix what keeps it `unavailable`, such as NVIDIA's driver page. */
@@ -307,6 +309,8 @@ export interface ComponentInfo {
   /** The program, or for a library the folder that holds it. */
   path?: string
   version?: string
+  /** For FFmpeg: the encoders the build in use has, by FFmpeg's names (libsvtav1, libvpx-vp9, libx264…); absent when its list did not come. */
+  encoders?: string[]
   latest?: string
   /** Bytes to download, when known. */
   size?: number
