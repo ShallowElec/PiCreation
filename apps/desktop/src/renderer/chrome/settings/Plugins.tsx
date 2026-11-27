@@ -161,7 +161,8 @@ export function PluginList({ store }: { store: Store }) {
                     )}
                     <span className="links">
                       {(p.state === 'needs-consent' || p.update) && <Consent plugin={p} />}
-                      {p.repair && !p.update && <RepairLink store={store} plugin={{ ...p, repair: p.repair }} />}
+                      {/* Beside a repair waiting too: another proposal takes its place, as after the person said no. */}
+                      {p.repair && <RepairLink store={store} plugin={{ ...p, repair: p.repair }} />}
                       {update &&
                         (installing.has(p.id) ? (
                           <span className="quiet">正在更新…</span>
