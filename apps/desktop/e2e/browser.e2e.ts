@@ -442,3 +442,26 @@ test.describe('on a phone', () => {
     }
   })
 })
+
+test.describe('in a short window', () => {
+  // As short as a phone's screen turned sideways, so the recipe bar docks, while the pointer is a mouse.
+  test.use({ viewport: { width: 1200, height: 480 } })
+
+  test('in a short window the wheel scrolls a docked bar’s tab that does not fit', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      await page.keyboard.press('Enter')
+      const body = page.locator('.bar-dock .detail-body')
+      await expect(body).toBeVisible()
+      expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+      const box = (await body.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.wheel(0, 100)
+      await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    } finally {
+      await close()
+    }
+  })
+})

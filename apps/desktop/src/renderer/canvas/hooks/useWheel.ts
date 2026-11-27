@@ -59,8 +59,9 @@ export function useWheel({ view, store, rootRef, focusLayer, projectsRef, local 
         e.preventDefault()
         return
       }
-      // A pulled-out card with more settings than fit scrolls them; otherwise the wheel moves along the stack.
-      const body = e.target instanceof Element ? e.target.closest('.pulled-body') : null
+      // A pulled-out card, or a phone's docked bar with a tab open, scrolls the settings that do not fit; otherwise the
+      // wheel moves along the stack, or the camera.
+      const body = e.target instanceof Element ? e.target.closest('.pulled-body, .bar-dock .detail-body') : null
       if (body && body.scrollHeight > body.clientHeight) return
       e.preventDefault()
       const unit = e.deltaMode === 1 ? 16 : 1
