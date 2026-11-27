@@ -4,5 +4,9 @@
   "name": "OpenAI Codex",
   "piProvider": "openai-codex",
   "auth": ["oauth"],
-  "billing": "plan"
+  "billing": "plan",
+  "defaultModel": {
+    "pattern": "^gpt-(\\d+)(?:\\.(\\d+))?-sol$",
+    "fallback": "gpt-6.2-sol"
+  }
 }
