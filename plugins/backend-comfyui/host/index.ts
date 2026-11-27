@@ -36,7 +36,7 @@ const LIST_TIMEOUT_MS = 10_000
 const WORKFLOW = 'workflow:'
 /**
  * The device types whose `torch_vram_total` in `/system_stats` is what torch reserves there; for `cpu` and `mps` it is
- * the machine's RAM, and under DirectML a fixed placeholder.
+ * the machine's RAM, and under DirectML always 1 GiB, which measures nothing.
  */
 const RESERVING = new Set(['cuda', 'mlu', 'npu', 'xpu'])
 /** How often ComfyUI is asked what it holds while it frees its memory. */
