@@ -53,7 +53,7 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string }) {
         {previous && state !== 'installing' && button('回滚到上一个版本', <Undo />, act.envs.rollback)}
         {onDisk &&
           (removing ? (
-            <button className="link bad" onClick={() => void act.envs.remove(env)}>
+            <button className="link bad" onClick={() => void act.envs.remove(env).then(() => setRemoving(false))}>
               确认删除
             </button>
           ) : (
@@ -71,8 +71,10 @@ export function EnvRows({ envs, plugins }: { envs: EnvInfo[]; plugins: PluginInf
   return (
     <Group title="Python 运行环境" note="由插件声明，按插件锁定的版本安装。修复会删除后重新安装。">
       <ul className="library">
+        {/* Keyed by its state too, so that a change of state starts the row afresh: the row of a removed environment
+            stays (absent), and a delete confirm armed before must not still be armed once it is installed again. */}
         {envs.map((e) => (
-          <EnvRow key={`${e.plugin}/${e.id}`} env={e} plugin={nameOf(e.plugin)} />
+          <EnvRow key={`${e.plugin}/${e.id}/${e.state}/${e.previous}`} env={e} plugin={nameOf(e.plugin)} />
         ))}
       </ul>
     </Group>
