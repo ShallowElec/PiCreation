@@ -113,15 +113,26 @@ const HUNYUAN: Omit<VideoRow, 'cls' | 'capabilities'> = {
 }
 
 /**
- * hunyuan_video15: HunyuanVideo-1.5 draws up to 121 frames, 4k+1, at 24 fps, on a grid of 16 (16x VAE, patch 1), at
- * 480p or 720p by checkpoint; text-to-video and image-to-video are separate folders.
+ * hunyuan_video15: HunyuanVideo-1.5 draws up to 121 frames, 4k+1, at 24 fps, on a grid of 16 (16x VAE, patch 1);
+ * text-to-video and image-to-video are separate folders. Each checkpoint was trained at one resolution, which only its
+ * transformer's `target_size` tells: 640 in the 480p folders (hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v),
+ * 960 in the 720p ones. A folder without it is offered both.
  */
-const HUNYUAN_15: Omit<VideoRow, 'cls' | 'capabilities'> = {
-  name: 'HunyuanVideo 1.5',
-  limits: { sizes: sizes([848, 480], [1280, 720]), fps: [24], durations: range(1, 5) },
-  frames: { mult: 4, plus: 1, min: 5, max: 121 },
-  grid: 16,
-  shift: 'own',
+function hunyuan15(cls: string, c: FolderConfig): VideoRow {
+  const target = c.transformer?.['target_size']
+  return {
+    name: 'HunyuanVideo 1.5',
+    cls,
+    capabilities: [cls === 'HunyuanVideo15Pipeline' ? 'text-to-video' : 'image-to-video'],
+    limits: {
+      sizes: target === 640 ? sizes([848, 480]) : target === 960 ? sizes([1280, 720]) : sizes([848, 480], [1280, 720]),
+      fps: [24],
+      durations: range(1, 5),
+    },
+    frames: { mult: 4, plus: 1, min: 5, max: 121 },
+    grid: 16,
+    shift: 'own',
+  }
 }
 
 /**
@@ -166,8 +177,8 @@ const TABLE: Record<string, (cls: string, c: FolderConfig) => VideoRow> = {
     capabilities: ['image-to-video'],
     limits: { ...HUNYUAN.limits, sizes: sizes([1280, 720]) },
   }),
-  HunyuanVideo15Pipeline: (cls) => ({ ...HUNYUAN_15, cls, capabilities: ['text-to-video'] }),
-  HunyuanVideo15ImageToVideoPipeline: (cls) => ({ ...HUNYUAN_15, cls, capabilities: ['image-to-video'] }),
+  HunyuanVideo15Pipeline: hunyuan15,
+  HunyuanVideo15ImageToVideoPipeline: hunyuan15,
   CogVideoXPipeline: cogvideox,
   CogVideoXImageToVideoPipeline: cogvideox,
 }

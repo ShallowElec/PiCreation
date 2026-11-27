@@ -96,6 +96,35 @@ describe("a folder's pipeline", () => {
       row('CogVideoXPipeline', { transformer: { patch_size_t: 2 } }),
       { name: 'CogVideoX 1.5', limits: { sizes: [{ width: 1360, height: 768 }], fps: [16], durations: [1, 2, 3, 4, 5] } },
     ],
+    [
+      'a HunyuanVideo 1.5 480p checkpoint, told by its target size of 640, draws 480p only',
+      row('HunyuanVideo15Pipeline', { transformer: { target_size: 640 } }),
+      {
+        limits: {
+          sizes: [
+            { width: 848, height: 480 },
+            { width: 480, height: 848 },
+          ],
+          fps: [24],
+          durations: [1, 2, 3, 4, 5],
+        },
+      },
+    ],
+    [
+      'a HunyuanVideo 1.5 720p checkpoint, told by its target size of 960, draws 720p only',
+      row('HunyuanVideo15ImageToVideoPipeline', { transformer: { target_size: 960 } }),
+      {
+        capabilities: ['image-to-video'],
+        limits: {
+          sizes: [
+            { width: 1280, height: 720 },
+            { width: 720, height: 1280 },
+          ],
+          fps: [24],
+          durations: [1, 2, 3, 4, 5],
+        },
+      },
+    ],
   ])('%s', (_, r, expected) => {
     expect(r).toMatchObject(expected)
   })
