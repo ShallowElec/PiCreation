@@ -10,6 +10,10 @@ export interface AgentProvider {
   billing: 'metered' | 'plan'
   /** How the person is logged in, or null. */
   loggedIn: 'api_key' | 'oauth' | null
+  /** The ids of the models the login can use; none while logged out. */
+  models: string[]
+  /** The model a turn takes when the preferences choose none; null when the provider lists none its rule matches. */
+  latest: string | null
   /** What a login under way is doing, in words for the person; absent while none is. */
   login?: string
 }

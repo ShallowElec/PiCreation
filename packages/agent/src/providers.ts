@@ -31,6 +31,18 @@ function refusal(entry: LoginProvider, taken: ReadonlyMap<string, LoginProvider>
   return undefined
 }
 
+/**
+ * `latestModel`, with a list it finds nothing in told as null: the status of every provider is read together, so one
+ * provider's list must not keep the others from showing.
+ */
+function newest(models: readonly { id: string }[], rule: LoginProvider['defaultModel']): string | null {
+  try {
+    return latestModel(models, rule)
+  } catch {
+    return null
+  }
+}
+
 /** The pi provider with only the login methods the data lists. */
 function piProvider(entry: LoginProvider): Provider {
   const base = FACTORIES[entry.piProvider]()
@@ -50,6 +62,13 @@ export interface ProviderStatus {
   billing: LoginProvider['billing']
   /** How the person is logged in, or null. */
   loggedIn: AuthType | null
+  /** The ids of the models the login can use; none while logged out. */
+  models: string[]
+  /**
+   * The model a turn takes when none is chosen, as `resolve` finds it; null when the provider lists no model the rule
+   * matches, which a turn then fails on.
+   */
+  latest: string | null
 }
 
 /** A login provider left out, so the kernel can log it and show it among the plugin problems. */
@@ -103,13 +122,18 @@ export function createAgentModels(o: { providers: readonly LoginProvider[]; secr
     skipped,
     status: () =>
       Promise.all(
-        [...entries.values()].map(async ({ id, name, auth, billing, piProvider }) => ({
-          id,
-          name,
-          auth,
-          billing,
-          loggedIn: (await models.checkAuth(piProvider))?.type ?? null,
-        })),
+        [...entries.values()].map(async ({ id, name, auth, billing, piProvider, defaultModel }) => {
+          const available = await models.getAvailable(piProvider)
+          return {
+            id,
+            name,
+            auth,
+            billing,
+            loggedIn: (await models.checkAuth(piProvider))?.type ?? null,
+            models: available.map((m) => m.id),
+            latest: newest(available, defaultModel),
+          }
+        }),
       ),
     async login(id, type, interaction) {
       const entry = find(id)
