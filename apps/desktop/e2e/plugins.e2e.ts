@@ -165,8 +165,9 @@ test('a new version of a plugin replaces its page module', async () => {
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
     const manifest = join(folder, 'manifest.json')
     writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('"version": "1.0.0"', '"version": "1.0.1"'))
-    const ui = join(folder, 'ui', 'index.js')
-    writeFileSync(ui, readFileSync(ui, 'utf8').replace('`加一（${count}）`', '`再加一（${count}）`'))
+    // Only a module the entry imports changes, which a new address for the entry alone would not import again.
+    const label = join(folder, 'ui', 'label.js')
+    writeFileSync(label, readFileSync(label, 'utf8').replace("'加一'", "'再加一'"))
     // Turned off and on again, the plugin is read afresh from its folder.
     await window.getByRole('button', { name: '插件', exact: true }).click()
     const row = window.locator('.plugin', { hasText: '界面插件' })

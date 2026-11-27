@@ -544,7 +544,9 @@ describe('plugin page modules', () => {
   it('a plugin’s ui module is served with its type', async () => {
     await backendReady
     const entry = (await infoOf('acme.ui-panel'))?.ui?.entry
-    expect(entry).toBe('/plugins/acme.ui-panel/ui/index.js?v=0.1.0')
+    expect(entry).toBe('/plugins/acme.ui-panel@0.1.0/ui/index.js')
+    // What a page adds after the version, to import the module afresh, names the same files.
+    expect(await statusOf('/plugins/acme.ui-panel@0.1.0~2/ui/index.js')).toBe(200)
     const res = await fetch(`${base}${entry}`, { headers: auth })
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe('text/javascript; charset=utf-8')

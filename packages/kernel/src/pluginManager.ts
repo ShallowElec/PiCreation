@@ -312,9 +312,10 @@ export class PluginManager {
           settings: this.settingsOf(manifest.id),
           credentials: this.credentialsInfo(manifest.id),
           processes: this.#o.processes.list(manifest.id),
-          // The version in the address makes a page import a new version afresh: a module, once imported, is kept by address.
+          // A module, once imported, is kept by its address, as are the files it imports by relative paths: the version
+          // in the path makes a page import a new version afresh, those files included.
           ...(ui && this.#uiFolder(found)
-            ? { ui: { entry: `/plugins/${manifest.id}/ui/${encodeURIComponent(basename(ui))}?v=${manifest.version}` } }
+            ? { ui: { entry: `/plugins/${manifest.id}@${manifest.version}/ui/${encodeURIComponent(basename(ui))}` } }
             : {}),
         }
       }),
@@ -465,7 +466,7 @@ export class PluginManager {
   }
 
   /**
-   * The file of plugin `id`'s page module folder at `path`, for `/plugins/<id>/ui/<path>`, or null: while the page may
+   * The file of plugin `id`'s page module folder at `path`, for `/plugins/<id>[@<tag>]/ui/<path>`, or null: while the page may
    * load the module, for a file that is in that folder once links are followed and of a type in UI_FILES.
    */
   async pluginFile(id: string, path: string): Promise<string | null> {
