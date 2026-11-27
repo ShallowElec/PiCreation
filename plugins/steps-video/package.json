@@ -1,0 +1,16 @@
+{
+  "name": "@picreation/plugin-steps-video",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The edit steps for video: trim to a range, cut to the frame with the app's FFmpeg.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test:integration": "node --test test/trim.mjs"
+  },
+  "devDependencies": {
+    "@picreation/plugin-api": "workspace:*",
+    "@types/node": "^26.6.6",
+    "typescript": "catalog:"
+  }
+}

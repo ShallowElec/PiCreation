@@ -21,6 +21,7 @@
 /plugins/step-background/ @xycld
 /plugins/step-instruct/ @xycld
 /plugins/steps-basic/ @xycld
+/plugins/steps-video/ @xycld
 
 # Waiving a rule of the plugin scan is the maintainer's call, whoever owns the plugin. The last match wins,
 # so this line stays below the plugin folders.

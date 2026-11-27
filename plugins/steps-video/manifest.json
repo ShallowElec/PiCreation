@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.steps-video",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "视频编辑",
+  "engines": { "@picreation/plugin-api": "^0.5.0" },
+  "host": "host/index.ts",
+  "capabilities": {
+    "process": { "reason": "用 FFmpeg 读取视频信息、剪切视频和生成封面" }
+  },
+  "contributes": {
+    "editSteps": [
+      {
+        "id": "trim",
+        "name": "剪切",
+        "description": "只保留视频里两个时间点之间的部分",
+        "hue": 30,
+        "version": 1,
+        "media": ["video"],
+        "needs": [],
+        "settings": {
+          "range": { "type": "trim", "title": "范围" }
+        },
+        "defaults": { "range": null },
+        "agent": { "description": "Keep only part of a video, between two times." }
+      }
+    ]
+  }
+}

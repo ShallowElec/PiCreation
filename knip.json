@@ -15,7 +15,8 @@
       "entry": ["test/*.mjs"]
     },
     "plugins/*": {
-      "entry": ["host/index.ts", "test/*.mjs"]
+      "entry": ["host/index.ts", "test/*.mjs"],
+      "ignoreBinaries": ["ffmpeg"]
     }
   }
 }
