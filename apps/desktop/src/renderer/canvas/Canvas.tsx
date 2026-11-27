@@ -53,7 +53,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const backend = useStore(store, (s) => s.backend)
   const openNode = useView(view, (v) => v.open?.node ?? null)
   const layer = useView(view, (v) => v.open?.layer ?? null)
-  const [selection, setSelection] = useState<ReadonlySet<string>>(NOTHING)
+  // Set only through the `setSelection` that useDraft hands back, which counts each selection, so that a picture the
+  // kernel makes late does not undo it.
+  const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)
   const [edgeSelected, setEdgeSelected] = useState<string | null>(null)
   const gestureState = useGesture()
   const { gesture, gestureRef, pointer } = gestureState
@@ -101,12 +103,25 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
 
-  const { draft, draftRef, ghost, changeDraft, cancelDraft, startDraft, finishDraft, picks, setPicks, runModels, runPicture } = useDraft({
+  const {
+    draft,
+    draftRef,
+    setSelection,
+    ghost,
+    changeDraft,
+    cancelDraft,
+    startDraft,
+    finishDraft,
+    picks,
+    setPicks,
+    runModels,
+    runPicture,
+  } = useDraft({
     store,
     runs,
     byId,
     selection,
-    setSelection,
+    setSelection: setSelectionState,
     elsewhere: !!(openNode || editing || comparing || review),
     compare: setComparing,
   })

@@ -33,6 +33,11 @@ export interface DraftState {
   draft: act.Draft | null
   /** The same, for handlers that run right after a field's blur has changed it, before React renders again. */
   draftRef: RefObject<act.Draft | null>
+  /**
+   * Selects `ids`. Everything on the canvas selects through this, so that a picture made a moment later does not take
+   * the selection back from what was selected meanwhile.
+   */
+  setSelection(ids: ReadonlySet<string>): void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
   changeDraft(update: (d: act.Draft) => act.Draft): void
@@ -73,18 +78,24 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
   const [picks, setPicks] = useState<Record<string, act.ModelPick[]>>({})
-  // Counts the drafts started and the selection's changes. What is made comes back from the kernel a moment after it is
+  // Counts the drafts started and the selections made. What is made comes back from the kernel a moment after it is
   // asked for; by then the person may have started another draft or selected something else, which it must not undo.
+  // Counted as the selection is set, not once React renders it: one set when a promise settles, such as a variant's,
+  // renders later, and the kernel's answer can come back in between.
   const moves = useRef(0)
-  useEffect(() => {
-    moves.current += 1
-  }, [selection])
-  /** Selects `ids` unless a draft has started or the selection changed since `mark` was read from `moves`. */
-  const selectUnmoved = useCallback(
-    (mark: number, ids: string[]) => {
-      if (moves.current === mark) setSelection(new Set(ids))
+  const select = useCallback(
+    (ids: ReadonlySet<string>) => {
+      moves.current += 1
+      setSelection(ids)
     },
     [setSelection],
+  )
+  /** Selects `ids` unless a draft has started or something was selected since `mark` was read from `moves`. */
+  const selectUnmoved = useCallback(
+    (mark: number, ids: string[]) => {
+      if (moves.current === mark) select(new Set(ids))
+    },
+    [select],
   )
   const withModels = useCallback(
     async (id: string, others: act.ModelPick[], mark: number) => {
@@ -141,12 +152,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   const startDraft = useCallback(
     (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store)) => {
-      // Counted here too: with nothing selected already, selecting nothing is no change for the effect above to count.
-      moves.current += 1
-      setSelection(NOTHING)
+      select(NOTHING)
       setDraft({ at, recipe, inputs })
     },
-    [store, setDraft, setSelection],
+    [store, setDraft, select],
   )
 
   // Pictures made with several models compare side by side once all are done. This runs again whenever a picture is
@@ -170,6 +179,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   return {
     draft,
     draftRef,
+    setSelection: select,
     ghost: draft ? draftRect(draft) : null,
     changeDraft,
     cancelDraft: () => setDraft(null),
