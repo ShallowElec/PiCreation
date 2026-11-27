@@ -976,6 +976,11 @@ button:disabled {
   color: var(--sr-star);
 }
 
+/* An entry that can still be picked, but whose step cannot run yet; its hint says why. */
+.menu-item .unavailable {
+  opacity: 0.45;
+}
+
 /* A model and, at its right, the toggle that adds it to the run; the recipe's own model keeps an empty cell there. */
 .menu-row {
   display: flex;
@@ -3478,6 +3483,23 @@ input.frame-name {
   color: var(--sr-t3);
 }
 
+/* A step whose plugin is missing has no colour of its own: grey, so it reads as a gap, not as a step that ran. */
+.step-card.missing .step-link {
+  background: var(--sr-s3);
+}
+
+.step-card.missing .step-face {
+  background: var(--sr-s2);
+}
+
+.step-card.missing .step-name {
+  color: var(--sr-t3);
+}
+
+.step-card.missing.on .step-face {
+  box-shadow: 0 0 0 2px var(--sr-t3);
+}
+
 /* Move, turn off and remove, shown on hover above the card. */
 .step-tools {
   position: absolute;
@@ -3568,6 +3590,14 @@ input.frame-name {
   font-size: 17px;
   font-weight: 600;
   color: oklch(0.95 0.04 var(--hue));
+}
+
+.step-panel.missing {
+  background: var(--panel);
+}
+
+.step-panel.missing h3 {
+  color: var(--sr-t2);
 }
 
 .step-body {

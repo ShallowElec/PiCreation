@@ -19,16 +19,18 @@ interface Props {
   props?: Record<string, unknown>
   /** Drawn instead while the plugin is off, gone, or has no page module. */
   fallback?: ReactNode
+  /** Drawn instead of the notice when the component fails, for a place that has a way of its own to go on without it. */
+  failed?: ReactNode
 }
 
-export function PluginMount({ store, plugin, component, props, fallback = null }: Props) {
+export function PluginMount({ store, plugin, component, props, fallback = null, failed }: Props) {
   const info = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
   const api = useMemo(() => uiApi(plugin), [plugin])
   const entry = info?.ui?.entry
   if (!info || !loadPluginModule(plugin, entry)) return fallback
   return (
     // A new version starts afresh, without the failure of the one before.
-    <Boundary key={entry} plugin={plugin} name={info.name} component={component}>
+    <Boundary key={entry} plugin={plugin} name={info.name} component={component} failed={failed}>
       <Suspense fallback={null}>
         <Plugged plugin={plugin} entry={entry} component={component} props={{ ...props, api }} />
       </Suspense>
@@ -62,6 +64,7 @@ interface BoundaryProps {
   plugin: string
   name: string
   component: string
+  failed: ReactNode | undefined
   children: ReactNode
 }
 
@@ -84,6 +87,7 @@ class Boundary extends Component<BoundaryProps, { error: string | null }> {
   override render() {
     const { error } = this.state
     if (error === null) return this.props.children
+    if (this.props.failed !== undefined) return this.props.failed
     const reload = () => {
       reloadPluginModule(this.props.plugin)
       this.setState({ error: null })
