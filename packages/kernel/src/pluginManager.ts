@@ -832,6 +832,8 @@ export class PluginManager {
         const found = this.#found.find((p) => p.manifest.id === entry.id)
         const blocked = catalog.blocked(entry.id, entry.version)
         const installed = found?.manifest.version
+        // A `--plugins` copy is the developer's own, which `updatePlugin` leaves alone.
+        const updatable = found !== undefined && (this.#isBuiltIn(found.dir) || dirname(found.dir) === this.#installed)
         // A built-in plugin counts as allowed what it declares; host code is not in the catalog, so only capabilities count.
         const allowed = this.#bundled.get(entry.id) ?? (found && this.#isBuiltIn(found.dir) ? found.manifest : undefined)
         const asked = this.#trust.needsConsent(entry, allowed && { capabilities: allowed.capabilities })
@@ -843,7 +845,7 @@ export class PluginManager {
           size: entry.size,
           capabilities: shown(capabilityLines(entry.capabilities ?? {})),
           ...(installed ? { installed } : {}),
-          update: installed !== undefined && !blocked && newer(entry.version, installed),
+          update: updatable && !blocked && newer(entry.version, found.manifest.version),
           added: shown(asked?.capabilities ?? []),
           ...(blocked ? { blocked: plain(blocked, 200) } : {}),
         }

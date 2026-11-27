@@ -243,7 +243,7 @@ export interface CatalogPlugin {
   capabilities: CapabilityLine[]
   /** The version on this machine, built in or installed. */
   installed?: string
-  /** The catalog's version is newer than the one installed, and not blocked. */
+  /** The catalog's version is newer than the one installed, and not blocked; never for a `--plugins` copy. */
   update: boolean
   /** What installing or updating to the catalog's version asks the user to allow beyond what they allowed. */
   added: CapabilityLine[]

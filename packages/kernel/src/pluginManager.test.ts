@@ -661,6 +661,36 @@ describe('PluginManager', () => {
         expect(plugins.info().plugins.find((p) => p.id === 'acme.tool')?.version).toBe('2.0.0')
       })
 
+      /** Installs acme.tool 1.0.0, declaring NET, from the catalog, and allows it. */
+      const installed = async (plugins: PluginManager, catalog: PluginCatalog) => {
+        await publish([await source('1.0.0', NET)])
+        await catalog.refresh()
+        await plugins.installFromCatalog('acme.tool')
+        await plugins.consent('acme.tool')
+      }
+      const inPluginsFolder = async (plugins: PluginManager) => {
+        await cp(await source('1.0.0', NET), join(dir, 'plugins', 'tool'), { recursive: true })
+        await plugins.load()
+      }
+      const BLOCKED = [{ id: 'acme.tool', versions: '2.0.0', reason: '含恶意代码' }]
+      const ALL = ['net', 'process', 'ui']
+
+      it.each([
+        ['not installed', async () => {}, [], { update: false, added: ALL }],
+        ['installed at an older version', installed, [], { installed: '1.0.0', update: true, added: ['process'] }],
+        ['installed, its newer version blocked', installed, BLOCKED, { installed: '1.0.0', update: false, added: ['process'], blocked: '含恶意代码' }],
+        ['in a --plugins folder', inPluginsFolder, [], { installed: '1.0.0', update: false, added: ALL }],
+      ])('the catalog lists version 2.0.0 of a plugin %s with whether it updates and what it adds', async (_, setup, blocked, listed) => {
+        const { plugins, catalog } = await start({})
+        await setup(plugins, catalog)
+        await publish([await source('2.0.0', WIDER)], { blocked })
+        await catalog.refresh()
+        const entry = plugins.catalog().plugins.find((p) => p.id === 'acme.tool')
+        expect(entry?.version).toBe('2.0.0')
+        const { installed: version, update, added, blocked: reason } = entry!
+        expect({ installed: version, update, added: added.map((l) => l.key).sort(), blocked: reason }).toEqual(listed)
+      })
+
       it('a blocked plugin is stopped and cannot be turned on, and the others keep running', async () => {
         const { plugins, calls, catalog } = await start(BACKENDS, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
         const pid = await pidOf(calls)
