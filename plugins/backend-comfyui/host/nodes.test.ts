@@ -33,10 +33,14 @@ async function archive(files: Record<string, string>, top?: string): Promise<str
   return file
 }
 
-/** Node packs on a fake Registry and network, which serve the archive `served` has for each URL. */
+/**
+ * Node packs on a fake Registry and network, which serve the archive `served` has for each URL; `dropped` names derived
+ * environments the kernel no longer has until they are derived again.
+ */
 function setup(options: { github?: boolean; conflict?: string } = {}) {
   const served = new Map<string, string>()
-  const derived: { name: string; requirements: string[] }[] = []
+  const derived: { name: string; requirements: string[]; keep?: string[] }[] = []
+  const dropped = new Set<string>()
   const data = join(dir, 'data')
   const services: NodeServices = {
     dataDir: data,
@@ -46,9 +50,17 @@ function setup(options: { github?: boolean; conflict?: string } = {}) {
       extract: async (file, into) => void (await mkdir(into, { recursive: true }), await sh('tar', ['-xzf', file, '-C', into])),
     },
     python: {
-      ready: async (id) => `/envs/${id}/bin/python`,
+      ready: async (id) => {
+        if (dropped.has(id)) throw new Error(`未安装运行环境：${id}`)
+        return `/envs/${id}/bin/python`
+      },
       install: async () => {},
-      derive: async (_, extra) => (derived.push(extra), options.conflict ? { conflict: options.conflict } : { added: [] }),
+      derive: async (base, extra) => {
+        derived.push(extra)
+        if (options.conflict) return { conflict: options.conflict }
+        dropped.delete(`${base}+${extra.name}`)
+        return { added: [] }
+      },
       onChange: () => () => {},
     },
     net: {
@@ -66,7 +78,13 @@ function setup(options: { github?: boolean; conflict?: string } = {}) {
     },
   }
   const lock = async () => JSON.parse(await readFile(join(data, 'comfyui', 'nodes.lock.json'), 'utf8')) as NodeLock
-  return { nodes: new Nodes(services, 'comfyui', () => 'v0.45.0'), served, derived, lock, root: join(data, 'comfyui', 'nodes') }
+  const nodes = new Nodes(
+    services,
+    'comfyui',
+    () => 'v0.45.0',
+    () => undefined,
+  )
+  return { nodes, served, derived, dropped, lock, root: join(data, 'comfyui', 'nodes') }
 }
 
 it('adds a Registry pack at its version, recording its archive’s SHA-256 and requirements, and derives their environment', async () => {
@@ -85,21 +103,26 @@ it('adds a Registry pack at its version, recording its archive’s SHA-256 and r
     schemaVersion: 1,
     comfyui: 'v0.45.0',
     packs: [{ id: VIDEO.id, name: VIDEO.id, source: 'registry', version: '1.7.9', url: urlOf(VIDEO.id, '1.7.9'), sha256, requirements }],
+    previous: { schemaVersion: 1, comfyui: 'v0.45.0', packs: [] },
   })
   const { profile } = nodes.state()
-  expect(derived).toEqual([{ name: profile, requirements }])
+  expect(derived).toEqual([{ name: profile, requirements, keep: [] }])
   expect(nodes.env()).toBe(`comfyui+${profile}`)
   expect(await readdir(join(nodes.folder(), VIDEO.id))).toContain('__init__.py')
 })
 
-it('refuses a later download whose bytes differ from the SHA-256 recorded at the first, keeping the packs in use', async () => {
+it.each([
+  ['installing another pack', async () => {}, (nodes: Nodes) => nodes.add(OTHER)],
+  ['adding it again after removing it', (nodes: Nodes) => nodes.remove(VIDEO.id), (nodes: Nodes) => nodes.add(VIDEO)],
+])('refuses a later download whose bytes differ from the SHA-256 recorded at the first, on %s', async (_, prepare, change) => {
   const { nodes, served, lock } = setup()
   served.set(urlOf(VIDEO.id, VIDEO.version), await archive({}))
   served.set(urlOf(OTHER.id, OTHER.version), await archive({}))
   await nodes.add(VIDEO)
+  await prepare(nodes)
   const before = await lock()
   served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'nodes.py': 'changed' }))
-  await expect(nodes.add(OTHER)).rejects.toThrow('SHA-256 不符')
+  await expect(change(nodes)).rejects.toThrow('SHA-256 不符')
   expect(await lock()).toEqual(before)
 })
 
@@ -140,15 +163,37 @@ it('keeps the packs in use when the requirements conflict with ComfyUI’s envir
   expect(await readdir(root)).toEqual([])
 })
 
-it('removes a pack into a profile without it, keeping the profile before for going back', async () => {
-  const { nodes, served } = setup()
+it('removes a pack into a profile without it, keeping the profile before and its lock for going back', async () => {
+  const { nodes, served, lock } = setup()
   served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'requirements.txt': 'imageio' }))
   served.set(urlOf(OTHER.id, OTHER.version), await archive({}))
   await nodes.add(VIDEO)
   await nodes.add(OTHER)
-  const both = nodes.state().profile
+  const { packs, profile: both } = nodes.state()
   await nodes.remove(OTHER.id)
   expect(nodes.state().packs.map((p) => p.id)).toEqual([VIDEO.id])
   expect(await readdir(nodes.folder())).toEqual([VIDEO.id])
   expect(await readdir(dirname(nodes.folder()))).toEqual(expect.arrayContaining([nodes.state().profile, both]))
+  expect((await lock()).previous).toEqual({ schemaVersion: 1, comfyui: 'v0.45.0', packs })
+})
+
+it('goes back to the profile a set of packs had when a removed pack is added again, whatever the order', async () => {
+  const { nodes, served } = setup()
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive({}))
+  served.set(urlOf(OTHER.id, OTHER.version), await archive({}))
+  await nodes.add(VIDEO)
+  await nodes.add(OTHER)
+  const both = nodes.state().profile
+  await nodes.remove(VIDEO.id)
+  await nodes.add(VIDEO)
+  expect(nodes.state().profile).toBe(both)
+})
+
+it('derives the packs’ environment again before giving its Python when the kernel has dropped it', async () => {
+  const { nodes, served, derived, dropped } = setup()
+  served.set(urlOf(VIDEO.id, VIDEO.version), await archive({ 'requirements.txt': 'imageio' }))
+  await nodes.add(VIDEO)
+  dropped.add(nodes.env())
+  expect(await nodes.python()).toBe(`/envs/${nodes.env()}/bin/python`)
+  expect(derived.map((d) => d.name)).toEqual([nodes.state().profile, nodes.state().profile])
 })

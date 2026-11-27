@@ -126,7 +126,7 @@ async function prepared(setup: Setup = {}) {
     listeners: [] as (() => void)[],
     /** The environments asked for, and those derived. */
     asked: [] as string[],
-    derived: [] as { name: string; requirements: string[] }[],
+    derived: [] as { name: string; requirements: string[]; keep?: string[] }[],
   }
   // A node pack as the Registry packs it, which every download gives.
   const pack = join(dir, 'pack')
@@ -298,9 +298,22 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(await managed.url(false)).toBe(url)
     expect(await managed.url(true)).not.toBe(url)
     const { profile } = managed.nodes.state()
-    expect(env.derived).toEqual([{ name: profile, requirements: ['imageio>=2'] }])
+    expect(env.derived).toEqual([{ name: profile, requirements: ['imageio>=2'], keep: ['empty'] }])
     expect(env.asked.at(-1)).toBe(`${ENV}+${profile}`)
     expect(await readFile(join(work, 'paths.yaml'), 'utf8')).toContain(join(data, 'comfyui', 'nodes', profile))
+  })
+
+  it('keeps the node packs and their environment a busy ComfyUI runs from through two more changes', async () => {
+    const { managed, env } = await installed()
+    await managed.nodes.add({ source: 'registry', id: 'comfyui-videohelpersuite', version: '1.7.9' })
+    const url = await managed.url(true)
+    const running = managed.nodes.folder()
+    const { profile } = managed.nodes.state()
+    await managed.nodes.add({ source: 'registry', id: 'comfyui-kjnodes', version: '1.1.0' })
+    await managed.nodes.remove('comfyui-videohelpersuite')
+    expect(await managed.url(false)).toBe(url)
+    expect(await readdir(running)).toEqual(['comfyui-videohelpersuite'])
+    expect(env.derived.map((d) => d.keep)).toEqual([[], [profile], [profile]])
   })
 
   it('offers a checkpoint put into a new folder of the library, starting ComfyUI again on a refresh', async () => {

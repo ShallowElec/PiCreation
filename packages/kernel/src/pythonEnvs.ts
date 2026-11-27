@@ -14,7 +14,8 @@
  * A plugin can derive an environment from one of its own with more requirements, such as ComfyUI's node packs: a
  * project of the base's exact pins and the requirements is locked into <base>+<name>/ and built like any other, so the
  * base is never changed and a requirement that would move one of its pins is refused with uv's reason. A derived
- * environment lives only as long as the base environment it was locked from; the two derived last are kept.
+ * environment lives only as long as the base environment it was locked from; the two derived last are kept, and those
+ * the plugin says a server of its still runs from.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -123,7 +124,7 @@ interface Env {
 const MARKER = 'picreation.json'
 /** The index uv resolves from unless a package's pin names another. */
 const PYPI = 'https://pypi.org/simple'
-/** How many derived environments of a base are kept: the one in use and the one before, to go back to. */
+/** How many derived environments of a base are kept besides those still run from: the new one and the one before. */
 const DERIVED_KEPT = 2
 const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }
 
@@ -516,11 +517,16 @@ export class PythonEnvs {
 
   /**
    * Builds environment `<base>+<name>` of `plugin`: the base's pins with `requirements` added, which must not move any
-   * of them. One derived already from the same pins and requirements is not resolved or built again. Resolves with the
-   * packages added, or with uv's reason when the requirements cannot be resolved with the pins, building nothing then;
-   * rejects while the base is not ready, or with why the build failed.
+   * of them. One derived already from the same pins and requirements is not resolved or built again. The environments
+   * `<base>+<k>` for each `k` of `keep` are kept beside the two derived last: a server started from one runs on until
+   * it can be restarted. Resolves with the packages added, or with uv's reason when the requirements cannot be resolved
+   * with the pins, building nothing then; rejects while the base is not ready, or with why the build failed.
    */
-  async derive(plugin: string, base: string, { name, requirements }: { name: string; requirements: string[] }): Promise<Derived> {
+  async derive(
+    plugin: string,
+    base: string,
+    { name, requirements, keep = [] }: { name: string; requirements: string[]; keep?: string[] },
+  ): Promise<Derived> {
     const parent = this.#env(plugin, base)
     if (!/^[a-z0-9]{1,32}$/.test(name)) throw new Error(`派生运行环境的名字「${name}」只能用小写字母和数字`)
     const id = `${base}+${name}`
@@ -536,7 +542,9 @@ export class PythonEnvs {
         return
       }
       if ((await this.#start(env, false)) !== 'ready') throw new Error(env.problem ?? '已取消')
-      parent.pointer.derived = [id, ...(parent.pointer.derived ?? []).filter((other) => other !== id)].slice(0, DERIVED_KEPT)
+      const held = new Set(keep.map((k) => `${base}+${k}`))
+      const others = (parent.pointer.derived ?? []).filter((other) => other !== id)
+      parent.pointer.derived = [id, ...others.filter((other, i) => i < DERIVED_KEPT - 1 || held.has(other))]
       await writeJson(this.#pointerFile(parent), parent.pointer)
       await this.#prune(parent)
       const [before, after] = await Promise.all([parent.project, env.project].map((dir) => readFile(join(dir, 'uv.lock'), 'utf8')))
@@ -581,7 +589,8 @@ export class PythonEnvs {
         }
         await writeFile(file, derivedProject(base.spec.python, pinned, requirements, url))
         try {
-          await run(['lock', '--python', marker.interpreter, '--project', env.project])
+          // Without --no-build, uv builds a source distribution to read its metadata, running the package's own code.
+          await run(['lock', '--no-build', '--python', marker.interpreter, '--project', env.project])
         } catch (error) {
           if (job.cancelled) throw error
           if (error instanceof UvError && error.lines.some((line) => line.includes('No solution found'))) {

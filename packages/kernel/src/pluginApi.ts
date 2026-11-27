@@ -432,6 +432,10 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
           name: z.string().regex(/^[a-z0-9]{1,32}$/),
           // One requirement a line, as a requirements file has them; a line break would start another.
           requirements: z.array(z.string().regex(/^[^\r\n]{1,500}$/)).max(500),
+          keep: z
+            .array(z.string().regex(/^[a-z0-9]{1,32}$/))
+            .max(8)
+            .optional(),
         }),
       ]),
       run: async ({ id }, [env, extra]) => {

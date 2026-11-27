@@ -402,6 +402,24 @@ describe('a derived environment', () => {
     expect(envs.list().map((e) => e.id)).toEqual(['diffusers'])
   })
 
+  it('is resolved without building a source distribution, as building one runs the package’s own code', async () => {
+    const { envs } = await installed()
+    await envs.derive(PLUGIN, 'diffusers', ADDED)
+    expect((await locks()).map((c) => c.args.includes('--no-build'))).toEqual([true])
+  })
+
+  it.each([
+    ['the two derived last are kept', [], ['b', 'c']],
+    ['one a server still runs from is kept too', ['a'], ['a', 'b', 'c']],
+  ])('drops the third derived environment, with its files: %s', async (_, keep, kept) => {
+    const { envs } = await installed()
+    for (const name of ['a', 'b']) await envs.derive(PLUGIN, 'diffusers', { ...ADDED, name })
+    await envs.derive(PLUGIN, 'diffusers', { ...ADDED, name: 'c', keep })
+    expect(['a', 'b', 'c'].filter((name) => envs.info(PLUGIN, `diffusers+${name}`))).toEqual(kept)
+    const names = new Set((await derivedFiles()).map((file) => /^diffusers\+([a-z])/.exec(file)?.[1]))
+    expect([...names].sort()).toEqual(kept)
+  })
+
   it('is refused with uv’s reason when the requirements cannot be resolved with the base’s pins, and nothing is built', async () => {
     const reason = 'Because you require torch==2.0.0 and torch==2.14.1+cu130, we can conclude that your requirements are unsatisfiable.'
     const { envs, base } = await installed({ conflict: reason })

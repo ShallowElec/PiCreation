@@ -118,6 +118,8 @@ interface Server {
   tag: string
   /** The Python environment it runs in: ComfyUI's, or one derived from it for the node packs. */
   env: string
+  /** The profile of node packs it loaded. */
+  profile: string
   python: string
   paths: string
   program: Supervised
@@ -152,7 +154,12 @@ export class Managed implements Library {
   constructor(services: Services, options: { startTimeoutMs?: number } = {}) {
     this.#services = services
     this.#startTimeoutMs = options.startTimeoutMs ?? START_TIMEOUT_MS
-    this.nodes = new Nodes(services, ENV, () => this.#active ?? RELEASE.tag)
+    this.nodes = new Nodes(
+      services,
+      ENV,
+      () => this.#active ?? RELEASE.tag,
+      () => this.#server?.profile,
+    )
     // A server started with a Python that was replaced or removed must not go on running from it.
     services.python.onChange(ENV, () => void this.stop())
   }
@@ -393,14 +400,16 @@ export class Managed implements Library {
   async url(idle: boolean): Promise<string | null> {
     const tag = this.#active
     if (!tag) return null
+    // Read together before the wait, so a change to the node packs meanwhile cannot mix two profiles.
     const env = this.nodes.env()
-    const python = await this.nodes.python()
+    const { profile } = this.nodes.state()
     const paths = modelPaths(this.#services.models.list(), this.nodes.folder())
+    const python = await this.nodes.python()
     const running = this.#server
     const moved = running && (running.tag !== tag || running.env !== env || running.paths !== paths)
     if (running && ((running.env === env && running.python !== python) || (idle && moved))) await this.stop()
     await this.#stopping
-    const server = (this.#server ??= this.#supervise(tag, env, python, paths))
+    const server = (this.#server ??= this.#supervise(tag, env, profile, python, paths))
     try {
       await server.prepared
     } catch (error) {
@@ -425,7 +434,7 @@ export class Managed implements Library {
     this.#changed()
   }
 
-  #supervise(tag: string, env: string, python: string, paths: string): Server {
+  #supervise(tag: string, env: string, profile: string, python: string, paths: string): Server {
     const work = join(this.#services.dataDir, 'work')
     const yaml = join(this.#services.dataDir, 'extra_model_paths.yaml')
     const program = this.#services.process.supervise({
@@ -452,7 +461,7 @@ export class Managed implements Library {
     // only at start, so a server still running keeps the folders it started with.
     const folders = [join(work, 'custom_nodes'), this.nodes.folder()].map((dir) => mkdir(dir, { recursive: true }))
     const prepared = Promise.all(folders).then(() => writeFile(yaml, paths))
-    return { tag, env, python, paths, program, prepared }
+    return { tag, env, profile, python, paths, program, prepared }
   }
 
   /** The library's file for `name` in ComfyUI's model folder `folder` (see `libraryFile`). */

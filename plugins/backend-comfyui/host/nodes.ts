@@ -5,8 +5,9 @@
  * downloaded, which every later download must match. A lock is a profile: its packs are unpacked into
  * `comfyui/nodes/<profile>/`, the folder ComfyUI is given for custom nodes, and their Python requirements go into an
  * environment the kernel derives from ComfyUI's, so a pack never changes the environment ComfyUI runs in and cannot
- * move one of its pins. A pack's install script is never run, so a pack that needs one is refused, as is a
- * requirement that is not a package of an index, since it cannot be pinned by hash.
+ * move one of its pins. The lock records the one before the last change, whose profile is kept to go back to, as is
+ * the profile a running ComfyUI loaded, until it starts again. A pack's install script is never run, so a pack that
+ * needs one is refused, as is a requirement that is not a package of an index, since it cannot be pinned by hash.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -31,7 +32,10 @@ export interface NodeLock {
   schemaVersion: 1
   /** The ComfyUI release the packs were installed for. */
   comfyui: string
+  /** In the order of their ids, so that the same packs always make the same profile. */
   packs: NodePack[]
+  /** The lock before the last add or remove, to go back to; its profile is kept. */
+  previous?: NodeLock
 }
 
 /** A pack to add: a Registry pack at a version, or a GitHub repository (`owner/name`) at a full commit hash. */
@@ -70,7 +74,12 @@ function canonical(value: unknown): string {
 }
 
 /** The profile of a lock: the folder of its packs, and the name of their environment. */
-const profileOf = (lock: NodeLock) => (lock.packs.length ? sha256(canonical(lock)).slice(0, 12) : EMPTY)
+const profileOf = ({ schemaVersion, comfyui, packs }: NodeLock) =>
+  packs.length ? sha256(canonical({ schemaVersion, comfyui, packs })).slice(0, 12) : EMPTY
+
+/** Whether `value` is a lock PiCreation can read, whose pack ids are folders of their own. */
+const isLock = (value: Partial<NodeLock> | null | undefined): value is NodeLock =>
+  value?.schemaVersion === 1 && Array.isArray(value.packs) && value.packs.every((pack) => FOLDER.test(pack.id))
 
 async function readOptional(file: string): Promise<string | undefined> {
   try {
@@ -127,14 +136,17 @@ export class Nodes {
   /** The Python environment the packs' environments are derived from. */
   readonly #env: string
   readonly #comfyui: () => string
+  /** The profile the running ComfyUI loaded its packs from, if one runs. */
+  readonly #running: () => string | undefined
   #lock: NodeLock
   /** The last add or remove; the next waits for it, as both rebuild the profile from the lock. */
   #work: Promise<void> = Promise.resolve()
 
-  constructor(services: NodeServices, env: string, comfyui: () => string) {
+  constructor(services: NodeServices, env: string, comfyui: () => string, running: () => string | undefined) {
     this.#services = services
     this.#env = env
     this.#comfyui = comfyui
+    this.#running = running
     this.#lock = this.#empty()
   }
 
@@ -158,9 +170,9 @@ export class Nodes {
       return
     }
     const lock = JSON.parse(text) as Partial<NodeLock> | null
-    if (lock?.schemaVersion !== 1 || !Array.isArray(lock.packs) || lock.packs.some((pack) => !FOLDER.test(pack.id)))
+    if (!isLock(lock) || (lock.previous && !isLock(lock.previous)))
       throw new Error(`${this.#lockFile} 不是 PiCreation 能读的节点包锁定文件`)
-    this.#lock = lock as NodeLock
+    this.#lock = lock
   }
 
   /** The packs installed, and their profile. */
@@ -198,7 +210,9 @@ export class Nodes {
       const pack = await this.#resolve(ref)
       const same = this.#lock.packs.find((p) => p.id === pack.id)
       if (same && same.url === pack.url) return
-      await this.#build([...this.#lock.packs.filter((p) => p.id !== pack.id), { ...pack, sha256: '', requirements: [] }])
+      // One removed by the last change is checked against the SHA-256 recorded when it was first downloaded.
+      const sha256 = this.#lock.previous?.packs.find((p) => p.url === pack.url)?.sha256 ?? ''
+      await this.#build([...this.#lock.packs.filter((p) => p.id !== pack.id), { ...pack, sha256, requirements: [] }])
     })
   }
 
@@ -253,22 +267,24 @@ export class Nodes {
     try {
       await mkdir(staging, { recursive: true })
       const built: NodePack[] = []
-      for (const pack of packs) built.push(await this.#unpack(pack, downloads, join(staging, pack.id)))
-      const lock: NodeLock = { schemaVersion: 1, comfyui: this.#comfyui(), packs: built }
+      for (const pack of [...packs].sort((a, b) => (a.id < b.id ? -1 : 1)))
+        built.push(await this.#unpack(pack, downloads, join(staging, pack.id)))
+      const before: NodeLock = { schemaVersion: 1, comfyui: this.#lock.comfyui, packs: this.#lock.packs }
+      const lock: NodeLock = { schemaVersion: 1, comfyui: this.#comfyui(), packs: built, previous: before }
       const profile = profileOf(lock)
       const requirements = [...new Set(built.flatMap((pack) => pack.requirements))]
       if (requirements.length) await this.#derive(profile, requirements)
-      const before = profileOf(this.#lock)
-      await rm(join(this.#root, profile), { recursive: true, force: true })
-      await rename(staging, join(this.#root, profile))
+      // A profile made before was renamed into place whole, and a ComfyUI may be running from it.
+      if (!(await exists(join(this.#root, profile)))) await rename(staging, join(this.#root, profile))
       // Written beside it and renamed over it, so a crash mid-write leaves the old lock whole.
       const next = `${this.#lockFile}.${randomBytes(4).toString('hex')}`
       await writeFile(next, `${JSON.stringify(lock, null, 2)}\n`)
       await rename(next, this.#lockFile)
       this.#lock = lock
-      // The profile before stays for going back; older ones go.
+      // The profile before stays for going back, the one ComfyUI runs from until it starts again; older ones go.
+      const kept = new Set([profile, profileOf(before), this.#running()])
       for (const name of await readdir(this.#root))
-        if (!name.startsWith('.') && name !== profile && name !== before) await rm(join(this.#root, name), { recursive: true, force: true })
+        if (!name.startsWith('.') && !kept.has(name)) await rm(join(this.#root, name), { recursive: true, force: true })
     } finally {
       await rm(staging, { recursive: true, force: true })
       await rm(downloads, { recursive: true, force: true })
@@ -276,7 +292,9 @@ export class Nodes {
   }
 
   async #derive(profile: string, requirements: string[]): Promise<void> {
-    const derived = await this.#services.python.derive(this.#env, { name: profile, requirements })
+    const running = this.#running()
+    const keep = running ? [running] : []
+    const derived = await this.#services.python.derive(this.#env, { name: profile, requirements, keep })
     if ('conflict' in derived) throw new Error(`节点包的依赖与 ComfyUI 运行环境冲突，没有安装：${derived.conflict}`)
   }
 
