@@ -53,7 +53,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         downloads: hears('downloads')
           ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() }
           : { downloads: [], net: DEFAULT_NET, upstreams: [] },
-        asks: hears('asks') ? asks.pending() : [],
+        asks: hears('asks') ? asks.pending(ctx.principal) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('manage') ? workspace.projects : '' },
         notice: takeNotice(),

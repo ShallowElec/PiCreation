@@ -6,6 +6,7 @@
  * files of an offer the kernel made, by id, so no caller can name an address or a place in the library. A site with no
  * API to describe its models has capture pages instead: a download the site itself starts there is handed over
  * (`captureDownload`) and taken only from the site's download paths, as a model file, into a folder the kernel picks.
+ * Agents find and download models through the same lookups and `downloadModel`, as two tools (`sites/tools.ts`).
  */
 import { stat } from 'node:fs/promises'
 import { requireScope } from '../auth'
