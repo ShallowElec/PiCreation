@@ -44,6 +44,7 @@ describe('ffmpeg', () => {
     ['none', undefined, ['copy']],
     ['AAC', 'aac', ['copy']],
     ['Vorbis, which MP4 does not hold', 'vorbis', ['aac', '-b:a', '192k']],
+    ['AC-3, which MP4 holds but the page cannot play', 'ac3', ['aac', '-b:a', '192k']],
   ])('a cut keeps the audio as it is where MP4 holds it: %s', (_, audio, codec) => {
     const args = cutArgs(cut(audio ? { audio } : {}))
     expect(args.slice(args.indexOf('-c:a') + 1, args.indexOf('-c:a') + 1 + codec.length)).toEqual(codec)

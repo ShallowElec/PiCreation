@@ -150,8 +150,11 @@ const VIDEO_ENCODERS: { name: string; args: string[] }[] = [
   { name: 'libvpx-vp9', args: ['-crf', '24', '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4'] },
 ]
 
-/** Audio codecs MP4 holds, and the page plays, as they are; any other is encoded to AAC, which every FFmpeg has. */
-const MP4_AUDIO = new Set(['aac', 'mp3', 'opus', 'flac', 'alac', 'ac3', 'eac3'])
+/**
+ * Audio codecs MP4 holds, and the page plays, as they are; any other is encoded to AAC, which every FFmpeg has. MP4 also
+ * holds ALAC, AC-3 and E-AC-3, but Chromium has no decoder for them, so a copy of them would play without sound.
+ */
+const MP4_AUDIO = new Set(['aac', 'mp3', 'opus', 'flac'])
 
 export interface Cut {
   input: string
