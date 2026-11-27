@@ -32,6 +32,8 @@ const GESTURES: Shortcut[] = [
   { label: '将图片拖出到其他应用', group: '图片', keys: [`${MAC ? '⌥' : 'Alt'} + 拖动图片`] },
   { label: '打开细节层', group: '细节层', keys: ['配方条上的细节按钮'] },
   { label: '切换细节层', group: '细节层', keys: ['滚轮'] },
+  { label: '调整步骤顺序', group: '编辑', keys: ['拖动步骤卡片'] },
+  { label: '按住对比编辑前后', group: '编辑', keys: ['按住「按住对比」按钮'] },
   { label: '从当前项目缩小到所有项目', group: '项目', keys: ['缩到最小后继续缩小'] },
   { label: '新建项目', group: '项目', keys: ['在所有项目中双击空白处'] },
   { label: '打开项目', group: '项目', keys: ['双击项目'] },

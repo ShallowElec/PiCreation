@@ -1,7 +1,8 @@
-import type { BackendInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { stepChecksKey } from './EditLayer'
+import { cardShift, dropOrder, editFrame, editShown, letGo, stepChecksKey, type Drag, type StepKinds } from './EditLayer'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -43,4 +44,86 @@ it.each([
 
 it('does not check a picture’s steps again as the backend’s downloads progress', () => {
   expect(stepChecksKey(picture('m'), backend({ downloading: 0.2 }))).toBe(stepChecksKey(picture('m'), backend({ downloading: 0.6 })))
+})
+
+it.each([
+  ['before the first', 2, -10, [2, 0, 1]],
+  ['between the first and the second', 2, 50, [0, 2, 1]],
+  ['between the second and the third', 0, 150, [1, 0, 2]],
+  ['after the last', 0, 250, [1, 2, 0]],
+  ['back in its own place', 1, 110, [0, 1, 2]],
+])('dropping a card %s puts it there', (_, from, x, order) => {
+  expect(dropOrder([0, 100, 200], from, x)).toEqual(order)
+})
+
+/** Card `from` of three, 100 px apart, dragged by `dx` to before or after the others as `order` has it. */
+const dragged = (from: number, dx: number, order: number[]): Drag => ({ ids: '', from, dx, order, middles: [0, 100, 200], dropped: false })
+
+it.each([
+  ['let go without changing the order', dragged(1, 30, [0, 1, 2]), true],
+  ['cancelled', dragged(2, -160, [0, 2, 1]), false],
+])('a drag %s glides every card back to its place and sends nothing', (_, drag, drop) => {
+  const { drag: settling, order } = letGo(drag, drop)
+  expect(order).toBeNull()
+  expect([0, 1, 2].map((i) => cardShift(settling, i))).toEqual([0, 0, 0])
+})
+
+const file = (n: number) => `${String(n).repeat(64)}.png`
+/**
+ * A 400×300 picture with one step, whose one tool-bound field is `tool`, set to `area`, and that step's current result
+ * of `size`.
+ */
+const edited = (tool: 'mask' | 'pad' | 'crop', area: unknown = null, size = { width: 600, height: 300 }) => {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area } } as Step
+  const kinds: StepKinds = new Map([
+    [step.kind, { data: { settings: { area: { type: tool, title: '' } } } } as unknown as Contribution<'editSteps'>],
+  ])
+  const params = {
+    name: 'p',
+    recipe: null,
+    results: [{ asset: file(1), width: 400, height: 300 }],
+    current: 0,
+    size: 260,
+    steps: [step],
+    outputs: { s: { asset: file(2), ...size, made: { input: file(1), step: callOf(step) } } },
+  }
+  const p = readImage({ id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params })
+  if (!p) throw new Error('not a picture')
+  return { p, kinds }
+}
+
+it.each([
+  ['shows its result', 'mask', false, file(2)],
+  ['shows its result', 'mask', true, file(1)],
+  ['works on its input', 'pad', false, file(1)],
+  ['works on its input', 'pad', true, file(2)],
+] as const)('holding to compare a step that %s swaps its input and its result (held: %s)', (_, tool, held, shown) => {
+  const { p, kinds } = edited(tool)
+  expect(editFrame(p, 's', kinds, held)?.asset).toBe(shown)
+})
+
+it.each([
+  [
+    'grown by the border it added',
+    'pad',
+    { left: 200, top: 100, right: 0, bottom: 0 },
+    { width: 600, height: 400 },
+    { x: -90, y: -30, w: 300, h: 200 },
+  ],
+  ['over the part it kept', 'crop', { x: 0.5, y: 0, w: 0.5, h: 1 }, { width: 200, height: 300 }, { x: 110, y: 20, w: 100, h: 150 }],
+  [
+    'turned about the middle of the part it kept',
+    'crop',
+    { x: 0.5, y: 0, w: 0.5, h: 1 },
+    { width: 300, height: 200 },
+    { x: 85, y: 45, w: 150, h: 100 },
+  ],
+] as const)('the held result of a step that works on its input lies where its pixels are: %s', (_, tool, area, size, box) => {
+  const { p, kinds } = edited(tool, area, size)
+  const rect = { x: 10, y: 20, w: 200, h: 999 }
+  expect(editShown(p, 's', kinds, true, rect)).toEqual({
+    frame: expect.objectContaining({ asset: file(2) }),
+    rect: { ...rect, h: 150 },
+    box,
+  })
 })

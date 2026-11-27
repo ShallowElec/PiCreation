@@ -3505,6 +3505,25 @@ input.frame-name {
   color: var(--sr-t1);
 }
 
+/* Dragging a card: the others slide aside into their new places, and the card follows the pointer above them. */
+.timeline-steps.dragging .step-card {
+  transition: transform var(--sr-medium) var(--sr-drift);
+}
+
+.timeline-steps.dragging .step-card.lifted {
+  z-index: 1;
+  transition: none;
+}
+
+.step-card.lifted .step-face {
+  cursor: grabbing;
+  box-shadow: var(--sr-float);
+}
+
+:root[data-motion='off'] .timeline-steps.dragging .step-card {
+  transition: none;
+}
+
 .timeline > .chip-wrap {
   margin-left: 6px;
 }
@@ -3607,6 +3626,11 @@ input.frame-name {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 24px 20px;
+}
+
+/* Beside the run button, away from the status. */
+.step-foot .hold-compare {
+  margin-left: auto;
 }
 
 /* The tools, on the picture in world units. */

@@ -30,7 +30,7 @@ export interface Viewport {
 export const MIN_ZOOM = 0.05
 export const MAX_ZOOM = 8
 
-export const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
+const clampZoom = (z: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z))
 
 /**
  * `z` times `factor`, within the zoom limits. A zoom already past one, as the library's camera can be just after it
@@ -66,6 +66,29 @@ export function pinch(prev: readonly [Point, Point], next: readonly [Point, Poin
 export function fit(rect: Rect, view: Viewport, padding = 96, maxZoom = 1): Camera {
   const z = clampZoom(Math.min(maxZoom, (view.w - 2 * padding) / Math.max(1, rect.w), (view.h - 2 * padding) / Math.max(1, rect.h)))
   return { x: view.w / 2 - (rect.x + rect.w / 2) * z, y: view.h / 2 - (rect.y + rect.h / 2) * z, z }
+}
+
+/** How far a rect is grown on each side, in world units. */
+export interface Border {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/**
+ * The camera that shows `rect`, grown by `border`, as large as it fits and centred in `area` of the screen: the frame of
+ * a picture being edited, with whatever its chosen step adds around it.
+ */
+export function fitInto(rect: Rect, area: Rect, border: Border = { left: 0, top: 0, right: 0, bottom: 0 }): Camera {
+  const outer = {
+    x: rect.x - border.left,
+    y: rect.y - border.top,
+    w: rect.w + border.left + border.right,
+    h: rect.h + border.top + border.bottom,
+  }
+  const z = clampZoom(Math.min(area.w / outer.w, area.h / outer.h))
+  return { x: area.x + area.w / 2 - (outer.x + outer.w / 2) * z, y: area.y + area.h / 2 - (outer.y + outer.h / 2) * z, z }
 }
 
 /**

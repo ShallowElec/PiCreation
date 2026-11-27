@@ -18,6 +18,8 @@ export interface Picture {
   p: ImageParams
   rect: Rect
   frame: Frame | undefined
+  /** Where the frame is drawn, when not over `rect`: see `editShown`. */
+  box?: Rect | undefined
 }
 
 /** What is being dragged over the canvas: where it will land, and the picture it would feed, if any. */
@@ -110,13 +112,14 @@ export function NodesLayer({
   const plugins = useStore(store, (s) => s.plugins.plugins)
   return (
     <>
-      {items.map(({ node, p, frame }) => {
+      {items.map(({ node, p, frame, box }) => {
         const id = node.id
         if (hidden.has(id)) return null
         // Far out of view and not being worked on: not drawn at all.
         const busyHere = selected.has(id) || openNode === id || moving.includes(id)
         if (!busyHere && !near.has(id)) return null
-        const rect = rectOf(id)
+        // Drawn over `box` without moving the picture's own box, which would glide it there as if the document moved it.
+        const rect = box ?? rectOf(id)
         if (!rect) return null
         const isOpen = openNode === id
         return (
