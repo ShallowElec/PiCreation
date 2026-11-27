@@ -612,6 +612,20 @@ describe('Backends', () => {
       expect(check).toHaveBeenCalledTimes(1)
     })
 
+    it('costs a redraw through the box of a mask not written yet as one through that mask', async () => {
+      const check = vi.fn(async () => ({ ok: true, cost: { amount: 0.1, currency: 'USD' } }))
+      const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
+      const backends = editing({ check }, undefined, { limits })
+      const [on, size] = [
+        { ...recipe, model: 'm' },
+        { width: 512, height: 512 },
+      ]
+      // The 8-pixel square in the middle that `painted` whitens, which one call draws; all of the picture would be tiles.
+      const boxed = await backends.checkRedraw(on, size, { x: 252, y: 252, width: 8, height: 8 })
+      expect(boxed).toEqual(await backends.checkRedraw(on, size, painted(512)))
+      expect(boxed.cost?.amount).toBeCloseTo(0.1)
+    })
+
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {
       const check = vi.fn(async () => ({ ok: true }))
       const masked = await editing({ check }, ['image-to-image']).checkRedraw(

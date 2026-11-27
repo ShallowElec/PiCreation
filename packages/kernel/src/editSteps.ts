@@ -115,14 +115,20 @@ const planSchema = z.object({
   blocker: z.string().min(1).optional(),
   output: z.object(size),
   calls: z.array(
-    z.object({
-      task: z.string().min(1),
-      ...size,
-      count: z.int().min(1).max(8).optional(),
-      masked: z.boolean().optional(),
-      mask: z.string().min(1).optional(),
-      model: z.string().min(1).optional(),
-    }),
+    z
+      .object({
+        task: z.string().min(1),
+        ...size,
+        count: z.int().min(1).max(8).optional(),
+        masked: z.boolean().optional(),
+        mask: z.string().min(1).optional(),
+        region: z.object({ x: z.int().min(0), y: z.int().min(0), width: z.int().positive(), height: z.int().positive() }).optional(),
+        model: z.string().min(1).optional(),
+      })
+      .refine(({ region: r, width, height }) => !r || (r.x + r.width <= width && r.y + r.height <= height), {
+        message: '重绘区域超出了图片',
+        path: ['region'],
+      }),
   ),
 })
 const madeSchema = z.object({
@@ -367,7 +373,8 @@ export class EditSteps implements StepRuns {
             // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
             let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
             if (mask && (mask.width !== c.width || mask.height !== c.height)) mask = await this.#d.codec.resize(mask, c.width, c.height)
-            return this.#d.backends.checkRedraw(recipe, c, mask, !!mask || !!c.masked || c.task === 'inpaint')
+            const region = mask ?? c.region ?? null
+            return this.#d.backends.checkRedraw(recipe, c, region, !!region || !!c.masked || c.task === 'inpaint')
           }
           return this.#d.backends.checkTask({
             task: c.task,

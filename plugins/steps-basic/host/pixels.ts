@@ -10,6 +10,11 @@ export interface Size {
   height: number
 }
 
+export interface Box extends Size {
+  x: number
+  y: number
+}
+
 /** Pixels added on each side. */
 export interface Pad {
   left: number
@@ -117,6 +122,32 @@ export function seam(input: Size, pad: Pad, size: Size, feather: number): Bitmap
     }
   }
   return { ...size, data }
+}
+
+/**
+ * The box of what `seam` does not leave black, without drawing it: the new area and the fade into the picture. That is
+ * the region a redraw through the mask draws, so a plan can price it. Null when nothing was extended.
+ */
+export function seamBox(input: Size, pad: Pad, size: Size, feather: number): Box | null {
+  const right = size.width - pad.left - input.width
+  const bottom = size.height - pad.top - input.height
+  // How far into the picture the fade is still above black once rounded to a byte.
+  let reach = 0
+  while (reach < feather && clamp(255 * (1 - reach / feather)) > 0) reach++
+  // What stays black: the picture, less the fade along each extended edge. All around it is redrawn.
+  const left = pad.left + (pad.left > 0 ? reach : 0)
+  const top = pad.top + (pad.top > 0 ? reach : 0)
+  const end = { x: pad.left + input.width - (right > 0 ? reach : 0), y: pad.top + input.height - (bottom > 0 ? reach : 0) }
+  if (left >= end.x || top >= end.y) return { x: 0, y: 0, ...size }
+  const across = left > 0 || end.x < size.width
+  const down = top > 0 || end.y < size.height
+  if (!across && !down) return null
+  // A strip on the left or right spans the full height, one on the top or bottom the full width.
+  const x = down || left > 0 ? 0 : end.x
+  const y = across || top > 0 ? 0 : end.y
+  const x2 = down || end.x < size.width ? size.width : left
+  const y2 = across || end.y < size.height ? size.height : top
+  return { x, y, width: x2 - x, height: y2 - y }
 }
 
 /** A mask read from any picture: its red channel (white strokes on transparent read as white), opaque gray. */

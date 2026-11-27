@@ -28,7 +28,7 @@ import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PipelineInfo, PluginSetting } from './shared/api'
 import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryFor, familyOf } from './shared/models'
-import type { Size } from './shared/steps'
+import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import {
   engineLimits,
@@ -561,18 +561,26 @@ export class Backends {
 
   /**
    * Whether `redraw` would draw a picture of `size` again on `recipe`'s model, through `mask` when it is given, what all
-   * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `masked` with no mask is a
-   * redraw through a mask not known yet, so all of the picture counts as its region.
+   * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `mask` may be the box of
+   * what a mask not written yet redraws. `masked` with no mask is a redraw through a mask not known at all, so all of
+   * the picture counts as its region.
    */
-  async checkRedraw(recipe: Recipe, size: Size, mask: Bitmap | null, masked = mask !== null): Promise<CheckResult & { runs?: string }> {
+  async checkRedraw(
+    recipe: Recipe,
+    size: Size,
+    mask: Bitmap | Box | null,
+    masked = mask !== null,
+  ): Promise<CheckResult & { runs?: string }> {
     const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
     const blocker = redrawBlocker(catalog, recipe.model, masked)
     if (blocker) return { ok: false, reason: blocker }
-    if (mask && (mask.width !== size.width || mask.height !== size.height)) {
-      return { ok: false, reason: `遮罩是 ${mask.width}×${mask.height}，图片是 ${size.width}×${size.height}` }
+    const bitmap = mask && 'data' in mask ? mask : null
+    if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
+      return { ok: false, reason: `遮罩是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
     }
     const limits = this.#limits(recipe.model)
-    const plan = mask ? redrawPasses(size, mask, limits) : redrawPlan(size, masked ? { x: 0, y: 0, ...size } : null, limits)
+    const region = mask && !('data' in mask) ? mask : masked ? { x: 0, y: 0, ...size } : null
+    const plan = bitmap ? redrawPasses(size, bitmap, limits) : redrawPlan(size, region, limits)
     if (typeof plan === 'string') return { ok: false, reason: plan }
     // Calls of one size cost the same, so each size is asked once: an upscale may draw hundreds of tiles.
     const sizes = new Map<string, { size: Size; calls: number }>()

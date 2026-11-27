@@ -6,7 +6,7 @@
  */
 import { join } from 'node:path'
 import type { Drawn, EditStepRunner, PluginContext, StepCall, StepMade, StepPlan, StepRunContext } from '@picreation/plugin-api'
-import { adjust, adjusted, extend, extended, feather, gray, seam, upscaled, type Adjust, type Pad } from './pixels.ts'
+import { adjust, adjusted, extend, extended, feather, gray, seam, seamBox, upscaled, type Adjust, type Pad } from './pixels.ts'
 
 interface Inpaint {
   mask: string
@@ -86,7 +86,10 @@ const outpaint: EditStepRunner = {
   plan(call) {
     const s = settingsOf<Outpaint>(call)
     const output = extended(s.pad, call.input)
-    return { ...undescribed(call, s.prompt, '扩展内容'), output, calls: [{ task: 'inpaint', ...output, masked: true }] }
+    // The seam mask is written only when the step runs; its box is what that redraw draws, and so what it costs.
+    const region = seamBox(call.input, s.pad, output, feather(call.input))
+    const calls = region ? [{ task: 'inpaint', ...output, masked: true, region }] : []
+    return { ...undescribed(call, s.prompt, '扩展内容'), output, calls }
   },
   async run(call, ctx) {
     const s = settingsOf<Outpaint>(call)

@@ -164,6 +164,7 @@ describe('EditSteps.check', () => {
     ['on the model the call names', { task: 'image-to-image', model: 'x' }, 'x', null, false],
     ['through the mask it names', { task: 'inpaint', mask: join(ROOT, MASK) }, 'm', 8, true],
     ['through a mask not known yet', { task: 'inpaint' }, 'm', null, true],
+    ['through the box of a mask not written yet', { task: 'inpaint', region: { x: 2, y: 0, width: 6, height: 6 } }, 'm', 6, true],
   ])('checks a plan’s redraw as a run draws it: %s', async (_, call, model, maskWidth, masked) => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 8, height: 6 }, calls: [{ ...call, width: 8, height: 6 }] })

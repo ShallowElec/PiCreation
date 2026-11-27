@@ -97,6 +97,34 @@ describe('the basic steps', () => {
     expect(made?.outputs).toEqual([{ path: '/run/drawn.png', kind: 'image', width: 1, height: 1, seed: 5 }])
   })
 
+  /** The box of a mask's pixels that are not black, as the app's redraw finds the region it draws. */
+  function lit(mask: Bitmap) {
+    const [xs, ys] = [[] as number[], [] as number[]]
+    for (let i = 0; i < mask.width * mask.height; i++) {
+      if (!mask.data[i * 4]) continue
+      xs.push(i % mask.width)
+      ys.push(Math.floor(i / mask.width))
+    }
+    if (!xs.length) return null
+    const [x, y] = [Math.min(...xs), Math.min(...ys)]
+    return { x, y, width: Math.max(...xs) - x + 1, height: Math.max(...ys) - y + 1 }
+  }
+
+  it.each([
+    ['the right, the bottom widened to the grid', { left: 0, top: 0, right: 10, bottom: 0 }, 70, 50],
+    ['the left and the top', { left: 20, top: 8, right: 0, bottom: 0 }, 300, 200],
+    ['the top alone', { left: 0, top: 16, right: 0, bottom: 0 }, 320, 240],
+    ['all four sides of a picture the fade covers', { left: 16, top: 16, right: 16, bottom: 16 }, 48, 48],
+    ['no side, on the grid already', { left: 0, top: 0, right: 0, bottom: 0 }, 64, 48],
+  ])('an extension of %s plans the region its run redraws through, so the check prices that', async (_, pad, width, height) => {
+    const c = call({ ...outpaint, pad }, width, height)
+    const { ctx, pictures } = context({ '/project/assets/in.png': gray(width, height) })
+    await runners()['outpaint']?.run(c, ctx)
+    const plan = await runners()['outpaint']?.plan(c)
+    // No call at all when the mask redraws nothing, as the run's redraw then makes none.
+    expect(plan?.calls.map((c) => c.region)).toEqual([lit(pictures['/run/mask.png'] as Bitmap)].filter(Boolean))
+  })
+
   it('an upscale that adds no detail only resizes, without the engine', async () => {
     const { ctx, redraws } = context({ '/project/assets/in.png': gray(8, 6) })
     const made = await runners()['upscale']?.run(call({ ...upscale, strength: 0 }, 8, 6), ctx)
