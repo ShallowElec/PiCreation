@@ -1,0 +1,99 @@
+# The Python environment of the ComfyUI release in host/managed.ts (RELEASE): that release's requirements.txt, which
+# uv.lock pins with hashes and the kernel installs. PyTorch is one extra per build, and the kernel installs the newest
+# one the machine's driver and GPU run. PyTorch published CUDA 12.8 builds only up to 2.11, which cu128 keeps for
+# Blackwell GPUs on a 570 driver. macOS takes PyTorch from PyPI, with no extra.
+[project]
+name = "picreation-comfyui"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "comfyui-frontend-package==1.58.5",
+  "comfyui-workflow-templates==0.11.105",
+  "comfyui-embedded-docs==0.5.16",
+  "torch>=2.11; sys_platform == 'darwin'",
+  "torchvision; sys_platform == 'darwin'",
+  "torchaudio; sys_platform == 'darwin'",
+  "torchsde",
+  "numpy>=1.25.0",
+  "einops",
+  "transformers>=4.50.3",
+  "tokenizers>=0.13.3",
+  "sentencepiece",
+  "safetensors>=0.4.2",
+  "aiohttp>=3.11.8",
+  "yarl>=1.18.0",
+  "pyyaml",
+  "Pillow>=10.1.0",
+  "scipy",
+  "tqdm",
+  "psutil",
+  "alembic",
+  "SQLAlchemy>=2.0.0",
+  "filelock",
+  "av>=17.0.0",
+  "comfy-aimdo==0.6.0",
+  "comfy-kitchen==0.2.41",
+  "requests",
+  "simpleeval>=1.0.0",
+  "blake3",
+  "kornia>=0.7.1",
+  "spandrel",
+  "pydantic~=2.0",
+  "pydantic-settings~=2.0",
+  "PyOpenGL>=3.1.8",
+  "comfy-angle",
+]
+
+[project.optional-dependencies]
+cu130 = ["torch==2.14.1", "torchvision", "torchaudio"]
+cu128 = ["torch==2.11.0", "torchvision", "torchaudio"]
+cu126 = ["torch==2.14.1", "torchvision", "torchaudio"]
+cpu = ["torch==2.14.1", "torchvision", "torchaudio"]
+
+# The release this environment is for; a test checks it is the one host/managed.ts installs.
+[tool.picreation]
+comfyui = "v0.45.0"
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cu130" }, { extra = "cu128" }, { extra = "cu126" }, { extra = "cpu" }]]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu130", extra = "cu130" },
+  { index = "pytorch-cu128", extra = "cu128" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+]
+torchvision = [
+  { index = "pytorch-cu130", extra = "cu130" },
+  { index = "pytorch-cu128", extra = "cu128" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+]
+torchaudio = [
+  { index = "pytorch-cu130", extra = "cu130" },
+  { index = "pytorch-cu128", extra = "cu128" },
+  { index = "pytorch-cu126", extra = "cu126" },
+  { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
