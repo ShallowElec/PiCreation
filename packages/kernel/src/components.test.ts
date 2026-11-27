@@ -1,4 +1,5 @@
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -8,17 +9,18 @@ import type { ComponentInfo } from './shared/api'
 import { Components, pluginRuntime, type ComponentPlugins } from './components'
 import { Contributions } from './contributions'
 import type { NetRequest, Progress } from './net/service'
-import { pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
+import { ffmpegAsset, pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
+import { ZipWriter } from './zip'
 
-/** The index with the app's manifest and plugin `acme.ffmpeg`, which declares ffmpeg while `on`. */
+/** The index with the app's manifest and plugin `acme.sox`, which declares SoX while `on`. */
 function index(on = true): Contributions {
   const contributions = new Contributions(APP_MANIFEST, () => {})
-  const components = [{ id: 'ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }]
+  const components = [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }]
   const manifest: Manifest = {
     schemaVersion: 2,
-    id: 'acme.ffmpeg',
+    id: 'acme.sox',
     version: '1.0.0',
-    name: 'FFmpeg 工具',
+    name: 'SoX 工具',
     engines: { '@picreation/plugin-api': '^0.5.0' },
     contributes: { components },
   }
@@ -281,10 +283,10 @@ describe('Components', () => {
 })
 
 /**
- * A plugin's ffmpeg as its process answers for it: found nowhere on the machine, and in the plugin's data folder once
+ * A plugin's SoX as its process answers for it: found nowhere on the machine, and in the plugin's data folder once
  * installed, or at `path` when given.
  */
-function ffmpeg(path = '/data/acme.ffmpeg/ffmpeg'): ReturnType<typeof pluginRuntime> {
+function sox(path = '/data/acme.sox/sox'): ReturnType<typeof pluginRuntime> {
   let installed = false
   return pluginRuntime(async (method, options) => {
     if (method === 'ours') return installed ? { path, version: '7.1' } : null
@@ -302,63 +304,63 @@ describe('Components from plugins', () => {
 
   it('a plugin component is listed with its owner', async () => {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
-    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
+    components.register('sox', 'acme.sox', sox())
     await components.detect()
     const listed = components.list()
     expect(listed.find((c) => c.id === 'uv')?.owner).toBe('picreation.app')
-    expect(listed.at(-1)).toEqual({ id: 'ffmpeg', owner: 'acme.ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。', state: 'missing' })
+    expect(listed.at(-1)).toEqual({ id: 'sox', owner: 'acme.sox', name: 'SoX', purpose: '转换音频格式。', state: 'missing' })
   })
 
   it('need reaches a plugin component, which installs through its plugin', async () => {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
-    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
-    expect(await components.need('ffmpeg')).toBe('/data/acme.ffmpeg/ffmpeg')
+    components.register('sox', 'acme.sox', sox())
+    expect(await components.need('sox')).toBe('/data/acme.sox/sox')
     expect(components.list().at(-1)).toMatchObject({ state: 'installed', version: '7.1' })
   })
 
   it('a plugin component whose path is not a full one is not given', async () => {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
-    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg('ffmpeg'))
-    await expect(components.need('ffmpeg')).rejects.toThrow('插件对 ours 的回答不对')
+    components.register('sox', 'acme.sox', sox('sox'))
+    await expect(components.need('sox')).rejects.toThrow('插件对 ours 的回答不对')
   })
 
   it('built-in ids cannot be shadowed', () => {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
-    expect(() => components.register('uv', 'acme.ffmpeg', ffmpeg())).toThrow('组件「uv」由应用提供，插件不能替换')
+    expect(() => components.register('uv', 'acme.sox', sox())).toThrow('组件「uv」由应用提供，插件不能替换')
     expect(components.list().find((c) => c.id === 'uv')?.owner).toBe('picreation.app')
   })
 
   it('undeclared ids are refused', () => {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
-    expect(() => components.register('ffmpeg', 'acme.other', ffmpeg())).toThrow('插件 acme.other 的清单没有声明组件「ffmpeg」')
-    expect(() => components.register('sox', 'acme.ffmpeg', ffmpeg())).toThrow('插件 acme.ffmpeg 的清单没有声明组件「sox」')
+    expect(() => components.register('sox', 'acme.other', sox())).toThrow('插件 acme.other 的清单没有声明组件「sox」')
+    expect(() => components.register('lame', 'acme.sox', sox())).toThrow('插件 acme.sox 的清单没有声明组件「lame」')
   })
 
   it('a removed provider makes need fail', async () => {
     let contributions = index()
     const plugins = { ...appOnly, declared: () => contributions.list('components', { enabled: true }) }
     const components = new Components(root, fakeNet(), () => {}, plugins, offline)
-    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
+    components.register('sox', 'acme.sox', sox())
     contributions = index(false)
-    components.unregister('acme.ffmpeg')
-    expect(components.list().map((c) => c.id)).not.toContain('ffmpeg')
-    await expect(components.need('ffmpeg')).rejects.toThrow('缺少提供组件「ffmpeg」的插件')
+    components.unregister('acme.sox')
+    expect(components.list().map((c) => c.id)).not.toContain('sox')
+    await expect(components.need('sox')).rejects.toThrow('缺少提供组件「sox」的插件')
   })
 
   it('need waits for a plugin that is starting to provide its component', async () => {
     const starting = pluginsOf(index(), () => new Promise(() => {}))
     const components = new Components(root, fakeNet(), () => {}, starting, offline)
-    const path = components.need('ffmpeg')
-    components.register('ffmpeg', 'acme.ffmpeg', ffmpeg())
-    expect(await path).toBe('/data/acme.ffmpeg/ffmpeg')
+    const path = components.need('sox')
+    components.register('sox', 'acme.sox', sox())
+    expect(await path).toBe('/data/acme.sox/sox')
   })
 
   it('need fails once the plugin has started without providing its component', async () => {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
-    await expect(components.need('ffmpeg')).rejects.toThrow('提供组件「ffmpeg」的插件 acme.ffmpeg 没有在运行')
+    await expect(components.need('sox')).rejects.toThrow('提供组件「sox」的插件 acme.sox 没有在运行')
   })
 
-  const FFMPEG = { id: 'ffmpeg', owner: 'acme.ffmpeg', name: 'FFmpeg', purpose: '转换视频格式。' }
+  const SOX = { id: 'sox', owner: 'acme.sox', name: 'SoX', purpose: '转换音频格式。' }
 
   /**
    * A component whose plugin answers `ours` with `answer.ours` as it is at each look, and nothing else; the methods it
@@ -367,8 +369,8 @@ describe('Components from plugins', () => {
   function answering(answer: { ours: unknown }, asked: string[] = []): Components {
     const components = new Components(root, fakeNet(), () => {}, pluginsOf(index()), offline)
     components.register(
-      'ffmpeg',
-      'acme.ffmpeg',
+      'sox',
+      'acme.sox',
       pluginRuntime(async (method) => {
         asked.push(method)
         return method === 'ours' ? answer.ours : null
@@ -383,27 +385,145 @@ describe('Components from plugins', () => {
     await components.detect()
     answer.ours = null
     await components.detect()
-    expect(components.list().at(-1)).toEqual({ ...FFMPEG, state: 'missing' })
+    expect(components.list().at(-1)).toEqual({ ...SOX, state: 'missing' })
   })
 
   it('a look that fails forgets what an earlier one found, and says why', async () => {
-    const answer: { ours: unknown } = { ours: { path: '/data/acme.ffmpeg/ffmpeg' } }
+    const answer: { ours: unknown } = { ours: { path: '/data/acme.sox/sox' } }
     const components = answering(answer)
     await components.detect()
-    answer.ours = 'ffmpeg'
+    answer.ours = 'sox'
     await components.detect()
-    expect(components.list().at(-1)).toEqual({ ...FFMPEG, state: 'missing', problem: expect.stringContaining('插件对 ours 的回答不对') })
+    expect(components.list().at(-1)).toEqual({ ...SOX, state: 'missing', problem: expect.stringContaining('插件对 ours 的回答不对') })
   })
 
   it('need after a look that fails says why and does not download it again', async () => {
-    const answer: { ours: unknown } = { ours: { path: '/data/acme.ffmpeg/ffmpeg' } }
+    const answer: { ours: unknown } = { ours: { path: '/data/acme.sox/sox' } }
     const asked: string[] = []
     const components = answering(answer, asked)
     await components.detect()
-    answer.ours = 'ffmpeg'
+    answer.ours = 'sox'
     await components.detect()
-    await expect(components.need('ffmpeg')).rejects.toThrow('插件对 ours 的回答不对')
+    await expect(components.need('sox')).rejects.toThrow('插件对 ours 的回答不对')
     expect(asked).not.toContain('install')
+  })
+})
+
+describe('FFmpeg', () => {
+  /** What `ffmpeg -version` and `-encoders` print for an FFmpeg of `version`, as the program at `path`. */
+  const answersOf = (path: string, version: string) => ({
+    [`${path} -version`]: `ffmpeg version ${version} Copyright (c) 2000-2026 the FFmpeg developers\nbuilt with gcc 14\n`,
+    [`${path} -hide_banner -encoders`]: [
+      'Encoders:',
+      ' V..... = Video',
+      ' A..... = Audio',
+      ' ------',
+      ' V....D libsvtav1            SVT-AV1(Scalable Video Technology for AV1) encoder (codec av1)',
+      ' V....D libvpx-vp9           libvpx VP9 (codec vp9)',
+      ' A....D aac                  AAC (Advanced Audio Coding)',
+      '',
+    ].join('\n'),
+  })
+  const FFMPEG = '/usr/bin/ffmpeg'
+
+  it.each<[string, Machine, Pick<ComponentInfo, 'state' | 'path'>]>([
+    [
+      'one of version 6 or newer on PATH',
+      machine([FFMPEG, '/usr/bin/ffprobe'], answersOf(FFMPEG, '6.1.1-3ubuntu5')),
+      { state: 'system', path: FFMPEG },
+    ],
+    ['one older than 6 on PATH', machine([FFMPEG, '/usr/bin/ffprobe'], answersOf(FFMPEG, '5.1.6-0+deb12u1')), { state: 'missing' }],
+    ['one without ffprobe beside it', machine([FFMPEG], answersOf(FFMPEG, 'n8.0')), { state: 'missing' }],
+    ['none on macOS, where the app has no build', machine([], {}, {}, 'darwin'), { state: 'unavailable' }],
+  ])('finds %s', async (_, m, expected) => {
+    expect((await states(m))['ffmpeg']).toEqual(expected)
+  })
+
+  it.each<[string, Record<string, string>, string[] | undefined]>([
+    ['records the encoders the ffmpeg in use lists', answersOf(FFMPEG, '7.1.2'), ['libsvtav1', 'libvpx-vp9', 'aac']],
+    [
+      'leaves the encoders out, rather than empty, when the ffmpeg in use gives no list',
+      { [`${FFMPEG} -version`]: answersOf(FFMPEG, '7.1.2')[`${FFMPEG} -version`]! },
+      undefined,
+    ],
+  ])('%s', async (_, answers, encoders) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine([FFMPEG, '/usr/bin/ffprobe'], answers))
+    await components.detect()
+    const ffmpeg = components.list().find((c) => c.id === 'ffmpeg')
+    expect(ffmpeg).toMatchObject({ state: 'system', path: FFMPEG })
+    expect(ffmpeg?.encoders).toEqual(encoders)
+  })
+
+  /** BtbN's archive layout: one folder with bin/ (ffmpeg, ffprobe, ffplay) and doc/, here with `.exe` names or not. */
+  async function archive(exe: string): Promise<Buffer> {
+    const pieces: Uint8Array[] = []
+    const zip = new ZipWriter(async (chunk) => {
+      pieces.push(chunk)
+    })
+    for (const name of [`bin/ffmpeg${exe}`, `bin/ffprobe${exe}`, `bin/ffplay${exe}`, 'doc/ffmpeg.html'])
+      await zip.add(`ffmpeg-n9.0.2-39-g7adfbe40dc-lgpl-9.0/${name}`, Buffer.from(name))
+    await zip.finish()
+    return Buffer.concat(pieces)
+  }
+
+  /**
+   * A network whose downloads all get `bytes`, refusing them as Net does when the request names another SHA-256, or
+   * taking them unchecked, from a test whose archive stands in for the pinned one; `asked` collects the requests.
+   */
+  const serving = (bytes: Buffer, checked: boolean, asked: NetRequest[] = []): RuntimeNet =>
+    fakeNet(
+      {},
+      {
+        download: async (request) => {
+          asked.push(request)
+          if (checked && request.sha256 && request.sha256 !== createHash('sha256').update(bytes).digest('hex'))
+            throw new Error('下载的文件校验不对（SHA-256 不符），已删掉，请重新下载')
+          await mkdir(dirname(request.target), { recursive: true })
+          await writeFile(request.target, bytes)
+          return { url: request.urls[0]! }
+        },
+      },
+    )
+
+  it.each([
+    ['linux', ''],
+    ['win32', '.exe'],
+  ])('on %s installs the pinned build once and gives its ffmpeg, with ffprobe beside it', async (platform, exe) => {
+    const own = join(root, 'ffmpeg', '9.0.2', 'bin')
+    const m = machine(['/usr/bin/xz'], answersOf(join(own, `ffmpeg${exe}`), 'n9.0.2-39-g7adfbe40dc-20261031'), {}, platform)
+    const answer = m.run
+    m.run = async (command, args, options) => {
+      // Stands in for xz: the test's archive is a zip either way, and extract reads the format from the bytes.
+      if (command !== '/usr/bin/xz') return answer(command, args, options)
+      await rename(args.at(-1)!, args.at(-1)!.replace(/\.xz$/, ''))
+      return ''
+    }
+    const asked: NetRequest[] = []
+    const components = new Components(root, serving(await archive(exe), false, asked), () => {}, appOnly, m)
+    expect(await components.need('ffmpeg')).toBe(join(own, `ffmpeg${exe}`))
+    expect(await components.need('ffmpeg')).toBe(join(own, `ffmpeg${exe}`))
+    expect(asked).toHaveLength(1)
+    expect((await readdir(own)).sort()).toEqual([`ffmpeg${exe}`, `ffprobe${exe}`])
+  })
+
+  it('a downloaded ffmpeg whose hash differs is refused', async () => {
+    const components = new Components(root, serving(await archive(''), true), () => {}, appOnly, machine(['/usr/bin/xz'], {}))
+    await expect(components.need('ffmpeg')).rejects.toThrow('SHA-256 不符')
+    expect(components.list().find((c) => c.id === 'ffmpeg')?.state).toBe('failed')
+    await expect(access(join(root, 'ffmpeg', '9.0.2'))).rejects.toThrow()
+  })
+})
+
+describe('ffmpegAsset', () => {
+  it.each([
+    ['linux', 'x64', 'ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-lgpl-9.0.tar.xz'],
+    ['linux', 'arm64', 'ffmpeg-n9.0.2-39-g7adfbe40dc-linuxarm64-lgpl-9.0.tar.xz'],
+    ['win32', 'x64', 'ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-9.0.zip'],
+    ['win32', 'arm64', 'ffmpeg-n9.0.2-39-g7adfbe40dc-winarm64-lgpl-9.0.zip'],
+    ['darwin', 'arm64', null],
+    ['linux', 'ia32', null],
+  ])('picks the LGPL build for %s on %s', (platform, arch, name) => {
+    expect(ffmpegAsset(platform, arch)?.name ?? null).toBe(name)
   })
 })
 
