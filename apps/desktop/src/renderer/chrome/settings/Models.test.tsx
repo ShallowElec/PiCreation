@@ -7,7 +7,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { draggedOf, FacetColumn, familyNames, ModelTile, Offered } from './Models'
+import { draggedOf, FacetColumn, familyNames, Models, ModelTile, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -190,4 +190,23 @@ it('offers the model files of every backend, not only the one that runs pictures
   expect(shown.text()).not.toContain('Wan 2.2 引擎')
   await shown.click('下载')
   expect(call).toHaveBeenCalledWith('download', ['Wan 2.2'], 'comfyui')
+})
+
+it('an empty library offers each way in: the recommended models, a folder to import, and each other tool’s folder found', async () => {
+  const empty: ModelsPage = { ...PAGE, models: [], total: 0 }
+  vi.spyOn(api, 'queryModels').mockResolvedValue(empty)
+  const share = vi.spyOn(api, 'importModels').mockResolvedValue(undefined as never)
+  const session = {
+    runs: [],
+    backend: { id: 'moss', models: [], backends: [backend('moss', 'MOSS-Image')] },
+    models: { models: [], folders: [], found: [{ tool: 'ComfyUI', path: '/home/me/ComfyUI/models' }] },
+    downloads: { downloads: [] },
+    contributions: { entries: [] },
+  }
+  const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await shown.settle()
+  expect(shown.text()).toContain('模型库还是空的')
+  expect(shown.said()).toEqual(expect.arrayContaining(['下载推荐的', '导入文件夹', '共用 /home/me/ComfyUI/models']))
+  await shown.click('共用 /home/me/ComfyUI/models')
+  expect(share).toHaveBeenCalledWith(['/home/me/ComfyUI/models'])
 })

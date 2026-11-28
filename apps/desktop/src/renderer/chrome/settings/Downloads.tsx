@@ -2,18 +2,19 @@
  * The model library's 下载 section. Each download is a row that says at a glance what it is, how far each of its files
  * is, how long it still takes and where it comes from, and pauses, resumes, cancels or retries from another source.
  * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
- * settings.
+ * settings, which an icon there opens.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Again, Close, First, Folder, Globe, IconButton, Play } from '../../icons'
+import { placeAt } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Card, Chip, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
-import { KINDS } from './Models'
+import { KINDS, OFFERED } from './Models'
 import { bytes, Foot, timeLeft } from './primitives'
 
 /** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
@@ -195,7 +196,7 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
   const pausable = downloads.filter((g) => g.state === 'running' || g.state === 'queued')
   const paused = downloads.filter((g) => g.state === 'paused')
   return (
-    <div className="downloads-head">
+    <>
       {under.length > 0 && (
         <Stat label="总速度" mono>
           <span className="downloads-speed">
@@ -228,7 +229,7 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
           </IconButton>
         )
       )}
-    </div>
+    </>
   )
 }
 
@@ -275,11 +276,20 @@ export function DownloadList({ store }: { store: Store }) {
     <>
       {/* Each download is a card of its own, so the queue sits on the page rather than in a group's card. */}
       <section className="downloads-queue" aria-label="下载队列">
+        <div className="downloads-head">
+          {listed.length > 0 && <Overview downloads={listed} />}
+          <IconButton label="网络设置" onClick={() => store.set({ place: placeAt('network') })}>
+            <Globe />
+          </IconButton>
+        </div>
         {listed.length === 0 ? (
-          <p className="downloads-empty">没有下载任务。下载的模型与引擎在此排队，可暂停、继续或取消；退出后再次启动时会接着下载。</p>
+          <Empty title="没有下载任务" text="下载的模型与引擎在这里排队，可以暂停、继续或取消，退出后再次启动会接着下载。">
+            <button className="pill" onClick={() => store.set({ place: OFFERED })}>
+              挑选推荐的模型
+            </button>
+          </Empty>
         ) : (
           <>
-            <Overview downloads={listed} />
             <ul className="downloads">
               {rows.map((g) => (
                 <DownloadRow key={g.id} g={g} />

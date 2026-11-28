@@ -73,6 +73,8 @@ class FakeNode {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
   setPointerCapture = () => undefined
+  // Nor do elements sit inside the classes a page's styles give them: nothing is found above one.
+  closest = () => null
   // Nor is anything scrolled: a part brought into view, as a card opened for its plugin is, stays where it is.
   scrollIntoView = () => undefined
   // Nothing has the keyboard's focus here. React focuses an element with `autoFocus` as it mounts, as a new picture's

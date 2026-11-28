@@ -165,9 +165,46 @@ export function Choice({
   )
 }
 
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** How far a menu keeps from the window's edges, and from the bar it opens beside. */
+const EDGE = 16
+const GAP = 8
+
+/**
+ * Where on screen a menu goes that must leave every row of its bar in sight, as the model picker and the chooser of
+ * where a model runs must, the run button's reason among them: beside the bar where the window has room for the menu,
+ * right before left, level with its chip; otherwise below the bar, or above it when that has more room. `height` is
+ * the room it has, which it scrolls within.
+ */
+export function besideBar(
+  chip: Box,
+  bar: Box,
+  menu: { width: number; height: number },
+  screen: { width: number; height: number },
+): { x: number; y: number; height: number } {
+  const right = screen.width - EDGE - (bar.right + GAP) >= menu.width
+  if (right || bar.left - GAP - EDGE >= menu.width) {
+    const height = screen.height - 2 * EDGE
+    const y = Math.max(EDGE, Math.min(chip.top, screen.height - EDGE - Math.min(menu.height, height)))
+    return { x: right ? bar.right + GAP : bar.left - GAP - menu.width, y, height }
+  }
+  const x = Math.max(EDGE, Math.min(chip.left, screen.width - EDGE - menu.width))
+  const below = screen.height - EDGE - (bar.bottom + GAP)
+  const above = bar.top - GAP - EDGE
+  if (menu.height <= below || below >= above) return { x, y: bar.bottom + GAP, height: below }
+  return { x, y: bar.top - GAP - Math.min(menu.height, above), height: above }
+}
+
 /**
  * A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or
- * Escape. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details.
+ * Escape. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details,
+ * and opens it where it covers none of the bar's rows (`besideBar`).
  */
 export function Chip({
   label,
@@ -206,21 +243,34 @@ export function Chip({
   // A menu opens below its chip, or above when it would not fit below and there is more room above, and scrolls within
   // that room rather than running off the window; one wider than the room right of its chip moves left. On the canvas
   // the camera scales it, so the room is measured on screen and divided by that scale.
-  const fit = useCallback((menu: HTMLDivElement | null) => {
-    const chip = root.current?.getBoundingClientRect()
-    if (!menu || !chip) return
-    const box = menu.getBoundingClientRect()
-    const scale = box.height / menu.offsetHeight || 1
-    const below = innerHeight - chip.bottom - 16
-    const above = chip.top - 16
-    const flip = box.height > below && above > below
-    setUp(flip)
-    // A phone's docked bar opens its menus above the whole bar, not just the chip: there the room ends where the menu does.
-    const room = box.bottom <= chip.top ? box.bottom - 16 : flip ? above : below
-    menu.style.maxHeight = `${Math.max(160, room / scale)}px`
-    const over = Math.min(box.right - (innerWidth - 16), box.left - 16)
-    if (over > 0) menu.style.left = `${-over / scale}px`
-  }, [])
+  const fit = useCallback(
+    (menu: HTMLDivElement | null) => {
+      const chip = root.current?.getBoundingClientRect()
+      if (!menu || !chip) return
+      const box = menu.getBoundingClientRect()
+      const scale = box.height / menu.offsetHeight || 1
+      // A phone's docked bar holds its menus itself, above the whole bar and as wide as it (shell.css).
+      if (wide && !root.current?.closest('.bar-dock')) {
+        const bar = root.current?.closest('.bar')?.getBoundingClientRect() ?? chip
+        const at = besideBar(chip, bar, box, { width: innerWidth, height: innerHeight })
+        menu.style.left = `${(at.x - chip.left) / scale}px`
+        menu.style.top = `${(at.y - chip.top) / scale}px`
+        menu.style.bottom = 'auto'
+        menu.style.maxHeight = `${Math.max(160, at.height) / scale}px`
+        return
+      }
+      const below = innerHeight - chip.bottom - 16
+      const above = chip.top - 16
+      const flip = box.height > below && above > below
+      setUp(flip)
+      // A phone's docked bar opens its menus above the whole bar, not just the chip: there the room ends where the menu does.
+      const room = box.bottom <= chip.top ? box.bottom - 16 : flip ? above : below
+      menu.style.maxHeight = `${Math.max(160, room / scale)}px`
+      const over = Math.min(box.right - (innerWidth - 16), box.left - 16)
+      if (over > 0) menu.style.left = `${-over / scale}px`
+    },
+    [wide],
+  )
   return (
     <span className="chip-wrap" ref={root}>
       <button className={warn ? 'chip warn' : 'chip'} aria-expanded={open} title={title} onClick={() => setOpen(!open)}>

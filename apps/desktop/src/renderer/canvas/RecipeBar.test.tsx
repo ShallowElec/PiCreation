@@ -198,3 +198,9 @@ it('keeps where a model runs once it is chosen', async () => {
   await page.click('另一处')
   expect(runOn).toHaveBeenCalledWith('sketch', 'other')
 })
+
+it('the chooser of where a model runs shows no time where it has none to go by', async () => {
+  const page = await picking(twice())
+  expect(page.text()).toContain('「sketch」在哪里运行？')
+  expect(page.text()).not.toContain('约')
+})

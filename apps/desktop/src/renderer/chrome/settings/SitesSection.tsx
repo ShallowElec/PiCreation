@@ -5,9 +5,11 @@
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import * as act from '../../actions'
+import { placeAt } from '../../places/places'
 import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
+import { Empty } from '../../ui/labels'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
 
@@ -53,9 +55,11 @@ export function SitesSection({ store }: { store: Store }) {
   const shown = sites.filter((site) => shell || tokenOf(site))
   if (shown.length === 0)
     return (
-      <Group>
-        <Row label="没有可登录的网站" note="启用提供模型网站的插件后，可在这里填写网站的 API 令牌。" />
-      </Group>
+      <Empty title="还没有模型网站" text="模型网站由插件提供，启用后可以在这里填写网站的 API 令牌。">
+        <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
+          安装插件
+        </button>
+      </Empty>
     )
   return shown.map((site) => <SiteLogin key={site.id} site={site} token={tokenOf(site)} />)
 }

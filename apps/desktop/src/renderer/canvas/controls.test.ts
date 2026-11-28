@@ -1,0 +1,51 @@
+import { expect, it } from 'vitest'
+import { besideBar } from './controls'
+
+const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
+const DESKTOP = { width: 1600, height: 900 }
+const MENU = { width: 380, height: 300 }
+
+it.each([
+  [
+    'right of its bar, level with its chip',
+    box(500, 420, 560, 444),
+    box(400, 300, 920, 600),
+    MENU,
+    DESKTOP,
+    { x: 928, y: 420, height: 868 },
+  ],
+  [
+    'left of a bar at the window’s right edge',
+    box(1200, 420, 1260, 444),
+    box(1100, 300, 1580, 600),
+    MENU,
+    DESKTOP,
+    { x: 712, y: 420, height: 868 },
+  ],
+  [
+    'beside its bar but up, as far as it must to stay in the window',
+    box(500, 800, 560, 824),
+    box(400, 700, 920, 880),
+    MENU,
+    DESKTOP,
+    { x: 928, y: 584, height: 868 },
+  ],
+  [
+    'below a bar with no room beside it',
+    box(500, 200, 560, 224),
+    box(100, 100, 950, 400),
+    MENU,
+    { width: 1000, height: 900 },
+    { x: 500, y: 408, height: 476 },
+  ],
+  [
+    'above a phone’s bar docked at the bottom, where there is more room',
+    box(20, 600, 80, 644),
+    box(8, 500, 382, 760),
+    { width: 358, height: 300 },
+    { width: 390, height: 844 },
+    { x: 16, y: 192, height: 476 },
+  ],
+])('a menu that must leave its bar in sight opens %s', (_, chip, bar, menu, screen, at) => {
+  expect(besideBar(chip, bar, menu, screen)).toEqual(at)
+})

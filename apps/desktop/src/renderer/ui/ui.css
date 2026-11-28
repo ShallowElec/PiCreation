@@ -150,6 +150,48 @@ button.ui-chip[aria-pressed='true'] {
   background: oklch(0.975 0.014 85 / 0.028);
 }
 
+.ui-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 28px 32px;
+}
+
+@media (width < 640px) {
+  .ui-empty {
+    padding: 20px;
+  }
+}
+
+.ui-empty h3 {
+  margin: 0;
+  color: var(--sr-t1);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.ui-empty p {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--sr-t3);
+  line-height: 1.6;
+}
+
+/* The ways in side by side; a list of them, as of folders found, takes a line of its own. */
+.ui-empty-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  align-self: stretch;
+  margin-top: 12px;
+}
+
+.ui-empty-ways > :is(ul, ol) {
+  flex-basis: 100%;
+}
+
 /* ---- bars ---- */
 
 .ui-meter,

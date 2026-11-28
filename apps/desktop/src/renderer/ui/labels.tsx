@@ -1,6 +1,6 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), and the surface they sit on (Card). Pages show information with these instead of joining
+ * under its name (Stat), the surface they sit on (Card), and what a page with nothing on it yet says (Empty). Pages show information with these instead of joining
  * words with 「·」, and never restyle them locally.
  */
 import type { ReactNode } from 'react'
@@ -76,4 +76,16 @@ export const Stat = ({ label, mono, children }: { label: string; mono?: boolean;
 /** A surface told apart from the page by tone, never by a line. `className` lays it out; it does not restyle it. */
 export const Card = ({ className, children }: { className?: string; children: ReactNode }) => (
   <div className={className ? `ui-card ${className}` : 'ui-card'}>{children}</div>
+)
+
+/**
+ * A page or a part of one with nothing in it yet: what it is for, in a sentence, and the ways to fill it, its children,
+ * each one step.
+ */
+export const Empty = ({ title, text, children }: { title: string; text: string; children: ReactNode }) => (
+  <Card className="ui-empty">
+    <h3>{title}</h3>
+    <p>{text}</p>
+    <div className="ui-empty-ways">{children}</div>
+  </Card>
 )

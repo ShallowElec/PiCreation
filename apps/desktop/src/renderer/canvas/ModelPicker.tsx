@@ -301,9 +301,11 @@ export function PlaceChooser({
               </span>
               <span className="place-stats">
                 <Stat label="花费">{price ? priceText(price) : cloud ? '未标价' : '免费'}</Stat>
-                <Stat label="约" mono>
-                  {s === undefined ? '—' : `${Math.max(1, Math.round(s))} 秒`}
-                </Stat>
+                {s !== undefined && (
+                  <Stat label="约" mono>
+                    {`${Math.max(1, Math.round(s))} 秒`}
+                  </Stat>
+                )}
                 {!cloud && size !== undefined && vram !== undefined && (
                   <Meter
                     label="显存"

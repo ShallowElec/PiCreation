@@ -76,8 +76,9 @@ button:disabled {
   animation: none;
 }
 
+/* Behind the stage, still while it slides (places/Stage.tsx): one sky for the canvas and the places. */
 .sky {
-  position: absolute;
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -3187,6 +3188,32 @@ input.number {
   min-width: 0;
 }
 
+/* An empty library's folders found on this machine: each a line with its tool, its path and 共用. */
+.models-found {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.models-found li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* On a narrow screen the path breaks, not the tool's name or 共用. */
+.models-found :is(.ui-chip, .pill) {
+  flex: none;
+}
+
+.models-found .path {
+  overflow-wrap: anywhere;
+}
+
 .place .model-type .pref-input {
   width: auto;
 }
@@ -3207,7 +3234,7 @@ input.number {
 
 /* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
    (.corner: 20 px up, 44 px tall, the marks on its icons a little above), so the page stops short of that band and
-   nothing on it passes under the row. */
+   nothing on it passes under the row. The sky shows through it, a little dimmer, as through the canvas. */
 .place {
   position: absolute;
   inset: 0 0 84px;
@@ -3215,7 +3242,7 @@ input.number {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  background: var(--sr-void);
+  background: oklch(from var(--sr-void) l c h / 0.4);
   user-select: text;
   font-size: 14px;
   --measure: 1100px;
@@ -3246,7 +3273,20 @@ input.number {
   justify-content: space-between;
   gap: 24px;
   padding: 40px 0 28px;
-  background: var(--sr-void);
+  /* Clear over the sky at the top of the page, and solid across the window once the page scrolls under it, by how far
+     it has: the shadow carries the colour to the window's sides without widening what scrolls. */
+  box-shadow: 0 0 0 100vmax transparent;
+  clip-path: inset(0 -100vmax);
+  animation: place-head-over linear both;
+  animation-timeline: scroll();
+  animation-range: 0 40px;
+}
+
+@keyframes place-head-over {
+  to {
+    background: var(--sr-void);
+    box-shadow: 0 0 0 100vmax var(--sr-void);
+  }
 }
 
 .place-head h1 {
@@ -3690,13 +3730,6 @@ input.number {
    far each file is, its figures in two columns and its actions; a failed one takes the danger tone, seen from afar. */
 .downloads-queue {
   margin-top: 36px;
-}
-
-.downloads-empty {
-  margin: 0;
-  padding: 0 22px;
-  color: var(--sr-t3);
-  line-height: 1.6;
 }
 
 .downloads-head {
