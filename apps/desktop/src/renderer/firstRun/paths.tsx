@@ -14,6 +14,7 @@ import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
+import { licenceLink } from './licence'
 import { runnableBy } from './stage'
 
 /** The first run's facts about this machine: undefined while they are being looked up, or why they could not be. */
@@ -269,7 +270,9 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
         </ul>
         <span className="first-run-chips">
           <Chip tone={plan.licence.commercial ? 'neutral' : 'warn'}>{plan.licence.commercial ? '可以商用' : '仅限非商业用途'}</Chip>
-          <Chip>{plan.licence.name}</Chip>
+          <a className="link quiet-link" href={licenceLink(plan)} target="_blank" rel="noreferrer">
+            <Chip>{plan.licence.name}</Chip>
+          </a>
         </span>
         <div className="first-run-stats">
           {typeof total === 'number' && (

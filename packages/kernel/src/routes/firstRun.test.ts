@@ -29,7 +29,7 @@ const MANIFEST: Manifest = {
         env: 'torch',
         page: PAGE,
         vramGb: 8,
-        licence: { name: 'NC', url: 'https://example.com/licence', commercial: false },
+        licence: { id: 'LicenseRef-NC', name: 'NC', commercial: false },
       },
     ],
   },

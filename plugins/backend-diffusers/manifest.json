@@ -71,8 +71,8 @@
         "page": "https://huggingface.co/stabilityai/sdxl-turbo",
         "vramGb": 8,
         "licence": {
+          "id": "LicenseRef-Stability-AI-Non-Commercial-Community",
           "name": "Stability AI Non-Commercial Community License",
-          "url": "https://huggingface.co/stabilityai/sdxl-turbo/blob/main/LICENSE.md",
           "commercial": false
         }
       },
@@ -84,8 +84,8 @@
         "page": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5",
         "vramGb": 6,
         "licence": {
+          "id": "LicenseRef-CreativeML-OpenRAIL-M",
           "name": "CreativeML OpenRAIL-M",
-          "url": "https://huggingface.co/spaces/CompVis/stable-diffusion-license",
           "commercial": true
         }
       },
@@ -97,8 +97,8 @@
         "page": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0",
         "vramGb": 12,
         "licence": {
+          "id": "LicenseRef-CreativeML-OpenRAIL-PlusPlus-M",
           "name": "CreativeML OpenRAIL++-M",
-          "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
           "commercial": true
         }
       },
@@ -110,7 +110,7 @@
         "page": "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
         "vramGb": 24,
         "ramGb": 32,
-        "licence": { "name": "Apache-2.0", "url": "https://www.apache.org/licenses/LICENSE-2.0", "commercial": true },
+        "licence": { "id": "Apache-2.0", "name": "Apache-2.0", "commercial": true },
         "signIn": true
       }
     ]

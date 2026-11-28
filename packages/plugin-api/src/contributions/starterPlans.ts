@@ -23,8 +23,16 @@ export const starterPlans = defineKind({
         vramGb: z.number().positive(),
         /** The system memory it needs besides, in GB, where it offloads part of the model. */
         ramGb: z.number().positive().optional(),
-        /** The model's licence, as its page names it, and whether that allows commercial use. */
-        licence: z.strictObject({ name: z.string().min(1), url: z.url({ protocol: /^https$/ }), commercial: z.boolean() }),
+        /**
+         * The model's licence: its SPDX id, which the first run links to its text on spdx.org, or `LicenseRef-…` for one
+         * SPDX does not list, whose text is on the model's page; the name its page gives it; whether it allows
+         * commercial use. No link is declared: a host the plugin does not connect to has no place in its manifest.
+         */
+        licence: z.strictObject({
+          id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.+-]*$/, 'a licence id is an SPDX id such as Apache-2.0, or LicenseRef-…'),
+          name: z.string().min(1),
+          commercial: z.boolean(),
+        }),
         /** The site gives the files only to a person signed in there who accepted the model's terms. */
         signIn: z.literal(true).optional(),
       }),

@@ -10,7 +10,8 @@ export interface StarterPlan {
   id: string
   vramGb: number
   ramGb?: number
-  licence: { name: string; url: string; commercial: boolean }
+  /** `id` is an SPDX id, or `LicenseRef-…` for a licence SPDX does not list. */
+  licence: { id: string; name: string; commercial: boolean }
   /** The site gives the files only to a person signed in there who accepted the model's terms. */
   signIn?: true
   /** The Python environment of the backend that runs the model, `name` being the backend's. */

@@ -28,7 +28,7 @@ const INFO: FirstRunInfo = {
     {
       id: 'diffusers/sdxl-turbo',
       vramGb: 8,
-      licence: { name: 'NC', url: 'https://example.com/licence', commercial: false },
+      licence: { id: 'LicenseRef-NC', name: 'NC', commercial: false },
       engine: { plugin: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 2e9 },
       model: { name: 'SDXL Turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo' },
     },
