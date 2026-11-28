@@ -6,7 +6,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Install } from './shared/api'
-import { netSchema, preferencesSchema, settingsSchema } from './shared/prefs'
+import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema } from './shared/prefs'
 import { writeAtomic } from './project'
 
 const prefsSchema = z.object({
@@ -16,6 +16,8 @@ const prefsSchema = z.object({
   settings: settingsSchema.optional(),
   /** The backend the user picked. */
   backend: z.string().optional(),
+  /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
+  engineUpdates: z.record(z.string(), updatePolicySchema).optional(),
   // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as
   // on or off, from before it could fold itself away, reads as auto.
   preferences: preferencesSchema

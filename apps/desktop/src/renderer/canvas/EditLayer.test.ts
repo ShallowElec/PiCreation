@@ -166,7 +166,7 @@ it.each([
   [
     'its backend lacks a credential',
     offering('remove-background', { missing: 'API 密钥' }),
-    '「fal」能去除背景，但请先在「设置 › 插件」中填写「fal」的API 密钥',
+    '「fal」能去除背景，但请先在「引擎与平台」中填写「fal」的API 密钥',
   ],
 ])('a step whose task no ready backend offers is marked unavailable with the kernel’s reason: %s', (_, backends, reason) => {
   expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)

@@ -73,6 +73,8 @@ class FakeNode {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
   setPointerCapture = () => undefined
+  // Nor is anything scrolled: a part brought into view, as a card opened for its plugin is, stays where it is.
+  scrollIntoView = () => undefined
   // Nothing has the keyboard's focus here. React focuses an element with `autoFocus` as it mounts, as a new picture's
   // description is, and a page moves focus itself, as tabs do; a test sees only what follows.
   focus = () => undefined
@@ -105,10 +107,14 @@ export function mount(first: ReactNode) {
       const target = buttons().find((b) => name(b) === label)
       for (const listener of page.listeners.click ?? []) listener({ type: 'click', target, timeStamp: 0 })
     })
-  /** Sends input event `type`, a pointer's for instance, with `init` to the element of class `name`, as the page would. */
+  /**
+   * Sends input event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read
+   * out by `name`, as the page would.
+   */
   const fire = (type: string, name: string, init: object = {}) =>
     act(async () => {
-      const target = elements().find((n) => n.attrs.class?.split(' ').includes(name))
+      const target =
+        elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
       for (const listener of page.listeners[type] ?? []) listener({ type, target, timeStamp: 0, ...init })
     })
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */

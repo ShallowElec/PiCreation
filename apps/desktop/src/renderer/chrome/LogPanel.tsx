@@ -1,7 +1,7 @@
 /**
- * The app's log, opened from the row of icons in the corner: what the engines and plugins say and what the kernel
- * notes, newest last. It follows new lines while the list is scrolled to its end, and opening it marks the warnings
- * and errors seen.
+ * The app's log, opened from the row of icons in the corner, or from an engine's card with `source` its plugin: what
+ * the engines and plugins say and what the kernel notes, newest last. It follows new lines while the list is scrolled
+ * to its end, and opening it marks the warnings and errors seen.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LogEntry } from '@picreation/kernel/shared/api'
@@ -28,12 +28,12 @@ const END_SLACK = 24
 
 const clock = (time: number) => new Date(time).toLocaleTimeString('zh-CN', { hour12: false })
 
-export function LogPanel({ store }: { store: Store }) {
+export function LogPanel({ store, source: only = '' }: { store: Store; source?: string }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const [entries, setEntries] = useState<LogEntry[]>([])
   const [file, setFile] = useState<string>()
   const [levels, setLevels] = useState<Levels>('all')
-  const [source, setSource] = useState('')
+  const [source, setSource] = useState(only)
   const list = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   const stopCopyByHand = useRef<() => void>(undefined)
@@ -66,7 +66,8 @@ export function LogPanel({ store }: { store: Store }) {
   }, [])
 
   const nameOf = (id: string) => (id === 'kernel' ? '内核' : (plugins.find((p) => p.id === id)?.name ?? id))
-  const sources = [...new Set(entries.map((e) => e.source))]
+  // The one it was opened for is a choice before it has said anything, so the filter shows what it is set to.
+  const sources = [...new Set([...(only ? [only] : []), ...entries.map((e) => e.source)])]
   const shown = entries.filter((e) => shows(levels, e) && (!source || e.source === source))
 
   useLayoutEffect(() => {

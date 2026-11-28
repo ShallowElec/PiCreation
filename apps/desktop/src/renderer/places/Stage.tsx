@@ -142,7 +142,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
           {modified ? (
             <div className="only-modified">
               {shown.length ? (
-                shown.map((s) => <Page key={s.id} store={store} section={s} />)
+                shown.map((s) => <Page key={s.id} store={store} section={s} titled />)
               ) : (
                 <p className="settings-text">所有设置都是默认值。</p>
               )}
@@ -157,7 +157,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                 {(leaving ? [leaving.section, current] : [current]).map((s) =>
                   s === current ? (
                     <div key={s.id} className="place-page">
-                      <Page store={store} section={s} />
+                      <Page store={store} section={s} titled={list.length > 1} />
                     </div>
                   ) : (
                     <div
@@ -166,7 +166,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                       inert
                       onAnimationEnd={(e) => e.target === e.currentTarget && setLeaving(null)}
                     >
-                      <Page store={store} section={s} />
+                      <Page store={store} section={s} titled={list.length > 1} />
                     </div>
                   ),
                 )}
@@ -179,12 +179,13 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   )
 }
 
-function Page({ store, section }: { store: Store; section: SectionDef }) {
+/** A section's page; one a place holds alone has no title of its own, as the place's heading names it already. */
+function Page({ store, section, titled }: { store: Store; section: SectionDef; titled: boolean }) {
   const { name, intro, Component } = section
   return (
     <div className="settings-page">
       <header className="settings-head">
-        <h2>{name}</h2>
+        {titled && <h2>{name}</h2>}
         <p>{intro}</p>
       </header>
       <Component store={store} />

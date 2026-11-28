@@ -44,7 +44,7 @@ export function NewPictures({ store }: { store: Store }) {
                   {groups.length > 1 && <Chip>{b.name}</Chip>}
                   {b.cloud && <Chip>云端</Chip>}
                   {b.missing && (
-                    <button className="link" onClick={() => store.set({ place: placeAt('plugins', b.plugin) })}>
+                    <button className="link" onClick={() => store.set({ place: placeAt('engine', b.plugin) })}>
                       {needsText(b.missing)}
                     </button>
                   )}

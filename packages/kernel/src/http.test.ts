@@ -513,14 +513,29 @@ describe('the HTTP layer', () => {
     await backendReady
     const key = 'sk-test-0123456789'
     expect((await call('saveCredential', 'picreation.fake-backend', 'apiKey', key)).status).toBe(200)
+    // The check reaches the backend with the key, and what it found comes back to pages without it.
+    expect((await call('checkKey', 'fake')).body).toEqual({ state: 'valid', balance: { amount: 100, currency: 'CNY' } })
     const session = (await call('session')).body as Session
     const fake = session.plugins.plugins.find((p) => p.id === 'picreation.fake-backend')
     expect(fake?.credentials).toMatchObject([{ key: 'apiKey', type: 'secret', saved: true }])
+    expect(session.backend.backends.find((b) => b.id === 'fake')?.key).toEqual({
+      state: 'valid',
+      balance: { amount: 100, currency: 'CNY' },
+    })
     expect(JSON.stringify(session)).not.toContain(key)
+    expect((await call('credentialHint', 'picreation.fake-backend', 'apiKey')).body).toBe('6789')
     const data = join(dir, 'data')
     for (const file of await readdir(data, { recursive: true }).then((f) => f.filter((name) => /\.(json|bin)$/.test(name))))
       expect((await readFile(join(data, file))).includes(key)).toBe(false)
-    expect((await call('balance')).body).toEqual({ amount: 100, currency: 'CNY' })
+  })
+
+  it('keeps how a backend takes newer engine builds, and shows it with the backend', async () => {
+    await backendReady
+    expect((await call('setEngineUpdate', 'fake', 'pinned')).status).toBe(200)
+    const session = (await call('session')).body as Session
+    expect(session.backend.backends.find((b) => b.id === 'fake')?.update).toBe('pinned')
+    expect(JSON.parse(await readFile(join(dir, 'data', 'prefs.json'), 'utf8'))).toMatchObject({ engineUpdates: { fake: 'pinned' } })
+    expect((await call('setEngineUpdate', 'fake', 'notify')).status).toBe(200)
   })
 
   it('indexes a plugin without host code that declares credentials as enabled, and saves its credential', async () => {

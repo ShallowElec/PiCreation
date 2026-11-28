@@ -861,7 +861,7 @@ export function NodeBar({
       doc={doc}
       backend={backend}
       library={library}
-      onKeys={(plugin) => store.set({ place: placeAt('plugins', plugin) })}
+      onKeys={(plugin) => store.set({ place: placeAt('engine', plugin) })}
       set={(patch) => void act.setRecipe(store, id, patch)}
       latestPrompt={() => act.latestPrompt(store, id)}
       others={others}
@@ -975,7 +975,7 @@ export function DraftBar({
       doc={doc}
       backend={backend}
       library={library}
-      onKeys={(plugin) => store.set({ place: placeAt('plugins', plugin) })}
+      onKeys={(plugin) => store.set({ place: placeAt('engine', plugin) })}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
       latestPrompt={() => draft.recipe.prompt}
       others={others}

@@ -3,7 +3,7 @@
  * and the values each starts from, which the settings page also reads to mark a setting changed and to reset it.
  */
 import { z } from 'zod'
-import type { Settings } from './api'
+import type { Settings, UpdatePolicy } from './api'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -81,3 +81,5 @@ export function defaultSettings(models: { id: string; tiers: string[] }[]): Sett
     count: 1,
   }
 }
+
+export const updatePolicySchema = z.enum(['notify', 'auto', 'pinned'] as const satisfies readonly UpdatePolicy[])

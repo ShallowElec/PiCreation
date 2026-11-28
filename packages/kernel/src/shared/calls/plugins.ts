@@ -10,6 +10,8 @@ export const pluginsCalls = {
   savePluginSetting: call('manage', z.string(), z.string(), z.unknown()).returns(),
   /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */
   saveCredential: call('manage', z.string(), z.string(), z.string()).returns(),
+  /** The last four characters of a saved secret, to tell which one it is; null when none is saved or it is too short. */
+  credentialHint: call('manage', z.string(), z.string()).returns<string | null>(),
   /** Turns a plugin on or off; the plugins load again. */
   enablePlugin: call('manage', z.string(), z.boolean()).returns(),
   /** Installs the plugin folder or archive at `source`; returns its name. */

@@ -1,4 +1,4 @@
-/** The plugins' Python environments in 设置 › 运行环境: where each stands, and what can be done to it now. */
+/** The plugins' Python environments in 引擎与平台: where each stands, and what can be done to it now. */
 import { useState, type ReactNode } from 'react'
 import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'

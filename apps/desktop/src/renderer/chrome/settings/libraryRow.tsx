@@ -1,4 +1,4 @@
-/** The row an engine build, model file or node pack the backend offers appears as, alike in Engine and in Models. */
+/** The row an engine build, model file or node pack a backend offers appears as, alike in 引擎与平台 and in Models. */
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Chip, Stat, Status } from '../../ui/labels'
@@ -16,10 +16,10 @@ const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
 const PACK_STATE: Record<LibraryItem['state'], string> = { ...LIBRARY_STATE, downloading: '安装中', failed: '安装失败' }
 
 /**
- * One engine build, model file or node pack the backend can fetch: what it is, where it stands, and the one thing to do next. A
- * downloaded model is deleted from the model library's list, which holds it.
+ * One engine build, model file or node pack `backend` (the active one when none is named) can fetch: what it is, where
+ * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
  */
-export function LibraryRow({ item }: { item: LibraryItem }) {
+export function LibraryRow({ item, backend }: { item: LibraryItem; backend?: string | undefined }) {
   const lib = act.library
   const progress = item.progress
   const pack = item.kind === 'node'
@@ -66,32 +66,32 @@ export function LibraryRow({ item }: { item: LibraryItem }) {
       </div>
       <span className="links">
         {item.state === 'available' && (
-          <button className="link" onClick={() => void lib.download(item.id)}>
+          <button className="link" onClick={() => void lib.download(item.id, backend)}>
             {pack ? '安装' : '下载'}
           </button>
         )}
         {item.state === 'failed' && (
-          <button className="link" onClick={() => void lib.download(item.id)}>
+          <button className="link" onClick={() => void lib.download(item.id, backend)}>
             重试
           </button>
         )}
         {item.state === 'update' && (
-          <button className="link" onClick={() => void lib.download(item.id)}>
+          <button className="link" onClick={() => void lib.download(item.id, backend)}>
             更新
           </button>
         )}
         {item.state === 'downloading' && !pack && (
-          <button className="link" onClick={() => void lib.cancel(item.id)}>
+          <button className="link" onClick={() => void lib.cancel(item.id, backend)}>
             取消
           </button>
         )}
         {item.kind === 'engine' && (item.state === 'installed' || item.state === 'update') && !item.active && (
-          <button className="link" onClick={() => void lib.use(item.id)}>
+          <button className="link" onClick={() => void lib.use(item.id, backend)}>
             使用
           </button>
         )}
         {removable && (
-          <button className="link quiet-link" onClick={() => void lib.remove(item.id)}>
+          <button className="link quiet-link" onClick={() => void lib.remove(item.id, backend)}>
             删除
           </button>
         )}

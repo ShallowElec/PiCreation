@@ -50,10 +50,15 @@ function usage(models: ModelEntry[]): string {
   return `共 ${models.length} 个模型，占用 ${bytes(total(models))}${own ? `，其中应用下载 ${bytes(own)}` : ''}`
 }
 
-/** The app's model library: every model by kind, the folders it reads, and what the backend offers to download. */
+/**
+ * The app's model library: every model by kind, the folders it reads, and the model files each backend offers to
+ * download, whichever runs pictures: its engine builds and node packs are on its card in 引擎与平台.
+ */
 export function Models({ store }: { store: Store }) {
-  const library = useStore(store, (s) => s.backend.library)
-  const offered = library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? []
+  const backends = useStore(store, (s) => s.backend.backends)
+  const offers = backends
+    .map((b) => ({ b, items: b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? [] }))
+    .filter(({ items }) => items.length > 0)
   const { models, folders, found, busy, updates } = useStore(store, (s) => s.models)
   const [query, setQuery] = useState('')
   const [checking, setChecking] = useState(false)
@@ -175,15 +180,24 @@ export function Models({ store }: { store: Store }) {
           </button>
         </span>
       </Group>
-      {offered.length > 0 && (
-        <Group title="可下载" note="当前后端推荐的模型，下载后加入模型库。">
+      {offers.map(({ b, items }) => (
+        <Group
+          key={b.id}
+          title={
+            <>
+              可下载
+              <Chip>{b.name}</Chip>
+            </>
+          }
+          note={`「${b.name}」推荐的模型，下载后加入模型库。`}
+        >
           <ul className="library">
-            {offered.map((item) => (
-              <LibraryRow key={item.id} item={item} />
+            {items.map((item) => (
+              <LibraryRow key={item.id} item={item} backend={b.id} />
             ))}
           </ul>
         </Group>
-      )}
+      ))}
       <Foot text={busy ? '正在扫描模型文件…' : usage(models)}>
         <button className="link" onClick={() => void act.models.rescan(true)}>
           重新扫描

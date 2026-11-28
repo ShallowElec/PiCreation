@@ -1,12 +1,21 @@
-import type { LibraryState } from '@picreation/plugin-api'
+import type { ProjectDocument } from '@picreation/core'
+import type { BackendSummary, CredentialInfo, EnvInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
+import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { NodePacks } from './Engine'
+import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
+import { placeAt } from '../../places/places'
+import { Store } from '../../store'
+import { Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const LIBRARY: LibraryState = {
@@ -22,4 +31,126 @@ it('groups the node packs under 节点包, to install or remove, without the eng
   expect(html).toContain('<h3>节点包</h3>')
   expect([...html.matchAll(/class="library-name">([^<]+)/g)].map((m) => m[1])).toEqual(['comfyui-kjnodes', 'ComfyUI-VideoHelperSuite'])
   expect([...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1])).toEqual(['删除', '安装'])
+})
+
+const build = (state: LibraryItem['state']): LibraryState => ({ items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state }] })
+
+it.each<[string, Pick<BackendSummary, 'ready' | 'starting' | 'library'>, EngineState, EnvInfo['state'][]?]>([
+  ['ready', { ready: true }, 'ready'],
+  ['building its Python environment', { ready: false }, 'installing', ['installing']],
+  ['lacking its Python environment', { ready: false }, 'absent', ['absent']],
+  ['downloading a build, though an older one runs', { ready: true, library: build('downloading') }, 'installing'],
+  ['offering builds with none on disk', { ready: false, library: build('available') }, 'absent'],
+  ['with its build failed', { ready: false, library: build('failed') }, 'failed'],
+  ['not ready with nothing to install, such as a server it cannot reach', { ready: false }, 'failed'],
+  ['not reported yet', { ready: false, starting: true }, 'starting'],
+])('a local engine %s shows as %s', (_, backend, state, envs = []) => {
+  expect(
+    engineState(
+      backend,
+      envs.map((e) => ({ state: e })),
+    ),
+  ).toBe(state)
+})
+
+it.each<[string, Pick<BackendSummary, 'missing' | 'key'>, PlatformState]>([
+  ['with no key', { missing: 'API 密钥' }, 'none'],
+  ['whose key the platform took', { key: { state: 'valid', balance: { amount: 3, currency: 'USD' } } }, 'valid'],
+  ['whose key the platform refused', { key: { state: 'invalid', reason: 'API 密钥无效' } }, 'invalid'],
+  ['whose key is saved and not checked', {}, 'unchecked'],
+  ['that cannot tell without spending', { key: { state: 'unknown' } }, 'unchecked'],
+  ['that could not be reached', { key: { state: 'unknown', reason: '无法连接到平台：fetch failed' } }, 'unchecked'],
+])('a platform %s shows as %s', (_, backend, state) => {
+  expect(platformState(backend)).toBe(state)
+})
+
+it('counts what a platform made this month, not before it or by another backend', () => {
+  const recipe = defaultRecipe(
+    { model: 'm', tier: 'high', width: 512, height: 512, count: 1 },
+    { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+  )
+  const made = (backend: string, at: number, amount: number) => ({
+    recipe,
+    inputs: [],
+    seed: 1,
+    at,
+    cost: { amount, currency: 'USD' },
+    provenance: { app: '1', backend: { id: backend, plugin: 'p', version: '1' }, models: [] },
+  })
+  const picture = (...results: ReturnType<typeof made>[]) => ({
+    type: 'image',
+    params: {
+      name: '图',
+      recipe: null,
+      results: results.map((m) => ({ asset: `${'0'.repeat(64)}.png`, width: 1, height: 1, made: m })),
+      current: 0,
+      size: 1,
+      steps: [],
+      outputs: {},
+    },
+  })
+  const now = new Date(2026, 10, 20)
+  const doc = {
+    nodes: {
+      a: picture(made('fal', new Date(2026, 10, 2).getTime(), 1.5), made('fal', new Date(2026, 9, 30).getTime(), 4)),
+      b: picture(made('fal', new Date(2026, 10, 19).getTime(), 0.5), made('openai', new Date(2026, 10, 19).getTime(), 9)),
+    },
+    edges: {},
+  } as unknown as ProjectDocument
+  expect(monthSpent(doc, 'fal', now)).toEqual([{ amount: 2, currency: 'USD' }])
+})
+
+/** The 引擎与平台 place with one backend `b` of a plugin that asks for `credentials`, opened for that plugin if `wanted`. */
+function place(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'plugin'>[], wanted = false) {
+  const plugin: Partial<PluginInfo> = {
+    id: 'acme.engine',
+    name: '引擎',
+    dir: '/plugins/acme.engine',
+    settings: [],
+    credentials: credentials.map((c) => ({ plugin: 'acme.engine', ...c })),
+  }
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    llmSpent: [],
+    backend: { models: [], backends: [{ id: 'e', name: '引擎', plugin: 'acme.engine', ready: false, offers: {}, ...b }] },
+    plugins: { plugins: [plugin] },
+    contributions: { entries: [] },
+    components: [],
+    envs: [],
+    gpu: { devices: [] },
+    preferences: {},
+    principal: { scopes: ['view', 'edit', 'run', 'manage'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  if (wanted) store.set({ place: placeAt('engine', 'acme.engine') })
+  return mount(<Engines store={store} />)
+}
+
+it('an engine’s address and login, which its plugin keeps as credentials, are set on its card', async () => {
+  const shown = place({ problem: '无法连接到 WebUI' }, [
+    { key: 'url', type: 'text', title: 'WebUI 地址', optional: true, saved: false },
+    { key: 'auth', type: 'secret', title: 'API 登录', optional: true, saved: false },
+  ])
+  await shown.click('版本与设置')
+  expect(shown.text()).toContain('WebUI 地址')
+  expect(shown.text()).toContain('API 登录')
+})
+
+it('opened for an engine’s plugin, as from 插件, its card shows its address unfolded', () => {
+  const shown = place({}, [{ key: 'url', type: 'text', title: 'ComfyUI 地址', optional: true, saved: false }], true)
+  expect(shown.text()).toContain('ComfyUI 地址')
+})
+
+it('a pasted key is saved, then checked', async () => {
+  const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid', balance: { amount: 1, currency: 'USD' } })
+  const shown = place({ cloud: true, missing: 'API 密钥' }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }])
+  const preventDefault = vi.fn()
+  await shown.fire('paste', 'API 密钥', { clipboardData: { getData: () => 'sk-pasted-0123456789' }, preventDefault })
+  await shown.settle()
+  expect(preventDefault).toHaveBeenCalled()
+  expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', 'sk-pasted-0123456789')
+  expect(checked).toHaveBeenCalledWith('e')
+  expect(saved.mock.invocationCallOrder[0]).toBeLessThan(checked.mock.invocationCallOrder[0]!)
 })

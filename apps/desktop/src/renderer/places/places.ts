@@ -29,7 +29,6 @@ const HOMES = new Map<string, Away>([
   ['downloads', 'models'],
   ['sites', 'models'],
   ['engine', 'engines'],
-  ['components', 'engines'],
   ['plugins', 'plugins'],
   ['external-agents', 'plugins'],
 ])

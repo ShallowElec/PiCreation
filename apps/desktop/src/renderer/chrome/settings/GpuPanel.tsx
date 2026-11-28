@@ -76,7 +76,7 @@ function DeviceBar({ device, segments, high }: { device: Device; segments: Segme
 }
 
 /**
- * The 显卡 block of 设置 › 运行环境. Holders are counted on the first device, the one the kernel shares between the
+ * The 显卡 block of 引擎与平台's runtimes. Holders are counted on the first device, the one the kernel shares between the
  * runtimes; a further device shows what is used on it as other programs.
  */
 export function GpuPanel({ gpu }: { gpu: GpuState }) {

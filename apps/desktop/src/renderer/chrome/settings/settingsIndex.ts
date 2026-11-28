@@ -228,9 +228,8 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
   sites: ['令牌', 'token', '登录'],
-  engine: ['后端', '预算', '花费', '余额'],
-  components: ['显卡', 'GPU'],
-  plugins: ['API 密钥', '密钥', 'key', '云端平台', '安装', '停用'],
+  engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
+  plugins: ['安装', '停用'],
   'external-agents': ['MCP', '令牌', 'SKILL.md'],
   general: ['远程访问', '配对码', '手机', '版本', '关于', '存储'],
   keys: ['快捷键', '按键', '键盘'],
@@ -245,10 +244,10 @@ const SECTION_NAMES: Readonly<Record<string, (state: State) => readonly string[]
   engine: (s) => [
     ...bringing(s, 'backends'),
     ...s.backend.backends.map((b) => b.name),
-    ...(s.backend.library?.items ?? []).filter((i) => i.kind === 'engine').map((i) => i.name),
+    ...s.backend.backends.flatMap((b) => b.library?.items ?? []).flatMap((i) => (i.kind === 'engine' ? [i.name] : [])),
+    ...s.components.map((c) => c.name),
   ],
   models: (s) => s.contributions.entries.flatMap((e) => (e.kind === 'toolFolders' && e.enabled ? [e.data.name, e.data.tool] : [])),
-  components: (s) => s.components.map((c) => c.name),
 }
 
 /** A search's result: what it is, and where choosing it goes. `at` names its section, its plugin, or another place. */
@@ -297,13 +296,18 @@ export function search(query: string, state: State, sections: readonly Section[]
       { key: `section:${s.id}`, label: s.name, at: at(s.id), where: placeAt(s.id) },
       [s.intro, ...(SECTION_WORDS[s.id] ?? []), ...(SECTION_NAMES[s.id]?.(state) ?? [])],
     ]),
-    ...(byId.has('plugins') ? state.plugins.plugins : []).flatMap((p) =>
-      [...p.settings, ...p.credentials].map((f): [Hit, (string | undefined)[]] => [
-        // Named by its plugin, as several plugins ask for a field of one name, such as API 令牌.
-        { key: `plugin:${p.id}.${f.key}`, label: f.title, at: p.name, where: placeAt('plugins', p.id) },
-        [f.description, p.name],
-      ]),
-    ),
+    ...state.plugins.plugins.flatMap((p) => {
+      // A backend's credentials are on its card in 引擎与平台, which 插件 leaves them to.
+      const card = state.backend.backends.some((b) => b.plugin === p.id) ? 'engine' : 'plugins'
+      const fields = [...p.settings.map((f) => ({ f, section: 'plugins' })), ...p.credentials.map((f) => ({ f, section: card }))]
+      return fields
+        .filter(({ section }) => byId.has(section))
+        .map(({ f, section }): [Hit, (string | undefined)[]] => [
+          // Named by its plugin, as several plugins ask for a field of one name, such as API 令牌.
+          { key: `plugin:${p.id}.${f.key}`, label: f.title, at: p.name, where: placeAt(section, p.id) },
+          [f.description, p.name],
+        ])
+    }),
   ]
   const hits = found.filter(([h, words]) => has([h.label, ...words])).map(([h]) => h)
   const named = hits.filter((h) => has([h.label]))
