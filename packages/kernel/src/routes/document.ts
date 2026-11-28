@@ -4,7 +4,7 @@ import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
-import { DEFAULT_NET } from '../workspace'
+import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {

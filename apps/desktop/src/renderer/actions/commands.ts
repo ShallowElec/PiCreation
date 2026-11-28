@@ -1,7 +1,7 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
 import type { Outcome, ProjectDocument, Undone } from '@picreation/core'
 import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
-import type { Preferences } from '@picreation/kernel/shared/api'
+import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import type { UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
@@ -36,6 +36,13 @@ export function savePreferences(store: Store, patch: Partial<Preferences>): void
   const next = { ...store.state.preferences, ...patch }
   store.set({ preferences: next })
   void api.savePreferences(next).catch(failed)
+}
+
+/** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
+export function saveSettings(store: Store, patch: Partial<Settings>): void {
+  const next = { ...store.state.settings, ...patch }
+  store.set({ settings: next })
+  void api.saveSettings(next).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */

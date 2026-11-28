@@ -10,7 +10,7 @@ import type { Scope } from '@picreation/kernel/shared/auth'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { reason } from './actions/commands'
 import { api } from './bridge'
-import { keymapOf, type KeyBinding } from './keymap'
+import { keymapOf, withKeys, type KeyBinding } from './keymap'
 import { useStore, type Focus, type State, type Store } from './store'
 
 /** What the page is, beside what the canvas is in: whether there are downloads, its token's scopes, who else is there. */
@@ -94,10 +94,11 @@ export function useEditSteps(store: Store): ReadonlyMap<string, Contribution<'ed
   return useMemo(() => editStepsOf(entries), [entries])
 }
 
-/** The merged key table, made again only when the index changes. */
+/** The merged key table with the user's own chords, made again only when the index or those change. */
 export function useKeymap(store: Store): KeyBinding[] {
   const { entries } = useStore(store, (s) => s.contributions)
-  return useMemo(() => keymapOf(entries), [entries])
+  const keys = useStore(store, (s) => s.preferences.keys)
+  return useMemo(() => withKeys(keymapOf(entries), keys), [entries, keys])
 }
 
 /**

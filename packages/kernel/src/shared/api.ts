@@ -194,6 +194,8 @@ export interface Preferences {
   budget: Cost | null
   /** How the built-in agent works. */
   agent: AgentPreferences
+  /** The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its keys. */
+  keys: Record<string, string[]>
 }
 
 export interface AgentPreferences {

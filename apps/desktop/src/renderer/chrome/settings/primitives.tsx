@@ -2,8 +2,10 @@
 import type { ReactNode } from 'react'
 import type { Preferences } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
+import { IconButton, Undo } from '../../icons'
 import { useStore, type Store } from '../../store'
-import { Card } from '../../ui/labels'
+import { Card, Chip } from '../../ui/labels'
+import { SETTINGS, type SettingDef, type SettingId } from './settingsIndex'
 
 /** A titled group of settings or of list items, on one quiet field of tone. */
 export function Group({ title, note, children }: { title?: ReactNode; note?: string | undefined; children: ReactNode }) {
@@ -17,6 +19,16 @@ export function Group({ title, note, children }: { title?: ReactNode; note?: str
 }
 
 /**
+ * A row's place in the settings index: its id, which a search's result scrolls to; whether that result chose it, which
+ * marks it; and, while it differs from its default, how it goes back, which marks it 已修改.
+ */
+export interface Mark {
+  id: string
+  found: boolean
+  reset?: (() => void) | undefined
+}
+
+/**
  * One setting: its name and one sentence on what it does on the left, its control at the right edge. `detail` is a
  * value shown under the sentence, such as a path, that is too long to sit beside the control.
  */
@@ -25,23 +37,81 @@ export function Row({
   note,
   detail,
   className,
+  mark,
   children,
 }: {
   label: string
   note?: ReactNode
   detail?: ReactNode
   className?: string
+  mark?: Mark
   children?: ReactNode
 }) {
   return (
-    <div className={className ? `pref ${className}` : 'pref'}>
+    <div
+      className={className ? `pref ${className}` : 'pref'}
+      data-setting={mark?.id}
+      data-found={mark?.found || undefined}
+      data-modified={mark?.reset ? true : undefined}
+    >
       <div className="pref-label">
-        <span>{label}</span>
+        <span className="pref-name">
+          {label}
+          {mark?.reset && (
+            <>
+              <Chip tone="accent">已修改</Chip>
+              <IconButton label="恢复默认" small onClick={mark.reset}>
+                <Undo />
+              </IconButton>
+            </>
+          )}
+        </span>
         {note && <small>{note}</small>}
         {detail && <div className="pref-detail">{detail}</div>}
       </div>
       {children !== undefined && <div className="pref-control">{children}</div>}
     </div>
+  )
+}
+
+/** Where the index's setting `id` stands: whether a search chose it, and its reset while it differs from its default. */
+export function useMark(store: Store, id: SettingId): Mark {
+  const def: SettingDef = SETTINGS[id]
+  const modified = useStore(store, (s) => def.modified?.(s) ?? false)
+  const found = useStore(store, (s) => s.place.setting === id)
+  return { id, found, reset: modified ? () => def.reset?.(store) : undefined }
+}
+
+/**
+ * A setting of the index's, `id`, with its label and note from there; `note` replaces the note with one that depends on
+ * the state, or with nothing when null.
+ */
+export function Setting({
+  store,
+  id,
+  note,
+  detail,
+  className,
+  children,
+}: {
+  store: Store
+  id: SettingId
+  note?: ReactNode
+  detail?: ReactNode
+  className?: string
+  children: ReactNode
+}) {
+  const def: SettingDef = SETTINGS[id]
+  return (
+    <Row
+      label={def.label}
+      note={note === undefined ? def.note : note}
+      detail={detail}
+      {...(className && { className })}
+      mark={useMark(store, id)}
+    >
+      {children}
+    </Row>
   )
 }
 
@@ -60,16 +130,6 @@ export function usePreferences(store: Store): [Preferences, (patch: Partial<Pref
   const preferences = useStore(store, (s) => s.preferences)
   return [preferences, (patch) => act.savePreferences(store, patch)]
 }
-
-export const ON_OFF = [
-  { value: 'on', label: '开' },
-  { value: 'off', label: '关' },
-]
-
-export const SHOW_HIDE = [
-  { value: 'on', label: '显示' },
-  { value: 'off', label: '隐藏' },
-]
 
 /**
  * An amount of money as typed: null when nothing is, undefined when it is not a number above zero. A Chinese input

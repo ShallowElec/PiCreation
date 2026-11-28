@@ -1,7 +1,11 @@
-import { chordText } from '../../keymap'
+import { useState, type KeyboardEvent } from 'react'
+import * as act from '../../actions'
+import { IconButton, Pencil } from '../../icons'
+import { chordOf, chordText, holderOf, numbered, type KeyBinding } from '../../keymap'
 import { MOD } from '../../labels'
 import { useKeymap } from '../../registry'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
+import { SearchField } from '../../ui/inputs'
 import { Group, Row } from './primitives'
 
 interface Shortcut {
@@ -9,6 +13,8 @@ interface Shortcut {
   group: string
   /** Each alternative as it is shown, one key cap each. */
   keys: readonly string[]
+  /** The binding the row shows, which the user may give a chord of their own; none for a gesture. */
+  binding?: KeyBinding
 }
 
 const MAC = MOD === '⌘'
@@ -40,34 +46,117 @@ const GESTURES: Shortcut[] = [
   { label: '打开项目', group: '项目', keys: ['双击项目'] },
 ]
 
+/** The system's copy, cut and paste: a binding on them would take the clipboard's events from the canvas. */
+const CLIPBOARD = ['Mod+C', 'Mod+X', 'Mod+V']
+
+/**
+ * Why `chord` cannot be `command`'s: the clipboard's, or held by another command where this one would take it, which
+ * it names; nothing when it can.
+ */
+function refusal(keymap: readonly KeyBinding[], command: string, chord: string): string | undefined {
+  if (CLIPBOARD.includes(chord)) return `${chordText(chord)} 用于剪贴板，请换一个`
+  const holder = holderOf(keymap, command, chord)
+  return holder && `${chordText(chord)} 已用于「${holder.label}」，请换一个`
+}
+
+/** The key table, searchable, and with `manage`, each command's chord changed by pressing a new one. */
 export function Keys({ store }: { store: Store }) {
   const keymap = useKeymap(store)
   const plugins = useStore(store, (s) => s.plugins.plugins)
+  const own = useStore(store, (s) => s.preferences.keys)
+  const manage = useStore(store, (s) => holds(s, 'manage'))
+  const [query, setQuery] = useState('')
+  const [recording, setRecording] = useState<{ command: string; problem?: string } | null>(null)
   const rows = new Map<string, Shortcut>()
   for (const s of [
-    ...keymap.map((b) => ({
+    ...keymap.map((b): Shortcut => ({
       label: b.label,
       group: b.group ?? plugins.find((p) => p.id === b.plugin)?.name ?? b.plugin,
       keys: b.keys.map(chordText),
+      binding: b,
     })),
     ...GESTURES,
   ]) {
     const row = rows.get(`${s.group}\n${s.label}`)
     rows.set(`${s.group}\n${s.label}`, row ? { ...row, keys: [...row.keys, ...s.keys] } : s)
   }
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const shown = [...rows.values()].filter((s) => {
+    const text = [s.label, s.group, ...s.keys].join('\n').toLowerCase()
+    return terms.every((t) => text.includes(t))
+  })
+
+  const setKeys = (command: string, chords: string[] | null) => {
+    const next = Object.fromEntries(Object.entries(own).filter(([c]) => c !== command))
+    act.savePreferences(store, { keys: chords ? { ...next, [command]: chords } : next })
+  }
+  // Escape and Tab leave as they do elsewhere; every other key is the new chord, kept from the canvas and the place.
+  const press = (command: string) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Tab') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.key === 'Escape') return setRecording(null)
+    const chord = chordOf(e.nativeEvent)
+    if (!chord) return
+    const problem = refusal(keymap, command, chord)
+    if (problem) return setRecording({ command, problem })
+    setKeys(command, [chord])
+    setRecording(null)
+  }
+
   return (
     <>
-      {[...Map.groupBy(rows.values(), (s) => s.group)].map(([title, shortcuts]) => (
+      <div className="model-filter">
+        <SearchField label="搜索快捷键" placeholder="按名称或按键搜索" value={query} onChange={setQuery} />
+      </div>
+      {shown.length === 0 && <p className="settings-text">没有匹配「{query.trim()}」的快捷键。</p>}
+      {[...Map.groupBy(shown, (s) => s.group)].map(([title, shortcuts]) => (
         <Group key={title} title={title}>
-          {shortcuts.map((s) => (
-            <Row key={s.label} label={s.label}>
-              <span className="keycaps">
-                {s.keys.map((k) => (
-                  <kbd key={k}>{k}</kbd>
-                ))}
-              </span>
-            </Row>
-          ))}
+          {shortcuts.map((s) => {
+            const b = s.binding
+            const editing = b && recording?.command === b.command
+            return (
+              <Row
+                key={s.label}
+                label={s.label}
+                note={
+                  editing ? (
+                    recording.problem ? (
+                      <span className="bad">{recording.problem}</span>
+                    ) : (
+                      '按下新的快捷键，按 Esc 取消。'
+                    )
+                  ) : undefined
+                }
+                {...(b && {
+                  mark: { id: `key:${b.command}`, found: false, reset: own[b.command] ? () => setKeys(b.command, null) : undefined },
+                })}
+              >
+                {editing ? (
+                  <button
+                    className={recording.problem ? 'key-recorder bad' : 'key-recorder'}
+                    autoFocus
+                    aria-label={`为「${s.label}」按下新的快捷键`}
+                    onKeyDown={press(b.command)}
+                    onBlur={() => setRecording(null)}
+                  >
+                    按下按键…
+                  </button>
+                ) : (
+                  <span className="keycaps">
+                    {s.keys.map((k) => (
+                      <kbd key={k}>{k}</kbd>
+                    ))}
+                  </span>
+                )}
+                {manage && b && !numbered(b) && !editing && (
+                  <IconButton label={`更改「${s.label}」的快捷键`} small onClick={() => setRecording({ command: b.command })}>
+                    <Pencil />
+                  </IconButton>
+                )}
+              </Row>
+            )
+          })}
         </Group>
       ))}
     </>

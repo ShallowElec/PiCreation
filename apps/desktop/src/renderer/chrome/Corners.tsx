@@ -31,7 +31,7 @@ import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
 import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
-import { CANVAS, PLACE_NAMES, placeAt } from '../places/places'
+import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
 import { shell } from '../shell'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
@@ -94,6 +94,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })
+  const again = (to: Away) => store.set({ place: reopen(to, store.state.lastSection) })
   const close = () => setPanel(null)
   // A panel or the agent's line is about the canvas, which a place slides out of view.
   useEffect(() => {
@@ -207,18 +208,18 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.Export />,
       onClick: (e) => openDelivery(store, 'export', 'liked', e.currentTarget),
     },
-    models: { label: PLACE_NAMES.models, icon: <icon.Models />, onClick: () => go('models'), on: place === 'models' },
+    models: { label: PLACE_NAMES.models, icon: <icon.Models />, onClick: () => again('models'), on: place === 'models' },
     engines: {
       label: backend.ready ? PLACE_NAMES.engines : `${PLACE_NAMES.engines}：${backend.problem ?? '不可用'}`,
       icon: <icon.Engine />,
-      onClick: () => go('engine'),
+      onClick: () => again('engines'),
       on: place === 'engines',
       ...(backend.ready ? {} : { mark: '!' }),
     },
     plugins: {
       label: repair ? `${PLACE_NAMES.plugins}：有插件需要处理` : PLACE_NAMES.plugins,
       icon: <icon.Plugin />,
-      onClick: () => go('plugins'),
+      onClick: () => again('plugins'),
       on: place === 'plugins',
       ...(repair ? { mark: '!' } : {}),
     },
@@ -241,7 +242,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.People />,
       mark: String(present.length),
     },
-    settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => go('general'), on: place === 'settings' },
+    settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => again('settings'), on: place === 'settings' },
   }
   const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
     const id = contributionId(command)

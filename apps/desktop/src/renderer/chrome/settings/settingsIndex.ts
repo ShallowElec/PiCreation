@@ -1,0 +1,282 @@
+/**
+ * Every setting the settings place shows, by id: its words, which a search matches, and, where its default is known,
+ * whether it differs from it and how it goes back. A section draws each row from here (`Setting` in primitives.tsx),
+ * so the page, the search and the 已修改 filter cannot say different things. Search also finds the sections of every
+ * place, by more words than their names, and each plugin's settings and credentials, which open the plugin.
+ */
+import type { AgentPreferences, AnimationId, Preferences } from '@picreation/kernel/shared/api'
+import type { NetSettings } from '@picreation/kernel/shared/models'
+import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
+import * as act from '../../actions'
+import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
+import type { State, Store } from '../../store'
+
+export interface SettingDef {
+  section: string
+  label: string
+  note?: string
+  /** Other words it is looked for by. */
+  synonyms?: readonly string[]
+  /** Whether it differs from its default; absent where the default is the machine's, as a folder's is. */
+  modified?(state: State): boolean
+  reset?(store: Store): void
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const preferred = (s: State) => defaultPreferences(s.app.version)
+
+function preference<K extends keyof Preferences>(key: K): Pick<SettingDef, 'modified' | 'reset'> {
+  return {
+    modified: (s) => !same(s.preferences[key], preferred(s)[key]),
+    reset: (store) => {
+      const patch: Partial<Preferences> = {}
+      patch[key] = preferred(store.state)[key]
+      act.savePreferences(store, patch)
+    },
+  }
+}
+
+function agent(...keys: (keyof AgentPreferences)[]): Pick<SettingDef, 'modified' | 'reset'> {
+  return {
+    modified: (s) => keys.some((k) => !same(s.preferences.agent[k], preferred(s).agent[k])),
+    reset: (store) => {
+      const start = preferred(store.state).agent
+      const next = { ...store.state.preferences.agent, ...Object.fromEntries(keys.map((k) => [k, start[k]])) }
+      act.savePreferences(store, { agent: next })
+    },
+  }
+}
+
+function net(...keys: (keyof NetSettings)[]): Pick<SettingDef, 'modified' | 'reset'> {
+  return {
+    modified: (s) => keys.some((k) => !same(s.downloads.net[k], DEFAULT_NET[k])),
+    reset: (store) =>
+      void act.downloads.save({ ...store.state.downloads.net, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_NET[k]])) }),
+  }
+}
+
+const NEW = defaultSettings([])
+
+const ANIMATIONS: [AnimationId, string, string][] = [
+  ['glide', '镜头移动', '缩放、定位以及打开或收起图片时，镜头平滑过渡。'],
+  ['coast', '平移惯性', '拖动画布并松开后，画布沿原速度继续滑行一段距离。'],
+  ['flight', '卡片抽出', '在三维视图中，细节卡片从卡片堆中抽出与放回。'],
+  ['develop', '画面显影', '新图片从星点噪声中逐渐显现。'],
+  ['unfold', '卡片展开', '导出与询问卡片、Agent 输入行和小地图从所在位置展开与收起。'],
+  ['place', '页面切换', '打开模型库、引擎与平台、插件或设置时，画布滑向一旁，页面从右侧滑入；切换分区时，页面上下滑动。'],
+  ['sparkle', '星光粒子', '界面元素移动时留下的细微光点。'],
+]
+
+/** The animations that can be turned off one by one, in the order their rows show. */
+export const ANIMATION_IDS = ANIMATIONS.map(([id]) => id)
+
+const animations = Object.fromEntries(
+  ANIMATIONS.map(([id, label, note]): [string, SettingDef] => [
+    `still.${id}`,
+    {
+      section: 'motion',
+      label,
+      note,
+      synonyms: ['动画', '动效'],
+      modified: (s) => s.preferences.still.includes(id),
+      reset: (store) => act.savePreferences(store, { still: store.state.preferences.still.filter((x) => x !== id) }),
+    },
+  ]),
+) as Record<`still.${AnimationId}`, SettingDef>
+
+export const SETTINGS = {
+  updateChannel: {
+    section: 'general',
+    label: '更新通道',
+    note: '预览版每晚由最新代码生成，可提前获得新功能，但可能不稳定。',
+    synonyms: ['版本', '预览版', '稳定版', 'nightly'],
+    ...preference('updateChannel'),
+  },
+  autoUpdate: {
+    section: 'general',
+    label: '自动检查更新',
+    note: '启动时及每隔数小时检查一次。',
+    synonyms: ['更新', '升级'],
+    ...preference('autoUpdate'),
+  },
+  projects: {
+    section: 'general',
+    label: '新项目位置',
+    note: '更改后，已有项目保留在原位置。',
+    synonyms: ['文件夹', '存储', '路径', '保存位置'],
+  },
+  wheel: {
+    section: 'canvas',
+    label: '鼠标滚轮行为',
+    note: '触控板始终以双指滑动平移、双指捏合缩放；按住右键拖动始终平移画布。',
+    synonyms: ['滚轮', '缩放', '平移', '鼠标', '触控板'],
+    ...preference('wheel'),
+  },
+  minimap: {
+    section: 'canvas',
+    label: '小地图',
+    note: '右下角整个画布的缩略图：拖动视口框平移，点击即可定位，按 M 展开或收起。选自动时，画布内容缩到一半仍超出窗口才展开。',
+    synonyms: ['缩略图', '导航'],
+    ...preference('minimap'),
+  },
+  depthView: {
+    section: 'canvas',
+    label: '三维视图',
+    note: '开启时，打开图片后镜头倾斜，细节层展开为一叠卡片；关闭时，细节在配方栏下方按层展开。',
+    synonyms: ['3D', '细节层', '卡片'],
+    ...preference('depthView'),
+  },
+  sky: {
+    section: 'motion',
+    label: '星空背景',
+    note: '在画布后方显示缓慢闪烁的星空。',
+    synonyms: ['背景', '星星'],
+    ...preference('sky'),
+  },
+  motion: {
+    section: 'motion',
+    label: '动画速度',
+    note: '选择“跟随系统”时，若系统设置为减少动态效果，则关闭全部动画。',
+    synonyms: ['动画', '减少动态效果', '速度'],
+    ...preference('motion'),
+  },
+  ...animations,
+  model: { section: 'new', label: '模型', note: '新图片使用的生成模型。', synonyms: ['默认模型', '后端'] },
+  tier: { section: 'new', label: '质量档位', note: '档位越高，画面越精细，耗时也越长。', synonyms: ['质量', '档位'] },
+  size: {
+    section: 'new',
+    label: '图片尺寸',
+    note: '宽 × 高，单位为像素。',
+    synonyms: ['分辨率', '宽', '高', '比例'],
+    modified: (s) => s.settings.width !== NEW.width || s.settings.height !== NEW.height,
+    reset: (store) => act.saveSettings(store, { width: NEW.width, height: NEW.height }),
+  },
+  count: {
+    section: 'new',
+    label: '每次生成张数',
+    note: '每次运行生成的候选图片数量。',
+    synonyms: ['张数', '数量', '批量'],
+    modified: (s) => s.settings.count !== NEW.count,
+    reset: (store) => act.saveSettings(store, { count: NEW.count }),
+  },
+  proxy: {
+    section: 'network',
+    label: '代理服务器',
+    note: '所有下载与联网请求经此代理，支持 HTTP 与 HTTPS 代理；留空则直接连接。',
+    synonyms: ['代理', 'proxy', 'HTTP'],
+    ...net('proxy'),
+  },
+  bandwidth: {
+    section: 'network',
+    label: '带宽限制',
+    note: '所有下载共用的最高速度。',
+    synonyms: ['限速', '速度', '下载'],
+    ...net('bandwidth'),
+  },
+  parallel: { section: 'network', label: '同时下载', note: '同时进行的下载任务数。', synonyms: ['并发', '下载'], ...net('parallel') },
+  mirrors: {
+    section: 'network',
+    label: '镜像',
+    synonyms: ['镜像站', 'hf-mirror', 'ModelScope', 'PyPI', '下载源', '来源'],
+    ...net('mirrors', 'picks'),
+  },
+  // A model belongs to its provider, so the provider goes back with its model.
+  agentProvider: {
+    section: 'agent',
+    label: '提供方',
+    note: '选自动时，使用第一个已登录的提供方。',
+    synonyms: ['Agent', '登录'],
+    ...agent('provider', 'model'),
+  },
+  agentModel: { section: 'agent', label: '模型', synonyms: ['Agent', 'Claude', '对话模型'], ...agent('model') },
+  effort: {
+    section: 'agent',
+    label: '思考强度',
+    note: '强度越高，回答越周全，耗时和花费也越多。',
+    synonyms: ['Agent', '推理'],
+    ...agent('effort'),
+  },
+  turnCap: {
+    section: 'agent',
+    label: '每轮花费上限',
+    note: '一轮中模型对话的花费达到上限即停止。生成等其他花费以你批准的计划为上限。模型按美元计价。',
+    synonyms: ['Agent', '花费', '预算', '美元'],
+    ...agent('turnCap'),
+  },
+} satisfies Record<string, SettingDef>
+
+export type SettingId = keyof typeof SETTINGS
+
+/** Words beyond its name and intro that find a section, most of them for what moved out of settings to other places. */
+const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
+  models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
+  downloads: ['下载队列', '暂停', '继续'],
+  sites: ['令牌', 'token', 'Hugging Face', 'Civitai', 'ModelScope', '登录'],
+  engine: ['后端', 'ComfyUI', 'A1111', 'WebUI', 'Diffusers', 'MOSS', 'sd.cpp', '预算', '花费', '余额'],
+  components: ['Python', 'CUDA', 'FFmpeg', 'uv', '显卡', 'GPU'],
+  plugins: ['API 密钥', '密钥', 'key', '云端平台', '安装', '停用'],
+  'external-agents': ['MCP', '令牌', 'Claude Code', 'SKILL.md'],
+  general: ['远程访问', '配对码', '手机', '版本', '关于', '存储'],
+  keys: ['快捷键', '按键', '键盘'],
+}
+
+/** A search's result: what it is, and where choosing it goes. `at` names its section, its plugin, or another place. */
+export interface Hit {
+  key: string
+  label: string
+  at: string
+  where: Where
+}
+
+interface Section {
+  id: string
+  name: string
+  intro: string
+}
+
+/**
+ * What `query` finds, every word of it, across the settings, the sections of every place and the plugins' own fields,
+ * whose names match first. Only what `sections`, the page's, holds is found, so a page that may not change something
+ * is not led to it.
+ */
+export function search(query: string, state: State, sections: readonly Section[]): Hit[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!terms.length) return []
+  const has = (words: readonly (string | undefined)[]) => {
+    const text = words.join('\n').toLowerCase()
+    return terms.every((t) => text.includes(t))
+  }
+  const byId = new Map(sections.map((s) => [s.id, s]))
+  const at = (section: string) => {
+    const { place } = placeAt(section)
+    return place === 'settings' || place === 'canvas' ? (byId.get(section)?.name ?? '') : PLACE_NAMES[place]
+  }
+  const found: [Hit, (string | undefined)[]][] = [
+    ...Object.entries(SETTINGS as Record<string, SettingDef>).flatMap(([id, d]): [Hit, (string | undefined)[]][] =>
+      byId.has(d.section)
+        ? [[{ key: id, label: d.label, at: at(d.section), where: { ...placeAt(d.section), setting: id } }, [d.note, ...(d.synonyms ?? [])]]]
+        : [],
+    ),
+    ...sections.map((s): [Hit, (string | undefined)[]] => [
+      { key: `section:${s.id}`, label: s.name, at: at(s.id), where: placeAt(s.id) },
+      [s.intro, ...(SECTION_WORDS[s.id] ?? [])],
+    ]),
+    ...(byId.has('plugins') ? state.plugins.plugins : []).flatMap((p) =>
+      [...p.settings, ...p.credentials].map((f): [Hit, (string | undefined)[]] => [
+        // Named by its plugin, as several plugins ask for a field of one name, such as API 令牌.
+        { key: `plugin:${p.id}.${f.key}`, label: f.title, at: p.name, where: placeAt('plugins', p.id) },
+        [f.description, p.name],
+      ]),
+    ),
+  ]
+  const hits = found.filter(([h, words]) => has([h.label, ...words])).map(([h]) => h)
+  const named = hits.filter((h) => has([h.label]))
+  return [...named, ...hits.filter((h) => !named.includes(h))]
+}
+
+/** How many settings `sections` holds differ from their defaults, the shortcuts the user gave their own chords among them. */
+export function modifiedCount(state: State, sections: readonly { id: string }[]): number {
+  const held = new Set(sections.map((s) => s.id))
+  const settings = Object.values(SETTINGS as Record<string, SettingDef>).filter((d) => held.has(d.section) && d.modified?.(state))
+  return settings.length + (held.has('keys') ? Object.keys(state.preferences.keys).length : 0)
+}

@@ -105,8 +105,10 @@ test("a plugin's command runs from its item in the star's row and from its key, 
     await window.getByRole('button', { name: '快捷键', exact: true }).click()
     const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
     await expect(shortcut.locator('kbd')).toHaveText('⇧J')
+    // A plugin's section is in 插件, with the rest of what the plugin brings.
+    await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
     await window.getByRole('button', { name: '便签', exact: true }).click()
-    await expect(window.locator('.settings-head h2')).toHaveText('便签')
+    await expect(window.getByRole('heading', { level: 2, name: '便签', exact: true })).toBeVisible()
     await expect(window.getByText('便签文件')).toBeVisible()
   } finally {
     await app.close()
@@ -126,7 +128,7 @@ test('a plugin component with hooks renders and calls its host', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
     const window = await app.firstWindow()
-    const page = await openSection(window, '设置', '计数器')
+    const page = await openSection(window, '插件', '计数器')
     await expect.poll(() => lines).toContain('[kernel] activated plugin test.ui')
     const add = page.getByRole('button', { name: /^加一/ })
     await add.click()
@@ -141,7 +143,7 @@ test('a crashing plugin component is contained', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
     const window = await app.firstWindow()
-    const page = await openSection(window, '设置', '出错的界面')
+    const page = await openSection(window, '插件', '出错的界面')
     const failed = page.locator('.plugin-failed')
     await expect(failed).toContainText('插件「界面插件」的界面出错了')
     await expect(failed).toContainText('this component always fails')
@@ -170,7 +172,7 @@ test('a new version of a plugin replaces its page module', async () => {
   const { app } = await launch(parent)
   try {
     const window = await app.firstWindow()
-    const page = await openSection(window, '设置', '计数器')
+    const page = await openSection(window, '插件', '计数器')
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
     const manifest = join(folder, 'manifest.json')
     writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('"version": "1.0.0"', '"version": "1.0.1"'))
@@ -178,13 +180,12 @@ test('a new version of a plugin replaces its page module', async () => {
     const label = join(folder, 'ui', 'label.js')
     writeFileSync(label, readFileSync(label, 'utf8').replace("'加一'", "'再加一'"))
     // Turned off and on again, the plugin is read afresh from its folder.
-    await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
+    await window.locator('.place-nav').getByRole('button', { name: '插件', exact: true }).click()
     const row = window.locator('.plugin', { hasText: '界面插件' })
     await row.getByRole('radio', { name: '停用', exact: true }).click()
     await expect(row).toContainText('已停用')
     await row.getByRole('radio', { name: '启用', exact: true }).click()
     await expect(row).toContainText('v1.0.1')
-    await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
     await window.locator('.place-nav').getByRole('button', { name: '计数器', exact: true }).click()
     await expect(window.locator('.settings-page').getByRole('button', { name: '再加一（0）' })).toBeVisible()
   } finally {

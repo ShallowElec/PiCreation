@@ -26,7 +26,7 @@ import {
   type Update,
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
-import { DEFAULT_NET } from './workspace'
+import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
 
 const TOKEN = 'test-token'

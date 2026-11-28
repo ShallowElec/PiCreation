@@ -10,8 +10,8 @@ import { placeAt } from '../../places/places'
 import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
-import { About } from './About'
 import { Agent } from './Agent'
+import { CanvasInput } from './CanvasInput'
 import { ComponentList } from './Components'
 import { DownloadList } from './Downloads'
 import { Engine } from './Engine'
@@ -20,19 +20,18 @@ import { General } from './General'
 import { Keys } from './Keys'
 import { Models } from './Models'
 import { Motion } from './Motion'
+import { Network } from './Network'
 import { NewPictures } from './NewPictures'
 import { PluginSection } from './pluginFields'
 import { PluginList } from './Plugins'
-import { Remote } from './Remote'
 import { ShareList } from './Shares'
 import { SitesSection } from './SitesSection'
-import { Storage } from './Storage'
 
 /**
- * The app's navigation groups, by what their sections are about: how the app behaves, what makes pictures, what
- * extends it, and the app itself. A group only a plugin's section names follows them.
+ * The app's navigation groups, by what their sections are about: how the app behaves, which is all of settings, what
+ * makes pictures, and what extends it. A group only a plugin's section names follows them.
  */
-export const GROUPS = ['偏好设置', '生成', '扩展', '应用']
+export const GROUPS = ['偏好设置', '生成', '扩展']
 
 export interface SectionDef {
   /** What `placeAt` names to open the section: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
@@ -48,16 +47,55 @@ export interface SectionDef {
 
 // A tuple type, so the first section, the fallback, exists without a check.
 export const SECTIONS: [SectionDef, ...SectionDef[]] = [
-  { id: 'general', group: '偏好设置', name: '通用', intro: '画布的基本操作方式与图片详情的显示方式。', Component: General },
+  {
+    id: 'general',
+    group: '偏好设置',
+    name: '通用',
+    // In a browser there is no app to update, only the kernel it talks to.
+    intro: shell
+      ? '版本与软件更新、项目的存放位置，以及从其他设备访问这个画布。'
+      : '版本信息、项目的存放位置，以及从其他设备访问这个画布。',
+    Component: General,
+    anyone: true,
+  },
+  {
+    id: 'canvas',
+    group: '偏好设置',
+    name: '画布与输入',
+    intro: '鼠标与触控板在画布上的操作方式，以及小地图和图片详情的显示方式。',
+    Component: CanvasInput,
+  },
   { id: 'motion', group: '偏好设置', name: '外观与动画', intro: '画布的显示内容，以及界面动画的速度与开关。', Component: Motion },
   {
     id: 'new',
     group: '偏好设置',
-    name: '新建图片',
+    name: '新建图片的默认值',
     intro: '在画布空白处双击新建图片时使用的默认参数。创建后，每张图片可单独修改。',
     Component: NewPictures,
   },
-  { id: 'keys', group: '偏好设置', name: '快捷键', intro: '画布与图片的常用操作。', Component: Keys, anyone: true },
+  {
+    id: 'keys',
+    group: '偏好设置',
+    name: '快捷键',
+    intro: '画布与图片的常用操作。点击铅笔，再按下新的按键即可更改。',
+    Component: Keys,
+    anyone: true,
+  },
+  { id: 'network', group: '偏好设置', name: '网络', intro: '下载与联网请求使用的代理、速度和镜像。', Component: Network },
+  {
+    id: 'agent',
+    group: '偏好设置',
+    name: 'Agent',
+    intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
+    Component: Agent,
+  },
+  {
+    id: 'shares',
+    group: '偏好设置',
+    name: '分享',
+    intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
+    Component: ShareList,
+  },
   {
     id: 'engine',
     group: '生成',
@@ -72,7 +110,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '本机的全部模型：应用下载的、导入的，以及与其他工具共用的文件夹中的。相同的文件只列出一次，导入的文件不会被复制。',
     Component: Models,
   },
-  { id: 'downloads', group: '生成', name: '下载', intro: '模型与引擎的下载任务，以及下载使用的网络设置。', Component: DownloadList },
+  { id: 'downloads', group: '生成', name: '下载', intro: '模型与引擎的下载任务。', Component: DownloadList },
   {
     id: 'sites',
     group: '生成',
@@ -89,13 +127,6 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: ComponentList,
   },
   {
-    id: 'agent',
-    group: '扩展',
-    name: 'Agent',
-    intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
-    Component: Agent,
-  },
-  {
     id: 'plugins',
     group: '扩展',
     name: '插件',
@@ -108,29 +139,6 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '外部 Agent',
     intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
     Component: ExternalAgents,
-  },
-  { id: 'storage', group: '应用', name: '存储', intro: '项目文件的存放位置。', Component: Storage },
-  {
-    id: 'shares',
-    group: '应用',
-    name: '分享',
-    intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
-    Component: ShareList,
-  },
-  {
-    id: 'remote',
-    group: '应用',
-    name: '远程访问',
-    intro: '让同一网络中的手机、平板或另一台电脑打开这个画布：开启访问，再用一次性的配对码连接每台设备。',
-    Component: Remote,
-  },
-  {
-    id: 'about',
-    group: '应用',
-    // In a browser there is no app to update, only the kernel it talks to.
-    ...(shell ? { name: '关于与更新', intro: '版本信息与软件更新。' } : { name: '关于', intro: '版本信息。' }),
-    Component: About,
-    anyone: true,
   },
 ]
 

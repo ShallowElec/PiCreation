@@ -132,3 +132,52 @@ export function matchKey<B extends KeyBinding>(event: KeyEvent, context: WhenCon
   }
   return found
 }
+
+/** `keymap` with the chords the user gave commands (Preferences.keys) in place of their own. */
+export function withKeys(keymap: readonly KeyBinding[], keys: Readonly<Record<string, readonly string[]>>): KeyBinding[] {
+  return keymap.map((b) => {
+    const own = keys[b.command]
+    return own ? { ...b, keys: own } : b
+  })
+}
+
+/** A binding whose chords number what they reach, as Alt+1…Alt+9 do the saved views: its handler reads the digit. */
+export const numbered = (b: KeyBinding): boolean => b.keys.length > 2 && b.keys.every((k) => /\d$/.test(k))
+
+/**
+ * The chord `event` presses, written as KeyBinding.keys are, so a key the user presses can become a binding; nothing
+ * for a modifier alone, a modifier no chord can name (Ctrl on a Mac, the Windows key elsewhere), or while an input
+ * method composes. As `pressed` matches them, digits count by their place on the keyboard, and punctuation without
+ * Shift.
+ */
+export function chordOf(e: KeyEvent): string | undefined {
+  if (e.isComposing || ['Control', 'Meta', 'Shift', 'Alt', 'AltGraph', 'CapsLock'].includes(e.key)) return undefined
+  if (MAC ? e.ctrlKey : e.metaKey) return undefined
+  const digit = /^Digit(\d)$/.exec(e.code)?.[1] ?? (/^Numpad\d$/.test(e.code) && /^\d$/.test(e.key) ? e.key : undefined)
+  const key = digit ?? (/^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : e.key)
+  const shift = e.shiftKey && (digit !== undefined || key.length > 1 || /^[A-Z]$/.test(key))
+  return `${(MAC ? e.metaKey : e.ctrlKey) ? 'Mod+' : ''}${e.altKey ? 'Alt+' : ''}${shift ? 'Shift+' : ''}${key}`
+}
+
+/** Whether two chords are pressed alike, however their modifiers are ordered or their letter cased. */
+function sameChord(a: string, b: string): boolean {
+  const [x, y] = [parseChord(a), parseChord(b)]
+  return x.mod === y.mod && x.shift === y.shift && x.alt === y.alt && x.key.toLowerCase() === y.key.toLowerCase()
+}
+
+/** The modes a binding's `when` names; none means it holds in every mode. */
+const modesOf = (b: KeyBinding) => when(b.when).keys.filter((k) => k in CONTEXT_PRIORITY)
+
+/**
+ * The binding that already holds `chord` where `command` would take it: one of another command with the chord in a
+ * mode the command's bindings share, or in every mode. A chord bound in modes apart is no conflict, as the selection
+ * and the review give L to different commands; between such the narrower mode wins (`matchKey`).
+ */
+export function holderOf(keymap: readonly KeyBinding[], command: string, chord: string): KeyBinding | undefined {
+  const modes = new Set(keymap.filter((b) => b.command === command).flatMap(modesOf))
+  return keymap.find((b) => {
+    if (b.command === command || !b.keys.some((k) => sameChord(k, chord))) return false
+    const theirs = modesOf(b)
+    return !modes.size || !theirs.length || theirs.some((m) => modes.has(m))
+  })
+}

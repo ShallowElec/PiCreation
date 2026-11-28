@@ -3,7 +3,7 @@ import { KINDS, when, type Contributes, type Kind } from '@picreation/plugin-api
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { CONTEXT_PRIORITY, keymapOf, matchKey, type KeyBinding } from './keymap'
+import { chordOf, CONTEXT_PRIORITY, holderOf, keymapOf, matchKey, withKeys, type KeyBinding } from './keymap'
 
 type KeyEvent = Parameters<typeof matchKey>[0]
 
@@ -142,5 +142,32 @@ describe('matchKey', () => {
 
   it.each([['Enter'], ['Escape']])('ignores a key pressed while composing: %s', (key) => {
     expect(matchKey(press(key, { isComposing: true }), on('canvas', 'selection'), APP_KEYS)).toBeUndefined()
+  })
+})
+
+describe('changing a chord', () => {
+  it.each<[string, KeyEvent, string | undefined]>([
+    ['a letter with Shift, cased as bindings are', press('l', { shiftKey: true }), 'Shift+L'],
+    ['a digit by its place, whatever Alt types there', press('¡', { code: 'Digit1', altKey: true }), 'Alt+1'],
+    ['punctuation without the Shift that typed it', press('?', { shiftKey: true }), '?'],
+    ['Mod with a named key', press('Enter', MOD), 'Mod+Enter'],
+    ['nothing for a modifier alone', press('Shift', { shiftKey: true }), undefined],
+  ])('reads the chord a key press makes: %s', (_, event, chord) => {
+    expect(chordOf(event)).toBe(chord)
+  })
+
+  it('a chord the user gave a command triggers it in place of its own', () => {
+    const keymap = withKeys(APP_KEYS, { minimap: ['J'] })
+    expect(matchKey(press('j'), on('canvas'), keymap)?.command).toBe('minimap')
+    expect(matchKey(press('m'), on('canvas'), keymap)).toBeUndefined()
+  })
+
+  it.each<[string, string, string, string | undefined]>([
+    ['another command’s in the same mode', 'minimap', 'N', '下一组'],
+    ['another command’s however its modifiers are ordered and cased', 'tidy', 'Mod+Shift+g', '取消编组'],
+    ['none for a chord only another mode uses', 'like', 'ArrowRight', undefined],
+    ['none for the command’s own chord', 'minimap', 'M', undefined],
+  ])('a chord a command would take is held by %s', (_, command, chord, holder) => {
+    expect(holderOf(APP_KEYS, command, chord)?.label).toBe(holder)
   })
 })

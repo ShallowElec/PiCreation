@@ -1,0 +1,104 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { PluginInfo, Preferences, Session, Settings } from '@picreation/kernel/shared/api'
+import type { NetSettings } from '@picreation/kernel/shared/models'
+import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
+import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
+import type { Where } from '../../places/places'
+import { Store } from '../../store'
+import { Setting } from './primitives'
+import { sectionsOf } from './sections'
+import { modifiedCount, search, type SettingId } from './settingsIndex'
+
+// The sections' components read the page's window and location at import, which unit tests do not have: this is the
+// page in a browser on the kernel's machine.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+beforeEach(() => {
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  vi.spyOn(api, 'saveSettings').mockResolvedValue(undefined)
+})
+
+const FLUX: Partial<PluginInfo> = {
+  id: 'acme.flux',
+  name: 'Flux 云端',
+  settings: [],
+  credentials: [{ plugin: 'acme.flux', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }],
+}
+
+function storeWith(
+  changes: { preferences?: Partial<Preferences>; settings?: Partial<Settings>; net?: Partial<NetSettings> } = {},
+  scopes = ['view', 'manage'],
+) {
+  const session = {
+    runs: [],
+    contributions: { entries: [] },
+    principal: { scopes },
+    app: { version: '1.0.0' },
+    preferences: { ...defaultPreferences('1.0.0'), ...changes.preferences },
+    settings: { ...defaultSettings([]), ...changes.settings },
+    downloads: { downloads: [], net: { ...DEFAULT_NET, ...changes.net }, upstreams: [] },
+    plugins: { plugins: [FLUX], problems: [], allowsUnlisted: false },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it.each<[string, string, string, Where]>([
+  ['a setting in another section, by a word of its own', '滚轮', '画布与输入', { place: 'settings', section: 'canvas', setting: 'wheel' }],
+  ['a setting by another word for it', 'hf-mirror', '网络', { place: 'settings', section: 'network', setting: 'mirrors' }],
+  ['what moved to another place, by an engine it holds', 'comfyui', '引擎与平台', { place: 'engines', section: 'engine' }],
+  [
+    'a plugin’s own credential, which opens the plugin',
+    'API 密钥',
+    'Flux 云端',
+    { place: 'plugins', section: 'plugins', plugin: 'acme.flux' },
+  ],
+])('search finds %s', (_, query, at, where) => {
+  const store = storeWith()
+  const [first] = search(query, store.state, sectionsOf([], true))
+  expect(first?.at).toBe(at)
+  expect(first?.where).toEqual(where)
+})
+
+it('search leads a page that may not manage only to what it may open', () => {
+  const store = storeWith({}, ['view'])
+  expect(search('代理', store.state, sectionsOf([], false))).toEqual([])
+})
+
+it.each<[string, Parameters<typeof storeWith>[0], number]>([
+  ['nothing, as installed', {}, 0],
+  ['a preference', { preferences: { wheel: 'pan' } }, 1],
+  [
+    'each animation turned off, the picture size, a mirror pick and a shortcut of the user’s',
+    {
+      preferences: { still: ['sparkle', 'glide'], keys: { minimap: ['J'] } },
+      settings: { width: 768 },
+      net: { picks: { huggingface: 'hf-mirror' } },
+    },
+    5,
+  ],
+])('已修改 counts %s', (_, changes, count) => {
+  const store = storeWith(changes)
+  expect(modifiedCount(store.state, sectionsOf([], true))).toBe(count)
+})
+
+it.each<[SettingId, Parameters<typeof storeWith>[0], (store: Store) => unknown, unknown]>([
+  ['wheel', { preferences: { wheel: 'pan' } }, (s) => s.state.preferences.wheel, 'zoom'],
+  ['still.sparkle', { preferences: { still: ['sparkle', 'glide'] } }, (s) => s.state.preferences.still, ['glide']],
+  ['count', { settings: { count: 3 } }, (s) => s.state.settings.count, 1],
+])('the reset of a modified row puts %s back to its default and unmarks it', async (id, changes, value, start) => {
+  const store = storeWith(changes)
+  const page = mount(
+    <Setting store={store} id={id}>
+      {null}
+    </Setting>,
+  )
+  expect(page.text()).toContain('已修改')
+  await page.click('恢复默认')
+  expect(value(store)).toEqual(start)
+  expect(page.text()).not.toContain('已修改')
+})

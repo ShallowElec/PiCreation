@@ -6,8 +6,9 @@ import type { Shell } from '../../../shared/shell'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
+import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
-import { Group, ON_OFF, Row, usePreferences } from './primitives'
+import { Group, Row, Setting, usePreferences } from './primitives'
 
 export function About({ store }: { store: Store }) {
   const app = useStore(store, (s) => s.app)
@@ -50,7 +51,7 @@ export function About({ store }: { store: Store }) {
           </Row>
           {updates.state !== 'unsupported' && (
             <>
-              <Row label="更新通道" note="预览版每晚由最新代码生成，可提前获得新功能，但可能不稳定。">
+              <Setting store={store} id="updateChannel">
                 <Choice
                   value={preferences.updateChannel}
                   options={[
@@ -59,10 +60,10 @@ export function About({ store }: { store: Store }) {
                   ]}
                   onChange={(channel) => save({ updateChannel: channel as Preferences['updateChannel'] })}
                 />
-              </Row>
-              <Row label="自动检查更新" note="启动时及每隔数小时检查一次。">
-                <Choice value={preferences.autoUpdate ? 'on' : 'off'} options={ON_OFF} onChange={(v) => save({ autoUpdate: v === 'on' })} />
-              </Row>
+              </Setting>
+              <Setting store={store} id="autoUpdate">
+                <Switch checked={preferences.autoUpdate} label="自动检查更新" onChange={(autoUpdate) => save({ autoUpdate })} />
+              </Setting>
               {updates.state !== 'pinned' && !(updates.state === 'ready' && updates.rollback) && (
                 <Rollback shell={shell} current={app.version} />
               )}

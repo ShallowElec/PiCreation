@@ -18,8 +18,8 @@ it.each<[string, string | undefined, Where]>([
   ['plugins', 'test.bfl', { place: 'plugins', section: 'plugins', plugin: 'test.bfl' }],
   ['external-agents', undefined, { place: 'plugins', section: 'external-agents' }],
   ['agent', undefined, { place: 'settings', section: 'agent' }],
-  ['remote', undefined, { place: 'settings', section: 'remote' }],
-  ['test.notes.notes', undefined, { place: 'settings', section: 'test.notes.notes' }],
+  ['network', undefined, { place: 'settings', section: 'network' }],
+  ['test.notes.notes', undefined, { place: 'plugins', section: 'test.notes.notes' }],
 ])('opening the %s section goes to its place, at it', (section, plugin, where) => {
   expect(placeAt(section, plugin)).toEqual(where)
 })
@@ -31,7 +31,7 @@ it.each<[string, Where, string[], string | undefined]>([
   [
     'settings, with every section no other place holds',
     { place: 'settings', section: 'keys' },
-    ['general', 'motion', 'new', 'keys', 'agent', 'storage', 'shares', 'remote', 'about'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'network', 'agent', 'shares'],
     'keys',
   ],
   ['the canvas, with none', CANVAS, [], undefined],

@@ -2692,7 +2692,8 @@ input.number {
   letter-spacing: 0.06em;
 }
 
-.place-nav button {
+.place-nav-group button,
+.settings-hits button {
   padding: 9px 14px;
   border-radius: 10px;
   text-align: left;
@@ -2703,13 +2704,120 @@ input.number {
     background var(--sr-quick);
 }
 
-.place-nav button:hover,
-.place-nav button[aria-current='true'] {
+.place-nav-group button:hover,
+.place-nav-group button[aria-current='true'],
+.settings-hits button:hover {
   color: var(--sr-t1);
 }
 
-.place-nav button[aria-current='true'] {
+.place-nav-group button[aria-current='true'] {
   background: oklch(0.975 0.014 85 / 0.085);
+}
+
+/* Settings search sits over the section list, and its results take the list's place while it is typed in: each a
+   setting's name and, as a chip, the section or the place it lives in. */
+.settings-finder .ui-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-hits button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+}
+
+.settings-hits-none {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--sr-t4);
+  font-size: 13px;
+}
+
+.settings-modified {
+  padding: 0 8px;
+}
+
+/* A setting a search chose stays lit until another section or search is chosen. */
+.pref[data-found] {
+  border-radius: 12px;
+  background: oklch(0.86 0.12 85 / 0.09);
+}
+
+.pref-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 只看已修改的: every section with a change, one after another, showing only the rows that differ from their default
+   and the groups that hold one. */
+.only-modified .pref:not([data-modified]),
+.only-modified .settings-group:not(:has(.pref[data-modified])),
+.only-modified :is(.model-filter, .library-foot, .settings-text) {
+  display: none;
+}
+
+.only-modified > .settings-page + .settings-page {
+  margin-top: 56px;
+}
+
+/* From one section to another the camera moves down or up the place by its height: the section shown leaves one way
+   as the next arrives from the other, the place clipping both until they settle. */
+.place.sliding {
+  overflow: hidden;
+}
+
+.place-pages {
+  position: relative;
+  min-width: 0;
+}
+
+.place-pages.sliding > .place-page {
+  animation: place-page-in var(--slide-ms) cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.place-pages.sliding > .place-page.leaving {
+  position: absolute;
+  inset: 0 0 auto;
+  animation-name: place-page-out;
+}
+
+@keyframes place-page-in {
+  from {
+    translate: 0 calc(var(--toward) * 100dvh);
+  }
+}
+
+@keyframes place-page-out {
+  to {
+    translate: 0 calc(var(--toward) * -100dvh);
+  }
+}
+
+/* Changing a shortcut: the cap that waits for the new chord, red while the one pressed is refused. */
+.key-recorder {
+  padding: 3px 12px;
+  border-radius: 7px;
+  background: oklch(0.86 0.12 85 / 0.16);
+  color: var(--sr-t1);
+  font-size: 13px;
+}
+
+.key-recorder.bad {
+  background: oklch(0.65 0.2 25 / 0.2);
 }
 
 .settings-head h2 {
@@ -5417,6 +5525,10 @@ input.frame-name {
 
   .place-nav-group h3 {
     display: none;
+  }
+
+  .place-nav > :is(.settings-finder, .settings-hits, .settings-hits-none, .settings-modified) {
+    flex-basis: 100%;
   }
 
   .pref {
