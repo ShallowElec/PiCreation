@@ -30,10 +30,11 @@ export function advance(stage: Stage, { cloud, local, made }: Facts): Stage {
   return CHOOSE
 }
 
-/** The models that can run now, on a platform or on this machine. */
+/** The models that can run now, on a platform or on this machine; a platform that refused its key runs none. */
 export function runnableBy(info: BackendInfo, way: Way): BackendInfo['models'] {
   const cloud = new Set(info.backends.filter((b) => b.cloud).map((b) => b.id))
-  return runnableModels(info).filter((m) => cloud.has(m.backend) === (way === 'cloud'))
+  const refused = new Set(info.backends.filter((b) => b.key?.state === 'invalid').map((b) => b.id))
+  return runnableModels(info).filter((m) => cloud.has(m.backend) === (way === 'cloud') && !refused.has(m.backend))
 }
 
 /** Whether a backend made a picture in `doc`: one brought in was made elsewhere, and is no first picture. */

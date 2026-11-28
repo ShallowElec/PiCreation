@@ -1,64 +1,49 @@
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { GpuDevice } from '@picreation/plugin-api'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { countModels, findServers, plansFor } from './firstRun'
+import { countModels, cudaDevice, fits } from './firstRun'
 
 const GiB = 2 ** 30
 const MiB = 2 ** 20
 
-it.each([
-  ['no NVIDIA GPU', undefined, []],
-  ['4 GB', 4 * GiB, []],
-  ['6 GB', 6 * GiB, ['sd15']],
-  ['8 GB as a laptop reports it', 8188 * MiB, ['sdxl-turbo', 'sd15']],
-  ['12 GB as the card reports it', 12_282 * MiB, ['sdxl', 'sdxl-turbo', 'sd15']],
-  ['16 GB', 16 * GiB, ['flux-schnell', 'sdxl', 'sdxl-turbo', 'sd15']],
-  ['24 GB', 24_564 * MiB, ['flux-schnell', 'sdxl', 'sdxl-turbo', 'sd15']],
-])('with %s the plans that fit come largest first', (_, vram, ids) => {
-  expect(plansFor(vram).map((p) => p.id)).toEqual(ids)
+const nvidia = (name: string, totalBytes: number, more: Partial<GpuDevice> = {}): GpuDevice => ({
+  index: 0,
+  name,
+  vendor: 'nvidia',
+  totalBytes,
+  ...more,
+})
+
+it.each<[string, GpuDevice[], string | undefined]>([
+  ['no GPU', [], undefined],
+  [
+    'an Apple chip, whose memory is the system’s',
+    [{ index: 0, name: 'Apple M3 Max', vendor: 'apple', totalBytes: 64 * GiB, unified: true }],
+    undefined,
+  ],
+  ['an NVIDIA device that reports no memory of its own', [nvidia('Jetson', 32 * GiB, { unified: true })], undefined],
+  ['the NVIDIA card with the most memory', [nvidia('RTX 3060', 12 * GiB), nvidia('RTX 4090', 24 * GiB, { index: 1 })], 'RTX 4090'],
+])('with %s the plans are fitted to the right GPU', (_, devices, name) => {
+  expect(cudaDevice(devices)?.name).toBe(name)
+})
+
+it.each<[string, { vramGb: number; ramGb?: number }, number, number, boolean]>([
+  ['12 GB as the card reports it', { vramGb: 12 }, 12_282 * MiB, 16 * GiB, true],
+  ['8 GB on a 6 GB card', { vramGb: 8 }, 6 * GiB, 16 * GiB, false],
+  ['a plan that offloads, with enough system memory', { vramGb: 24, ramGb: 32 }, 24_564 * MiB, 31.9 * GiB, true],
+  ['a plan that offloads, short of system memory', { vramGb: 24, ramGb: 32 }, 24 * GiB, 16 * GiB, false],
+])('a plan fits %s only with the memory it needs', (_, plan, vram, ram, fit) => {
+  expect(fits(plan, vram, ram)).toBe(fit)
 })
 
 let dir: string
-let server: Server | undefined
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-first-run-'))
 })
 afterEach(async () => {
-  await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)))
-  server = undefined
   await rm(dir, { recursive: true, force: true })
-})
-
-/** A server answering `/models` with two models and anything else with 404; resolves with its address. */
-async function serve(): Promise<string> {
-  server = createServer((request, response) => {
-    if (request.url !== '/models') return response.writeHead(404).end()
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(['a.safetensors', 'b.safetensors']))
-  })
-  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
-  return `http://127.0.0.1:${(server!.address() as AddressInfo).port}`
-}
-
-/** An address on a port just closed, which refuses the connection as one where nothing runs does. */
-async function closedPort(): Promise<string> {
-  const gone = createServer()
-  await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
-  const { port } = gone.address() as AddressInfo
-  await new Promise((resolve) => gone.close(resolve))
-  return `http://127.0.0.1:${port}`
-}
-
-it('finds a tool server that lists its models, and not one that answers otherwise or not at all', async () => {
-  const url = await serve()
-  const found = await findServers([
-    { tool: 'ComfyUI', backend: 'comfyui', url, models: '/models' },
-    { tool: 'Stable Diffusion WebUI', backend: 'a1111', url: await closedPort(), models: '/models' },
-    { tool: 'Other', backend: 'other', url, models: '/sdapi/v1/sd-models' },
-  ])
-  expect(found).toEqual([{ tool: 'ComfyUI', backend: 'comfyui', url, models: 2 }])
 })
 
 it('counts each model file once, through links as in the Hugging Face cache, and a diffusers folder as one', async () => {

@@ -5916,6 +5916,12 @@ input.frame-name {
   color: var(--sr-t1);
 }
 
+.first-run-platform {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 button.first-run-row {
   width: 100%;
   font: inherit;

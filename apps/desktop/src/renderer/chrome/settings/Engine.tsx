@@ -58,7 +58,7 @@ export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'libr
 /** Where a cloud platform's key stands, as its card's pill says it. */
 export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked'
 
-const PLATFORM_LOOK: Record<PlatformState, Look> = {
+export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   valid: { tone: 'ok', label: '密钥有效' },
   invalid: { tone: 'danger', label: '密钥无效' },
   none: { tone: 'neutral', label: '没有密钥' },

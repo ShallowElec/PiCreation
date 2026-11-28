@@ -3,10 +3,12 @@
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
 import { useState, type ReactNode } from 'react'
-import type { BackendInfo, CredentialInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
+import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
@@ -47,8 +49,8 @@ function imagePlatforms(info: BackendInfo): BackendInfo['backends'] {
   })
 }
 
-/** A field for a platform's key: pasting one saves it, as does Enter; the platform's state then says whether it took. */
-function KeyField({ platform, credential }: { platform: string; credential: CredentialInfo }) {
+/** A field for a platform's key: pasting one saves it, as does Enter, and `saved` then asks the platform about it. */
+function KeyField({ platform, credential, saved }: { platform: string; credential: CredentialInfo; saved(): Promise<unknown> }) {
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const save = (value: string) => {
@@ -56,7 +58,11 @@ function KeyField({ platform, credential }: { platform: string; credential: Cred
     setSaving(true)
     void api
       .saveCredential(credential.plugin, credential.key, value.trim())
-      .then(() => setDraft(''), act.failed)
+      .then(() => {
+        setDraft('')
+        return saved()
+      })
+      .catch(act.failed)
       .finally(() => setSaving(false))
   }
   return (
@@ -89,6 +95,40 @@ function KeyField({ platform, credential }: { platform: string; credential: Cred
   )
 }
 
+/**
+ * A platform: its key field while it has none or the platform refused it, and what the platform said of the key, as
+ * the 引擎与平台 place says it. A key the platform could not be asked about counts, as nothing says it is wrong.
+ */
+function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) {
+  const [checking, setChecking] = useState(false)
+  const state = platformState(b)
+  const look = checking ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
+  // The key asked for is the one the kernel names as missing; a platform may also take optional fields.
+  const credential = plugin?.credentials.find((c) => c.title === b.missing) ?? plugin?.credentials.find((c) => c.type === 'secret')
+  const check = () => {
+    setChecking(true)
+    return api.checkKey(b.id).finally(() => setChecking(false))
+  }
+  const asking = state === 'none' || state === 'invalid'
+  const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
+  return (
+    <li className="first-run-platform">
+      <span className="first-run-row">
+        <span className="first-run-name">{b.name}</span>
+        {asking && credential && <KeyField platform={b.name} credential={credential} saved={check} />}
+        {(state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
+        {!asking && !checking && !b.ready && <Status tone="warn">暂时不可用</Status>}
+        {b.key?.state === 'valid' && (
+          <Stat label="余额" mono>
+            {money(b.key.balance)}
+          </Stat>
+        )}
+      </span>
+      {reason && <p className={b.key?.state === 'invalid' ? 'first-run-note error' : 'first-run-note'}>{reason}</p>}
+    </li>
+  )
+}
+
 export function CloudPath({ store }: { store: Store }) {
   const info = useStore(store, (s) => s.backend)
   const plugins = useStore(store, (s) => s.plugins.plugins)
@@ -106,22 +146,9 @@ export function CloudPath({ store }: { store: Store }) {
         </p>
       ) : (
         <ul className="first-run-rows">
-          {shown.map((b) => {
-            // The key asked for is the one the kernel names as missing; a platform may also take optional fields.
-            const credential = b.missing && plugins.find((p) => p.id === b.plugin)?.credentials.find((c) => c.title === b.missing)
-            return (
-              <li key={b.id} className="first-run-row">
-                <span className="first-run-name">{b.name}</span>
-                {credential ? (
-                  <KeyField platform={b.name} credential={credential} />
-                ) : b.ready ? (
-                  <Status tone="ok">可以使用</Status>
-                ) : (
-                  <Status tone="warn">暂时不可用</Status>
-                )}
-              </li>
-            )
-          })}
+          {shown.map((b) => (
+            <PlatformRow key={b.id} b={b} plugin={plugins.find((p) => p.id === b.plugin)} />
+          ))}
         </ul>
       )}
       {!more && platforms.length > FIRST_PLATFORMS && (
@@ -133,34 +160,47 @@ export function CloudPath({ store }: { store: Store }) {
   )
 }
 
+interface Part {
+  key: string
+  name: string
+  note: string
+  bytes?: number
+}
+
 /** The plan as the page shows it: what is left to download of it, the engine left out once its environment is built. */
-function partsOf(plan: StarterPlan, engineReady: boolean) {
+function partsOf(plan: StarterPlan, engineReady: boolean): Part[] {
   return [
     ...(engineReady ? [] : [{ key: 'engine', name: plan.engine.name, note: '引擎', bytes: plan.engine.bytes }]),
     { key: 'model', name: plan.model.name, note: '含全部配件', bytes: plan.model.bytes },
   ]
 }
 
+/** The bytes of every part, or undefined while the size of one is not known. */
+const totalOf = (parts: Part[]): number | undefined =>
+  parts.every((p) => p.bytes !== undefined) ? parts.reduce((sum, p) => sum + (p.bytes ?? 0), 0) : undefined
+
+const sizeText = (size: number | undefined) => (size === undefined ? '大小未知' : bytes(size))
+
 const GiB = 2 ** 30
 
 export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const info = useStore(store, (s) => s.backend)
-  const devices = useStore(store, (s) => s.gpu.devices)
   const envs = useStore(store, (s) => s.envs)
   const net = useStore(store, (s) => s.downloads)
   const [chosen, setChosen] = useState<string | null>(null)
   const [others, setOthers] = useState(false)
   const [starting, setStarting] = useState(false)
   const ready = runnableBy(info, 'local').length
-  const gpu = [...devices].sort((a, b) => b.totalBytes - a.totalBytes)[0]
-  const plans = lookup instanceof Error || !lookup ? [] : lookup.plans
+  const known = lookup instanceof Error ? undefined : lookup
+  const gpu = known?.gpu
+  const plans = known?.plans ?? []
   const plan = plans.find((p) => p.id === chosen) ?? plans[0]
   const env = plan && envs.find((e) => e.plugin === plan.engine.plugin && e.id === plan.engine.env)
   const downloading = net.downloads.some((d) => d.state === 'running' || d.state === 'queued') || env?.state === 'installing'
   const parts = plan ? partsOf(plan, env?.state === 'ready') : []
-  const total = parts.reduce((sum, p) => sum + p.bytes, 0)
-  // The model comes from Hugging Face, through the mirror the download service picks for it now.
-  const upstream = net.upstreams.find((u) => u.id === 'huggingface')
+  const total = totalOf(parts)
+  // The model's files come from the upstream that owns its page, through the source the download service picks now.
+  const upstream = plan?.upstream === undefined ? undefined : net.upstreams.find((u) => u.id === plan.upstream)
   const source = upstream?.sources.find((s) => s.id === upstream.current)
   const start = (id: string) => {
     setStarting(true)
@@ -175,7 +215,11 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   else if (lookup === undefined) body = <p className="first-run-note">正在查看这台电脑…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan)
-    body = <p className="first-run-note">{gpu ? '这块显卡的显存不够运行推荐的方案，可以用云端。' : '没有找到 NVIDIA 显卡，可以用云端。'}</p>
+    body = (
+      <p className="first-run-note">
+        {gpu ? '这台电脑的显存或内存不够运行推荐的方案，可以用云端。' : '没有找到 NVIDIA 显卡，可以用云端。'}
+      </p>
+    )
   else
     body = (
       <>
@@ -184,15 +228,21 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             <li key={p.key}>
               <span className="first-run-name">{p.name}</span>
               <Chip>{p.note}</Chip>
-              <span className="ui-mono">{bytes(p.bytes)}</span>
+              <span className="ui-mono">{sizeText(p.bytes)}</span>
             </li>
           ))}
         </ul>
+        <span className="first-run-chips">
+          <Chip tone={plan.licence.commercial ? 'neutral' : 'warn'}>{plan.licence.commercial ? '可以商用' : '仅限非商业用途'}</Chip>
+          <Chip>{plan.licence.name}</Chip>
+        </span>
         <div className="first-run-stats">
-          <Stat label="共" mono>
-            {bytes(total)}
-          </Stat>
-          {source?.bytesPerSecond ? (
+          {total !== undefined && (
+            <Stat label="共" mono>
+              {bytes(total)}
+            </Stat>
+          )}
+          {total !== undefined && source?.bytesPerSecond ? (
             <Stat label="约" mono>
               {timeLeft(total / source.bytesPerSecond)}
             </Stat>
@@ -203,7 +253,19 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </Stat>
           )}
         </div>
-        {lookup.disk.freeBytes < total && <Status tone="warn">模型所在的磁盘只剩 {bytes(lookup.disk.freeBytes)}</Status>}
+        {total !== undefined && lookup.disk.freeBytes < total && (
+          <Status tone="warn">模型所在的磁盘只剩 {bytes(lookup.disk.freeBytes)}</Status>
+        )}
+        {plan.signIn && <Status tone="warn">需要先在 {upstream?.name ?? '模型网站'} 登录，并同意这个模型的协议</Status>}
+        {plan.problem && <p className="first-run-note error">{plan.problem}</p>}
+        {env?.state === 'failed' && (
+          <span className="first-run-actions">
+            <Status tone="danger">引擎没有装好</Status>
+            <button className="link" onClick={() => store.set({ place: placeAt('engine', plan.engine.plugin) })}>
+              查看原因
+            </button>
+          </span>
+        )}
         {downloading ? (
           <span className="first-run-actions">
             <Status tone="info">下载中</Status>
@@ -212,7 +274,7 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </button>
           </span>
         ) : (
-          <button className="pill primary first-run-go" disabled={starting} onClick={() => start(plan.id)}>
+          <button className="pill primary first-run-go" disabled={starting || plan.problem !== undefined} onClick={() => start(plan.id)}>
             开始下载
           </button>
         )}
@@ -233,7 +295,8 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
                 >
                   <span className="first-run-name">{p.model.name}</span>
                   <Chip>{p.vramGb} GB 显存起</Chip>
-                  <span className="ui-mono">{bytes(p.engine.bytes + p.model.bytes)}</span>
+                  {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
+                  <span className="ui-mono">{sizeText(totalOf(partsOf(p, false)))}</span>
                 </button>
               </li>
             ))}
@@ -247,7 +310,7 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
       {gpu && (
         <span className="first-run-chips">
           <Chip>{gpu.name}</Chip>
-          <Chip>{Math.round(gpu.totalBytes / GiB)} GB 显存</Chip>
+          <Chip>{Math.round(gpu.vramBytes / GiB)} GB 显存</Chip>
         </span>
       )}
       {body}
@@ -257,26 +320,38 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
 
 export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const left = useStore(store, (s) => s.models.found)
-  const local = useStore(store, (s) => runnableBy(s.backend, 'local').length > 0)
+  const info = useStore(store, (s) => s.backend)
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set())
-  const [used, setUsed] = useState(false)
+  const [using, setUsing] = useState(false)
   if (!lookup || lookup instanceof Error) return null
-  // Folders already shared leave the library's list of finds.
-  const found = lookup.found.filter((f) => left.some((l) => l.path === f.path))
-  if (found.length === 0 && lookup.servers.length === 0) return null
-  const picked = found.filter((f) => !unchecked.has(f.path)).map((f) => f.path)
+  // A local tool's server that its backend reaches is in use already; the backend says what it offers.
+  const servers = info.backends.filter((b) => !b.cloud && b.ready)
+  if (lookup.found.length === 0 && servers.length === 0) return null
+  // A folder shared leaves the library's list of finds, and stays here as used, so the star lights where it was chosen.
+  const shared = (path: string) => !left.some((l) => l.path === path)
+  const open = lookup.found.filter((f) => !shared(f.path))
+  const picked = open.filter((f) => !unchecked.has(f.path)).map((f) => f.path)
   const toggle = (path: string) => {
     const next = new Set(unchecked)
     if (!next.delete(path)) next.add(path)
     setUnchecked(next)
   }
+  const use = () => {
+    setUsing(true)
+    void act.models.import(picked).finally(() => setUsing(false))
+  }
+  const local = runnableBy(info, 'local').length > 0
   return (
-    <Path name="用已有的" lit={used && local} line="在这台电脑上找到了这些，原地使用，不复制文件。">
+    <Path name="用已有的" lit={local && lookup.found.some((f) => shared(f.path))} line="在这台电脑上找到了这些，原地使用，不复制文件。">
       <ul className="first-run-rows">
-        {found.map((f) => (
+        {lookup.found.map((f) => (
           <li key={f.path}>
             <label className="first-run-row">
-              <input type="checkbox" checked={!unchecked.has(f.path)} onChange={() => toggle(f.path)} />
+              {shared(f.path) ? (
+                <Status tone="ok">已使用</Status>
+              ) : (
+                <input type="checkbox" aria-label={`使用 ${f.path}`} checked={!unchecked.has(f.path)} onChange={() => toggle(f.path)} />
+              )}
               <span className="first-run-find">
                 <span className="first-run-name">{f.tool}</span>
                 <span className="ui-mono first-run-path-text">{f.path}</span>
@@ -285,23 +360,16 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </label>
           </li>
         ))}
-        {lookup.servers.map((s) => (
-          <li key={s.url} className="first-run-row">
-            <span className="first-run-find">
-              <span className="first-run-name">{s.tool}</span>
-              <span className="ui-mono first-run-path-text">{s.url}</span>
-            </span>
-            <Status tone="ok">正在运行</Status>
-            {s.models !== undefined && <CountBadge count={s.models} />}
+        {servers.map((b) => (
+          <li key={b.id} className="first-run-row">
+            <Status tone="ok">已连接</Status>
+            <span className="first-run-name">{b.name}</span>
+            {b.modelCount !== undefined && <CountBadge count={b.modelCount} />}
           </li>
         ))}
       </ul>
-      {found.length > 0 && (
-        <button
-          className="pill first-run-go"
-          disabled={picked.length === 0}
-          onClick={() => void act.models.import(picked).then(() => setUsed(true))}
-        >
+      {open.length > 0 && (
+        <button className="pill first-run-go" disabled={picked.length === 0 || using} onClick={use}>
           使用选中的
         </button>
       )}

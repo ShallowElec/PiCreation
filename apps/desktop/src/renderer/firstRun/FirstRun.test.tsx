@@ -1,5 +1,5 @@
-import type { DownloadGroup } from '@picreation/kernel/shared/models'
-import type { Session } from '@picreation/kernel/shared/api'
+import type { DownloadGroup, FoundFolder } from '@picreation/kernel/shared/models'
+import type { BackendSummary, Session } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -17,25 +17,41 @@ vi.hoisted(() => {
 
 const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image'] })
 
+const FOUND: FoundFolder[] = [
+  { path: '/comfy/models', tool: 'ComfyUI' },
+  { path: '/hf/hub', tool: 'Hugging Face 缓存' },
+]
+
 const INFO: FirstRunInfo = {
+  gpu: { name: 'RTX 4070', vramBytes: 12 * 2 ** 30 },
   plans: [
     {
-      id: 'sdxl-turbo',
+      id: 'diffusers/sdxl-turbo',
       vramGb: 8,
+      licence: { name: 'NC', url: 'https://example.com/licence', commercial: false },
       engine: { plugin: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 2e9 },
       model: { name: 'SDXL Turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo', bytes: 7e9 },
     },
   ],
-  found: [],
-  servers: [],
+  found: FOUND.map((f) => ({ ...f, count: 3 })),
   disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
 }
 
+interface Machine {
+  /** The models the local backend runs. */
+  local?: string[]
+  downloads?: Partial<DownloadGroup>[]
+  /** What the platform's backend says of itself; it lacks its key unless this says otherwise. */
+  platform?: Partial<BackendSummary>
+  /** The finds the library has not shared yet. */
+  left?: FoundFolder[]
+}
+
 /**
- * A first run on a machine whose local backend runs `local`, beside a platform that lacks its key and a backend that
- * has not started, with `downloads` under way.
+ * A first run on a machine whose local backend runs `local`, beside a platform and a backend that has not started,
+ * with `downloads` under way and the other tools' folders of FOUND, of which `left` are not shared yet.
  */
-function firstRun(local: string[], downloads: Partial<DownloadGroup>[] = []) {
+function firstRun({ local = [], downloads = [], platform = {}, left = FOUND }: Machine = {}) {
   vi.spyOn(api, 'firstRun').mockResolvedValue(INFO)
   const session = {
     document: { nodes: {}, edges: {} },
@@ -47,17 +63,19 @@ function firstRun(local: string[], downloads: Partial<DownloadGroup>[] = []) {
       models: [...local.map((id) => model(id, 'local')), model('cloud-a', 'cloud'), model('slow-a', 'starting')],
       backends: [
         { id: 'local', ready: local.length > 0 },
-        { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud' },
+        { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud', ...platform },
         { id: 'starting', ready: false },
       ],
     },
     app: { projects: '/data/projects' },
-    gpu: { devices: [{ index: 0, name: 'RTX 4070', totalBytes: 12 * 2 ** 30 }] },
+    gpu: { devices: [] },
     envs: [],
     downloads: { downloads, upstreams: [] },
-    plugins: { plugins: [] },
+    plugins: {
+      plugins: [{ id: 'cloud', credentials: [{ plugin: 'cloud', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }] }],
+    },
     components: [],
-    models: { models: [], found: [] },
+    models: { models: [], found: left },
     contributions: { entries: [] },
     principal: { scopes: ['view', 'manage'] },
   }
@@ -70,7 +88,7 @@ it.each([
   ['the models that can run', ['sketch', 'paint'], '2 个模型可用'],
   ['the plan to download when only models without an engine or a key are offered', [], '开始下载'],
 ])('the local way shows %s', async (_, local, said) => {
-  const page = mount(<FirstRun store={firstRun(local)} onFirstPicture={none} onDone={none} />)
+  const page = mount(<FirstRun store={firstRun({ local })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text()).toContain(said)
 })
@@ -79,7 +97,42 @@ it.each([
   ['while one runs', 'running', true],
   ['not while none runs', 'done', false],
 ] as const)('the map says downloads go on in the background only %s', async (_, state, said) => {
-  const page = mount(<FirstRun store={firstRun([], [{ id: 'a', state }])} onFirstPicture={none} onDone={none} />)
+  const page = mount(<FirstRun store={firstRun({ downloads: [{ id: 'a', state }] })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text().includes('下载在后台进行')).toBe(said)
+})
+
+it('a pasted key is saved and then checked with the platform', async () => {
+  const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const check = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown' })
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.fire('paste', '云的API 密钥', { clipboardData: { getData: () => 'sk-1' }, preventDefault: none })
+  expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-1')
+  expect(check).toHaveBeenCalledWith('cloud')
+})
+
+it('a key the platform refused says why and asks for another, and the map waits for a way that works', async () => {
+  const platform = { missing: undefined, key: { state: 'invalid' as const, reason: '平台说：密钥不存在' } }
+  const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('密钥无效')
+  expect(page.text()).toContain('平台说：密钥不存在')
+  expect(page.text()).not.toContain('双击任意处')
+})
+
+it('使用选中的 shares only the finds left checked', async () => {
+  const share = vi.spyOn(api, 'importModels').mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.fire('click', '使用 /comfy/models')
+  await page.click('使用选中的')
+  expect(share).toHaveBeenCalledWith(['/hf/hub'])
+})
+
+it('a find already shared stays on the map as used', async () => {
+  const page = mount(<FirstRun store={firstRun({ left: [] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('已使用')
+  expect(page.said()).not.toContain('使用选中的')
 })
