@@ -83,7 +83,7 @@ test('the plugins section shows which plugins run and why one failed or was stop
     await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText(
       `插件「test.outside」没有声明的访问：写入 ${join(tmpdir(), 'picreation-e2e-outside.txt')}`,
     )
-    await good.getByRole('radio', { name: '停用', exact: true }).click()
+    await good.getByRole('switch').click()
     await expect(good).toContainText('已停用')
   } finally {
     await app.close()
@@ -105,30 +105,37 @@ test("a plugin's command runs from its item in the star's row and from its key, 
     await window.getByRole('button', { name: '快捷键', exact: true }).click()
     const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
     await expect(shortcut.locator('kbd')).toHaveText('⇧J')
-    // A plugin's section is in 插件, with the rest of what the plugin brings.
+    // A plugin's section is on its page in 插件, with the rest of what the plugin brings.
     await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
-    await window.getByRole('button', { name: '便签', exact: true }).click()
-    await expect(window.getByRole('heading', { level: 2, name: '便签', exact: true })).toBeVisible()
-    await expect(window.getByText('便签文件')).toBeVisible()
+    await window.getByRole('button', { name: '便签插件', exact: true }).click()
+    const page = window.locator('.plugin-page')
+    await expect(page.getByRole('heading', { level: 3, name: '便签', exact: true })).toBeVisible()
+    await expect(page.getByText('便签文件')).toBeVisible()
   } finally {
     await app.close()
   }
 })
 
-/** Opens a section of a place by its name in the place's side list, and answers the page that shows it. */
-async function openSection(window: Page, place: string, section: string) {
+/** Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel. */
+async function openPlugins(window: Page, tab: '已安装' | '插件目录' = '已安装') {
   await window.locator('.canvas').waitFor()
   await window.getByRole('button', { name: '菜单' }).click()
-  await window.locator('.unfold').getByRole('button', { name: place, exact: true }).click()
-  await window.locator('.place-nav').getByRole('button', { name: section, exact: true }).click()
-  return window.locator('.settings-page')
+  await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
+  await window.getByRole('tab', { name: tab }).click()
+  return window.getByRole('tabpanel', { name: tab })
+}
+
+/** Opens the page of the plugin named `name` from 插件, and answers it. */
+async function openPlugin(window: Page, name: string) {
+  await (await openPlugins(window)).getByRole('button', { name, exact: true }).click()
+  return window.locator('.plugin-page')
 }
 
 test('a plugin component with hooks renders and calls its host', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
     const window = await app.firstWindow()
-    const page = await openSection(window, '插件', '计数器')
+    const page = await openPlugin(window, '界面插件')
     await expect.poll(() => lines).toContain('[kernel] activated plugin test.ui')
     const add = page.getByRole('button', { name: /^加一/ })
     await add.click()
@@ -143,7 +150,7 @@ test('a crashing plugin component is contained', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
     const window = await app.firstWindow()
-    const page = await openSection(window, '插件', '出错的界面')
+    const page = await openPlugin(window, '界面插件')
     const failed = page.locator('.plugin-failed')
     await expect(failed).toContainText('插件「界面插件」的界面出错了')
     await expect(failed).toContainText('this component always fails')
@@ -151,9 +158,8 @@ test('a crashing plugin component is contained', async () => {
     // Loading it once more is tried in earnest, and fails as before.
     await failed.getByRole('button', { name: '重新加载' }).click()
     await expect(page.locator('.plugin-failed')).toContainText('this component always fails')
-    // The rest of the page keeps working: the plugin's other component, and the canvas beside the settings.
-    await window.getByRole('button', { name: '计数器', exact: true }).click()
-    await expect(window.locator('.settings-page').getByRole('button', { name: '加一（0）' })).toBeVisible()
+    // The rest of the page keeps working: the plugin's other component, and the canvas beside the place.
+    await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     // Folded, the star's row no longer takes the first click on the canvas.
@@ -172,7 +178,7 @@ test('a new version of a plugin replaces its page module', async () => {
   const { app } = await launch(parent)
   try {
     const window = await app.firstWindow()
-    const page = await openSection(window, '插件', '计数器')
+    const page = await openPlugin(window, '界面插件')
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
     const manifest = join(folder, 'manifest.json')
     writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('"version": "1.0.0"', '"version": "1.0.1"'))
@@ -180,14 +186,14 @@ test('a new version of a plugin replaces its page module', async () => {
     const label = join(folder, 'ui', 'label.js')
     writeFileSync(label, readFileSync(label, 'utf8').replace("'加一'", "'再加一'"))
     // Turned off and on again, the plugin is read afresh from its folder.
-    await window.locator('.place-nav').getByRole('button', { name: '插件', exact: true }).click()
+    await page.getByRole('button', { name: '全部插件' }).click()
     const row = window.locator('.plugin', { hasText: '界面插件' })
-    await row.getByRole('radio', { name: '停用', exact: true }).click()
+    await row.getByRole('switch').click()
     await expect(row).toContainText('已停用')
-    await row.getByRole('radio', { name: '启用', exact: true }).click()
+    await row.getByRole('switch').click()
     await expect(row).toContainText('v1.0.1')
-    await window.locator('.place-nav').getByRole('button', { name: '计数器', exact: true }).click()
-    await expect(window.locator('.settings-page').getByRole('button', { name: '再加一（0）' })).toBeVisible()
+    await row.getByRole('button', { name: '界面插件', exact: true }).click()
+    await expect(page.getByRole('button', { name: '再加一（0）' })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -295,11 +301,10 @@ async function publishCatalog(home: string, plugins: string[], blocked: { id: st
   return { PICREATION_PLUGIN_CATALOG_KEY: publicKey }
 }
 
-/** The plugin rows of the settings group titled `title` that name `name`. */
-const rowIn = (page: Locator, title: string, name: string) =>
-  page.locator(`.settings-group:has(> h3:text-is("${title}"))`).locator('.plugin', { hasText: name })
+/** The plugin rows of a tab of 插件 that name `name`. */
+const rowIn = (tab: Locator, name: string) => tab.locator('.plugin', { hasText: name })
 
-test('a catalog plugin installs after consent', async () => {
+test('a catalog plugin installs after consent, and its page changes its setting', async () => {
   const home = newHome()
   const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')]))
   try {
@@ -307,13 +312,27 @@ test('a catalog plugin installs after consent', async () => {
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBox = (() => Promise.resolve({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
     })
-    const page = await openSection(await app.firstWindow(), '插件', '插件')
-    const offered = rowIn(page, '可安装的插件', '印章插件')
+    const window = await app.firstWindow()
+    const catalog = await openPlugins(window, '插件目录')
+    const offered = rowIn(catalog, '印章插件')
     await expect(offered.locator('.ui-stat', { hasText: '标识' })).toContainText('test.stamp')
     await expect(offered.locator('.ui-stat', { hasText: '许可证' })).toContainText('Apache-2.0')
     await offered.getByRole('button', { name: '安装', exact: true }).click()
-    await expect(rowIn(page, '已安装的插件', '印章插件')).toContainText('运行中')
     await expect(offered).toHaveCount(0)
+    await window.getByRole('tab', { name: '已安装' }).click()
+    const installed = rowIn(window.getByRole('tabpanel', { name: '已安装' }), '印章插件')
+    await expect(installed).toContainText('运行中')
+    await installed.getByRole('button', { name: '印章插件', exact: true }).click()
+    const page = window.locator('.plugin-page')
+    await expect(page.getByRole('heading', { level: 2 })).toHaveText('印章插件')
+    await expect(page.locator('.cap-chip')).toHaveText(['读取打开的项目'])
+    const style = page.locator('.pref', { hasText: '印章样式' })
+    await expect(style.getByRole('radio', { name: '圆形' })).toHaveAttribute('aria-checked', 'true')
+    await style.getByRole('radio', { name: '方形' }).click()
+    // The value is the kernel's: it comes back with the plugin's info when the page opens again.
+    await page.getByRole('button', { name: '全部插件' }).click()
+    await installed.getByRole('button', { name: '印章插件', exact: true }).click()
+    await expect(style.getByRole('radio', { name: '方形' })).toHaveAttribute('aria-checked', 'true')
   } finally {
     await app.close()
   }
@@ -327,11 +346,12 @@ test('a blocked plugin shows its reason', async () => {
   ]
   const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')], blocked))
   try {
-    const page = await openSection(await app.firstWindow(), '插件', '插件')
-    const bfl = rowIn(page, '已安装的插件', 'Black Forest Labs')
+    const window = await app.firstWindow()
+    const bfl = rowIn(await openPlugins(window), 'Black Forest Labs')
     await expect(bfl).toContainText('已被插件目录封禁')
     await expect(bfl).toContainText('接口已停用')
-    const offered = rowIn(page, '可安装的插件', '印章插件')
+    await window.getByRole('tab', { name: '插件目录' }).click()
+    const offered = rowIn(window.getByRole('tabpanel', { name: '插件目录' }), '印章插件')
     await expect(offered).toContainText('已封禁：会删除用户的文件')
     await expect(offered.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)
   } finally {

@@ -12,7 +12,7 @@ export interface Where {
   place: Place
   /** The section shown; absent, or one the place does not hold, shows the place's first. */
   section?: string
-  /** A plugin whose settings the section shows unfolded, as a model needing its key asks. */
+  /** A plugin whose own page 插件 shows, as a model needing its key asks. */
   plugin?: string
   /** A setting the section scrolls to and marks, as a search's result names it (chrome/settings/settingsIndex.ts). */
   setting?: string
@@ -30,6 +30,7 @@ const HOMES = new Map<string, Away>([
   ['sites', 'models'],
   ['engine', 'engines'],
   ['plugins', 'plugins'],
+  ['catalog', 'plugins'],
   ['external-agents', 'plugins'],
 ])
 
