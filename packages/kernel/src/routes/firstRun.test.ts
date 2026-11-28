@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import type { GpuDevice, Manifest } from '@picreation/plugin-api'
+import { readManifest, type GpuDevice, type Manifest } from '@picreation/plugin-api'
 import { expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from '../appManifest'
 import { Contributions } from '../contributions'
@@ -50,9 +51,10 @@ function serve({
   groups = GROUPS,
   devices,
   site = 'answers',
-}: { env?: EnvInfo['state']; groups?: SiteFileGroup[]; devices?: GpuDevice[]; site?: 'answers' | 'silent' } = {}) {
+  manifest = MANIFEST,
+}: { env?: EnvInfo['state']; groups?: SiteFileGroup[]; devices?: GpuDevice[]; site?: 'answers' | 'silent'; manifest?: Manifest } = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
-  contributions.rebuild([{ manifest: MANIFEST, builtIn: true, enabled: true }])
+  contributions.rebuild([{ manifest, builtIn: true, enabled: true }])
   const step: SiteStep = { offer: { id: 'offer-1', site: 'huggingface', page: PAGE, card: { name: 'SDXL Turbo' }, files: [], groups } }
   const sites = {
     siteOffer: vi.fn(() => (site === 'silent' ? new Promise<SiteStep>(() => {}) : Promise.resolve(step))),
@@ -124,4 +126,27 @@ it('offers no plan on a Mac, whose chip shares the system’s memory', async () 
 it('refuses a plan no plugin turned on declares', async () => {
   const { routes } = serve()
   await expect(routes.startStarter('picreation.local/gone', {})).rejects.toThrow('没有叫 picreation.local/gone 的方案')
+})
+
+/** The diffusers plugin's own manifest, which holds the starter plans the first run offers. */
+function diffusers(): Manifest {
+  const read = readManifest(
+    JSON.parse(readFileSync(new URL('../../../../plugins/backend-diffusers/manifest.json', import.meta.url), 'utf8')),
+  )
+  if (!read.ok) throw new Error(read.reason)
+  return read.manifest
+}
+
+// The first picture comes soonest from the smallest model that makes good ones; the bigger ones stay to choose from.
+it.each<[number, string[]]>([
+  [6, ['sd15']],
+  [8, ['sdxl-turbo', 'sd15']],
+  [12, ['sdxl-turbo', 'sd15', 'sdxl']],
+  [16, ['sdxl-turbo', 'sd15', 'sdxl']],
+  [24, ['sdxl-turbo', 'sd15', 'sdxl', 'flux-schnell']],
+])('on a %i GB card the first run recommends the first of %j and offers the rest', async (vramGb, plans) => {
+  const devices: GpuDevice[] = [{ index: 0, name: 'RTX', vendor: 'nvidia', totalBytes: vramGb * GiB }]
+  const { routes } = serve({ manifest: diffusers(), devices })
+  const offered = (await routes.firstRun({})).plans.map((p) => p.id)
+  expect(offered).toEqual(plans.map((id) => `picreation.backend-diffusers/${id}`))
 })

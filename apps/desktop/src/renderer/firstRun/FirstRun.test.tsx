@@ -47,6 +47,10 @@ interface Machine {
   left?: FoundFolder[]
   /** What the model site answers for the plan's size: its bytes, why its files cannot be read, or nothing yet. */
   site?: number | Error | 'silent'
+  /** Bytes free on the models' disk. */
+  free?: number
+  /** Plans offered after the recommended one, with the bytes their model sites answer. */
+  alternatives?: { name: string; vramGb: number; bytes: number }[]
 }
 
 /**
@@ -54,11 +58,19 @@ interface Machine {
  * with `downloads` under way, the other tools' folders of FOUND, of which `left` are not shared yet, and the plan's
  * model site answering `site`.
  */
-function firstRun({ local = [], downloads = [], platform = {}, left = FOUND, site = 7e9 }: Machine = {}) {
-  vi.spyOn(api, 'firstRun').mockResolvedValue(INFO)
-  vi.spyOn(api, 'starterSize').mockImplementation(() =>
-    site === 'silent' ? new Promise(() => {}) : site instanceof Error ? Promise.reject(site) : Promise.resolve({ bytes: site }),
-  )
+function firstRun({ local = [], downloads = [], platform = {}, left = FOUND, site = 7e9, free, alternatives = [] }: Machine = {}) {
+  const [recommended] = INFO.plans
+  const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
+  vi.spyOn(api, 'firstRun').mockResolvedValue({
+    ...INFO,
+    plans: [...INFO.plans, ...others],
+    disk: { ...INFO.disk, ...(free === undefined ? {} : { freeBytes: free }) },
+  })
+  vi.spyOn(api, 'starterSize').mockImplementation((id) => {
+    const other = alternatives.find((a) => `diffusers/${a.name}` === id)
+    if (other) return Promise.resolve({ bytes: other.bytes })
+    return site === 'silent' ? new Promise(() => {}) : site instanceof Error ? Promise.reject(site) : Promise.resolve({ bytes: site })
+  })
   const session = {
     document: { nodes: {}, edges: {} },
     rev: 0,
@@ -114,6 +126,42 @@ it('a plan whose files cannot be read says why and does not start', async () => 
   expect(page.text()).toContain('没有读到「SDXL Turbo」的文件')
   await page.click('开始下载')
   expect(start).not.toHaveBeenCalled()
+})
+
+it('a plan larger than the free space says what it needs and does not start', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ free: 5.9e9 })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  // The engine's 2 GB and the model's 7 GB.
+  expect(page.text()).toContain('需要 9.0 GB，磁盘只剩 5.9 GB')
+  await page.click('开始下载')
+  expect(start).not.toHaveBeenCalled()
+})
+
+it('of the other plans only those that fit the free space can be picked', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  const alternatives = [
+    { name: 'FLUX.1 schnell', vramGb: 24, bytes: 33.7e9 },
+    { name: 'SD 1.5', vramGb: 6, bytes: 2e9 },
+  ]
+  const page = mount(<FirstRun store={firstRun({ free: 5.9e9, alternatives })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('换一个方案')
+  expect(page.text()).toContain('需要 35.7 GB，磁盘只剩 5.9 GB')
+  for (const name of ['FLUX.1 schnell', 'SD 1.5']) await page.click(page.said().find((s) => s.startsWith(name))!)
+  await page.click('开始下载')
+  expect(start.mock.calls).toEqual([['diffusers/SD 1.5']])
+})
+
+it('a plan that did not fit starts once space is made and checked again', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 50e9, total: 500e9 })
+  const page = mount(<FirstRun store={firstRun({ free: 5.9e9 })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('重新检查')
+  expect(page.text()).not.toContain('磁盘只剩')
+  await page.click('开始下载')
+  expect(start).toHaveBeenCalledWith('diffusers/sdxl-turbo')
 })
 
 it.each([
