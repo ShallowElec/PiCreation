@@ -43,6 +43,8 @@ export interface SectionDef {
   Component?: (props: { store: Store }) => ReactNode
   /** The plugin that declares it, for a plugin's own, which its page in 插件 shows. */
   plugin?: string
+  /** For a plugin's own, the settings and credentials it shows, which the plugin's page leaves out of 其他设置. */
+  fields?: readonly string[]
   /** Shown to a page whose token may not `manage` too, as it changes nothing; the others save through calls that need it. */
   anyone?: true
   /** How many things it holds, for the badge on its tab in a place of tabs (places/places.ts `TABBED`); 0 shows none. */
@@ -171,7 +173,7 @@ export function sectionsOf(entries: readonly Contribution[], manage: boolean): S
     const { name, group, intro, fields = [], component } = e.data
     const Component = ({ store }: { store: Store }) =>
       createElement(DeclaredSection, { store, plugin: e.plugin, name, intro, fields, ...(component && { component }) })
-    return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin }]
+    return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields }]
   })
   const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => manage || s.anyone)
   if (!first) throw new Error('no settings section is open to every page')

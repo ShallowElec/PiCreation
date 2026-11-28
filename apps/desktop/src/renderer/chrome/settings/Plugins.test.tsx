@@ -131,10 +131,15 @@ it('a plugin’s row opens its page, and the page goes back to the list', async 
   expect(store.state.place).toEqual(INSTALLED)
 })
 
-it('the plugin page lists its capabilities and its settings, the ones a section of its own holds in that section', async () => {
+it.each<[string, boolean, RegExp]>([
+  ['in that section while the plugin is on', true, /外观印章的样子。印章样式.*其他设置印章令牌/],
+  // The index still lists a turned-off plugin's section, which is not drawn.
+  ['with the rest while it is off, as the section is not drawn', false, /^(?!.*外观).*设置印章样式.*印章令牌/],
+])('the plugin page lists its capabilities and every setting, the ones a section of its own names %s', async (_, enabled, order) => {
   const store = storeFor(
     [
       plugin({
+        enabled,
         capabilities: [NET],
         settings: [
           {
@@ -149,12 +154,18 @@ it('the plugin page lists its capabilities and its settings, the ones a section 
         credentials: [{ plugin: 'acme.stamp', key: 'token', type: 'secret', title: '印章令牌', saved: false }],
       }),
     ],
-    { entries: [contribution('settingsSections', 'look', { name: '外观', group: '扩展', intro: '印章的样子。', fields: ['style'] })] },
+    {
+      entries: [
+        {
+          ...contribution('settingsSections', 'look', { name: '外观', group: '扩展', intro: '印章的样子。', fields: ['style'] }),
+          enabled,
+        },
+      ],
+    },
   )
   const text = (await place(store, PAGE)).text()
   expect(text).toContain('访问网络：example.com')
-  // The section's name, then its field, before the rest of the settings under their own title.
-  expect(text).toMatch(/外观印章的样子。印章样式.*其他设置印章令牌/)
+  expect(text).toMatch(order)
   expect(text.match(/印章样式/g)).toHaveLength(1)
 })
 

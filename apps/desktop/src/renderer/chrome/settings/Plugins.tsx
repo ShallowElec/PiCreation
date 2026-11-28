@@ -503,8 +503,8 @@ function PluginPage({
   const backend = useStore(store, (s) => s.backend)
   const mark = useFieldMarks(store, p.id)
   const kinds = brought(entries, backend, p.id)
-  // A field a section of its own shows is not shown again under 设置.
-  const placed = new Set(entries.flatMap((e) => (e.kind === 'settingsSections' && e.plugin === p.id ? (e.data.fields ?? []) : [])))
+  // A field a section drawn here shows is not shown again under 设置; a turned-off plugin's sections are not drawn.
+  const placed = new Set(sections.flatMap((s) => s.fields ?? []))
   const settings = p.settings.filter((s) => !placed.has(s.key))
   const credentials = p.credentials.filter((c) => !placed.has(c.key))
   const why = whyText(p)
