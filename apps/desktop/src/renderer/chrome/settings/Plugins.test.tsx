@@ -197,6 +197,22 @@ it('a plugin’s setting that settings search finds opens the plugin’s page', 
   expect(text).toContain('印章令牌')
 })
 
+const KEY = [{ plugin: 'acme.stamp', key: 'apiKey', type: 'secret' as const, title: 'API 密钥', saved: false }]
+
+it.each([
+  ['a platform’s', true, '密钥'],
+  ['a local engine’s', false, '连接'],
+])('%s plugin leaves its credentials to its card in 引擎与平台, and its page leads there', async (_, cloud, row) => {
+  const store = storeFor([plugin({ credentials: KEY })], {
+    backend: { backends: [{ id: 'stamp', name: '印章引擎', plugin: 'acme.stamp', ready: true, cloud, offers: {} }] },
+  })
+  const shown = await place(store, PAGE)
+  expect(shown.text()).not.toContain('API 密钥')
+  expect(shown.text()).toContain(row)
+  await shown.click('打开引擎与平台')
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', plugin: 'acme.stamp' })
+})
+
 it('a plugin whose program went down says which and why on its page', async () => {
   const shown = await place(storeFor([plugin({ processes: [{ name: 'server', state: 'backoff', lastError: '端口被占用' }] })]), PAGE)
   for (const part of ['server', '等待重启', '端口被占用']) expect(shown.text()).toContain(part)

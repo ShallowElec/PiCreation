@@ -9,8 +9,23 @@ import type { CapabilityLine, Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import { Back, Coin, Download, Folder, FolderOpen, Globe, IconButton, Log, People, Plugin, Settings, Sheet, Trash } from '../../icons'
-import { placeAt, type Where } from '../../places/places'
+import {
+  Back,
+  Coin,
+  Download,
+  Engine,
+  Folder,
+  FolderOpen,
+  Globe,
+  IconButton,
+  Log,
+  People,
+  Plugin,
+  Settings,
+  Sheet,
+  Trash,
+} from '../../icons'
+import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -506,7 +521,11 @@ function PluginPage({
   // A field a section drawn here shows is not shown again under 设置; a turned-off plugin's sections are not drawn.
   const placed = new Set(sections.flatMap((s) => s.fields ?? []))
   const settings = p.settings.filter((s) => !placed.has(s.key))
-  const credentials = p.credentials.filter((c) => !placed.has(c.key))
+  // A backend's credentials are filled in on its card in 引擎与平台: a platform's key beside whether the platform takes
+  // it, an engine's address and login with its other settings. The page leads there.
+  const card = backend.backends.find((b) => b.plugin === p.id)
+  const credentials = card ? [] : p.credentials.filter((c) => !placed.has(c.key))
+  const elsewhere = card && p.credentials.length > 0
   const why = whyText(p)
   return (
     <div className="plugin-page">
@@ -534,7 +553,7 @@ function PluginPage({
         </div>
       </Group>
       {sections.map((s) => s.Component && <s.Component key={s.id} store={store} />)}
-      {settings.length + credentials.length > 0 && (
+      {(settings.length + credentials.length > 0 || elsewhere) && (
         <Group title={sections.length ? '其他设置' : '设置'}>
           {settings.map((setting) => (
             <PluginSettingRow key={setting.key} store={store} setting={setting} mark={mark(setting.key)} />
@@ -542,6 +561,13 @@ function PluginPage({
           {credentials.map((c) => (
             <CredentialRow key={c.key} c={c} mark={mark(c.key)} />
           ))}
+          {elsewhere && (
+            <Row label={card.cloud ? '密钥' : '连接'} note={`在${PLACE_NAMES.engines}中它的卡片上填写。`}>
+              <IconButton label={`打开${PLACE_NAMES.engines}`} onClick={() => store.set({ place: placeAt('engine', p.id) })}>
+                <Engine />
+              </IconButton>
+            </Row>
+          )}
         </Group>
       )}
       {kinds.length > 0 && (
