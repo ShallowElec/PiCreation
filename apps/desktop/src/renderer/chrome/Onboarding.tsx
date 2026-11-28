@@ -27,7 +27,7 @@ interface Step {
 const percent = (item: LibraryItem) => `${Math.round((item.progress?.fraction ?? 0) * 100)}%`
 
 /** Whether a backend has made a picture in `doc`: a picture brought in was made elsewhere, and is no first picture. */
-export const madeHere = (doc: ProjectDocument): boolean =>
+const madeHere = (doc: ProjectDocument): boolean =>
   Object.values(doc.nodes).some((n) => readImage(n)?.results.some((r) => r.made) ?? false)
 
 /** Where the four steps stand, from the backend's library, the runtimes and the document. */
