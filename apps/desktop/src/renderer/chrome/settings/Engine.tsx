@@ -14,6 +14,7 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Again, Close, Engine as EngineIcon, Eye, Folder, IconButton, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
+import { pasteText } from '../../labels'
 import { placeAt } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
@@ -554,7 +555,7 @@ function KeyField({ title, hint, save }: { title: string; hint?: string; save(va
         type="password"
         value={draft}
         aria-label={title}
-        placeholder={`粘贴${title}`}
+        placeholder={pasteText(title)}
         autoComplete="off"
         spellCheck={false}
         onChange={(e) => setDraft(e.currentTarget.value)}

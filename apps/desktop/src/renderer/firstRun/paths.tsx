@@ -10,6 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
+import { pasteText } from '../labels'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, Status } from '../ui/labels'
@@ -72,7 +73,7 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
         type={credential.type === 'secret' ? 'password' : 'text'}
         value={draft}
         aria-label={`${platform}的${credential.title}`}
-        placeholder={`粘贴${credential.title}`}
+        placeholder={pasteText(credential.title)}
         title={credential.description}
         autoComplete="off"
         spellCheck={false}
@@ -215,9 +216,17 @@ function totalOf(parts: Part[]): number | null | undefined {
 
 const sizeText = (size: number | null | undefined) => (size === undefined ? '正在读取' : size === null ? '大小未知' : bytes(size))
 
+/**
+ * Why `size` bytes do not fit on the models' disk with `free` bytes left; undefined while they fit, or while the size or
+ * the space is not known, as nothing then says they do not.
+ */
+const noRoom = (size: number | null | undefined, free: number | undefined): string | undefined =>
+  typeof size === 'number' && free !== undefined && size > free ? `需要 ${bytes(size)}，磁盘只剩 ${bytes(free)}` : undefined
+
 const GiB = 2 ** 30
 
-export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
+/** `recheck` reads the free space again, so a plan that did not fit can start once space is made. */
+export function LocalPath({ store, lookup, recheck }: { store: Store; lookup: Lookup; recheck(): void }) {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const net = useStore(store, (s) => s.downloads)
@@ -231,10 +240,15 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const plans = known?.plans ?? []
   const plan = plans.find((p) => p.id === chosen) ?? plans[0]
   const size = plan && sizes.get(plan.id)
-  const env = plan && envs.find((e) => e.plugin === plan.engine.plugin && e.id === plan.engine.env)
+  const envOf = (p: StarterPlan) => envs.find((e) => e.plugin === p.engine.plugin && e.id === p.engine.env)
+  const env = plan && envOf(plan)
   const downloading = net.downloads.some((d) => d.state === 'running' || d.state === 'queued') || env?.state === 'installing'
   const parts = plan ? partsOf(plan, size, env?.state === 'ready') : []
   const total = totalOf(parts)
+  // An alternative leaves out an engine already built, as the plan shown does, so one that fits is never greyed out.
+  const totalFor = (p: StarterPlan) => totalOf(partsOf(p, sizes.get(p.id), envOf(p)?.state === 'ready'))
+  const free = known?.disk.freeBytes
+  const full = noRoom(total, free)
   // The model's files come from the upstream that owns its page, through the source the download service picks now.
   const upstream = plan?.upstream === undefined ? undefined : net.upstreams.find((u) => u.id === plan.upstream)
   const source = upstream?.sources.find((s) => s.id === upstream.current)
@@ -291,8 +305,13 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </Stat>
           )}
         </div>
-        {typeof total === 'number' && lookup.disk.freeBytes < total && (
-          <Status tone="warn">模型所在的磁盘只剩 {bytes(lookup.disk.freeBytes)}</Status>
+        {full && (
+          <span className="first-run-actions">
+            <Status tone="warn">{full}</Status>
+            <button className="link" onClick={recheck}>
+              重新检查
+            </button>
+          </span>
         )}
         {plan.signIn && <Status tone="warn">需要先在 {upstream?.name ?? '模型网站'} 登录，并同意这个模型的协议</Status>}
         {size instanceof Error && <p className="first-run-note error">{size.message}</p>}
@@ -312,7 +331,11 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </button>
           </span>
         ) : (
-          <button className="pill primary first-run-go" disabled={starting || size instanceof Error} onClick={() => start(plan.id)}>
+          <button
+            className="pill primary first-run-go"
+            disabled={starting || size instanceof Error || full !== undefined}
+            onClick={() => start(plan.id)}
+          >
             开始下载
           </button>
         )}
@@ -323,21 +346,26 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
         )}
         {others && (
           <ul className="first-run-rows" role="radiogroup" aria-label="方案">
-            {plans.map((p) => (
-              <li key={p.id}>
-                <button
-                  className="first-run-row first-run-plan"
-                  role="radio"
-                  aria-checked={p.id === plan.id}
-                  onClick={() => setChosen(p.id)}
-                >
-                  <span className="first-run-name">{p.model.name}</span>
-                  <Chip>{p.vramGb} GB 显存起</Chip>
-                  {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
-                  <span className="ui-mono">{sizeText(totalOf(partsOf(p, sizes.get(p.id), false)))}</span>
-                </button>
-              </li>
-            ))}
+            {plans.map((p) => {
+              const need = totalFor(p)
+              const reason = noRoom(need, free)
+              return (
+                <li key={p.id}>
+                  <button
+                    className="first-run-row first-run-plan"
+                    role="radio"
+                    aria-checked={p.id === plan.id}
+                    disabled={reason !== undefined}
+                    onClick={() => setChosen(p.id)}
+                  >
+                    <span className="first-run-name">{p.model.name}</span>
+                    <Chip>{p.vramGb} GB 显存起</Chip>
+                    {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
+                    {reason ? <Status tone="warn">{reason}</Status> : <span className="ui-mono">{sizeText(need)}</span>}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         )}
       </>

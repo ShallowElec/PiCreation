@@ -2,7 +2,7 @@ import type { Capability, Choice } from '@picreation/plugin-api'
 import type { BackendModel } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Result } from '@picreation/kernel/shared/image'
 import { describe, expect, it } from 'vitest'
-import { byFamily, capabilityTags, needsText, priceText, runSeconds } from './labels'
+import { byFamily, capabilityTags, needsText, pasteText, priceText, runSeconds } from './labels'
 
 describe('priceText', () => {
   it.each([
@@ -20,6 +20,15 @@ describe('needsText', () => {
     ['区域', '需要区域'],
   ])('says what a backend needs from the credential %s', (missing, text) => {
     expect(needsText(missing)).toBe(text)
+  })
+})
+
+describe('pasteText', () => {
+  it.each([
+    ['API 密钥', '粘贴 API 密钥'],
+    ['访问令牌', '粘贴访问令牌'],
+  ])('asks for the credential %s with a space only before a Latin word', (title, text) => {
+    expect(pasteText(title)).toBe(text)
   })
 })
 
