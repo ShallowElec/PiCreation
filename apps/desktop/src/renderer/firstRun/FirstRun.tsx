@@ -5,6 +5,7 @@
  * camera. Downloads go on in the background and the canvas stays usable throughout.
  */
 import { useEffect, useState } from 'react'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { duration } from '../motion'
 import { sparkle } from '../sparkle'
@@ -33,6 +34,15 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
       live = false
     }
   }, [])
+
+  const recheck = () =>
+    void api
+      .libraryDisk()
+      .then(
+        ({ free, total }) =>
+          setLookup((l) => (l && !(l instanceof Error) ? { ...l, disk: { ...l.disk, freeBytes: free, totalBytes: total } } : l)),
+        act.failed,
+      )
 
   useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
 
@@ -69,7 +79,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
       )}
       <div className="first-run-paths">
         <CloudPath store={store} />
-        <LocalPath store={store} lookup={lookup} />
+        <LocalPath store={store} lookup={lookup} recheck={recheck} />
         <FoundPath store={store} lookup={lookup} />
       </div>
       <Folders store={store} lookup={lookup} />

@@ -111,8 +111,14 @@ const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel
 /** A model's price as the user reads it: US$0.04/次, ¥0.99/秒. */
 export const priceText = (price: Price): string => `${money(price)}/${PER[price.per]}`
 
+/** `verb` before a credential's title, spaced as Chinese text spaces a Latin word: 需要 API 密钥, 粘贴访问令牌. */
+const before = (verb: string, title: string): string => `${verb}${/^[A-Za-z0-9]/.test(title) ? ' ' : ''}${title}`
+
 /** What a backend still needs before it runs, from the title of the missing credential: 需要 API 密钥. */
-export const needsText = (missing: string): string => `需要${/^[A-Za-z]/.test(missing) ? ' ' : ''}${missing}`
+export const needsText = (missing: string): string => before('需要', missing)
+
+/** What a credential's field asks for while it is empty: 粘贴 API 密钥. */
+export const pasteText = (title: string): string => before('粘贴', title)
 
 /** ⌘ on a Mac, Ctrl elsewhere, for shortcut hints. */
 export const MOD = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
