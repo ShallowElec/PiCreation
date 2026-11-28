@@ -161,3 +161,21 @@ test('copying a picture puts its image on the system clipboard beside the pictur
     await app.close()
   }
 })
+
+test('copying with text selected in the log copies that text, not the selected picture', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.5], '雾中灯塔')
+    await node(window, '雾中灯塔').click()
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: /^引擎日志/ }).click()
+    const message = window.getByRole('log').locator('.log-message', { hasText: '雾中灯塔' }).first()
+    await message.selectText()
+    await expect(window.locator('.node.selected')).toHaveCount(1)
+    await window.keyboard.press('Control+c')
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(await message.textContent())
+  } finally {
+    await app.close()
+  }
+})
