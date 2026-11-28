@@ -287,6 +287,22 @@ test('an Alt-click on an object first takes it out of the mask', async () => {
   }
 })
 
+// The modes' buttons sit side by side, each with a hit area larger than it is drawn: one must not take another's click.
+test('each selection mode of a redraw step is chosen by a click on its own button', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await objectMode(window)
+    const modes = window.getByRole('group', { name: '选区方式' })
+    for (const name of ['画笔', '套索']) {
+      await modes.getByRole('button', { name }).click()
+      await expect(modes.getByRole('button', { pressed: true })).toHaveAccessibleName(name)
+    }
+  } finally {
+    await app.close()
+  }
+})
+
 test('inverting the mask while an object is being found drops the answer and stops saying the picture is being analysed', async () => {
   const app = await launch()
   try {

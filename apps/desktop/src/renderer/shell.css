@@ -669,7 +669,11 @@ button:disabled {
     box-shadow var(--sr-quick);
 }
 
-/* Whatever its drawn size, a button takes the pointer over at least 40×40, so a small one is still easy to hit. */
+/*
+ * Whatever its drawn size, a button takes the pointer over at least 40×40, so a small one is still easy to hit. The area
+ * reaches past the button, so a neighbour needs 6px of room beside a 34px button and 14px beside a small one, or the
+ * later one takes clicks meant for the other. A static button is not this box's containing block: see `.mask-modes`.
+ */
 .icon-button::before {
   content: '';
   position: absolute;
@@ -1773,7 +1777,7 @@ input.number {
 /* The icons come out of the star one after another, and go back into it. */
 .unfold {
   display: flex;
-  gap: 2px;
+  gap: 6px;
   pointer-events: none;
 }
 
@@ -2175,7 +2179,7 @@ input.number {
 .flyout .saved-view {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 14px;
 }
 
 .flyout .saved-view .item {
@@ -2207,12 +2211,8 @@ input.number {
   position: relative;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 8px -4px;
-}
-
-.flyout .sites .icon-button {
-  position: static;
+  row-gap: 6px;
+  margin: 0 0 8px -7px;
 }
 
 .flyout .sites a {
@@ -2436,7 +2436,7 @@ input.number {
 .log-filters {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 14px;
   padding: 0 4px 0 8px;
 }
 
@@ -4109,7 +4109,6 @@ input.frame-name {
 .mask-modes {
   position: relative;
   display: flex;
-  gap: 4px;
 }
 
 .mask-modes .icon-button:disabled {
@@ -4119,10 +4118,23 @@ input.frame-name {
 
 /*
  * Each hint opens from the row's left edge rather than over its own button, so the panel's scrolling body cuts off
- * none of them, nor scrolls sideways for one that would reach past its right edge.
+ * none of them, nor scrolls sideways for one that would reach past its right edge. A static button's hit area would
+ * then cover the whole row, so these take theirs from their own box: 40×40 and drawn at 34, side by side with no gap.
  */
-.mask-modes .icon-button {
+.mask-modes .icon-button,
+.flyout .sites .icon-button {
   position: static;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  margin: -3px 0;
+  padding: 3px;
+  background-clip: content-box;
+}
+
+.mask-modes .icon-button::before,
+.flyout .sites .icon-button::before {
+  content: none;
 }
 
 .mask-modes [data-tip]::after {
