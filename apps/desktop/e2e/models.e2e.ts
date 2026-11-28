@@ -13,7 +13,7 @@ function safetensors(path: string, names: string[]): void {
   writeFileSync(path, Buffer.concat([length, header, Buffer.alloc(names.length)]))
 }
 
-test('importing a folder of model files lists each under its kind, with its family', async () => {
+test('a folder of model files imported into the 模型库 is filtered, searched, and dragged onto the canvas as a draft', async () => {
   const folder = join(newHome(), 'my-models')
   safetensors(join(folder, 'sdxl-base.safetensors'), [
     'model.diffusion_model.input_blocks.0.0.weight',
@@ -21,6 +21,7 @@ test('importing a folder of model files lists each under its kind, with its fami
   ])
   safetensors(join(folder, 'loras/film-grain.safetensors'), ['lora_unet_double_blocks_0_img_attn_qkv.lora_down.weight'])
   safetensors(join(folder, 'vae/ae.safetensors'), ['decoder.conv_in.weight', 'encoder.conv_in.weight'])
+  safetensors(join(folder, 'mystery.safetensors'), ['something.weight'])
   const app = await launch()
   try {
     // The native folder dialog cannot be driven, so it answers with the folder at once.
@@ -31,15 +32,37 @@ test('importing a folder of model files lists each under its kind, with its fami
     await window.locator('.canvas').waitFor()
     await window.getByRole('button', { name: '菜单' }).click()
     await window.getByRole('button', { name: '模型库', exact: true }).click()
-    await window.getByRole('button', { name: '导入文件夹…' }).click()
-    const group = (title: string) => window.locator('.settings-group', { has: window.locator('h3', { hasText: title }) })
-    await expect(group('基础模型').locator('.model')).toContainText(['sdxl-base'])
-    await expect(group('基础模型').locator('.model .ui-chip')).toHaveText('SDXL')
-    await expect(group('LoRA').locator('.model')).toContainText(['film-grain'])
-    await expect(group('LoRA').locator('.model .ui-chip')).toHaveText('Flux')
-    await expect(group('VAE').locator('.model')).toContainText(['ae'])
-    await expect(group('模型文件夹')).toContainText(folder)
-    await expect(group('模型文件夹')).toContainText('3 个模型')
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
+    const cards = place.locator('.model-cell:not(.model-import) .model-name')
+    await expect(cards).toHaveText(['ae', 'film-grain', 'sdxl-base'])
+    await expect(place.getByRole('tab', { name: '模型' })).toContainText('4')
+
+    const facets = place.getByRole('complementary', { name: '筛选' })
+    await facets.getByRole('button', { name: /^LoRA/ }).click()
+    await expect(cards).toHaveText(['film-grain'])
+    await expect(place.locator('.model-cell', { hasText: 'film-grain' }).locator('.ui-chip')).toContainText(['LoRA', 'Flux'])
+    await facets.getByRole('button', { name: /^LoRA/ }).click()
+    await place.getByRole('searchbox', { name: '搜索模型' }).fill('sdxl')
+    await expect(cards).toHaveText(['sdxl-base'])
+    await place.getByRole('searchbox', { name: '搜索模型' }).fill('')
+
+    await place.getByRole('button', { name: /未识别的文件/ }).click()
+    const unknown = place.locator('.model-type', { hasText: 'mystery' })
+    await expect(unknown.getByRole('combobox', { name: '种类' })).toBeVisible()
+
+    // The window's own drag events: Playwright's pointer does not start a page's drag in Electron.
+    const dataTransfer = await window.evaluateHandle(() => new DataTransfer())
+    await place.locator('.model-cell', { hasText: 'sdxl-base' }).dispatchEvent('dragstart', { dataTransfer })
+    // The place slides away under the drag, and the canvas takes the drop where the pointer lets go.
+    await expect(place).toHaveCount(0)
+    const [w = 0, h = 0] = await window.evaluate(() => [innerWidth, innerHeight])
+    const at = { clientX: w / 2, clientY: h / 2 }
+    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+    await expect(window.locator('.drop-glow')).toHaveCount(1)
+    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    // No backend here runs the file: the draft keeps it rather than taking a model that can run.
+    await expect(window.locator('.bar')).toContainText('sdxl-base')
   } finally {
     await app.close()
   }

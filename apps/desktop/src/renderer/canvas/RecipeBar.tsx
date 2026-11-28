@@ -958,10 +958,12 @@ export function DraftBar({
   const none = !backend.starting && runnable.length === 0
   const make = () => !none && create(true, others)
   // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
-  // after launch, gets the one a new picture would start on once one can; a model the person picked stays.
+  // after launch, gets the one a new picture would start on once one can; a model the person picked stays, and so
+  // does one a ref names, as a model dragged from the 模型库 that nothing here runs: the bar says what it lacks.
   const given = useRef(draft.recipe.model)
   const model = draft.recipe.model
-  const refill = runnable.length > 0 && model === given.current && !runnable.some((m) => m.id === model)
+  const named = draft.recipe.refs.some((r) => r.kind === 'model')
+  const refill = runnable.length > 0 && model === given.current && !named && !runnable.some((m) => m.id === model)
   useEffect(() => {
     if (!refill) return
     const { model, tier } = act.newRecipe(store)

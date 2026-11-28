@@ -109,7 +109,7 @@ describe('estimated', () => {
 })
 
 describe('Backends', () => {
-  it('shows the active backend’s library and sends library calls to that backend', async () => {
+  it('shows the active backend’s library and sends library calls to that backend, or to the one named', async () => {
     const libraryCall = vi.fn(async () => {})
     const shown: (LibraryState | undefined)[] = []
     const backends = new Backends(
@@ -133,6 +133,8 @@ describe('Backends', () => {
     expect(shown.at(-1)).toBe(state)
     await backends.libraryCall('download', ['engine:cu13'])
     expect(libraryCall).toHaveBeenCalledWith('moss', 'download', ['engine:cu13'])
+    await backends.libraryCall('download', ['vae'], 'fake')
+    expect(libraryCall).toHaveBeenLastCalledWith('fake', 'download', ['vae'])
   })
 
   it('lists the models of every ready backend after the active one’s, and checks a run on the backend whose model it uses', async () => {

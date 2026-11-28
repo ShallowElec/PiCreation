@@ -2580,6 +2580,469 @@ input.number {
   margin-left: 10px;
 }
 
+/* ---- the 模型库's 模型 tab (chrome/settings/Models.tsx) ---- */
+
+/* A place of tabs: its tabs follow its name, and the way back keeps to the right. With no section list beside the
+   page, the heading spans the page's width alone. */
+.place-head .ui-tabs {
+  margin-right: auto;
+}
+
+.place-column.tabbed {
+  max-width: calc(var(--measure) + 96px);
+}
+
+.models-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.models-bar .ui-search {
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.models-disk {
+  flex: 0 0 220px;
+  margin-left: auto;
+}
+
+.models-main {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 32px;
+  margin-top: 24px;
+}
+
+/* The facets stay in view beside a long list, under the place's heading. */
+.model-facets {
+  position: sticky;
+  top: 112px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.model-facet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.model-facet h3 {
+  margin: 0;
+  color: var(--sr-t4);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+.model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.model-facet-count {
+  color: var(--sr-t4);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-states button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-inline: -10px;
+  border-radius: 10px;
+  color: var(--sr-t2);
+  font-size: 13px;
+  transition: background var(--sr-quick);
+}
+
+.model-states button .model-facet-count {
+  margin-left: auto;
+}
+
+.model-states button:hover,
+.model-states button[aria-pressed='true'] {
+  background: oklch(0.975 0.014 85 / 0.08);
+  color: var(--sr-t1);
+}
+
+.models-results {
+  min-width: 0;
+}
+
+.models-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 16px;
+  color: var(--sr-t3);
+}
+
+.models-note.bad {
+  color: var(--sr-warn);
+}
+
+/* As tall as every row, of which only those near the window are drawn, moved down to where they are. */
+.models-window {
+  position: relative;
+}
+
+.models-grid {
+  display: grid;
+  gap: 16px;
+}
+
+.models-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* One card a row's height less the gap under it (GRID in Models.tsx), so the rows can be counted without measuring. */
+.model-cell {
+  height: 260px;
+  border-radius: 16px;
+  cursor: default;
+}
+
+.model-cell.waiting {
+  background: oklch(0.975 0.014 85 / 0.03);
+}
+
+.model-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  transition: background var(--sr-quick);
+}
+
+.model-cell:hover .model-card {
+  background: oklch(0.975 0.014 85 / 0.08);
+}
+
+.model-cell.selected {
+  box-shadow: 0 0 0 2px var(--sr-star);
+}
+
+.model-cell.selected .model-card {
+  background: oklch(0.975 0.014 85 / 0.12);
+}
+
+.model-cover {
+  position: relative;
+  flex: none;
+  height: 104px;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.model-cover .ui-status {
+  background: oklch(0.16 0.008 64 / 0.72);
+}
+
+/* The ring that selects: shown on the card under the pointer, the one selected and the one the keyboard is on. */
+.model-pick {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: oklch(0.16 0.008 64 / 0.6);
+  box-shadow: inset 0 0 0 2px oklch(0.975 0.014 85 / 0.7);
+  opacity: 0;
+  transition: opacity var(--sr-quick);
+}
+
+.model-pick::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+
+.model-pick[aria-checked='true'] {
+  background: var(--sr-star);
+  box-shadow: none;
+}
+
+.model-pick[aria-checked='true']::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 4px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--sr-star-ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.model-cell:hover .model-pick,
+.model-line:hover .model-pick,
+.model-pick:focus-visible,
+.model-pick[aria-checked='true'],
+.models-list .model-pick {
+  opacity: 1;
+}
+
+.model-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 16px 14px;
+}
+
+.model-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.model-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sr-t1);
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-size {
+  flex: none;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.model-body .model-chips {
+  max-height: 48px;
+  overflow: hidden;
+}
+
+/* What runs it, along the card's foot, with its folder at the end. */
+.model-runs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.model-runs .icon-button {
+  margin-left: auto;
+}
+
+.model-fill {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  margin-top: auto;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 13px;
+}
+
+.model-line {
+  display: grid;
+  grid-template-columns: 22px 8px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 6em 26px;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  height: 52px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+
+.model-line:hover,
+.model-line.selected {
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
+.model-line .model-pick {
+  position: relative;
+  inset: auto;
+}
+
+.model-line .model-chips,
+.model-line .model-runs {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  margin: 0;
+}
+
+.model-line .model-size {
+  text-align: right;
+}
+
+.model-line .model-fill {
+  min-height: 32px;
+  margin: 0;
+}
+
+.model-import {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: oklch(0.975 0.014 85 / 0.02);
+  color: var(--sr-t3);
+  font-size: 14px;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.model-import:hover {
+  background: oklch(0.975 0.014 85 / 0.06);
+  color: var(--sr-t1);
+}
+
+.model-import > span {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.model-line.model-import {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding-left: 48px;
+}
+
+.model-line.model-import > span {
+  font-size: 18px;
+}
+
+/* What can be done to the selected models, kept in view at the foot of the window as the list scrolls. */
+.models-selection {
+  position: sticky;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.models-selection .models-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px 8px 18px;
+  background: oklch(0.22 0.008 64 / 0.96);
+  box-shadow: var(--sr-float);
+}
+
+/* The folders to move into go by their paths, which can be long: the menu keeps to the window and a path breaks. */
+.models-selection .menu {
+  max-width: min(520px, calc(100vw - 32px));
+}
+
+.models-selection .menu-item {
+  white-space: normal;
+}
+
+.models-selection .menu-action-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.models-selection-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  color: var(--sr-t2);
+  font-size: 13.5px;
+}
+
+.models-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.models-selection .models-details {
+  max-height: 50vh;
+  overflow: auto;
+  padding: 16px 20px;
+  background: oklch(0.22 0.008 64 / 0.96);
+  box-shadow: var(--sr-float);
+}
+
+.models-unrecognised {
+  margin-top: 28px;
+}
+
+.models-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-left: -10px;
+  border-radius: 10px;
+  color: var(--sr-t2);
+  font-size: 13.5px;
+}
+
+.models-fold:hover {
+  background: oklch(0.975 0.014 85 / 0.06);
+  color: var(--sr-t1);
+}
+
+.models-unrecognised-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 14px 18px;
+}
+
+.models-unrecognised-body > p {
+  margin: 0 0 8px;
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.model-type {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5em auto auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.model-type-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.place .model-type .pref-input {
+  width: auto;
+}
+
 /* ---- the stage: the canvas, and the places beside it (places/Stage.tsx) ---- */
 
 /* The canvas's own box; while it slides, the transform carries the canvas's fixed layers with it. The easing is the
@@ -3317,8 +3780,8 @@ input.number {
   color: var(--sr-warn);
 }
 
-/* Over the model library: search on the left, the kinds to show at the right. */
-.model-filter {
+/* Over the Agent page's providers: the search that narrows them. */
+.provider-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3593,8 +4056,8 @@ input.number {
   background: oklch(0.975 0.014 85 / 0.1);
 }
 
-/* A model's card, unfolded under it: one field a line, its name before it. */
-.model-card {
+/* A model's card fields, over the bar of the one selected: one field a line, its name before it. */
+.model-card-fields {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -5883,6 +6346,49 @@ input.frame-name {
 
   .place-nav > :is(.settings-finder, .settings-hits, .settings-hits-none, .settings-modified) {
     flex-basis: 100%;
+  }
+
+  /* A place's tabs take a line of their own under its name. */
+  .place-head {
+    flex-wrap: wrap;
+  }
+
+  .place-head h1,
+  .place-head .ui-tabs > button {
+    white-space: nowrap;
+  }
+
+  .place-head .ui-tabs {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  /* The facets wrap above the models, and a list row keeps its name, its state and its size. */
+  .models-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .model-facets {
+    position: static;
+    flex-flow: row wrap;
+    gap: 12px 20px;
+  }
+
+  .models-disk {
+    flex-basis: 100%;
+  }
+
+  .model-line {
+    grid-template-columns: 22px 8px minmax(0, 1fr) 5em;
+  }
+
+  .model-line :is(.model-chips, .model-runs, .icon-button) {
+    display: none;
+  }
+
+  .model-type {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .pref {

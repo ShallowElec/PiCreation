@@ -1,276 +1,928 @@
-import { useState } from 'react'
-import type { ModelUpdate } from '@picreation/kernel/shared/models'
-import type { ModelCard, ModelEntry, ModelFormat, ModelKind } from '@picreation/plugin-api'
+/**
+ * The 模型库's 模型 tab: every model the kernel's library query finds, searched and counted there (modelQuery.ts),
+ * as cards or a dense list, with the facets to narrow it, the unrecognised files folded away, a bar for what is
+ * selected, and the folders the library reads. A card dragged onto the canvas drafts a picture with its model.
+ */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
+import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import { money } from '@picreation/kernel/shared/image'
+import {
+  cloudModelId,
+  LIBRARY_FAMILIES,
+  MODEL_FORMATS,
+  type Facet,
+  type LibraryModel,
+  type ModelSearch,
+  type ModelFolder,
+  type ModelState,
+  type ModelsPage,
+} from '@picreation/kernel/shared/models'
+import type { ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
-import { Choice } from '../../canvas/controls'
+import { Choice, IconMenu, MenuAction } from '../../canvas/controls'
+import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
+import { Again, Close, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
 import { isEnter } from '../../keys'
+import { capabilityName } from '../../labels'
+import { CANVAS } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { SearchField } from '../../ui/inputs'
-import { Chip, CountBadge, Stat } from '../../ui/labels'
+import { SearchField, Switch } from '../../ui/inputs'
+import { Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
 import { ModelSiteInfo } from './ModelSiteInfo'
-import { bytes, Foot, Group, Row } from './primitives'
+import { bytes, Group, Row } from './primitives'
 
-export const KINDS: { kind: ModelKind; label: string }[] = [
-  { kind: 'model', label: '基础模型' },
-  { kind: 'video', label: '视频模型' },
-  { kind: 'lora', label: 'LoRA' },
-  { kind: 'control', label: '构图适配器' },
-  { kind: 'text-encoder', label: '文本编码器' },
-  { kind: 'vae', label: 'VAE' },
-  { kind: 'embedding', label: '文本嵌入' },
-  { kind: 'upscaler', label: '放大模型' },
-  { kind: 'other', label: '其他' },
-]
-
-/** Model families by the library's names for them. */
-const FAMILIES: Record<string, string> = {
-  sd1: 'SD 1.5',
-  sd2: 'SD 2',
-  sdxl: 'SDXL',
-  sd3: 'SD 3',
-  flux: 'Flux',
-  'moss-image': 'MOSS-Image',
-  wan: 'Wan',
-  'hunyuan-video': 'HunyuanVideo',
-  ltx: 'LTX-Video',
-  clip: 'CLIP',
-  t5: 'T5',
+export const KINDS: Record<ModelKind, string> = {
+  model: '基础模型',
+  video: '视频模型',
+  lora: 'LoRA',
+  control: '构图适配器',
+  'text-encoder': '文本编码器',
+  vae: 'VAE',
+  embedding: '文本嵌入',
+  upscaler: '放大模型',
+  other: '其他',
 }
 
-const FORMATS: Record<ModelFormat, string | null> = { safetensors: null, gguf: 'GGUF', ckpt: 'CKPT', folder: '文件夹' }
+const VIDEO_CAPABILITIES = new Set(['text-to-video', 'image-to-video', 'last-frame'])
 
-const total = (models: ModelEntry[]) => models.reduce((sum, m) => sum + m.size, 0)
+const SOURCES: Record<string, string> = { downloaded: '应用下载', imported: '已导入', shared: '共用文件夹', cloud: '云端' }
 
-/** How many models there are and the disk they take, and how much of it the app downloaded. */
-function usage(models: ModelEntry[]): string {
-  if (!models.length) return '共 0 个模型'
-  const own = total(models.filter((m) => m.downloaded))
-  return `共 ${models.length} 个模型，占用 ${bytes(total(models))}${own ? `，其中应用下载 ${bytes(own)}` : ''}`
+const STATES: Record<ModelState, { tone: Tone; label: string }> = {
+  ready: { tone: 'ok', label: '可用' },
+  partial: { tone: 'warn', label: '缺配件' },
+  downloading: { tone: 'info', label: '下载中' },
+  update: { tone: 'accent', label: '可更新' },
+  unrecognised: { tone: 'neutral', label: '未识别' },
+}
+/** The states the grid shows; the unrecognised files fold into a group of their own under it. */
+const SHOWN_STATES: ModelState[] = ['ready', 'partial', 'downloading', 'update']
+
+const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
+
+const PER: Record<Price['per'], string> = { run: '张', second: '秒', megapixel: '百万像素' }
+
+/** A licence that forbids commercial use, by the words the common ones are named with (FLUX.1 dev's, CC BY-NC). */
+const NON_COMMERCIAL = /non[-_ ]?commercial|(^|[^a-z])nc([^a-z]|$)|非商用/i
+
+/** The facets the column offers, in order, each with the name over its chips and the words of a value. */
+const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: Names): string }[] = [
+  { facet: 'kind', title: '种类', label: (v) => KINDS[v as ModelKind] ?? v },
+  { facet: 'base', title: '系列', label: (v, { families }) => families.get(v) ?? v },
+  { facet: 'makes', title: '能做', label: (v) => capabilityName(v) ?? v },
+  { facet: 'runsOn', title: '运行于', label: (v, { backends }) => backends.get(v) ?? v },
+  { facet: 'source', title: '来源', label: (v) => SOURCES[v] ?? v },
+  { facet: 'licence', title: '许可', label: (v) => v },
+  { facet: 'favourite', title: '收藏', label: () => '已收藏' },
+]
+
+/** The names of the backends and of the model families, by id. */
+interface Names {
+  backends: ReadonlyMap<string, string>
+  families: ReadonlyMap<string, string>
+}
+type Facets = ModelSearch['facets']
+
+/** The cards' and the list's rows: each one's height with the gap under it, and a card's narrowest width. */
+const GRID = { row: 276, min: 232, gap: 16 }
+const LIST = { row: 52, min: 0, gap: 0 }
+type Layout = typeof GRID
+/** Rows drawn above and below the window, so a quick scroll does not show them empty. */
+const OVERSCAN = 2
+/** Models asked of the kernel at a time: two of these cover any window, at an offset that moves by one. */
+const CHUNK = 100
+
+/** `facets` with `value` of `facet` asked or no longer asked. */
+function toggled(facets: Facets, facet: Facet, value: string): Facets {
+  const now = facets[facet] ?? []
+  const next = now.includes(value) ? now.filter((v) => v !== value) : [...now, value]
+  const rest = { ...facets }
+  delete rest[facet]
+  return next.length ? { ...rest, [facet]: next } : rest
+}
+
+/** A picture's worth of colour for a model with no cover of its own, the same each time for the same weights. */
+function cover(seed: string): string {
+  let n = 0
+  for (const c of seed) n = (n * 31 + c.charCodeAt(0)) >>> 0
+  const hue = n % 360
+  return `linear-gradient(135deg, oklch(0.6 0.09 ${hue}), oklch(0.24 0.04 ${(hue + 70) % 360}))`
+}
+
+const priceOf = (m: LibraryModel) => {
+  const p = m.prices?.[0]
+  return p && `${money(p)}/${PER[p.per]}`
+}
+
+/** What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, or a file not ready. */
+export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | null {
+  const kind = m.kind === 'video' ? 'model' : m.kind
+  if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || m.state === 'downloading' || m.state === 'unrecognised') return null
+  const runs = info.models.find((c) =>
+    m.source === 'cloud' ? cloudModelId(c.backend, c.id) === m.id : c.file !== undefined && m.locations.includes(c.file),
+  )
+  const sha256 = m.entry?.sha256
+  return {
+    ref: { kind, name: m.name, ...(sha256 ? { sha256 } : {}), ...(m.architecture ? { family: m.architecture } : {}) },
+    ...(kind === 'model' && runs ? { model: runs.id } : {}),
+  }
 }
 
 /**
- * The app's model library: every model by kind, the folders it reads, and the model files each backend offers to
- * download, whichever runs pictures: its engine builds and node packs are on its card in 引擎与平台.
+ * The model's chips: what kind it is, a licence that keeps it from commercial use, its family and what it can make. The
+ * licence comes before the chips a card may have too many of to show.
  */
-export function Models({ store }: { store: Store }) {
-  const backends = useStore(store, (s) => s.backend.backends)
-  const offers = backends
-    .map((b) => ({ b, items: b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? [] }))
-    .filter(({ items }) => items.length > 0)
-  const { models, folders, found, busy, updates } = useStore(store, (s) => s.models)
-  const [query, setQuery] = useState('')
-  const [checking, setChecking] = useState(false)
-  const [kind, setKind] = useState<ModelKind | 'all'>('all')
-  const present = KINDS.filter((k) => models.some((m) => m.kind === k.kind))
-  const words = query.trim().toLowerCase()
-  const shown = models.filter(
-    (m) =>
-      (kind === 'all' || m.kind === kind) &&
-      (!words || [m.card.name, m.path, m.architecture, ...(m.card.triggerWords ?? [])].some((t) => t?.toLowerCase().includes(words))),
-  )
+function Chips({ model: m, families }: { model: LibraryModel; families: Names['families'] }) {
+  const licence = m.entry?.card.licence
   return (
+    <span className="model-chips">
+      {m.kind !== 'model' && <Chip tone={m.kind === 'video' ? 'video' : 'neutral'}>{KINDS[m.kind]}</Chip>}
+      {licence && NON_COMMERCIAL.test(licence) && <Chip tone="danger">非商用许可</Chip>}
+      {m.architecture && <Chip>{families.get(m.architecture) ?? m.architecture}</Chip>}
+      {m.capabilities.flatMap((c) => {
+        const name = capabilityName(c)
+        return name
+          ? [
+              <Chip key={c} tone={VIDEO_CAPABILITIES.has(c) ? 'video' : 'neutral'}>
+                {name}
+              </Chip>,
+            ]
+          : []
+      })}
+    </span>
+  )
+}
+
+/** Where its bytes are, the first place in the tip; on the desktop the button shows it in the file manager. */
+function Location({ model }: { model: LibraryModel }) {
+  const [path, ...others] = model.locations
+  if (path === undefined) return null
+  const tip = others.length ? `${path}（另有 ${others.length} 处）` : path
+  return shell ? (
+    <IconButton label={tip} small onClick={() => void shell?.reveal(path).catch(act.failed)}>
+      <FolderOpen />
+    </IconButton>
+  ) : (
+    <span className="icon-button small" role="img" aria-label={tip} data-tip={tip}>
+      <FolderOpen />
+    </span>
+  )
+}
+
+/** The backends that run it, or that none does yet. */
+function RunsOn({ model, backends }: { model: LibraryModel; backends: Names['backends'] }) {
+  return model.runsOn.length ? (
     <>
-      {models.length > 0 && (
-        <div className="model-filter">
-          <SearchField label="搜索模型" placeholder="搜索名称、路径或触发词" value={query} onChange={setQuery} />
-          {present.length > 1 && (
-            <Choice
-              value={kind}
-              options={[{ value: 'all', label: '全部' }, ...present.map((k) => ({ value: k.kind, label: k.label }))]}
-              onChange={(v) => setKind(v as ModelKind | 'all')}
-            />
-          )}
-          {models.some((m) => m.source.siteId) && (
+      {model.runsOn.map((b) => (
+        <Chip key={b} tone="ok">
+          {backends.get(b) ?? b}
+        </Chip>
+      ))}
+    </>
+  ) : (
+    <Chip>暂无引擎</Chip>
+  )
+}
+
+/** A part the model lacks that a backend's library offers to download. */
+const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== undefined
+
+/** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
+function Fill({ model }: { model: LibraryModel }) {
+  const part = model.missing?.[0]
+  if (!part) return null
+  const offer = part.offers[0]
+  if (!offer) return <Chip tone="warn">缺 {PARTS[part.kind]}</Chip>
+  return (
+    <button type="button" className="model-fill" onClick={() => void act.library.download(offer.item, offer.backend)}>
+      <span>补全 {PARTS[part.kind]}</span>
+      {offer.size !== undefined && <span className="ui-mono">{bytes(offer.size)}</span>}
+    </button>
+  )
+}
+
+/** A download under way into the library, as far as it has come. */
+function Progress({ model }: { model: LibraryModel }) {
+  const { progress } = model
+  if (!progress) return null
+  const share = progress.size ? progress.bytes / progress.size : 0
+  return <Meter value={share} progress label="下载进度" valueText={progress.size ? `${Math.round(share * 100)}%` : bytes(progress.bytes)} />
+}
+
+interface Pickable {
+  model: LibraryModel
+  names: Names
+  selected: boolean
+  onSelect(): void
+  /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
+  onDragStart?: (e: DragEvent) => void
+}
+
+/** The ring that selects a card or a row, so the keyboard reaches what a click on the card does. */
+const PickRing = ({ model, selected, onSelect }: Pick<Pickable, 'model' | 'selected' | 'onSelect'>) => (
+  <button
+    type="button"
+    className="model-pick"
+    role="checkbox"
+    aria-checked={selected}
+    aria-label={`选择 ${model.name}`}
+    onClick={(e) => {
+      e.stopPropagation()
+      onSelect()
+    }}
+  />
+)
+
+/** A click on a card or a row selects it, unless it was on one of its buttons. */
+const selecting = (onSelect: () => void) => (e: { target: EventTarget }) => {
+  if (!(e.target instanceof Element && e.target.closest('button'))) onSelect()
+}
+
+/** One model as a card: its cover, how it stands, its name and size or price, its chips, and what runs it. */
+export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pickable) {
+  const state = model.source === 'cloud' ? { tone: 'ok' as const, label: '云端' } : STATES[model.state]
+  return (
+    <div
+      className={`model-cell${selected ? ' selected' : ''}`}
+      draggable={!!onDragStart}
+      onDragStart={onDragStart}
+      onClick={selecting(onSelect)}
+    >
+      <div className="ui-card model-card">
+        <div className="model-cover" style={{ background: cover(model.entry?.sha256 ?? model.id) }}>
+          <Status tone={state.tone}>{state.label}</Status>
+          <PickRing model={model} selected={selected} onSelect={onSelect} />
+        </div>
+        <div className="model-body">
+          <div className="model-title">
+            <span className="model-name" title={model.name}>
+              {model.name}
+            </span>
+            <span className="ui-mono model-size">{priceOf(model) ?? bytes(model.size)}</span>
+          </div>
+          <Progress model={model} />
+          <Chips model={model} families={names.families} />
+          <span className="model-runs">
+            <Fill model={model} />
+            {!fetchable(model) && (
+              <>
+                <RunsOn model={model} backends={names.backends} />
+                <Location model={model} />
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** One model as a row of the dense list. */
+function ModelLine({ model, names, selected, onSelect, onDragStart }: Pickable) {
+  const state = STATES[model.state]
+  return (
+    <div
+      className={`model-line${selected ? ' selected' : ''}`}
+      draggable={!!onDragStart}
+      onDragStart={onDragStart}
+      onClick={selecting(onSelect)}
+    >
+      <PickRing model={model} selected={selected} onSelect={onSelect} />
+      <StatusDot tone={state.tone} label={state.label} />
+      <span className="model-name" title={model.name}>
+        {model.name}
+      </span>
+      <Chips model={model} families={names.families} />
+      <span className="model-runs">
+        {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} backends={names.backends} />}
+      </span>
+      <span className="ui-mono model-size">{priceOf(model) ?? bytes(model.size)}</span>
+      <Location model={model} />
+    </div>
+  )
+}
+
+/** The column of facets: chips with how many each would find, and the states with their dots. */
+export function FacetColumn({
+  page,
+  facets,
+  names,
+  unrecognised,
+  onChange,
+  onUnrecognised,
+}: {
+  page: ModelsPage
+  facets: Facets
+  names: Names
+  unrecognised: boolean
+  onChange(facets: Facets): void
+  onUnrecognised(): void
+}) {
+  const asked = (facet: Facet, value: string) => facets[facet]?.includes(value) ?? false
+  const values = (facet: Facet) =>
+    Object.entries(page.facets[facet])
+      .filter(([value, count]) => count > 0 || asked(facet, value))
+      .sort(([, a], [, b]) => b - a)
+  const states = values('state').filter(([s]) => s !== 'unrecognised')
+  const others = page.facets.state.unrecognised ?? 0
+  return (
+    <aside className="model-facets" aria-label="筛选">
+      {FACET_GROUPS.map(({ facet, title, label }) => {
+        const shown = values(facet)
+        return (
+          shown.length > 0 && (
+            <div key={facet} className="model-facet" role="group" aria-label={title}>
+              <h3>{title}</h3>
+              <span className="model-chips">
+                {shown.map(([value, count]) => (
+                  <Chip key={value} selected={asked(facet, value)} onClick={() => onChange(toggled(facets, facet, value))}>
+                    {label(value, names)}
+                    <span className="model-facet-count">{count}</span>
+                  </Chip>
+                ))}
+              </span>
+            </div>
+          )
+        )
+      })}
+      {(states.length > 0 || others > 0) && (
+        <div className="model-facet model-states" role="group" aria-label="状态">
+          <h3>状态</h3>
+          {states.map(([value, count]) => (
             <button
-              className="link"
-              disabled={checking}
-              onClick={() => {
-                setChecking(true)
-                void act.sites.checkUpdates().finally(() => setChecking(false))
-              }}
+              key={value}
+              type="button"
+              aria-pressed={asked('state', value)}
+              onClick={() => onChange(toggled(facets, 'state', value))}
             >
-              {checking ? '正在检查…' : '检查更新'}
+              <StatusDot tone={STATES[value as ModelState].tone} />
+              {STATES[value as ModelState].label}
+              <span className="model-facet-count">{count}</span>
+            </button>
+          ))}
+          {others > 0 && (
+            <button type="button" aria-expanded={unrecognised} onClick={onUnrecognised}>
+              <StatusDot tone="neutral" />
+              未识别
+              <span className="model-facet-count">{others}</span>
             </button>
           )}
         </div>
       )}
-      {models.length === 0 && (
-        <Group>
-          <Row label="模型库为空" note="下载推荐模型，或导入本机已有的模型文件与文件夹。" />
-        </Group>
-      )}
-      {models.length > 0 && shown.length === 0 && (
-        <Group>
-          <Row label="没有符合条件的模型" />
-        </Group>
-      )}
-      {KINDS.map(({ kind: k, label }) => {
-        const items = shown.filter((m) => m.kind === k)
-        return (
-          items.length > 0 && (
-            <Group
-              key={k}
-              title={
-                <>
-                  {label}
-                  <CountBadge count={items.length} />
-                  <span className="settings-group-aside ui-mono">{bytes(total(items))}</span>
-                </>
-              }
-            >
-              <ul className="library">
-                {items.map((m) => (
-                  <ModelRow key={m.id} model={m} update={updates?.[m.id]} imported={folders.some((f) => f.path === m.path)} />
-                ))}
-              </ul>
-            </Group>
-          )
-        )
-      })}
-      <Group title="模型文件夹" note="导入仅记录位置，不复制文件。其他工具的模型文件夹可直接共用。">
-        <ul className="library">
-          {folders.map((f) => (
-            <li key={f.path} className="library-item">
-              <div className="library-text">
-                <span className="library-name">
-                  {f.own ? <Chip tone="accent">应用下载</Chip> : f.tool && <Chip>{f.tool}</Chip>}
-                  <span className="path">{f.path}</span>
-                </span>
-                <small className={f.problem ? 'bad' : ''}>{f.problem ?? (f.count === undefined ? '正在扫描…' : `${f.count} 个模型`)}</small>
-              </div>
-              <span className="links">
-                {shell && (
-                  <button className="link quiet-link" onClick={() => void shell?.reveal(f.path).catch(act.failed)}>
-                    在文件夹中显示
-                  </button>
-                )}
-                {!f.own && (
-                  <button className="link quiet-link" onClick={() => void act.models.forget(f.path)}>
-                    移除
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-          {found.map((f) => (
-            <li key={f.path} className="library-item found-folder">
-              <div className="library-text">
-                <span className="library-name">
-                  <Chip>{f.tool}</Chip>
-                  <span className="path">{f.path}</span>
-                </span>
-                <small>在本机发现，尚未共用</small>
-              </div>
-              <span className="links">
-                <button className="link" onClick={() => void act.models.import([f.path])}>
-                  共用
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <span className="library-more links">
-          <button className="link" onClick={() => void act.models.importPaths('folder')}>
-            导入文件夹…
-          </button>
-          <button className="link" onClick={() => void act.models.importPaths('file')}>
-            导入文件…
-          </button>
-        </span>
-      </Group>
-      {offers.map(({ b, items }) => (
-        <Group
-          key={b.id}
-          title={
-            <>
-              可下载
-              <Chip>{b.name}</Chip>
-            </>
-          }
-          note={`「${b.name}」推荐的模型，下载后加入模型库。`}
-        >
-          <ul className="library">
-            {items.map((item) => (
-              <LibraryRow key={item.id} item={item} backend={b.id} />
-            ))}
-          </ul>
-        </Group>
-      ))}
-      <Foot text={busy ? '正在扫描模型文件…' : usage(models)}>
-        <button className="link" onClick={() => void act.models.rescan(true)}>
-          重新扫描
-        </button>
-      </Foot>
-    </>
+    </aside>
   )
 }
 
-/** One model: what it is, where it is and came from, what its site says of it, its card to fill in, and removing it. */
-function ModelRow({ model, update, imported }: { model: ModelEntry; update: ModelUpdate | undefined; imported: boolean }) {
-  const [open, setOpen] = useState(false)
-  const [removing, setRemoving] = useState(false)
-  const { card, source } = model
-  const format = FORMATS[model.format]
+/** Which rows of a list of `cells` are in or near the window as its place scrolls, and how many cells go to a row. */
+function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, cells: number) {
+  const [rows, setRows] = useState({ columns: 1, first: 0, last: 12 })
+  // Measured again as `cells` changes too: what shows above the list changes with it, and moves it without a scroll.
+  useLayoutEffect(() => {
+    const list = ref.current
+    const scroller = list?.closest('.place')
+    if (!list || !scroller) return
+    const measure = () => {
+      const columns = layout.min ? Math.max(1, Math.floor((list.clientWidth + layout.gap) / (layout.min + layout.gap))) : 1
+      const top = scroller.getBoundingClientRect().top - list.getBoundingClientRect().top
+      const first = Math.max(0, Math.floor(top / layout.row) - OVERSCAN)
+      const last = Math.max(first, Math.ceil((top + scroller.clientHeight) / layout.row) + OVERSCAN)
+      setRows((r) => (r.columns === columns && r.first === first && r.last === last ? r : { columns, first, last }))
+    }
+    measure()
+    scroller.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    observer.observe(scroller)
+    return () => {
+      scroller.removeEventListener('scroll', measure)
+      observer.disconnect()
+    }
+  }, [ref, layout, cells])
+  return rows
+}
+
+type Result = { page: ModelsPage; offset: number } | { error: string } | null
+
+/** The families' names by id: the library's own, and those the plugins turned on contribute. */
+export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
+  new Map([
+    ...Object.entries(LIBRARY_FAMILIES),
+    ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
+  ])
+
+/** The names of the backends and of the families. */
+function useNames(store: Store): Names {
+  const backends = useStore(store, (s) => s.backend.backends)
+  const { entries } = useStore(store, (s) => s.contributions)
+  return useMemo(() => ({ backends: new Map(backends.map((b) => [b.id, b.name])), families: familyNames(entries) }), [backends, entries])
+}
+
+/** The 模型 tab. */
+export function Models({ store }: { store: Store }) {
+  const library = useStore(store, (s) => s.models)
+  const backend = useStore(store, (s) => s.backend)
+  const downloads = useStore(store, (s) => s.downloads)
+  const names = useNames(store)
+  const [text, setText] = useState('')
+  const [facets, setFacets] = useState<Facets>({})
+  const [view, setView] = useState<'grid' | 'list'>('grid')
+  // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
+  const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
+  const [checking, setChecking] = useState(false)
+  const [unrecognised, setUnrecognised] = useState(false)
+  const [tries, setTries] = useState(0)
+  const [result, setResult] = useState<Result>(null)
+  const layout = view === 'grid' ? GRID : LIST
+  const listRef = useRef<HTMLDivElement>(null)
+  const total = result && 'page' in result ? result.page.total : 0
+  const cells = total + 1
+  const rows = useWindowRows(listRef, layout, cells)
+  const offset = Math.floor((rows.first * rows.columns) / CHUNK) * CHUNK
+
+  // Asked again whenever the library, the backends or the downloads change, as each changes what the query finds.
+  useEffect(() => {
+    let current = true
+    const state = facets.state?.length ? facets.state : SHOWN_STATES
+    act.models.query({ text, facets: { ...facets, state }, offset, limit: 2 * CHUNK }).then(
+      (page) => current && setResult({ page, offset }),
+      (error: unknown) => current && setResult({ error: act.reason(error) }),
+    )
+    return () => {
+      current = false
+    }
+  }, [text, facets, offset, library, backend, downloads, tries])
+
+  // The selected models on a page that comes in are seen as they are now, a favourite turned on among them too.
+  useEffect(() => {
+    if (!result || !('page' in result)) return
+    setSelected((s) => {
+      const now = result.page.models.filter((m) => s.has(m.id) && s.get(m.id) !== m)
+      return now.length ? new Map([...s, ...now.map((m) => [m.id, m] as const)]) : s
+    })
+  }, [result])
+
+  const toggle = (m: LibraryModel) =>
+    setSelected((s) => {
+      const next = new Map(s)
+      if (!next.delete(m.id)) next.set(m.id, m)
+      return next
+    })
+  // A new search or filter starts a new selection, so the bar never deletes or moves a model the person no longer sees.
+  const search = (next: string) => {
+    setText(next)
+    setSelected(new Map())
+  }
+  const filter = (next: Facets) => {
+    setFacets(next)
+    setSelected(new Map())
+  }
+  const startDrag = (m: LibraryModel) => {
+    const dragged = draggedOf(m, backend)
+    if (!dragged) return undefined
+    return (e: DragEvent) => {
+      e.dataTransfer.setData(MODEL_TYPE, JSON.stringify(dragged))
+      e.dataTransfer.setData('text/plain', m.name)
+      e.dataTransfer.effectAllowed = 'copy'
+      // The canvas is off the window while the place shows: it slides back under the pointer to take the drop.
+      store.set({ place: CANVAS })
+    }
+  }
+
+  const page = result && 'page' in result ? result : null
+  const filtered = text.trim() !== '' || Object.keys(facets).length > 0
+  const shownRows = Math.ceil(cells / rows.columns)
+  const first = rows.first * rows.columns
+  const last = Math.min(cells, (rows.last + 1) * rows.columns)
+  const at = (i: number) => (page && i >= page.offset ? page.page.models[i - page.offset] : undefined)
+
+  const cell = (i: number): ReactNode => {
+    if (i === total) return <ImportCell key="import" view={view} />
+    const m = at(i)
+    if (!m) return <div key={i} className={view === 'grid' ? 'model-cell waiting' : 'model-line waiting'} />
+    const props = { model: m, names, selected: selected.has(m.id), onSelect: () => toggle(m), onDragStart: startDrag(m) }
+    return view === 'grid' ? <ModelTile key={m.id} {...props} /> : <ModelLine key={m.id} {...props} />
+  }
+
   return (
-    <li className="library-item model">
-      <div className="library-text">
-        <span className="library-name">
-          {card.name}
-          {model.architecture && <Chip>{FAMILIES[model.architecture] ?? model.architecture}</Chip>}
-          {format && <Chip>{format}</Chip>}
-        </span>
-        <span className="library-facts">
-          <Stat label="大小" mono>
-            {bytes(model.size)}
-          </Stat>
-          <Stat label="来源">{model.downloaded ? '应用下载' : (source.tool ?? '已导入')}</Stat>
-          {source.site && <Stat label="网站">{source.site}</Stat>}
-          {model.copies.length > 0 && (
-            <Stat label="相同文件" mono>
-              另有 {model.copies.length} 处
-            </Stat>
-          )}
-          {card.triggerWords?.length ? <Stat label="触发词">{card.triggerWords.join('、')}</Stat> : null}
-        </span>
-        <span className="path">{model.path}</span>
-        <ModelSiteInfo model={model} update={update} />
-        {open && <CardFields model={model} />}
-      </div>
-      <span className="links">
-        <button className="link" onClick={() => setOpen(!open)}>
-          {open ? '收起' : '资料'}
-        </button>
-        {shell && (
-          <button className="link quiet-link" onClick={() => void shell?.reveal(model.path).catch(act.failed)}>
-            在文件夹中显示
-          </button>
+    <div className="models">
+      <div className="models-bar">
+        <SearchField label="搜索模型" placeholder="名字、触发词、备注" value={text} onChange={search} />
+        <Choice
+          value={view}
+          options={[
+            { value: 'grid', label: '卡片' },
+            { value: 'list', label: '列表' },
+          ]}
+          onChange={(v) => setView(v as 'grid' | 'list')}
+        />
+        <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
+          <Import />
+        </IconButton>
+        <IconButton label="重新扫描模型文件夹" disabled={library.busy} onClick={() => void act.models.rescan(true)}>
+          <Again />
+        </IconButton>
+        {library.models.some((m) => m.source.siteId) && (
+          <IconButton
+            label={checking ? '正在检查新版本' : '向模型的来源网站检查新版本'}
+            disabled={checking}
+            onClick={() => {
+              setChecking(true)
+              void act.sites.checkUpdates().finally(() => setChecking(false))
+            }}
+          >
+            <Globe />
+          </IconButton>
         )}
-        {model.downloaded &&
-          (removing ? (
-            <button className="link bad" onClick={() => void act.models.remove(model.id)}>
+        {library.busy && <Status tone="info">正在扫描</Status>}
+        {page && <Disk page={page.page} />}
+      </div>
+      <div className="models-main">
+        {page && (
+          <FacetColumn
+            page={page.page}
+            facets={facets}
+            names={names}
+            unrecognised={unrecognised}
+            onChange={filter}
+            onUnrecognised={() => setUnrecognised(!unrecognised)}
+          />
+        )}
+        <div className="models-results">
+          {result === null && <p className="models-note">正在读取模型库…</p>}
+          {result && 'error' in result && (
+            <p className="models-note bad">
+              {result.error}
+              <button className="link" onClick={() => setTries(tries + 1)}>
+                重试
+              </button>
+            </p>
+          )}
+          {page && total === 0 && (
+            <p className="models-note">
+              {filtered ? '没有符合条件的模型。' : '模型库为空：导入本机已有的模型文件夹，或下载下方推荐的模型。'}
+              {filtered && (
+                <button
+                  className="link"
+                  onClick={() => {
+                    setText('')
+                    setFacets({})
+                  }}
+                >
+                  清除筛选
+                </button>
+              )}
+            </p>
+          )}
+          <div ref={listRef} className="models-window" style={{ height: page ? shownRows * layout.row : 0 }}>
+            {page && (
+              <div
+                className={view === 'grid' ? 'models-grid' : 'models-list'}
+                style={{
+                  transform: `translateY(${rows.first * layout.row}px)`,
+                  gridTemplateColumns: `repeat(${rows.columns}, minmax(0, 1fr))`,
+                }}
+              >
+                {Array.from({ length: Math.max(0, last - first) }, (_, k) => cell(first + k))}
+              </div>
+            )}
+          </div>
+          {selected.size > 0 && (
+            <SelectionBar
+              store={store}
+              models={[...selected.values()]}
+              onChanged={() => setTries((t) => t + 1)}
+              onClear={() => setSelected(new Map())}
+            />
+          )}
+          {page && (page.page.facets.state.unrecognised ?? 0) > 0 && (
+            <Unrecognised
+              store={store}
+              text={text}
+              families={names.families}
+              count={page.page.facets.state.unrecognised ?? 0}
+              open={unrecognised}
+              onToggle={() => setUnrecognised(!unrecognised)}
+            />
+          )}
+          <Folders store={store} disk={page?.page.disk.folders} />
+          <Offered store={store} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** How much of the disk the library takes, in all and by kind. */
+function Disk({ page }: { page: ModelsPage }) {
+  const kinds = Object.entries(page.disk.kinds) as [ModelKind, number][]
+  const total = kinds.reduce((sum, [, n]) => sum + n, 0)
+  if (!total) return null
+  const tone = (k: ModelKind): Tone => (k === 'model' ? 'accent' : k === 'video' ? 'video' : k === 'lora' ? 'info' : 'neutral')
+  return (
+    <span className="models-disk">
+      <Meter
+        label="占用"
+        valueText={bytes(total)}
+        max={total}
+        segments={kinds.sort(([, a], [, b]) => b - a).map(([k, n]) => ({ value: n, tone: tone(k) }))}
+      />
+    </span>
+  )
+}
+
+/** The last cell: bringing in a folder of models where it is. */
+const ImportCell = ({ view }: { view: 'grid' | 'list' }) => (
+  <button
+    type="button"
+    className={view === 'grid' ? 'model-cell model-import' : 'model-line model-import'}
+    onClick={() => void act.models.importPaths('folder')}
+  >
+    <span aria-hidden="true">＋</span>
+    导入文件夹
+  </button>
+)
+
+/** The library's folders a model can be moved into: not one missing, nor a file imported on its own. */
+const intoFolders = (folders: ModelFolder[]) =>
+  folders.filter((f) => !f.problem && !Object.hasOwn(MODEL_FORMATS, /\.[^./\\]+$/.exec(f.path)?.[0].toLowerCase() ?? ''))
+
+/**
+ * What the selected models can have done to them together, with deleting confirmed first. `onChanged` follows a change
+ * the library does not announce, a favourite.
+ */
+function SelectionBar({ store, models, onChanged, onClear }: { store: Store; models: LibraryModel[]; onChanged(): void; onClear(): void }) {
+  const [confirming, setConfirming] = useState(false)
+  const [files, setFiles] = useState(false)
+  const [details, setDetails] = useState(false)
+  const { updates, folders } = useStore(store, (s) => s.models)
+  const ids = models.map((m) => m.id)
+  const one = models.length === 1 ? models[0] : undefined
+  // A platform's model has no file to move, read again or delete; it can only be a favourite.
+  const local = models.filter((m) => m.source !== 'cloud').map((m) => m.id)
+  const favourite = models.every((m) => m.favourite)
+  const into = intoFolders(folders)
+  return (
+    <div className="models-selection">
+      {details && one?.entry && (
+        <div className="ui-card models-details">
+          <ModelSiteInfo model={one.entry} update={updates?.[one.id]} />
+          <CardFields key={one.id} id={one.id} card={one.entry.card} />
+        </div>
+      )}
+      <div className="ui-card models-selection-bar" role="toolbar" aria-label="选中的模型">
+        {confirming ? (
+          <>
+            <span className="models-selection-text">
+              删除选中的 {local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。
+            </span>
+            <label className="models-switch">
+              <Switch checked={files} label="同时删除其他文件夹中的文件" onChange={setFiles} />
+              同时删除其他文件夹中的文件
+            </label>
+            <button
+              className="link bad"
+              onClick={() => {
+                void act.models.remove(local, files)
+                setConfirming(false)
+                onClear()
+              }}
+            >
               确认删除
             </button>
-          ) : (
-            <button className="link quiet-link" onClick={() => setRemoving(true)}>
-              删除
+            <button className="link quiet-link" onClick={() => setConfirming(false)}>
+              取消
             </button>
-          ))}
-        {!model.downloaded && imported && (
-          <button className="link quiet-link" onClick={() => void act.models.forget(model.path)}>
-            移除
-          </button>
+          </>
+        ) : (
+          <>
+            <span className="models-selection-text">
+              已选
+              <CountBadge count={ids.length} />
+            </span>
+            <IconButton label={favourite ? '取消收藏' : '收藏'} onClick={() => void act.models.favourite(ids, !favourite).then(onChanged)}>
+              <Heart filled={favourite} />
+            </IconButton>
+            <IconButton label="重新读取资料" disabled={!local.length} onClick={() => void act.models.refresh(local)}>
+              <Again />
+            </IconButton>
+            {local.length && into.length ? (
+              <IconMenu label="移动到文件夹" icon={<FolderOpen />}>
+                {(close) =>
+                  into.map((f) => (
+                    <MenuAction
+                      key={f.path}
+                      icon={<FolderOpen />}
+                      label={f.path}
+                      hint={f.own ? '应用下载' : f.tool}
+                      onPick={() => {
+                        close()
+                        void act.models.move(local, f.path)
+                      }}
+                    />
+                  ))
+                }
+              </IconMenu>
+            ) : (
+              <IconButton label="移动到文件夹" disabled onClick={() => undefined}>
+                <FolderOpen />
+              </IconButton>
+            )}
+            {one?.entry && (
+              <IconButton label={details ? '收起资料' : '资料'} onClick={() => setDetails(!details)}>
+                <Pencil />
+              </IconButton>
+            )}
+            <IconButton label="删除" disabled={!local.length} onClick={() => setConfirming(true)}>
+              <Trash />
+            </IconButton>
+            <IconButton label="取消选择" onClick={onClear}>
+              <Close />
+            </IconButton>
+          </>
         )}
-      </span>
-    </li>
+      </div>
+    </div>
   )
+}
+
+/** The files nothing could name, folded under the grid, each with what the person says it is. */
+function Unrecognised({
+  store,
+  text,
+  families,
+  count,
+  open,
+  onToggle,
+}: {
+  store: Store
+  text: string
+  families: Names['families']
+  count: number
+  open: boolean
+  onToggle(): void
+}) {
+  const library = useStore(store, (s) => s.models)
+  const [models, setModels] = useState<LibraryModel[] | { error: string } | null>(null)
+  useEffect(() => {
+    if (!open) return
+    let current = true
+    act.models.query({ text, facets: { state: ['unrecognised'] }, limit: 1000 }).then(
+      (page) => current && setModels(page.models),
+      (error: unknown) => current && setModels({ error: act.reason(error) }),
+    )
+    return () => {
+      current = false
+    }
+  }, [open, text, library])
+  return (
+    <section className="models-unrecognised">
+      <button type="button" className="models-fold" aria-expanded={open} onClick={onToggle}>
+        <StatusDot tone="neutral" />
+        未识别的文件
+        <CountBadge count={count} />
+      </button>
+      {open && (
+        <div className="ui-card models-unrecognised-body">
+          <p>无法从文件判断这些是什么模型。选择种类和系列后，它们会和其他模型一样列出。</p>
+          {models === null && <p>正在读取…</p>}
+          {models && 'error' in models && <p className="bad">{models.error}</p>}
+          {Array.isArray(models) && models.map((m) => <TypeForm key={m.id} model={m} families={families} />)}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** One unrecognised file and the form that says what kind and family it is. */
+function TypeForm({ model, families }: { model: LibraryModel; families: Names['families'] }) {
+  const [kind, setKind] = useState<ModelKind>('model')
+  const [base, setBase] = useState('')
+  return (
+    <div className="model-type">
+      <div className="model-type-text">
+        <span className="model-name">{model.name}</span>
+        <span className="path">{model.locations[0]}</span>
+      </div>
+      <span className="ui-mono model-size">{bytes(model.size)}</span>
+      <select className="pref-input" aria-label="种类" value={kind} onChange={(e) => setKind(e.target.value as ModelKind)}>
+        {Object.entries(KINDS).map(([k, label]) => (
+          <option key={k} value={k}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <select className="pref-input" aria-label="系列" value={base} onChange={(e) => setBase(e.target.value)}>
+        <option value="">系列不详</option>
+        {[...families].map(([id, label]) => (
+          <option key={id} value={id}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <button className="link" onClick={() => void act.models.setType(model.id, { kind, ...(base ? { architecture: base } : {}) })}>
+        保存
+      </button>
+    </div>
+  )
+}
+
+/** The folders the library reads, with the disk each takes, and other tools' folders found to share. */
+function Folders({ store, disk }: { store: Store; disk: Record<string, number> | undefined }) {
+  const { folders, found } = useStore(store, (s) => s.models)
+  return (
+    <Group title="模型文件夹" note="导入仅记录位置，不复制文件。其他工具的模型文件夹可直接共用。">
+      <ul className="library">
+        {folders.map((f) => (
+          <li key={f.path} className="library-item">
+            <div className="library-text">
+              <span className="library-name">
+                {f.own ? <Chip tone="accent">应用下载</Chip> : f.tool && <Chip>{f.tool}</Chip>}
+                <span className="path">{f.path}</span>
+              </span>
+              {f.problem ? (
+                <small className="bad">{f.problem}</small>
+              ) : (
+                <span className="library-facts">
+                  <Stat label="模型" mono>
+                    {f.count ?? '…'}
+                  </Stat>
+                  {disk?.[f.path] !== undefined && (
+                    <Stat label="占用" mono>
+                      {bytes(disk[f.path])}
+                    </Stat>
+                  )}
+                </span>
+              )}
+            </div>
+            <span className="links">
+              {shell && (
+                <button className="link quiet-link" onClick={() => void shell?.reveal(f.path).catch(act.failed)}>
+                  在文件夹中显示
+                </button>
+              )}
+              {!f.own && (
+                <button className="link quiet-link" onClick={() => void act.models.forget(f.path)}>
+                  移除
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+        {found.map((f) => (
+          <li key={f.path} className="library-item found-folder">
+            <div className="library-text">
+              <span className="library-name">
+                <Chip>{f.tool}</Chip>
+                <span className="path">{f.path}</span>
+              </span>
+              <small>在本机发现，尚未共用</small>
+            </div>
+            <span className="links">
+              <button className="link" onClick={() => void act.models.import([f.path])}>
+                共用
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Group>
+  )
+}
+
+/**
+ * The model files each backend offers to download into the library, whichever runs pictures: its engine builds and
+ * node packs are on its card in 引擎与平台.
+ */
+export function Offered({ store }: { store: Store }) {
+  const backends = useStore(store, (s) => s.backend.backends)
+  const offers = backends
+    .map((b) => ({ b, items: b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? [] }))
+    .filter(({ items }) => items.length > 0)
+  return offers.map(({ b, items }) => (
+    <Group
+      key={b.id}
+      title={
+        <>
+          可下载
+          <Chip>{b.name}</Chip>
+        </>
+      }
+      note={`「${b.name}」推荐的模型，下载后加入模型库。`}
+    >
+      <ul className="library">
+        {items.map((item) => (
+          <LibraryRow key={item.id} item={item} backend={b.id} />
+        ))}
+      </ul>
+    </Group>
+  ))
 }
 
 /** A model's card, each field saved when left; an emptied field goes back to what the library knows. */
-function CardFields({ model }: { model: ModelEntry }) {
-  const { card, source } = model
-  const save = (patch: Partial<ModelCard>) => void act.models.setCard(model.id, patch)
+function CardFields({ id, card }: { id: string; card: ModelCard }) {
+  const save = (patch: Partial<ModelCard>) => void act.models.setCard(id, patch)
   const field = (label: string, value: string, put: (value: string) => void, placeholder?: string) => (
     <label className="card-field">
       <span>{label}</span>
@@ -283,7 +935,7 @@ function CardFields({ model }: { model: ModelEntry }) {
     </label>
   )
   return (
-    <div className="model-card">
+    <div className="model-card-fields">
       {field('名称', card.name, (name) => save({ name }))}
       {field(
         '触发词',
@@ -301,8 +953,7 @@ function CardFields({ model }: { model: ModelEntry }) {
       {field('封面地址', card.cover ?? '', (cover) => save({ cover }), 'https://')}
       {field('备注', card.notes ?? '', (notes) => save({ notes }))}
       {card.settings && (
-        <>
-          <small>推荐设置</small>
+        <Row label="推荐设置">
           <span className="library-facts">
             {Object.entries(card.settings).map(([k, v]) => (
               <Stat key={k} label={k} mono>
@@ -310,15 +961,7 @@ function CardFields({ model }: { model: ModelEntry }) {
               </Stat>
             ))}
           </span>
-        </>
-      )}
-      {source.mirror && <small>{source.site ? `来源：${source.site}（经 ${source.mirror} 下载）` : `经 ${source.mirror} 下载`}</small>}
-      {card.cover && (
-        <span className="links">
-          <a className="link" href={card.cover} target="_blank" rel="noreferrer">
-            查看封面
-          </a>
-        </span>
+        </Row>
       )}
     </div>
   )

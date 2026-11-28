@@ -1,7 +1,7 @@
 /** The kernel's model library, download queue and shared runtimes, each failure said in a toast. */
 import type { ComponentId, ModelCard } from '@picreation/plugin-api'
 import type { EnvInfo, LibraryMethod } from '@picreation/kernel/shared/api'
-import type { NetSettings } from '@picreation/kernel/shared/models'
+import type { ModelSearch, ModelType, NetSettings } from '@picreation/kernel/shared/models'
 import { api } from '../bridge'
 import { pickPaths } from '../shell'
 import { failed } from './commands'
@@ -19,15 +19,23 @@ export const library = {
   refresh: (backend?: string) => libraryCall('refresh', [], backend),
 }
 
-/** The app's model library (`state.models`). `importPaths` asks for the files or folders first. */
+/** The app's model library (`state.models`), and the 模型库 searched whole. `importPaths` asks for the files or folders first. */
 export const models = {
+  /** A page of the 模型库; a failure is the caller's to show, as the page it would fill shows it. */
+  query: (search: Partial<ModelSearch>) => api.queryModels(search),
   import: (paths: string[]) => api.importModels(paths).catch(failed),
   importPaths: async (kind: 'file' | 'folder') => {
     const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹').catch((error: unknown) => (failed(error), []))
     if (paths.length) await api.importModels(paths).catch(failed)
   },
   forget: (path: string) => api.forgetModels(path).catch(failed),
-  remove: (id: string) => api.removeModels([id]).catch(failed),
+  /** Deletes the files in the app's own folder; those elsewhere only with `files`, else they are no longer listed. */
+  remove: (ids: string[], files: boolean) => api.removeModels(ids, { files }).catch(failed),
+  /** Moves models into `folder`, the app's own or one imported (`state.models.folders`). */
+  move: (ids: string[], folder: string) => api.moveModels(ids, folder).catch(failed),
+  refresh: (ids: string[]) => api.refreshModels(ids).catch(failed),
+  favourite: (ids: string[], on: boolean) => api.favouriteModels(ids, on).catch(failed),
+  setType: (id: string, type: ModelType) => api.setModelType(id, type).catch(failed),
   setCard: (id: string, card: Partial<ModelCard>) => api.setModelCard(id, card).catch(failed),
   rescan: (tools = false) => api.rescanModels(tools).catch(failed),
 }

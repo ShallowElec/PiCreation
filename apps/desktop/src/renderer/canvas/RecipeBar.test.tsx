@@ -62,12 +62,12 @@ function firstRun() {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
-/** A new picture's bar, opened as the page opens one; `seen` holds its draft as it is now. */
-function drafting(store: Store) {
+/** A new picture's bar, opened as the page opens one, from `recipe` if given; `seen` holds its draft as it is now. */
+function drafting(store: Store, recipe?: act.Draft['recipe']) {
   const seen = { draft: null as act.Draft | null, change: (_: (d: act.Draft) => act.Draft) => undefined as void }
   const none = () => undefined
   const Drafting = () => {
-    const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: act.newRecipe(store), inputs: [] }))
+    const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: recipe ?? act.newRecipe(store), inputs: [] }))
     seen.draft = draft
     seen.change = setDraft
     return <DraftBar store={store} draft={draft} change={setDraft} create={none} cancel={none} />
@@ -90,6 +90,15 @@ it('a new picture keeps the model the person picked while the backend was starti
   await page.settle(() => seen.change((d) => ({ ...d, recipe: { ...d.recipe, model: 'cloud-a' } })))
   await page.settle(() => store.set({ backend: reported(true) }))
   expect(seen.draft?.recipe.model).toBe('cloud-a')
+})
+
+it('a new picture keeps a model its recipe names by a ref, as one dragged from the 模型库 that nothing here runs', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const named = { ...act.newRecipe(store), model: 'sdxl-base', refs: [{ kind: 'model' as const, name: 'sdxl-base' }] }
+  const { page, seen } = drafting(store, named)
+  await page.settle()
+  expect(seen.draft?.recipe.model).toBe('sdxl-base')
 })
 
 it.each([

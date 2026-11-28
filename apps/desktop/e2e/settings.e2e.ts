@@ -3,8 +3,8 @@ import { expect, type Page } from '@playwright/test'
 import { cameraOf, launch, makePicture, node, test } from './app'
 
 /**
- * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them; a
- * place of one page has no list.
+ * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them, or
+ * its tabs: the 模型库's; a place of one page has neither.
  */
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '网站']],
@@ -24,12 +24,16 @@ test('every place opens from its icon, and every section of it from its side lis
         await window.locator('.unfold').getByRole('button', { name: place, exact: true }).click()
         const page = window.getByRole('region', { name: place })
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(place)
+        const tabbed = place === '模型库'
         const list = page.locator('.place-nav-group')
+        const entry = (name: string) =>
+          tabbed ? page.getByRole('tab', { name, exact: true }) : list.getByRole('button', { name, exact: true })
         if (!sections.length) await expect(page.locator('nav')).toHaveCount(0)
-        else await expect(list.getByRole('button')).toHaveText(sections)
+        else await expect(tabbed ? page.getByRole('tab') : list.getByRole('button')).toHaveText(sections)
         for (const name of sections) {
-          await list.getByRole('button', { name, exact: true }).click()
-          await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible()
+          await entry(name).click()
+          const shown = tabbed ? page.getByRole('tabpanel', { name }) : page.getByRole('heading', { level: 2, name, exact: true })
+          await expect(shown).toBeVisible()
         }
       })
     }

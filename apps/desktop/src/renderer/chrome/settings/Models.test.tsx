@@ -1,10 +1,13 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import type { LibraryState } from '@picreation/plugin-api'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { Models } from './Models'
+import { draggedOf, FacetColumn, familyNames, ModelTile, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -12,6 +15,156 @@ vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const NAMES = { backends: new Map([['comfyui', 'ComfyUI']]), families: familyNames([]) }
+
+const model = (patch: Partial<LibraryModel>): LibraryModel => ({
+  id: 'm',
+  name: 'FLUX.1 dev',
+  kind: 'model',
+  state: 'ready',
+  source: 'imported',
+  locations: ['/models/flux.safetensors'],
+  size: 23.8e9,
+  runsOn: ['comfyui'],
+  capabilities: ['text-to-image'],
+  favourite: false,
+  ...patch,
+})
+
+const VAE = { kind: 'vae' as const, offers: [{ backend: 'comfyui', item: 'ae', name: 'FLUX VAE', size: 335e6 }] }
+
+it.each([
+  ['a ready model', {}, ['可用', '23.8 GB', 'ComfyUI', '图片']],
+  ['a model lacking a part a backend offers', { state: 'partial', missing: [VAE] }, ['缺配件', '补全 VAE', '335 MB']],
+  ['a model lacking a part nothing offers', { state: 'partial', missing: [{ kind: 'text-encoder', offers: [] }] }, ['缺 文本编码器']],
+  ['a model downloading', { state: 'downloading', progress: { bytes: 6e9, size: 24e9 } }, ['下载中', '25%']],
+  ['a model with a newer version', { state: 'update' }, ['可更新']],
+  ['a model no backend runs', { runsOn: [] }, ['暂无引擎']],
+  [
+    'a platform’s model',
+    { source: 'cloud', locations: [], size: 0, prices: [{ tier: 'high', per: 'run', amount: 0.3, currency: 'CNY' }] },
+    ['云端', '¥0.30/张'],
+  ],
+  [
+    'a model under a non-commercial licence',
+    { entry: { card: { name: 'FLUX.1 dev', licence: 'flux-1-dev-non-commercial-license' } } },
+    ['非商用许可'],
+  ],
+] as [string, Partial<LibraryModel>, string[]][])('a card shows how %s stands', (_, patch, shown) => {
+  const html = renderToStaticMarkup(<ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} />)
+  for (const text of shown) expect(html).toContain(text)
+})
+
+it('a card shows a non-commercial licence before its family and what it can make, which two lines may not hold', () => {
+  const html = renderToStaticMarkup(
+    <ModelTile
+      model={model({
+        architecture: 'flux',
+        capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'outpaint', 'references', 'control', 'instruct-edit'],
+        entry: { card: { name: 'FLUX.1 dev', licence: 'flux-1-dev-non-commercial-license' } } as LibraryModel['entry'],
+      })}
+      names={NAMES}
+      selected={false}
+      onSelect={() => undefined}
+    />,
+  )
+  expect(html.indexOf('非商用许可')).toBeGreaterThan(-1)
+  expect(html.indexOf('非商用许可')).toBeLessThan(html.indexOf('Flux'))
+})
+
+it('names the library’s own families and those of the plugins turned on', () => {
+  const family = (id: string, name: string, enabled: boolean) =>
+    ({ plugin: 'p', version: '1', enabled, builtIn: false, kind: 'modelFamilies', id, data: { name, kind: 'video' } }) as Contribution
+  const names = familyNames([family('ltx2', 'LTX-2', true), family('mochi', 'Mochi', false)])
+  expect([names.get('sdxl'), names.get('ltx2'), names.get('mochi')]).toEqual(['SDXL', 'LTX-2', undefined])
+})
+
+const PAGE: ModelsPage = {
+  models: [],
+  total: 3,
+  facets: {
+    kind: { model: 2, lora: 1 },
+    base: { sdxl: 3 },
+    makes: {},
+    runsOn: {},
+    source: {},
+    state: { ready: 2, partial: 1 },
+    licence: {},
+    favourite: {},
+  },
+  disk: { kinds: {}, folders: {} },
+}
+
+it.each([
+  ['asks for a value of a facet', {}, '基础模型2', { kind: ['model'] }],
+  ['asks for another value of the same facet besides', { kind: ['model'] }, 'LoRA1', { kind: ['model', 'lora'] }],
+  ['asks a value of another facet too', { kind: ['model'] }, 'SDXL3', { kind: ['model'], base: ['sdxl'] }],
+  ['drops a value asked, and the facet with its last value', { kind: ['model'], base: ['sdxl'] }, '基础模型2', { base: ['sdxl'] }],
+  ['asks for a state from the list of states', {}, '缺配件1', { state: ['partial'] }],
+])('clicking a facet’s chip %s', async (_, facets, chip, asked) => {
+  const onChange = vi.fn()
+  const shown = mount(
+    <FacetColumn page={PAGE} facets={facets} names={NAMES} unrecognised={false} onChange={onChange} onUnrecognised={() => undefined} />,
+  )
+  await shown.click(chip)
+  expect(onChange).toHaveBeenCalledWith(asked)
+})
+
+const choice = (id: string, file: string) => ({ id, name: id, file })
+const offers = { vaes: [], loras: [choice('detail-lora', '/models/loras/detail.safetensors')], samplers: [], schedulers: [], controls: [] }
+/** ComfyUI, ready, running `sdxl-base` (the default, as the first) and `flux-dev` from their files, with one LoRA. */
+const INFO = {
+  id: 'comfyui',
+  name: 'ComfyUI',
+  ready: true,
+  capabilities: ['text-to-image'],
+  ...offers,
+  models: [choice('sdxl-base', '/models/sdxl.safetensors'), choice('flux-dev', '/models/flux.safetensors')].map((c) => ({
+    ...c,
+    backend: 'comfyui',
+    tiers: ['high'],
+    capabilities: ['text-to-image'],
+  })),
+  backends: [{ id: 'comfyui', name: 'ComfyUI', plugin: 'p', ready: true, offers }],
+  settings: [],
+  credentials: [],
+} as unknown as BackendInfo
+
+function storeWith(info: BackendInfo) {
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    backend: info,
+    settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+    models: { models: [] },
+    plugins: { plugins: [], problems: [] },
+    preferences: { depthView: true },
+    contributions: { entries: [] },
+    downloads: { downloads: [] },
+    principal: { scopes: ['view', 'edit', 'run'] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it.each([
+  ['a model a backend runs drafts with that backend’s model', {}, { model: 'flux-dev', refs: [] }],
+  [
+    'a LoRA drafts the default model with it',
+    { kind: 'lora', name: 'detail', locations: ['/models/loras/detail.safetensors'] },
+    { model: 'sdxl-base', loras: [{ id: 'detail-lora', strength: 1 }], refs: [] },
+  ],
+  [
+    'a model no backend runs keeps its name and ref',
+    { name: 'Odd model', locations: ['/elsewhere/odd.safetensors'] },
+    { model: 'Odd model', refs: [{ kind: 'model', name: 'Odd model' }] },
+  ],
+] as [string, Partial<LibraryModel>, Partial<act.Draft['recipe']>][])('dragged onto the canvas, %s', (_, patch, drafted) => {
+  const dragged = draggedOf(model(patch), INFO)
+  expect(dragged).not.toBeNull()
+  expect(act.modelRecipe(storeWith(INFO), dragged!)).toMatchObject(drafted)
 })
 
 /** A backend `id` whose library has its engine build and one model file, `model`, to download. */
@@ -30,9 +183,8 @@ it('offers the model files of every backend, not only the one that runs pictures
   const session = {
     runs: [],
     backend: { id: 'moss', backends: [backend('comfyui', 'Wan 2.2'), backend('moss', 'MOSS-Image')] },
-    models: { models: [], folders: [], found: [], busy: false },
   }
-  const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const shown = mount(<Offered store={new Store(session as unknown as Session, { state: 'idle' })} />)
   expect(shown.text()).toContain('MOSS-Image')
   expect(shown.text()).toContain('Wan 2.2')
   expect(shown.text()).not.toContain('Wan 2.2 引擎')

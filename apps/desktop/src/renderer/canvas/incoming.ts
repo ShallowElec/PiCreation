@@ -1,16 +1,31 @@
 /**
- * What a paste or a drop brings to the canvas, read from its data in this order: pictures copied in PiCreation; a
- * project file, imported as a project of its own; picture files (a screenshot, an image copied in a browser or another
+ * What a paste or a drop brings to the canvas, read from its data in this order: a model dragged from the 模型库;
+ * pictures copied in PiCreation; a project file, imported as a project of its own; picture files (a screenshot, an image copied in a browser or another
  * app, files from the file manager); the images of a copied or dragged part of a web page, or an image's address; a
  * recipe file's text; any other text, as the description of a new picture.
  */
+import type { ModelRef } from '@picreation/plugin-api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
+import { modelRefSchema } from '@picreation/kernel/shared/image'
 import { readCopied, type Copied } from './clipboard'
+
+/** The type a model dragged from the 模型库 travels under, as the JSON of a `DraggedModel`. */
+export const MODEL_TYPE = 'application/x-picreation-model'
+
+/**
+ * A model dragged from the 模型库: what it is, as an imported recipe names a model, and the backend's model it is
+ * when a backend here runs it.
+ */
+export interface DraggedModel {
+  ref: ModelRef
+  model?: string
+}
 
 /** A picture to bring in: a file's bytes, or an address the kernel fetches (a `data:` address the page reads itself). */
 export type Source = { file: File } | { url: string }
 
 export type Incoming =
+  | { kind: 'model'; model: DraggedModel }
   | { kind: 'copied'; copied: Copied }
   | { kind: 'project'; file: File }
   | { kind: 'pictures'; sources: Source[] }
@@ -47,8 +62,21 @@ const isRecipeFile = (text: string) => {
   }
 }
 
+function readModel(json: string): DraggedModel | null {
+  try {
+    const { ref, model } = JSON.parse(json) as { ref?: unknown; model?: unknown }
+    const parsed = modelRefSchema.safeParse(ref)
+    if (!parsed.success || (model !== undefined && typeof model !== 'string')) return null
+    return { ref: parsed.data, ...(model === undefined ? {} : { model }) }
+  } catch {
+    return null // empty or not JSON: no model was dragged
+  }
+}
+
 /** What `files` and the data read by type through `get` bring, or null when nothing in them is for the canvas. */
 export function incoming(files: readonly File[], get: (type: string) => string): Incoming | null {
+  const model = readModel(get(MODEL_TYPE))
+  if (model) return { kind: 'model', model }
   const text = get('text/plain').trim()
   const copied = readCopied(text)
   if (copied) return { kind: 'copied', copied }

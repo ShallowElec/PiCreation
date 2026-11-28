@@ -8,7 +8,8 @@ const familyId = z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, 'a family id 
  * Families of models the library tells apart, tried after the app's own in the order given. A diffusers folder is of a
  * family when the `_class_name` in its model_index.json starts with `diffusersClass`; a safetensors file when, for each
  * part of `signature`, one of its tensor names contains it. A family whose test the models of a family already known
- * would also pass, such as LTX-2 beside LTX-Video, names that one as `before`, and is tried just before it.
+ * would also pass, such as LTX-2 beside LTX-Video, names that one as `before`, and is tried just before it. A family
+ * with neither test is only named, for the models its plugin says are of it.
  */
 export const modelFamilies = defineKind({
   schema: z

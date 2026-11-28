@@ -24,6 +24,7 @@
         "name": "MOSS 本地引擎"
       }
     ],
+    "modelFamilies": [{ "id": "moss-image", "name": "MOSS-Image", "kind": "image" }],
     "settings": {
       "enginePath": {
         "type": "file",
