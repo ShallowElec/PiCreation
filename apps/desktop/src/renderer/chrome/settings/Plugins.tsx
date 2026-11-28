@@ -128,7 +128,7 @@ export function PluginList({ store }: { store: Store }) {
   const catalog = useCatalog(info)
   const { updates, installable } = catalogRows(catalog ?? { plugins: [] })
   // Opened to fill in a plugin's credentials, from a model it offers: its settings show unfolded, in view.
-  const wanted = useStore(store, (s) => s.settingsAt?.plugin ?? null)
+  const wanted = useStore(store, (s) => s.place.plugin ?? null)
   const [open, setOpen] = useState<string | null>(wanted)
   const unfolded = useCallback((el: HTMLLIElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
   const install = (kind: 'folder' | 'archive') =>

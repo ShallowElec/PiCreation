@@ -4,6 +4,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { needsText, tierName } from '../../labels'
+import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { Group, Row } from './primitives'
 
@@ -45,7 +46,7 @@ export function NewPictures({ store }: { store: Store }) {
                 <span className="links">
                   {b.cloud && <span className="badge">云端</span>}
                   {b.missing && (
-                    <button className="link" onClick={() => store.set({ settingsAt: { section: 'plugins', plugin: b.plugin } })}>
+                    <button className="link" onClick={() => store.set({ place: placeAt('plugins', b.plugin) })}>
                       {needsText(b.missing)}
                     </button>
                   )}

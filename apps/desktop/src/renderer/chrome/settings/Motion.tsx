@@ -8,7 +8,8 @@ const ANIMATIONS: { id: AnimationId; label: string; note: string }[] = [
   { id: 'coast', label: '平移惯性', note: '拖动画布并松开后，画布沿原速度继续滑行一段距离。' },
   { id: 'flight', label: '卡片抽出', note: '在三维视图中，细节卡片从卡片堆中抽出与放回。' },
   { id: 'develop', label: '画面显影', note: '新图片从星点噪声中逐渐显现。' },
-  { id: 'unfold', label: '设置面板', note: '设置面板从左下角的星标展开与收起，切换分区时内容平滑过渡。' },
+  { id: 'unfold', label: '卡片展开', note: '导出与询问卡片、Agent 输入行和小地图从所在位置展开与收起。' },
+  { id: 'place', label: '页面切换', note: '打开模型库、引擎与平台、插件或设置时，画布滑向一旁，页面从右侧滑入。' },
   { id: 'sparkle', label: '星光粒子', note: '界面元素移动时留下的细微光点。' },
 ]
 

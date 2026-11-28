@@ -145,6 +145,14 @@ export const Models = () => (
   </Icon>
 )
 
+/** Engines and platforms, what pictures run on: a chip with its pins. */
+export const Engine = () => (
+  <Icon>
+    <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
+    <path d="M10 3.5v3M14 3.5v3M10 17.5v3M14 17.5v3M3.5 10h3M3.5 14h3M17.5 10h3M17.5 14h3" />
+  </Icon>
+)
+
 /** The model sites: a globe. */
 export const Globe = () => (
   <Icon>

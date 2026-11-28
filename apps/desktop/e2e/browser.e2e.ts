@@ -115,7 +115,7 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
 
       await viewer.getByRole('button', { name: '菜单' }).click()
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
-      await expect(viewer.getByRole('button', { name: /撤销|引擎与模型|引擎日志|所有项目/ })).toHaveCount(0)
+      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|引擎日志|所有项目/ })).toHaveCount(0)
 
       // Nothing new starts where a viewer double-clicks, and a picture dropped in is refused, saying why.
       await viewer.mouse.dblclick(1300, 800)
@@ -142,7 +142,7 @@ test('in a browser, the remote access settings explain the command line and offe
     await page.locator('.canvas').waitFor()
     await page.getByRole('button', { name: '菜单' }).click()
     await page.getByRole('button', { name: '设置', exact: true }).click()
-    const card = page.getByRole('dialog', { name: '设置' })
+    const card = page.getByRole('region', { name: '设置' })
     await card.locator('nav').getByRole('button', { name: '远程访问', exact: true }).click()
     await expect(card.locator('code', { hasText: 'picreation-kernel pair' })).toBeVisible()
     await expect(card.getByText('允许其他设备访问')).toHaveCount(0)
@@ -421,13 +421,13 @@ test.describe('on a phone', () => {
     }
   })
 
-  test('on a phone settings fill the screen and every section is reachable', async ({ page }) => {
+  test('on a phone settings fill the screen, with every section reachable from the list above them', async ({ page }) => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
       await page.getByRole('button', { name: '菜单' }).tap()
       await page.getByRole('button', { name: '设置', exact: true }).tap()
-      const card = page.getByRole('dialog', { name: '设置' })
+      const card = page.getByRole('region', { name: '设置' })
       const screen = page.viewportSize()!
       await expect.poll(() => card.boundingBox()).toEqual({ x: 0, y: 0, width: screen.width, height: screen.height })
       const sections = card.locator('nav').getByRole('button')
@@ -435,7 +435,7 @@ test.describe('on a phone', () => {
       for (const section of await sections.all()) {
         const name = (await section.textContent())!
         await section.tap()
-        await expect(card.locator('.settings-page:not(.leaving) .settings-head h2')).toHaveText(name)
+        await expect(card.locator('.settings-head h2')).toHaveText(name)
       }
     } finally {
       await close()
