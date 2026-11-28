@@ -1,8 +1,26 @@
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { Source } from './models.ts'
 import { estimate, progressOf, runError, serverCall, videoCall } from './request.ts'
 import { videoRow } from './video.ts'
+
+/** What the server says of a run it refuses as too large (python/placement.py's `refusal`). */
+function serverRefusal(data: { needed: number; total: number; width: number; height: number; frames: number }): string {
+  const placement = fileURLToPath(new URL('../python/placement.py', import.meta.url))
+  const code = [
+    'import importlib.util, json, sys',
+    'spec = importlib.util.spec_from_file_location("placement", sys.argv[1])',
+    'placement = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(placement)',
+    'print(placement.refusal(**json.loads(sys.argv[2])))',
+  ].join('\n')
+  const python = process.platform === 'win32' ? 'python' : 'python3'
+  const run = spawnSync(python, ['-I', '-B', '-c', code, placement, JSON.stringify(data)], { encoding: 'utf8' })
+  expect(run.status, run.stderr).toBe(0)
+  return run.stdout
+}
 
 const request: GenerateRequest = {
   kind: 'image',
@@ -165,7 +183,7 @@ describe('what the server says, in the app’s terms', () => {
     ['sequential', []],
     [undefined, []],
   ])('fails a run out of memory placed %s with only a vram mode that rules that placement out as its fix', (placed, fixes) => {
-    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', placed)
+    const error = runError('out_of_memory', 'CUDA out of memory. Tried to allocate 2.00 GiB', { placed })
     expect(error).toMatchObject({ message: expect.stringMatching(/^显存不足/), code: 'out_of_memory', fixes })
   })
 
@@ -174,11 +192,33 @@ describe('what the server says, in the app’s terms', () => {
     ['lora', 'bad.safetensors: no such file', '无法加载 LoRA：bad.safetensors: no such file'],
     ['encode', 'FFmpeg could not encode the video (exit code 1)', '无法编码视频：FFmpeg could not encode the video (exit code 1)'],
   ])('says in Chinese what a %s failure stopped, keeping the server’s details', (code, message, words) => {
-    expect(runError(code, message, undefined).message).toBe(words)
+    expect(runError(code, message, {}).message).toBe(words)
   })
 
   it('offers no fix for a failure that is not running out of memory', () => {
-    expect(runError('lora', 'bad.safetensors: no such file', 'gpu')).toMatchObject({ code: 'lora', fixes: [] })
+    expect(runError('lora', 'bad.safetensors: no such file', { placed: 'gpu' })).toMatchObject({ code: 'lora', fixes: [] })
+  })
+
+  it('fails a video too large for the GPU however placed as out of memory, saying what it needs, with no vram mode', () => {
+    // What the server answered on an A6000 simulating a 16 GB card.
+    const data = { needed: 24738472924, total: 16966462122, width: 848, height: 480, frames: 121 }
+    expect(runError('too_large', 'needs about 23 GB of GPU memory', data)).toMatchObject({
+      message: '这个模型在 848×480、121 帧时需要约 23 GB 显存，这块显卡只有 16 GB',
+      code: 'out_of_memory',
+      fixes: [],
+    })
+  })
+
+  it.each([
+    [22.49, 22],
+    [22.5, 23],
+    [23.04, 23],
+    [23.5, 24],
+    [24.5, 25],
+  ])('says a video that needs %f GiB needs %i GB, as the server does', (gib, gb) => {
+    const data = { needed: Math.round(gib * 2 ** 30), total: 16 * 2 ** 30, width: 848, height: 480, frames: 121 }
+    expect(runError('too_large', '', data).message).toContain(`约 ${gb} GB 显存`)
+    expect(serverRefusal(data)).toContain(`about ${gb} GB of GPU memory`)
   })
 })
 

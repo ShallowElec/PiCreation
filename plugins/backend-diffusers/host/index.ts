@@ -257,7 +257,7 @@ class DiffusersBackend implements Backend {
       return made
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      throw error instanceof ServerError ? runError(error.code, error.message, error.data['placed']) : error
+      throw error instanceof ServerError ? runError(error.code, error.message, error.data) : error
     } finally {
       signal.removeEventListener('abort', cancel)
     }
