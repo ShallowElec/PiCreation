@@ -1,0 +1,68 @@
+/**
+ * One view of a place and, while the next takes its place, the one it leaves, moving as the camera would: a view after
+ * the one shown comes up from below and one before it from above, while a view deeper in, such as a plugin's own page
+ * under 插件's list, comes in from the right and goes back out that way. Without motion, or when told to `jump`, the
+ * next view simply shows.
+ */
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import { duration } from '../motion'
+
+/** How long, in ms, the slide from one view to another takes: a camera move down, up or across the place. */
+const PAGE_MS = 360
+
+/** Where a view lies in its place: how deep it is, and, among the views as deep, its order. */
+interface Spot {
+  depth: number
+  order: number
+}
+
+export function Slide({
+  view,
+  spot,
+  jump = false,
+  children,
+}: {
+  /** The view to show, by a name that stays the same while it is the same view. */
+  view: string
+  /** Where a view lies; none for one that is gone, which gives way without moving. */
+  spot(view: string): Spot | undefined
+  /** Show the next view without moving, as for a search's result. */
+  jump?: boolean
+  children(view: string): ReactNode
+}) {
+  const ms = duration('place', PAGE_MS)
+  const [shown, setShown] = useState(view)
+  const [leaving, setLeaving] = useState<{ view: string; across: boolean; toward: 1 | -1 } | null>(null)
+  if (view !== shown) {
+    const from = spot(shown)
+    const to = spot(view)
+    setShown(view)
+    if (!from || !to || !ms || jump) setLeaving(null)
+    else {
+      const across = from.depth !== to.depth
+      setLeaving({ view: shown, across, toward: (across ? to.depth > from.depth : to.order > from.order) ? 1 : -1 })
+    }
+  }
+  const slide = leaving ? (leaving.across ? ' sliding across' : ' sliding') : ''
+  return (
+    <div
+      className={`place-pages${slide}`}
+      style={leaving ? ({ '--slide-ms': `${ms}ms`, '--toward': leaving.toward } as CSSProperties) : undefined}
+    >
+      {/* By key, so the view that leaves is the one that was shown, not drawn again from its start. */}
+      {leaving && (
+        <div
+          key={leaving.view}
+          className="place-page leaving"
+          inert
+          onAnimationEnd={(e) => e.target === e.currentTarget && setLeaving(null)}
+        >
+          {children(leaving.view)}
+        </div>
+      )}
+      <div key={view} className="place-page">
+        {children(view)}
+      </div>
+    </div>
+  )
+}

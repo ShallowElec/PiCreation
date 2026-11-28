@@ -3390,8 +3390,9 @@ input.number {
 }
 
 /* From one section to another the camera moves down or up the place by its height: the section shown leaves one way
-   as the next arrives from the other, the place clipping both until they settle. */
-.place.sliding {
+   as the next arrives from the other, the place clipping both until they settle. Into a page deeper in, such as a
+   plugin's own, and back out, it moves across by the window's width instead (places/Slide.tsx). */
+.place:has(.place-pages.sliding) {
   overflow: hidden;
 }
 
@@ -3419,6 +3420,26 @@ input.number {
 @keyframes place-page-out {
   to {
     translate: 0 calc(var(--toward) * -100dvh);
+  }
+}
+
+.place-pages.sliding.across > .place-page {
+  animation-name: place-page-across-in;
+}
+
+.place-pages.sliding.across > .place-page.leaving {
+  animation-name: place-page-across-out;
+}
+
+@keyframes place-page-across-in {
+  from {
+    translate: calc(var(--toward) * 100dvw) 0;
+  }
+}
+
+@keyframes place-page-across-out {
+  to {
+    translate: calc(var(--toward) * -100dvw) 0;
   }
 }
 
@@ -4233,26 +4254,42 @@ input.number {
   margin-top: 6px;
 }
 
-/* A plugin: name, state and its actions on the left, on/off at the right, its settings unfolded under it. */
+/* A plugin in a list: what it is, and why it does not run as it should, which opens its page; what can be done about
+   it, its state and its switch at the right, wrapping under it where the row is narrow. */
 .plugin {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 12px 24px;
 }
 
 .plugin.off .library-name {
   color: var(--sr-t3);
 }
 
-.plugin-head {
+.plugin-open {
+  flex: 1 1 18em;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 32px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
 }
 
-.plugin-head .links {
-  margin-top: 4px;
+.plugin-open small {
+  color: var(--sr-t4);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.plugin-open small.bad {
+  color: var(--sr-err);
+}
+
+.plugin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* What a plugin reaches, beside its name: quiet icons, each saying what on hover. */
@@ -4278,15 +4315,85 @@ input.number {
   height: 14px;
 }
 
+/* Where there is room, each thing a plugin reaches or brings is a chip; a capability's reason shows on hover. */
+.cap-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cap-chip {
+  position: relative;
+  display: inline-flex;
+}
+
 /* What an update asks for beyond what the user allowed, before they take it. */
-.library-text small.caps-added {
+.caps-added {
   color: var(--sr-warn);
 }
 
-.plugin-settings {
-  margin: 8px -22px -14px;
-  padding: 4px 0 6px;
-  background: oklch(0.975 0.014 85 / 0.02);
+/* 插件: its tabs under the place's heading, then the tab's lists. */
+.plugins-place [role='tabpanel'] > .settings-group:first-child {
+  margin-top: 20px;
+}
+
+/* A page inside 插件 goes back to the lists from its top left, above its heading. */
+.place-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 18px;
+}
+
+.place-up svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A plugin's page: its name with its state and version as chips, why it does not run as it should and what can be done
+   about it, and its switch at the right. */
+.plugin-page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.plugin-page-title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.plugin-page-title h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.plugin-page-title small {
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.plugin-page-title small.bad {
+  color: var(--sr-err);
+}
+
+.plugin-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sr-t3);
+  font-size: 13.5px;
+}
+
+/* A part of a plugin's page that is not a row of settings, such as its capabilities or its own component. */
+.plugin-part {
+  padding: 16px 22px;
 }
 
 /* A shortcut: the keys, each alternative as its own cap. */

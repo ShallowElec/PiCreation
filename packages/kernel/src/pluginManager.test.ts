@@ -22,7 +22,7 @@ import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import { RequestFolders } from './requestFolders'
 import type { SecretStore, Secrets } from './secrets'
-import type { PluginEvent } from './shared/api'
+import type { PluginEvent, Plugins } from './shared/api'
 import { DEFAULT_NET } from './shared/prefs'
 import { Workspace } from './workspace'
 
@@ -562,6 +562,14 @@ export function activate(context) {
         ['test.ui', 'b', 'last'],
       ])
     })
+  })
+
+  it('saving a plugin’s setting tells the pages its new value', async () => {
+    const told: Plugins[] = []
+    const { plugins } = await start({ picks: PICKS }, { changed: (info) => told.push(info) })
+    await plugins.saveSetting('test.picks', 'workflows', [join(dir, 'flows')])
+    const picks = told.at(-1)?.plugins.find((p) => p.id === 'test.picks')
+    expect(picks?.settings).toMatchObject([{ key: 'workflows', value: [join(dir, 'flows')] }])
   })
 
   describe('paths picked in a plugin’s own settings, under enforce', () => {

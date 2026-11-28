@@ -111,7 +111,7 @@ async function openExternalAgents(window: Page) {
   await window.getByRole('button', { name: '菜单' }).click()
   await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
   const card = window.getByRole('region', { name: '插件' })
-  await card.locator('nav').getByRole('button', { name: '外部 Agent', exact: true }).click()
+  await card.getByRole('button', { name: '外部 Agent', exact: true }).click()
   return card
 }
 

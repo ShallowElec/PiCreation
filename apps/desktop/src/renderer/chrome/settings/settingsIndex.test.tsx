@@ -88,10 +88,10 @@ it.each<[string, string, string, Where]>([
   ],
   ['what moved to another place, by a backend plugin it holds', 'nebula', '引擎与平台', { place: 'engines', section: 'engine' }],
   [
-    'a plugin’s own credential, which opens the plugin',
+    'a plugin’s own credential, which opens the plugin’s page at it',
     'API 密钥',
     'Flux 云端',
-    { place: 'plugins', section: 'plugins', plugin: 'acme.flux' },
+    { place: 'plugins', section: 'plugins', plugin: 'acme.flux', setting: 'plugin:acme.flux.apiKey' },
   ],
   [
     'a backend plugin’s credential, which opens its card in 引擎与平台',
