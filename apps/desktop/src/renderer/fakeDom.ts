@@ -127,7 +127,7 @@ export function mount(first: ReactNode) {
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   /** The attributes of each element brought into view so far, and how often it was. */
-  const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ ...n.attrs, times: n.scrolledIntoView }] : []))
+  const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
   return { show, said, text, click, fire, settle, scrolled }
 }
