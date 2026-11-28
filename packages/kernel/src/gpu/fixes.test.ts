@@ -54,9 +54,9 @@ const GPU: GpuState = {
     { plugin: 'picreation.backend-moss', name: 'MOSS', bytes: 256 * 2 ** 20, busy: false },
   ],
   others: [
-    { pid: 10, name: '/usr/bin/blender', bytes: 2 * GiB },
-    { pid: 11, name: '/usr/lib/Xorg', bytes: 300 * 2 ** 20 },
-    { pid: 12, name: 'C:\\Games\\game.exe' },
+    { pid: 10, name: 'blender', bytes: 2 * GiB },
+    { pid: 11, name: 'Xorg', bytes: 300 * 2 ** 20 },
+    { pid: 12, name: 'game.exe' },
   ],
   pressure: 'high',
 }

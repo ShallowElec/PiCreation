@@ -20,8 +20,8 @@ const GPU: GpuState = {
     { plugin: 'backend-diffusers', name: 'Diffusers', bytes: 2 * GiB, busy: false },
   ],
   others: [
-    { pid: 812, name: '/usr/bin/blender', bytes: 3 * GiB },
-    { pid: 977, name: 'C:\\Program Files\\Krita\\krita.exe' },
+    { pid: 812, name: 'blender', bytes: 3 * GiB },
+    { pid: 977, name: 'krita.exe' },
   ],
   pressure: 'ok',
 }
@@ -45,18 +45,8 @@ it.each([
   expect(found.reduce((a, b) => a + b, 0)).toBeCloseTo(100)
 })
 
-it('the other programs are named without their folders', () => {
+it('the other programs are named with what each holds, where the driver says', () => {
   expect(renderToStaticMarkup(<GpuPanel gpu={GPU} />)).toContain('blender 3.0 GB、krita.exe')
-})
-
-it.each([
-  // On Linux the driver gives the whole command line; a browser's arguments hold folders of their own.
-  ['/opt/google/chrome/chrome --type=gpu-process --user-data-dir=/home/someone/.config/chrome --field-trial-handle=3,i,1', 'chrome'],
-  ['python3 /home/someone/ComfyUI/main.py --listen 0.0.0.0', 'python3'],
-  ['C:\\Program Files\\Krita\\krita.exe', 'krita.exe'],
-])('another program is named by its program alone, never its arguments (%s)', (started, name) => {
-  const html = renderToStaticMarkup(<GpuPanel gpu={{ ...GPU, others: [{ pid: 1, name: started }] }} />)
-  expect(html).toContain(`<small>${name}</small>`)
 })
 
 /** The `onClick` of every element in `node` labelled `label`, in order. */

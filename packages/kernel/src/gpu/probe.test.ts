@@ -127,8 +127,19 @@ describe('probeProcesses', () => {
   it('reads each program’s memory, undefined where the driver does not attribute it', async () => {
     const m = machine({ [APPS]: '4242, /usr/bin/python3, 9000, GPU-a1\n77, C:\\Program Files\\Blender\\blender.exe, [N/A], GPU-a1\n' })
     expect(await probeProcesses(m)).toEqual([
-      { pid: 4242, name: '/usr/bin/python3', device: 'GPU-a1', bytes: 9000 * MIB },
-      { pid: 77, name: 'C:\\Program Files\\Blender\\blender.exe', device: 'GPU-a1' },
+      { pid: 4242, name: 'python3', device: 'GPU-a1', bytes: 9000 * MIB },
+      { pid: 77, name: 'blender.exe', device: 'GPU-a1' },
+    ])
+  })
+
+  it.each([
+    // On Linux the driver gives the whole command line, commas and all; a browser's arguments hold folders of their own.
+    ['/opt/google/chrome/chrome --type=gpu-process --user-data-dir=/home/someone/.config/chrome --field-trial-handle=3,i,1', 'chrome'],
+    ['python3 /home/someone/ComfyUI/main.py --listen 0.0.0.0', 'python3'],
+    ['C:\\Program Files\\Krita\\krita.exe', 'krita.exe'],
+  ])('names a program by the program alone, never its folder or arguments (%s)', async (started, name) => {
+    expect(await probeProcesses(machine({ [APPS]: `1, ${started}, 512, GPU-a1\n` }))).toEqual([
+      { pid: 1, name, device: 'GPU-a1', bytes: 512 * MIB },
     ])
   })
 })

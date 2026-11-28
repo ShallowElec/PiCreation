@@ -10,6 +10,7 @@ import type { Machine } from '../runtimes'
 /** A program holding GPU memory, as nvidia-smi attributes it. */
 export interface GpuProcess {
   pid: number
+  /** The program alone, without its folder or arguments. */
   name: string
   /** The device's uuid. */
   device?: string
@@ -71,13 +72,33 @@ export async function probeGpus(m: Machine): Promise<GpuDevice[]> {
   })
 }
 
+/**
+ * A program's name, from what the driver says started it: the path of its executable on Windows, its whole command line
+ * on Linux. The folder and the arguments go before the name leaves the kernel: a browser's arguments run past a
+ * thousand characters, tell the user nothing and may be private.
+ */
+function programName(started: string): string {
+  const text = started.trim()
+  // A Windows path may hold spaces, so it ends at its extension rather than at the first space.
+  const executable = /^.*?\.exe\b/i.exec(text)?.[0] ?? text.split(/\s/, 1)[0] ?? text
+  return executable.split(/[\\/]/).pop() || executable
+}
+
 /** The programs holding memory on NVIDIA GPUs; [] without any, the tool or a driver. */
 export async function probeProcesses(m: Machine): Promise<GpuProcess[]> {
   if (m.platform === 'darwin') return []
   const found = await rows(m, '--query-compute-apps=pid,process_name,used_memory,gpu_uuid')
-  return (found ?? []).map(([pid, name, used, device]) => {
+  return (found ?? []).map(([pid, ...fields]) => {
+    // nvidia-smi does not quote its fields, and a command line may hold commas: the name is all between the pid and the
+    // last two fields.
+    const [used, device] = fields.splice(-2)
     const held = bytes(used)
-    return { pid: Number(pid), name: name ?? '', ...(device ? { device } : {}), ...(held !== undefined ? { bytes: held } : {}) }
+    return {
+      pid: Number(pid),
+      name: programName(fields.join(',')),
+      ...(device ? { device } : {}),
+      ...(held !== undefined ? { bytes: held } : {}),
+    }
   })
 }
 
