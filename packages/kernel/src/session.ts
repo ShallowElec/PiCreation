@@ -55,8 +55,8 @@ function spentOn(results: Result[]): Cost | undefined {
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job before it runs, whether a model
  * has a price, the edit steps the plugins contribute, an engine task to run, the recipe a new picture would get, which
- * edits of an imported picture draw with, what a job's results record as made by, if that is still known, what a job
- * would be sent as, and how a picture's recipe is written into its file.
+ * edits of an imported picture draw with, what a job's results record as made by, if that is still known, that they were
+ * kept, what a job would be sent as, and how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
@@ -68,6 +68,8 @@ export interface SessionBackends {
   task(call: TaskCall, dir: string): Promise<Made>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
+  /** A request of `job` made results the session kept, so the models it ran with were used now. */
+  used(job: Job): void
   pipeline(
     job: Job,
     assetPath: (asset: string) => string | null,
@@ -455,6 +457,7 @@ export class Session {
         },
       })
     }
+    this.#backends.used(job)
     return results
   }
 

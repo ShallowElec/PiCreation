@@ -81,7 +81,9 @@ describe('classifyFile', () => {
     ['a T5 text encoder', ['encoder.block.0.layer.0.SelfAttention.q.weight'], 'text-encoder', 't5'],
     ['something else', ['some.weight'], 'other', undefined],
   ])('tells %s by its tensor names', async (_, names, kind, architecture) => {
-    expect(await classifyFile(await safetensors('m.safetensors', names), [], APP)).toEqual({
+    // Which parts a model's file holds is a test of its own.
+    const { lacks: _parts, ...found } = (await classifyFile(await safetensors('m.safetensors', names), [], APP))!
+    expect(found).toEqual({
       kind,
       ...(architecture ? { architecture } : {}),
       format: 'safetensors',
@@ -154,14 +156,15 @@ describe('classifyFolder', () => {
     ['StableDiffusionXLPipeline', 'model', 'sdxl'],
     ['StableDiffusionPipeline', 'model', 'sd1'],
   ])('tells a diffusers folder of %s by its pipeline', async (pipeline, kind, architecture) => {
-    expect(await classifyFolder(await diffusers(pipeline), ['model_index.json'], [], APP)).toEqual({ kind, architecture })
+    const { lacks: _parts, ...found } = (await classifyFolder(await diffusers(pipeline), ['model_index.json'], [], APP))!
+    expect(found).toEqual({ kind, architecture })
   })
 
   it('reads a model_index.json no further than its first 64 KiB', async () => {
     const folder = join(dir, 'huge')
     await mkdir(folder)
     await writeFile(join(folder, 'model_index.json'), `{${' '.repeat(64 * 2 ** 10)}"_class_name": "StableDiffusionXLPipeline"}`)
-    expect(await classifyFolder(folder, ['model_index.json'], [], APP)).toEqual({ kind: 'model' })
+    expect(await classifyFolder(folder, ['model_index.json', 'vae', 'text_encoder'], [], APP)).toEqual({ kind: 'model' })
   })
 
   it('tries a family from a plugin after the built-ins and before the family it names', async () => {
@@ -170,13 +173,24 @@ describe('classifyFolder', () => {
       { id: 'flux-fill', name: 'Flux Fill', kind: 'image', diffusersClass: 'FluxFill' },
       { id: 'wan-vace', name: 'Wan VACE', kind: 'video', diffusersClass: 'WanVACE', before: 'wan' },
     ])
-    expect(await classifyFolder(await diffusers('FluxFillPipeline'), ['model_index.json'], [], families)).toEqual({
+    const parts = ['model_index.json', 'vae', 'text_encoder', 'text_encoder_2']
+    expect(await classifyFolder(await diffusers('FluxFillPipeline'), parts, [], families)).toEqual({
       kind: 'model',
       architecture: 'flux',
     })
-    expect(await classifyFolder(await diffusers('WanVACEPipeline'), ['model_index.json'], [], families)).toEqual({
+    expect(await classifyFolder(await diffusers('WanVACEPipeline'), parts, [], families)).toEqual({
       kind: 'video',
       architecture: 'wan-vace',
+    })
+  })
+
+  it('says nothing of what a model of a plugin’s family lacks, whose parts the app does not know where to look for', async () => {
+    const families = familyOrder([{ id: 'moss', name: 'MOSS', kind: 'image', diffusersClass: 'Moss', signature: ['moss_blocks'] }])
+    const file = await safetensors('moss.safetensors', ['moss_blocks.0.weight'])
+    expect(await classifyFile(file, [], families)).toEqual({ kind: 'model', architecture: 'moss', format: 'safetensors' })
+    expect(await classifyFolder(await diffusers('MossPipeline'), ['model_index.json'], [], families)).toEqual({
+      kind: 'model',
+      architecture: 'moss',
     })
   })
 })

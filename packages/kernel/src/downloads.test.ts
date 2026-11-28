@@ -275,6 +275,20 @@ describe('Downloads', () => {
     expect(queue.pending(folder)).toBe(false)
   })
 
+  it('counts the files still to come into a folder as one model each, a model folder’s files as one', async () => {
+    const { queue } = await open()
+    queue.limit(0)
+    const folder = join(dir, 'models/pipe')
+    queue.add('test', { ...request('models/pipe/index.json'), folder })
+    queue.add('test', { ...request('models/pipe/unet.safetensors'), folder, model: { kind: 'model' } })
+    queue.add('test', request('models/film.safetensors'))
+    queue.add('test', request('elsewhere.safetensors'))
+    expect(queue.incoming(join(dir, 'models'))).toEqual([
+      { path: folder, name: 'models/pipe/index.json', kind: 'model', bytes: 0, size: 2 * content.length },
+      { path: join(dir, 'models/film.safetensors'), name: 'models/film.safetensors', bytes: 0, size: content.length },
+    ])
+  })
+
   it('has saved a download cancelled while the queue closes by the time close resolves', async () => {
     const first = await open()
     first.queue.limit(0)

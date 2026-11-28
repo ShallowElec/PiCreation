@@ -378,6 +378,36 @@ describe('Backends', () => {
     })
   })
 
+  it('names what a job runs with: its files on this machine, or a platform’s model by its id in the 模型库', () => {
+    const backends = new Backends(
+      'local',
+      () => [],
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach(
+      [
+        { id: 'local', name: '本地', plugin: 'p', version: '1.0.0' },
+        { id: 'cloud', name: '云端', plugin: 'q', version: '1.0.0' },
+      ],
+      {} as BackendCalls,
+    )
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    backends.catalog('local', {
+      ...empty,
+      ready: true,
+      models: [{ id: 'sdxl', name: 'SDXL', tiers: [], file: '/m/sdxl.safetensors' }],
+      loras: [{ id: 'detail', name: '细节', file: '/m/detail.safetensors' }],
+    })
+    backends.catalog('cloud', { ...empty, ready: true, cloud: true, models: [{ id: 'seedream', name: 'Seedream', tiers: [] }] })
+    expect(backends.uses(job([], { model: 'sdxl', loras: [{ id: 'detail', strength: 1 }] }))).toEqual({
+      files: ['/m/sdxl.safetensors', '/m/detail.safetensors'],
+      ids: [],
+    })
+    expect(backends.uses(job([], { model: 'seedream' }))).toEqual({ files: [], ids: ['cloud:cloud:seedream'] })
+  })
+
   it('shows a page what a job would send with no path or credential of the kernel’s machine, in the request or the backend’s own form of it', async () => {
     const workflow = 'workflow:/home/me/flows/flux.json'
     const backends = new Backends(

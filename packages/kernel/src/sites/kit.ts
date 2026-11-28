@@ -25,7 +25,7 @@ import type {
 } from '@picreation/plugin-api'
 import { first, render, select, TABLES } from '@picreation/provider-kit/template'
 import { z } from 'zod'
-import { kindSchema } from '../modelLibrary'
+import { kindSchema } from '../shared/models'
 import { MODEL_FORMATS } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import {
