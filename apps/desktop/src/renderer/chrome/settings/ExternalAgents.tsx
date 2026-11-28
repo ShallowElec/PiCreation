@@ -16,6 +16,7 @@ import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { toast } from '../../toast'
+import { Chip } from '../../ui/labels'
 import { httpConfig, stdioConfig } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
 import { whenOf } from './Remote'
@@ -66,7 +67,7 @@ export function ExternalAgents() {
                 <div className="library-text">
                   <span className="library-name">
                     {t.name}
-                    <span className="badge">{grantOf(t)}</span>
+                    <Chip>{grantOf(t)}</Chip>
                   </span>
                   <small>{whenOf(t, Date.now())}</small>
                 </div>

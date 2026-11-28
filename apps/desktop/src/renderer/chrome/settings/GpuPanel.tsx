@@ -4,6 +4,7 @@ import type { GpuState } from '@picreation/kernel/shared/api'
 import { gb, programName } from '@picreation/kernel/shared/gpu'
 import * as act from '../../actions'
 import { IconButton, Sweep } from '../../icons'
+import { Status } from '../../ui/labels'
 import { Group } from './primitives'
 
 type Device = GpuState['devices'][number]
@@ -94,7 +95,7 @@ export function GpuPanel({ gpu }: { gpu: GpuState }) {
               <span className="library-name">
                 <span className="gpu-swatch ours" style={tone(i)} />
                 {h.name}
-                {h.busy && <span className="badge on">正在使用</span>}
+                {h.busy && <Status tone="ok">正在使用</Status>}
               </span>
               <small>占用 {gb(h.bytes)}</small>
             </div>

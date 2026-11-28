@@ -14,6 +14,7 @@ import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { pickPath, shell } from '../../shell'
 import { toast } from '../../toast'
+import { Chip } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Foot, Group, ON_OFF, Row } from './primitives'
 
@@ -165,7 +166,7 @@ function RemoteSettings({ security }: { security: Security }) {
                 <div className="library-text">
                   <span className="library-name">
                     {d.name}
-                    <span className="badge">{roleOf(d)}</span>
+                    <Chip>{roleOf(d)}</Chip>
                   </span>
                   <small>{whenOf(d, Date.now())}</small>
                 </div>

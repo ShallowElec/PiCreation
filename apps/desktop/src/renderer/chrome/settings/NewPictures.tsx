@@ -6,6 +6,7 @@ import { Choice } from '../../canvas/controls'
 import { needsText, tierName } from '../../labels'
 import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
+import { Chip } from '../../ui/labels'
 import { Group, Row } from './primitives'
 
 const SIZES: [number, number][] = [
@@ -44,7 +45,7 @@ export function NewPictures({ store }: { store: Store }) {
             detail={
               (b.cloud || b.missing) && (
                 <span className="links">
-                  {b.cloud && <span className="badge">云端</span>}
+                  {b.cloud && <Chip>云端</Chip>}
                   {b.missing && (
                     <button className="link" onClick={() => store.set({ place: placeAt('plugins', b.plugin) })}>
                       {needsText(b.missing)}

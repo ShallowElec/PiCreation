@@ -32,6 +32,7 @@ import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
 import { SettingsText } from './settings/sections'
+import { Meter } from '../ui/meters'
 
 export type DeliveryKind = 'export' | 'sheet' | 'share'
 
@@ -354,9 +355,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             <span>
               正在导出 {state.done}/{state.total}
             </span>
-            <span className="library-bar">
-              <span style={{ width: `${(state.done / state.total) * 100}%` }} />
-            </span>
+            <Meter value={state.done} max={state.total} progress />
           </div>
         )
       )}

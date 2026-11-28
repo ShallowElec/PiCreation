@@ -1,5 +1,6 @@
 import '@picreation/starry/tokens.css'
 import './shell.css'
+import './ui/ui.css'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Canvas } from './canvas/Canvas'

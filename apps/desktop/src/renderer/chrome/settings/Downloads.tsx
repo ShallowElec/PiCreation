@@ -5,6 +5,7 @@ import { Choice } from '../../canvas/controls'
 import { Again, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
+import { Meter } from '../../ui/meters'
 import { bytes, Foot, Group, Row } from './primitives'
 
 const DOWNLOAD_STATE: Record<DownloadState, string> = {
@@ -44,11 +45,7 @@ export function DownloadRow({ d }: { d: DownloadInfo }) {
       <div className="library-text">
         <span className="library-name">{d.name}</span>
         <small>{said}</small>
-        {(running || d.state === 'paused') && (
-          <span className="library-bar">
-            <span style={{ width: `${fraction * 100}%` }} />
-          </span>
-        )}
+        {(running || d.state === 'paused') && <Meter value={fraction} progress />}
       </div>
       <span className="links">
         {(running || d.state === 'queued') && (

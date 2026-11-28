@@ -4,6 +4,7 @@ import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Again, Close, Download, IconButton, Trash, Undo } from '../../icons'
 import { Group } from './primitives'
+import { Meter } from '../../ui/meters'
 
 function said(env: EnvInfo): string {
   switch (env.state) {
@@ -39,11 +40,7 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string }) {
         <span className="library-name">{env.name}</span>
         <small>{[plugin, env.note].filter(Boolean).join(' · ')}</small>
         <small className={state === 'failed' ? 'bad' : ''}>{said(env)}</small>
-        {state === 'installing' && (
-          <span className="library-bar">
-            <span style={{ width: `${(env.progress?.fraction ?? 0) * 100}%` }} />
-          </span>
-        )}
+        {state === 'installing' && <Meter value={env.progress?.fraction ?? 0} progress />}
       </div>
       <span className="links">
         {state === 'absent' && button('安装', <Download />, act.envs.install)}

@@ -6,6 +6,8 @@ import { Choice } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
+import { SearchField } from '../../ui/inputs'
+import { Chip } from '../../ui/labels'
 import { LibraryRow } from './libraryRow'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Foot, Group, Row } from './primitives'
@@ -67,13 +69,7 @@ export function Models({ store }: { store: Store }) {
     <>
       {models.length > 0 && (
         <div className="model-filter">
-          <input
-            type="search"
-            placeholder="搜索名称、路径或触发词"
-            aria-label="搜索模型"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <SearchField label="搜索模型" placeholder="搜索名称、路径或触发词" value={query} onChange={setQuery} />
           {present.length > 1 && (
             <Choice
               value={kind}
@@ -125,7 +121,7 @@ export function Models({ store }: { store: Store }) {
             <li key={f.path} className="library-item">
               <div className="library-text">
                 <span className="library-name">
-                  {f.own ? <span className="badge on">应用下载</span> : f.tool && <span className="badge">{f.tool}</span>}
+                  {f.own ? <Chip tone="accent">应用下载</Chip> : f.tool && <Chip>{f.tool}</Chip>}
                   <span className="path">{f.path}</span>
                 </span>
                 <small className={f.problem ? 'bad' : ''}>{f.problem ?? (f.count === undefined ? '正在扫描…' : `${f.count} 个模型`)}</small>
@@ -148,7 +144,7 @@ export function Models({ store }: { store: Store }) {
             <li key={f.path} className="library-item found-folder">
               <div className="library-text">
                 <span className="library-name">
-                  <span className="badge">{f.tool}</span>
+                  <Chip>{f.tool}</Chip>
                   <span className="path">{f.path}</span>
                 </span>
                 <small>在本机发现，尚未共用</small>
@@ -199,8 +195,8 @@ function ModelRow({ model, update, imported }: { model: ModelEntry; update: Mode
       <div className="library-text">
         <span className="library-name">
           {card.name}
-          {model.architecture && <span className="badge">{FAMILIES[model.architecture] ?? model.architecture}</span>}
-          {format && <span className="badge">{format}</span>}
+          {model.architecture && <Chip>{FAMILIES[model.architecture] ?? model.architecture}</Chip>}
+          {format && <Chip>{format}</Chip>}
         </span>
         <small>
           {[

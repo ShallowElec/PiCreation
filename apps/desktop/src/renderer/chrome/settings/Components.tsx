@@ -2,6 +2,7 @@ import type { ComponentInfo } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
+import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { bytes, Foot, Group } from './primitives'
@@ -35,11 +36,7 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
         <small>{c.purpose}</small>
         {c.licence && <small>{c.licence}</small>}
         <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
-        {c.state === 'downloading' && (
-          <span className="library-bar">
-            <span style={{ width: `${(progress?.fraction ?? 0) * 100}%` }} />
-          </span>
-        )}
+        {c.state === 'downloading' && <Meter value={progress?.fraction ?? 0} progress />}
       </div>
       <span className="links">
         {c.link && c.state === 'unavailable' && (

@@ -40,6 +40,7 @@ import { costText, MOD } from '../labels'
 import { useKeymap, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { useToasts } from '../toast'
+import { Meter } from '../ui/meters'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
 import { ImportNotice } from './ImportNotice'
@@ -415,7 +416,7 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
               {p?.name ?? '?'}
             </button>
             <span className={r.state === 'failed' ? 'bad' : 'quiet'}>{text}</span>
-            {r.state === 'running' && <progress value={r.progress} />}
+            {r.state === 'running' && <Meter value={r.progress} progress />}
             {mayRun &&
               (r.state === 'failed' ? (
                 <button onClick={() => void act.run(store, [r.node])}>重试</button>

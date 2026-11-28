@@ -1,6 +1,8 @@
 /** The row an engine build, model file or node pack the backend offers appears as, alike in Engine and in Models. */
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { Chip, Status } from '../../ui/labels'
+import { Meter } from '../../ui/meters'
 import { bytes } from './primitives'
 
 const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
@@ -28,8 +30,8 @@ export function LibraryRow({ item }: { item: LibraryItem }) {
       <div className="library-text">
         <span className="library-name">
           {item.name}
-          {item.active && <span className="badge on">使用中</span>}
-          {item.recommended && !item.active && <span className="badge">推荐</span>}
+          {item.active && <Status tone="ok">使用中</Status>}
+          {item.recommended && !item.active && <Chip>推荐</Chip>}
         </span>
         <small>
           {item.state === 'downloading' && progress
@@ -44,11 +46,7 @@ export function LibraryRow({ item }: { item: LibraryItem }) {
               ? [states.failed, item.problem].filter(Boolean).join('：')
               : [states[item.state], item.note, bytes(item.size)].filter(Boolean).join(' · ')}
         </small>
-        {item.state === 'downloading' && !pack && (
-          <span className="library-bar">
-            <span style={{ width: `${(progress?.fraction ?? 0) * 100}%` }} />
-          </span>
-        )}
+        {item.state === 'downloading' && !pack && <Meter value={progress?.fraction ?? 0} progress />}
       </div>
       <span className="links">
         {item.state === 'available' && (

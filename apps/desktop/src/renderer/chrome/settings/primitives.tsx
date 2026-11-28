@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { Preferences } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
+import { Card } from '../../ui/labels'
 
 /** A titled group of settings or of list items, on one quiet field of tone. */
 export function Group({ title, note, children }: { title?: string; note?: string | undefined; children: ReactNode }) {
@@ -10,7 +11,7 @@ export function Group({ title, note, children }: { title?: string; note?: string
     <section className="settings-group">
       {title && <h3>{title}</h3>}
       {note && <p>{note}</p>}
-      <div className="settings-group-body">{children}</div>
+      <Card className="settings-group-body">{children}</Card>
     </section>
   )
 }

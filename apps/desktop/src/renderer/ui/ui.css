@@ -1,0 +1,312 @@
+/*
+ * The shared control kit (ui/*.tsx). Each tone sets three colours that its control picks from: words, the soft ground
+ * under them, and the solid fill of a dot or a bar.
+ */
+:root {
+  /* A video's mark: pictures carry no colour of their own in the chrome, so a second kind of work needs one hue. */
+  --ui-video: oklch(0.83 0.06 280);
+  --ui-video-soft: oklch(0.26 0.03 280);
+}
+
+.ui-neutral {
+  --ui-fg: var(--sr-t3);
+  --ui-bg: oklch(0.975 0.014 85 / 0.08);
+  --ui-fill: var(--sr-t4);
+}
+
+.ui-ok {
+  --ui-fg: var(--sr-ok);
+  --ui-bg: var(--sr-ok-soft);
+  --ui-fill: var(--sr-ok);
+}
+
+.ui-warn {
+  --ui-fg: var(--sr-warn);
+  --ui-bg: var(--sr-warn-soft);
+  --ui-fill: var(--sr-warn);
+}
+
+.ui-danger {
+  --ui-fg: var(--sr-err);
+  --ui-bg: var(--sr-err-soft);
+  --ui-fill: var(--sr-err);
+}
+
+.ui-info {
+  --ui-fg: var(--sr-info);
+  --ui-bg: var(--sr-info-soft);
+  --ui-fill: var(--sr-info);
+}
+
+.ui-video {
+  --ui-fg: var(--ui-video);
+  --ui-bg: var(--ui-video-soft);
+  --ui-fill: var(--ui-video);
+}
+
+.ui-accent {
+  --ui-fg: var(--sr-star);
+  --ui-bg: oklch(0.975 0.014 85 / 0.16);
+  --ui-fill: var(--sr-star);
+}
+
+.ui-mono {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- labels ---- */
+
+.ui-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--ui-bg);
+  color: var(--ui-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.ui-chip svg {
+  width: 12px;
+  height: 12px;
+}
+
+button.ui-chip {
+  padding: 4px 10px;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+button.ui-chip:hover {
+  color: var(--sr-t1);
+}
+
+button.ui-chip[aria-pressed='true'] {
+  background: oklch(0.975 0.014 85 / 0.16);
+  color: var(--sr-t1);
+}
+
+.ui-status {
+  gap: 6px;
+  color: var(--sr-t2);
+}
+
+.ui-dot {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-fill);
+}
+
+.ui-count {
+  flex: none;
+  align-self: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ui-fill);
+  color: var(--sr-star-ink);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-count.ui-neutral {
+  background: oklch(0.975 0.014 85 / 0.12);
+  color: var(--sr-t2);
+}
+
+.ui-stat {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ui-stat-label {
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
+.ui-stat-value {
+  color: var(--sr-t1);
+  font-size: 14px;
+}
+
+.ui-card {
+  border-radius: 16px;
+  background: oklch(0.975 0.014 85 / 0.028);
+}
+
+/* ---- bars ---- */
+
+.ui-meter,
+.ui-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ui-meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
+.ui-meter-track {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  background: oklch(0.975 0.014 85 / 0.08);
+  overflow: hidden;
+}
+
+.ui-meter-fill {
+  flex: none;
+  height: 100%;
+  background: var(--ui-fill);
+  transition: width var(--sr-medium) linear;
+}
+
+.ui-progress-bar {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+}
+
+.ui-progress-part {
+  display: flex;
+  flex-shrink: 1;
+  flex-basis: 0;
+  min-width: 0;
+  border-radius: 3px;
+  background: oklch(0.975 0.014 85 / 0.08);
+  overflow: hidden;
+}
+
+.ui-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.ui-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---- controls ---- */
+
+.ui-switch {
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--sr-s4);
+  transition: background var(--sr-quick);
+}
+
+.ui-switch[aria-checked='true'] {
+  background: var(--sr-star);
+}
+
+.ui-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--sr-t1);
+  transition:
+    transform var(--sr-quick) var(--sr-drift),
+    background var(--sr-quick);
+}
+
+.ui-switch[aria-checked='true'] .ui-switch-thumb {
+  transform: translateX(18px);
+  background: var(--sr-star-ink);
+}
+
+.ui-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 16em;
+  max-width: 24em;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: oklch(0.975 0.014 85 / 0.06);
+  color: var(--sr-t3);
+  transition: background var(--sr-quick);
+}
+
+.ui-search:focus-within {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+.ui-search svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.ui-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--sr-t1);
+  font-size: 13.5px;
+  user-select: text;
+}
+
+.ui-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.ui-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  color: var(--sr-t3);
+  font-size: 14px;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.ui-tabs > button:hover {
+  color: var(--sr-t1);
+}
+
+.ui-tabs > button[aria-selected='true'] {
+  background: oklch(0.975 0.014 85 / 0.12);
+  color: var(--sr-t1);
+}
+
+:root[data-motion='off'] :is(.ui-chip, .ui-meter-fill, .ui-switch, .ui-switch-thumb, .ui-search, .ui-tabs > button) {
+  transition: none;
+}

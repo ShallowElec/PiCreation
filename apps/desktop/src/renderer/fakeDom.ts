@@ -57,6 +57,9 @@ class FakeNode {
   addEventListener(type: string, listener: (event: object) => void) {
     ;(this.listeners[type] ??= []).push(listener)
   }
+  get children(): FakeNode[] {
+    return this.childNodes.filter((n) => n.nodeType === 1)
+  }
   get textContent(): string {
     return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((n) => n.textContent).join('')
   }
@@ -70,7 +73,8 @@ class FakeNode {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
   setPointerCapture = () => undefined
-  // React focuses an element with `autoFocus` as it mounts, as a new picture's description is.
+  // Nothing has the keyboard's focus here. React focuses an element with `autoFocus` as it mounts, as a new picture's
+  // description is, and a page moves focus itself, as tabs do; a test sees only what follows.
   focus = () => undefined
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {

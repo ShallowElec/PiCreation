@@ -4,6 +4,7 @@ import { shareUrl, type ShareInfo } from '@picreation/kernel/shared/delivery'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Heart } from '../../icons'
+import { Chip } from '../../ui/labels'
 import { copyLink, loopback, LOOPBACK_NOTE } from '../ExportCard'
 import { Foot, Group, Row } from './primitives'
 
@@ -31,7 +32,7 @@ export function ShareList() {
                   <div className="library-text">
                     <span className="library-name">
                       {s.title}
-                      <span className="badge">{s.pictures.length} 张</span>
+                      <Chip>{s.pictures.length} 张</Chip>
                     </span>
                     <small>{`创建于 ${new Date(s.created).toLocaleString()} · 访问 ${s.views} 次 · 喜欢 ${likes} 次`}</small>
                     <span className="share-pictures">

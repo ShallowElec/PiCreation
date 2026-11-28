@@ -9,6 +9,7 @@ import { Coin, Download, Folder, Globe, IconButton, Log, Plugin, Settings, Sheet
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
+import { Chip } from '../../ui/labels'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row } from './primitives'
 
@@ -145,7 +146,7 @@ export function PluginList({ store }: { store: Store }) {
                   <div className="library-text">
                     <span className="library-name">
                       {p.name}
-                      <span className="badge">{p.builtIn ? '内置' : `v${p.version}`}</span>
+                      <Chip>{p.builtIn ? '内置' : `v${p.version}`}</Chip>
                       <Capabilities lines={p.capabilities} />
                     </span>
                     <small className={p.repair || BAD.has(p.state) ? 'bad' : ''}>
@@ -230,7 +231,7 @@ export function PluginList({ store }: { store: Store }) {
                     <div className="library-text">
                       <span className="library-name">
                         {e.name}
-                        <span className="badge">{`v${e.version}`}</span>
+                        <Chip>{`v${e.version}`}</Chip>
                         <Capabilities lines={e.capabilities} />
                       </span>
                       <small className={e.blocked ? 'bad' : ''}>
