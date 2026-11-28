@@ -4,13 +4,15 @@ import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Again, Close, Download, IconButton, Trash, Undo } from '../../icons'
 import { Group } from './primitives'
+import { Chip } from '../../ui/labels'
+import { Meter } from '../../ui/meters'
 
 function said(env: EnvInfo): string {
   switch (env.state) {
     case 'absent':
       return '未安装'
     case 'installing':
-      return [`正在安装 ${Math.round((env.progress?.fraction ?? 0) * 100)}%`, env.progress?.phase].filter(Boolean).join(' · ')
+      return '正在安装'
     case 'ready':
       return '可用'
     case 'outdated':
@@ -36,13 +38,19 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string }) {
   return (
     <li className={`library-item ${state}`}>
       <div className="library-text">
-        <span className="library-name">{env.name}</span>
-        <small>{[plugin, env.note].filter(Boolean).join(' · ')}</small>
+        <span className="library-name">
+          {env.name}
+          <Chip>{plugin}</Chip>
+        </span>
+        {env.note && <small>{env.note}</small>}
         <small className={state === 'failed' ? 'bad' : ''}>{said(env)}</small>
         {state === 'installing' && (
-          <span className="library-bar">
-            <span style={{ width: `${(env.progress?.fraction ?? 0) * 100}%` }} />
-          </span>
+          <Meter
+            value={env.progress?.fraction ?? 0}
+            progress
+            label={env.progress?.phase ?? '安装进度'}
+            valueText={`${Math.round((env.progress?.fraction ?? 0) * 100)}%`}
+          />
         )}
       </div>
       <span className="links">

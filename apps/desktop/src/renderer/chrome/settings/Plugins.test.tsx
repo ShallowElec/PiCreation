@@ -79,19 +79,19 @@ it.each([
   expect(shown.said().includes('从文件夹安装…')).toBe(offered)
 })
 
-it.each<[string, Partial<PluginInfo>, string]>([
-  ['crashed', { state: 'crashed', restartIn: 2_000 }, '已崩溃，2 秒后重启'],
-  ['blocked', { state: 'blocked', reason: '会删除文件' }, '已被插件目录封禁 · 会删除文件'],
-  ['failed', { state: 'failed', reason: 'this plugin always fails' }, '启动失败 · this plugin always fails'],
-  ['waiting for consent in a browser', { state: 'needs-consent' }, 'picreation-kernel plugins consent --data <dir> acme.stamp'],
+it.each<[string, Partial<PluginInfo>, string[]]>([
+  ['crashed', { state: 'crashed', restartIn: 2_000 }, ['已崩溃，2 秒后重启']],
+  ['blocked', { state: 'blocked', reason: '会删除文件' }, ['已被插件目录封禁', '会删除文件']],
+  ['failed', { state: 'failed', reason: 'this plugin always fails' }, ['启动失败', 'this plugin always fails']],
+  ['waiting for consent in a browser', { state: 'needs-consent' }, ['picreation-kernel plugins consent --data <dir> acme.stamp']],
   [
     'whose program went down',
     { processes: [{ name: 'server', state: 'backoff', lastError: '端口被占用' }] },
-    'server · 等待重启 · 端口被占用',
+    ['server', '等待重启', '端口被占用'],
   ],
 ])('a plugin %s says so, and why', async (_, patch, said) => {
   const shown = await section([plugin(patch)])
-  expect(shown.text()).toContain(said)
+  for (const part of said) expect(shown.text()).toContain(part)
 })
 
 it('an installed plugin the catalog has newer offers the update and says what it asks for beyond what was allowed', async () => {

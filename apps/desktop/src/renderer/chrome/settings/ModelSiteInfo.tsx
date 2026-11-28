@@ -7,6 +7,7 @@ import type { SiteOffer } from '@picreation/kernel/shared/sites'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { useState } from 'react'
 import * as act from '../../actions'
+import { Status } from '../../ui/labels'
 import { OfferFiles } from '../SitesFlyout'
 
 /** What the row shows below the links: a site being asked, the files to update from, what was found, or why not. */
@@ -28,7 +29,7 @@ export function ModelSiteInfo({ model, update }: { model: ModelEntry; update?: M
       <span className="links">
         {update && (
           <>
-            <span className="badge on">有新版本</span>
+            <Status tone="info">有新版本</Status>
             <button
               className="link"
               onClick={() =>

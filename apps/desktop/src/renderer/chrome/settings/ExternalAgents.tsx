@@ -16,9 +16,10 @@ import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { toast } from '../../toast'
+import { Chip } from '../../ui/labels'
 import { httpConfig, stdioConfig } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
-import { whenOf } from './Remote'
+import { When } from './Remote'
 
 /** The three tiers `/mcp` knows an agent's token by, each a set of scopes. */
 const TIERS = [
@@ -39,14 +40,16 @@ const ALLOW = [
   { value: 'off', label: '不允许' },
 ]
 
-/** What a token may do, in words: its tier, its allowance and whether its client may be asked. */
-function grantOf({ scopes, limits }: Principal): string {
+/** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
+function Grant({ principal: { scopes, limits } }: { principal: Principal }) {
   const tier = TIERS.find((t) => t.scopes.length === scopes.length && t.scopes.every((s) => scopes.includes(s)))
-  return [
-    tier?.label ?? scopes.join('、'),
-    ...(limits?.allowance ? [`额度 ${money(limits.allowance)}`] : []),
-    ...(limits?.elicit ? ['可在客户端确认'] : []),
-  ].join(' · ')
+  return (
+    <>
+      <Chip>{tier?.label ?? scopes.join('、')}</Chip>
+      {limits?.allowance && <Chip>额度 {money(limits.allowance)}</Chip>}
+      {limits?.elicit && <Chip>可在客户端确认</Chip>}
+    </>
+  )
 }
 
 export function ExternalAgents() {
@@ -66,9 +69,9 @@ export function ExternalAgents() {
                 <div className="library-text">
                   <span className="library-name">
                     {t.name}
-                    <span className="badge">{grantOf(t)}</span>
+                    <Grant principal={t} />
                   </span>
-                  <small>{whenOf(t, Date.now())}</small>
+                  <When principal={t} now={Date.now()} />
                 </div>
                 <IconButton label="撤销" small onClick={() => void api.revokeDevice(t.id).then(refresh, act.failed)}>
                   <Close size={16} />

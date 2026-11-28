@@ -76,7 +76,9 @@ test('the plugins section shows which plugins run and why one failed or was stop
     await window.getByRole('button', { name: '插件', exact: true }).click()
     const good = window.locator('.plugin', { hasText: 'test.good' })
     await expect(good).toContainText('运行中')
-    await expect(window.locator('.plugin', { hasText: 'test.throws' })).toContainText('启动失败 · this plugin always fails')
+    const throws = window.locator('.plugin', { hasText: 'test.throws' })
+    await expect(throws).toContainText('启动失败')
+    await expect(throws).toContainText('this plugin always fails')
     // Plugins run under the permission model by default, which stops one that writes where it did not declare.
     await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText(
       `插件「test.outside」没有声明的访问：写入 ${join(tmpdir(), 'picreation-e2e-outside.txt')}`,
@@ -306,7 +308,8 @@ test('a catalog plugin installs after consent', async () => {
     })
     const page = await openSection(await app.firstWindow(), '插件', '插件')
     const offered = rowIn(page, '可安装的插件', '印章插件')
-    await expect(offered).toContainText('test.stamp · Apache-2.0')
+    await expect(offered.locator('.ui-stat', { hasText: '标识' })).toContainText('test.stamp')
+    await expect(offered.locator('.ui-stat', { hasText: '许可证' })).toContainText('Apache-2.0')
     await offered.getByRole('button', { name: '安装', exact: true }).click()
     await expect(rowIn(page, '已安装的插件', '印章插件')).toContainText('运行中')
     await expect(offered).toHaveCount(0)
@@ -324,7 +327,9 @@ test('a blocked plugin shows its reason', async () => {
   const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')], blocked))
   try {
     const page = await openSection(await app.firstWindow(), '插件', '插件')
-    await expect(rowIn(page, '已安装的插件', 'Black Forest Labs')).toContainText('已被插件目录封禁 · 接口已停用')
+    const bfl = rowIn(page, '已安装的插件', 'Black Forest Labs')
+    await expect(bfl).toContainText('已被插件目录封禁')
+    await expect(bfl).toContainText('接口已停用')
     const offered = rowIn(page, '可安装的插件', '印章插件')
     await expect(offered).toContainText('已封禁：会删除用户的文件')
     await expect(offered.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)

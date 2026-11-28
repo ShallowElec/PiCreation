@@ -6,6 +6,8 @@ import { Choice } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
+import { SearchField } from '../../ui/inputs'
+import { Chip, CountBadge, Stat } from '../../ui/labels'
 import { LibraryRow } from './libraryRow'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Foot, Group, Row } from './primitives'
@@ -67,13 +69,7 @@ export function Models({ store }: { store: Store }) {
     <>
       {models.length > 0 && (
         <div className="model-filter">
-          <input
-            type="search"
-            placeholder="搜索名称、路径或触发词"
-            aria-label="搜索模型"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <SearchField label="搜索模型" placeholder="搜索名称、路径或触发词" value={query} onChange={setQuery} />
           {present.length > 1 && (
             <Choice
               value={kind}
@@ -109,7 +105,16 @@ export function Models({ store }: { store: Store }) {
         const items = shown.filter((m) => m.kind === k)
         return (
           items.length > 0 && (
-            <Group key={k} title={`${label} · ${items.length} 个 · ${bytes(total(items))}`}>
+            <Group
+              key={k}
+              title={
+                <>
+                  {label}
+                  <CountBadge count={items.length} />
+                  <span className="settings-group-aside ui-mono">{bytes(total(items))}</span>
+                </>
+              }
+            >
               <ul className="library">
                 {items.map((m) => (
                   <ModelRow key={m.id} model={m} update={updates?.[m.id]} imported={folders.some((f) => f.path === m.path)} />
@@ -125,7 +130,7 @@ export function Models({ store }: { store: Store }) {
             <li key={f.path} className="library-item">
               <div className="library-text">
                 <span className="library-name">
-                  {f.own ? <span className="badge on">应用下载</span> : f.tool && <span className="badge">{f.tool}</span>}
+                  {f.own ? <Chip tone="accent">应用下载</Chip> : f.tool && <Chip>{f.tool}</Chip>}
                   <span className="path">{f.path}</span>
                 </span>
                 <small className={f.problem ? 'bad' : ''}>{f.problem ?? (f.count === undefined ? '正在扫描…' : `${f.count} 个模型`)}</small>
@@ -148,7 +153,7 @@ export function Models({ store }: { store: Store }) {
             <li key={f.path} className="library-item found-folder">
               <div className="library-text">
                 <span className="library-name">
-                  <span className="badge">{f.tool}</span>
+                  <Chip>{f.tool}</Chip>
                   <span className="path">{f.path}</span>
                 </span>
                 <small>在本机发现，尚未共用</small>
@@ -199,20 +204,22 @@ function ModelRow({ model, update, imported }: { model: ModelEntry; update: Mode
       <div className="library-text">
         <span className="library-name">
           {card.name}
-          {model.architecture && <span className="badge">{FAMILIES[model.architecture] ?? model.architecture}</span>}
-          {format && <span className="badge">{format}</span>}
+          {model.architecture && <Chip>{FAMILIES[model.architecture] ?? model.architecture}</Chip>}
+          {format && <Chip>{format}</Chip>}
         </span>
-        <small>
-          {[
-            bytes(model.size),
-            model.downloaded ? '应用下载' : (source.tool ?? '已导入'),
-            source.site,
-            model.copies.length ? `另有 ${model.copies.length} 处相同文件` : '',
-            card.triggerWords?.length ? `触发词：${card.triggerWords.join('、')}` : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </small>
+        <span className="library-facts">
+          <Stat label="大小" mono>
+            {bytes(model.size)}
+          </Stat>
+          <Stat label="来源">{model.downloaded ? '应用下载' : (source.tool ?? '已导入')}</Stat>
+          {source.site && <Stat label="网站">{source.site}</Stat>}
+          {model.copies.length > 0 && (
+            <Stat label="相同文件" mono>
+              另有 {model.copies.length} 处
+            </Stat>
+          )}
+          {card.triggerWords?.length ? <Stat label="触发词">{card.triggerWords.join('、')}</Stat> : null}
+        </span>
         <span className="path">{model.path}</span>
         <ModelSiteInfo model={model} update={update} />
         {open && <CardFields model={model} />}
@@ -280,12 +287,16 @@ function CardFields({ model }: { model: ModelEntry }) {
       {field('封面地址', card.cover ?? '', (cover) => save({ cover }), 'https://')}
       {field('备注', card.notes ?? '', (notes) => save({ notes }))}
       {card.settings && (
-        <small>
-          推荐设置：
-          {Object.entries(card.settings)
-            .map(([k, v]) => `${k} ${v}`)
-            .join(' · ')}
-        </small>
+        <>
+          <small>推荐设置</small>
+          <span className="library-facts">
+            {Object.entries(card.settings).map(([k, v]) => (
+              <Stat key={k} label={k} mono>
+                {v}
+              </Stat>
+            ))}
+          </span>
+        </>
       )}
       {source.mirror && <small>{source.site ? `来源：${source.site}（经 ${source.mirror} 下载）` : `经 ${source.mirror} 下载`}</small>}
       {card.cover && (
