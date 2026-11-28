@@ -3047,6 +3047,13 @@ input.number {
   width: 220px;
 }
 
+/* What a row's thing measures, each value under its name, in a line that wraps. */
+.library-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+}
+
 /* The downloads: the figures of all of them at the right above, then a card each with its picture, what it is and how
    far each file is, its figures in two columns and its actions; a failed one takes the danger tone, seen from afar. */
 .downloads-queue {
