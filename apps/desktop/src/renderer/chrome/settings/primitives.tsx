@@ -145,6 +145,16 @@ export function typedAmount(typed: string): number | null | undefined {
   return Number.isFinite(amount) && amount > 0 ? amount : undefined
 }
 
+/** Time left in two units at most: 40 秒, 2 分 10 秒, 45 分, 1 小时 5 分. */
+export function timeLeft(seconds: number): string {
+  const s = Math.max(1, Math.round(seconds))
+  if (s < 60) return `${s} 秒`
+  if (s < 600) return s % 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s / 60} 分`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} 分`
+  return m % 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m / 60} 小时`
+}
+
 /** Bytes in words: 1.2 GB, 340 MB. */
 export function bytes(n: number | undefined): string {
   if (n === undefined) return ''

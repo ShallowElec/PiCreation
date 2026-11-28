@@ -55,6 +55,45 @@ test('a first run with nothing installed makes no picture, and a new picture say
   }
 })
 
+test('a first run makes no picture until a platform key is pasted on the star map, then makes a real one', async () => {
+  // As the test above, with a platform of the test's own beside the built-in ones, all without their keys.
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  const probing = [
+    'picreation.a1111',
+    'picreation.backend-diffusers',
+    'picreation.backend-moss',
+    'picreation.backend-sdcpp',
+    'picreation.comfyui',
+  ]
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: probing }))
+  const platform = fileURLToPath(new URL('./fixtures/platform', import.meta.url))
+  const app = await launch(home, { PICREATION_BACKEND: '', PICREATION_PLUGIN_DIRS: platform })
+  try {
+    const window = await app.firstWindow()
+    const map = window.getByRole('region', { name: '开始使用' })
+    await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+    // Beside the map, which lets a double-click through to the canvas there.
+    await draftAt(window, [0.05, 0.5])
+    await expect(window.locator('.bar').getByRole('button', { name: '还没有可用的模型' })).toBeDisabled()
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.node')).toHaveCount(0)
+
+    const cloud = map.getByRole('region', { name: '用云端' })
+    await cloud.getByRole('button', { name: /更多平台/ }).click()
+    await cloud.getByLabel('速写云的API 密钥').fill('sk-test')
+    await window.keyboard.press('Enter')
+    await expect(map.getByRole('heading', { name: '双击任意处，新建一张图' })).toBeVisible()
+
+    await makePicture(window, [0.05, 0.5], '雾中灯塔')
+    await expect(node(window, '雾中灯塔')).toBeVisible()
+    // A picture a backend made ends the map: its stars rise into the sky.
+    await expect(map).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a picture being made shows its previews under the noise, and the picture itself once it is made', async () => {
   const app = await launch(newHome(), { PICREATION_MOCK_STEP_MS: '80' })
   try {

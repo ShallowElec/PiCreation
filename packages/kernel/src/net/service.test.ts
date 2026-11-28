@@ -371,4 +371,25 @@ describe('Net for the processes the app starts', () => {
     expect(await service.resolve(release)).toBe(resolved)
     expect(service.status().find((u) => u.id === 'pbs')?.current).toBe(current)
   })
+
+  it.each([
+    ['the inner upstream for a URL inside it', `${PBS}download/a.tar.gz`, 'pbs'],
+    ['the enclosing upstream for a URL outside the inner one', `${GH}owner/repo`, 'github'],
+    ['none for a URL no upstream owns', 'https://example.com/a', undefined],
+  ])('names %s as the upstream that owns it', async (_, url, upstream) => {
+    const rules = compile([
+      {
+        plugin: 'test',
+        file: {
+          schemaVersion: 1,
+          upstreams: [
+            { id: 'github', name: 'GitHub', match: [`${GH}{path*}`] },
+            { id: 'pbs', name: 'python-build-standalone', match: [`${PBS}{path*}`] },
+          ],
+          mirrors: [],
+        },
+      },
+    ])
+    expect(await children({}, {}, rules).upstreamOf(url)).toBe(upstream)
+  })
 })

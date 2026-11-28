@@ -62,6 +62,7 @@ import { ADMIN_CALLS, type McpLaunch, type TlsFiles } from './shared/admin'
 import type { Principal } from './shared/auth'
 import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
+import { firstRunRoutes } from './routes/firstRun'
 import { logsRoutes } from './routes/logs'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
@@ -659,6 +660,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
+    ...firstRunRoutes(parts, siteHandlers),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
     ...askRoutes(parts),

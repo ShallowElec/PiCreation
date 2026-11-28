@@ -95,6 +95,33 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
     [{ id: 'notes', data: { name: '便签', group: '扩展', intro: '便签的默认样式。', fields: ['folder'] } }],
   ],
   [
+    'starterPlans',
+    [
+      {
+        id: 'sd15',
+        name: 'SD 1.5',
+        backend: 'local',
+        env: 'torch',
+        page: 'https://example.com/sd15',
+        vramGb: 6,
+        licence: { id: 'LicenseRef-openrail', name: 'openrail', commercial: true },
+      },
+    ],
+    [
+      {
+        id: 'sd15',
+        data: {
+          name: 'SD 1.5',
+          backend: 'local',
+          env: 'torch',
+          page: 'https://example.com/sd15',
+          vramGb: 6,
+          licence: { id: 'LicenseRef-openrail', name: 'openrail', commercial: true },
+        },
+      },
+    ],
+  ],
+  [
     'toolFolders',
     [{ id: 'invoke', name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] }],
     [{ id: 'invoke', data: { name: 'Invoke', tool: 'Invoke', folders: [{ path: '~/invokeai/models', holds: ['model', 'lora'] }] } }],
@@ -122,6 +149,24 @@ describe('KINDS', () => {
       'a settings section',
       { settingsSections: [{ id: 's', name: '分区', group: '扩展', intro: '说明。', fields: ['gone'] }] },
       'settingsSections.0.fields.0',
+    ],
+    [
+      'a starter plan',
+      {
+        backends: [{ id: 'local', name: '本机' }],
+        starterPlans: [
+          {
+            id: 'sd15',
+            name: 'SD 1.5',
+            backend: 'local',
+            env: 'torch',
+            page: 'https://example.com/sd15',
+            vramGb: 6,
+            licence: { id: 'LicenseRef-openrail', name: 'openrail', commercial: true },
+          },
+        ],
+      },
+      'starterPlans.0.env',
     ],
   ])('%s naming something the plugin does not declare is a problem at that field', (_, contributes, path) => {
     const issues = contributesSchema.safeParse(contributes).error?.issues ?? []

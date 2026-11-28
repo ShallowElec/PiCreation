@@ -31,6 +31,7 @@ import { deliveryCalls } from './calls/delivery'
 import { documentCalls } from './calls/document'
 import { downloadsCalls } from './calls/downloads'
 import { filesCalls } from './calls/files'
+import { firstRunCalls } from './calls/firstRun'
 import { logsCalls } from './calls/logs'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
@@ -636,6 +637,7 @@ export const CALLS = {
   ...downloadsCalls,
   ...componentsCalls,
   ...filesCalls,
+  ...firstRunCalls,
   ...deliveryCalls,
   ...logsCalls,
   ...askCalls,

@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { freshness } from '@picreation/kernel/shared/image'
-import { Onboarding } from '../../chrome/Onboarding'
+import { FirstRun } from '../../firstRun/FirstRun'
 import type { Store } from '../../store'
 import { cardCentre, toScreen, worldTransform, type Point, type Rect } from '../camera'
 import { CompareView } from '../CompareView'
@@ -142,7 +142,7 @@ export function ScreenLayer({
               onBack={() => back(flight.layer)}
             />
           ))}
-        {onboarding && !drafting && <Onboarding store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
+        {onboarding && !drafting && <FirstRun store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
         {empty && !drafting && !onboarding && (
           <div className="empty">
             <p>双击任意处，新建一张图</p>

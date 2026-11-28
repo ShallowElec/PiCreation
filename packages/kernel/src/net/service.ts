@@ -377,6 +377,11 @@ export class Net {
     return rewritten ? back(rewritten) : url
   }
 
+  /** The id of the most specific upstream that owns the canonical `url`, whose status says where its files come from now. */
+  async upstreamOf(url: string): Promise<string | undefined> {
+    return upstreamsOf(url, await this.#rulesNow())[0]?.id
+  }
+
   /**
    * The index URLs to try for `canonicalIndex` (e.g. `https://pypi.org/simple`), each a fallback for the one before:
    * the choice `resolve` makes first, then in auto the other mirrors that serve indexes, fastest first, and the
