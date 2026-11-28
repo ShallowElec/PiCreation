@@ -78,6 +78,25 @@ describe('ModelLibrary', () => {
     expect(library.list()).toMatchObject([{ path: link, kind: 'lora', size: (await stat(blob)).size }])
   })
 
+  it.each<[string, (library: ModelLibrary, id: string) => Promise<void>]>([
+    ['moving it, which would leave the relative link leading nowhere', (library, id) => library.move([id], join(dir, 'data/models'))],
+    ['deleting its files, which would delete the link and keep the bytes', (library, id) => library.remove([id], true)],
+  ])('refuses %s for a model that is a cache link, and leaves it listed', async (_, act) => {
+    const repo = join(dir, 'hub/models--a--film')
+    const blob = await safetensors(join(repo, 'blobs/0f3a'), LORA)
+    await mkdir(join(repo, 'snapshots/1'), { recursive: true })
+    await symlink('../../blobs/0f3a', join(repo, 'snapshots/1/film.safetensors'))
+    await mkdir(join(dir, 'data/models'), { recursive: true })
+    const library = await open()
+    await library.import([join(dir, 'hub')])
+    await library.idle()
+    const [model] = library.list()
+    await expect(act(library, model!.id)).rejects.toThrow('是指向别处文件的链接')
+    await library.idle()
+    expect(library.list().map((m) => m.path)).toEqual([join(repo, 'snapshots/1/film.safetensors')])
+    expect((await stat(blob)).isFile()).toBe(true)
+  })
+
   it('writes nothing more once closed, even with a scan under way when it was', async () => {
     for (let i = 0; i < 40; i++) await safetensors(join(dir, `many/loras/l${i}.safetensors`), LORA, String(i))
     const library = await open()
