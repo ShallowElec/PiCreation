@@ -193,7 +193,7 @@ describe('site updates', () => {
     MODELS[3] = { name: 'Line', version: 'v2', file: 'line-v2.safetensors' }
     await kernel.checkModelUpdates()
     expect(latest?.updates).toHaveProperty(old.id)
-    await kernel.removeModel(old.id)
+    await kernel.removeModels([old.id])
     await vi.waitFor(() => expect(latest?.updates).not.toHaveProperty(old.id))
     await kernel.close()
     await start()

@@ -108,6 +108,7 @@ const backends: SessionBackends = {
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   newRecipe: () => params().recipe!,
   provenance: () => undefined,
+  used: () => undefined,
   pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
   embed: async () => undefined,
 }
@@ -578,6 +579,16 @@ describe('Session', () => {
     vi.useRealTimers()
     expect(reported).toHaveLength(before)
     await closed
+  })
+
+  it('tells the backends a job’s models were used once for each request whose results it kept, and not for a failed one', async () => {
+    const used: string[] = []
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, used: (job) => void used.push(job.node) })
+    const id = create(params())
+    const failing = create(params({ width: 4096, height: 4096 }))
+    session.runs.start([id, failing])
+    await idle()
+    expect(used).toEqual([id, id])
   })
 
   it('records on each result when it was stored, how long its request took and what made it', async () => {

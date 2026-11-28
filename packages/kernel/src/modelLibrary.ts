@@ -3,31 +3,31 @@
  * folders and files the user imported or shared from another tool, used where they are and never copied. A scan walks
  * the folders and opens only files that are new or changed: what each one is, and its SHA-256 once worked out, are kept
  * in library.json by path, size and time of change. Hashes are worked out in the background, smallest file first;
- * the same bytes in two places are then listed once. Removing deletes only what is in the app's own folder.
+ * the same bytes in two places are then listed once. Removing deletes only what is in the app's own folder, unless the
+ * person asks for the files of the other folders too; without that, a model of another folder is only no longer listed.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readdir, readFile, rm, stat } from 'node:fs/promises'
+import { cp, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
-import { classifyFile, classifyFolder, familyOrder, type Family } from './classify'
+import { classifyFile, classifyFolder, familyOrder, type Family, type Part } from './classify'
 import { writeAtomic } from './project'
-import { cardSchema, MODEL_FORMATS, type FoundFolder, type ModelFolder, type ModelsState } from './shared/models'
+import {
+  cardSchema,
+  entryFor,
+  kindSchema,
+  MODEL_FORMATS,
+  type FoundFolder,
+  type ModelFolder,
+  type ModelsState,
+  type ModelType,
+} from './shared/models'
+import { KernelError } from './shared/rpc'
 import { findToolFolders, usualPlaces } from './toolFolders'
 
-export const kindSchema = z.enum([
-  'model',
-  'video',
-  'text-encoder',
-  'vae',
-  'lora',
-  'control',
-  'embedding',
-  'upscaler',
-  'other',
-] as const satisfies readonly ModelKind[])
 /** What plugins say of a file or folder, as `register` and a download's `model` take it. */
 export const toldSchema = z.object({ kind: kindSchema.optional(), architecture: z.string().min(1).optional(), card: cardSchema.optional() })
 export const ruleSchema = z
@@ -46,6 +46,25 @@ interface Known {
   architecture?: string
   format: ModelFormat
   sha256?: string
+  /** The parts an image or video model's file is known not to hold. */
+  lacks?: Part[]
+  /** When the library first listed the path, in ms since the epoch. */
+  added?: number
+}
+
+/** What the person said of a model: what it is, which wins over what anyone else said, and whether it is a favourite. */
+interface Marks extends ModelType {
+  favourite?: true
+  /** When a run last used it, in ms since the epoch. */
+  used?: number
+}
+
+/** What the library keeps of a model besides its entry. */
+export interface About extends Omit<Marks, 'kind' | 'architecture'> {
+  lacks?: Part[]
+  added?: number
+  /** The type the person set, which the entry already shows. */
+  type?: ModelType
 }
 
 interface Saved {
@@ -59,6 +78,10 @@ interface Saved {
   cards: Record<string, Partial<ModelCard>>
   /** Where downloaded files came from, by path. */
   sources: Record<string, ModelSource>
+  /** The person's marks, by SHA-256 or by path like cards, and by id for a platform's model, which has neither. */
+  marks: Record<string, Marks>
+  /** Paths in the folders used in place that the person removed, so they are not listed; importing them lists them again. */
+  hidden: string[]
   /** The families `known` was worked out with, as a hash; with other families, folders and safetensors are read again. */
   families?: string
 }
@@ -91,7 +114,7 @@ export class ModelLibrary {
   readonly #file: string
   readonly #changed: (state: ModelsState) => void
   readonly #log: (message: string) => void
-  #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {} }
+  #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {}, marks: {}, hidden: [] }
   #seen: Seen[] = []
   #missing = new Set<string>()
   #found: FoundFolder[] = []
@@ -104,8 +127,8 @@ export class ModelLibrary {
   /** What the index listed of families and tool folders when last read. */
   #families
   #declared
-  /** Files to open again: a plugin's rule may name what the app's table could not. */
-  readonly #reread = new Set<string>()
+  /** Files the next scan opens again: a plugin's rule may name what the app's table could not. */
+  #reread = new Set<string>()
   /** SHA-256 of files the queue checked as it downloaded them, so they need not be read again. */
   readonly #hashes = new Map<string, string>()
   /** Files that could not be read to hash this session. */
@@ -209,6 +232,7 @@ export class ModelLibrary {
     for (const path of paths) {
       if (!isAbsolute(path)) throw new Error('导入的位置要用完整路径')
       if (!(await stat(path).catch(() => null))) throw new Error(`找不到 ${path}`)
+      this.#saved.hidden = this.#saved.hidden.filter((h) => !inside(h, path))
       if (inside(path, this.dir) || this.#saved.imports.some((i) => inside(path, i.path))) continue
       const kind = tool ?? this.#found.find((f) => f.path === path)?.tool
       // A folder imported around ones imported before covers them.
@@ -225,20 +249,122 @@ export class ModelLibrary {
     await this.rescan()
   }
 
-  /** Deletes a model the app downloaded, with its copies in the app's folder. Imported models are only ever forgotten. */
-  async remove(id: string): Promise<void> {
-    const entry = this.#entries.find((e) => e.id === id)
-    if (!entry) throw new Error('模型库中没有这个模型')
-    if (!entry.downloaded) throw new Error('只能删除应用下载的模型；导入的模型请在「模型文件夹」中移除其文件夹')
-    for (const path of [entry.path, ...entry.copies]) if (inside(path, this.dir)) await rm(path, { recursive: true, force: true })
+  /**
+   * Removes models from the library: their files in the app's own folder are deleted, and in the folders used in place
+   * only with `files`; without it a model there is no longer listed, and its files stay for the tool they belong to.
+   */
+  async remove(ids: string[], files = false): Promise<void> {
+    for (const entry of ids.map((id) => this.#entry(id))) {
+      for (const path of [entry.path, ...entry.copies]) {
+        if (inside(path, this.dir) || files) await rm(path, { recursive: true, force: true })
+        // A single file used in place is that import, which goes with it.
+        if (this.#saved.imports.some((i) => i.path === path)) this.#saved.imports = this.#saved.imports.filter((i) => i.path !== path)
+        else if (!inside(path, this.dir) && !files) this.#saved.hidden.push(path)
+      }
+    }
+    await this.#save()
     await this.rescan()
+  }
+
+  /**
+   * Moves models into `folder`, the app's own or one used in place: each one's file or folder where it is used from,
+   * keeping its name and what the library knows of it. A name already taken there, or taken by two of the models, is
+   * refused before anything moves; nothing moved is ever put over another file.
+   */
+  async move(ids: string[], folder: string): Promise<void> {
+    const imported = this.#saved.imports.some((i) => i.path === folder)
+    if ((folder !== this.dir && !imported) || !(await stat(folder).catch(() => null))?.isDirectory())
+      throw new KernelError('refused', '只能移到模型库的文件夹里')
+    const moves = [...new Set(ids)]
+      .map((id) => this.#entry(id))
+      .map((e) => ({ from: e.path, to: join(folder, basename(e.path)) }))
+      .filter(({ from, to }) => from !== to)
+    const taken = new Set<string>()
+    for (const { to } of moves) {
+      // Two models of one name, such as model.safetensors of two folders, would end as one file.
+      if (taken.has(to)) throw new KernelError('conflict', `有多个模型都叫 ${basename(to)}，不能移到同一个文件夹`)
+      taken.add(to)
+      if (await stat(to).catch(() => null)) throw new KernelError('conflict', `${folder} 里已经有 ${basename(to)}`)
+    }
+    try {
+      for (const { from, to } of moves) {
+        // rename puts a file over one of the same name, which may have come since the check above.
+        if (await stat(to).catch(() => null)) throw new KernelError('conflict', `${folder} 里已经有 ${basename(to)}`)
+        await rename(from, to).catch(async (error: unknown) => {
+          // Another disk: rename cannot move across one, so the bytes are copied, keeping the times the library knows them by.
+          if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+          await cp(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false })
+          await rm(from, { recursive: true, force: true })
+        })
+        // A single file imported on its own is now in a library folder, which lists it.
+        this.#saved.imports = this.#saved.imports.filter((i) => i.path !== from)
+        for (const record of [this.#saved.known, this.#saved.told, this.#saved.sources, this.#saved.cards, this.#saved.marks]) {
+          const kept = record[from]
+          if (kept === undefined) continue
+          ;(record as Record<string, unknown>)[to] = kept
+          delete record[from]
+        }
+      }
+    } finally {
+      // What did move keeps what the library knew of it, though a later one failed.
+      await this.#save()
+      await this.rescan()
+    }
+  }
+
+  /** Reads these models' files again for what they are, as after a plugin taught the library a new rule. */
+  async refresh(ids: string[]): Promise<void> {
+    for (const entry of ids.map((id) => this.#entry(id))) for (const path of [entry.path, ...entry.copies]) this.#reread.add(path)
+    await this.rescan()
+  }
+
+  /**
+   * What the library keeps of model `id` besides its entry. An id it does not list, such as a platform's model, has
+   * only the marks kept under it.
+   */
+  about(id: string): About {
+    const entry = this.#entries.find((e) => e.id === id)
+    const { kind, architecture, ...marks } = this.#saved.marks[entry ? this.#keyOf(entry) : id] ?? {}
+    if (!entry) return marks
+    const known = [entry.path, ...entry.copies].map((p) => this.#saved.known[p])
+    const added = Math.min(...known.map((k) => k?.added ?? Infinity))
+    const lacks = this.#saved.known[entry.path]?.lacks
+    return {
+      ...marks,
+      ...(lacks ? { lacks } : {}),
+      ...(added < Infinity ? { added } : {}),
+      ...(kind || architecture ? { type: { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) } } : {}),
+    }
+  }
+
+  /** Marks models as favourites or not; the mark of an id the library does not list, a platform's model, is kept by that id. */
+  async favourite(ids: string[], on: boolean): Promise<void> {
+    for (const id of ids) {
+      const entry = this.#entries.find((e) => e.id === id)
+      this.#mark(entry ? this.#keyOf(entry) : id, { favourite: on ? true : undefined })
+    }
+    await this.#save()
+  }
+
+  /** Sets what model `id` is, which wins over what the library worked out and what plugins said; an empty type clears it. */
+  async setType(id: string, type: ModelType): Promise<void> {
+    this.#mark(this.#keyOf(this.#entry(id)), { kind: type.kind, architecture: type.architecture })
+    await this.#save()
+    this.#build()
+  }
+
+  /** A run used these files, and these models of no file, a platform's, by id; the models were used now. */
+  async used({ files, ids }: { files: string[]; ids: string[] }, at = Date.now()): Promise<void> {
+    const entries = files.map((f) => entryFor(this.#entries, f)).filter((e) => e !== undefined)
+    const keys = [...entries.map((e) => this.#keyOf(e)), ...ids]
+    if (!keys.length) return
+    for (const key of keys) this.#mark(key, { used: at })
+    await this.#save()
   }
 
   /** Adds to a model's card; an empty value clears that field. */
   async setCard(id: string, card: Partial<ModelCard>): Promise<void> {
-    const entry = this.#entries.find((e) => e.id === id)
-    if (!entry) throw new Error('模型库中没有这个模型')
-    const key = entry.sha256 ?? entry.path
+    const key = this.#keyOf(this.#entry(id))
     const merged: Partial<ModelCard> = { ...this.#saved.cards[key], ...card }
     for (const [field, value] of Object.entries(merged)) {
       if (value === '' || (Array.isArray(value) && value.length === 0)) delete merged[field as keyof ModelCard]
@@ -285,6 +411,25 @@ export class ModelLibrary {
       if ((rule.folder && known.format === 'folder') || (rule.tensors && unnamed)) this.#reread.add(path)
     }
     void this.rescan().catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
+  }
+
+  #entry(id: string): ModelEntry {
+    const entry = this.#entries.find((e) => e.id === id)
+    if (!entry) throw new KernelError('not-found', '模型库中没有这个模型')
+    return entry
+  }
+
+  /** What a model's card and marks are kept by: its bytes once hashed, so they follow it to wherever it is. */
+  #keyOf(entry: ModelEntry): string {
+    return entry.sha256 ?? entry.path
+  }
+
+  /** Changes the marks kept under `key`; a field set to undefined is cleared. */
+  #mark(key: string, change: Partial<Record<keyof Marks, unknown>>): void {
+    const marks: Record<string, unknown> = { ...this.#saved.marks[key], ...change }
+    for (const [field, value] of Object.entries(marks)) if (value === undefined) delete marks[field]
+    if (Object.keys(marks).length) this.#saved.marks[key] = marks as Marks
+    else delete this.#saved.marks[key]
   }
 
   #familyOrder() {
@@ -362,18 +507,22 @@ export class ModelLibrary {
     this.#emit()
     // One list for the whole scan, though the index may change under it.
     const order = this.#families
+    // What is asked to be read again while this scan runs may be what it already passed, so it is left to the next.
+    const reread = this.#reread
+    this.#reread = new Set()
     try {
       if (tools) {
         const { places, profiles } = usualPlaces()
         this.#found = await findToolFolders(places, profiles, this.#declared)
       }
       const seen: Seen[] = []
+      const hidden = new Set(this.#saved.hidden)
       this.#missing = new Set()
       for (const root of [{ path: this.dir } as { path: string; tool?: string }, ...this.#saved.imports]) {
         const info = await stat(root.path).catch(() => null)
         if (!info) {
           if (root.path !== this.dir) this.#missing.add(root.path)
-        } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen, order)
+        } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen, order, hidden)
         else if (MODEL_FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
@@ -381,26 +530,29 @@ export class ModelLibrary {
       const families = createHash('sha256').update(JSON.stringify(order)).digest('hex')
       if (this.#saved.families !== families) {
         for (const [path, kept] of Object.entries(this.#saved.known))
-          if (kept.format === 'folder' || kept.format === 'safetensors') this.#reread.add(path)
+          if (kept.format === 'folder' || kept.format === 'safetensors') reread.add(path)
         this.#saved.families = families
       }
       const known: Record<string, Known> = {}
       for (const s of seen) {
         const kept = this.#saved.known[s.path]
         const same = kept && kept.size === s.size && kept.modified === s.modified
-        if (same && !this.#reread.has(s.path)) {
+        if (same && !reread.has(s.path)) {
           known[s.path] = kept
           continue
         }
         const what = s.folder ? await this.#folderKind(s.path, order) : await classifyFile(s.path, this.#rules, order)
         if (!what) continue
         const sha256 = (same ? kept.sha256 : undefined) ?? this.#hashes.get(s.path)
-        known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}) }
+        const added = kept?.added ?? Date.now()
+        known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}), added }
       }
-      this.#reread.clear()
       this.#saved.known = known
       this.#seen = seen.filter((s) => known[s.path])
       await this.#save()
+    } catch (error) {
+      for (const path of reread) this.#reread.add(path)
+      throw error
     } finally {
       this.#scanning = false
     }
@@ -417,7 +569,7 @@ export class ModelLibrary {
   }
 
   /** Adds the model files under `dir`, or `dir` itself when it is one model of several files. */
-  async #visit(dir: string, depth: number, tool: string | undefined, seen: Seen[], families: Family[]): Promise<void> {
+  async #visit(dir: string, depth: number, tool: string | undefined, seen: Seen[], families: Family[], hidden: Set<string>): Promise<void> {
     // Half a model folder would be listed as a model that does not load, or as its parts.
     if (this.#pending(dir)) return
     let entries
@@ -448,7 +600,8 @@ export class ModelLibrary {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
       const path = join(dir, entry.name)
-      if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen, families)
+      if (hidden.has(path)) continue
+      if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen, families, hidden)
       else if (entry.isFile() && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
         const info = await stat(path).catch(() => null)
         if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
@@ -471,10 +624,11 @@ export class ModelLibrary {
       const known = this.#saved.known[next.path]
       if (!known || known.size !== next.size || known.modified !== next.modified) continue
       known.sha256 = sha256
-      const card = this.#saved.cards[next.path]
-      if (card) {
-        this.#saved.cards[sha256] = { ...card, ...this.#saved.cards[sha256] }
-        delete this.#saved.cards[next.path]
+      for (const record of [this.#saved.cards, this.#saved.marks]) {
+        const kept = record[next.path]
+        if (!kept) continue
+        record[sha256] = { ...kept, ...record[sha256] }
+        delete record[next.path]
       }
       await this.#save()
       this.#timer ??= setTimeout(() => {
@@ -501,7 +655,7 @@ export class ModelLibrary {
 
   /** The entries from what the last scan saw, the same bytes in several places as one; then tells listeners. */
   #build(): void {
-    const { known, told, cards, sources } = this.#saved
+    const { known, told, cards, sources, marks } = this.#saved
     const bySha = new Map<string, ModelEntry>()
     const entries: ModelEntry[] = []
     // The app's own copy first, so the one listed is the one removing deletes.
@@ -514,13 +668,14 @@ export class ModelLibrary {
         continue
       }
       const said = told[s.path]
-      const architecture = said?.architecture ?? k.architecture
+      const set = marks[k.sha256 ?? s.path]
+      const architecture = set?.architecture ?? said?.architecture ?? k.architecture
       const entry: ModelEntry = {
         id: k.sha256 ? `sha256:${k.sha256}` : `path:${s.path}`,
         ...(k.sha256 ? { sha256: k.sha256 } : {}),
         path: s.path,
         copies: [],
-        kind: said?.kind ?? k.kind,
+        kind: set?.kind ?? said?.kind ?? k.kind,
         ...(architecture ? { architecture } : {}),
         format: k.format,
         size: s.size,

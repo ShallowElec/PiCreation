@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
-import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
+import type { DownloadInfo, DownloadRequest, ModelKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { sha256Of } from './download'
 import { toldSchema } from './modelLibrary'
@@ -158,6 +158,31 @@ export class Downloads {
         ...(progress?.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress?.via ? { via: progress.via } : {}),
         ...(item.problem ? { problem: item.problem } : {}),
+      }
+    })
+  }
+
+  /**
+   * The models still to come into `root`, one per file or per model folder, whose files count as one: with what the
+   * library is to know of them, and their bytes so far and in all (unknown while one file's size is).
+   */
+  incoming(root: string): { path: string; name: string; kind?: ModelKind; bytes: number; size?: number }[] {
+    const by = new Map<string, Item[]>()
+    for (const item of this.#items) {
+      if (!active(item) || !item.file.startsWith(root + sep)) continue
+      const path = item.folder ?? item.file
+      by.set(path, [...(by.get(path) ?? []), item])
+    }
+    const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+    return [...by].map(([path, items]) => {
+      const kind = items.find((i) => i.model?.kind)?.model?.kind
+      const sizes = items.flatMap((i) => (i.size === undefined ? [] : [i.size]))
+      return {
+        path,
+        name: items[0]!.name,
+        ...(kind ? { kind } : {}),
+        bytes: sum(items.map((i) => i.bytes)),
+        ...(sizes.length === items.length ? { size: sum(sizes) } : {}),
       }
     })
   }
