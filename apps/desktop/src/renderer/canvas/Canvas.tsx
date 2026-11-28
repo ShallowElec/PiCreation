@@ -6,7 +6,7 @@
  * and compares, and nothing it does changes the project.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { freshness, readImage } from '@picreation/kernel/shared/image'
+import { freshness, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -73,16 +73,18 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [comparing, setComparing] = useState<string[] | null>(null)
   const comparingRef = useRef<unknown>(comparing)
   /**
-   * The first-run constellation: shown once the backend's library is known and nothing has been made yet in this
-   * project; it hides itself when done. Undecided until the backend has said whether it keeps a library.
+   * The first-run star map: shown when this project has no picture yet and nothing can make one, which is known once
+   * the backends have started; it hides itself when done. A person who can already make pictures needs only the
+   * empty canvas's hint.
    */
-  const library = useStore(store, (s) => s.backend.library)
+  const starting = useStore(store, (s) => !!s.backend.starting)
   const [onboarding, setOnboarding] = useState<boolean | null>(null)
   useEffect(() => {
-    if (onboarding !== null || !library) return
-    const made = Object.values(store.state.doc.nodes).some((n) => (readImage(n)?.results.length ?? 0) > 0)
-    setOnboarding(!made)
-  }, [library, onboarding, store])
+    if (onboarding !== null || starting) return
+    const { backend, doc } = store.state
+    const empty = !Object.values(doc.nodes).some((n) => (readImage(n)?.results.length ?? 0) > 0)
+    setOnboarding(empty && runnableModels(backend).length === 0)
+  }, [starting, onboarding, store])
 
   const steps = useEditSteps(store)
   const scene = useScene(doc, editing, selection, view, steps)

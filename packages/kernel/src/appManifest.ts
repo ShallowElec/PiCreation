@@ -36,6 +36,9 @@ const COMFYUI: Record<string, ModelKind[]> = {
 /** Invoke sorts its models into folders by family and kind itself, so the library takes its models/ as one. */
 const INVOKE: ModelKind[] = ['model', 'lora', 'vae', 'control', 'embedding', 'text-encoder', 'upscaler']
 
+/** The Hugging Face cache holds whole repositories, of any kind. */
+const HF_CACHE: ModelKind[] = ['model', 'video', 'lora', 'vae', 'control', 'text-encoder', 'upscaler']
+
 /** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
 export const APP_NODE_TYPES: NodeTypeDef[] = [
   { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: roles, out: [OUT] } },
@@ -123,6 +126,19 @@ export const APP_MANIFEST: Manifest = {
           // Invoke's own setting for where it lives, when it is not the default.
           { path: '$INVOKEAI_ROOT/models', os: ['linux', 'darwin'], holds: INVOKE },
           { path: '%INVOKEAI_ROOT%/models', os: ['win32'], holds: INVOKE },
+        ],
+      },
+      {
+        id: 'huggingface-cache',
+        name: 'Hugging Face 缓存',
+        tool: 'Hugging Face 缓存',
+        // Where huggingface_hub keeps what diffusers and the hf command downloaded, and the variables that move it.
+        folders: [
+          { path: '~/.cache/huggingface/hub', holds: HF_CACHE },
+          { path: '$HF_HUB_CACHE', os: ['linux', 'darwin'], holds: HF_CACHE },
+          { path: '%HF_HUB_CACHE%', os: ['win32'], holds: HF_CACHE },
+          { path: '$HF_HOME/hub', os: ['linux', 'darwin'], holds: HF_CACHE },
+          { path: '%HF_HOME%/hub', os: ['win32'], holds: HF_CACHE },
         ],
       },
     ],

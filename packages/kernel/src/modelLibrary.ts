@@ -7,7 +7,7 @@
  * person asks for the files of the other folders too; without that, a model of another folder is only no longer listed.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, type Dirent, type Stats } from 'node:fs'
 import { cp, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
@@ -94,6 +94,14 @@ interface Seen {
   modified: number
   tool?: string
 }
+
+/**
+ * A file, or a link that may lead to one, as every file of the Hugging Face cache's snapshots is a link into its blobs.
+ * What a link leads to is read with `linkedStat`.
+ */
+const fileOrLink = (entry: Dirent) => entry.isFile() || entry.isSymbolicLink()
+/** What `path` is, through any link; null for a file gone since it was listed, or a link that leads nowhere. */
+const linkedStat = (path: string) => stat(path).catch(() => null)
 
 /** How deep a scan goes below each folder. */
 const MAX_DEPTH = 6
@@ -587,7 +595,9 @@ export class ModelLibrary {
       )
     ) {
       const files = await readdir(dir, { recursive: true, withFileTypes: true })
-      const sizes = await Promise.all(files.filter((f) => f.isFile()).map((f) => stat(join(f.parentPath, f.name))))
+      const sizes = (await Promise.all(files.filter(fileOrLink).map((f) => linkedStat(join(f.parentPath, f.name))))).filter(
+        (s): s is Stats => s?.isFile() ?? false,
+      )
       seen.push({
         path: dir,
         folder: true,
@@ -602,9 +612,9 @@ export class ModelLibrary {
       const path = join(dir, entry.name)
       if (hidden.has(path)) continue
       if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen, families, hidden)
-      else if (entry.isFile() && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
-        const info = await stat(path).catch(() => null)
-        if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
+      else if (fileOrLink(entry) && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
+        const info = await linkedStat(path)
+        if (info?.isFile()) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
       }
     }
   }

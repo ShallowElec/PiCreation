@@ -1,0 +1,46 @@
+/**
+ * Where the first run's star map stands. It offers the ways to start until one of them can make a picture, then asks
+ * for the gesture that makes one, naming the way that got ready first, and ends once a backend has made a picture
+ * here. The ways are not exclusive: one getting ready later changes nothing, and losing every one, such as by
+ * clearing the only key, goes back to choosing.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { readImage, runnableModels } from '@picreation/kernel/shared/image'
+
+export type Way = 'cloud' | 'local'
+
+export type Stage = { at: 'choose' } | { at: 'gesture'; via: Way } | { at: 'done' }
+
+/** What can make a picture now, on a platform and on this machine, and whether a backend has made one here. */
+export interface Facts {
+  cloud: boolean
+  local: boolean
+  made: boolean
+}
+
+export const CHOOSE: Stage = { at: 'choose' }
+
+export function advance(stage: Stage, { cloud, local, made }: Facts): Stage {
+  if (stage.at === 'done' || made) return { at: 'done' }
+  if (stage.at === 'gesture' && (stage.via === 'cloud' ? cloud : local)) return stage
+  // Both at once, the platform is the one named: it is ready on the key alone, without a download.
+  if (cloud) return { at: 'gesture', via: 'cloud' }
+  if (local) return { at: 'gesture', via: 'local' }
+  return CHOOSE
+}
+
+/** The models that can run now, on a platform or on this machine. */
+export function runnableBy(info: BackendInfo, way: Way): BackendInfo['models'] {
+  const cloud = new Set(info.backends.filter((b) => b.cloud).map((b) => b.id))
+  return runnableModels(info).filter((m) => cloud.has(m.backend) === (way === 'cloud'))
+}
+
+/** Whether a backend made a picture in `doc`: one brought in was made elsewhere, and is no first picture. */
+const madeHere = (doc: ProjectDocument): boolean => Object.values(doc.nodes).some((n) => readImage(n)?.results.some((r) => r.made) ?? false)
+
+export const factsOf = (info: BackendInfo, doc: ProjectDocument): Facts => ({
+  cloud: runnableBy(info, 'cloud').length > 0,
+  local: runnableBy(info, 'local').length > 0,
+  made: madeHere(doc),
+})

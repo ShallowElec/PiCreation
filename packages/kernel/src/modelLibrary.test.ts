@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Contributes, Manifest } from '@picreation/plugin-api'
@@ -65,6 +65,17 @@ describe('ModelLibrary', () => {
     await library.idle()
     expect(library.list()).toMatchObject([{ path: lora, kind: 'lora', architecture: 'sd1', downloaded: false, card: { name: 'film' } }])
     expect(await readdir(join(dir, 'data'))).toEqual(['library.json'])
+  })
+
+  it('lists a model file that is a link, as every file of the Hugging Face cache is, with the size it leads to', async () => {
+    const blob = await safetensors(join(dir, 'hub/models--a--film/blobs/0f3a'), LORA)
+    const link = join(dir, 'hub/models--a--film/snapshots/1/film.safetensors')
+    await mkdir(join(link, '..'), { recursive: true })
+    await symlink(blob, link)
+    const library = await open()
+    await library.import([join(dir, 'hub')])
+    await library.idle()
+    expect(library.list()).toMatchObject([{ path: link, kind: 'lora', size: (await stat(blob)).size }])
   })
 
   it('writes nothing more once closed, even with a scan under way when it was', async () => {
