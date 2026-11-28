@@ -475,6 +475,50 @@ describe('groups', () => {
     expect(shown(offer).groups.map((g) => g.files)).toEqual(group ? [group] : [])
   })
 
+  it.each<[string, string[], string[]]>([
+    [
+      'every component has fp16 weights, so it takes only those and the index of their parts',
+      [
+        'unet/diffusion_pytorch_model.safetensors',
+        'unet/diffusion_pytorch_model.fp16.safetensors',
+        'unet/diffusion_pytorch_model.non_ema.safetensors',
+        'text_encoder/model.safetensors',
+        'text_encoder/model.fp16.safetensors',
+        'text_encoder/pytorch_model.fp16.bin',
+        'transformer/diffusion_pytorch_model-00001-of-00001.safetensors',
+        'transformer/diffusion_pytorch_model.safetensors.index.json',
+        'transformer/diffusion_pytorch_model.fp16-00001-of-00001.safetensors',
+        'transformer/diffusion_pytorch_model.safetensors.index.fp16.json',
+      ],
+      [
+        'unet/diffusion_pytorch_model.fp16.safetensors',
+        'text_encoder/model.fp16.safetensors',
+        'transformer/diffusion_pytorch_model.fp16-00001-of-00001.safetensors',
+        'transformer/diffusion_pytorch_model.safetensors.index.fp16.json',
+      ],
+    ],
+    [
+      'one component has none, so it keeps full precision',
+      [
+        'unet/diffusion_pytorch_model.safetensors',
+        'unet/diffusion_pytorch_model.fp16.safetensors',
+        'vae/diffusion_pytorch_model.safetensors',
+      ],
+      ['unet/diffusion_pytorch_model.safetensors', 'vae/diffusion_pytorch_model.safetensors'],
+    ],
+    [
+      'a component has fp16 only as pickled weights beside safetensors, so it keeps full precision',
+      ['unet/diffusion_pytorch_model.fp16.safetensors', 'text_encoder/model.safetensors', 'text_encoder/pytorch_model.fp16.bin'],
+      ['unet/diffusion_pytorch_model.fp16.safetensors', 'text_encoder/model.safetensors'],
+    ],
+  ])('takes a diffusers folder’s weights by their variant: %s', async (_, weights, taken) => {
+    const configs = [...new Set(weights.map((w) => `${w.split('/')[0]}/config.json`))]
+    const offer = await offerOf(grouped(['diffusers']), listing(['model_index.json', ...configs, ...weights]))
+    const files = shown(offer).groups.map((g) => g.files)[0] ?? []
+    expect(files.filter((f) => weights.includes(f))).toEqual(taken)
+    expect(files).toEqual(expect.arrayContaining(['model_index.json', ...configs]))
+  })
+
   it.each([
     [
       'a set with its index',

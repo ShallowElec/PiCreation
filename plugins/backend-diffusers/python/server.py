@@ -365,9 +365,9 @@ def load_pipeline(model, vram):
     if not os.path.isdir(path):
         pipe = cls.from_single_file(path, torch_dtype=dtype)
     elif architecture in EDITS:
-        pipe = cls.from_pretrained(path, torch_dtype=dtype)
+        pipe = cls.from_pretrained(path, torch_dtype=dtype, variant=vendored("variants").variant(path))
     else:
-        pipe = diffusers.AutoPipelineForText2Image.from_pretrained(path, torch_dtype=dtype)
+        pipe = diffusers.AutoPipelineForText2Image.from_pretrained(path, torch_dtype=dtype, variant=vendored("variants").variant(path))
     place(pipe, vram)
     return pipe
 
@@ -382,8 +382,9 @@ def load_video(model, vram, p):
     extra = {}
     if name.startswith("Wan"):
         # Wan's VAE decodes in float32, as the diffusers Wan docs load it, for the quality of its frames.
-        extra["vae"] = diffusers.AutoencoderKLWan.from_pretrained(path, subfolder="vae", torch_dtype=torch.float32)
-    pipe = cls.from_pretrained(path, torch_dtype=torch.bfloat16, **extra)
+        vae = os.path.join(path, "vae")
+        extra["vae"] = diffusers.AutoencoderKLWan.from_pretrained(vae, torch_dtype=torch.float32, variant=vendored("variants").variant(vae))
+    pipe = cls.from_pretrained(path, torch_dtype=torch.bfloat16, variant=vendored("variants").variant(path), **extra)
     place_video(pipe, *plan_video(pipe, vram, p))
     return pipe
 
