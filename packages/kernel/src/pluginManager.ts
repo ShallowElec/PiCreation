@@ -879,6 +879,8 @@ export class PluginManager {
     // allow it before it hears of the change, rather than reach for it first and be denied.
     host?.renew()
     host?.settings(values)
+    // The pages show a plugin's settings from its info, so they hear of the new value as they do of a saved credential.
+    this.#o.changed(this.info())
     this.#o.backends.refresh()
   }
 

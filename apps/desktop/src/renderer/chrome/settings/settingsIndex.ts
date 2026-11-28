@@ -250,6 +250,9 @@ const SECTION_NAMES: Readonly<Record<string, (state: State) => readonly string[]
   models: (s) => s.contributions.entries.flatMap((e) => (e.kind === 'toolFolders' && e.enabled ? [e.data.name, e.data.tool] : [])),
 }
 
+/** A plugin's setting or credential as the index names it, which its row on the plugin's page carries. */
+export const fieldId = (plugin: string, key: string) => `plugin:${plugin}.${key}`
+
 /** A search's result: what it is, and where choosing it goes. `at` names its section, its plugin, or another place. */
 export interface Hit {
   key: string
@@ -302,11 +305,13 @@ export function search(query: string, state: State, sections: readonly Section[]
       const fields = [...p.settings.map((f) => ({ f, section: 'plugins' })), ...p.credentials.map((f) => ({ f, section: card }))]
       return fields
         .filter(({ section }) => byId.has(section))
-        .map(({ f, section }): [Hit, (string | undefined)[]] => [
+        .map(({ f, section }): [Hit, (string | undefined)[]] => {
+          const key = fieldId(p.id, f.key)
+          // The plugin's page scrolls to the field and marks it; the card in 引擎与平台 is found by its plugin.
+          const where = section === 'plugins' ? { ...placeAt(section, p.id), setting: key } : placeAt(section, p.id)
           // Named by its plugin, as several plugins ask for a field of one name, such as API 令牌.
-          { key: `plugin:${p.id}.${f.key}`, label: f.title, at: p.name, where: placeAt(section, p.id) },
-          [f.description, p.name],
-        ])
+          return [{ key, label: f.title, at: p.name, where }, [f.description, p.name]]
+        })
     }),
   ]
   const hits = found.filter(([h, words]) => has([h.label, ...words])).map(([h]) => h)

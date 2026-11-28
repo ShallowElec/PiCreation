@@ -8,7 +8,6 @@ import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { PLACE_NAMES, placeAt } from '../../places/places'
-import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
 import { holds, useStore, type State, type Store } from '../../store'
 import type { Tab } from '../../ui/inputs'
@@ -23,8 +22,7 @@ import { Models } from './Models'
 import { Motion } from './Motion'
 import { Network } from './Network'
 import { NewPictures } from './NewPictures'
-import { PluginSection } from './pluginFields'
-import { PluginList } from './Plugins'
+import { DeclaredSection } from './pluginFields'
 import { ShareList } from './Shares'
 import { SitesSection } from './SitesSection'
 
@@ -41,7 +39,10 @@ export interface SectionDef {
   name: string
   /** One sentence under the section's title. */
   intro: string
-  Component: (props: { store: Store }) => ReactNode
+  /** What the section shows; absent for the 插件 place's tabs, which it draws itself (`PluginsPlace`). */
+  Component?: (props: { store: Store }) => ReactNode
+  /** The plugin that declares it, for a plugin's own, which its page in 插件 shows. */
+  plugin?: string
   /** Shown to a page whose token may not `manage` too, as it changes nothing; the others save through calls that need it. */
   anyone?: true
   /** How many things it holds, for the badge on its tab in a place of tabs (places/places.ts `TABBED`); 0 shows none. */
@@ -142,7 +143,12 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     group: '扩展',
     name: '插件',
     intro: '为 PiCreation 增加后端、引擎与功能。从插件目录安装，确认它要用的权限后运行。',
-    Component: PluginList,
+  },
+  {
+    id: 'catalog',
+    group: '扩展',
+    name: '插件目录',
+    intro: '经过审查、可以安装的插件，以及已安装插件的新版本。',
   },
   {
     id: 'external-agents',
@@ -157,20 +163,15 @@ type Sections = [SectionDef, ...SectionDef[]]
 
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
- * the component of its page module it names. Without `manage`, only those `anyone` may see.
+ * the component of its page module it names, on the plugin's page. Without `manage`, only those `anyone` may see.
  */
 export function sectionsOf(entries: readonly Contribution[], manage: boolean): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
     const { name, group, intro, fields = [], component } = e.data
     const Component = ({ store }: { store: Store }) =>
-      createElement(
-        Fragment,
-        null,
-        createElement(PluginSection, { store, plugin: e.plugin, fields }),
-        component && createElement(PluginMount, { store, plugin: e.plugin, component }),
-      )
-    return [{ id: contributionId(e), group, name, intro, Component }]
+      createElement(DeclaredSection, { store, plugin: e.plugin, name, intro, fields, ...(component && { component }) })
+    return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin }]
   })
   const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => manage || s.anyone)
   if (!first) throw new Error('no settings section is open to every page')

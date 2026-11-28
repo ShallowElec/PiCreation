@@ -1,11 +1,14 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
-import type { CatalogPlugin, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { sectionsAt, type Where } from '../../places/places'
 import { Store } from '../../store'
-import { PluginList } from './Plugins'
+import { PluginsPlace } from './Plugins'
+import { sectionsOf } from './sections'
+import { search } from './settingsIndex'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -43,21 +46,24 @@ const entry = (patch: Partial<CatalogPlugin> = {}): CatalogPlugin => ({
   ...patch,
 })
 
+const contribution = (kind: string, id: string, data: object): Contribution =>
+  ({ plugin: 'acme.stamp', version: '1.0.0', enabled: true, builtIn: false, kind, id, data }) as Contribution
+
 const OWNER: Scope[] = ['view', 'edit', 'run', 'manage']
 
-/**
- * The plugins section for `plugins`, the kernel answering `catalog`, once it has, on a page whose token holds `scopes`,
- * with `agent` as the agent's state.
- */
-async function section(
+interface Page {
+  catalog?: PluginCatalogInfo
+  allowsUnlisted?: boolean
+  scopes?: Scope[]
+  agent?: AgentState | null
+  entries?: Contribution[]
+  backend?: object
+}
+
+/** The page's store for `plugins`, with the kernel answering `catalog` and a page whose token holds `scopes`. */
+function storeFor(
   plugins: PluginInfo[],
-  catalog: PluginCatalogInfo = { plugins: [] },
-  allowsUnlisted = false,
-  {
-    scopes = OWNER,
-    agent = null,
-    backends = [],
-  }: { scopes?: Scope[]; agent?: AgentState | null; backends?: { plugin: string; cloud?: boolean }[] } = {},
+  { catalog = { plugins: [] }, allowsUnlisted = false, scopes = OWNER, agent = null, entries = [], backend }: Page = {},
 ) {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(catalog)
   const session = {
@@ -65,23 +71,43 @@ async function section(
     rev: 0,
     runs: [],
     plugins: { plugins, problems: [], allowsUnlisted },
-    backend: { backends },
+    contributions: { entries },
+    backend: { backends: [], models: [], ...backend },
     principal: { name: '我', kind: 'user', scopes },
     preferences: { agent: { turnCap: { amount: 1, currency: 'USD' } } },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ agent })
-  const shown = mount(<PluginList store={store} />)
-  await shown.settle()
-  return Object.assign(shown, { store })
+  return store
 }
+
+/** The 插件 place at `where`, as the stage shows it, once the catalog has been read. */
+async function place(store: Store, where: Where) {
+  store.set({ place: where })
+  const { list } = sectionsAt(where, sectionsOf(store.state.contributions.entries, true))
+  const shown = mount(<PluginsPlace store={store} where={where} sections={list} />)
+  await shown.settle()
+  return shown
+}
+
+const INSTALLED: Where = { place: 'plugins', section: 'plugins' }
+const CATALOG: Where = { place: 'plugins', section: 'catalog' }
+const PAGE: Where = { place: 'plugins', section: 'plugins', plugin: 'acme.stamp' }
 
 it.each([
   [true, true],
   [false, false],
 ])('with unlisted installs allowed %s, installing from a folder is offered %s', async (allowed, offered) => {
-  const shown = await section([], { plugins: [] }, allowed)
+  const shown = await place(storeFor([], { allowsUnlisted: allowed }), INSTALLED)
   expect(shown.said().includes('从文件夹安装…')).toBe(offered)
+})
+
+it('the tabs count the plugins installed and those the catalog offers, and 外部 Agent heads the installed list', async () => {
+  const shown = await place(
+    storeFor([plugin()], { catalog: { plugins: [entry({ id: 'acme.new' }), entry({ id: 'acme.other' })] } }),
+    INSTALLED,
+  )
+  expect(shown.said().slice(0, 4)).toEqual(['已安装1', '插件目录2', '外部 Agent', '印章'])
 })
 
 it.each<[string, Partial<PluginInfo>, string[]]>([
@@ -89,50 +115,114 @@ it.each<[string, Partial<PluginInfo>, string[]]>([
   ['blocked', { state: 'blocked', reason: '会删除文件' }, ['已被插件目录封禁', '会删除文件']],
   ['failed', { state: 'failed', reason: 'this plugin always fails' }, ['启动失败', 'this plugin always fails']],
   ['waiting for consent in a browser', { state: 'needs-consent' }, ['picreation-kernel plugins consent --data <dir> acme.stamp']],
-  [
-    'whose program went down',
-    { processes: [{ name: 'server', state: 'backoff', lastError: '端口被占用' }] },
-    ['server', '等待重启', '端口被占用'],
-  ],
-])('a plugin %s says so, and why', async (_, patch, said) => {
-  const shown = await section([plugin(patch)])
+])('a plugin %s says so in its row, and why', async (_, patch, said) => {
+  const shown = await place(storeFor([plugin(patch)]), INSTALLED)
   for (const part of said) expect(shown.text()).toContain(part)
 })
 
-const KEY = [{ plugin: 'acme.stamp', key: 'apiKey', type: 'secret' as const, title: 'API 密钥', saved: false }]
-
-it.each([
-  ['a platform’s', true, '密钥'],
-  ['a local engine’s', false, '连接'],
-])('%s plugin leaves its credentials to its card in 引擎与平台, and leads there', async (_, cloud, link) => {
-  const shown = await section([plugin({ credentials: KEY })], { plugins: [] }, false, { backends: [{ plugin: 'acme.stamp', cloud }] })
-  expect(shown.said()).not.toContain('设置（1）')
-  // Kept from going there: the list stays mounted here, where nothing slides it away.
-  const go = vi.spyOn(shown.store, 'set').mockImplementation(() => undefined)
-  await shown.click(link)
-  expect(go).toHaveBeenCalledWith({ place: { place: 'engines', section: 'engine', plugin: 'acme.stamp' } })
+it('a plugin’s row opens its page, and the page goes back to the list', async () => {
+  const store = storeFor([plugin({ capabilities: [NET] })])
+  const shown = await place(store, INSTALLED)
+  await shown.click('印章')
+  expect(store.state.place).toEqual(PAGE)
+  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], true)).list} />)
+  expect(shown.text()).toContain('访问网络：example.com')
+  await shown.click('全部插件')
+  expect(store.state.place).toEqual(INSTALLED)
 })
 
-it('a plugin that is no backend keeps its key in its settings', async () => {
-  const shown = await section([plugin({ credentials: KEY })])
-  expect(shown.said()).toContain('设置（1）')
+it('the plugin page lists its capabilities and its settings, the ones a section of its own holds in that section', async () => {
+  const store = storeFor(
+    [
+      plugin({
+        capabilities: [NET],
+        settings: [
+          {
+            plugin: 'acme.stamp',
+            key: 'style',
+            type: 'choice',
+            title: '印章样式',
+            options: [{ value: 'round', title: '圆形' }],
+            value: 'round',
+          },
+        ],
+        credentials: [{ plugin: 'acme.stamp', key: 'token', type: 'secret', title: '印章令牌', saved: false }],
+      }),
+    ],
+    { entries: [contribution('settingsSections', 'look', { name: '外观', group: '扩展', intro: '印章的样子。', fields: ['style'] })] },
+  )
+  const text = (await place(store, PAGE)).text()
+  expect(text).toContain('访问网络：example.com')
+  // The section's name, then its field, before the rest of the settings under their own title.
+  expect(text).toMatch(/外观印章的样子。印章样式.*其他设置印章令牌/)
+  expect(text.match(/印章样式/g)).toHaveLength(1)
 })
 
-it('an installed plugin the catalog has newer offers the update and says what it asks for beyond what was allowed', async () => {
-  const shown = await section([plugin()], {
-    plugins: [entry({ installed: '1.0.0', update: true, capabilities: [NET], added: [NET] })],
+it('the plugin page lists what the plugin brings: the models its engines run, and each kind with its names', async () => {
+  const store = storeFor([plugin()], {
+    entries: [contribution('backends', 'stamp', { name: '印章引擎' }), contribution('editSteps', 'cutout', { name: '去背景' })],
+    backend: {
+      backends: [{ id: 'stamp', name: '印章引擎', plugin: 'acme.stamp', ready: true, offers: {} }],
+      models: [
+        { id: 'stamp-xl', name: 'Stamp XL', backend: 'stamp', capabilities: [] },
+        { id: 'other', name: 'Other', backend: 'elsewhere', capabilities: [] },
+      ],
+    },
   })
+  const text = (await place(store, PAGE)).text()
+  expect(text).toContain('能跑的模型1')
+  expect(text).toContain('引擎印章引擎1')
+  expect(text).toContain('编辑步骤去背景1')
+})
+
+it('a plugin’s setting that settings search finds opens the plugin’s page', async () => {
+  const store = storeFor([
+    plugin({ credentials: [{ plugin: 'acme.stamp', key: 'token', type: 'secret', title: '印章令牌', saved: false }] }),
+  ])
+  const [hit] = search('印章令牌', store.state, sectionsAt(INSTALLED, sectionsOf([], true)).list)
+  expect(hit?.where).toMatchObject(PAGE)
+  const text = (await place(store, hit?.where ?? INSTALLED)).text()
+  expect(text).toContain('能力')
+  expect(text).toContain('印章令牌')
+})
+
+it('a plugin whose program went down says which and why on its page', async () => {
+  const shown = await place(storeFor([plugin({ processes: [{ name: 'server', state: 'backoff', lastError: '端口被占用' }] })]), PAGE)
+  for (const part of ['server', '等待重启', '端口被占用']) expect(shown.text()).toContain(part)
+})
+
+it('an installed plugin the catalog has newer offers the update on its page and says what it asks for beyond what was allowed', async () => {
+  const store = storeFor([plugin()], {
+    catalog: { plugins: [entry({ installed: '1.0.0', update: true, capabilities: [NET], added: [NET] })] },
+  })
+  const shown = await place(store, PAGE)
   expect(shown.said()).toContain('更新到 v2.0.0')
   expect(shown.text()).toContain('v2.0.0 新增权限：访问网络：example.com')
 })
 
 it('the catalog’s plugins not on this machine are offered to install, except a blocked one, which says why', async () => {
-  const shown = await section([], {
-    plugins: [entry({ id: 'acme.new', name: '新插件' }), entry({ id: 'acme.bad', name: '坏插件', blocked: '会删除文件' })],
-    generated: '2026-11-20T00:00:00.000Z',
-  })
+  const shown = await place(
+    storeFor([], {
+      catalog: {
+        plugins: [entry({ id: 'acme.new', name: '新插件' }), entry({ id: 'acme.bad', name: '坏插件', blocked: '会删除文件' })],
+        generated: '2026-11-20T00:00:00.000Z',
+      },
+    }),
+    CATALOG,
+  )
   expect(shown.said().filter((s) => s === '安装')).toHaveLength(1)
   expect(shown.text()).toContain('已封禁：会删除文件')
+})
+
+it.each<[string, () => void, string]>([
+  ['while it is read', () => vi.spyOn(api, 'pluginCatalog').mockReturnValue(new Promise(() => undefined)), '正在读取插件目录…'],
+  ['when it could not be read', () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')), '没能读取插件目录HTTP 404'],
+  ['before the kernel has one', () => vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] }), '还没有读到插件目录'],
+])('the catalog tab says so %s', async (_, answer, said) => {
+  const store = storeFor([])
+  answer()
+  const shown = await place(store, CATALOG)
+  expect(shown.text()).toContain(said)
 })
 
 const agent = (loggedIn: boolean): AgentState => ({
@@ -164,7 +254,16 @@ it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | n
   ['no page that may not manage plugins', REPAIR, { scopes: ['view', 'edit', 'run'], agent: agent(true) }, undefined],
   ['no page without the agent', REPAIR, {}, undefined],
 ])('a plugin that needs repair offers the agent’s repair to %s', async (_, patch, page, offered) => {
-  const shown = await section([plugin(patch)], { plugins: [] }, false, page)
-  expect(shown.text()).toContain('需要修复：平台拒绝了这个请求（HTTP 404）')
+  const shown = await place(storeFor([plugin(patch)], page), INSTALLED)
+  expect(shown.text()).toContain('需要修复')
+  expect(shown.text()).toContain('平台拒绝了这个请求（HTTP 404）')
   expect(shown.said().find((s) => s.includes('修复'))).toBe(offered)
+})
+
+it('a page that may not manage plugins is shown no plugins', async () => {
+  const store = storeFor([plugin(REPAIR)], { scopes: ['view', 'edit', 'run'], agent: agent(true) })
+  const { list } = sectionsAt(INSTALLED, sectionsOf([], false))
+  const shown = mount(<PluginsPlace store={store} where={INSTALLED} sections={list} />)
+  await shown.settle()
+  expect(shown.text()).toBe('')
 })
