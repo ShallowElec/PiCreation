@@ -1,5 +1,5 @@
 /** The model library and the download queue as pages see them. */
-import type { Choice, DownloadInfo, ModelEntry, ModelFormat } from '@picreation/plugin-api'
+import type { Capability, Choice, DownloadInfo, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
@@ -110,3 +110,99 @@ export const cardSchema = z
     notes: z.string(),
   })
   .partial()
+
+export const kindSchema = z.enum([
+  'model',
+  'video',
+  'text-encoder',
+  'vae',
+  'lora',
+  'control',
+  'embedding',
+  'upscaler',
+  'other',
+] as const satisfies readonly ModelKind[])
+
+/** What the person says a model is, which wins over what the library worked out and what plugins said. */
+export const modelTypeSchema = z.strictObject({ kind: kindSchema.optional(), architecture: z.string().min(1).optional() })
+export type ModelType = z.infer<typeof modelTypeSchema>
+
+/**
+ * How a model of the 模型库 stands: `partial` lacks parts it needs (`LibraryModel.missing`), `update` has a newer
+ * version on its site, `unrecognised` is a file nothing could name.
+ */
+export type ModelState = 'ready' | 'partial' | 'downloading' | 'update' | 'unrecognised'
+
+/** Where a model is from: the app's downloads, a folder or file imported, another tool's folder shared, or a platform. */
+export type ModelOrigin = 'downloaded' | 'imported' | 'shared' | 'cloud'
+
+/**
+ * What the 模型库 filters by, each a chip per value: kind, base family, the capabilities it can be run for, the
+ * backends that offer it, origin, state, licence, and `yes` for a favourite.
+ */
+export const FACETS = ['kind', 'base', 'makes', 'runsOn', 'source', 'state', 'licence', 'favourite'] as const
+export type Facet = (typeof FACETS)[number]
+
+/**
+ * A search of the 模型库. `text` matches every word in the name, trigger words or notes; a model passes a facet when it
+ * has any of the values asked for it, and every facet asked. Size, last used and added sort the most first.
+ */
+export const modelQuerySchema = z.strictObject({
+  text: z.string().default(''),
+  facets: z.partialRecord(z.enum(FACETS), z.array(z.string())).default({}),
+  sort: z.enum(['name', 'size', 'used', 'added']).default('name'),
+  offset: z.number().int().min(0).default(0),
+  limit: z.number().int().min(1).max(1000).default(100),
+})
+/** A search with its defaults filled in. */
+export type ModelSearch = z.output<typeof modelQuerySchema>
+
+/** A part a model needs that neither its file nor the library holds, and the backends' downloads that would fetch one. */
+export interface MissingPart {
+  kind: 'vae' | 'text-encoder'
+  offers: { backend: string; item: string; name: string; size?: number }[]
+}
+
+/** One set of weights in the 模型库, wherever its copies are, or a model of a platform the person has a key for. */
+export interface LibraryModel {
+  /** The library's id, `download:<path>` while it downloads, `cloud:<backend>:<model>` for a platform's model. */
+  id: string
+  name: string
+  kind: ModelKind
+  architecture?: string
+  state: ModelState
+  source: ModelOrigin
+  /** Every place its bytes are, the one used first; none for a platform's model. */
+  locations: string[]
+  /** Bytes of one copy. */
+  size: number
+  /** The backends that offer it now. */
+  runsOn: string[]
+  /** What those backends can run it for. */
+  capabilities: Capability[]
+  prices?: Price[]
+  missing?: MissingPart[]
+  /** Of a download under way. */
+  progress?: { bytes: number; size?: number }
+  update?: ModelUpdate
+  favourite: boolean
+  /** When a run last used it, in ms since the epoch. */
+  used?: number
+  /** When the library first listed it, in ms since the epoch. */
+  added?: number
+  /** The type the person set; `kind` and `architecture` already follow it. */
+  type?: ModelType
+  /** The library's entry, with its card; absent for a platform's model and one still downloading. */
+  entry?: ModelEntry
+}
+
+export interface ModelsPage {
+  /** The page of models asked for. */
+  models: LibraryModel[]
+  /** How many models match in all. */
+  total: number
+  /** By facet and value, how many models would match with that value asked in place of the facet's others. */
+  facets: Record<Facet, Record<string, number>>
+  /** Bytes on disk of the whole library, every copy counted, by kind and by library folder. */
+  disk: { kinds: Partial<Record<ModelKind, number>>; folders: Record<string, number> }
+}

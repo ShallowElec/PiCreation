@@ -1,0 +1,212 @@
+/**
+ * The 模型库 as a page searches it: one model per set of weights the library holds, with every place it is and every
+ * backend that offers it, one per model still downloading into the library, and one per model of each platform the
+ * person has a key for. The whole of it is filtered, counted and sorted here, so no search is cut short to what a page
+ * was sent.
+ */
+import { sep } from 'node:path'
+import type { Capability, Choice, LibraryState, ModelEntry } from '@picreation/plugin-api'
+import type { Part } from './classify'
+import type { About } from './modelLibrary'
+import type { BackendInfo } from './shared/api'
+import {
+  FACETS,
+  type Facet,
+  type LibraryModel,
+  type MissingPart,
+  type ModelFolder,
+  type ModelState,
+  type ModelsPage,
+  type ModelSearch,
+  type ModelUpdate,
+} from './shared/models'
+
+/** What the 模型库 is made from: the library, the backends, the downloads under way and the sites' newer versions. */
+export interface Holdings {
+  entries: ModelEntry[]
+  about(id: string): About
+  info: BackendInfo
+  /** The backends' libraries, whose downloads may fetch a part a model lacks. */
+  libraries: [string, LibraryState][]
+  incoming: { path: string; name: string; kind?: ModelEntry['kind']; bytes: number; size?: number }[]
+  updates: Record<string, ModelUpdate>
+}
+
+const VIDEO: Capability[] = ['text-to-video', 'image-to-video']
+const unique = <T>(values: T[]) => [...new Set(values)]
+const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + sep)
+
+/** The marks every model carries, from what the library keeps of it. */
+const marked = ({ favourite, used, added, type }: About) => ({
+  favourite: favourite === true,
+  ...(used === undefined ? {} : { used }),
+  ...(added === undefined ? {} : { added }),
+  ...(type ? { type } : {}),
+})
+
+export function libraryModels(h: Holdings): LibraryModel[] {
+  const { info } = h
+  const offering = (locations: string[]) => {
+    const has = (c: Choice) => c.file !== undefined && locations.includes(c.file)
+    const models = info.models.filter(has)
+    const withAddOns = info.backends.filter((b) => [...b.offers.loras, ...b.offers.vaes, ...b.offers.controls].some(has))
+    return {
+      runsOn: unique([...models.map((m) => m.backend), ...withAddOns.map((b) => b.id)]),
+      capabilities: unique(models.flatMap((m) => m.capabilities)),
+    }
+  }
+  // Which family a text encoder or a VAE is for cannot be told from its tensors, so one of the kind counts unless it
+  // names another family: a VAE's family is known only where a plugin or the person said it.
+  const holds = (part: Part, family: string | undefined) =>
+    h.entries.some((e) => e.kind === part && (part === 'text-encoder' || !e.architecture || e.architecture === family))
+  const offers = (part: Part): MissingPart['offers'] =>
+    h.libraries.flatMap(([backend, state]) =>
+      state.items
+        .filter((i) => i.kind === part && i.state === 'available')
+        .map((i) => ({ backend, item: i.id, name: i.name, ...(i.size === undefined ? {} : { size: i.size }) })),
+    )
+  const downloading = new Map(h.incoming.map((d) => [d.path, d]))
+
+  const local = h.entries.map((entry): LibraryModel => {
+    const about = h.about(entry.id)
+    const locations = [entry.path, ...entry.copies]
+    const download = locations.map((l) => downloading.get(l)).find((d) => d !== undefined)
+    const missing = (about.lacks ?? []).filter((p) => !holds(p, entry.architecture)).map((kind) => ({ kind, offers: offers(kind) }))
+    const update = h.updates[entry.id]
+    const state: ModelState = download
+      ? 'downloading'
+      : entry.kind === 'other' && !entry.architecture
+        ? 'unrecognised'
+        : missing.length
+          ? 'partial'
+          : update
+            ? 'update'
+            : 'ready'
+    return {
+      id: entry.id,
+      name: entry.card.name,
+      kind: entry.kind,
+      ...(entry.architecture ? { architecture: entry.architecture } : {}),
+      state,
+      source: entry.downloaded ? 'downloaded' : entry.source.tool ? 'shared' : 'imported',
+      locations,
+      size: entry.size,
+      ...offering(locations),
+      ...(missing.length ? { missing } : {}),
+      ...(download ? { progress: { bytes: download.bytes, ...(download.size === undefined ? {} : { size: download.size }) } } : {}),
+      ...(update ? { update } : {}),
+      ...marked(about),
+      entry,
+    }
+  })
+
+  const listed = new Set(local.flatMap((m) => m.locations))
+  const coming = h.incoming
+    .filter((d) => !listed.has(d.path))
+    .map((d): LibraryModel => ({
+      id: `download:${d.path}`,
+      name: d.name,
+      kind: d.kind ?? 'other',
+      state: 'downloading',
+      source: 'downloaded',
+      locations: [d.path],
+      size: d.size ?? 0,
+      runsOn: [],
+      capabilities: [],
+      progress: { bytes: d.bytes, ...(d.size === undefined ? {} : { size: d.size }) },
+      favourite: false,
+    }))
+
+  const keyed = new Set(info.backends.filter((b) => b.cloud && b.ready && !b.missing).map((b) => b.id))
+  const cloud = info.models
+    .filter((m) => m.file === undefined && keyed.has(m.backend))
+    .map((m): LibraryModel => {
+      const id = `cloud:${m.backend}:${m.id}`
+      return {
+        id,
+        name: m.name,
+        kind: m.capabilities.some((c) => VIDEO.includes(c)) ? 'video' : 'model',
+        ...(m.family ? { architecture: m.family } : {}),
+        state: 'ready',
+        source: 'cloud',
+        locations: [],
+        size: 0,
+        runsOn: [m.backend],
+        capabilities: m.capabilities,
+        ...(m.prices ? { prices: m.prices } : {}),
+        ...marked(h.about(id)),
+      }
+    })
+  return [...local, ...coming, ...cloud]
+}
+
+/** A model's values for a facet: what its chips count it under. */
+function valuesOf(m: LibraryModel, facet: Facet): string[] {
+  switch (facet) {
+    case 'kind':
+      return [m.kind]
+    case 'base':
+      return m.architecture ? [m.architecture] : []
+    case 'makes':
+      return m.capabilities
+    case 'runsOn':
+      return m.runsOn
+    case 'source':
+      return [m.source]
+    case 'state':
+      return [m.state]
+    case 'licence':
+      return m.entry?.card.licence ? [m.entry.card.licence] : []
+    case 'favourite':
+      return m.favourite ? ['yes'] : []
+  }
+}
+
+const SORTS: Record<ModelSearch['sort'], (a: LibraryModel, b: LibraryModel) => number> = {
+  name: () => 0,
+  size: (a, b) => b.size - a.size,
+  used: (a, b) => (b.used ?? -1) - (a.used ?? -1),
+  added: (a, b) => (b.added ?? -1) - (a.added ?? -1),
+}
+
+/**
+ * The page of `models` that `query` asks for, how many match in all, and the count of every facet value. A facet's
+ * counts leave out what is asked of that facet itself, so its other chips say what choosing them instead would give.
+ * Disk use is of the whole library, whatever is asked.
+ */
+export function queryModels(models: LibraryModel[], query: ModelSearch, folders: ModelFolder[]): ModelsPage {
+  const words = query.text.toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const text = (m: LibraryModel) =>
+    [m.name, ...(m.entry?.card.triggerWords ?? []), m.entry?.card.notes ?? ''].join('\n').toLocaleLowerCase()
+  const found = words.length ? models.filter((m) => words.every((w) => text(m).includes(w))) : models
+  const asked = FACETS.filter((f) => query.facets[f]?.length)
+  const passes = (m: LibraryModel, facet: Facet) => valuesOf(m, facet).some((v) => query.facets[facet]!.includes(v))
+  const matching = found.filter((m) => asked.every((f) => passes(m, f)))
+
+  const facets = Object.fromEntries(
+    FACETS.map((facet) => {
+      const counts: Record<string, number> = {}
+      for (const m of found) {
+        if (!asked.every((f) => f === facet || passes(m, f))) continue
+        for (const value of valuesOf(m, facet)) counts[value] = (counts[value] ?? 0) + 1
+      }
+      return [facet, counts]
+    }),
+  ) as ModelsPage['facets']
+
+  const byName = (a: LibraryModel, b: LibraryModel) => a.name.localeCompare(b.name)
+  const sorted = matching.sort((a, b) => SORTS[query.sort](a, b) || byName(a, b))
+
+  // The longest first, so a folder imported inside another counts as itself.
+  const roots = folders.map((f) => f.path).sort((a, b) => b.length - a.length)
+  const disk: ModelsPage['disk'] = { kinds: {}, folders: {} }
+  for (const m of models) {
+    if (!m.entry) continue
+    for (const location of m.locations) {
+      disk.kinds[m.kind] = (disk.kinds[m.kind] ?? 0) + m.size
+      const root = roots.find((r) => inside(location, r))
+      if (root) disk.folders[root] = (disk.folders[root] ?? 0) + m.size
+    }
+  }
+  return { models: sorted.slice(query.offset, query.offset + query.limit), total: matching.length, facets, disk }
+}

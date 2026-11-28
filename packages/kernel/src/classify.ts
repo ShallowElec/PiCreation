@@ -9,10 +9,15 @@ import { basename, dirname, extname, join } from 'node:path'
 import type { ClassifierRule, ModelFamily, ModelFormat, ModelKind } from '@picreation/plugin-api'
 import { MODEL_FORMATS } from './shared/models'
 
+/** The parts of a picture or video model that a file may hold or leave to files of their own. */
+export type Part = Extract<ModelKind, 'vae' | 'text-encoder'>
+
 export interface Classified {
   kind: ModelKind
   architecture?: string
   format: Exclude<ModelFormat, 'folder'>
+  /** The parts an image or video model's file is known not to hold; absent when it holds them all or cannot be told. */
+  lacks?: Part[]
 }
 
 /** A header larger than this is not a real one; the format caps it at 100 MB. */
@@ -109,6 +114,27 @@ export function familyOrder(contributed: ModelFamily[]): Family[] {
 
 const kindOf = (family: Family): ModelKind => (family.kind === 'video' ? 'video' : 'model')
 
+/**
+ * Where each part is when the model holds it, by name prefix: in one file, ldm and SGM checkpoints keep them under
+ * first_stage_model / cond_stage_model / conditioner, ComfyUI's and SD3's under vae / text_encoders; a diffusers folder
+ * has a folder for each, vae/ and text_encoder/ (with text_encoder_2/… beside it). A file with none of a part's
+ * prefixes is the diffusion model alone, as ComfyUI's diffusion_models/ and unet/ hold them.
+ */
+const BUNDLED: { part: Part; tensors: string[]; folders: string[] }[] = [
+  { part: 'vae', tensors: ['first_stage_model.', 'vae.'], folders: ['vae'] },
+  {
+    part: 'text-encoder',
+    tensors: ['cond_stage_model.', 'conditioner.embedders.', 'text_encoders.', 'text_encoder.'],
+    folders: ['text_encoder'],
+  },
+]
+
+/** The parts none of `names` starts as. */
+function lacking(names: string[], where: 'tensors' | 'folders'): { lacks?: Part[] } {
+  const lacks = BUNDLED.filter((b) => !names.some((n) => b[where].some((prefix) => n.startsWith(prefix)))).map((b) => b.part)
+  return lacks.length ? { lacks } : {}
+}
+
 /** What kohya's and the model spec's metadata call a family, by the start of the value. */
 const METADATA: [prefix: string, architecture: string][] = [
   ['stable-diffusion-xl', 'sdxl'],
@@ -203,7 +229,7 @@ function byTable(names: string[], metadata: Record<string, string>, families: Fa
     (a) => (a.any && hasAny(names, a.any)) || (a.only && names.length > 0 && names.every((n) => a.only!.includes(n))),
   )
   if (addOn) return { kind: addOn.kind, ...of(addOn.kind === 'upscaler' ? undefined : (addOn.architecture ?? family)) }
-  if (family) return { kind: matched ? kindOf(matched) : 'model', architecture: family }
+  if (family) return { kind: matched ? kindOf(matched) : 'model', architecture: family, ...lacking(names, 'tensors') }
   const part = PARTS.find((p) => hasAny(names, p.any))
   return part ? { kind: part.kind, ...of(part.architecture) } : { kind: 'other' }
 }
@@ -226,7 +252,7 @@ export async function classifyFolder(
   const index = await readStart(join(dir, 'model_index.json'), MAX_INDEX)
   const name = /"_class_name"\s*:\s*"([^"]+)"/.exec(index)?.[1] ?? ''
   const family = families.find((f) => f.diffusersClass && name.startsWith(f.diffusersClass))
-  return family ? { kind: kindOf(family), architecture: family.id } : { kind: 'model' }
+  return { ...(family ? { kind: kindOf(family), architecture: family.id } : { kind: 'model' }), ...lacking(names, 'folders') }
 }
 
 /** What the model file at `path` is; null when it is not a model file the library lists. */

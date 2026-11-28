@@ -2,9 +2,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Contributes, Manifest } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
+import { createKernel, type Kernel } from './kernel'
 import { ModelLibrary } from './modelLibrary'
 
 let dir: string
@@ -82,10 +83,9 @@ describe('ModelLibrary', () => {
     await library.import([theirs])
     await library.idle()
     const id = (path: string) => library.list().find((e) => e.path === path)!.id
-    await expect(library.remove(id(theirs))).rejects.toThrow('只能删除应用下载的模型')
-    await library.remove(id(own))
-    await library.forget(theirs)
+    await library.remove([id(own), id(theirs)])
     expect(library.list()).toEqual([])
+    expect(library.state().folders.map((f) => f.path)).toEqual([join(dir, 'data/models')])
     await expect(stat(own)).rejects.toThrow()
     expect(await readFile(theirs)).toBeTruthy()
   })
@@ -208,9 +208,122 @@ describe('ModelLibrary', () => {
     expect(library.list()[0]?.source).not.toHaveProperty('url')
   })
 
+  it('keeps when a run last used a model, whichever of its copies the run named, across restarts', async () => {
+    await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const copy = await safetensors(join(dir, 'mine/film-copy.safetensors'), LORA)
+    const library = await open()
+    await library.import([join(dir, 'mine')])
+    await library.idle()
+    await library.used([copy], 1234)
+    await library.close()
+    const again = await open()
+    expect(again.about(again.list()[0]!.id)).toMatchObject({ used: 1234 })
+  })
+
   it('takes what a plugin says a file is over what it worked out, and keeps it across restarts', async () => {
     const file = await safetensors(join(dir, 'data/models/dit.safetensors'), ['blocks.0.attn.weight'])
     await (await open()).register({ path: file, kind: 'model', architecture: 'moss-image' })
     expect((await open()).list()).toMatchObject([{ path: file, kind: 'model', architecture: 'moss-image' }])
+  })
+})
+
+describe('the 模型库 query', () => {
+  let kernel: Kernel | undefined
+  afterEach(async () => {
+    await kernel?.close()
+    kernel = undefined
+  })
+
+  /**
+   * A kernel on the test's data folder, using `imported` in place, once it has looked through every folder and hashed
+   * every file, which gives a file its lasting id and lists its copies with it.
+   */
+  async function start(imported: string[] = []): Promise<Kernel> {
+    const k = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+    kernel = k
+    if (imported.length) await k.importModels(imported)
+    await k.rescanModels()
+    await vi.waitFor(async () =>
+      expect((await k.queryModels({})).models.every((m) => m.entry?.format === 'folder' || m.entry?.sha256)).toBe(true),
+    )
+    return k
+  }
+
+  it('lists the same bytes in two folders as one model, in both places, and counts the disk each copy takes', async () => {
+    const own = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const theirs = await safetensors(join(dir, 'shared/loras/film-copy.safetensors'), LORA)
+    const k = await start([join(dir, 'shared')])
+    const { models, disk } = await k.queryModels({})
+    expect(models).toMatchObject([{ locations: [own, theirs], source: 'downloaded', kind: 'lora', architecture: 'sd1' }])
+    const size = models[0]!.size
+    expect(disk).toEqual({ kinds: { lora: 2 * size }, folders: { [join(dir, 'data/models')]: size, [join(dir, 'shared')]: size } })
+  })
+
+  const SD1 = ['model.diffusion_model.input_blocks.0.0.weight']
+  const SDXL = ['model.diffusion_model.input_blocks.0.0.weight', 'model.diffusion_model.label_emb.0.0.weight']
+  const FLUX = ['double_blocks.0.img_attn.qkv.weight']
+  const VAE = ['decoder.conv_in.weight']
+  const T5 = ['encoder.block.0.layer.0.SelfAttention.q.weight']
+  const FULL = [...SD1, 'first_stage_model.decoder.conv_in.weight', 'cond_stage_model.transformer.text_model.x']
+  it.each([
+    ['an SD1.5 checkpoint with its VAE and text encoder', { 'sd.safetensors': FULL }, []],
+    ['a Flux diffusion model alone', { 'flux.safetensors': FLUX }, ['vae', 'text-encoder']],
+    [
+      'a Flux diffusion model beside a VAE and a text encoder',
+      { 'flux.safetensors': FLUX, 'ae.safetensors': VAE, 't5.safetensors': T5 },
+      [],
+    ],
+    ['an SDXL UNet beside a text encoder only', { 'unet.safetensors': SDXL, 't5.safetensors': T5 }, ['vae']],
+    ['a diffusers folder without its vae folder', { 'pipe/text_encoder/model.safetensors': T5 }, ['vae']],
+  ])('names what %s lacks', async (_, files: Record<string, string[]>, lacks) => {
+    for (const [name, names] of Object.entries(files)) await safetensors(join(dir, 'data/models', name), names, name)
+    if (files['pipe/text_encoder/model.safetensors'])
+      await writeFile(join(dir, 'data/models/pipe/model_index.json'), JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }))
+    const k = await start()
+    const { models } = await k.queryModels({ facets: { kind: ['model'] } })
+    expect(models).toHaveLength(1)
+    expect(models[0]!.state).toBe(lacks.length ? 'partial' : 'ready')
+    expect(models[0]!.missing?.map((m) => m.kind) ?? []).toEqual(lacks)
+  })
+
+  it('counts each facet’s values as if that facet asked for nothing, and every other facet as asked', async () => {
+    const file = (name: string, names: string[]) => safetensors(join(dir, `data/models/${name}.safetensors`), names, name)
+    await file('film', LORA)
+    await file('grain', LORA)
+    await file('ink', ['lora_te2_text_model_encoder_layers_0_mlp_fc1.lora_down.weight'])
+    await file('ae', VAE)
+    const k = await start()
+    const loras = await k.queryModels({ facets: { kind: ['lora'] } })
+    expect(loras.total).toBe(3)
+    expect(loras.facets.kind).toEqual({ lora: 3, vae: 1 })
+    expect(loras.facets.base).toEqual({ sd1: 2, sdxl: 1 })
+    const sdxl = await k.queryModels({ facets: { kind: ['lora'], base: ['sdxl'] } })
+    expect(sdxl.models.map((m) => m.name)).toEqual(['ink'])
+    expect(sdxl.facets.base).toEqual({ sd1: 2, sdxl: 1 })
+    expect(sdxl.facets.kind).toEqual({ lora: 1 })
+  })
+
+  it('takes the type the person set over what the file was worked out to be', async () => {
+    await mkdir(join(dir, 'data/models'), { recursive: true })
+    await writeFile(join(dir, 'data/models/mystery.gguf'), 'quantised weights')
+    const k = await start()
+    const [found] = (await k.queryModels({})).models
+    expect(found).toMatchObject({ kind: 'other', state: 'unrecognised' })
+    await k.setModelType(found!.id, { kind: 'lora', architecture: 'flux' })
+    expect((await k.queryModels({})).models).toMatchObject([
+      { kind: 'lora', architecture: 'flux', state: 'ready', type: { kind: 'lora', architecture: 'flux' } },
+    ])
+  })
+
+  it('removes a model of a shared folder from the list without deleting its file, unless asked to', async () => {
+    const theirs = await safetensors(join(dir, 'ComfyUI/models/loras/film.safetensors'), LORA, 'theirs')
+    const other = await safetensors(join(dir, 'ComfyUI/models/loras/grain.safetensors'), LORA, 'other')
+    const k = await start([join(dir, 'ComfyUI/models')])
+    const id = async (path: string) => (await k.queryModels({})).models.find((m) => m.locations.includes(path))!.id
+    await k.removeModels([await id(theirs)])
+    expect((await k.queryModels({})).models.map((m) => m.locations)).toEqual([[other]])
+    expect(await readFile(theirs)).toBeTruthy()
+    await k.removeModels([await id(other)], { files: true })
+    await expect(stat(other)).rejects.toThrow()
   })
 })

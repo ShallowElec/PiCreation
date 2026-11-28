@@ -53,6 +53,10 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
       newRecipe: () => newPictureRecipe(parts.settings(), backends.info()),
       provenance: (job) => {
+        // Asked once for each request whose results are kept, which is when its models were used.
+        void parts.library
+          .used(backends.files(job))
+          .catch((error: unknown) => logs.add('kernel', 'warn', `could not record which models a run used: ${String(error)}`))
         const made = backends.provenance(job)
         return made && { app: version, ...made }
       },

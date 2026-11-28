@@ -24,7 +24,7 @@ export const models = {
     if (paths.length) await api.importModels(paths).catch(failed)
   },
   forget: (path: string) => api.forgetModels(path).catch(failed),
-  remove: (id: string) => api.removeModel(id).catch(failed),
+  remove: (id: string) => api.removeModels([id]).catch(failed),
   setCard: (id: string, card: Partial<ModelCard>) => api.setModelCard(id, card).catch(failed),
   rescan: (tools = false) => api.rescanModels(tools).catch(failed),
 }

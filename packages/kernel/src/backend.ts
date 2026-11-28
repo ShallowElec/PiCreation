@@ -413,6 +413,25 @@ export class Backends {
     this.#emit()
   }
 
+  /** Every backend's library, by backend id. */
+  libraries(): [string, LibraryState][] {
+    return [...this.#libraries]
+  }
+
+  /** The files on this machine `job` runs with: its model's, its LoRAs' and its VAE's, as the backend that owns its model names them. */
+  files(job: Job): string[] {
+    const backend = this.#ownerOf(job.recipe.model)
+    const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
+    if (!catalog) return []
+    const r = job.recipe
+    const choices = [
+      catalog.models.find((c) => c.id === r.model),
+      ...r.loras.map((l) => catalog.loras.find((c) => c.id === l.id)),
+      catalog.vaes.find((c) => c.id === r.vae),
+    ]
+    return choices.flatMap((c) => (c?.file === undefined ? [] : [c.file]))
+  }
+
   /** Acts on the active backend's library. */
   libraryCall(method: LibraryMethod, args: unknown[]): Promise<void> {
     if (!this.#calls || !this.#libraries.has(this.#active)) throw new Error('这个后端没有可管理的引擎和模型')
