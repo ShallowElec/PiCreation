@@ -248,6 +248,14 @@ export class CommandBus {
     return null
   }
 
+  /**
+   * What `turn`'s steps still in the undo history wrote, oldest first. A turn can be several steps when an undo or redo
+   * came between its commands; a step of it that was undone wrote nothing that stands, so it is left out.
+   */
+  turnChanges(turn: string): readonly Change[] {
+    return this.#undo.flatMap((entry) => (entry.turn === turn ? entry.changes : [])).sort((a, b) => a.rev - b.rev)
+  }
+
   /** Ends `turn`: its next command starts a step of its own. */
   endTurn(turn: string): void {
     for (const entry of this.#open) if (entry.turn === turn) this.#open.delete(entry)

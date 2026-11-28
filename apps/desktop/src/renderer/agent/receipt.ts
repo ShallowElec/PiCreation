@@ -1,8 +1,8 @@
 /**
- * What the prompt line says about the built-in agent's turns: a turn's receipt in one line, its spend against its caps
- * while it runs, which receipt shows, and the walk through earlier prompts with ↑ and ↓.
+ * What the prompt line says about the built-in agent's turns: a turn's receipt in one line with its count chips, its
+ * spend against its caps while it runs, which receipt shows, and the walk through earlier prompts with ↑ and ↓.
  */
-import type { AgentTurn, Receipt, ReceiptEntry, TurnOutcome } from '@picreation/kernel/shared/agent'
+import type { AgentTurn, Receipt, ReceiptCounts, ReceiptEntry, TurnOutcome } from '@picreation/kernel/shared/agent'
 import { money, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { SentPrompt } from '../store'
@@ -17,8 +17,8 @@ const paid = (costs: readonly Cost[]): Cost[] => sumCosts([...costs]).filter((c)
 
 /**
  * A receipt in one line: how the turn ended and what it spent, with the model's share when something else spent too, as
- * `完成 · 花费 ¥2.10（模型 US$0.12）`. It does not count the pictures changed or made: a ledger entry names the pictures
- * a tool was pointed at, not what it did to them, and a free run writes no entry, so a count would be wrong.
+ * `完成 · 花费 ¥2.10（模型 US$0.12）`. What the turn did to the canvas is not counted from the entries, which name the
+ * pictures a tool was pointed at rather than what it did to them and leave out free runs, but from `counts`.
  */
 export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome' | 'entries' | 'total'>): string {
   const spent = paid(total)
@@ -33,6 +33,16 @@ export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome'
   }
   return [OUTCOME[outcome], cost].filter(Boolean).join(' · ')
 }
+
+/** The count chips beside a receipt's line, as label and number: only what the turn did, in the order it does it. */
+export const receiptCounts = ({ created, changed, generated }: ReceiptCounts): [string, number][] =>
+  (
+    [
+      ['新建', created],
+      ['改', changed],
+      ['生成', generated],
+    ] satisfies [string, number][]
+  ).filter(([, count]) => count > 0)
 
 /**
  * A running turn's spend against its caps: its model calls against the turn cap, and with a plan approved, everything

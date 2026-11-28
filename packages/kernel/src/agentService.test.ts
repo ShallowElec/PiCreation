@@ -15,6 +15,7 @@ import { Grants } from './permissions'
 import { Project } from './project'
 import { Session, type SessionBackends } from './session'
 import type { Receipt } from './shared/agent'
+import { defaultRecipe, IMAGE } from './shared/image'
 import type { Principal } from './shared/auth'
 import type { Contribution } from './shared/api'
 import type { AskReply, PendingAsk } from './shared/ask'
@@ -24,8 +25,18 @@ import { ToolRegistry } from './tools/registry'
 const unused = () => {
   throw new Error('not used by these tests')
 }
+/** A local backend that makes each picture at once and charges nothing for it. */
 const backends: SessionBackends = {
-  runner: () => ({ generate: unused, edit: unused, passes: unused }),
+  runner: () => ({
+    generate: async (job, hooks) => {
+      const file = join(dir, 'made.png')
+      await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47))
+      const { width, height } = job.recipe
+      await hooks.made(0, { outputs: [{ kind: 'image', file, mime: 'image/png', width, height }], seed: 0 })
+    },
+    edit: unused,
+    passes: unused,
+  }),
   check: unused,
   priced: () => false,
   steps: { check: unused, run: unused, contribution: unused },
@@ -33,7 +44,7 @@ const backends: SessionBackends = {
   newRecipe: unused,
   provenance: () => undefined,
   used: () => undefined,
-  embed: unused,
+  embed: async () => undefined,
   pipeline: unused,
 }
 const PROMPT = '在画布上加两张便签，一张灯塔一张海，然后排好'
@@ -83,6 +94,7 @@ const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =
 
 /**
  * A service over a project with fixture tools: `canvas_view` reads, `add_note` adds a note under the caller's turn,
+ * `rename` renames a node in it, `generate` starts a run of a picture for it,
  * `pay` puts 2 CNY for a run of the turn in the ledger, `ask_page` asks the turn's page as the spend gate does, without
  * the turn's signal, and `hold` waits for `release`, taking no signal as the spend gate's weighing does, then pays as
  * `pay` does. `reply` answers each question as it is asked; `use` opens another project in the first one's place.
@@ -130,6 +142,36 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
       })
       if (!outcome.ok) throw new Error(outcome.message)
       return { text: 'added' }
+    },
+  })
+  registry.register({
+    name: 'rename',
+    title: '改名',
+    description: 'Renames a node.',
+    effect: 'edit',
+    input: z.object({ id: z.string(), name: z.string() }),
+    source: 'builtin',
+    async run({ id, name }, ctx) {
+      const outcome = ctx.session.bus.execute({
+        command: 'node.setParams',
+        args: { id, params: { name } },
+        actor: ctx.actor,
+        ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+      })
+      if (!outcome.ok) throw new Error(outcome.message)
+      return { text: 'renamed' }
+    },
+  })
+  registry.register({
+    name: 'generate',
+    title: '生成',
+    description: 'Starts a run.',
+    effect: 'run',
+    input: z.object({ id: z.string() }),
+    source: 'builtin',
+    async run({ id }, ctx) {
+      ctx.session.runs.start([id], 'generate', { actor: ctx.actor, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }) })
+      return { text: 'started' }
     },
   })
   registry.register({
@@ -232,6 +274,24 @@ describe('AgentService', () => {
     expect(session.bus.undoLabel).toBe('Agent：在画布上加两张便签，一张灯塔一张海，然后')
     session.bus.undo({ actor: 'user' })
     expect(session.bus.document.nodes).toEqual({})
+  })
+
+  it('counts on the receipt the nodes a turn added and changed, and the pictures its runs made, a free one included', async () => {
+    const models = fauxAgentModels([
+      calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }], ['rename', { id: 'node-1', name: '旧灯塔' }]),
+      calls(['generate', { id: 'node-1' }]),
+      fauxAssistantMessage('好'),
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    const recipe = defaultRecipe(
+      { model: 'local', tier: 'high', width: 64, height: 64, count: 1 },
+      { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+      '灯塔',
+    )
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
+    session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(async () => (await receipt(turn)).counts).toEqual({ created: 2, changed: 1, generated: 1 })
   })
 
   it('ends the turn on the bus, so a later write under its id is a step of its own', async () => {
