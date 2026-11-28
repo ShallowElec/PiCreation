@@ -241,13 +241,17 @@ async function draftFile(spec: FileRule, item: unknown, variables: Variables): P
 
 const { basename, dirname } = posix
 const isWeight = (file: OfferedFile) => isModelFile(file.path) || isGroupWeight(file.path)
+/** A weight's name without its part number and extension: `model.fp16` for `model.fp16-00001-of-00002.safetensors`. */
+const stemOf = (file: OfferedFile) => basename(file.path).replace(/(-\d{5}-of-\d{5})?\.[^.]+$/, '')
 /** A variant such as `model.fp16.safetensors`, `model.fp16-00001-of-00002.safetensors` or the index `model.safetensors.index.fp16.json`. */
-const isVariant = (file: OfferedFile) =>
-  isWeight(file)
-    ? basename(file.path)
-        .replace(/(-\d{5}-of-\d{5})?\.[^.]+$/, '')
-        .includes('.')
-    : /\.index\.[^.]+\.json$/.test(file.path)
+const isVariant = (file: OfferedFile) => (isWeight(file) ? stemOf(file).includes('.') : /\.index\.[^.]+\.json$/.test(file.path))
+/**
+ * The `fp16` variant, which diffusers loads with `variant="fp16"`: weights such as those above, the older
+ * `model-00001-of-00002.fp16.safetensors`, and the index of their parts in either naming.
+ */
+const isHalf = (file: OfferedFile) =>
+  isWeight(file) ? stemOf(file).endsWith('.fp16') : /\.index\.fp16\.json$|\.fp16\.index\.json$/.test(file.path)
+const isIndex = (file: OfferedFile) => /\.index(\.[^.]+)?\.json$/.test(file.path)
 /** Pickled weights and their index, which a folder with safetensors weights does not need. */
 const isPickled = (file: OfferedFile) => /\.bin(\.index(\.[^.]+)?\.json)?$/.test(file.path)
 
@@ -263,11 +267,22 @@ const sizeOf = (files: OfferedFile[]) => {
 }
 
 /**
+ * Whether every component with weights has them in `fp16`, among the weights it would take: safetensors over pickled.
+ * Such a folder is half the size, and the diffusers server runs these models in half precision either way.
+ */
+function allHalf(components: OfferedFile[]): boolean {
+  const weights = prefer(components, isPickled).filter(isWeight)
+  const folders = new Set(weights.map((f) => dirname(f.path)))
+  return folders.size > 0 && [...folders].every((folder) => weights.some((f) => isHalf(f) && dirname(f.path) === folder))
+}
+
+/**
  * A group for each folder with a `model_index.json` below the site's folder: it and the files of its component
- * folders, which diffusers loads. Of a component's weights it takes those diffusers loads by default: without a variant
- * when there are such, and safetensors over pickled ones. The kit sees file names, not the index's contents, so a
- * component is a subfolder that holds a component's config. A `model_index.json` at the top of the site's folder would
- * make the whole folder, every model of the site, one model, so it makes no group.
+ * folders, which diffusers loads. Of a component's weights it takes the `fp16` variant when every component has one,
+ * which the diffusers server then loads with `variant="fp16"`; else those diffusers loads by default, without a variant
+ * when there are such. Either way it takes safetensors over pickled ones. The kit sees file names, not the index's
+ * contents, so a component is a subfolder that holds a component's config. A `model_index.json` at the top of the
+ * site's folder would make the whole folder, every model of the site, one model, so it makes no group.
  */
 function diffusersGroups(rule: Site, files: OfferedFile[], card: string): KitGroup[] {
   const indexes = files.filter((f) => basename(f.path) === 'model_index.json' && dirname(f.path) !== rule.id)
@@ -276,7 +291,8 @@ function diffusersGroups(rule: Site, files: OfferedFile[], card: string): KitGro
     const configs = files.filter((f) => COMPONENT_CONFIGS.has(basename(f.path)) && dirname(dirname(f.path)) === folder)
     const componentFolders = new Set(configs.map((f) => dirname(f.path)))
     const components = files.filter((f) => componentFolders.has(dirname(f.path)))
-    const members = [index, ...prefer(prefer(components, isVariant), isPickled)]
+    const taken = allHalf(components) ? components.filter((f) => isHalf(f) || !(isWeight(f) || isIndex(f))) : prefer(components, isVariant)
+    const members = [index, ...prefer(taken, isPickled)]
     const name = dirname(index.name)
     return { id: randomUUID(), name: name === '.' ? card : name, files: members, folder, ...sizeOf(members) }
   })
