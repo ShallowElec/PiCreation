@@ -10,7 +10,7 @@ import type { Runner } from '../backend'
 import { PluginError } from '../pluginHost'
 import { RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
-import { gb, programName } from '../shared/gpu'
+import { gb } from '../shared/gpu'
 import type { Recipe } from '../shared/image'
 
 /** Less than this freed would not make a run fit that did not. */
@@ -72,7 +72,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
   const others = gpu.others.filter((o) => o.bytes !== undefined && o.bytes >= NAMED)
   if (!others.length) return { message: failure.message, fixes }
   const held = others.reduce((sum, o) => sum + (o.bytes ?? 0), 0)
-  const names = others.map((o) => programName(o.name)).join('、')
+  const names = others.map((o) => o.name).join('、')
   return { message: `${failure.message}；其他程序占用 ${gb(held)}：${names}`, fixes }
 }
 

@@ -118,11 +118,13 @@ export const depthScale = (view: Viewport): number => Math.min(1.8, Math.max(1, 
 
 /**
  * Where detail card `i` (1 is the first under the picture) of an open picture sits in the world: at the picture's
- * place, `i` gaps further down the stack as the stack opens, scaled from its laid-out width to the picture's.
+ * place, `i` gaps further down the stack as the stack opens, scaled from its laid-out width to the picture's. Scaled in
+ * depth too, so the text standing up from the card (FACING) keeps its shape.
  */
 export function cardTransform(rect: Rect, i: number, depth: number | string): string {
   const z = typeof depth === 'number' ? `${-i * layerGap(rect) * depth}px` : `calc(${depth} * ${-i * layerGap(rect)}px)`
-  return `translate3d(${rect.x}px, ${rect.y}px, ${z}) scale(${rect.w / LAYER_WIDTH})`
+  const k = rect.w / LAYER_WIDTH
+  return `translate3d(${rect.x}px, ${rect.y}px, ${z}) scale3d(${k}, ${k}, ${k})`
 }
 
 /** How far apart an open picture's layers sit, in world units: close, so each layer covers only the top of the next. */
@@ -135,17 +137,25 @@ const layerGap = (rect: Rect): number => rect.h
 export const PULLED = { width: 400, from: 90 }
 
 /**
- * Where the layer the camera centres on sits on screen when a picture is open: on the window's middle line, and left of
- * the middle by half of what the pulled-out card adds on the right, so the stack and that card are centred together.
+ * Where the layer the camera centres on sits on screen when a picture is open, its stack shown `s` times its laid-out
+ * size: on the window's middle line, and left of the middle by half of what the pulled-out card adds on the right, so
+ * the stack and that card are centred together.
  */
-function depthAnchor(view: Viewport): Point {
-  const s = depthScale(view)
+function depthAnchor(view: Viewport, s: number): Point {
+  const pulled = (PULLED.from + PULLED.width) * depthScale(view)
   // A little below the middle: the picture on top is nearer the camera, so it looks bigger and carries a label above it.
-  return { x: view.w / 2 - ((PULLED.from + PULLED.width - LAYER_WIDTH / 2) * s) / 2, y: view.h / 2 + 40 * s }
+  return { x: view.w / 2 - (pulled - (LAYER_WIDTH / 2) * s) / 2, y: view.h / 2 + 40 * s }
 }
 
 /** How the camera sits when a picture is open: tilted back and turned a little. */
 const DEPTH = { tilt: 40, turn: -10 }
+
+/**
+ * What turns the text on an open picture's cards back to face the camera, as the world turns by `var(--depth)` of the
+ * way: the camera's turn and tilt undone, in the reverse order. Drawn in the tilted card's plane, text is skewed and
+ * soft; facing the camera, it stands up from the card, sharp.
+ */
+export const FACING = `rotateZ(calc(var(--depth) * ${-DEPTH.turn}deg)) rotateX(calc(var(--depth) * ${-DEPTH.tilt}deg))`
 
 /** The canvas's CSS perspective, in px: far, so the layers of an open picture look the same size however near they are. */
 export const PERSPECTIVE = 3200
@@ -153,16 +163,29 @@ export const PERSPECTIVE = 3200
 /** Space, in px, the whole stack of an open picture keeps from the window's top and bottom when it fits. */
 const STACK_MARGIN = 72
 
+/** The least share of its laid-out size a stack is shrunk to so that it fits: smaller, its cards' text would not read. */
+const LEAST_STACK = 0.45
+
+/** The largest scale at which the stack of `count` layers of `rect`'s shape, tilted back, fits in the window's height. */
+function fittingScale(rect: Rect, view: Viewport, count: number): number {
+  const card = (LAYER_WIDTH * rect.h) / rect.w
+  const tilt = (DEPTH.tilt * Math.PI) / 180
+  return (view.h - 2 * STACK_MARGIN) / ((count - 1) * card * Math.sin(tilt) + card * Math.cos(tilt))
+}
+
+/**
+ * How many times its laid-out size an open picture's stack of `count` layers shows: `depthScale`, or less so that the
+ * whole stack fits in the window, down to `LEAST_STACK`.
+ */
+const stackScale = (rect: Rect, view: Viewport, count: number): number =>
+  Math.min(depthScale(view), Math.max(LEAST_STACK, fittingScale(rect, view, count)))
+
 /**
  * The layer the camera centres on. While the whole stack of `count` layers fits in the window, that is its middle, so
  * the camera stands still and the stack sits centred; otherwise it is the layer in focus, and the camera follows it.
  */
-function centredLayer(rect: Rect, view: Viewport, focus: number, count: number): number {
-  const card = (LAYER_WIDTH * depthScale(view) * rect.h) / rect.w
-  const tilt = (DEPTH.tilt * Math.PI) / 180
-  const tall = (count - 1) * card * Math.sin(tilt) + card * Math.cos(tilt)
-  return tall <= view.h - 2 * STACK_MARGIN ? (count - 1) / 2 : focus
-}
+const centredLayer = (rect: Rect, view: Viewport, focus: number, count: number): number =>
+  fittingScale(rect, view, count) >= LEAST_STACK ? (count - 1) / 2 : focus
 
 /**
  * The CSS transform of the world layer. With `depth` (0–1) and the open picture's rect, the camera swings from the flat
@@ -174,8 +197,9 @@ export function worldTransform(cam: Camera, view: Viewport, open?: { rect: Rect;
   const { rect, depth: e, focus, count } = open
   const c = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
   const from = toScreen(cam, c)
-  const to = depthAnchor(view)
-  const z = cam.z + ((LAYER_WIDTH * depthScale(view)) / rect.w - cam.z) * e
+  const s = stackScale(rect, view, count)
+  const to = depthAnchor(view, s)
+  const z = cam.z + ((LAYER_WIDTH * s) / rect.w - cam.z) * e
   const x = from.x + (to.x - from.x) * e
   const y = from.y + (to.y - from.y) * e
   const lift = centredLayer(rect, view, focus, count) * layerGap(rect) * e

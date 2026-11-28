@@ -475,9 +475,7 @@ function Timeline({
           models={backend}
           cannotSelect={taskBlocker('segment', backend)}
           run={run}
-          busy={busy}
           onChange={(patch) => change(chosen.step.id, patch)}
-          onRun={() => void act.runSteps(id)}
           onHold={comparable(chosen) ? onHold : undefined}
           onRemove={() => remove(chosen.step.id)}
         />
@@ -641,9 +639,7 @@ function StepPanel({
   models,
   cannotSelect,
   run,
-  busy,
   onChange,
-  onRun,
   onHold,
   onRemove,
 }: {
@@ -659,9 +655,7 @@ function StepPanel({
   /** Why no backend can select an object now, when none can. */
   cannotSelect: string | undefined
   run: RunState | undefined
-  busy: boolean
   onChange(patch: Partial<Step>): void
-  onRun(): void
   /** Holding to compare, when the step has a before and an after to compare. */
   onHold: ((held: boolean) => void) | undefined
   onRemove(): void
@@ -726,12 +720,8 @@ function StepPanel({
         <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
           {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
         </span>
+        {/* The timeline's run button runs this step with the others that wait: one button, beside the steps it runs. */}
         {onHold && <HoldButton onHold={onHold} />}
-        {busy ? (
-          <CancelButton onClick={() => void api.cancel(id)} />
-        ) : (
-          !link.fresh && step.on && !blocker && <RunButton label="运行" onClick={onRun} />
-        )}
       </div>
     </div>
   )

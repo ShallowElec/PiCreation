@@ -215,7 +215,9 @@ export function Chip({
     const above = chip.top - 16
     const flip = box.height > below && above > below
     setUp(flip)
-    menu.style.maxHeight = `${Math.max(160, (flip ? above : below) / scale)}px`
+    // A phone's docked bar opens its menus above the whole bar, not just the chip: there the room ends where the menu does.
+    const room = box.bottom <= chip.top ? box.bottom - 16 : flip ? above : below
+    menu.style.maxHeight = `${Math.max(160, room / scale)}px`
     const over = Math.min(box.right - (innerWidth - 16), box.left - 16)
     if (over > 0) menu.style.left = `${-over / scale}px`
   }, [])

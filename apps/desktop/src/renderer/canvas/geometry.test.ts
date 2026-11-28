@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
-import { aligned, besides, distributed, intersects, placeAround, selectionBarAnchor, snap, socketAt } from './geometry'
+import { aligned, barSide, besides, distributed, intersects, placeAround, selectionBarAnchor, snap, socketAt } from './geometry'
 
 describe('besides', () => {
   const source = { x: 0, y: 0, w: 200, h: 150 }
@@ -142,5 +142,35 @@ describe('selectionBarAnchor', () => {
     const box = { x: 0, y: 0, w: 440, h: Math.max(...members.map((r) => r.y + r.h)) }
     const items = members.map((rect, i) => ({ rect, showsStatus: says[i] ?? false }))
     expect(selectionBarAnchor(box, items, zoom)).toBe(y)
+  })
+})
+
+describe('barSide', () => {
+  // A 260 × 195 picture with a 308 × 170 bar centred on it, 12 away: below it reaches y 207–377, above it -182 to -12.
+  const own = { x: 0, y: 0, w: 260, h: 195 }
+  const bar = { w: 308, h: 170, gap: 12 }
+
+  it.each([
+    ['below when nothing is there', [], 'below'],
+    ['below when the picture below is out of its reach', [{ x: 0, y: 400, w: 260, h: 195 }], 'below'],
+    ['above when below would cover a picture and above is clear', [{ x: 0, y: 290, w: 260, h: 195 }], 'above'],
+    [
+      'above when it covers less there than below',
+      [
+        { x: 0, y: 220, w: 260, h: 195 },
+        { x: 0, y: -400, w: 260, h: 300 },
+      ],
+      'above',
+    ],
+    [
+      'below when above would cover more',
+      [
+        { x: 0, y: 340, w: 260, h: 195 },
+        { x: 0, y: -400, w: 260, h: 380 },
+      ],
+      'below',
+    ],
+  ] as const)('hangs %s', (_, others, side) => {
+    expect(barSide(own, bar, others)).toBe(side)
   })
 })

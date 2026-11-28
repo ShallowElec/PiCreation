@@ -32,6 +32,21 @@ export function selectionBarAnchor(box: Rect, members: { rect: Rect; showsStatus
   return Math.max(box.y + box.h, ...members.filter((m) => m.showsStatus).map((m) => m.rect.y + m.rect.h + reach))
 }
 
+/** How much of `a` and `b` overlap, as an area. */
+const overlap = (a: Rect, b: Rect): number =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+
+/**
+ * Which side of picture `own` its recipe bar hangs on, centred on it and `gap` away, all in world units: below, as a
+ * caption does, unless that covers one of the `others`; then above, when that covers less of them.
+ */
+export function barSide(own: Rect, bar: { w: number; h: number; gap: number }, others: readonly Rect[]): 'below' | 'above' {
+  const x = own.x + own.w / 2 - bar.w / 2
+  const covered = (y: number) => others.reduce((sum, o) => sum + overlap({ x, y, w: bar.w, h: bar.h }, o), 0)
+  const below = covered(own.y + own.h + bar.gap)
+  return below > 0 && covered(own.y - bar.gap - bar.h) < below ? 'above' : 'below'
+}
+
 /** The rect spanned by two corners, in either order. */
 export const spanned = (a: { x: number; y: number }, b: { x: number; y: number }): Rect => ({
   x: Math.min(a.x, b.x),

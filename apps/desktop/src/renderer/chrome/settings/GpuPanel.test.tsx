@@ -20,8 +20,8 @@ const GPU: GpuState = {
     { plugin: 'backend-diffusers', name: 'Diffusers', bytes: 2 * GiB, busy: false },
   ],
   others: [
-    { pid: 812, name: '/usr/bin/blender', bytes: 3 * GiB },
-    { pid: 977, name: 'C:\\Program Files\\Krita\\krita.exe' },
+    { pid: 812, name: 'blender', bytes: 3 * GiB },
+    { pid: 977, name: 'krita.exe' },
   ],
   pressure: 'ok',
 }
@@ -45,7 +45,7 @@ it.each([
   expect(found.reduce((a, b) => a + b, 0)).toBeCloseTo(100)
 })
 
-it('the other programs are named without their folders', () => {
+it('the other programs are named with what each holds, where the driver says', () => {
   expect(renderToStaticMarkup(<GpuPanel gpu={GPU} />)).toContain('blender 3.0 GB、krita.exe')
 })
 

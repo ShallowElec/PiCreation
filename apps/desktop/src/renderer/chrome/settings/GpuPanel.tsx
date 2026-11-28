@@ -1,7 +1,7 @@
 /** Who holds the GPU's memory: each of our local runtimes, the other programs, and what is free, with a way to free ours. */
 import type { CSSProperties } from 'react'
 import type { GpuState } from '@picreation/kernel/shared/api'
-import { gb, programName } from '@picreation/kernel/shared/gpu'
+import { gb } from '@picreation/kernel/shared/gpu'
 import * as act from '../../actions'
 import { IconButton, Sweep } from '../../icons'
 import { Status } from '../../ui/labels'
@@ -108,9 +108,7 @@ export function GpuPanel({ gpu }: { gpu: GpuState }) {
           <li className="library-item">
             <div className="library-text">
               <span className="library-name">其他程序</span>
-              <small>
-                {gpu.others.map((o) => [programName(o.name), o.bytes !== undefined && gb(o.bytes)].filter(Boolean).join(' ')).join('、')}
-              </small>
+              <small>{gpu.others.map((o) => [o.name, o.bytes !== undefined && gb(o.bytes)].filter(Boolean).join(' ')).join('、')}</small>
             </div>
           </li>
         )}

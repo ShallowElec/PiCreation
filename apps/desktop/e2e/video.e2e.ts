@@ -112,7 +112,7 @@ test('interpolating a video doubles its frame rate', async () => {
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '插帧' }).click()
-    await window.locator('.step-panel').getByRole('button', { name: '运行' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
     await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
     await window.keyboard.press('Escape')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)

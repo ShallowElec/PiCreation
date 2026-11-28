@@ -98,6 +98,35 @@ test('in a browser, a share link opens the shared pictures, and a viewer’s lik
   }
 })
 
+test('a failure in the system’s words shows in Chinese over the card it came from, its own words behind 详情', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    await makePicture(page, [0.5, 0.4], '雾中灯塔')
+    await expect(node(page, '雾中灯塔')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Control+e')
+    const card = page.getByRole('dialog', { name: '导出' })
+    const raw = "ENOENT: no such file or directory, open '/no/such/雾中灯塔.png'"
+    await page.route('**/rpc/prepareDownload', (route) => route.fulfill({ status: 500, json: { error: raw, code: 'internal' } }))
+    await card.getByRole('button', { name: '下载 .zip' }).click()
+    const toast = page.locator('.toasts p')
+    await expect(toast).toContainText('找不到要用的文件或文件夹')
+    await expect(toast).not.toContainText('ENOENT')
+    // Over the export card and its scrim: a press on the toast's button reaches the button.
+    const details = toast.getByRole('button', { name: '详情' })
+    const onTop = await details.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el
+    })
+    expect(onTop).toBe(true)
+    await details.click()
+    await expect(toast).toContainText(raw)
+  } finally {
+    await close()
+  }
+})
+
 test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
   const { home, origin, close } = await open(page)
   try {
@@ -395,26 +424,46 @@ test.describe('on a phone', () => {
     }
   })
 
+  test('on a phone a chip’s menu opens above the docked bar, inside the screen', async ({ page }) => {
+    const { close } = await open(page)
+    try {
+      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
+      const bar = page.locator('.bar-dock .bar')
+      // The model's chip, whose menu is the longest and widest.
+      await bar.locator('.chips .chip').nth(1).tap()
+      const menu = bar.locator('.menu')
+      await expect(menu).toBeVisible()
+      const screen = page.viewportSize()!
+      const [m, b] = [(await menu.boundingBox())!, (await bar.boundingBox())!]
+      expect(m.x).toBeGreaterThanOrEqual(0)
+      expect(m.x + m.width).toBeLessThanOrEqual(screen.width)
+      expect(m.y).toBeGreaterThanOrEqual(0)
+      expect(m.y + m.height).toBeLessThanOrEqual(b.y)
+    } finally {
+      await close()
+    }
+  })
+
   test('on a phone every star-menu item is reachable', async ({ page }) => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
       await page.getByRole('button', { name: '菜单' }).tap()
       const row = page.locator('.unfold')
-      // More icons than fit across the screen: some are reached only by scrolling the row.
-      expect(await row.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+      // More icons than fit across the screen: the row wraps, and none needs scrolling to.
+      expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       for (const item of await row.getByRole('button').all()) {
-        // As a finger would, the row is scrolled until the icon leads it, where the row settles.
-        await item.evaluate((el) => el.scrollIntoView({ inline: 'start' }))
         await expect(item).toBeInViewport({ ratio: 1 })
-        const target = await item.evaluate((el) => {
-          const box = el.getBoundingClientRect()
-          // Nothing covers it: a finger on its middle lands on it.
-          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button')
-          return { side: Math.min(box.width, box.height), hit: hit === el }
-        })
-        expect(target.side).toBeGreaterThanOrEqual(44)
-        expect(target.hit).toBe(true)
+        // Polled: the icons grow to their size one after another as the row unfolds.
+        const target = () =>
+          item.evaluate((el) => {
+            const box = el.getBoundingClientRect()
+            // Nothing covers it: a finger on its middle lands on it.
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button')
+            return { big: Math.min(box.width, box.height) >= 44, hit: hit === el }
+          })
+        await expect.poll(target).toEqual({ big: true, hit: true })
       }
     } finally {
       await close()

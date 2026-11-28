@@ -32,7 +32,7 @@ import { duration } from '../motion'
 import { useWhenContext, visible } from '../registry'
 import { sparkleOutline } from '../sparkle'
 import { holds, useStore, type Store } from '../store'
-import { cardTransform, depthScale, LAYER_WIDTH, PERSPECTIVE, PULLED, type Point, type Rect } from './camera'
+import { cardTransform, depthScale, FACING, LAYER_WIDTH, PERSPECTIVE, PULLED, type Point, type Rect } from './camera'
 import { Chip, Choice, Field, MenuItem, Slider } from './controls'
 import { flowLines, PipelineView } from './PipelineView'
 import { runLabel, statusOf } from './RecipeBar'
@@ -113,7 +113,7 @@ export function useSummaries(store: Store, id: string): string[][] {
 
 function Face({ layer, lines }: { layer: DetailLayer | undefined; lines: string[] }) {
   return (
-    <div className="face">
+    <div className="face" style={{ transform: FACING }}>
       <span className="layer-name">{layer?.name}</span>
       {lines.slice(0, 3).map((line) => (
         <span key={line} className="layer-line">
@@ -260,6 +260,8 @@ export function CardFlight({ store, id, flight, rect, run, freshness, world, wor
       .multiply(new DOMMatrix().scale(1 / w, 1 / h, 1))
       .toString()
     el.querySelector<HTMLElement>('.plain')?.style.setProperty('opacity', String(t))
+    // The title faces the camera of the tilted stack, so it gives way with the colour as the card turns flat to the window.
+    el.querySelector<HTMLElement>('.face')?.style.setProperty('opacity', String(1 - t))
   }
 
   /** Moves the card from where it is to `goal` (0 or 1), at the same pace whatever is left of the way. */
