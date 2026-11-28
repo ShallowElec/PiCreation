@@ -38,25 +38,36 @@ it("a plugin's section follows the app's, in a group of its own after the app's 
   expect(groupsOf(sections)).toEqual([...GROUPS, '同步'])
 })
 
-it.each<[string, string, string | null, Where]>([
-  [
-    'an app section',
-    '未安装运行环境：请在「设置 › 运行环境」中安装「Torch」',
-    '设置 › 运行环境',
-    { place: 'engines', section: 'components' },
-  ],
+it.each<[string, string, string | null, Where, string?]>([
+  ['an app section', '请在「设置 › 网络」中修改', '设置 › 网络', { place: 'settings', section: 'network' }],
   ['a section of another place', '下载失败，可在「设置 › 下载」中重试', '设置 › 下载', { place: 'models', section: 'downloads' }],
   ['a plugin’s section', '令牌见「设置 › sync」', '设置 › sync', { place: 'plugins', section: 'test.notes.sync' }],
+  [
+    'the place of engines and platforms by its name',
+    '请先在「引擎与平台」中填写密钥',
+    '引擎与平台',
+    { place: 'engines', section: 'engine' },
+  ],
+  [
+    'a section moved into that place, under the place’s name',
+    '未安装运行环境：请在「设置 › 运行环境」中安装「Torch」',
+    '引擎与平台',
+    { place: 'engines', section: 'engine' },
+    '未安装运行环境：请在「引擎与平台」中安装「Torch」',
+  ],
   ['no section, which stays text', '请在「设置 › 显卡」中查看', null, CANVAS],
-])('a settings path a message names opens the place holding the section of that name, at it: %s', async (_, text, link, where) => {
-  const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'manage'] } }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const page = mount(<SettingsText store={store} text={text} />)
-  expect(page.text()).toBe(text)
-  expect(page.said()).toEqual(link ? [link] : [])
-  if (link) await page.click(link)
-  expect(store.state.place).toEqual(where)
-})
+])(
+  'a settings path a message names opens the place holding the section of that name, at it: %s',
+  async (_, text, link, where, shown = text) => {
+    const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'manage'] } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    const page = mount(<SettingsText store={store} text={text} />)
+    expect(page.text()).toBe(shown)
+    expect(page.said()).toEqual(link ? [link] : [])
+    if (link) await page.click(link)
+    expect(store.state.place).toEqual(where)
+  },
+)
 
 it('a page that may not manage sees only the sections that change nothing, and no plugin’s', () => {
   expect(sectionsOf([section('notes', '扩展')], false).map((s) => s.id)).toEqual(['general', 'keys'])

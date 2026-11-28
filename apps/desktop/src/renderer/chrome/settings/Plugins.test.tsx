@@ -53,7 +53,11 @@ async function section(
   plugins: PluginInfo[],
   catalog: PluginCatalogInfo = { plugins: [] },
   allowsUnlisted = false,
-  { scopes = OWNER, agent = null }: { scopes?: Scope[]; agent?: AgentState | null } = {},
+  {
+    scopes = OWNER,
+    agent = null,
+    backends = [],
+  }: { scopes?: Scope[]; agent?: AgentState | null; backends?: { plugin: string; cloud?: boolean }[] } = {},
 ) {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(catalog)
   const session = {
@@ -61,6 +65,7 @@ async function section(
     rev: 0,
     runs: [],
     plugins: { plugins, problems: [], allowsUnlisted },
+    backend: { backends },
     principal: { name: '我', kind: 'user', scopes },
     preferences: { agent: { turnCap: { amount: 1, currency: 'USD' } } },
   }
@@ -68,7 +73,7 @@ async function section(
   store.set({ agent })
   const shown = mount(<PluginList store={store} />)
   await shown.settle()
-  return shown
+  return Object.assign(shown, { store })
 }
 
 it.each([
@@ -92,6 +97,25 @@ it.each<[string, Partial<PluginInfo>, string[]]>([
 ])('a plugin %s says so, and why', async (_, patch, said) => {
   const shown = await section([plugin(patch)])
   for (const part of said) expect(shown.text()).toContain(part)
+})
+
+const KEY = [{ plugin: 'acme.stamp', key: 'apiKey', type: 'secret' as const, title: 'API 密钥', saved: false }]
+
+it.each([
+  ['a platform’s', true, '密钥'],
+  ['a local engine’s', false, '连接'],
+])('%s plugin leaves its credentials to its card in 引擎与平台, and leads there', async (_, cloud, link) => {
+  const shown = await section([plugin({ credentials: KEY })], { plugins: [] }, false, { backends: [{ plugin: 'acme.stamp', cloud }] })
+  expect(shown.said()).not.toContain('设置（1）')
+  // Kept from going there: the list stays mounted here, where nothing slides it away.
+  const go = vi.spyOn(shown.store, 'set').mockImplementation(() => undefined)
+  await shown.click(link)
+  expect(go).toHaveBeenCalledWith({ place: { place: 'engines', section: 'engine', plugin: 'acme.stamp' } })
+})
+
+it('a plugin that is no backend keeps its key in its settings', async () => {
+  const shown = await section([plugin({ credentials: KEY })])
+  expect(shown.said()).toContain('设置（1）')
 })
 
 it('an installed plugin the catalog has newer offers the update and says what it asks for beyond what was allowed', async () => {

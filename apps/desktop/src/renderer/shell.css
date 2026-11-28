@@ -3347,6 +3347,196 @@ input.number {
   width: 7em;
 }
 
+/* ---- the 引擎与平台 place: the GPU, then a grid of cards per part, as many abreast as the page is wide ---- */
+
+.engines-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.engines-vram {
+  width: 200px;
+}
+
+.engines-part {
+  margin-top: 36px;
+}
+
+.engines-part > h3 {
+  margin: 0 0 14px;
+  color: var(--sr-t3);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 18px;
+}
+
+.engine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 20px;
+}
+
+/* A card that runs or holds a key stands forward; one not set up stays a step back, at the page's tone. */
+.engine-card:is(.ready, .installing, .valid) {
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
+.engine-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.engine-card-head h4 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.engine-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.engine-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.engine-problem {
+  margin: 0;
+  color: var(--sr-t3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.engine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.engine-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.engine-install {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  margin-top: auto;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: oklch(0.975 0.014 85 / 0.14);
+  color: var(--sr-t1);
+  font-size: 14px;
+  transition: background var(--sr-quick);
+}
+
+.engine-install:hover {
+  background: oklch(0.975 0.014 85 / 0.2);
+}
+
+.engine-install + .engine-actions {
+  margin-top: 0;
+}
+
+.engine-install .ui-mono {
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+/* A card unfolded to its log or its builds takes the whole row, so the lines and the rows read at the page's width. */
+.engine-grid > :has(.engine-log, .engine-details) {
+  grid-column: 1 / -1;
+}
+
+/* The engine's own log, unfolded in its card: tall enough to read a run, short enough to keep the card in view. */
+.engine-log {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 320px;
+}
+
+.engine-log select {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  outline: none;
+  background: var(--sr-s2);
+}
+
+.engine-log .log-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+}
+
+.engine-details .settings-group:first-child {
+  margin-top: 0;
+}
+
+.platform-key {
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.platform-key-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.platform-key-field input {
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 12px;
+  outline: none;
+  background: oklch(0.975 0.014 85 / 0.05);
+  color: var(--sr-t1);
+  font-size: 13px;
+  transition: background var(--sr-quick);
+}
+
+.platform-key-field input:focus {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+.platform-key-field small {
+  color: var(--sr-t4);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.engines-budget {
+  width: 240px;
+}
+
 /* A paragraph in a group where a setting would be: what to do elsewhere, with the commands to type. */
 .settings-text {
   margin: 0;

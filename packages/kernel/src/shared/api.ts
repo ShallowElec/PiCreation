@@ -94,18 +94,54 @@ export interface BackendModel extends ModelChoice {
 export type Offers = Pick<BackendCatalog, 'vaes' | 'loras' | 'samplers' | 'schedulers' | 'controls'>
 
 /**
+ * How an engine takes a newer build its backend lists: `notify` shows it to install by hand, `auto` installs it as
+ * soon as it is listed, `pinned` keeps the build in use and does not show the newer one.
+ */
+export type UpdatePolicy = 'notify' | 'auto' | 'pinned'
+
+/**
+ * What the last look at a platform's saved key found: the platform took it (with the balance it answered), refused it
+ * (`reason` in its words), or it did not tell: it has no call that tells without spending, or the call failed for
+ * another reason, such as no connection or an empty account (`reason` says which).
+ */
+export type KeyCheck = { state: 'valid'; balance: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string }
+
+/** A backend the plugins declare, as the 引擎与平台 place shows it. */
+export interface BackendSummary {
+  id: string
+  name: string
+  plugin: string
+  ready: boolean
+  cloud?: boolean
+  /** Why it cannot run now, in words for the user. */
+  problem?: string
+  /** It has not reported yet. */
+  starting?: true
+  /** The program that runs its models, when the backend tells. */
+  engine?: { name: string; version: string }
+  /** How many models it offers now; absent until it has reported. */
+  modelCount?: number
+  /** The engine builds and files it offers to fetch, as its update policy shows them. */
+  library?: LibraryState
+  /** Absent for `notify`. */
+  update?: UpdatePolicy
+  /** The title of the first credential its plugin needs that is not filled in. */
+  missing?: string
+  /** What the last check of its plugin's saved credentials found; absent once they changed since, or before any. */
+  key?: KeyCheck
+  /** What it offers to go with its own models, which a recipe of one of them picks from (`offersFor`). */
+  offers: Offers
+}
+
+/**
  * The backend that makes pictures now and what it offers, with the models of every other backend that is ready after
- * its own, since a run goes to the backend whose model it uses; and the backends the user could pick.
+ * its own, since a run goes to the backend whose model it uses; and every backend the plugins declare.
  */
 export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
   id: string
   name: string
   models: BackendModel[]
-  /**
-   * `missing` is the title of the first credential the backend's plugin needs that is not filled in; `offers` is what it
-   * offers to go with its own models, which a recipe of one of them picks from (`offersFor`).
-   */
-  backends: { id: string; name: string; plugin: string; ready: boolean; cloud?: boolean; missing?: string; offers: Offers }[]
+  backends: BackendSummary[]
   /** The settings of the plugin the backend comes from. */
   settings: PluginSetting[]
   /** The credentials that plugin asks for. */

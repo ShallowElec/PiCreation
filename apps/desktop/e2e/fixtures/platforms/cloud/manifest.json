@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "id": "test.cloud",
+  "version": "1.0.0",
+  "name": "测试平台",
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "host": "host.ts",
+  "contributes": {
+    "backends": [{ "id": "test-cloud", "name": "测试平台" }],
+    "credentials": {
+      "apiKey": { "type": "secret", "title": "API 密钥", "description": "测试用：以 good- 开头的密钥有效。" }
+    }
+  }
+}

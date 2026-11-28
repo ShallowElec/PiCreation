@@ -52,7 +52,7 @@ export function taskBlocker(task: string, backend: Backends): string | undefined
   const verb = capabilityVerb(task)
   const locked = offering[0]
   return locked
-    ? `「${locked.name}」能${verb}，但请先在「设置 › 插件」中填写「${locked.name}」的${locked.missing}`
+    ? `「${locked.name}」能${verb}，但请先在「引擎与平台」中填写「${locked.name}」的${locked.missing}`
     : `没有可用的后端能「${verb}」`
 }
 

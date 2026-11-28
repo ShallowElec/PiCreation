@@ -448,6 +448,30 @@ export function activate(context) {
     })
   })
 
+  it.each([
+    ['the last four characters of a long key', 'sk-0123456789abcd', 'abcd'],
+    ['nothing of a key so short that four characters would give much of it away', 'sk-12345', null],
+  ])('a saved secret’s hint is %s', async (_, key, hint) => {
+    const { plugins } = await start({ keys: 'export function activate() {}' })
+    await plugins.saveCredential('test.keys', 'apiKey', key)
+    expect(plugins.credentialHint('test.keys', 'apiKey')).toBe(hint)
+  })
+
+  it.each([
+    ['the built-in agent’s login', 'picreation.agent.credentials', 'anthropic'],
+    ['a key the plugin does not declare', 'test.keys', 'other'],
+    ['a name an object inherits', '__proto__', '__proto__'],
+  ])('no hint is given of %s', async (_, plugin, key) => {
+    const stored: Secrets = {
+      'test.keys': { other: 'sk-other-0123456789' },
+      'picreation.agent.credentials': { anthropic: 'sk-ant-0123456789abcd' },
+    }
+    const vault: SecretStore = { load: async () => stored, save: async () => {} }
+    const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
+    await plugins.loadSecrets()
+    expect(plugins.credentialHint(plugin, key)).toBeNull()
+  })
+
   describe('the page’s calls and events', () => {
     it('pluginCall answers what the plugin’s handler returns', async () => {
       const { plugins } = await start({ ui: UI })

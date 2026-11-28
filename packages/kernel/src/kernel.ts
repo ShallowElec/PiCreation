@@ -259,6 +259,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (info) => emit('backend', info),
     requests,
     health,
+    (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
   )
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(runnableModels(backends.info()))
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET

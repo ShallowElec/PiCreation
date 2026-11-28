@@ -3,6 +3,7 @@
  * host; this keeps what each one offers, knows which one the user picked, and turns a node's run into the requests that
  * backend takes: one per picture asked for, each writing into a temporary folder that the project then stores from.
  */
+import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,9 +26,9 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
-import { outsideDefinition } from '@picreation/provider-kit'
+import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
-import type { BackendInfo, CredentialInfo, LibraryMethod, PipelineInfo, PluginSetting } from './shared/api'
+import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, PluginSetting, UpdatePolicy } from './shared/api'
 import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, cloudModelId, entryFor, familyOf } from './shared/models'
 import type { Box, Size } from './shared/steps'
@@ -353,7 +354,13 @@ export class Backends {
   readonly #catalogs = new Map<string, BackendCatalog>()
   /** The backends that have reported at least once; one that later drops out is not starting again. */
   readonly #reported = new Set<string>()
+  /** Each backend's library as it reported it, before its update policy is applied (`#shownLibrary`). */
   readonly #libraries = new Map<string, LibraryState>()
+  /** The engine builds an `auto` policy has started updating, by backend and item, so each is started once. */
+  readonly #autoUpdated = new Set<string>()
+  /** The last key check of each backend, with a fingerprint of the credentials it checked. */
+  readonly #keyChecks = new Map<string, { of: string; check: KeyCheck }>()
+  readonly #updates: (backend: string) => UpdatePolicy
   /** The app's model library, which tells the hash and family of a model whose file a backend names. */
   #files: ModelEntry[] = []
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
@@ -374,7 +381,9 @@ export class Backends {
     changed: (info: BackendInfo) => void,
     requests: Pick<RequestFolders, 'root' | 'folder'>,
     health?: Pick<ProviderHealth, 'record'>,
+    updates: (backend: string) => UpdatePolicy = () => 'notify',
   ) {
+    this.#updates = updates
     this.#active = active
     this.#settings = settings
     this.#credentials = credentials
@@ -400,11 +409,46 @@ export class Backends {
     this.#emit()
   }
 
-  /** A backend's library changed; `null` when it is gone. */
+  /** A backend's library changed; `null` when it is gone. Every backend's shows in the 引擎与平台 place. */
   library(backend: string, state: LibraryState | null): void {
     if (state) this.#libraries.set(backend, state)
     else this.#libraries.delete(backend)
-    if (backend === this.#active) this.#emit()
+    this.#autoUpdate(backend)
+    this.#emit()
+  }
+
+  /** The user changed how `backend` takes newer engine builds; an `auto` one takes what is listed now at once. */
+  updatePolicyChanged(backend: string): void {
+    this.#autoUpdate(backend)
+    this.#emit()
+  }
+
+  /**
+   * Under `auto`, starts the update of the engine build in use once its backend lists a newer one. Only the one in use:
+   * the builds kept to go back to are there as they were. Each is started once a session, so an update the user
+   * cancelled or that failed is not started over and over.
+   */
+  #autoUpdate(backend: string): void {
+    const library = this.#libraries.get(backend)
+    if (!library || !this.#calls || this.#updates(backend) !== 'auto') return
+    for (const item of library.items) {
+      const key = `${backend}\n${item.id}`
+      if (item.kind !== 'engine' || !item.active || item.state !== 'update' || this.#autoUpdated.has(key)) continue
+      this.#autoUpdated.add(key)
+      this.#calls.libraryCall(backend, 'download', [item.id]).catch((error: unknown) => {
+        console.warn(`[backends] could not update ${item.id} of ${backend}: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
+  }
+
+  /** `backend`'s library as the page sees it: a `pinned` engine shows no newer build, only the one it has. */
+  #shownLibrary(backend: string): LibraryState | undefined {
+    const library = this.#libraries.get(backend)
+    if (!library || this.#updates(backend) !== 'pinned') return library
+    return {
+      ...library,
+      items: library.items.map((i) => (i.kind === 'engine' && i.state === 'update' ? { ...i, state: 'installed' as const } : i)),
+    }
   }
 
   /** The app's model library changed. */
@@ -435,10 +479,10 @@ export class Backends {
     }
   }
 
-  /** Acts on the active backend's library. */
-  libraryCall(method: LibraryMethod, args: unknown[]): Promise<void> {
-    if (!this.#calls || !this.#libraries.has(this.#active)) throw new Error('这个后端没有可管理的引擎和模型')
-    return this.#calls.libraryCall(this.#active, method, args)
+  /** Acts on `backend`'s library, the active backend's when none is named. */
+  libraryCall(method: LibraryMethod, args: unknown[], backend = this.#active): Promise<void> {
+    if (!this.#calls || !this.#libraries.has(backend)) throw new Error('这个后端没有可管理的引擎和模型')
+    return this.#calls.libraryCall(backend, method, args)
   }
 
   /** Makes `backend` the one that runs pictures. Before the plugins are found any id is taken, and checked by `info`. */
@@ -471,7 +515,7 @@ export class Backends {
 
   info(): BackendInfo {
     const declared = this.#declared.find((d) => d.id === this.#active)
-    const library = this.#libraries.get(this.#active)
+    const library = this.#shownLibrary(this.#active)
     const catalog = this.#catalogOf(this.#active)
     // The active backend's models come first and give a new picture its model; until it has reported or cannot, another
     // backend that was quicker to start must not stand in for it.
@@ -498,15 +542,25 @@ export class Backends {
       name: declared?.name ?? this.#active,
       backends: this.#declared.map((d) => {
         const c = this.#catalogs.get(d.id)
-        const { vaes, loras, samplers, schedulers, controls } = this.#catalogOf(d.id)
-        const missing = this.#credentials(d.plugin).missing
+        const { vaes, loras, samplers, schedulers, controls, problem } = this.#catalogOf(d.id)
+        const { missing, values } = this.#credentials(d.plugin)
+        const shown = this.#shownLibrary(d.id)
+        const update = this.#updates(d.id)
+        const checked = this.#keyChecks.get(d.id)
         return {
           id: d.id,
           name: d.name,
           plugin: d.plugin,
           ready: c?.ready ?? false,
           ...(c?.cloud ? { cloud: true } : {}),
+          ...(!c?.ready && problem ? { problem } : {}),
+          ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
+          ...(c?.engine ? { engine: c.engine } : {}),
+          ...(c ? { modelCount: c.models.length } : {}),
+          ...(shown ? { library: shown } : {}),
+          ...(update !== 'notify' ? { update } : {}),
           ...(missing ? { missing } : {}),
+          ...(checked && checked.of === fingerprint(values) ? { key: checked.check } : {}),
           offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),
@@ -572,10 +626,29 @@ export class Backends {
     return redacted(info, secrets, new Set([request.prompt, request.negative])) as typeof info
   }
 
-  /** What is left on the active backend's account; null when it does not tell. */
-  async balance(): Promise<Cost | null> {
-    const { backend, calls, credentials } = this.#reach(this.#active)
-    return calls.balance(backend, credentials)
+  /**
+   * Asks `backend`'s platform whether it takes the key saved for its plugin, through the balance call, which spends
+   * nothing; what it found shows with the backend until the credentials change. Only the platform refusing the key
+   * makes it invalid: no connection, too many requests or an empty account say nothing of the key. The reason goes to
+   * every page, so the key is masked out of it, as a platform's answer can echo it.
+   */
+  async checkKey(backend: string): Promise<KeyCheck> {
+    const declared = this.#declared.find((d) => d.id === backend)
+    if (!declared || !this.#calls) throw new Error(`没有名为 ${backend} 的后端`)
+    const { values, missing } = this.#credentials(declared.plugin)
+    if (missing) throw new Error(`请先填写${missing}`)
+    let check: KeyCheck
+    try {
+      const balance = await this.#calls.balance(backend, values)
+      check = balance ? { state: 'valid', balance } : { state: 'unknown' }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      const reason = masked(message, Object.values(values))
+      check = refusedKey(message) ? { state: 'invalid', reason } : { state: 'unknown', reason }
+    }
+    this.#keyChecks.set(backend, { of: fingerprint(values), check })
+    this.#emit()
+    return check
   }
 
   /** A runner that reads input pictures from a project's assets. */
@@ -869,7 +942,7 @@ export class Backends {
     if (!catalog.ready || !this.#calls) return catalog.problem ?? '后端还没准备好'
     const declared = this.#declared.find((d) => d.id === backend)
     const credentials = declared ? this.#credentials(declared.plugin) : { fields: [], values: {} }
-    if (credentials.missing) return `请先在「设置 › 插件」中填写「${declared?.name ?? backend}」的${credentials.missing}`
+    if (credentials.missing) return `请先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
@@ -998,3 +1071,9 @@ export class Backends {
     this.#changed(this.info())
   }
 }
+
+/** Tells sets of credentials apart without keeping them: a key check holds on to this, not to the key. */
+const fingerprint = (values: Credentials): string =>
+  createHash('sha256')
+    .update(JSON.stringify(Object.entries(values).sort(([a], [b]) => a.localeCompare(b))))
+    .digest('hex')
