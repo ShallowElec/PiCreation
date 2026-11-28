@@ -8,7 +8,7 @@ import type { DownloadInfo } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Downloads, requestSchema, within } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
-import { Net, type Served } from './net/service'
+import { Net, type Progress, type Served } from './net/service'
 
 const CHUNK = 8
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
@@ -19,6 +19,8 @@ let base: string
 /** While set, every chunk after the first waits until `release`. */
 let hold = false
 let held: (() => void)[] = []
+/** While set, the mirror serves other bytes than the origin, as a mirror with a stale or broken copy does. */
+let corrupt = false
 /** Each request: its URL as the server got it, its range and its Authorization header. */
 let seen: { url: string; range: string; auth?: string }[] = []
 /** Every queue a test opened, closed before its folder is deleted: a queue still saving would write into a gone folder. */
@@ -33,6 +35,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-downloads-'))
   hold = false
   held = []
+  corrupt = false
   seen = []
   queues = []
   server = createServer((request, response) => {
@@ -44,7 +47,8 @@ beforeEach(async () => {
     })
     const respond = () => {
       response.writeHead(206, { 'content-range': `bytes ${start}-${end}/${content.length}` })
-      response.end(content.subarray(start, end + 1))
+      const bytes = content.subarray(start, end + 1)
+      response.end(corrupt && request.url?.startsWith('/mirror/') ? Buffer.from(bytes).reverse() : bytes)
     }
     if (hold && start > 0) held.push(respond)
     else respond()
@@ -334,6 +338,154 @@ describe('Downloads', () => {
     expect(queue.list()[0]).toMatchObject({ state: 'running', via: '镜像' })
     release()
     await queue.finished(id)
+  })
+})
+
+describe('Downloads as pages see them', () => {
+  type Asked = { owner?: string; name: string; group?: string; folder?: string }
+
+  it.each<[string, Asked[], [string, string[]][]]>([
+    [
+      'a plugin’s files of one group are one download',
+      [
+        { name: 'a', group: 'M' },
+        { name: 'b', group: 'M' },
+      ],
+      [['M', ['a', 'b']]],
+    ],
+    [
+      'files of no group are one download each',
+      [{ name: 'a' }, { name: 'b' }],
+      [
+        ['a', ['a']],
+        ['b', ['b']],
+      ],
+    ],
+    [
+      'two plugins’ groups of one name are two downloads',
+      [
+        { name: 'a', group: 'M' },
+        { owner: 'other', name: 'b', group: 'M' },
+      ],
+      [
+        ['M', ['a']],
+        ['M', ['b']],
+      ],
+    ],
+    [
+      'a model folder’s files are one download, apart from another folder’s of the same name',
+      [
+        { name: 'a', group: 'M', folder: 'one' },
+        { name: 'b', group: 'M', folder: 'one' },
+        { name: 'c', group: 'M', folder: 'two' },
+      ],
+      [
+        ['M', ['a', 'b']],
+        ['M', ['c']],
+      ],
+    ],
+  ])('%s', async (_, asked, downloads) => {
+    const { queue } = await open()
+    queue.limit(0)
+    for (const { owner = 'test', name, group, folder } of asked)
+      queue.add(owner, { ...request(name), ...(group ? { group } : {}), ...(folder ? { folder: join(dir, folder) } : {}) })
+    expect(queue.groups(dir).map((g) => [g.name, g.parts.map((p) => p.name)])).toEqual(downloads)
+  })
+
+  it('shows each file of a download in parts with its own progress, and the whole’s', async () => {
+    hold = true
+    const { queue, until } = await open()
+    queue.limit(1)
+    queue.add('test', { ...request('a'), group: 'M' })
+    queue.add('test', { ...request('b'), group: 'M' })
+    await until((list) => list[0]!.bytes >= CHUNK)
+    expect(queue.groups(dir)).toMatchObject([
+      {
+        name: 'M',
+        state: 'running',
+        bytes: CHUNK,
+        size: 2 * content.length,
+        parts: [
+          { name: 'a', state: 'running', bytes: CHUNK, size: content.length },
+          { name: 'b', state: 'queued', bytes: 0, size: content.length },
+        ],
+      },
+    ])
+  })
+
+  it('numbers the queued downloads in the order they start, the one asked first ahead of the rest', async () => {
+    const { queue } = await open()
+    queue.limit(0)
+    queue.add('test', request('a'))
+    queue.add('test', request('b'))
+    queue.first(queue.add('test', request('c')))
+    expect(queue.groups(dir).map((g) => [g.name, g.position])).toEqual([
+      ['a', 2],
+      ['b', 3],
+      ['c', 1],
+    ])
+  })
+
+  it('tries a download whose bytes failed their checksum again from another source', async () => {
+    corrupt = true
+    const { queue } = await open(viaMirror)
+    const id = queue.add('test', request('model.safetensors', { sha256 }))
+    await expect(queue.finished(id)).rejects.toThrow('SHA-256')
+    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: '镜像', problem: expect.stringContaining('SHA-256') })
+    seen = []
+    queue.resume(id)
+    await queue.finished(id)
+    expect(await readFile(join(dir, 'model.safetensors'))).toEqual(content)
+    expect(seen.every((s) => !s.url.startsWith('/mirror/'))).toBe(true)
+  })
+
+  const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
+
+  it.each<[string, Error, string]>([
+    ['an HTTP status a source answered', new Error('HTTP 404'), '来源上没有这个文件（HTTP 404）'],
+    ['a full disk', errno('ENOSPC: no space left on device, write', 'ENOSPC'), '磁盘空间不足，腾出空间后重试'],
+    [
+      'a connection that broke off',
+      new TypeError('fetch failed', { cause: errno('read ECONNRESET', 'ECONNRESET') }),
+      '连接不上来源，请检查网络或代理后重试',
+    ],
+    ['the downloader’s own sentence', new Error('下载地址跳转次数太多'), '下载地址跳转次数太多'],
+    ['anything else, after what it is', new Error('boom'), '下载失败（boom）'],
+  ])('says why a download failed in a sentence: %s', async (_, error, problem) => {
+    const download = () => Promise.reject(error)
+    const events = { changed() {}, finished: async () => {}, error() {} }
+    const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
+    queues.push(queue)
+    await queue.load()
+    await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
+    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
+  })
+
+  it('keeps a minute of a download’s speeds, one a second', async () => {
+    let now = 1_000_000
+    const told: ((p: Progress) => void)[] = []
+    // A transfer that reports only what the test tells it, and stops when the queue stops it.
+    const download = (_: unknown, signal: AbortSignal, progress: (p: Progress) => void) => {
+      told.push(progress)
+      return new Promise<Served>((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))))
+    }
+    const events = { changed() {}, finished: async () => {}, error() {} }
+    const queue = new Downloads(join(dir, 'downloads.json'), events, { download }, { now: () => now })
+    queues.push(queue)
+    await queue.load()
+    queue.add('test', request('a'))
+    await vi.waitFor(() => expect(told).toHaveLength(1))
+    for (const speed of [100, 300]) {
+      told[0]!({ bytes: 1, bytesPerSecond: speed })
+      now += 1000
+    }
+    // 59 s after the 300, so the 100 a second before it is past the minute.
+    now += 58_000
+    told[0]!({ bytes: 2, bytesPerSecond: 500 })
+    const speeds = queue.groups(dir)[0]!.speeds!
+    expect(speeds).toHaveLength(60)
+    expect([speeds[0], speeds.at(-1)]).toEqual([300, 500])
+    expect(speeds.filter((s) => s > 0)).toEqual([300, 500])
   })
 })
 

@@ -359,6 +359,14 @@ export const Download = () => (
   </Icon>
 )
 
+/** Ahead of the rest: an arrow rising to a line, the download's turning upside down. */
+export const First = () => (
+  <Icon>
+    <path d="M12 20V9M7.5 13.5 12 9l4.5 4.5" />
+    <path d="M5 4.5h14" />
+  </Icon>
+)
+
 /** A contact sheet: pictures in a grid. */
 export const Sheet = () => (
   <Icon>

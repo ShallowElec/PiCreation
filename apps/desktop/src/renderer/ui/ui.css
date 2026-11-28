@@ -213,6 +213,18 @@ button.ui-chip[aria-pressed='true'] {
   gap: 6px;
 }
 
+.ui-sparkline {
+  flex: none;
+}
+
+.ui-sparkline path {
+  fill: none;
+  stroke: var(--sr-star);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
 /* ---- controls ---- */
 
 .ui-switch {

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { Meter, SegmentedProgress } from './meters'
+import { Meter, SegmentedProgress, Sparkline } from './meters'
 
 const numbers = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => Number(m[1]))
 const fills = (html: string) => numbers(html, /width:([\d.]+)%/g)
@@ -67,4 +67,21 @@ it.each<[string, { size: number; progress: number }[], number[], number[], numbe
   expectClose(numbers(html, /flex-grow:([\d.e-]+)/g), shares)
   expectClose(fills(html), filled)
   expect(now(html)).toBe(overall)
+})
+
+it.each([
+  [1, 0],
+  [2, 2],
+])('a segmented progress bar of %i parts names %i in its legend', (count, named) => {
+  const parts = Array.from({ length: count }, (_, i) => ({ key: String(i), size: 1, progress: 0, legend: `第 ${i + 1} 个` }))
+  expect([...renderToStaticMarkup(<SegmentedProgress parts={parts} />).matchAll(/第 \d 个/g)]).toHaveLength(named)
+})
+
+it.each<[string, number[], number[]]>([
+  ['a line scaled to its highest value', [0, 5, 10], [21, 11, 1]],
+  ['a line of nothing along the bottom', [0, 0], [21, 21]],
+  ['a value that is not a number as nothing', [Number.NaN, 4], [21, 1]],
+])('a sparkline draws %s', (_, values, heights) => {
+  const d = /d="([^"]+)"/.exec(renderToStaticMarkup(<Sparkline values={values} />))?.[1] ?? ''
+  expect([...d.matchAll(/[ML][\d.]+ ([\d.]+)/g)].map((m) => Number(m[1]))).toEqual(heights)
 })

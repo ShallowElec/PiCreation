@@ -61,6 +61,8 @@ export interface DownloadOptions {
   throttle?(bytes: number): Promise<void>
   /** Where each request goes; `inOrder(file.sources)` when not given. */
   route?: Route
+  /** Told once every byte is there and the SHA-256 is being checked, which takes a while for a big file. */
+  verifying?(): void
 }
 
 const CHUNK = 16 * 2 ** 20
@@ -291,6 +293,7 @@ export async function download(
     // Chunks an earlier attempt finished got no bytes now, and where they came from was not kept.
     served = [...delivered].sort((a, b) => b[1] - a[1])[0]?.[0] ?? first
   }
+  if (file.sha256) options.verifying?.()
   if (file.sha256 && (await sha256Of(part)) !== file.sha256) {
     await rm(part, { force: true })
     await rm(map, { force: true })

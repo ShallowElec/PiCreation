@@ -225,7 +225,7 @@ export function sitesRoutes({
         const wanted: Wanted = {
           urls: [file.url],
           file: planned.target,
-          name: group ? `${offer.card.name} · ${file.name}` : offer.card.name,
+          ...(group ? { name: file.name, group: offer.card.name } : { name: offer.card.name }),
           ...(file.size !== undefined ? { size: file.size } : {}),
           ...(file.sha256 ? { sha256: file.sha256 } : {}),
           ...(await signedIn(entry, file.url, cookie)),

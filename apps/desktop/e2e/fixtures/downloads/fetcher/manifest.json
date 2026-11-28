@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "id": "test.fetcher",
+  "version": "1.0.0",
+  "name": "下载测试插件",
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "capabilities": { "env": { "names": ["PICREATION_TEST_DOWNLOAD"], "reason": "测试给出要下载的文件" } },
+  "host": "host.ts",
+  "contributes": {
+    "commands": [{ "id": "fetch", "title": "下载测试模型", "effect": "read" }],
+    "menus": [{ "menu": "star.row", "command": "fetch" }]
+  }
+}

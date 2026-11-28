@@ -1,104 +1,303 @@
-import type { DownloadInfo, DownloadState } from '@picreation/plugin-api'
+/**
+ * The model library's 下载 section. Each download is a row that says at a glance what it is, how far each of its files
+ * is, how long it still takes and where it comes from, and pauses, resumes, cancels or retries from another source.
+ * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
+ * settings.
+ */
+import { useEffect, useState, type ReactNode } from 'react'
+import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import * as act from '../../actions'
+import { Again, Close, First, Folder, Globe, IconButton, Play } from '../../icons'
+import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { Stat } from '../../ui/labels'
-import { Meter } from '../../ui/meters'
-import { bytes, Foot, Group, Row } from './primitives'
+import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
+import { KINDS } from './Models'
+import { bytes, Foot } from './primitives'
 
-const DOWNLOAD_STATE: Record<DownloadState, string> = {
-  queued: '排队中',
-  running: '下载中',
+/** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
+const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
+  running: { tone: 'accent' },
+  verifying: { tone: 'info', label: '正在校验' },
+  queued: { tone: 'neutral', label: '排队中' },
+  paused: { tone: 'warn', label: '已暂停' },
+  failed: { tone: 'danger', label: '下载失败' },
+  done: { tone: 'ok', label: '已完成' },
+  cancelled: { tone: 'neutral', label: '已取消' },
+}
+
+/** How far a file is, in its legend: a share while it comes in, else its state. */
+const PART_WORDS: Record<Exclude<DownloadStage, 'running'>, string> = {
+  verifying: '校验中',
+  queued: '排队',
   paused: '已暂停',
+  failed: '失败',
   done: '已完成',
-  failed: '下载失败',
   cancelled: '已取消',
 }
 
-/** Seconds in words: 40 秒, 12 分钟, 1.5 小时. */
-function remaining(seconds: number): string {
-  if (seconds < 90) return `${Math.ceil(seconds)} 秒`
-  if (seconds < 5400) return `${Math.round(seconds / 60)} 分钟`
-  return `${(seconds / 3600).toFixed(1)} 小时`
+/** The order of the rows: what moves first, then what needs the user, then what waits. */
+const RANK: Record<DownloadStage, number> = { running: 0, verifying: 0, failed: 1, paused: 2, queued: 3, done: 4, cancelled: 5 }
+
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+const moving = (g: DownloadGroup) => g.state === 'running' || g.state === 'verifying'
+const kindName = (kind: string | undefined) => KINDS.find((k) => k.kind === kind)?.label
+
+/** Time left in two units at most: 40 秒, 2 分 10 秒, 45 分, 1 小时 5 分. */
+function timeLeft(seconds: number): string {
+  const s = Math.max(1, Math.round(seconds))
+  if (s < 60) return `${s} 秒`
+  if (s < 600) return s % 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s / 60} 分`
+  const m = Math.round(s / 60)
+  if (m < 60) return `${m} 分`
+  return m % 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m / 60} 小时`
 }
 
-/** One download: how far it is, how fast and through which mirror, and pausing, resuming or cancelling it. */
-export function DownloadRow({ d }: { d: DownloadInfo }) {
-  const fraction = d.size ? d.bytes / d.size : 0
-  const running = d.state === 'running'
-  const failed = d.state === 'failed'
-  const amount = d.size && d.state !== 'done' ? `${d.bytes ? bytes(d.bytes) : '0'} / ${bytes(d.size)}` : bytes(d.size)
-  // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
-  const speed = (running && d.bytesPerSecond) || undefined
-  const eta = running ? d.etaSeconds : undefined
-  const via = running ? d.via : undefined
+/** Bytes so far out of the whole, both in the whole's unit, so they read as one figure: 15.1 / 22.4 GB. */
+function amount(done: number, size: number | undefined): string {
+  if (size === undefined) return bytes(done)
+  const [unit, scale, digits] = size >= 1e9 ? ['GB', 1e9, 1] : size >= 1e6 ? ['MB', 1e6, 0] : ['KB', 1e3, 0]
+  return `${(done / scale).toFixed(digits)} / ${(size / scale).toFixed(digits)} ${unit}`
+}
+
+/** A model with no picture of its own gets the colours of its name, the same wherever it shows. */
+function thumbOf(name: string): string {
+  let hash = 0
+  for (const c of name) hash = (hash * 31 + (c.codePointAt(0) ?? 0)) >>> 0
+  const hue = hash % 360
+  return `linear-gradient(135deg, oklch(0.56 0.08 ${hue}), oklch(0.24 0.03 ${(hue + 40) % 360}))`
+}
+
+/** A file's words in the legend: its kind names it, unless another file shares the kind, which only its name tells apart. */
+function legendOf(part: DownloadPart, parts: DownloadPart[]): string {
+  const words = part.state === 'running' ? `${Math.floor(part.size ? (part.bytes / part.size) * 100 : 0)}%` : PART_WORDS[part.state]
+  const kind = parts.filter((p) => p.kind === part.kind).length === 1 ? kindName(part.kind) : undefined
+  return `${kind ?? part.name} ${words}`
+}
+
+const partTone = (part: DownloadPart): Tone =>
+  part.state === 'failed'
+    ? 'danger'
+    : part.state === 'done' || part.state === 'running' || part.state === 'verifying'
+      ? 'accent'
+      : 'neutral'
+
+/** One download: what it is, how far each file is, its figures, and what can be done to it now. */
+export function DownloadRow({ g }: { g: DownloadGroup }) {
+  const [cancelling, setCancelling] = useState(false)
+  const { tone, label } = STATES[g.state]
+  const status = g.state === 'queued' && g.position ? `排队第 ${g.position}` : label
+  const kind = kindName(g.kind)
+  const ended = g.state === 'done' || g.state === 'cancelled'
+  const actions: ReactNode[] = []
+  const button = (name: string, glyph: ReactNode, run: () => unknown) => (
+    <IconButton key={name} label={name} onClick={() => void run()}>
+      {glyph}
+    </IconButton>
+  )
+  if (g.state === 'running' || g.state === 'queued') actions.push(button('暂停', <Play playing />, () => act.downloads.pause(g.id)))
+  if (g.state === 'paused') actions.push(button('继续', <Play playing={false} />, () => act.downloads.resume(g.id)))
+  if (g.state === 'queued' && (g.position ?? 1) > 1) actions.push(button('先下这个', <First />, () => act.downloads.first(g.id)))
+  if (g.state === 'failed')
+    actions.push(
+      <button key="retry" className="pill primary download-retry" onClick={() => void act.downloads.resume(g.id)}>
+        <Again />
+        换源重试
+      </button>,
+    )
+  if (g.state === 'done' && g.path && shell) {
+    const path = g.path
+    actions.push(button('在文件夹中显示', <Folder />, () => shell?.reveal(path).catch(act.failed)))
+  }
+  if (!ended)
+    actions.push(
+      cancelling ? (
+        <button key="cancel" className="link bad" onClick={() => void act.downloads.cancel(g.id).then(() => setCancelling(false))}>
+          确认取消
+        </button>
+      ) : (
+        button('取消', <Close size={16} />, () => setCancelling(true))
+      ),
+    )
   return (
-    <li className={`library-item download ${d.state}`}>
-      <div className="library-text">
-        <span className="library-name">{d.name}</span>
-        {running || d.state === 'paused' ? (
-          <Meter value={fraction} progress label={DOWNLOAD_STATE[d.state]} valueText={`${Math.round(fraction * 100)}%`} />
-        ) : (
-          <small>{failed ? `${DOWNLOAD_STATE.failed}：${d.problem ?? ''}` : DOWNLOAD_STATE[d.state]}</small>
-        )}
-        {!failed && (amount || speed !== undefined || eta !== undefined || via) && (
-          <span className="library-facts">
-            {amount && (
+    <li>
+      <Card className={`download ${g.state}`}>
+        <span className="download-thumb" style={{ background: thumbOf(g.name) }} aria-hidden="true" />
+        <div className="download-main">
+          <div className="download-name">
+            <span>{g.name}</span>
+            {kind && <Chip tone={g.kind === 'video' ? 'video' : 'neutral'}>{kind}</Chip>}
+            {status && <Status tone={tone}>{status}</Status>}
+          </div>
+          {!ended && (
+            <SegmentedProgress
+              label="下载进度"
+              parts={g.parts.map((p) => ({
+                key: p.id,
+                size: p.size ?? 0,
+                progress: p.state === 'done' ? 1 : p.size ? p.bytes / p.size : 0,
+                legend: legendOf(p, g.parts),
+                tone: partTone(p),
+              }))}
+            />
+          )}
+          {g.state === 'failed' && g.problem && <p className="download-problem">{g.problem}</p>}
+        </div>
+        <div className="download-facts">
+          {g.bytes > 0 && !ended ? (
+            <Stat label="已下载" mono>
+              {amount(g.bytes, g.size)}
+            </Stat>
+          ) : (
+            g.size !== undefined && (
               <Stat label="大小" mono>
-                {amount}
+                {bytes(g.size)}
               </Stat>
-            )}
-            {speed !== undefined && (
-              <Stat label="速度" mono>
-                {bytes(speed)}/s
-              </Stat>
-            )}
-            {eta !== undefined && (
-              <Stat label="剩余" mono>
-                约 {remaining(eta)}
-              </Stat>
-            )}
-            {via && <Stat label="经由">{via}</Stat>}
-          </span>
-        )}
-      </div>
-      <span className="links">
-        {(running || d.state === 'queued') && (
-          <button className="link" onClick={() => void act.downloads.pause(d.id)}>
-            暂停
-          </button>
-        )}
-        {(d.state === 'paused' || d.state === 'failed') && (
-          <button className="link" onClick={() => void act.downloads.resume(d.id)}>
-            {d.state === 'failed' ? '重试' : '继续'}
-          </button>
-        )}
-        {d.state !== 'done' && d.state !== 'cancelled' && (
-          <button className="link quiet-link" onClick={() => void act.downloads.cancel(d.id)}>
-            取消
-          </button>
-        )}
-      </span>
+            )
+          )}
+          {moving(g) && g.etaSeconds !== undefined && (
+            <Stat label="还要" mono>
+              {timeLeft(g.etaSeconds)}
+            </Stat>
+          )}
+          {moving(g) && g.bytesPerSecond !== undefined && (
+            <Stat label="速度" mono>
+              {bytes(g.bytesPerSecond)}/s
+            </Stat>
+          )}
+          {g.source && (
+            <Stat label="来源">
+              <Chip icon={<Globe />}>{g.source}</Chip>
+            </Stat>
+          )}
+        </div>
+        <div className="download-actions">{actions}</div>
+      </Card>
     </li>
+  )
+}
+
+/** The disk the library is on, read again as downloads finish or go, since that is when its free space moves. */
+function useDisk(downloads: DownloadGroup[]): { free: number; total: number } | null {
+  const [disk, setDisk] = useState<{ free: number; total: number } | null>(null)
+  const states = downloads.map((g) => g.state).join()
+  useEffect(() => {
+    let current = true
+    void act.downloads.disk().then((d) => current && setDisk(d))
+    return () => {
+      current = false
+    }
+  }, [states])
+  return disk
+}
+
+/** All downloads at once: how fast they come in, what the disk keeps once they are done, and pausing all. */
+function Overview({ downloads }: { downloads: DownloadGroup[] }) {
+  const under = downloads.filter(moving)
+  const waiting = downloads.filter((g) => moving(g) || g.state === 'queued' || g.state === 'paused')
+  const speed = sum(under.map((g) => g.bytesPerSecond ?? 0))
+  const speeds = Array.from({ length: 60 }, (_, i) => sum(under.map((g) => g.speeds?.[i] ?? 0)))
+  // A size not known yet counts as nothing more to come, which the disk shows once the server says.
+  const left = sum(waiting.map((g) => Math.max(0, (g.size ?? g.bytes) - g.bytes)))
+  const disk = useDisk(downloads)
+  const after = disk && disk.free - left
+  const pausable = downloads.filter((g) => g.state === 'running' || g.state === 'queued')
+  const paused = downloads.filter((g) => g.state === 'paused')
+  return (
+    <div className="downloads-head">
+      {under.length > 0 && (
+        <Stat label="总速度" mono>
+          <span className="downloads-speed">
+            {speed > 0 ? `${bytes(speed)}/s` : '0 KB/s'}
+            <Sparkline values={speeds} />
+          </span>
+        </Stat>
+      )}
+      {disk && after !== null && (
+        <span className="downloads-disk">
+          <Meter
+            max={disk.total}
+            label="磁盘"
+            valueText={after >= 0 ? `下完后剩 ${bytes(after)}` : `还差 ${bytes(-after)}`}
+            segments={[
+              { value: disk.total - disk.free, tone: 'neutral' },
+              { value: Math.min(left, disk.free), tone: after >= 0 ? 'accent' : 'danger' },
+            ]}
+          />
+        </span>
+      )}
+      {pausable.length > 0 ? (
+        <IconButton label="全部暂停" onClick={() => pausable.forEach((g) => void act.downloads.pause(g.id))}>
+          <Play playing />
+        </IconButton>
+      ) : (
+        paused.length > 0 && (
+          <IconButton label="全部继续" onClick={() => paused.forEach((g) => void act.downloads.resume(g.id))}>
+            <Play playing={false} />
+          </IconButton>
+        )
+      )}
+    </div>
+  )
+}
+
+/** The fold's words: most downloads finished today, so 今天下完 N 个 while they all did; else how many in all. */
+function doneLabel(done: DownloadGroup[], now: Date): string {
+  const today = (at: number | undefined) => at !== undefined && new Date(at).toDateString() === now.toDateString()
+  return done.every((g) => today(g.ended)) ? `今天下完 ${done.length} 个` : `已下完 ${done.length} 个`
+}
+
+/** The finished downloads, folded into one line until asked for. */
+function Finished({ done }: { done: DownloadGroup[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="downloads-done">
+      <div className="downloads-done-head">
+        <StatusDot tone="ok" />
+        <span>{doneLabel(done, new Date())}</span>
+        <button className="link quiet-link" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? '收起' : '展开'}
+        </button>
+      </div>
+      {open && (
+        <ul className="downloads">
+          {done.map((g) => (
+            <DownloadRow key={g.id} g={g} />
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
 /** The download queue; how downloads reach the network is 网络's, in settings. */
 export function DownloadList({ store }: { store: Store }) {
   const downloads = useStore(store, (s) => s.downloads.downloads)
-  const ended = downloads.some((d) => d.state === 'done' || d.state === 'failed' || d.state === 'cancelled')
+  // A cancelled download is gone for the user; the list keeps it only until it is cleared.
+  const listed = downloads.filter((g) => g.state !== 'cancelled')
+  const rows = listed
+    .filter((g) => g.state !== 'done')
+    .sort((a, b) => RANK[a.state] - RANK[b.state] || (a.position ?? 0) - (b.position ?? 0))
+  const done = listed.filter((g) => g.state === 'done')
+  const ended = downloads.some((g) => g.state === 'done' || g.state === 'failed' || g.state === 'cancelled')
   return (
     <>
-      <Group title="下载队列">
-        {downloads.length === 0 ? (
-          <Row label="没有下载任务" note="下载的模型与引擎在此排队，可暂停、继续或取消；退出后再次启动时将自动继续。" />
+      {/* Each download is a card of its own, so the queue sits on the page rather than in a group's card. */}
+      <section className="downloads-queue" aria-label="下载队列">
+        {listed.length === 0 ? (
+          <p className="downloads-empty">没有下载任务。下载的模型与引擎在此排队，可暂停、继续或取消；退出后再次启动时会接着下载。</p>
         ) : (
-          <ul className="library">
-            {downloads.map((d) => (
-              <DownloadRow key={d.id} d={d} />
-            ))}
-          </ul>
+          <>
+            <Overview downloads={listed} />
+            <ul className="downloads">
+              {rows.map((g) => (
+                <DownloadRow key={g.id} g={g} />
+              ))}
+            </ul>
+            {done.length > 0 && <Finished done={done} />}
+          </>
         )}
-      </Group>
+      </section>
       <Foot text="下载请求附带的登录凭据仅保存在本机，不写入日志，也不在界面中显示。">
         {ended && (
           <button className="link" onClick={() => void act.downloads.clear()}>

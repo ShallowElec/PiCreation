@@ -1,10 +1,11 @@
 /**
  * The download queue every big download goes through: model files, engines, whatever a plugin asks for. Downloads run
  * by priority, then in the order asked, a few at a time, through the Net service; each can be paused, resumed and
- * cancelled, and reports its speed, time left and the mirror serving it. The queue is kept in downloads.json with each
- * file's canonical URLs, so after a restart what was queued or under way carries on from its part file, through the
- * mirrors of then. Request headers (credentials, cookies) are kept there too until the download is done or cancelled,
- * or its owner forgets them, readable by the user only, and never logged or shown.
+ * cancelled, and reports its speed, time left and the mirror serving it. Pages see the files of one model as one
+ * download in parts (`groups`), which pausing, resuming and cancelling act on as a whole. The queue is kept in
+ * downloads.json with each file's canonical URLs, so after a restart what was queued or under way carries on from its
+ * part file, through the mirrors of then. Request headers (credentials, cookies) are kept there too until the download
+ * is done or cancelled, or its owner forgets them, readable by the user only, and never logged or shown.
  */
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
@@ -13,8 +14,9 @@ import type { DownloadInfo, DownloadRequest, ModelKind } from '@picreation/plugi
 import { z } from 'zod'
 import { sha256Of } from './download'
 import { toldSchema } from './modelLibrary'
-import type { Net, Progress, Served } from './net/service'
+import type { Net, Progress, Served, TransferOptions } from './net/service'
 import { writeAtomic } from './project'
+import type { DownloadGroup, DownloadPart, DownloadStage } from './shared/models'
 
 /** What names one file to download, from a plugin: its canonical URLs, and the size, hash and headers it is fetched with. */
 const fileSchema = z.object({
@@ -42,6 +44,7 @@ export const requestSchema = fileSchema
     file: z.string().min(1),
     into: z.enum(['models', 'data']),
     name: z.string().min(1),
+    group: z.string().min(1).optional(),
     priority: z.number().optional(),
     model: toldSchema
       .extend({
@@ -81,6 +84,22 @@ interface Item extends Wanted {
   order: number
   /** The file was there whole already, so cancelling its folder's download leaves it. */
   found?: true
+  /** The source that delivered most of its last attempt. */
+  source?: { id: string; name: string }
+  /** The sources, by id, whose attempts failed, which a retry does not take again. */
+  avoid?: string[]
+  /** When it was done, in ms since the epoch. */
+  ended?: number
+}
+
+/** A download under way: how to stop it, and what it last said. */
+interface Running {
+  abort: AbortController
+  progress?: Progress
+  /** Every byte is there; set while `finished` hears of it. */
+  fetched?: true
+  /** Every byte is there, and its SHA-256 is being checked. */
+  verifying?: true
 }
 
 export interface QueueEvents {
@@ -94,6 +113,55 @@ export interface QueueEvents {
 
 /** How often, in ms, progress is passed on: the page and the plugins need it a few times a second at most. */
 const EVERY_MS = 250
+/** How far back, in seconds, a download's speeds are kept: enough for a small chart of the last minute. */
+const HISTORY_S = 60
+
+/**
+ * Which download a file is a part of: its model folder, whose files are one model; else the model its asker named
+ * (`group`); else itself. Two sites' groups may share a name, never a folder.
+ */
+const keyOf = (item: Item) =>
+  item.folder !== undefined ? `folder:${item.folder}` : item.group !== undefined ? `group:${item.owner}:${item.group}` : `file:${item.id}`
+
+/** What decides a download's state, first first: one failed file fails it, and one still fetching outweighs one checking. */
+const STAGES: readonly DownloadStage[] = ['failed', 'running', 'verifying', 'queued', 'paused', 'cancelled', 'done']
+
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
+
+/** The system's codes for a connection that could not be made or broke off, Node's and its fetch's (undici's). */
+const NO_CONNECTION = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+])
+
+/**
+ * Why a download failed, as a sentence the user reads. The downloader gives its own reasons in words already; an HTTP
+ * status and the system's error codes are put into words here, and any other failure keeps its text after 下载失败.
+ */
+function problemOf(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const status = Number(/^HTTP (\d{3})$/.exec(message)?.[1] ?? 0)
+  if (status === 401 || status === 403) return `来源拒绝了下载（HTTP ${status}），可能需要先在网站上登录`
+  if (status === 404 || status === 410) return `来源上没有这个文件（HTTP ${status}）`
+  if (status === 429) return '来源限制了下载次数（HTTP 429），请稍后重试'
+  if (status >= 500) return `来源暂时出错（HTTP ${status}），请稍后重试或换源`
+  if (status) return `来源没有给出文件（HTTP ${status}）`
+  const errno = (e: unknown) => (e instanceof Error ? (e as NodeJS.ErrnoException).code : undefined)
+  const code = errno(error) ?? errno(error instanceof Error ? error.cause : undefined)
+  if (code === 'ENOSPC') return '磁盘空间不足，腾出空间后重试'
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return '没有写入下载文件夹的权限'
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '找不到来源的地址，请检查网络或代理'
+  if ((code && NO_CONNECTION.has(code)) || message === 'fetch failed') return '连接不上来源，请检查网络或代理后重试'
+  return /\p{Script=Han}/u.test(message) ? message : `下载失败（${message}）`
+}
 
 /** Why a running download was stopped, which decides what it becomes. */
 type Stop = 'pause' | 'cancel' | 'close' | 'restart'
@@ -105,9 +173,11 @@ export class Downloads {
   readonly #events: QueueEvents
   readonly #net: Pick<Net, 'download'>
   readonly #chunk: number | undefined
+  readonly #now: () => number
   #items: Item[] = []
-  /** `fetched` once the file is whole, while `finished` hears of it. */
-  readonly #running = new Map<string, { abort: AbortController; progress?: Progress; fetched?: true }>()
+  readonly #running = new Map<string, Running>()
+  /** By download id: its speed in each of the last HISTORY_S seconds it was under way, by second since the epoch. */
+  readonly #speeds = new Map<string, Map<number, number>>()
   readonly #waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
   #parallel = 2
   #timer: NodeJS.Timeout | undefined
@@ -116,12 +186,13 @@ export class Downloads {
   /** The downloads running or being cancelled, until each has settled what it became; close() waits for them. */
   readonly #ending = new Set<Promise<void>>()
 
-  /** `chunk` is the downloader's Range size, smaller in tests. */
-  constructor(file: string, events: QueueEvents, net: Pick<Net, 'download'>, options: { chunk?: number } = {}) {
+  /** `chunk` is the downloader's Range size, smaller in tests; `now` the clock speeds and ends are timed by. */
+  constructor(file: string, events: QueueEvents, net: Pick<Net, 'download'>, options: { chunk?: number; now?: () => number } = {}) {
     this.#file = file
     this.#events = events
     this.#net = net
     this.#chunk = options.chunk
+    this.#now = options.now ?? Date.now
   }
 
   /** Reads the kept queue: what was under way when the app stopped is queued again, then the queue starts. */
@@ -163,6 +234,69 @@ export class Downloads {
   }
 
   /**
+   * The downloads as pages show them, the files of one model as one, in the order first asked. `models` is the library's
+   * folder: a download into it says where it went.
+   */
+  groups(models: string): DownloadGroup[] {
+    const by = new Map<string, Item[]>()
+    for (const item of this.#items) by.set(keyOf(item), [...(by.get(keyOf(item)) ?? []), item])
+    const second = Math.floor(this.#now() / 1000)
+    const groups = new Map([...by].map(([key, items]) => [key, this.#group(items, second, models)]))
+    let position = 0
+    for (const key of new Set(this.#line().map(keyOf))) {
+      const group = groups.get(key)
+      if (group?.state === 'queued') group.position = ++position
+    }
+    return [...groups.values()]
+  }
+
+  #group(items: Item[], second: number, models: string): DownloadGroup {
+    const first = items[0]!
+    const parts = items.map((i): DownloadPart => ({
+      id: i.id,
+      name: i.name,
+      ...(i.model?.kind ? { kind: i.model.kind } : {}),
+      state: i.state === 'running' && this.#running.get(i.id)?.verifying ? 'verifying' : i.state,
+      bytes: i.bytes,
+      ...(i.size !== undefined ? { size: i.size } : {}),
+    }))
+    const state = STAGES.find((s) => parts.some((p) => p.state === s)) ?? 'done'
+    const under = state === 'running' || state === 'verifying'
+    const bytes = sum(parts.map((p) => p.bytes))
+    const sizes = parts.flatMap((p) => (p.size === undefined ? [] : [p.size]))
+    const size = sizes.length === parts.length ? sum(sizes) : undefined
+    const speedOf = (i: Item) => this.#running.get(i.id)?.progress?.bytesPerSecond ?? 0
+    const bytesPerSecond = under ? sum(items.map(speedOf)) : 0
+    const speeds = Array.from({ length: HISTORY_S }, (_, k) =>
+      sum(items.map((i) => this.#speeds.get(i.id)?.get(second - HISTORY_S + 1 + k) ?? 0)),
+    )
+    // The fastest file under way names the source; with none, the one that failed, else the first that was fetched.
+    const fetching = items.filter((i) => i.state === 'running').sort((a, b) => speedOf(b) - speedOf(a))
+    const source = [...fetching, ...items.filter((i) => i.state === 'failed'), ...items].find((i) => i.source)?.source
+    const problem = items.find((i) => i.state === 'failed')?.problem
+    const kinds = items.flatMap((i) => (i.model?.kind ? [i.model.kind] : []))
+    const kind = kinds.find((k) => k === 'model' || k === 'video') ?? kinds[0]
+    const path = first.folder ?? first.file
+    const ended = Math.max(0, ...items.map((i) => i.ended ?? 0))
+    return {
+      id: first.id,
+      name: first.group ?? first.name,
+      ...(kind ? { kind } : {}),
+      state,
+      parts,
+      bytes,
+      ...(size !== undefined ? { size } : {}),
+      ...(bytesPerSecond ? { bytesPerSecond } : {}),
+      ...(bytesPerSecond && size !== undefined ? { etaSeconds: Math.max(0, (size - bytes) / bytesPerSecond) } : {}),
+      ...(under ? { speeds } : {}),
+      ...(source ? { source: source.name } : {}),
+      ...(problem ? { problem } : {}),
+      ...(path.startsWith(models + sep) ? { path } : {}),
+      ...(state === 'done' && ended ? { ended } : {}),
+    }
+  }
+
+  /**
    * The models still to come into `root`, one per file or per model folder, whose files count as one: with what the
    * library is to know of them, and their bytes so far and in all (unknown while one file's size is).
    */
@@ -173,13 +307,12 @@ export class Downloads {
       const path = item.folder ?? item.file
       by.set(path, [...(by.get(path) ?? []), item])
     }
-    const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
     return [...by].map(([path, items]) => {
       const kind = items.find((i) => i.model?.kind)?.model?.kind
       const sizes = items.flatMap((i) => (i.size === undefined ? [] : [i.size]))
       return {
         path,
-        name: items[0]!.name,
+        name: items[0]!.group ?? items[0]!.name,
         ...(kind ? { kind } : {}),
         bytes: sum(items.map((i) => i.bytes)),
         ...(sizes.length === items.length ? { size: sum(sizes) } : {}),
@@ -197,10 +330,16 @@ export class Downloads {
     if (same && active(same)) {
       // Else the folder would count as there while this file of it is still downloading.
       if (wanted.folder !== undefined && same.folder === undefined) {
-        Object.assign(same, { folder: wanted.folder, name: wanted.name }, wanted.model ? { model: wanted.model } : {})
+        const group = wanted.group !== undefined ? { group: wanted.group } : {}
+        Object.assign(same, { folder: wanted.folder, name: wanted.name }, group, wanted.model ? { model: wanted.model } : {})
         this.#changed(true)
       }
-      if (same.state === 'paused') this.resume(same.id)
+      // This file alone: the others of a download in parts were paused as they were.
+      if (same.state === 'paused') {
+        this.#requeue(same)
+        this.#changed(true)
+        this.#pump()
+      }
       return same.id
     }
     if (same) this.#items = this.#items.filter((i) => i !== same)
@@ -229,32 +368,56 @@ export class Downloads {
     return new Promise((resolve, reject) => this.#waiting.set(id, [...(this.#waiting.get(id) ?? []), { resolve, reject }]))
   }
 
-  /** Stops a download where it is; it keeps what it has and carries on when resumed. */
+  /** Stops the download the file `id` is a part of where it is; it keeps what it has and carries on when resumed. */
   pause(id: string): void {
-    const item = this.#find(id)
-    if (item.state === 'running') this.#running.get(id)?.abort.abort('pause' satisfies Stop)
-    else if (item.state === 'queued') this.#set(item, 'paused')
+    for (const item of this.#members(id)) {
+      if (item.state === 'running') this.#running.get(item.id)?.abort.abort('pause' satisfies Stop)
+      else if (item.state === 'queued') this.#set(item, 'paused')
+    }
   }
 
-  /** Queues a paused or failed download again. */
+  /** Queues the paused and failed files of the download the file `id` is a part of again. */
   resume(id: string): void {
-    const item = this.#find(id)
-    if (item.state !== 'paused' && item.state !== 'failed') return
-    delete item.problem
-    this.#set(item, 'queued')
+    for (const item of this.#members(id)) this.#requeue(item)
+    this.#changed(true)
     this.#pump()
   }
 
   /**
-   * Stops a download for good and deletes what it had. A model folder's files are one model, which some of them are not
-   * without the others, so for one of them the folder's download stops: each of its files is cancelled, and those it
-   * downloaded are deleted, those it found there are left.
+   * A failed file is tried from another source than the one that delivered most of its last attempt: bytes that failed
+   * their SHA-256 would come from there again, and a source that failed otherwise is the likeliest to fail again.
+   */
+  #requeue(item: Item): void {
+    if (item.state !== 'paused' && item.state !== 'failed') return
+    if (item.state === 'failed' && item.source) item.avoid = [...new Set([...(item.avoid ?? []), item.source.id])]
+    delete item.problem
+    item.state = 'queued'
+  }
+
+  /** Moves the download the file `id` is a part of to the front of the line. */
+  first(id: string): void {
+    const top = Math.max(...this.#items.map((i) => i.priority)) + 1
+    for (const item of this.#members(id).filter(active)) item.priority = top
+    this.#changed(true)
+    this.#pump()
+  }
+
+  /**
+   * Stops the download the file `id` is a part of for good and deletes what it had. A model folder's files are one
+   * model, which some of them are not without the others, so each is cancelled, and those it downloaded are deleted,
+   * those it found there are left. The done files of any other download in parts are models of their own, and stay.
    */
   async cancel(id: string): Promise<void> {
-    const item = this.#find(id)
-    if (item.state === 'done' || item.state === 'cancelled') return
-    const items = item.folder === undefined ? [item] : this.#items.filter((i) => i.folder === item.folder)
+    const members = this.#members(id)
+    if (members.every((i) => i.state === 'done' || i.state === 'cancelled')) return
+    const items = members.filter((i) => i.folder !== undefined || i.state !== 'done')
     await Promise.all(items.map((i) => this.#cancel(i)))
+  }
+
+  /** The files of the download the file `id` is a part of, itself among them. */
+  #members(id: string): Item[] {
+    const key = keyOf(this.#find(id))
+    return this.#items.filter((i) => keyOf(i) === key)
   }
 
   async #cancel(item: Item): Promise<void> {
@@ -281,12 +444,13 @@ export class Downloads {
   }
 
   /**
-   * Drops finished, failed and cancelled downloads from the list. A model folder's go only all at once, when none is
-   * still to finish or failed: until then they say the folder is not whole, and its done ones are what a cancel deletes.
+   * Drops finished, failed and cancelled downloads from the list. A download in parts goes only all at once, once none
+   * of its files is still to finish, nor, for a model folder, failed: until then a folder's say it is not whole, and its
+   * done ones are what a cancel deletes.
    */
   clear(): void {
-    const open = new Set(this.#items.filter((i) => active(i) || i.state === 'failed').map((i) => i.folder))
-    this.#items = this.#items.filter((i) => active(i) || (i.folder !== undefined && open.has(i.folder)))
+    const kept = new Set(this.#items.filter((i) => active(i) || (i.state === 'failed' && i.folder !== undefined)).map(keyOf))
+    this.#items = this.#items.filter((i) => kept.has(keyOf(i)))
     this.#changed(true)
   }
 
@@ -322,6 +486,11 @@ export class Downloads {
     if (problem) item.problem = problem
     // Credentials and cookies are kept no longer than they are needed; a failed download keeps them to be resumed.
     if (state !== 'failed') delete item.headers
+    if (state === 'done') {
+      item.ended = this.#now()
+      delete item.avoid
+    }
+    this.#speeds.delete(item.id)
     this.#set(item, state)
     const waiting = this.#waiting.get(item.id) ?? []
     this.#waiting.delete(item.id)
@@ -337,10 +506,15 @@ export class Downloads {
     for (const path of [`${item.file}.part`, `${item.file}.part.json`, ...made]) await rm(path, { force: true })
   }
 
+  /** The queued files in the order they start. */
+  #line(): Item[] {
+    return this.#items.filter((i) => i.state === 'queued').sort((a, b) => b.priority - a.priority || a.order - b.order)
+  }
+
   #pump(): void {
     if (this.#closed) return
     while (this.#running.size < this.#parallel) {
-      const next = this.#items.filter((i) => i.state === 'queued').sort((a, b) => b.priority - a.priority || a.order - b.order)[0]
+      const next = this.#line()[0]
       if (!next) return
       void this.#hold(
         this.#run(next).catch((error: unknown) => this.#events.error(`could not clean up after a download: ${String(error)}`)),
@@ -350,18 +524,24 @@ export class Downloads {
 
   async #run(item: Item): Promise<void> {
     const abort = new AbortController()
-    const running: { abort: AbortController; progress?: Progress; fetched?: true } = { abort }
+    const running: Running = { abort }
     this.#running.set(item.id, running)
     this.#set(item, 'running')
     const progress = (p: Progress) => {
       item.bytes = p.bytes
       if (p.total !== undefined) item.size = p.total
+      if (p.source) item.source = p.source
       running.progress = p
+      this.#sample(item.id, p.bytesPerSecond ?? 0)
+      this.#changed(false)
+    }
+    const verifying = () => {
+      running.verifying = true
       this.#changed(false)
     }
     try {
       let served: Served | undefined
-      if (await this.#there(item)) item.found = true
+      if (await this.#there(item, verifying)) item.found = true
       else {
         const { urls, headers, size, sha256 } = item
         const request = {
@@ -371,7 +551,12 @@ export class Downloads {
           ...(size !== undefined ? { size } : {}),
           ...(sha256 ? { sha256 } : {}),
         }
-        served = await this.#net.download(request, abort.signal, progress, this.#chunk ? { chunk: this.#chunk } : {})
+        const options: TransferOptions = {
+          verifying,
+          ...(this.#chunk ? { chunk: this.#chunk } : {}),
+          ...(item.avoid ? { avoid: item.avoid } : {}),
+        }
+        served = await this.#net.download(request, abort.signal, progress, options)
       }
       if (item.size !== undefined) item.bytes = item.size
       running.fetched = true
@@ -386,7 +571,7 @@ export class Downloads {
       else if (stop === 'cancel') {
         await this.#discard(item, running.fetched)
         this.#end(item, 'cancelled')
-      } else this.#end(item, 'failed', error instanceof Error ? error.message : String(error))
+      } else this.#end(item, 'failed', problemOf(error))
     } finally {
       this.#running.delete(item.id)
       this.#pump()
@@ -394,11 +579,21 @@ export class Downloads {
   }
 
   /** Whether the file is there already, whole and checked: downloaded before, or by another tool into the same place. */
-  async #there(item: Item): Promise<boolean> {
+  async #there(item: Item, verifying: () => void): Promise<boolean> {
     const info = await stat(item.file).catch(() => null)
     if (!info?.isFile() || (item.size !== undefined && info.size !== item.size)) return false
-    if (item.sha256) return (await sha256Of(item.file)) === item.sha256
-    return item.size !== undefined
+    if (!item.sha256) return item.size !== undefined
+    verifying()
+    return (await sha256Of(item.file)) === item.sha256
+  }
+
+  /** Keeps a download's speed for the second it is now: the last it heard in that second. */
+  #sample(id: string, bytesPerSecond: number): void {
+    const second = Math.floor(this.#now() / 1000)
+    const speeds = this.#speeds.get(id) ?? new Map<number, number>()
+    speeds.set(second, bytesPerSecond)
+    for (const at of speeds.keys()) if (at <= second - HISTORY_S) speeds.delete(at)
+    this.#speeds.set(id, speeds)
   }
 
   /** Passes the list on, at once for a change of state, else at most every EVERY_MS; a change of state is also saved. */

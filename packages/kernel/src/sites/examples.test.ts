@@ -195,7 +195,7 @@ describe('reproducing an example picture', () => {
     const { queued, recipe } = await reproduce()
     expect(queued).toHaveLength(1)
     const { downloads } = (await kernel.session()).downloads
-    expect(downloads.find((d) => d.id === queued[0])?.file).toMatch(/base\.safetensors$/)
+    expect(downloads.find((d) => d.id === queued[0])?.path).toMatch(/base\.safetensors$/)
     // Until it is downloaded, the recipe knows the checkpoint by the file's hash.
     expect(recipe?.refs).toContainEqual({ kind: 'model', name: 'Base', sha256: sha(BASE) })
     // Once it is in the library, the tests after this one find it there rather than racing its download.

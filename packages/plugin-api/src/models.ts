@@ -114,8 +114,13 @@ export interface DownloadRequest {
   /** Where it goes, as a relative path: in the library's folder (`models.dir`) for `models`, else the plugin's data folder. */
   file: string
   into: 'models' | 'data'
-  /** What the queue shows. */
+  /** What the queue shows: the file's own name, or its part's in a `group`. */
   name: string
+  /**
+   * The model this file is one part of, named as the queue shows it, such as a model and the VAE and text encoder it
+   * needs: the files a plugin queues with one group are one download, paused, resumed and cancelled together.
+   */
+  group?: string
   /** Bytes; asked of the server when not given. */
   size?: number
   /** The file's SHA-256 in hex; a file that does not match is deleted and the download fails. */
@@ -160,5 +165,6 @@ export interface DownloadQueue {
   list(): DownloadInfo[]
   /** Calls `listener` with each of the plugin's downloads that moved on, a few times a second at most; returns how to stop. */
   onProgress(listener: (download: DownloadInfo) => void): () => void
+  /** Cancels the download, and with it the other files still to come of its `group`. */
   cancel(id: string): void
 }

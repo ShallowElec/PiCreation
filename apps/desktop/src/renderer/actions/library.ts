@@ -29,11 +29,14 @@ export const models = {
   rescan: (tools = false) => api.rescanModels(tools).catch(failed),
 }
 
-/** The download queue (`state.downloads`). */
+/** The download queue (`state.downloads`); each call takes a download's id and acts on all its files. */
 export const downloads = {
   pause: (id: string) => api.pauseDownload(id).catch(failed),
   resume: (id: string) => api.resumeDownload(id).catch(failed),
   cancel: (id: string) => api.cancelDownload(id).catch(failed),
+  first: (id: string) => api.downloadFirst(id).catch(failed),
+  /** The library's disk; null, said in a toast, when it cannot be read. */
+  disk: () => api.libraryDisk().catch((error: unknown) => (failed(error), null)),
   clear: () => api.clearDownloads().catch(failed),
   save: (net: NetSettings) => api.saveNetSettings(net).catch(failed),
   /** Measures every source again; the speeds come back in `state.downloads.upstreams`. */
