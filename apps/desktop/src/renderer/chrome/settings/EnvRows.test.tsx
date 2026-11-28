@@ -26,7 +26,7 @@ const env = (state: EnvInfo['state'], previous: boolean): EnvInfo => ({
 
 /** The actions the row offers, by the names its buttons are read out by. */
 const actions = (e: EnvInfo) =>
-  [...renderToStaticMarkup(<EnvRows envs={[e]} plugins={[]} />).matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1])
+  [...renderToStaticMarkup(<EnvRows envs={[e]} plugins={[]} />).matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1])
 
 it.each([
   ['absent', false, ['安装']],

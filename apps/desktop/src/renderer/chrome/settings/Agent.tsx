@@ -11,6 +11,7 @@ import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import type { Store } from '../../store'
+import { SearchField } from '../../ui/inputs'
 import { Group, Row, typedAmount, usePreferences } from './primitives'
 
 /** Where a provider's login stands, in words: what a login under way is doing, or how the person is logged in. */
@@ -98,13 +99,7 @@ export function Agent({ store }: { store: Store }) {
         ) : (
           <>
             <div className="model-filter">
-              <input
-                type="search"
-                placeholder="搜索提供方"
-                aria-label="搜索提供方"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
+              <SearchField label="搜索提供方" placeholder="搜索提供方" value={query} onChange={setQuery} />
             </div>
             {listedProviders(providers, query).map((p) => (
               <Row key={p.id} label={p.name} note={billingNote(p)}>

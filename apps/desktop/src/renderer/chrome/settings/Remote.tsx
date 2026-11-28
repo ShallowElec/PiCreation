@@ -14,6 +14,7 @@ import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { pickPath, shell } from '../../shell'
 import { toast } from '../../toast'
+import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Foot, Group, ON_OFF, Row } from './primitives'
 
@@ -43,10 +44,14 @@ function roleOf({ scopes }: Principal): string {
   return scopes.map((s) => SCOPE_LABELS[s]).join('、')
 }
 
-export function whenOf({ lastUsedAt, expiresAt }: Principal, now: number): string {
-  const used = lastUsedAt === undefined ? '尚未使用' : `上次使用 ${new Date(lastUsedAt).toLocaleString()}`
-  const expiry = expiresAt === null ? '永久有效' : expiresAt <= now ? '已过期' : `有效期至 ${new Date(expiresAt).toLocaleString()}`
-  return `${used} · ${expiry}`
+/** When a device or token was last used and until when it holds, each under its name. */
+export function When({ principal: { lastUsedAt, expiresAt }, now }: { principal: Principal; now: number }) {
+  return (
+    <span className="library-facts">
+      <Stat label="上次使用">{lastUsedAt === undefined ? '尚未使用' : new Date(lastUsedAt).toLocaleString()}</Stat>
+      <Stat label="有效期至">{expiresAt === null ? '永久有效' : expiresAt <= now ? '已过期' : new Date(expiresAt).toLocaleString()}</Stat>
+    </span>
+  )
 }
 
 export function Remote() {
@@ -165,9 +170,9 @@ function RemoteSettings({ security }: { security: Security }) {
                 <div className="library-text">
                   <span className="library-name">
                     {d.name}
-                    <span className="badge">{roleOf(d)}</span>
+                    <Chip>{roleOf(d)}</Chip>
                   </span>
-                  <small>{whenOf(d, Date.now())}</small>
+                  <When principal={d} now={Date.now()} />
                 </div>
                 <IconButton label="撤销" small onClick={() => void api.revokeDevice(d.id).then(refresh, act.failed)}>
                   <Close size={16} />

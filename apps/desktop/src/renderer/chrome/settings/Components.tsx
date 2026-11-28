@@ -2,6 +2,8 @@ import type { ComponentInfo } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
+import { Stat } from '../../ui/labels'
+import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { GpuPanel } from './GpuPanel'
 import { bytes, Foot, Group } from './primitives'
@@ -9,35 +11,55 @@ import { bytes, Foot, Group } from './primitives'
 /** One runtime the app provides: whether this machine has it, the one the app downloaded, or neither, and what to do. */
 function ComponentRow({ c }: { c: ComponentInfo }) {
   const progress = c.progress
-  const where = [c.version && `v${c.version}`, c.path].filter(Boolean).join(' · ')
+  const downloading = c.state === 'downloading'
+  const fraction = progress?.fraction ?? 0
+  // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
+  const speed = (downloading && progress?.bytesPerSecond) || undefined
+  const onDisk = c.state === 'system' || c.state === 'installed' || c.state === 'update'
   const said =
-    c.state === 'downloading' && progress
-      ? [`下载中 ${Math.round(progress.fraction * 100)}%`, progress.bytesPerSecond ? `${bytes(progress.bytesPerSecond)}/s` : '']
-          .filter(Boolean)
-          .join(' · ')
-      : c.state === 'system'
-        ? `本机已安装 · ${where}`
-        : c.state === 'installed'
-          ? `已下载 · ${where}`
-          : c.state === 'update'
-            ? `可更新至 ${c.latest} · ${where}`
-            : c.state === 'failed'
-              ? `安装失败：${c.problem ?? ''}`
-              : c.state === 'unavailable'
-                ? `不可用：${c.problem ?? ''}`
-                : c.problem
-                  ? `检查失败：${c.problem}`
-                  : ['未安装，需要时自动下载', bytes(c.size)].filter(Boolean).join(' · ')
+    c.state === 'system'
+      ? '本机已安装'
+      : c.state === 'installed'
+        ? '已下载'
+        : c.state === 'update'
+          ? `可更新至 ${c.latest}`
+          : c.state === 'failed'
+            ? `安装失败：${c.problem ?? ''}`
+            : c.state === 'unavailable'
+              ? `不可用：${c.problem ?? ''}`
+              : c.problem
+                ? `检查失败：${c.problem}`
+                : '未安装，需要时自动下载'
+  const size = c.state === 'missing' && !c.problem ? c.size : undefined
   return (
     <li className={`library-item ${c.state}`}>
       <div className="library-text">
         <span className="library-name">{c.name}</span>
         <small>{c.purpose}</small>
         {c.licence && <small>{c.licence}</small>}
-        <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
-        {c.state === 'downloading' && (
-          <span className="library-bar">
-            <span style={{ width: `${(progress?.fraction ?? 0) * 100}%` }} />
+        {downloading ? (
+          <Meter value={fraction} progress label="正在下载" valueText={`${Math.round(fraction * 100)}%`} />
+        ) : (
+          <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
+        )}
+        {((onDisk && (c.version || c.path)) || size !== undefined || speed !== undefined) && (
+          <span className="library-facts">
+            {onDisk && c.version && (
+              <Stat label="版本" mono>
+                v{c.version}
+              </Stat>
+            )}
+            {onDisk && c.path && <Stat label="位置">{c.path}</Stat>}
+            {size !== undefined && (
+              <Stat label="大小" mono>
+                {bytes(size)}
+              </Stat>
+            )}
+            {speed !== undefined && (
+              <Stat label="速度" mono>
+                {bytes(speed)}/s
+              </Stat>
+            )}
           </span>
         )}
       </div>

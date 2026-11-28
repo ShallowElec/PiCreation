@@ -5,6 +5,8 @@ import { Choice } from '../../canvas/controls'
 import type { Shell } from '../../../shared/shell'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
+import { Stat } from '../../ui/labels'
+import { Meter } from '../../ui/meters'
 import { Group, ON_OFF, Row, usePreferences } from './primitives'
 
 export function About({ store }: { store: Store }) {
@@ -14,7 +16,21 @@ export function About({ store }: { store: Store }) {
   return (
     <>
       <Group title="应用">
-        <Row label={app.name} note={shell && `Electron ${shell.versions.electron} · Chromium ${shell.versions.chromium}`}>
+        <Row
+          label={app.name}
+          detail={
+            shell && (
+              <span className="versions">
+                <Stat label="Electron" mono>
+                  {shell.versions.electron}
+                </Stat>
+                <Stat label="Chromium" mono>
+                  {shell.versions.chromium}
+                </Stat>
+              </span>
+            )
+          }
+        >
           <span>版本 {app.version}</span>
         </Row>
       </Group>
@@ -101,8 +117,14 @@ function UpdateStatus({ store, shell }: { store: Store; shell: Shell }) {
       )
     case 'downloading':
       return (
-        <span>
-          下载中 {updates.version} · {Math.round(updates.percent)}%
+        <span className="update-meter">
+          <Meter
+            value={updates.percent}
+            max={100}
+            progress
+            label={`正在下载 ${updates.version}`}
+            valueText={`${Math.round(updates.percent)}%`}
+          />
         </span>
       )
     case 'ready':

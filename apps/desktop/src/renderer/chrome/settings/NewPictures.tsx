@@ -6,6 +6,7 @@ import { Choice } from '../../canvas/controls'
 import { needsText, tierName } from '../../labels'
 import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
+import { Chip } from '../../ui/labels'
 import { Group, Row } from './primitives'
 
 const SIZES: [number, number][] = [
@@ -39,12 +40,13 @@ export function NewPictures({ store }: { store: Store }) {
           <Row
             key={b.id}
             className="model-row"
-            label={groups.length > 1 ? `模型 · ${b.name}` : '模型'}
+            label="模型"
             note={groups.length > 1 ? undefined : '新图片使用的生成模型。'}
             detail={
-              (b.cloud || b.missing) && (
+              (groups.length > 1 || b.cloud || b.missing) && (
                 <span className="links">
-                  {b.cloud && <span className="badge">云端</span>}
+                  {groups.length > 1 && <Chip>{b.name}</Chip>}
+                  {b.cloud && <Chip>云端</Chip>}
                   {b.missing && (
                     <button className="link" onClick={() => store.set({ place: placeAt('plugins', b.plugin) })}>
                       {needsText(b.missing)}

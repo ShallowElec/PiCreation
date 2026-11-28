@@ -72,8 +72,12 @@ it.each([
   expect(save).toHaveBeenCalledWith({ picks: saved })
 })
 
+/** The words of each option the rendered choices offer. */
+const offered = (markup: string) =>
+  [...markup.matchAll(/<button[^>]*role="radio"[^>]*>(.*?)<\/button>/g)].map((m) => m[1]?.replace(/<[^>]+>/g, ''))
+
 it('each source is offered with its measured speed', () => {
-  expect(render({})).toContain('hf-mirror · 12 MB/s')
+  expect(offered(render({}))).toContain('hf-mirror 12 MB/s')
 })
 
 it('a source cooling down says why in its row', () => {
@@ -112,5 +116,5 @@ it('a download a mirror serves names the mirror', () => {
     bytesPerSecond: 2e7,
     via: 'hf-mirror',
   }
-  expect(renderToStaticMarkup(<DownloadRow d={d} />)).toContain('经 hf-mirror')
+  expect(renderToStaticMarkup(<DownloadRow d={d} />)).toMatch(/>经由<\/span><span[^>]*>hf-mirror</)
 })
