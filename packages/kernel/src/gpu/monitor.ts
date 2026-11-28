@@ -109,6 +109,11 @@ export class GpuMonitor {
   }
 
   /** As the last look found it, with the holders as they are now. */
+  /** The devices of the last look as the probe reports them, with their vendor and whether their memory is the system's. */
+  devices(): readonly GpuDevice[] {
+    return this.#devices
+  }
+
   state(): GpuState {
     const held = this.#held()
     const own = new Map(this.#deps.holders().map((h) => [h.plugin, h]))

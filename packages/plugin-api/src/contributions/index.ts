@@ -20,6 +20,7 @@ import { recipeFields } from './recipeFields'
 import { settings } from './settings'
 import { settingsSections } from './settingsSections'
 import { sites } from './sites'
+import { starterPlans } from './starterPlans'
 import { toolFolders } from './toolFolders'
 
 /** Every kind a manifest may declare under `contributes`. A new kind is a file of its own and a line here. */
@@ -45,6 +46,7 @@ export const KINDS = {
   settings,
   settingsSections,
   sites,
+  starterPlans,
   toolFolders,
 } as const
 
@@ -59,8 +61,9 @@ const shape = Object.fromEntries(Object.entries(KINDS).map(([kind, def]) => [kin
 }
 
 /**
- * Strict, so a kind this app does not know is refused rather than ignored. Keys and menu entries name commands, and
- * settings sections fields, of the same plugin, so one naming something the plugin does not declare is refused here.
+ * Strict, so a kind this app does not know is refused rather than ignored. Keys and menu entries name commands,
+ * settings sections fields, and starter plans a backend and an environment, of the same plugin, so one naming something
+ * the plugin does not declare is refused here.
  */
 export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape).superRefine((c, ctx) => {
   const declared = new Set(c.commands?.map((command) => command.id))
@@ -68,6 +71,17 @@ export const contributesSchema: z.ZodType<Contributes> = z.strictObject(shape).s
     for (const [i, { command }] of (c[kind] ?? []).entries()) {
       if (!declared.has(command))
         ctx.addIssue({ code: 'custom', path: [kind, i, 'command'], message: `${command} is not one of its commands` })
+    }
+  }
+  const own = { backend: new Set(c.backends?.map((b) => b.id)), env: new Set(c.pythonEnvs?.map((e) => e.id)) }
+  for (const [i, plan] of (c.starterPlans ?? []).entries()) {
+    for (const key of ['backend', 'env'] as const) {
+      if (!own[key].has(plan[key]))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['starterPlans', i, key],
+          message: `${plan[key]} is not one of its ${key === 'env' ? 'pythonEnvs' : 'backends'}`,
+        })
     }
   }
   const fields = new Set([...Object.keys(c.settings ?? {}), ...Object.keys(c.credentials ?? {})])

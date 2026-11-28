@@ -14,7 +14,7 @@ import { useStore, type Store } from '../../store'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
 import { KINDS } from './Models'
-import { bytes, Foot } from './primitives'
+import { bytes, Foot, timeLeft } from './primitives'
 
 /** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
 const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
@@ -43,16 +43,6 @@ const RANK: Record<DownloadStage, number> = { running: 0, verifying: 0, failed: 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const moving = (g: DownloadGroup) => g.state === 'running' || g.state === 'verifying'
 const kindName = (kind: ModelKind | undefined) => (kind ? KINDS[kind] : undefined)
-
-/** Time left in two units at most: 40 秒, 2 分 10 秒, 45 分, 1 小时 5 分. */
-function timeLeft(seconds: number): string {
-  const s = Math.max(1, Math.round(seconds))
-  if (s < 60) return `${s} 秒`
-  if (s < 600) return s % 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s / 60} 分`
-  const m = Math.round(s / 60)
-  if (m < 60) return `${m} 分`
-  return m % 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m / 60} 小时`
-}
 
 /** Bytes so far out of the whole, both in the whole's unit, so they read as one figure: 15.1 / 22.4 GB. */
 function amount(done: number, size: number | undefined): string {

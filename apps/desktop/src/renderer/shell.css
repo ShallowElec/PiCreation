@@ -69,7 +69,7 @@ button:disabled {
 :root.gpu-busy .edges .flow,
 :root.gpu-busy .ghost,
 :root.gpu-busy .star.busy,
-:root.gpu-busy .constellation .star.current .halo,
+:root.gpu-busy .first-run-star .halo,
 :root.gpu-busy .node.block.busy .card,
 :root.gpu-busy .node.dot.busy,
 :root.gpu-busy .minimap-map .running {
@@ -5752,130 +5752,286 @@ input.frame-name {
   opacity: 0;
 }
 
-/* ---- the first run: a constellation in the middle of the empty canvas ---- */
+/* ---- the first run: three ways to start, each under its star, in the middle of the empty canvas ---- */
 
-.onboarding {
+/* The map lets presses through to the canvas, so a double-click beside its cards makes a picture there. */
+.first-run {
   position: absolute;
   left: 50%;
   top: 50%;
-  translate: -50% -55%;
+  width: min(1180px, calc(100% - 64px));
+  max-height: calc(100% - 120px);
+  overflow-y: auto;
+  transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  text-align: center;
-  animation: onboarding-in var(--sr-gentle) var(--sr-drift) both;
+  gap: 24px;
+  pointer-events: none;
+  animation: first-run-in var(--sr-gentle) var(--sr-drift) backwards;
+  transition-property: transform;
+  transition-timing-function: var(--sr-drift);
 }
 
-@keyframes onboarding-in {
+@keyframes first-run-in {
   from {
-    opacity: 0;
-    translate: -50% -50%;
+    transform: translate(-50%, -46%);
   }
 }
 
-.onboarding.fading {
-  opacity: 0;
-  filter: blur(6px);
-  transition:
-    opacity 1.1s var(--sr-drift),
-    filter 1.1s var(--sr-drift);
+/* Done: the stars rise out of the window with the camera into the sky above, shrinking to its stars' size. */
+.first-run.leaving {
+  transform: translate(-50%, -160vh) scale(0.2);
 }
 
-.constellation line {
-  stroke: oklch(0.975 0.014 85 / 0.14);
-  stroke-width: 1.2;
-  stroke-dasharray: 3 6;
+.first-run-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
 }
 
-.constellation line.on {
-  stroke: oklch(0.975 0.014 85 / 0.55);
-  stroke-dasharray: none;
-  filter: drop-shadow(0 0 4px oklch(0.975 0.014 85 / 0.5));
+.first-run-head h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 500;
+  color: var(--sr-t1);
 }
 
-.constellation .star path {
-  fill: oklch(0.975 0.014 85 / 0.25);
+.first-run-head p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--sr-t3);
+}
+
+.first-run-head .link,
+.first-run-path,
+.first-run-folders {
+  pointer-events: auto;
+}
+
+.first-run-paths {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 28px;
+  width: 100%;
+}
+
+.first-run-path {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 24px 22px;
+  border-radius: 20px;
+  background: oklch(0.975 0.014 85 / 0.04);
+  transition: background var(--sr-slow);
+}
+
+.first-run-path.lit {
+  background: oklch(0.975 0.014 85 / 0.08);
+  box-shadow: 0 0 80px oklch(0.975 0.014 85 / 0.08);
+}
+
+.first-run-path h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--sr-t1);
+}
+
+.first-run-tag {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--sr-star);
+}
+
+.first-run-line {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--sr-t3);
+}
+
+.first-run-star path {
+  fill: oklch(0.975 0.014 85 / 0.3);
   transition: fill var(--sr-slow);
 }
 
-.constellation .star .halo {
-  fill: oklch(0.975 0.014 85 / 0);
-  transition: fill var(--sr-slow);
+.first-run-star .halo {
+  fill: oklch(0.975 0.014 85 / 0.08);
+  animation: first-run-breathe 2.4s ease-in-out infinite;
 }
 
-.constellation .star.done path {
+.lit .first-run-star path {
   fill: var(--sr-star);
   filter: drop-shadow(0 0 6px oklch(0.975 0.014 85 / 0.8));
 }
 
-.constellation .star.current path {
-  fill: var(--sr-star);
+.lit .first-run-star .halo {
+  animation: none;
+  fill: oklch(0.975 0.014 85 / 0.14);
 }
 
-.constellation .star.current .halo {
-  fill: oklch(0.975 0.014 85 / 0.12);
-  animation: star-breathe 2.4s ease-in-out infinite;
-}
-
-.constellation .star.blocked path {
-  fill: oklch(0.78 0.12 25);
-}
-
-@keyframes star-breathe {
+@keyframes first-run-breathe {
   50% {
-    fill: oklch(0.975 0.014 85 / 0.26);
+    fill: oklch(0.975 0.014 85 / 0.2);
   }
 }
 
-:root[data-motion='off'] .constellation .star.current .halo {
+:root[data-motion='off'] .first-run-star .halo {
   animation: none;
 }
 
-.onboarding-steps {
+.first-run-rows,
+.first-run-parts {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.onboarding-steps li {
+.first-run-row,
+.first-run-parts li {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 160px;
-}
-
-.onboarding-name {
-  font-size: 15px;
-  color: var(--sr-t3);
-}
-
-.onboarding-status {
-  font-size: 12.5px;
-  color: var(--sr-t4);
-}
-
-.onboarding-steps li.done .onboarding-name,
-.onboarding-steps li.current .onboarding-name {
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: oklch(1 0 0 / 0.05);
+  font-size: 14px;
   color: var(--sr-t1);
 }
 
-.onboarding-steps li.current .onboarding-status {
-  color: var(--sr-t2);
+.first-run-platform {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
-.onboarding-steps li.blocked .onboarding-status {
-  color: var(--sr-err);
+button.first-run-row {
+  width: 100%;
+  font: inherit;
+  text-align: left;
 }
 
-.onboarding-actions {
+.first-run-plan[aria-checked='true'] {
+  background: oklch(0.975 0.014 85 / 0.12);
+}
+
+.first-run-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.first-run-row > .first-run-name {
+  flex: 0 0 auto;
+  min-width: 64px;
+}
+
+.first-run-find {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.first-run-path-text {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--sr-t3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.first-run-key {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.first-run-key input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--sr-t1);
+  font: inherit;
+  outline: none;
+}
+
+.first-run-chips,
+.first-run-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
-  margin-top: 10px;
+  align-items: center;
+  gap: 8px;
+}
+
+.first-run-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.first-run-go {
+  width: 100%;
+  min-height: 44px;
+}
+
+.first-run-go:disabled {
+  opacity: 0.5;
+}
+
+.first-run-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.first-run-folders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 12px 24px;
+  padding: 14px 22px;
+  border-radius: 16px;
+  background: oklch(0.975 0.014 85 / 0.04);
+}
+
+.first-run-space {
+  width: 200px;
+}
+
+.first-run-note {
+  margin: 0;
+  font-size: 12.5px;
+  text-align: center;
+  color: var(--sr-t4);
+}
+
+.first-run-note.error {
+  color: var(--sr-err);
 }
 
 .pill {
@@ -5896,12 +6052,6 @@ input.frame-name {
   background: var(--sr-star);
   color: oklch(0.15 0.01 60);
   box-shadow: 0 0 24px oklch(0.975 0.014 85 / 0.35);
-}
-
-.onboarding-note {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--sr-t4);
 }
 
 /* ---- getting pictures out: the export, contact sheet and share card ---- */

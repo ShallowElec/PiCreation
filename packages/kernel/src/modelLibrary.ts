@@ -7,8 +7,8 @@
  * person asks for the files of the other folders too; without that, a model of another folder is only no longer listed.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { cp, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { createReadStream, type Dirent, type Stats } from 'node:fs'
+import { cp, lstat, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -94,6 +94,30 @@ interface Seen {
   modified: number
   tool?: string
 }
+
+/**
+ * A file, or a link that may lead to one, as every file of the Hugging Face cache's snapshots is a link into its blobs.
+ * What a link leads to is read with `linkedStat`.
+ */
+const fileOrLink = (entry: Dirent) => entry.isFile() || entry.isSymbolicLink()
+/** What `path` is, through any link; null for a file gone since it was listed, or a link that leads nowhere. */
+const linkedStat = (path: string) => stat(path).catch(() => null)
+
+/**
+ * Whether `path` is a link or a folder holding one. Moving such a model breaks a relative link, as the cache's
+ * `../../blobs/<sha>` are, and deleting it deletes only the links while the bytes stay where they lead.
+ */
+async function holdsLinks(path: string): Promise<boolean> {
+  const info = await lstat(path).catch(() => null)
+  if (!info?.isDirectory()) return info?.isSymbolicLink() ?? false
+  return (await readdir(path, { recursive: true, withFileTypes: true })).some((e) => e.isSymbolicLink())
+}
+
+const linkedProblem = (path: string, doing: string) =>
+  new KernelError(
+    'refused',
+    `${basename(path)} 是指向别处文件的链接（例如 Hugging Face 缓存里的模型），不能${doing}；请在它所属的工具里操作`,
+  )
 
 /** How deep a scan goes below each folder. */
 const MAX_DEPTH = 6
@@ -252,9 +276,14 @@ export class ModelLibrary {
   /**
    * Removes models from the library: their files in the app's own folder are deleted, and in the folders used in place
    * only with `files`; without it a model there is no longer listed, and its files stay for the tool they belong to.
+   * Deleting a link, or a folder of them, is refused: the bytes would stay where they lead.
    */
   async remove(ids: string[], files = false): Promise<void> {
-    for (const entry of ids.map((id) => this.#entry(id))) {
+    const entries = ids.map((id) => this.#entry(id))
+    // Checked before anything goes, so a refusal leaves every model as it was.
+    for (const path of entries.flatMap((e) => [e.path, ...e.copies]))
+      if ((inside(path, this.dir) || files) && (await holdsLinks(path))) throw linkedProblem(path, '删除文件')
+    for (const entry of entries) {
       for (const path of [entry.path, ...entry.copies]) {
         if (inside(path, this.dir) || files) await rm(path, { recursive: true, force: true })
         // A single file used in place is that import, which goes with it.
@@ -269,7 +298,8 @@ export class ModelLibrary {
   /**
    * Moves models into `folder`, the app's own or one used in place: each one's file or folder where it is used from,
    * keeping its name and what the library knows of it. A name already taken there, or taken by two of the models, is
-   * refused before anything moves; nothing moved is ever put over another file.
+   * refused before anything moves, as is a link or a folder of them, which a move breaks; nothing moved is ever put
+   * over another file.
    */
   async move(ids: string[], folder: string): Promise<void> {
     const imported = this.#saved.imports.some((i) => i.path === folder)
@@ -280,7 +310,8 @@ export class ModelLibrary {
       .map((e) => ({ from: e.path, to: join(folder, basename(e.path)) }))
       .filter(({ from, to }) => from !== to)
     const taken = new Set<string>()
-    for (const { to } of moves) {
+    for (const { from, to } of moves) {
+      if (await holdsLinks(from)) throw linkedProblem(from, '移动')
       // Two models of one name, such as model.safetensors of two folders, would end as one file.
       if (taken.has(to)) throw new KernelError('conflict', `有多个模型都叫 ${basename(to)}，不能移到同一个文件夹`)
       taken.add(to)
@@ -587,7 +618,9 @@ export class ModelLibrary {
       )
     ) {
       const files = await readdir(dir, { recursive: true, withFileTypes: true })
-      const sizes = await Promise.all(files.filter((f) => f.isFile()).map((f) => stat(join(f.parentPath, f.name))))
+      const sizes = (await Promise.all(files.filter(fileOrLink).map((f) => linkedStat(join(f.parentPath, f.name))))).filter(
+        (s): s is Stats => s?.isFile() ?? false,
+      )
       seen.push({
         path: dir,
         folder: true,
@@ -602,9 +635,9 @@ export class ModelLibrary {
       const path = join(dir, entry.name)
       if (hidden.has(path)) continue
       if (entry.isDirectory() && depth < MAX_DEPTH) await this.#visit(path, depth + 1, tool, seen, families, hidden)
-      else if (entry.isFile() && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
-        const info = await stat(path).catch(() => null)
-        if (info) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
+      else if (fileOrLink(entry) && MODEL_FORMATS[extname(entry.name).toLowerCase()]) {
+        const info = await linkedStat(path)
+        if (info?.isFile()) seen.push({ path, folder: false, size: info.size, modified: info.mtimeMs, ...(tool ? { tool } : {}) })
       }
     }
   }

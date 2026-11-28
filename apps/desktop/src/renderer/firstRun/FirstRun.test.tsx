@@ -1,0 +1,161 @@
+import type { DownloadGroup, FoundFolder } from '@picreation/kernel/shared/models'
+import type { BackendSummary, Session } from '@picreation/kernel/shared/api'
+import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
+import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { FirstRun } from './FirstRun'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image'] })
+
+const FOUND: FoundFolder[] = [
+  { path: '/comfy/models', tool: 'ComfyUI' },
+  { path: '/hf/hub', tool: 'Hugging Face 缓存' },
+]
+
+const INFO: FirstRunInfo = {
+  gpu: { name: 'RTX 4070', vramBytes: 12 * 2 ** 30 },
+  plans: [
+    {
+      id: 'diffusers/sdxl-turbo',
+      vramGb: 8,
+      licence: { id: 'LicenseRef-NC', name: 'NC', commercial: false },
+      engine: { plugin: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 2e9 },
+      model: { name: 'SDXL Turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo' },
+    },
+  ],
+  found: FOUND.map((f) => ({ ...f, count: 3 })),
+  disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
+}
+
+interface Machine {
+  /** The models the local backend runs. */
+  local?: string[]
+  downloads?: Partial<DownloadGroup>[]
+  /** What the platform's backend says of itself; it lacks its key unless this says otherwise. */
+  platform?: Partial<BackendSummary>
+  /** The finds the library has not shared yet. */
+  left?: FoundFolder[]
+  /** What the model site answers for the plan's size: its bytes, why its files cannot be read, or nothing yet. */
+  site?: number | Error | 'silent'
+}
+
+/**
+ * A first run on a machine whose local backend runs `local`, beside a platform and a backend that has not started,
+ * with `downloads` under way, the other tools' folders of FOUND, of which `left` are not shared yet, and the plan's
+ * model site answering `site`.
+ */
+function firstRun({ local = [], downloads = [], platform = {}, left = FOUND, site = 7e9 }: Machine = {}) {
+  vi.spyOn(api, 'firstRun').mockResolvedValue(INFO)
+  vi.spyOn(api, 'starterSize').mockImplementation(() =>
+    site === 'silent' ? new Promise(() => {}) : site instanceof Error ? Promise.reject(site) : Promise.resolve({ bytes: site }),
+  )
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    backend: {
+      id: 'local',
+      ready: local.length > 0,
+      models: [...local.map((id) => model(id, 'local')), model('cloud-a', 'cloud'), model('slow-a', 'starting')],
+      backends: [
+        { id: 'local', ready: local.length > 0 },
+        { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud', ...platform },
+        { id: 'starting', ready: false },
+      ],
+    },
+    app: { projects: '/data/projects' },
+    gpu: { devices: [] },
+    envs: [],
+    downloads: { downloads, upstreams: [] },
+    plugins: {
+      plugins: [{ id: 'cloud', credentials: [{ plugin: 'cloud', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }] }],
+    },
+    components: [],
+    models: { models: [], found: left },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'manage'] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+const none = () => undefined
+
+it.each([
+  ['the models that can run', ['sketch', 'paint'], '2 个模型可用'],
+  ['the plan to download when only models without an engine or a key are offered', [], '开始下载'],
+])('the local way shows %s', async (_, local, said) => {
+  const page = mount(<FirstRun store={firstRun({ local })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain(said)
+})
+
+it('the found folders and the disk show while the model site has not answered', async () => {
+  const page = mount(<FirstRun store={firstRun({ site: 'silent' })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('正在读取')
+  expect(page.said()).toContain('使用选中的')
+  expect(page.text()).toContain('模型放在')
+})
+
+it('a plan whose files cannot be read says why and does not start', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ site: new Error('没有读到「SDXL Turbo」的文件') })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('没有读到「SDXL Turbo」的文件')
+  await page.click('开始下载')
+  expect(start).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['while one runs', 'running', true],
+  ['not while none runs', 'done', false],
+] as const)('the map says downloads go on in the background only %s', async (_, state, said) => {
+  const page = mount(<FirstRun store={firstRun({ downloads: [{ id: 'a', state }] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text().includes('下载在后台进行')).toBe(said)
+})
+
+it('a pasted key is saved and then checked with the platform', async () => {
+  const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const check = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown' })
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.fire('paste', '云的API 密钥', { clipboardData: { getData: () => 'sk-1' }, preventDefault: none })
+  expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-1')
+  expect(check).toHaveBeenCalledWith('cloud')
+})
+
+it('a key the platform refused says why and asks for another, and the map waits for a way that works', async () => {
+  const platform = { missing: undefined, key: { state: 'invalid' as const, reason: '平台说：密钥不存在' } }
+  const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('密钥无效')
+  expect(page.text()).toContain('平台说：密钥不存在')
+  expect(page.text()).not.toContain('双击任意处')
+})
+
+it('使用选中的 shares only the finds left checked', async () => {
+  const share = vi.spyOn(api, 'importModels').mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.fire('click', '使用 /comfy/models')
+  await page.click('使用选中的')
+  expect(share).toHaveBeenCalledWith(['/hf/hub'])
+})
+
+it('a find already shared stays on the map as used', async () => {
+  const page = mount(<FirstRun store={firstRun({ left: [] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('已使用')
+  expect(page.said()).not.toContain('使用选中的')
+})

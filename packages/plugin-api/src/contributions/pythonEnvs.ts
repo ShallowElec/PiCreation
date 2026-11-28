@@ -15,6 +15,8 @@ export const pythonEnvs = defineKind({
         name: z.string().min(1),
         /** What it holds and about how big it is, e.g. PyTorch 与 diffusers，约 5.5 GB. */
         note: z.string().min(1).optional(),
+        /** About how many bytes building it downloads, which a starter plan tells before it starts. */
+        bytes: z.number().positive().optional(),
         /** The folder with pyproject.toml and uv.lock. */
         project: z.string().min(1).refine(insidePlugin, 'a Python project must be inside the plugin folder'),
         /** The major and minor version the lock is installed for. */
