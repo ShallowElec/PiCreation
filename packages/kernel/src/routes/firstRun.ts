@@ -43,44 +43,44 @@ export function firstRunRoutes(
     return { offer: offer.id, group }
   }
 
-  /** `plan` as the page shows it, with the size of what starting it queues, or why its files could not be read. */
-  async function shown(plan: Plan, ctx: CallContext): Promise<StarterPlan> {
+  /** `plan` as the page shows it. */
+  async function shown(plan: Plan): Promise<StarterPlan> {
     const { plugin } = plan
     const { name, page, backend, env, vramGb, ramGb, licence, signIn } = plan.data
     const envBytes = contributions.get('pythonEnvs', plugin, env)?.data.bytes
-    const engine = {
-      plugin,
-      env,
-      name: contributions.get('backends', plugin, backend)?.data.name ?? backend,
-      ...(envBytes !== undefined ? { bytes: envBytes } : {}),
-    }
-    const [files, upstream] = await Promise.all([
-      // The map shows why, and the plan stays there to try again; a site that cannot be read is a state of the network.
-      queued(plan, ctx).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error)))),
-      network.upstreamOf(page),
-    ])
-    const bytes = files instanceof Error ? undefined : files.group.size
+    const upstream = await network.upstreamOf(page)
     return {
       id: planId(plan),
       vramGb,
       ...(ramGb !== undefined ? { ramGb } : {}),
       licence,
       ...(signIn ? { signIn } : {}),
-      engine,
-      model: { name, page, ...(bytes !== undefined ? { bytes } : {}) },
+      engine: {
+        plugin,
+        env,
+        name: contributions.get('backends', plugin, backend)?.data.name ?? backend,
+        ...(envBytes !== undefined ? { bytes: envBytes } : {}),
+      },
+      model: { name, page },
       ...(upstream ? { upstream } : {}),
-      ...(files instanceof Error ? { problem: files.message } : {}),
     }
   }
 
+  /** The enabled plan `id`. */
+  function planOf(id: string): Plan {
+    const plan = contributions.list('starterPlans', { enabled: true }).find((p) => planId(p) === id)
+    if (!plan) throw new KernelError('not-found', `没有叫 ${id} 的方案`)
+    return plan
+  }
+
   return {
-    async firstRun(ctx) {
+    async firstRun() {
       const gpu = cudaDevice(gpuMonitor.devices())
       const fitting = gpu
         ? contributions.list('starterPlans', { enabled: true }).filter((p) => fits(p.data, gpu.totalBytes, ramBytes()))
         : []
       const [plans, found, disk] = await Promise.all([
-        Promise.all(fitting.map((p) => shown(p, ctx))),
+        Promise.all(fitting.map(shown)),
         Promise.all(library.state().found.map(async (f) => ({ ...f, count: await countModels(f.path) }))),
         diskOf(library.dir),
       ])
@@ -92,9 +92,13 @@ export function firstRunRoutes(
       }
     },
 
+    async starterSize(id, ctx) {
+      const { size } = (await queued(planOf(id), ctx)).group
+      return size !== undefined ? { bytes: size } : {}
+    },
+
     async startStarter(id, ctx) {
-      const plan = contributions.list('starterPlans', { enabled: true }).find((p) => planId(p) === id)
-      if (!plan) throw new KernelError('not-found', `没有叫 ${id} 的方案`)
+      const plan = planOf(id)
       const { plugin } = plan
       const { env } = plan.data
       const engine = envs.info(plugin, env)

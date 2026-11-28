@@ -30,7 +30,7 @@ const INFO: FirstRunInfo = {
       vramGb: 8,
       licence: { name: 'NC', url: 'https://example.com/licence', commercial: false },
       engine: { plugin: 'diffusers', env: 'diffusers', name: 'Diffusers', bytes: 2e9 },
-      model: { name: 'SDXL Turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo', bytes: 7e9 },
+      model: { name: 'SDXL Turbo', page: 'https://huggingface.co/stabilityai/sdxl-turbo' },
     },
   ],
   found: FOUND.map((f) => ({ ...f, count: 3 })),
@@ -45,14 +45,20 @@ interface Machine {
   platform?: Partial<BackendSummary>
   /** The finds the library has not shared yet. */
   left?: FoundFolder[]
+  /** What the model site answers for the plan's size: its bytes, why its files cannot be read, or nothing yet. */
+  site?: number | Error | 'silent'
 }
 
 /**
  * A first run on a machine whose local backend runs `local`, beside a platform and a backend that has not started,
- * with `downloads` under way and the other tools' folders of FOUND, of which `left` are not shared yet.
+ * with `downloads` under way, the other tools' folders of FOUND, of which `left` are not shared yet, and the plan's
+ * model site answering `site`.
  */
-function firstRun({ local = [], downloads = [], platform = {}, left = FOUND }: Machine = {}) {
+function firstRun({ local = [], downloads = [], platform = {}, left = FOUND, site = 7e9 }: Machine = {}) {
   vi.spyOn(api, 'firstRun').mockResolvedValue(INFO)
+  vi.spyOn(api, 'starterSize').mockImplementation(() =>
+    site === 'silent' ? new Promise(() => {}) : site instanceof Error ? Promise.reject(site) : Promise.resolve({ bytes: site }),
+  )
   const session = {
     document: { nodes: {}, edges: {} },
     rev: 0,
@@ -91,6 +97,23 @@ it.each([
   const page = mount(<FirstRun store={firstRun({ local })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text()).toContain(said)
+})
+
+it('the found folders and the disk show while the model site has not answered', async () => {
+  const page = mount(<FirstRun store={firstRun({ site: 'silent' })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('正在读取')
+  expect(page.said()).toContain('使用选中的')
+  expect(page.text()).toContain('模型放在')
+})
+
+it('a plan whose files cannot be read says why and does not start', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  const page = mount(<FirstRun store={firstRun({ site: new Error('没有读到「SDXL Turbo」的文件') })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('没有读到「SDXL Turbo」的文件')
+  await page.click('开始下载')
+  expect(start).not.toHaveBeenCalled()
 })
 
 it.each([

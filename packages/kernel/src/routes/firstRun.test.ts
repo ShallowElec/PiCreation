@@ -41,21 +41,31 @@ const GROUPS: SiteFileGroup[] = [
   { id: 'model-group', name: 'SDXL Turbo', files: ['model_index.json', 'unet/diffusion_pytorch_model.safetensors'], size: 13.9e9 },
 ]
 
-/** The first run's calls on a machine with `devices`, the plan's environment in `env`, and a site that offers `groups`. */
+/**
+ * The first run's calls on a machine with `devices`, the plan's environment in `env`, and a site that offers `groups`,
+ * or that never answers when `site` is 'silent'.
+ */
 function serve({
   env = 'absent',
   groups = GROUPS,
   devices,
-}: { env?: EnvInfo['state']; groups?: SiteFileGroup[]; devices?: GpuDevice[] } = {}) {
+  site = 'answers',
+}: { env?: EnvInfo['state']; groups?: SiteFileGroup[]; devices?: GpuDevice[]; site?: 'answers' | 'silent' } = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   contributions.rebuild([{ manifest: MANIFEST, builtIn: true, enabled: true }])
   const step: SiteStep = { offer: { id: 'offer-1', site: 'huggingface', page: PAGE, card: { name: 'SDXL Turbo' }, files: [], groups } }
-  const sites = { siteOffer: vi.fn(async () => step), downloadModel: vi.fn(async () => ({ queued: [], already: [] })) }
+  const sites = {
+    siteOffer: vi.fn(() => (site === 'silent' ? new Promise<SiteStep>(() => {}) : Promise.resolve(step))),
+    downloadModel: vi.fn(async () => ({ queued: [], already: [] })),
+  }
   const envs = {
     info: vi.fn((): EnvInfo => ({ plugin: 'picreation.local', id: 'torch', name: '运行环境', state: env, previous: false })),
     install: vi.fn(async () => {}),
   }
-  const library = { dir: tmpdir(), state: () => ({ found: [] }) } as unknown as ModelLibrary
+  const library = {
+    dir: tmpdir(),
+    state: () => ({ found: [{ path: '/no/such/comfy/models', tool: 'ComfyUI' }] }),
+  } as unknown as ModelLibrary
   const routes = firstRunRoutes(
     {
       library,
@@ -71,12 +81,22 @@ function serve({
   return { routes, sites, envs }
 }
 
-it('shows the size of the folder that starting the plan queues, and queues that folder', async () => {
+it('sizes the folder that starting the plan queues, and queues that folder', async () => {
   const { routes, sites } = serve()
   const [plan] = (await routes.firstRun({})).plans
-  expect(plan).toMatchObject({ id: 'picreation.local/turbo', model: { bytes: 13.9e9 }, engine: { name: '本机引擎', bytes: 2e9 } })
+  expect(plan).toMatchObject({ id: 'picreation.local/turbo', engine: { name: '本机引擎', bytes: 2e9 } })
+  expect(await routes.starterSize(plan!.id, {})).toEqual({ bytes: 13.9e9 })
   await routes.startStarter(plan!.id, {})
   expect(sites.downloadModel).toHaveBeenCalledWith({ offer: 'offer-1', group: 'model-group' }, {})
+})
+
+it('tells the plans, the folders found and the disk while the model site does not answer', async () => {
+  const { routes } = serve({ site: 'silent' })
+  expect(await routes.firstRun({})).toMatchObject({
+    plans: [{ id: 'picreation.local/turbo' }],
+    found: [{ tool: 'ComfyUI' }],
+    disk: { path: tmpdir() },
+  })
 })
 
 it.each<[string, EnvInfo['state'], boolean]>([
@@ -90,9 +110,7 @@ it.each<[string, EnvInfo['state'], boolean]>([
 
 it('a plan whose page has no folder named after the model says why and starts nothing', async () => {
   const { routes, sites, envs } = serve({ groups: [GROUPS[0]!] })
-  const [plan] = (await routes.firstRun({})).plans
-  expect(plan?.problem).toContain('没有完整的 diffusers 模型文件夹')
-  expect(plan?.model.bytes).toBeUndefined()
+  await expect(routes.starterSize('picreation.local/turbo', {})).rejects.toThrow('没有完整的 diffusers 模型文件夹')
   await expect(routes.startStarter('picreation.local/turbo', {})).rejects.toThrow('没有完整的 diffusers 模型文件夹')
   expect(sites.downloadModel).not.toHaveBeenCalled()
   expect(envs.install).not.toHaveBeenCalled()

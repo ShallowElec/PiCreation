@@ -2,7 +2,7 @@
  * The first run's three ways to start, each a card under its star: a platform with a key pasted, a plan that
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
@@ -160,26 +160,59 @@ export function CloudPath({ store }: { store: Store }) {
   )
 }
 
+/**
+ * What a plan's model site said of its files: undefined while it is being asked, the bytes (absent while the site does
+ * not give every file's) or why the files could not be read, which keeps the plan from starting.
+ */
+type Size = { bytes?: number } | Error | undefined
+
+/**
+ * Asks the model sites for the size of each of `plans`, each filled in when its site answers, so that a slow or
+ * unreachable site holds up only its own plan's figures.
+ */
+function useSizes(plans: readonly StarterPlan[] | undefined): ReadonlyMap<string, Size> {
+  const [sizes, setSizes] = useState<ReadonlyMap<string, Size>>(new Map())
+  useEffect(() => {
+    if (!plans) return
+    let live = true
+    const set = (id: string, size: Size) => live && setSizes((s) => new Map(s).set(id, size))
+    for (const plan of plans)
+      api.starterSize(plan.id).then(
+        (size) => set(plan.id, size),
+        (error: unknown) => set(plan.id, error instanceof Error ? error : new Error(String(error))),
+      )
+    return () => {
+      live = false
+    }
+  }, [plans])
+  return sizes
+}
+
 interface Part {
   key: string
   name: string
   note: string
-  bytes?: number
+  /** Undefined while the site is being asked; null when the size is not known. */
+  bytes: number | null | undefined
 }
 
 /** The plan as the page shows it: what is left to download of it, the engine left out once its environment is built. */
-function partsOf(plan: StarterPlan, engineReady: boolean): Part[] {
+function partsOf(plan: StarterPlan, size: Size, engineReady: boolean): Part[] {
+  const model = size === undefined ? undefined : size instanceof Error ? null : (size.bytes ?? null)
   return [
-    ...(engineReady ? [] : [{ key: 'engine', name: plan.engine.name, note: '引擎', bytes: plan.engine.bytes }]),
-    { key: 'model', name: plan.model.name, note: '含全部配件', bytes: plan.model.bytes },
+    ...(engineReady ? [] : [{ key: 'engine', name: plan.engine.name, note: '引擎', bytes: plan.engine.bytes ?? null }]),
+    { key: 'model', name: plan.model.name, note: '含全部配件', bytes: model },
   ]
 }
 
-/** The bytes of every part, or undefined while the size of one is not known. */
-const totalOf = (parts: Part[]): number | undefined =>
-  parts.every((p) => p.bytes !== undefined) ? parts.reduce((sum, p) => sum + (p.bytes ?? 0), 0) : undefined
+/** The bytes of every part, undefined while one is being asked, or null while the size of one is not known. */
+function totalOf(parts: Part[]): number | null | undefined {
+  if (parts.some((p) => p.bytes === undefined)) return undefined
+  if (parts.some((p) => p.bytes === null)) return null
+  return parts.reduce((sum, p) => sum + (p.bytes ?? 0), 0)
+}
 
-const sizeText = (size: number | undefined) => (size === undefined ? '大小未知' : bytes(size))
+const sizeText = (size: number | null | undefined) => (size === undefined ? '正在读取' : size === null ? '大小未知' : bytes(size))
 
 const GiB = 2 ** 30
 
@@ -193,11 +226,13 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   const ready = runnableBy(info, 'local').length
   const known = lookup instanceof Error ? undefined : lookup
   const gpu = known?.gpu
+  const sizes = useSizes(known?.plans)
   const plans = known?.plans ?? []
   const plan = plans.find((p) => p.id === chosen) ?? plans[0]
+  const size = plan && sizes.get(plan.id)
   const env = plan && envs.find((e) => e.plugin === plan.engine.plugin && e.id === plan.engine.env)
   const downloading = net.downloads.some((d) => d.state === 'running' || d.state === 'queued') || env?.state === 'installing'
-  const parts = plan ? partsOf(plan, env?.state === 'ready') : []
+  const parts = plan ? partsOf(plan, size, env?.state === 'ready') : []
   const total = totalOf(parts)
   // The model's files come from the upstream that owns its page, through the source the download service picks now.
   const upstream = plan?.upstream === undefined ? undefined : net.upstreams.find((u) => u.id === plan.upstream)
@@ -237,12 +272,12 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
           <Chip>{plan.licence.name}</Chip>
         </span>
         <div className="first-run-stats">
-          {total !== undefined && (
+          {typeof total === 'number' && (
             <Stat label="共" mono>
               {bytes(total)}
             </Stat>
           )}
-          {total !== undefined && source?.bytesPerSecond ? (
+          {typeof total === 'number' && source?.bytesPerSecond ? (
             <Stat label="约" mono>
               {timeLeft(total / source.bytesPerSecond)}
             </Stat>
@@ -253,11 +288,11 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </Stat>
           )}
         </div>
-        {total !== undefined && lookup.disk.freeBytes < total && (
+        {typeof total === 'number' && lookup.disk.freeBytes < total && (
           <Status tone="warn">模型所在的磁盘只剩 {bytes(lookup.disk.freeBytes)}</Status>
         )}
         {plan.signIn && <Status tone="warn">需要先在 {upstream?.name ?? '模型网站'} 登录，并同意这个模型的协议</Status>}
-        {plan.problem && <p className="first-run-note error">{plan.problem}</p>}
+        {size instanceof Error && <p className="first-run-note error">{size.message}</p>}
         {env?.state === 'failed' && (
           <span className="first-run-actions">
             <Status tone="danger">引擎没有装好</Status>
@@ -274,7 +309,7 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
             </button>
           </span>
         ) : (
-          <button className="pill primary first-run-go" disabled={starting || plan.problem !== undefined} onClick={() => start(plan.id)}>
+          <button className="pill primary first-run-go" disabled={starting || size instanceof Error} onClick={() => start(plan.id)}>
             开始下载
           </button>
         )}
@@ -296,7 +331,7 @@ export function LocalPath({ store, lookup }: { store: Store; lookup: Lookup }) {
                   <span className="first-run-name">{p.model.name}</span>
                   <Chip>{p.vramGb} GB 显存起</Chip>
                   {!p.licence.commercial && <Chip tone="warn">非商用</Chip>}
-                  <span className="ui-mono">{sizeText(totalOf(partsOf(p, false)))}</span>
+                  <span className="ui-mono">{sizeText(totalOf(partsOf(p, sizes.get(p.id), false)))}</span>
                 </button>
               </li>
             ))}
