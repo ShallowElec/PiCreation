@@ -353,7 +353,8 @@ test("a picture's bar opens it to edit as a double-click does, and its edit view
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
     await expect(window.locator('.step-panel')).toBeVisible()
-    await expect(window.getByRole('button', { name: /^运行/ })).toHaveCount(1)
+    // The bar's 运行于 chip says where the model runs; it runs nothing.
+    await expect(window.getByRole('button', { name: /^运行(?!于)/ })).toHaveCount(1)
   } finally {
     await app.close()
   }
