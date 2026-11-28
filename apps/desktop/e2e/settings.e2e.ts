@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { cameraOf, launch, test } from './app'
 
 /** Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them. */
@@ -41,15 +41,9 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     const [w = 0, h = 0] = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.move(w / 2, h / 2)
     await window.mouse.wheel(0, -200)
-    // The wheel's zoom eases in; the camera is where it ends once two looks apart find it in the same place.
-    let camera = await cameraOf(window)
-    await expect
-      .poll(async () => {
-        const before = camera
-        camera = await cameraOf(window)
-        return before.z !== 1 && JSON.stringify(camera) === JSON.stringify(before)
-      })
-      .toBe(true)
+    // The wheel's zoom eases in over frames; until it has begun, the camera stands still at the zoom it had.
+    let camera = { x: 0, y: 0, z: 1 }
+    await expect.poll(async () => (camera = await stillCamera(window)).z).not.toBe(1)
 
     await window.getByRole('button', { name: '菜单' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
@@ -73,3 +67,25 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     await app.close()
   }
 })
+
+/**
+ * The camera once it stands still: the world's transform the same over two animation frames. Two looks some time apart
+ * are not enough, since a busy machine may draw no frame between them, and the zoom moves on only when a frame is drawn.
+ */
+async function stillCamera(window: Page) {
+  await window.locator('.world').evaluate(
+    (world: HTMLElement) =>
+      new Promise<void>((resolve) => {
+        let at = world.style.transform
+        let same = 0
+        const frame = () => {
+          same = world.style.transform === at ? same + 1 : 0
+          at = world.style.transform
+          if (same >= 2) resolve()
+          else requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      }),
+  )
+  return cameraOf(window)
+}
