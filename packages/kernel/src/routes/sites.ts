@@ -225,7 +225,8 @@ export function sitesRoutes({
         const wanted: Wanted = {
           urls: [file.url],
           file: planned.target,
-          ...(group ? { name: file.name, group: offer.card.name } : { name: offer.card.name }),
+          // Named as the model, but known by the group's id: two groups of one model, such as two sets of parts, are two downloads.
+          ...(group ? { name: file.name, group: { id: group.id, name: offer.card.name } } : { name: offer.card.name }),
           ...(file.size !== undefined ? { size: file.size } : {}),
           ...(file.sha256 ? { sha256: file.sha256 } : {}),
           ...(await signedIn(entry, file.url, cookie)),

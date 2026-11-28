@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { DownloadInfo } from '@picreation/plugin-api'
+import type { DownloadInfo, ModelKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Downloads, requestSchema, within } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
@@ -342,16 +342,29 @@ describe('Downloads', () => {
 })
 
 describe('Downloads as pages see them', () => {
+  /** `group` is the id of the group, which every one names M. */
   type Asked = { owner?: string; name: string; group?: string; folder?: string }
+  const M = { id: 'm', name: 'M' }
 
   it.each<[string, Asked[], [string, string[]][]]>([
     [
       'a plugin’s files of one group are one download',
       [
-        { name: 'a', group: 'M' },
-        { name: 'b', group: 'M' },
+        { name: 'a', group: '1' },
+        { name: 'b', group: '1' },
       ],
       [['M', ['a', 'b']]],
+    ],
+    [
+      'two groups of one name, such as two sets of parts of one model, are two downloads',
+      [
+        { name: 'a', group: '1' },
+        { name: 'b', group: '2' },
+      ],
+      [
+        ['M', ['a']],
+        ['M', ['b']],
+      ],
     ],
     [
       'files of no group are one download each',
@@ -362,10 +375,10 @@ describe('Downloads as pages see them', () => {
       ],
     ],
     [
-      'two plugins’ groups of one name are two downloads',
+      'two plugins’ groups of one id are two downloads',
       [
-        { name: 'a', group: 'M' },
-        { owner: 'other', name: 'b', group: 'M' },
+        { name: 'a', group: '1' },
+        { owner: 'other', name: 'b', group: '1' },
       ],
       [
         ['M', ['a']],
@@ -375,9 +388,9 @@ describe('Downloads as pages see them', () => {
     [
       'a model folder’s files are one download, apart from another folder’s of the same name',
       [
-        { name: 'a', group: 'M', folder: 'one' },
-        { name: 'b', group: 'M', folder: 'one' },
-        { name: 'c', group: 'M', folder: 'two' },
+        { name: 'a', group: '1', folder: 'one' },
+        { name: 'b', group: '1', folder: 'one' },
+        { name: 'c', group: '1', folder: 'two' },
       ],
       [
         ['M', ['a', 'b']],
@@ -388,16 +401,84 @@ describe('Downloads as pages see them', () => {
     const { queue } = await open()
     queue.limit(0)
     for (const { owner = 'test', name, group, folder } of asked)
-      queue.add(owner, { ...request(name), ...(group ? { group } : {}), ...(folder ? { folder: join(dir, folder) } : {}) })
+      queue.add(owner, {
+        ...request(name),
+        ...(group ? { group: { id: group, name: 'M' } } : {}),
+        ...(folder ? { folder: join(dir, folder) } : {}),
+      })
     expect(queue.groups(dir).map((g) => [g.name, g.parts.map((p) => p.name)])).toEqual(downloads)
+  })
+
+  it.each<[string, [string, ModelKind?][], string, ModelKind?]>([
+    [
+      'its model, wherever that was asked',
+      [
+        ['vae', 'vae'],
+        ['model', 'model'],
+        ['encoder', 'text-encoder'],
+      ],
+      'model',
+      'model',
+    ],
+    ['else the part asked last, as what a model needs is asked before it', [['vae', 'vae'], ['weights']], 'weights'],
+  ])('says what a download in parts is and where it went by the part it is named after: %s', async (_, asked, path, kind) => {
+    const { queue } = await open()
+    queue.limit(0)
+    for (const [name, k] of asked) queue.add('test', { ...request(name), group: M, ...(k ? { model: { kind: k } } : {}) })
+    const [group] = queue.groups(dir)
+    expect([group!.path, group!.kind]).toEqual([join(dir, path), kind])
+  })
+
+  it.each<[string, (queue: Downloads, ids: [string, string]) => Promise<void>, DownloadInfo['state'][]]>([
+    ['pausing one file pauses the other', async (queue, [, b]) => queue.pause(b), ['paused', 'paused']],
+    [
+      'resuming one file queues the other again',
+      async (queue, [a, b]) => {
+        queue.pause(a)
+        await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['paused', 'paused']))
+        queue.resume(b)
+      },
+      ['running', 'queued'],
+    ],
+    ['cancelling one file cancels the other', (queue, [a]) => queue.cancel(a), ['cancelled', 'cancelled']],
+  ])('acts on every file of a download in parts: %s', async (_, act, states) => {
+    hold = true
+    const { queue, until } = await open()
+    queue.limit(1)
+    const ids: [string, string] = [queue.add('test', { ...request('a'), group: M }), queue.add('test', { ...request('b'), group: M })]
+    await until((list) => list[0]!.bytes >= CHUNK)
+    await act(queue, ids)
+    await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(states))
+  })
+
+  it('keeps the finished files of a cancelled download in parts that is no model folder, as each is a model', async () => {
+    const { queue, until } = await open()
+    const a = queue.add('test', { ...request('a'), group: M })
+    await queue.finished(a)
+    hold = true
+    const b = queue.add('test', { ...request('b'), group: M })
+    await until((list) => list.some((d) => d.id === b && d.bytes >= CHUNK))
+    await queue.cancel(a)
+    await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['done', 'cancelled']))
+    expect(await readFile(join(dir, 'a'))).toEqual(content)
+    await expect(stat(join(dir, 'b.part'))).rejects.toThrow()
+  })
+
+  it('clears a download in parts only once none of its files is still to finish', async () => {
+    const { queue } = await open()
+    await queue.finished(queue.add('test', { ...request('a'), group: M }))
+    queue.limit(0)
+    queue.add('test', { ...request('b'), group: M })
+    queue.clear()
+    expect(queue.list().map((d) => d.name)).toEqual(['a', 'b'])
   })
 
   it('shows each file of a download in parts with its own progress, and the whole’s', async () => {
     hold = true
     const { queue, until } = await open()
     queue.limit(1)
-    queue.add('test', { ...request('a'), group: 'M' })
-    queue.add('test', { ...request('b'), group: 'M' })
+    queue.add('test', { ...request('a'), group: M })
+    queue.add('test', { ...request('b'), group: M })
     await until((list) => list[0]!.bytes >= CHUNK)
     expect(queue.groups(dir)).toMatchObject([
       {

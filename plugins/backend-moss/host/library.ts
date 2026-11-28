@@ -299,7 +299,7 @@ export class MossLibrary implements Library {
           into: 'models',
           name: owner.files.length === 1 ? owner.name : file.path,
           // What it needs comes with the item, so the queue shows them as one download in parts.
-          group: item.name,
+          group: { id: item.id, name: item.name },
           size: file.size,
           sha256: file.sha256,
           model: {

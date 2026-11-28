@@ -117,10 +117,11 @@ export interface DownloadRequest {
   /** What the queue shows: the file's own name, or its part's in a `group`. */
   name: string
   /**
-   * The model this file is one part of, named as the queue shows it, such as a model and the VAE and text encoder it
-   * needs: the files a plugin queues with one group are one download, paused, resumed and cancelled together.
+   * The download this file is one part of, such as a model and the VAE and text encoder it needs: the files a plugin
+   * queues with one `id` are one download, shown as `name`, and paused, resumed and cancelled together. The `id` is the
+   * plugin's own, so two downloads that share a name stay two.
    */
-  group?: string
+  group?: { id: string; name: string }
   /** Bytes; asked of the server when not given. */
   size?: number
   /** The file's SHA-256 in hex; a file that does not match is deleted and the download fails. */

@@ -44,7 +44,7 @@ export const requestSchema = fileSchema
     file: z.string().min(1),
     into: z.enum(['models', 'data']),
     name: z.string().min(1),
-    group: z.string().min(1).optional(),
+    group: z.object({ id: z.string().min(1), name: z.string().min(1) }).optional(),
     priority: z.number().optional(),
     model: toldSchema
       .extend({
@@ -117,11 +117,15 @@ const EVERY_MS = 250
 const HISTORY_S = 60
 
 /**
- * Which download a file is a part of: its model folder, whose files are one model; else the model its asker named
- * (`group`); else itself. Two sites' groups may share a name, never a folder.
+ * Which download a file is a part of: its model folder, whose files are one model; else the group its asker named by an
+ * id of its own (`group.id`), never by what the group is called, which two downloads may share; else itself.
  */
 const keyOf = (item: Item) =>
-  item.folder !== undefined ? `folder:${item.folder}` : item.group !== undefined ? `group:${item.owner}:${item.group}` : `file:${item.id}`
+  item.folder !== undefined
+    ? `folder:${item.folder}`
+    : item.group !== undefined
+      ? `group:${item.owner}:${item.group.id}`
+      : `file:${item.id}`
 
 /** What decides a download's state, first first: one failed file fails it, and one still fetching outweighs one checking. */
 const STAGES: readonly DownloadStage[] = ['failed', 'running', 'verifying', 'queued', 'paused', 'cancelled', 'done']
@@ -274,13 +278,15 @@ export class Downloads {
     const fetching = items.filter((i) => i.state === 'running').sort((a, b) => speedOf(b) - speedOf(a))
     const source = [...fetching, ...items.filter((i) => i.state === 'failed'), ...items].find((i) => i.source)?.source
     const problem = items.find((i) => i.state === 'failed')?.problem
-    const kinds = items.flatMap((i) => (i.model?.kind ? [i.model.kind] : []))
-    const kind = kinds.find((k) => k === 'model' || k === 'video') ?? kinds[0]
-    const path = first.folder ?? first.file
+    // The part the download is named after says what it is and where it went: a model or video, else the one asked for
+    // last, as an asker queues what a model needs before the model.
+    const named = items.find((i) => i.model?.kind === 'model' || i.model?.kind === 'video') ?? items.at(-1)!
+    const kind = named.model?.kind
+    const path = first.folder ?? named.file
     const ended = Math.max(0, ...items.map((i) => i.ended ?? 0))
     return {
       id: first.id,
-      name: first.group ?? first.name,
+      name: first.group?.name ?? first.name,
       ...(kind ? { kind } : {}),
       state,
       parts,
@@ -308,11 +314,13 @@ export class Downloads {
       by.set(path, [...(by.get(path) ?? []), item])
     }
     return [...by].map(([path, items]) => {
+      const first = items[0]!
       const kind = items.find((i) => i.model?.kind)?.model?.kind
       const sizes = items.flatMap((i) => (i.size === undefined ? [] : [i.size]))
       return {
         path,
-        name: items[0]!.group ?? items[0]!.name,
+        // A file of no folder is a model of its own, whatever download in parts it came in.
+        name: first.folder !== undefined && first.group ? first.group.name : first.name,
         ...(kind ? { kind } : {}),
         bytes: sum(items.map((i) => i.bytes)),
         ...(sizes.length === items.length ? { size: sum(sizes) } : {}),
