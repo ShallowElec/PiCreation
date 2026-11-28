@@ -77,7 +77,7 @@ export interface CredentialInfo {
   value?: string
 }
 
-/** What the page may ask of the active backend's library. */
+/** What the page may ask of a backend's library. */
 export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 
 /**
@@ -134,13 +134,16 @@ export interface BackendSummary {
 }
 
 /**
- * The backend that makes pictures now and what it offers, with the models of every other backend that is ready after
- * its own, since a run goes to the backend whose model it uses; and every backend the plugins declare.
+ * The home backend, with its state, settings, credentials and library, and the models of every backend: the home
+ * one's, then those of each other one that is ready. A model several backends offer is listed once for each, the one
+ * it runs on first (`placeOf`).
  */
 export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
   id: string
   name: string
   models: BackendModel[]
+  /** The backend each model runs on, as the person chose it, by model id. */
+  runsOn: Record<string, string>
   backends: BackendSummary[]
   /** The settings of the plugin the backend comes from. */
   settings: PluginSetting[]
@@ -149,7 +152,7 @@ export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
   /** The engines and models it offers to download, when it has any. */
   library?: LibraryState
   /**
-   * The plugins are still being found, or the active backend has not reported yet: which models can run is not known,
+   * The plugins are still being found, or the home backend has not reported yet: which models can run is not known,
    * so none offered is no sign that none can.
    */
   starting?: true

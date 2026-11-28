@@ -90,6 +90,7 @@ const model = (id: string, backend: string, capabilities: string[]): BackendMode
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const info: BackendInfo = {
   id: 'moss',
+  runsOn: {},
   name: 'MOSS',
   ready: true,
   capabilities: [],
@@ -99,7 +100,15 @@ const info: BackendInfo = {
   models: [model('moss-image-sft', 'moss', ['text-to-image', 'image-to-image']), model('nano', 'cloudy', ['text-to-image', 'inpaint'])],
   backends: [
     { id: 'moss', name: 'MOSS', plugin: 'moss', ready: true, offers },
-    { id: 'cloudy', name: 'Cloudy', plugin: 'cloudy', ready: false, cloud: true, missing: 'API 密钥', offers },
+    {
+      id: 'cloudy',
+      name: 'Cloudy',
+      plugin: 'cloudy',
+      ready: false,
+      cloud: true,
+      missing: 'API 密钥',
+      offers,
+    },
   ],
 }
 
@@ -294,6 +303,20 @@ describe('find_models', () => {
   ])('finds %s', async (_, args, ids) => {
     const { text } = await tools()('find_models', args)
     expect(text.split('\n').flatMap((line) => /^(\S+) 「/.exec(line)?.[1] ?? [])).toEqual(ids)
+  })
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ['that no backend is chosen yet', {}, ['no backend chosen yet: pass runsOn', 'no backend chosen yet: pass runsOn']],
+    ['which backend it runs on', { twin: 'cloudy' }, ['runs on cloudy', 'runs here']],
+  ])('says of a model several backends offer %s', async (_, runsOn, said) => {
+    const models = [model('twin', 'moss', ['text-to-image']), model('twin', 'cloudy', ['text-to-image'])]
+    const { text } = await tools(undefined, { ...info, models, runsOn })('find_models')
+    expect(
+      text
+        .split('\n')
+        .filter((line) => line.startsWith('twin '))
+        .map((line) => line.split(' · ')[3]),
+    ).toEqual(said)
   })
 
   it('lists at most 40 of many local checkpoints, saying first which backends it cannot list and how to narrow', async () => {

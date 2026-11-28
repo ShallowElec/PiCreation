@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Page, type Route } from '@playwright/test'
 import { cameraOf, draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
@@ -85,7 +86,7 @@ test('a line dropped level with the middle socket of a picture feeds it in to re
     // The new picture is still the one selected, so its bar says it.
     await expect(window.locator('.bar-status')).toHaveText('已过期：输入图片已更改')
     await window.locator('.bar').getByRole('button', { name: '重新生成' }).click()
-    await expect(window.locator('.bar-status')).toHaveText(/^约 \d+ 秒$/)
+    await expect(window.locator('.bar .run-estimate')).toHaveText(/^约 \d+ 秒$/)
   } finally {
     await app.close()
   }
@@ -123,7 +124,7 @@ test('Enter in the recipe bar sends the new description and makes the picture ag
     await window.keyboard.press('Enter')
     await expect(node(window, '夜里的灯塔')).toBeVisible()
     await expect(window.locator('.bar .bar-results button')).toHaveCount(2)
-    await expect(window.locator('.bar-status')).toHaveText(/^约 \d+ 秒$/)
+    await expect(window.locator('.bar .run-estimate')).toHaveText(/^约 \d+ 秒$/)
   } finally {
     await app.close()
   }
@@ -388,8 +389,7 @@ test('opening a picture pulls out the card it faces, the wheel swaps it for the 
     await expect(window.locator('.pulled.shown h3')).toHaveText('LoRA')
     await window.keyboard.press('Escape')
     await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
-    // The bar comes back as the cards close, and its check adds the estimate (" · 约 1 秒") 400 ms later, which can be
-    // before the cards are gone.
+    // The bar comes back as the cards close, which can be before the cards are gone.
     await expect(window.locator('.bar-status')).toHaveText(/^已过期：描述或参数已更改/)
   } finally {
     await app.close()
@@ -985,6 +985,53 @@ test('the wheel over a review leaves the canvas behind it where it was', async (
   }
 })
 
+/** The title of the recipe bar's 对比 chip. */
+const COMPARE = '用别的模型同时生成，生成后并排对比'
+
+test('a model two backends offer asks once where it runs, runs there, and keeps the choice for it', async () => {
+  const home = newHome()
+  const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/backends', import.meta.url)) }
+  const first = await launch(home, env)
+  const lines: string[] = []
+  first.process().stdout?.on('data', (chunk: Buffer) => lines.push(...chunk.toString().split('\n')))
+  try {
+    const window = await first.firstWindow()
+    await draftAt(window, [0.3, 0.2])
+    const bar = window.locator('.bar')
+    const where = bar.locator('.chip', { hasText: '运行于' })
+    await expect(where).toHaveText('运行于选一处')
+    await expect(bar.getByRole('button', { name: '请先选择在哪里运行' })).toBeDisabled()
+    await bar.getByTitle('模型', { exact: true }).click()
+    await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
+    await expect(window.getByText('「MOSS-Image SFT」在哪里运行？')).toBeVisible()
+    await window.getByRole('menuitemradio', { name: '第二个演示后端' }).click()
+    await expect(where).toHaveText('运行于第二个演示后端')
+    await bar.locator('.prompt').click()
+    await window.keyboard.type('灯塔')
+    await window.keyboard.press('Enter')
+    await expect(node(window, '灯塔')).toBeVisible()
+    await expect.poll(() => lines).toContain('[test.twin] drew "灯塔"')
+    // Its bar closed and opened again says where its model runs.
+    await node(window, '灯塔').click()
+    await window.keyboard.press('Escape')
+    await expect(bar).toHaveCount(0)
+    await node(window, '灯塔').click()
+    await expect(where).toHaveText('运行于第二个演示后端')
+  } finally {
+    await first.close()
+  }
+  // After a restart the picture's model still runs there, without asking.
+  const second = await launch(home, env)
+  try {
+    const window = await second.firstWindow()
+    await node(window, '灯塔').click()
+    await expect(window.locator('.bar .chip', { hasText: '运行于' })).toHaveText('运行于第二个演示后端')
+    await expect(window.locator('.bar').getByRole('button', { name: '再生成一张' })).toBeEnabled()
+  } finally {
+    await second.close()
+  }
+})
+
 test('a recipe made with a second model too lands as two pictures, which compare side by side by model once made', async () => {
   const app = await launch()
   try {
@@ -994,10 +1041,10 @@ test('a recipe made with a second model too lands as two pictures, which compare
     await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
     await window.keyboard.type('雾中灯塔')
     const bar = window.locator('.bar')
-    await bar.getByTitle('模型和档位').click()
+    await bar.getByTitle(COMPARE).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
     await window.keyboard.press('Escape')
-    await expect(bar.getByTitle('模型和档位')).toHaveText('MOSS-Image SFT · 高 +1')
+    await expect(bar.getByTitle(COMPARE)).toHaveText('对比1')
     await bar.getByRole('button', { name: '生成', exact: true }).click()
 
     const compare = window.getByRole('dialog', { name: '对比' })
@@ -1051,7 +1098,7 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.15], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
-    await window.locator('.bar').getByTitle('模型和档位').click()
+    await window.locator('.bar').getByTitle(COMPARE).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+Enter')

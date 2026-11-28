@@ -165,9 +165,25 @@ export function Choice({
   )
 }
 
-/** A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or Escape. */
-export function Chip({ label, title, children }: { label: ReactNode; title?: string; children: (close: () => void) => ReactNode }) {
+/**
+ * A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or
+ * Escape. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details.
+ */
+export function Chip({
+  label,
+  title,
+  warn,
+  wide,
+  children,
+}: {
+  label: ReactNode
+  title?: string
+  warn?: boolean
+  wide?: boolean
+  children: (close: () => void) => ReactNode
+}) {
   const [open, setOpen] = useState(false)
+  const [up, setUp] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!open) return
@@ -187,21 +203,29 @@ export function Chip({ label, title, children }: { label: ReactNode; title?: str
       window.removeEventListener('keydown', key, true)
     }
   }, [open])
-  // A long menu scrolls within the room below its chip rather than running off the window; on the canvas the camera
-  // scales it, so the room is measured on screen and divided by that scale.
+  // A menu opens below its chip, or above when it would not fit below and there is more room above, and scrolls within
+  // that room rather than running off the window; one wider than the room right of its chip moves left. On the canvas
+  // the camera scales it, so the room is measured on screen and divided by that scale.
   const fit = useCallback((menu: HTMLDivElement | null) => {
-    if (!menu) return
+    const chip = root.current?.getBoundingClientRect()
+    if (!menu || !chip) return
     const box = menu.getBoundingClientRect()
     const scale = box.height / menu.offsetHeight || 1
-    menu.style.maxHeight = `${Math.max(160, (innerHeight - box.top - 16) / scale)}px`
+    const below = innerHeight - chip.bottom - 16
+    const above = chip.top - 16
+    const flip = box.height > below && above > below
+    setUp(flip)
+    menu.style.maxHeight = `${Math.max(160, (flip ? above : below) / scale)}px`
+    const over = Math.min(box.right - (innerWidth - 16), box.left - 16)
+    if (over > 0) menu.style.left = `${-over / scale}px`
   }, [])
   return (
     <span className="chip-wrap" ref={root}>
-      <button className="chip" aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+      <button className={warn ? 'chip warn' : 'chip'} aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
         {label}
       </button>
       {open && (
-        <div className="menu" ref={fit}>
+        <div className={['menu', up && 'flip', wide && 'wide'].filter(Boolean).join(' ')} ref={fit}>
           {children(() => setOpen(false))}
         </div>
       )}

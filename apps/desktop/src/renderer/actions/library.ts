@@ -7,10 +7,11 @@ import { pickPaths } from '../shell'
 import { failed } from './commands'
 
 /**
- * What the user can do in a backend's library, the active backend's when none is named; each backend's state comes with
- * it (`state.backend.backends`).
+ * What the user can do in a backend's library, the home backend's when none is named; its state comes with the backend
+ * (`state.backend.backends[].library`).
  */
-const libraryCall = (method: LibraryMethod, args: string[], backend?: string) => api.libraryCall(method, args, backend).catch(failed)
+const libraryCall = (method: LibraryMethod, args: string[], backend: string | undefined) =>
+  api.libraryCall(method, args, backend).catch(failed)
 export const library = {
   download: (id: string, backend?: string) => libraryCall('download', [id], backend),
   cancel: (id: string, backend?: string) => libraryCall('cancel', [id], backend),

@@ -47,7 +47,7 @@ function storeWith(scopes: string[]) {
     document: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
     rev: 0,
     runs: [FAILED],
-    backend: { ...backend, id: 'b', ready: true },
+    backend: { ...backend, id: 'b', ready: true, runsOn: {}, backends: [] },
     models: { models: [] },
     plugins: { plugins: [], problems: [] },
     preferences: { depthView: true },

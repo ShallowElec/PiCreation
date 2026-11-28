@@ -5,8 +5,11 @@
  * plugin draws a panel of its own (`panel`) shows that one instead, and this one again if the plugin's fails.
  */
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
-import type { BackendModel, Contribution } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
+import * as act from '../actions'
+import { api } from '../bridge'
 import { PluginMount } from '../plugins/PluginMount'
 import type { Store } from '../store'
 import { Choice, Field, NumberField, Slider, Text } from './controls'
@@ -14,6 +17,9 @@ import { MaskPanel } from './MaskTool'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
+
+/** The models a step's model field offers, and where each runs. */
+type Offered = Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
 
 /** The picture a step reads: what an extension's presets are worked out from, and a trim's whole length. */
 export interface StepInputSize {
@@ -69,7 +75,7 @@ export function StepSettings({
   settings: Settings
   input: (StepInputSize & { kind: 'image' | 'video' }) | null
   check: StepCheck | undefined
-  models: readonly BackendModel[]
+  models: Offered
   /** Why no backend can select an object for a mask now, when none can. */
   cannotSelect: string | undefined
   onChange(patch: Settings): void
@@ -109,7 +115,7 @@ function StepForm({
   settings: Settings
   /** Null while the step before has not made its output yet. */
   input: StepInputSize | null
-  models: readonly BackendModel[]
+  models: Offered
   cannotSelect: string | undefined
   onChange(patch: Settings): void
 }) {
@@ -141,7 +147,7 @@ function StepField({
   field: StepField
   value: unknown
   input: StepInputSize | null
-  models: readonly BackendModel[]
+  models: Offered
   cannotSelect: string | undefined
   onChange(value: unknown): void
 }) {
@@ -199,19 +205,32 @@ function StepField({
           />
         </Field>
       )
-    case 'model':
+    case 'model': {
+      const id = typeof value === 'string' ? value : ''
+      // A model several backends offer is listed once for each; it is one choice here, and 运行于 says which runs it.
+      const able = models.models.filter((m, i, all) => m.capabilities.includes(f.task) && all.findIndex((o) => o.id === m.id) === i)
+      const places = id ? placesOf(models, id) : []
       return (
-        <Field label={f.title}>
-          <Choice
-            value={typeof value === 'string' ? value : ''}
-            options={[
-              { value: '', label: '自动' },
-              ...models.filter((m) => m.capabilities.includes(f.task)).map((m) => ({ value: m.id, label: m.name })),
-            ]}
-            onChange={onChange}
-          />
-        </Field>
+        <>
+          <Field label={f.title}>
+            <Choice
+              value={id}
+              options={[{ value: '', label: '自动' }, ...able.map((m) => ({ value: m.id, label: m.name }))]}
+              onChange={onChange}
+            />
+          </Field>
+          {places.length > 1 && (
+            <Field label="运行于">
+              <Choice
+                value={placeOf(models, id) ?? ''}
+                options={places.map((b) => ({ value: b, label: models.backends.find((x) => x.id === b)?.name ?? b }))}
+                onChange={(b) => void api.runOn(id, b).catch(act.failed)}
+              />
+            </Field>
+          )}
+        </>
       )
+    }
     case 'mask':
       return (
         <MaskPanel
