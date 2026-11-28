@@ -156,11 +156,16 @@ export function personToken(home: string, role: 'editor' | 'viewer'): string {
   return execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' }).trim()
 }
 
-/** Double-clicks empty canvas at a share of the window and writes a description in the new picture's bar. */
-export async function makePicture(window: Page, at: [number, number], prompt: string) {
+/** Double-clicks empty canvas at a share of the window, which opens a new picture's bar there. */
+export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
   const size = await window.evaluate(() => [innerWidth, innerHeight])
   await window.mouse.dblclick((size[0] ?? 0) * at[0], (size[1] ?? 0) * at[1])
+}
+
+/** Double-clicks empty canvas at a share of the window and writes a description in the new picture's bar. */
+export async function makePicture(window: Page, at: [number, number], prompt: string) {
+  await draftAt(window, at)
   await window.keyboard.type(prompt)
   await window.keyboard.press('Enter')
 }

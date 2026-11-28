@@ -1,5 +1,7 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, type Page, type Route } from '@playwright/test'
-import { cameraOf, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
+import { cameraOf, draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
@@ -20,16 +22,33 @@ test('makes a picture where the user double-clicks, and still has it after a res
 })
 
 test('a first run with nothing installed makes no picture, and a new picture says where to get a model', async () => {
-  // No backend named, as a user starts the app: the demo backend is not there to stand in.
-  const app = await launch(newHome(), { PICREATION_BACKEND: '' })
+  // No backend named, as a user starts the app: the demo backend is not there to stand in. The backends that look for
+  // an engine on this machine or ask the network are off, so a ComfyUI or A1111 running here neither makes a model
+  // available nor gets a picture to make; the platforms stay, without their keys.
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  const probing = [
+    'picreation.a1111',
+    'picreation.backend-diffusers',
+    'picreation.backend-moss',
+    'picreation.backend-sdcpp',
+    'picreation.comfyui',
+  ]
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: probing }))
+  const app = await launch(home, { PICREATION_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.3, 0.8], '雾中灯塔')
+    await draftAt(window, [0.3, 0.8])
     const bar = window.locator('.bar')
-    await expect(bar.getByRole('button', { name: '还没有可用的模型' })).toBeDisabled()
-    await expect(window.locator('.node')).toHaveCount(0)
+    // Waits out the plugins starting, while which a picture asked for waits for its backend.
+    const blocked = bar.getByRole('button', { name: '还没有可用的模型' })
+    await expect(blocked).toBeDisabled()
+    await window.keyboard.type('雾中灯塔')
+    await window.keyboard.press('Enter')
     await bar.getByRole('button', { name: '设置 › 引擎' }).click()
     await expect(window.getByRole('dialog', { name: '设置' }).getByRole('heading', { level: 2, name: '引擎', exact: true })).toBeVisible()
+    // Counted once the settings are open, by when a picture Enter had asked for would be on the canvas.
+    await expect(window.locator('.node')).toHaveCount(0)
   } finally {
     await app.close()
   }
