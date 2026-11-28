@@ -2580,11 +2580,12 @@ input.number {
   transform: translateX(-100%);
 }
 
-/* A place lies one window to the right of the canvas and scrolls as one page; the star stays over its bottom-left, so
-   the page ends with room for the row. */
+/* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
+   (.corner: 20 px up, 44 px tall, the marks on its icons a little above), so the page stops short of that band and
+   nothing on it passes under the row. */
 .place {
   position: absolute;
-  inset: 0;
+  inset: 0 0 84px;
   translate: 100% 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -2608,7 +2609,7 @@ input.number {
   box-sizing: border-box;
   max-width: calc(var(--nav) + 56px + var(--measure) + 96px);
   margin: 0 auto;
-  padding: 0 48px 140px;
+  padding: 0 48px 48px;
 }
 
 .place-head {
@@ -5364,8 +5365,12 @@ input.frame-name {
     max-height: calc(100dvh - var(--dock-bottom) - env(safe-area-inset-top) - 16px);
   }
 
+  .place {
+    bottom: calc(var(--strip-bottom) + 64px);
+  }
+
   .place-column {
-    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 16px) 120px calc(env(safe-area-inset-left) + 16px);
+    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 16px) 32px calc(env(safe-area-inset-left) + 16px);
   }
 
   .place-head {

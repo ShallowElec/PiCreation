@@ -54,7 +54,13 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     await window.getByRole('button', { name: '菜单' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
-    await expect.poll(() => place.boundingBox()).toEqual({ x: 0, y: 0, width: w, height: h })
+    // The place takes the window but for the band of the ✦ row, so nothing on its page scrolls under the row.
+    const row = await window.locator('.corner').boundingBox()
+    const top = row?.y ?? 0
+    await expect.poll(() => place.boundingBox()).toEqual({ x: 0, y: 0, width: w, height: expect.any(Number) })
+    const shown = await place.boundingBox()
+    expect(shown && shown.height).toBeLessThanOrEqual(top)
+    expect(shown && shown.height).toBeGreaterThan(h - 100)
     const box = await canvas.boundingBox()
     expect(box && box.x + box.width).toBeLessThanOrEqual(0)
     await expect(window.locator('.settings-scrim')).toHaveCount(0)
