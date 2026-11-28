@@ -44,6 +44,9 @@ test('a first run with nothing installed makes no picture, and a new picture say
     // Waits out the plugins starting, while which a picture asked for waits for its backend.
     const blocked = bar.getByRole('button', { name: '还没有可用的模型' })
     await expect(blocked).toBeDisabled()
+    // The bar says at length where to get one, wrapped inside it rather than past its edge.
+    const [said, box] = [(await bar.locator('.bar-status').boundingBox())!, (await bar.boundingBox())!]
+    expect(said.x + said.width).toBeLessThanOrEqual(box.x + box.width)
     await window.keyboard.type('雾中灯塔')
     await window.keyboard.press('Enter')
     await bar.getByRole('button', { name: '引擎与平台' }).click()
@@ -131,6 +134,117 @@ test('a line dropped level with the middle socket of a picture feeds it in to re
   }
 })
 
+/** The boxes of `a` and `b` overlap. */
+const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+type Box = { x: number; y: number; width: number; height: number }
+
+test("a picture's bar is about as wide as the picture, and goes above it rather than cover the picture below", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.25], '灯塔')
+    await window.keyboard.press('Escape')
+    // Close under the first: a bar under the first picture would reach down over it.
+    await makePicture(window, [0.3, 0.55], '港口')
+    await expect(node(window, '港口')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    await node(window, '灯塔').click()
+    const bar = window.locator('.bar')
+    await expect(window.locator('.recipe-anchor[data-side="above"]')).toHaveCount(1)
+    // The camera brings the bar into sight; once still, the bar sits on the picture's axis, above it, clear of the other.
+    await expect
+      .poll(async () => {
+        const [b, own, other] = [
+          await bar.boundingBox(),
+          await node(window, '灯塔').boundingBox(),
+          await node(window, '港口').boundingBox(),
+        ]
+        if (!b || !own || !other) return null
+        return {
+          width: b.width <= own.width + 48 + 0.5,
+          axis: Math.abs(b.x + b.width / 2 - (own.x + own.width / 2)) < 1,
+          above: b.y + b.height <= own.y,
+          inSight: b.y >= 0,
+          clear: !overlap(b, other),
+        }
+      })
+      .toEqual({ width: true, axis: true, above: true, inSight: true, clear: true })
+  } finally {
+    await app.close()
+  }
+})
+
+test('the bar of a variant made with Ctrl+D goes above it when a picture sits close below the variant', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '灯塔')
+    await expect(node(window, '灯塔')).toBeVisible()
+    await window.keyboard.press('Escape')
+    // A variant goes to the right of its picture, 40 apart; this one goes close under where the variant will be, and
+    // clear of the bar under the first picture.
+    const [first, { z }] = [(await node(window, '灯塔').boundingBox())!, await cameraOf(window)]
+    const right = first.x + first.width + 40 * z
+    await window.mouse.dblclick(right + first.width / 2, first.y + first.height + 40 * z + first.height / 2)
+    await window.keyboard.type('港口')
+    await window.keyboard.press('Enter')
+    await expect(node(window, '港口')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    await node(window, '灯塔').click()
+    await expect(window.locator('.recipe-anchor[data-side="below"]')).toHaveCount(1)
+    // The selection moves to the variant without a press, so the bar shown is another picture's under the same anchor.
+    await window.keyboard.press('Control+d')
+    await expect(node(window, '灯塔')).toHaveCount(2)
+    await expect(window.locator('.recipe-anchor[data-side="above"]')).toHaveCount(1)
+    await expect
+      .poll(async () => {
+        const [b, other] = [await window.locator('.bar').boundingBox(), await node(window, '港口').boundingBox()]
+        return b && other && !overlap(b, other)
+      })
+      .toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test("a line that runs under a picture's bar passes under it: its tag never covers the bar's chips", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '灯塔')
+    await window.keyboard.press('Escape')
+    // Left and right below it, out of its bar's way, with a line between them through where its bar shows.
+    await makePicture(window, [0.15, 0.5], '港口')
+    await window.keyboard.press('Escape')
+    await makePicture(window, [0.85, 0.5], '悬崖')
+    await expect(node(window, '悬崖')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    const source = node(window, '港口')
+    await source.hover()
+    await source.locator('.port').hover()
+    await window.mouse.down()
+    await node(window, '悬崖').hover()
+    await window.mouse.up()
+    await window.keyboard.press('Escape')
+    await node(window, '灯塔').click()
+    const bar = window.locator('.bar')
+    await expect(bar.locator('.chip').first()).toBeVisible()
+    const tag = (await window.locator('.edge-chip').boundingBox())!
+    expect(overlap(tag, (await bar.boundingBox())!)).toBe(true)
+    // What a click on the middle of each chip lands on is the chip itself.
+    const hits = await bar.locator('.chip').evaluateAll((chips) =>
+      chips.map((chip) => {
+        const box = chip.getBoundingClientRect()
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('.chip') === chip
+      }),
+    )
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits.every(Boolean)).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a line dropped on empty canvas starts a new picture fed by it', async () => {
   const app = await launch()
   try {
@@ -213,7 +327,7 @@ test('double-clicking a picture edits it on its own: a step on its timeline runs
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
     await window.getByRole('radio', { name: '顺时针 90°' }).click()
-    await window.locator('.step-panel').getByRole('button', { name: '运行' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
     await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
     await window.keyboard.press('Escape')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
@@ -224,6 +338,23 @@ test('double-clicking a picture edits it on its own: a step on its timeline runs
         return box && before ? box.height > box.width && before.width > before.height : false
       })
       .toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test("a picture's bar opens it to edit as a double-click does, and its edit view has one run button", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await window.locator('.bar').getByRole('button', { name: /^编辑/ }).click()
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
+    await expect(window.locator('.step-panel')).toBeVisible()
+    // The bar's 运行于 chip says where the model runs; it runs nothing.
+    await expect(window.getByRole('button', { name: /^运行(?!于)/ })).toHaveCount(1)
   } finally {
     await app.close()
   }
@@ -372,7 +503,7 @@ test('a redraw that makes three variants shows the first, a click shows another 
     await expect(status).toHaveText('参数已更改，运行后更新')
     const panel = window.locator('.step-panel')
     await panel.locator('.field', { hasText: '张数' }).getByRole('radio', { name: '3' }).click()
-    await panel.getByRole('button', { name: '运行', exact: true }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
     await expect(status).toHaveText('已是最新', { timeout: 15_000 })
     const variants = panel.getByRole('radiogroup', { name: '变体' }).getByRole('radio')
     await expect(variants).toHaveCount(3)
@@ -430,6 +561,33 @@ test('opening a picture pulls out the card it faces, the wheel swaps it for the 
     await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
     // The bar comes back as the cards close, which can be before the cards are gone.
     await expect(window.locator('.bar-status')).toHaveText(/^已过期：描述或参数已更改/)
+  } finally {
+    await app.close()
+  }
+})
+
+test("an open picture's stack fits in the window, and the titles on its cards face the camera", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '海边')
+    await node(window, '海边').click()
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.pulled.shown h3')).toHaveText('采样')
+    const height = await window.evaluate(() => innerHeight)
+    const cards = window.locator('.layer[data-layer]')
+    await expect(cards).toHaveCount(5)
+    for (const card of await cards.all()) {
+      const box = (await card.boundingBox())!
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(height)
+      // Facing the camera, a title shows in the shape it is laid out in; in the tilted card's plane it would be squashed.
+      const shape = await card.locator('.layer-name').evaluate((el: HTMLElement) => {
+        const shown = el.getBoundingClientRect()
+        return shown.width / shown.height / (el.offsetWidth / el.offsetHeight)
+      })
+      expect(shape).toBeCloseTo(1, 1)
+    }
   } finally {
     await app.close()
   }
@@ -630,6 +788,11 @@ test('with the 3D view off, a picture keeps its details in tabs under its bar, a
     await makePicture(window, [0.5, 0.3], '海边')
     await node(window, '海边').click()
     await expect(window.getByRole('tab')).toHaveText([/^采样/, /^LoRA/, /^模型/, /^输入/, /^流程/])
+    // Every tab says all it has to say: no line of it is cut short.
+    const cut = window
+      .locator('.detail-tab, .detail-tab > *')
+      .evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).length)
+    expect(await cut).toBe(0)
     await window.keyboard.press('Enter')
     await expect(window.getByRole('tab', { selected: true })).toContainText('采样')
     await window.getByRole('tabpanel').getByRole('radio', { name: 'karras' }).click()

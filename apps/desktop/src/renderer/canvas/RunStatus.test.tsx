@@ -72,6 +72,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       onVariant={none}
       onOpen={none}
       onDraw={none}
+      onEdit={undefined}
       also={[]}
       setAlso={none}
       onModels={none}

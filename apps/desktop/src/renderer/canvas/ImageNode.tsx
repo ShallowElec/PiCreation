@@ -24,7 +24,7 @@ import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { duration } from '../motion'
 import type { Store } from '../store'
-import { LAYER_WIDTH, type Rect } from './camera'
+import { FACING, LAYER_WIDTH, type Rect } from './camera'
 import type { Frame } from './EditLayer'
 import { STATUS_GAP } from './geometry'
 import type { Lod } from './lod'
@@ -339,7 +339,11 @@ function ImageNodeView({
           )}
           {veiled && <canvas ref={veilRef} className="veil" aria-hidden="true" />}
         </div>
-        {open && <span className="layer-label">01 画面</span>}
+        {open && (
+          <span className="layer-label" style={{ transform: FACING }}>
+            01 画面
+          </span>
+        )}
       </div>
       {ring}
       {drop && (

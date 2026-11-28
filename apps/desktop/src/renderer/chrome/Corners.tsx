@@ -39,7 +39,7 @@ import { chordText } from '../keymap'
 import { costText, MOD } from '../labels'
 import { useKeymap, useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { useToasts } from '../toast'
+import { dismiss, keep, useToasts } from '../toast'
 import { Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { DeliveryHost, openDelivery } from './ExportCard'
@@ -600,6 +600,17 @@ function Toasts({ store }: { store: Store }) {
             <button className="link" onClick={t.action.run}>
               {t.action.label}
             </button>
+          )}
+          {t.detail && !t.kept && (
+            <button className="link" onClick={() => keep(t.id)}>
+              详情
+            </button>
+          )}
+          {t.kept && (
+            <>
+              <icon.CancelButton label="关闭" small onClick={() => dismiss(t.id)} />
+              <code className="toast-detail">{t.detail}</code>
+            </>
           )}
         </p>
       ))}

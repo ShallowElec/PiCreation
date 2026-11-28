@@ -128,6 +128,14 @@ export function useEditMode(m: EditMode) {
     },
     [view, itemsRef, setSelection, setEditing, steps],
   )
+  /** Whether a step can edit picture `id`, so the bar offers what a double-click on it does. */
+  const canEdit = useCallback(
+    (id: string) => {
+      const item = itemsRef.current.get(id)
+      return !!item && editable(item.p, steps)
+    },
+    [itemsRef, steps],
+  )
   const exitEdit = useCallback(() => {
     const e = editingRef.current
     if (!e) return
@@ -194,27 +202,34 @@ export function useEditMode(m: EditMode) {
     if (barChecked.current === key) return
     // A docked bar shows during a press too; the camera waits for it to end, so a picture being dragged is not moved.
     if (!still) return
-    const bar = rootRef.current?.querySelector('.bar')?.getBoundingClientRect()
-    if (!bar) return
-    barChecked.current = key
-    const { w, h } = view.viewport
-    if (isNarrow()) {
-      // Docked at the bottom, the bar is always in sight and covers what is under it: what it belongs to comes to the
-      // middle of the room above it instead. A bar that leaves almost no room, with a detail tab open on a short
-      // screen, leaves the camera be: fitting the picture in a sliver would shrink it to a speck.
-      const rect = ghost ?? (solo ? byId.get(solo)?.rect : undefined)
-      const room = { x: NARROW_MARGIN, y: NARROW_MARGIN, w: w - 2 * NARROW_MARGIN, h: bar.top - 2 * NARROW_MARGIN }
-      if (rect && room.h >= NARROW_ROOM) view.glide(centreIn(view.camera, rect, room), 240)
-      return
-    }
-    const margin = { side: 24, bottom: 64 }
-    const dx = Math.max(0, bar.right - (w - margin.side)) || Math.min(0, bar.left - margin.side)
-    // The minimap holds the bottom-right corner: a bar that reaches over it stops above it.
-    const corner = view.insets.bottomRight
-    const floor = corner.w > 0 && bar.right - dx > w - corner.w ? h - corner.h - 12 : h - margin.bottom
-    const dy = Math.min(Math.max(0, bar.bottom - floor), Math.max(0, bar.top - margin.side))
-    if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
+    // Measured a frame later: a bar first lays out below its picture and may then move above it, clear of the picture
+    // under it (RecipeAnchor), which it has done by then.
+    const frame = requestAnimationFrame(() => {
+      const bar = rootRef.current?.querySelector('.bar')?.getBoundingClientRect()
+      if (!bar) return
+      barChecked.current = key
+      const { w, h } = view.viewport
+      if (isNarrow()) {
+        // Docked at the bottom, the bar is always in sight and covers what is under it: what it belongs to comes to the
+        // middle of the room above it instead. A bar that leaves almost no room, with a detail tab open on a short
+        // screen, leaves the camera be: fitting the picture in a sliver would shrink it to a speck.
+        const rect = ghost ?? (solo ? byId.get(solo)?.rect : undefined)
+        const room = { x: NARROW_MARGIN, y: NARROW_MARGIN, w: w - 2 * NARROW_MARGIN, h: bar.top - 2 * NARROW_MARGIN }
+        if (rect && room.h >= NARROW_ROOM) view.glide(centreIn(view.camera, rect, room), 240)
+        return
+      }
+      const margin = { side: 24, bottom: 64 }
+      const dx = Math.max(0, bar.right - (w - margin.side)) || Math.min(0, bar.left - margin.side)
+      // The minimap holds the bottom-right corner: a bar that reaches over it stops above it.
+      const corner = view.insets.bottomRight
+      const floor = corner.w > 0 && bar.right - dx > w - corner.w ? h - corner.h - 12 : h - margin.bottom
+      // A bar above its picture can start above the window, and comes down; one below can end under the floor, and goes
+      // up, but no further than keeps its top in sight.
+      const dy = Math.min(0, bar.top - margin.side) || Math.min(Math.max(0, bar.bottom - floor), Math.max(0, bar.top - margin.side))
+      if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
+    })
+    return () => cancelAnimationFrame(frame)
   }, [solo, ghost, byId, still, view, details, rootRef])
 
-  return { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
+  return { actions, variant, details, setDetails, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
 }
