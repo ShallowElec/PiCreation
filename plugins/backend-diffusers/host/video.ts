@@ -122,7 +122,7 @@ const HUNYUAN: Omit<VideoRow, 'cls' | 'capabilities'> = {
  * transformer's `target_size` tells: 640 in the 480p folders (hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_t2v),
  * 960 in the 720p ones. A folder without it is offered both. Its transformer attends with a mask over all its tokens,
  * whose memory grows with the square of size × length and stays on the GPU however the weights are placed: 848×480 at
- * 121 frames needs about 22 GB in groups of layers (python/placement.py).
+ * 121 frames needs about 23 GB in groups of layers (python/placement.py).
  */
 function hunyuan15(cls: string, c: FolderConfig): VideoRow {
   const target = c.transformer?.['target_size']

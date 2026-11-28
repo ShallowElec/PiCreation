@@ -9,13 +9,21 @@ GiB = 2**30
 # What every video run needs on the GPU besides the weights: the activations of its sampling, and the VAE's decode,
 # which tiles each frame's picture.
 FLOOR = 6 * GiB
-# What HunyuanVideo-1.5's VAE decoder takes at its peak beside its weights, in bytes of its widest activation: one tile's
-# frames at full size with the 128 channels of its last block. Capped with set_per_process_memory_fraction, its decoder
-# (random weights, bfloat16, one 256 × 256 tile, RTX 4090 Laptop) fitted at the least in 2.4, 4.8 and 8.2 GiB for 17, 33
-# and 57 frames, about 9 such bytes; 10 leaves room for other GPUs' convolution algorithms. Unlimited, PyTorch's cache
-# grew to about 13.6, so 121 frames, with the VAE's weights, come close to the 28,810 MiB nvidia-smi showed while they decoded
-# on an A6000 with room to spare.
-DECODE_PER_BYTE = 10
+# What HunyuanVideo-1.5's VAE decoder takes at its peak beside its weights, in bytes of its widest activation: one
+# tile's frames at full size with the 128 channels of its last block. Decoding 121 frames in 256 × 256 tiles on an
+# A6000 with room to spare, the process held 28,810 MiB (nvidia-smi): less the 272 MiB CUDA context and the VAE's
+# 2.35 GiB, about 13.5 such bytes, rounded up here. The decoder squeezes into about 9 (capped with
+# set_per_process_memory_fraction on an RTX 4090 Laptop, one tile, 17 to 57 frames), but then the allocator runs at its
+# cap, freeing its cache and retrying: on a simulated 24 GB card it peaked within 50 MiB of the cap. Estimating the
+# cached peak keeps a decode it lets through clear of the cap.
+DECODE_PER_BYTE = 14
+# The part of the GPU's memory that no run counts on is this plus a hundredth of the card (reserve): the CUDA context,
+# which a card's total includes, 272 MiB on the A6000 with PyTorch 2.14 and CUDA 13.0, here with room for GPUs with more
+# SMs and for other drivers; and the hundredth for the allocator's fragments.
+CONTEXT = 384 * 2**20
+# The smallest square tile HunyuanVideo-1.5's VAE decodes in, in pixels: half its own 256. A smaller tile is mostly the
+# band its neighbours blend over, and takes four times the decoder's passes and more.
+TILE_FLOOR = 128
 # The placements from fastest to most frugal: the whole pipeline on the GPU, one model at a time, groups of layers.
 PLACEMENTS = ("gpu", "model", "group")
 # A cgroup limit this large is none: cgroup v1 writes "no limit" as the largest page-aligned 64-bit number.
@@ -52,9 +60,37 @@ def need(tokens=None, dtype_bytes=2, decoded=0):
     return max(FLOOR + (tokens * tokens * (2 + 2 * dtype_bytes) if tokens else 0), decoded)
 
 
+def reserve(total):
+    """What of a GPU with `total` memory the fit checks leave aside: the CUDA context and the allocator's slack."""
+    return CONTEXT + total // 100
+
+
+def tile(budget, frames, size, largest, step, channels, dtype_bytes):
+    """
+    The square tile, in pixels, that a VAE decoding all `frames` of each tile at once decodes a video of `size`
+    (height, width) in: the largest from `largest` down by `step` whose decode, as `decode` estimates it, takes at most
+    `budget`, and TILE_FLOOR when none does, which `plan` then refuses. A tile only splits a side longer than it.
+    """
+    height, width = size
+    t = largest
+    while t - step >= TILE_FLOOR and decode(frames, (min(height, t), min(width, t)), channels, dtype_bytes) > budget:
+        t -= step
+    return t
+
+
 def least(sizes, needed):
     """The GPU memory the most frugal placement, groups of layers, still takes: the VAE stays whole on the GPU."""
     return sizes.get("vae", 0) + needed
+
+
+def gb(n):
+    """`n` bytes in whole GB of 2^30 bytes, to the nearest, halves up, as host/request.ts says them to the user."""
+    return int(n / GiB + 0.5)
+
+
+def refusal(needed, total, width, height, frames):
+    """What the server says of a run of `width` × `height` and `frames` frames that `needed` more than the GPU's `total`."""
+    return f"needs about {gb(needed)} GB of GPU memory at {width}×{height}, {frames} frames; the GPU has {gb(total)} GB"
 
 
 def plan(sizes, needed, free, total, vram):
@@ -62,13 +98,14 @@ def plan(sizes, needed, free, total, vram):
     How to place a pipeline whose models weigh `sizes` (bytes by component name) for a run that needs `needed` beside
     them: the fastest of PLACEMENTS whose peak fits the `free` GPU memory and that the user's `vram` allows (`low` keeps
     at most one model on the GPU, `lowest` groups of layers). None when even groups of layers do not fit in the GPU's
-    `total` memory, which nothing could free.
+    `total` memory, which nothing could free. Each check leaves the GPU's reserve aside.
     """
-    if least(sizes, needed) > total:
+    room = reserve(total)
+    if least(sizes, needed) > total - room:
         return None
-    if vram == "auto" and sum(sizes.values()) + needed < free:
+    if vram == "auto" and sum(sizes.values()) + needed < free - room:
         return "gpu"
-    if vram != "lowest" and max(sizes.values()) + needed < free:
+    if vram != "lowest" and max(sizes.values()) + needed < free - room:
         return "model"
     return "group"
 

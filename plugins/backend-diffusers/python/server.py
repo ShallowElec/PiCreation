@@ -156,6 +156,9 @@ DENSE_MASK = {"HunyuanVideo15Transformer3DModel"}
 # with the video's length: HunyuanVideo-1.5's. Wan's and CogVideoX's decode a few frames at a time; LTX-Video's took
 # 6.4 GiB of PyTorch's cache beside its weights for 121 frames, its floor's worth.
 WHOLE_LENGTH_DECODE = {"AutoencoderKLHunyuanVideo15"}
+# The tile, in pixels, that diffusers 0.43 gives HunyuanVideo-1.5's VAE, and the largest the server decodes in; a run
+# whose decode would not fit the GPU in it decodes in smaller ones (decode_tile).
+VAE_TILE = 256
 
 # The video encoders to write with, best first, with settings that keep the picture close to the frames, as the steps-video
 # plugin picks them: H.264 only where the machine's FFmpeg has libx264, which the app's LGPL build leaves out; that build
@@ -244,15 +247,36 @@ def place(pipe, vram):
     print(f"loaded {sum(sizes) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
 
-def run_need(pipe, p):
-    """What a video run of `p`'s size and length needs on the GPU beside the weights, read off the loaded pipeline."""
+def decode_tile(pipe, p):
+    """
+    The square tile, in pixels, that a VAE of WHOLE_LENGTH_DECODE decodes the run `p` in: the largest whose decode,
+    beside the VAE's weights, leaves the GPU its reserve. None for the other VAEs, which keep diffusers' tiles.
+    """
+    vae = pipe.vae
+    if type(vae).__name__ not in WHOLE_LENGTH_DECODE:
+        return None
+    placement = vendored("placement")
+    _, total = torch.cuda.mem_get_info()
+    budget = total - placement.reserve(total) - module_bytes(vae)
+    # diffusers' tiled decode moves by three quarters of a tile's latents and keeps that many pixels of each tile only
+    # when the quarter is a whole number of latents: tiles step by its compression over its overlap, 64 pixels.
+    step = round(vae.spatial_compression_ratio / vae.tile_overlap_factor)
+    size = (p["height"], p["width"])
+    return placement.tile(budget, p["frames"], size, VAE_TILE, step, vae.config.block_out_channels[0], vae.dtype.itemsize)
+
+
+def run_need(pipe, p, tile):
+    """
+    What a video run of `p`'s size and length needs on the GPU beside the weights, read off the loaded pipeline, when
+    its VAE decodes in `tile`s (decode_tile).
+    """
     placement = vendored("placement")
     transformer, vae = pipe.transformer, pipe.vae
     decoded = 0
-    if type(vae).__name__ in WHOLE_LENGTH_DECODE:
+    if tile:
         # Its decoder ends at the encoder's first channels, and tiles only a picture wider or taller than a tile.
-        tile = (min(p["height"], vae.tile_sample_min_height), min(p["width"], vae.tile_sample_min_width))
-        decoded = placement.decode(p["frames"], tile, vae.config.block_out_channels[0], vae.dtype.itemsize)
+        size = (min(p["height"], tile), min(p["width"], tile))
+        decoded = placement.decode(p["frames"], size, vae.config.block_out_channels[0], vae.dtype.itemsize)
     if type(transformer).__name__ not in DENSE_MASK:
         return placement.need(decoded=decoded)
     config = transformer.config
@@ -273,17 +297,12 @@ def plan_video(pipe, vram, p):
     free, total = torch.cuda.mem_get_info()
     free += torch.cuda.memory_reserved()
     sizes = {name: module_bytes(m) for name, m in pipe.components.items() if isinstance(m, torch.nn.Module)}
-    needed = run_need(pipe, p)
-    how = vendored("placement").plan(sizes, needed, free, total, vram)
+    placement = vendored("placement")
+    needed = run_need(pipe, p, decode_tile(pipe, p))
+    how = placement.plan(sizes, needed, free, total, vram)
     if how is None:
-        least = vendored("placement").least(sizes, needed)
-        width, height, frames = p["width"], p["height"], p["frames"]
-        raise Failure(
-            "too_large",
-            f"needs about {least / 2**30:.0f} GB of GPU memory at {width}×{height}, {frames} frames; the GPU has "
-            f"{total / 2**30:.0f} GB",
-            {"needed": least, "total": total, "width": width, "height": height, "frames": frames},
-        )
+        data = {"needed": placement.least(sizes, needed), "total": total, **{k: p[k] for k in ("width", "height", "frames")}}
+        raise Failure("too_large", placement.refusal(**data), data)
     return how, needed
 
 
@@ -638,6 +657,14 @@ def generate_video(rid, p):
     pipe = load(model, rid, p.get("vram", "auto"), p)
     if running["cancel"]:
         raise Cancelled()
+    # Set for each run, as the pipeline stays loaded for runs of other sizes and lengths.
+    tile = decode_tile(pipe, p)
+    if tile:
+        latent = tile // pipe.vae.spatial_compression_ratio
+        pipe.vae.enable_tiling(
+            tile_sample_min_height=tile, tile_sample_min_width=tile, tile_latent_min_height=latent, tile_latent_min_width=latent
+        )
+        print(f"decoding in {tile}×{tile} tiles", file=sys.stderr)
     pipe.set_progress_bar_config(disable=True)
     seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
     frames, fps = p["frames"], p["fps"]

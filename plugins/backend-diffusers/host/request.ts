@@ -172,7 +172,8 @@ const RULE_OUT: Record<string, PluginFix> = {
  */
 export function runError(code: string, message: string, data: Record<string, unknown>): RunError {
   if (code === 'too_large') {
-    const gb = (bytes: unknown) => Math.ceil(Number(bytes) / 2 ** 30)
+    // To the nearest GB, halves up, as the server's placement.gb says them in its own message.
+    const gb = (bytes: unknown) => Math.floor(Number(bytes) / 2 ** 30 + 0.5)
     const run = `${Number(data['width'])}×${Number(data['height'])}、${Number(data['frames'])} 帧`
     const words = `这个模型在 ${run}时需要约 ${gb(data['needed'])} GB 显存，这块显卡只有 ${gb(data['total'])} GB`
     return Object.assign(new Error(words), { code: 'out_of_memory', fixes: [] })
