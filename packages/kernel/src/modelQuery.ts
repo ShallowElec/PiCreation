@@ -20,6 +20,7 @@ import {
   type ModelsPage,
   type ModelSearch,
   type ModelUpdate,
+  listedCloudModels,
 } from './shared/models'
 
 /** What the 模型库 is made from: the library, the backends, the downloads under way and the sites' newer versions. */
@@ -125,26 +126,23 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       favourite: false,
     }))
 
-  const keyed = new Set(info.backends.filter((b) => b.cloud && b.ready && !b.missing).map((b) => b.id))
-  const cloud = info.models
-    .filter((m) => m.file === undefined && keyed.has(m.backend))
-    .map((m): LibraryModel => {
-      const id = cloudModelId(m.backend, m.id)
-      return {
-        id,
-        name: m.name,
-        kind: m.capabilities.some((c) => VIDEO.includes(c)) ? 'video' : 'model',
-        ...(m.family ? { architecture: m.family } : {}),
-        state: 'ready',
-        source: 'cloud',
-        locations: [],
-        size: 0,
-        runsOn: [m.backend],
-        capabilities: m.capabilities,
-        ...(m.prices ? { prices: m.prices } : {}),
-        ...marked(h.about(id)),
-      }
-    })
+  const cloud = listedCloudModels(info).map((m): LibraryModel => {
+    const id = cloudModelId(m.backend, m.id)
+    return {
+      id,
+      name: m.name,
+      kind: m.capabilities.some((c) => VIDEO.includes(c)) ? 'video' : 'model',
+      ...(m.family ? { architecture: m.family } : {}),
+      state: 'ready',
+      source: 'cloud',
+      locations: [],
+      size: 0,
+      runsOn: [m.backend],
+      capabilities: m.capabilities,
+      ...(m.prices ? { prices: m.prices } : {}),
+      ...marked(h.about(id)),
+    }
+  })
   return [...local, ...coming, ...cloud]
 }
 

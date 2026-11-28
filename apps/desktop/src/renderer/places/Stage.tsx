@@ -11,7 +11,8 @@ import { modifiedCount } from '../chrome/settings/settingsIndex'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
-import { CANVAS, PLACE_NAMES, sectionsAt, type Away, type Where } from './places'
+import { Tabs } from '../ui/inputs'
+import { CANVAS, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
 
 /** How long, in ms, the slide to or from a place takes: a camera move across one window's width. */
 const SLIDE_MS = 480
@@ -118,17 +119,33 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
     </div>
   ))
   const shown = modified ? list.filter((s) => changed.split(' ').includes(s.id)) : []
+  const tabbed = TABBED.has(place) && list.length > 1
+  // Joined into one string, which compares equal while no count changes, so a store update renders nothing anew.
+  const counts = useStore(store, (s) => list.map((section) => section.count?.(s) ?? '').join(' ')).split(' ')
+  // A section a place holds alone, or one under a tab, is named by the place's heading or the tab already.
+  const titled = list.length > 1 && !tabbed
   return (
     <section ref={root} className={`place${leaving ? ' sliding' : ''}`} data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
-      <div className="place-column">
+      <div className={tabbed ? 'place-column tabbed' : 'place-column'}>
         <header className="place-head">
           <h1>{name}</h1>
+          {tabbed && (
+            <Tabs
+              label={name}
+              tabs={list.map((s, i) => {
+                const count = Number(counts[i])
+                return { value: s.id, label: s.name, ...(count > 0 ? { count, countTone: s.countTone } : {}) }
+              })}
+              value={current?.id ?? ''}
+              onChange={(section) => store.set({ place: { place, section } })}
+            />
+          )}
           <button className="place-back" aria-label="回到画布" onClick={() => store.set({ place: CANVAS })}>
             <kbd>Esc</kbd> 回画布
           </button>
         </header>
-        <div className={`place-main${list.length > 1 ? '' : ' single'}`}>
-          {list.length > 1 && (
+        <div className={`place-main${list.length > 1 && !tabbed ? '' : ' single'}`}>
+          {list.length > 1 && !tabbed && (
             <nav className="place-nav">
               {place === 'settings' ? (
                 <Finder store={store} sections={sections} own={list} modified={modified} onModified={setModified}>
@@ -142,7 +159,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
           {modified ? (
             <div className="only-modified">
               {shown.length ? (
-                shown.map((s) => <Page key={s.id} store={store} section={s} titled />)
+                shown.map((s) => <Page key={s.id} store={store} section={s} titled tab={false} />)
               ) : (
                 <p className="settings-text">所有设置都是默认值。</p>
               )}
@@ -157,7 +174,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                 {(leaving ? [leaving.section, current] : [current]).map((s) =>
                   s === current ? (
                     <div key={s.id} className="place-page">
-                      <Page store={store} section={s} titled={list.length > 1} />
+                      <Page store={store} section={s} titled={titled} tab={tabbed} />
                     </div>
                   ) : (
                     <div
@@ -166,7 +183,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                       inert
                       onAnimationEnd={(e) => e.target === e.currentTarget && setLeaving(null)}
                     >
-                      <Page store={store} section={s} titled={list.length > 1} />
+                      <Page store={store} section={s} titled={titled} tab={tabbed} />
                     </div>
                   ),
                 )}
@@ -179,11 +196,11 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   )
 }
 
-/** A section's page; one a place holds alone has no title of its own, as the place's heading names it already. */
-function Page({ store, section, titled }: { store: Store; section: SectionDef; titled: boolean }) {
+/** A section's page; one a place holds alone, or one under a tab, has no title of its own, as the place's heading or the tab names it already. */
+function Page({ store, section, titled, tab }: { store: Store; section: SectionDef; titled: boolean; tab: boolean }) {
   const { name, intro, Component } = section
   return (
-    <div className="settings-page">
+    <div className="settings-page" role={tab ? 'tabpanel' : undefined} aria-label={tab ? name : undefined}>
       <header className="settings-head">
         {titled && <h2>{name}</h2>}
         <p>{intro}</p>

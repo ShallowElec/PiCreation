@@ -3,6 +3,7 @@
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
 import {
+  canMake,
   fitRecipe,
   IMAGE,
   nameFromPrompt,
@@ -14,9 +15,11 @@ import {
 } from '@picreation/kernel/shared/image'
 import { FRAME, frameBox, readFrame, type FrameParams } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE } from '@picreation/kernel/shared/layout'
+import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
+import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { Store } from '../store'
 import { connect, createdId, failed, send } from './commands'
@@ -25,6 +28,19 @@ export { NODE_SIZE }
 
 /** The recipe a new picture starts from, with the user's defaults and a model that can run now, if any can. */
 export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe(store.state.settings, store.state.backend, prompt)
+
+/**
+ * The recipe a picture drafted from a model dragged out of the 模型库 starts from: with that model, or the default
+ * model with a dragged LoRA or VAE. A model no backend here runs keeps its name and its ref, as an imported recipe's
+ * does, so the bar says what it lacks instead of drafting with another model.
+ */
+export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe {
+  const { backend, models } = store.state
+  const recipe = newRecipe(store)
+  if (model !== undefined) return fitRecipe({ ...recipe, model, output: canMake(backend, model, 'image') ? 'image' : 'video' }, backend)
+  if (ref.kind === 'model') return { ...recipe, model: ref.name, refs: [ref] }
+  return applyRefs({ ...recipe, refs: [ref] }, backend, models.models)
+}
 
 /** A picture not made yet: where its middle will be, its recipe, and the pictures that will feed it. */
 export interface Draft {

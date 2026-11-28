@@ -36,6 +36,9 @@ const HOMES = new Map<string, Away>([
 // A plugin's section is named `<plugin id>.<id>`; the app's have no dot.
 const placeOf = (section: string): Away => HOMES.get(section) ?? (section.includes('.') ? 'plugins' : 'settings')
 
+/** The places whose sections are tabs over one wide page, as the 模型库 needs its width for a grid, not a list beside it. */
+export const TABBED: ReadonlySet<Away> = new Set(['models'])
+
 /** Where opening `section` goes: its place, at it. */
 export const placeAt = (section: string, plugin?: string): Where => ({
   place: placeOf(section),

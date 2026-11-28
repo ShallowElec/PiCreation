@@ -98,7 +98,7 @@ export function Agent({ store }: { store: Store }) {
           <Row label="没有可用的提供方" note="提供登录方式的插件均已关闭。可在「插件」中开启。" />
         ) : (
           <>
-            <div className="model-filter">
+            <div className="provider-filter">
               <SearchField label="搜索提供方" placeholder="搜索提供方" value={query} onChange={setQuery} />
             </div>
             {listedProviders(providers, query).map((p) => (

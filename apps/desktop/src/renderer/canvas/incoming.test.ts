@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { incoming } from './incoming'
+import { incoming, MODEL_TYPE } from './incoming'
 
 const data = (types: Record<string, string>) => (type: string) => types[type] ?? ''
 const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'shot.png', { type: 'image/png' })
 
 describe('what a paste or a drop brings', () => {
+  it('takes a model dragged from the 模型库 as the model to draft a picture with', () => {
+    const dragged = { ref: { kind: 'model', name: 'SDXL Base' }, model: 'sdxl-base' }
+    expect(incoming([], data({ [MODEL_TYPE]: JSON.stringify(dragged), 'text/plain': 'SDXL Base' }))).toEqual({
+      kind: 'model',
+      model: dragged,
+    })
+  })
+
   it('takes pictures copied in PiCreation before the image put beside them for other apps', () => {
     const copied = JSON.stringify({ kind: 'picreation/pictures', project: '/p', nodes: [], edges: [] })
     expect(incoming([png], data({ 'text/plain': copied }))?.kind).toBe('copied')

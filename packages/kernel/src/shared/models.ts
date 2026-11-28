@@ -1,6 +1,7 @@
 /** The model library and the download queue as pages see them. */
 import type { Capability, Choice, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { BackendInfo, BackendModel } from './api'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
 export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
@@ -212,6 +213,29 @@ export interface MissingPart {
 
 /** The 模型库's id of model `model` of platform `backend`, which has no file to be known by. */
 export const cloudModelId = (backend: string, model: string) => `cloud:${backend}:${model}`
+
+/** The platforms' models the 模型库 lists: those of each platform the person has a key for, which have no file. */
+export function listedCloudModels(info: Pick<BackendInfo, 'backends' | 'models'>): BackendModel[] {
+  const keyed = new Set(info.backends.filter((b) => b.cloud && b.ready && !b.missing).map((b) => b.id))
+  return info.models.filter((m) => m.file === undefined && keyed.has(m.backend))
+}
+
+/**
+ * The names of the families the library tells apart itself, by the id it gives them (classify.ts); a family a plugin
+ * contributes (`modelFamilies`) brings its own name.
+ */
+export const LIBRARY_FAMILIES: Record<string, string> = {
+  sd1: 'SD 1.5',
+  sd2: 'SD 2',
+  sdxl: 'SDXL',
+  sd3: 'SD 3',
+  flux: 'Flux',
+  wan: 'Wan',
+  'hunyuan-video': 'HunyuanVideo',
+  ltx: 'LTX-Video',
+  clip: 'CLIP',
+  t5: 'T5',
+}
 
 /** One set of weights in the 模型库, wherever its copies are, or a model of a platform the person has a key for. */
 export interface LibraryModel {

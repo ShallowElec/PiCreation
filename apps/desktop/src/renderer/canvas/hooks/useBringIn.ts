@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { duration } from '../../motion'
@@ -8,7 +8,7 @@ import { sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
 import { fit, toWorld, type Point, type Rect } from '../camera'
 import { bounds } from '../geometry'
-import { incoming, type Incoming } from '../incoming'
+import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { LibraryState } from '../library/Library'
 import type { View } from '../view'
@@ -31,14 +31,17 @@ interface Bring {
   comparingRef: RefObject<unknown>
   draftRef: RefObject<unknown>
   setSelection(ids: ReadonlySet<string>): void
-  /** Starts a new picture at `at`, described by `text`. */
-  draftWords(at: Point, text: string): void
+  /** Starts a new picture at `at` with `recipe`. */
+  draft(at: Point, recipe: Recipe): void
   socketUnder: Sockets['socketUnder']
   local(e: { clientX: number; clientY: number }): Point
 }
 
 export interface BringIn {
-  /** Brings in what a paste or a drop holds, at `at` in the world: pictures, a recipe file, or words for a new picture. */
+  /**
+   * Brings in what a paste or a drop holds, at `at` in the world: pictures, a recipe file, or a model or words for a
+   * new picture.
+   */
   bringIn(what: Incoming, at: Point): void
   /**
    * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
@@ -75,7 +78,7 @@ export function useBringIn(b: Bring): BringIn {
     comparingRef,
     draftRef,
     setSelection,
-    draftWords,
+    draft,
     socketUnder,
     local,
   } = b
@@ -161,7 +164,8 @@ export function useBringIn(b: Bring): BringIn {
     else if (what.kind === 'pictures') {
       const into = socketUnder(at)
       void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
-    } else draftWords(at, what.text)
+    } else if (what.kind === 'model') draft(at, act.modelRecipe(store, what.model))
+    else draft(at, act.newRecipe(store, what.text))
   }
 
   const [dropping, setDropping] = useState<Dropping | null>(null)
@@ -174,7 +178,8 @@ export function useBringIn(b: Bring): BringIn {
       e.dataTransfer.dropEffect = files ? 'copy' : 'none'
       return
     }
-    const count = files || (['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
+    const model = types.includes(MODEL_TYPE)
+    const count = files || (model || ['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
     if (busyElsewhere() || !count) {
       e.dataTransfer.dropEffect = 'none'
       if (dropping) setDropping(null)
@@ -182,6 +187,14 @@ export function useBringIn(b: Bring): BringIn {
     }
     e.dataTransfer.dropEffect = 'copy'
     const world = toWorld(view.camera, local(e))
+    if (model) {
+      // A model drafts a picture right where it is dropped, at the size a new picture has.
+      const { width, height } = store.state.settings
+      const h = (act.NODE_SIZE * height) / width
+      const next = { rects: [{ x: world.x - act.NODE_SIZE / 2, y: world.y - h / 2, w: act.NODE_SIZE, h }], into: null }
+      if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
+      return
+    }
     const into = socketUnder(world)
     // The sizes are not known until the pictures are read; most pictures are wider than tall.
     const size = { w: act.NODE_SIZE, h: act.NODE_SIZE * 0.75 }
