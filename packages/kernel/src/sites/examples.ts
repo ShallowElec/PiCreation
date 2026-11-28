@@ -3,8 +3,8 @@
  * settings do when a picture is imported (`embedded.ts`), and the models it was made with become the recipe's refs, so
  * those the library has go in place by hash (`applyRefs`). A model the library lacks is looked up on its site, by what
  * the example names it by there or by its hash, and the matching file of its offer is queued. It stays a ref, with
- * that file's hash, and the picture keeps the example's name for it: nothing puts it in place once it is downloaded
- * (#165), so the user picks it.
+ * that file's hash, and the picture keeps the example's name for it until the file is downloaded and a backend offers
+ * it, when the session puts it in place (`Session.fillRefs`).
  */
 import type { NodeRecord } from '@picreation/core'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'

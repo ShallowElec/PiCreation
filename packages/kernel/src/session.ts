@@ -20,12 +20,13 @@ import {
   sumCosts,
   type ImageParams,
   type Input,
+  type Offering,
   type Provenance,
   type Recipe,
   type Result,
 } from './shared/image'
 import { callOf, shown, staleSteps, type Output, type Step, type StepCheck } from './shared/steps'
-import type { CheckResult, Cost, ExportMeta, Made, StepMade } from '@picreation/plugin-api'
+import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import type { EditSteps, StepInput, StepJob } from './editSteps'
@@ -39,6 +40,7 @@ import type { Ledger } from './ledger'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
+import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
@@ -189,6 +191,23 @@ export class Session {
   redo(actor: Actor, baseRev?: number): Outcome {
     const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
     return actor === 'user' ? this.bus.redo(travel) : this.bus.redoByActor(actor, travel)
+  }
+
+  /**
+   * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
+   * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
+   * with no refs is left as it is, and so is a model picked since: readiness counts a model ref only while no backend
+   * offers the recipe's model.
+   */
+  fillRefs(info: Offering, models: ModelEntry[]): void {
+    for (const [id, node] of Object.entries(this.bus.document.nodes)) {
+      const recipe = readImage(node)?.recipe
+      if (!recipe?.refs.length) continue
+      const ready = readiness(recipe, info, models, [])
+      if (!ready || !('needs' in ready) || !ready.fill) continue
+      const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })
+      if (!outcome.ok) throw new Error(outcome.message)
+    }
   }
 
   /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */

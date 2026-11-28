@@ -69,9 +69,11 @@ export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry
 
 /**
  * The recipe with each of its refs that a choice here answers to put in place, and only the others left in `refs`.
- * A model no choice answers to keeps its name, so the recipe shows it as unavailable.
+ * A model no choice answers to keeps its name, so the recipe shows it as unavailable. A LoRA the recipe already has
+ * keeps its strength: it was picked since, as while the file downloaded.
  */
 export function applyRefs(recipe: Recipe, info: Offering, models: ModelEntry[]): Recipe {
   const r = resolveRefs(recipe.refs, info, models, recipe.model)
-  return { ...recipe, model: r.model ?? recipe.model, loras: [...recipe.loras, ...r.loras], vae: r.vae ?? recipe.vae, refs: r.unresolved }
+  const loras = [...recipe.loras, ...r.loras.filter((l) => !recipe.loras.some((had) => had.id === l.id))]
+  return { ...recipe, model: r.model ?? recipe.model, loras, vae: r.vae ?? recipe.vae, refs: r.unresolved }
 }
