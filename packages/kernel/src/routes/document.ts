@@ -35,7 +35,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads')
-          ? { downloads: queue.list(), net: parts.net(), upstreams: parts.network.status() }
+          ? { downloads: queue.groups(library.dir), net: parts.net(), upstreams: parts.network.status() }
           : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? asks.pending(ctx.principal) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,

@@ -1,4 +1,4 @@
-import type { DownloadInfo } from '@picreation/plugin-api'
+import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { DownloadRow } from './Downloads'
@@ -10,18 +10,68 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
-it('a download a mirror serves names the mirror', () => {
-  const d: DownloadInfo = {
-    id: 'd',
-    name: 'flux.safetensors',
-    owner: 'picreation.diffusers',
-    file: '/models/flux.safetensors',
-    state: 'running',
-    priority: 0,
-    bytes: 1e9,
-    size: 4e9,
-    bytesPerSecond: 2e7,
-    via: 'hf-mirror',
+const part = (state: DownloadStage, rest: Partial<DownloadPart> = {}): DownloadPart => ({
+  id: rest.name ?? 'flux.safetensors',
+  name: 'flux.safetensors',
+  state,
+  bytes: 1e9,
+  size: 4e9,
+  ...rest,
+})
+
+const download = (state: DownloadStage, rest: Partial<DownloadGroup> = {}): DownloadGroup => ({
+  id: 'd',
+  name: 'FLUX.1 dev',
+  state,
+  parts: [part(state)],
+  bytes: 1e9,
+  size: 4e9,
+  ...rest,
+})
+
+/** What a rendered row says: the words of its status pill, the names of its icon buttons, and its other words. */
+const said = (g: DownloadGroup) => {
+  const html = renderToStaticMarkup(<DownloadRow g={g} />)
+  return {
+    status: /class="ui-chip ui-status[^"]*">(?:<span[^>]*><\/span>)?([^<]+)</.exec(html)?.[1],
+    buttons: [...html.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]),
+    text: html.replace(/<[^>]+>/g, ' '),
   }
-  expect(renderToStaticMarkup(<DownloadRow d={d} />)).toMatch(/>经由<\/span><span[^>]*>hf-mirror</)
+}
+
+it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
+  [
+    'under way: its figures, pausing and cancelling',
+    download('running', { bytesPerSecond: 5.6e7, etaSeconds: 130, source: 'hf-mirror' }),
+    undefined,
+    ['暂停', '取消'],
+    ['1.0 / 4.0 GB', '2 分 10 秒', '56 MB/s', 'hf-mirror'],
+  ],
+  ['first in line: no moving it up', download('queued', { position: 1 }), '排队第 1', ['暂停', '取消'], []],
+  ['behind others: moving it up', download('queued', { position: 2 }), '排队第 2', ['暂停', '先下这个', '取消'], []],
+  ['paused: resuming', download('paused'), '已暂停', ['继续', '取消'], []],
+  ['checking its bytes: only cancelling', download('verifying'), '正在校验', ['取消'], []],
+  [
+    'failed: why, and retrying from another source',
+    download('failed', { problem: '下载的文件校验不对（SHA-256 不符），已删掉，请重新下载', source: 'ModelScope' }),
+    '下载失败',
+    ['取消'],
+    ['SHA-256 不符', '换源重试', 'ModelScope'],
+  ],
+  ['done: its size, and nothing to stop', download('done', { bytes: 4e9 }), '已完成', [], ['4.0 GB']],
+])('a download %s', (_, g, status, buttons, words) => {
+  const row = said(g)
+  expect(row.status).toBe(status)
+  expect(row.buttons).toEqual(buttons)
+  for (const word of words) expect(row.text).toContain(word)
+})
+
+it('names each file of a download in parts by its kind, with how far it is', () => {
+  const parts = [
+    part('done', { name: 'wan.safetensors', kind: 'video' }),
+    part('running', { name: 'umt5.safetensors', kind: 'text-encoder', bytes: 4.6e8, size: 1e9 }),
+    part('queued', { name: 'wan-vae.safetensors', kind: 'vae', bytes: 0 }),
+  ]
+  const { text } = said(download('running', { kind: 'video', parts }))
+  for (const legend of ['视频模型 已完成', '文本编码器 46%', 'VAE 排队']) expect(text).toContain(legend)
 })

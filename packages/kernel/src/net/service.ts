@@ -42,6 +42,19 @@ export interface Progress {
   etaSeconds?: number
   /** The name of the mirror that delivered most so far; absent while a canonical URL does. */
   via?: string
+  /** The source that delivered most so far: a mirror's id and name, or a canonical URL's host as both. */
+  source?: { id: string; name: string }
+}
+
+/** How a download runs, beyond what the chunked downloader takes. */
+export interface TransferOptions {
+  chunk?: number
+  /**
+   * Sources not to use, by id (`Progress.source`), such as the one whose bytes failed their SHA-256 last time. When
+   * that leaves none, every source is tried: the one avoided may serve good bytes this time, and there is no other.
+   */
+  avoid?: readonly string[]
+  verifying?(): void
 }
 
 /** Who delivered a file. */
@@ -158,10 +171,12 @@ export class Net {
     request: NetRequest & { target: string },
     signal: AbortSignal,
     progress: (p: Progress) => void,
-    options: { chunk?: number } = {},
+    { avoid = [], ...options }: TransferOptions = {},
   ): Promise<Served> {
     const candidates = await this.#sources(request.urls, request.headers, request)
-    const sources = [...candidates.keys()]
+    const all = [...candidates.keys()]
+    const others = all.filter((s) => !avoid.includes(s.via))
+    const sources = others.length > 0 ? others : all
     const route = await this.#health.route(sources, request, signal)
     // The source that delivered most so far, else the one asked last: a whole-file transfer reports only once done.
     const delivered = new Map<Source, number>()
@@ -195,6 +210,7 @@ export class Net {
         ...(bytesPerSecond ? { bytesPerSecond } : {}),
         ...(bytesPerSecond && total ? { etaSeconds: Math.max(0, (total - bytes) / bytesPerSecond) } : {}),
         ...(via ? { via } : {}),
+        ...(at ? { source: { id: at.via, name: via || at.via } } : {}),
       })
     }
     const { served } = await download(

@@ -1,6 +1,7 @@
 /**
- * Amounts as bars: one value or the parts of a whole (Meter), and a download in parts, each filling at its own pace
- * (SegmentedProgress). Figures come from separate looks and can run past their whole, so every width is cut to fit.
+ * Amounts as bars: one value or the parts of a whole (Meter), a download in parts, each filling at its own pace
+ * (SegmentedProgress), and a rate over time as a line (Sparkline). Figures come from separate looks and can run past
+ * their whole, so every width is cut to fit.
  */
 import type { ReactNode } from 'react'
 import { StatusDot, type Tone } from './labels'
@@ -104,14 +105,35 @@ export function SegmentedProgress({ parts, label }: { parts: readonly ProgressPa
           </span>
         ))}
       </span>
-      <span className="ui-legend">
-        {parts.map((p) => (
-          <span key={p.key}>
-            <StatusDot tone={p.tone ?? 'accent'} />
-            {p.legend}
-          </span>
-        ))}
-      </span>
+      {/* The legend tells parts apart; the bar of a whole in one piece says all there is. */}
+      {parts.length > 1 && (
+        <span className="ui-legend">
+          {parts.map((p) => (
+            <span key={p.key}>
+              <StatusDot tone={p.tone ?? 'accent'} />
+              {p.legend}
+            </span>
+          ))}
+        </span>
+      )}
     </span>
+  )
+}
+
+/**
+ * Values over time, oldest first, as a line scaled to its highest, such as a minute of download speeds. It shows the
+ * trend of a figure printed beside it, so screen readers skip it.
+ */
+export function Sparkline({ values, width = 80, height = 22 }: { values: readonly number[]; width?: number; height?: number }) {
+  const ys = values.map((v) => clamp(v, Infinity))
+  const top = Math.max(0, ...ys)
+  // A pixel in from each edge, so the stroke is not cut off at the highest and the lowest value.
+  const y = (v: number) => height - 1 - (top > 0 ? (v / top) * (height - 2) : 0)
+  const step = ys.length > 1 ? width / (ys.length - 1) : 0
+  const d = ys.map((v, i) => `${i ? 'L' : 'M'}${+(i * step).toFixed(1)} ${+y(v).toFixed(1)}`).join(' ')
+  return (
+    <svg className="ui-sparkline" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+      <path d={d} />
+    </svg>
   )
 }

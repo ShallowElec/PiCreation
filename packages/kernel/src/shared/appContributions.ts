@@ -78,7 +78,6 @@ export const APP_COMMANDS = [
   { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.manage' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.manage' },
   { id: 'sites', title: '模型网站', effect: 'read', when: 'scope.manage' },
-  { id: 'downloads', title: '下载', effect: 'read', when: 'scope.manage' },
   { id: 'logs', title: '引擎日志', effect: 'read', when: 'scope.manage' },
   { id: 'settings', title: '设置', effect: 'read' },
   { id: 'presence', title: '在线', effect: 'read', when: 'presence' },
@@ -153,7 +152,7 @@ type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 
 /**
  * The row the ✦ unfolds, at orders ten apart so a plugin's entry can go between two. What only makes sense inside a
- * project leaves it while the library shows (`library`); downloads show while there are any (`downloads`).
+ * project leaves it while the library shows (`library`). Downloads are a section of 模型库, whose icon counts them.
  */
 const STAR_ROW: [AppCommand, string?][] = [
   ['library'],
@@ -175,7 +174,6 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['plugins'],
   ['settings'],
   ['sites'],
-  ['downloads', 'downloads'],
   ['logs'],
   ['presence'],
 ]

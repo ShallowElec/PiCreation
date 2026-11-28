@@ -2,8 +2,8 @@
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
  * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups, saved views), the
- * search, the agent, the queue, the four places beside the canvas (the model library, engines and platforms, plugins,
- * settings; places/Stage.tsx), the model sites, downloads while there are any, the log, who else has the project open
+ * search, the agent, the queue, the four places beside the canvas (the model library, whose icon counts the downloads,
+ * engines and platforms, plugins, settings; places/Stage.tsx), the model sites, the log, who else has the project open
  * while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row, and the agent's
  * line (agent/PromptLine.tsx) takes the row's place. In a place the star leads back to the canvas, and so does any item
  * that acts on the canvas, before it acts. The row is that menu's entries in the
@@ -62,6 +62,8 @@ interface RowItem {
   on?: boolean
   disabled?: boolean
   mark?: string
+  /** The mark says something failed. */
+  bad?: boolean
 }
 
 export function Corners({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
@@ -139,7 +141,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
   const downloads = useStore(store, (s) => s.downloads.downloads)
-  const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running').length
+  const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying').length
   const stalled = downloads.some((d) => d.state === 'failed')
   const present = useStore(store, (s) => s.clients)
   // How each of the app's commands in the row shows.
@@ -208,7 +210,15 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.Export />,
       onClick: (e) => openDelivery(store, 'export', 'liked', e.currentTarget),
     },
-    models: { label: PLACE_NAMES.models, icon: <icon.Models />, onClick: () => again('models'), on: place === 'models' },
+    // While anything downloads or failed to, the library opens at its downloads, which its mark counts.
+    models: {
+      label: `${PLACE_NAMES.models}${downloading ? `：${downloading} 项下载中${stalled ? '，有下载失败' : ''}` : stalled ? '：有下载失败' : ''}`,
+      icon: <icon.Models />,
+      onClick: () => (downloading || stalled ? go('downloads') : again('models')),
+      on: place === 'models',
+      ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
+      ...(stalled ? { bad: true } : {}),
+    },
     engines: {
       label: backend.ready ? PLACE_NAMES.engines : `${PLACE_NAMES.engines}：${backend.problem ?? '不可用'}`,
       icon: <icon.Engine />,
@@ -224,12 +234,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ...(repair ? { mark: '!' } : {}),
     },
     sites: { label: '模型网站', icon: <icon.Globe />, onClick: () => toggle('sites'), on: panel === 'sites' },
-    downloads: {
-      label: downloading ? `下载：${downloading} 项进行中` : stalled ? '下载：有任务失败' : '下载',
-      icon: <icon.Download />,
-      onClick: () => go('downloads'),
-      ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
-    },
     logs: {
       label: unseenLogs ? `引擎日志：${unseenLogs} 条新的提示或错误` : '引擎日志',
       icon: <icon.Log />,
@@ -325,7 +329,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
                 }}
               >
                 {item.icon}
-                {item.mark && <span className="mark">{item.mark}</span>}
+                {item.mark && <span className={item.bad ? 'mark bad' : 'mark'}>{item.mark}</span>}
               </button>
             ),
           )}
@@ -357,7 +361,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 }
 
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
-const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'downloads'])
+const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings'])
 
 function Item({
   children,

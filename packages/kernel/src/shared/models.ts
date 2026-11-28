@@ -1,5 +1,5 @@
 /** The model library and the download queue as pages see them. */
-import type { Capability, Choice, DownloadInfo, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
+import type { Capability, Choice, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
@@ -93,8 +93,55 @@ export interface UpstreamStatus {
   }[]
 }
 
+/**
+ * Where a download stands: a queued, paused or failed one keeps what it has; `verifying` has every byte and is checking
+ * the SHA-256.
+ */
+export type DownloadStage = DownloadState | 'verifying'
+
+/** One file of a download. */
+export interface DownloadPart {
+  id: string
+  name: string
+  kind?: ModelKind
+  state: DownloadStage
+  bytes: number
+  size?: number
+}
+
+/**
+ * A download as pages show it: one model, which may be several files (a model folder, or a model and what it needs),
+ * each a part with its own progress. Pausing, resuming and cancelling act on all of it.
+ */
+export interface DownloadGroup {
+  /** That of its first file, which the calls on the download take. */
+  id: string
+  name: string
+  kind?: ModelKind
+  /** A part that failed fails it; else one under way, queued, paused, cancelled, in that order, says. */
+  state: DownloadStage
+  /** While queued: its place in line, 1 for the next to start. */
+  position?: number
+  parts: DownloadPart[]
+  bytes: number
+  /** Unknown while a part's size is. */
+  size?: number
+  bytesPerSecond?: number
+  etaSeconds?: number
+  /** While under way: bytes per second over the last 60 s, one a second, the oldest first. */
+  speeds?: number[]
+  /** Where its bytes come from: a mirror's name, or the host of the address its asker gave. */
+  source?: string
+  /** Why it failed, as a sentence. */
+  problem?: string
+  /** For a download into the model library: its model folder, else its first file. */
+  path?: string
+  /** Once done: when, in ms since the epoch. */
+  ended?: number
+}
+
 export interface DownloadsState {
-  downloads: DownloadInfo[]
+  downloads: DownloadGroup[]
   net: NetSettings
   upstreams: UpstreamStatus[]
 }

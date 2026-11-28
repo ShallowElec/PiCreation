@@ -2049,6 +2049,10 @@ input.number {
   line-height: 15px;
 }
 
+.icon-button .mark.bad {
+  background: var(--sr-err);
+}
+
 .flyout {
   position: absolute;
   min-width: 220px;
@@ -3048,6 +3052,166 @@ input.number {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 22px;
+}
+
+/* The downloads: the figures of all of them at the right above, then a card each with its picture, what it is and how
+   far each file is, its figures in two columns and its actions; a failed one takes the danger tone, seen from afar. */
+.downloads-queue {
+  margin-top: 36px;
+}
+
+.downloads-empty {
+  margin: 0;
+  padding: 0 22px;
+  color: var(--sr-t3);
+  line-height: 1.6;
+}
+
+.downloads-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px 36px;
+  margin-bottom: 18px;
+}
+
+.downloads-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.downloads-disk {
+  width: 200px;
+}
+
+.downloads {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.download {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 260px 132px;
+  align-items: center;
+  gap: 22px;
+  padding: 18px 20px;
+}
+
+.download.failed {
+  background: var(--sr-err-soft);
+}
+
+.download-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+}
+
+.download-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.download-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--sr-t1);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.download-name > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Waiting its turn, it stands back a step. */
+.download.queued .download-name > span:first-child {
+  color: var(--sr-t2);
+}
+
+.download-problem {
+  margin: 0;
+  color: var(--sr-err);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.download-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+
+.download-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.download-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.downloads-done {
+  margin-top: 14px;
+}
+
+.downloads-done-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 20px;
+  color: var(--sr-t3);
+  font-size: 13px;
+}
+
+.downloads-done-head .link {
+  margin-left: auto;
+}
+
+.downloads-done .downloads {
+  margin-top: 10px;
+}
+
+/* On a phone the figures and the actions go under what the download is. */
+@media (width < 640px) {
+  .download {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .download-thumb {
+    width: 48px;
+    height: 48px;
+  }
+
+  .download-facts,
+  .download-actions {
+    grid-column: 1 / -1;
+  }
+
+  .download-actions,
+  .downloads-head {
+    justify-content: flex-start;
+  }
 }
 
 /* A GPU's memory as one bar: our runtimes in tones of the star, other programs dim, the rest the empty track. */
