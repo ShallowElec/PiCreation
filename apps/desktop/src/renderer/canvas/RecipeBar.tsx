@@ -40,7 +40,7 @@ import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreati
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
+import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
 import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
 import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
@@ -654,7 +654,11 @@ function Details({
                 onClick={() => onTab(tab === i ? null : i)}
               >
                 <span className="detail-name">{layer.name}</span>
-                <span className="detail-line">{lines[i]?.join(' · ')}</span>
+                {lines[i]?.map((line) => (
+                  <span key={line} className="detail-line">
+                    {line}
+                  </span>
+                ))}
               </button>
             ),
         )}
@@ -763,6 +767,7 @@ export function NodeBar({
   onVariant,
   onOpen,
   onDraw,
+  onEdit,
   also,
   setAlso,
   onModels,
@@ -777,6 +782,8 @@ export function NodeBar({
   onVariant(): void
   onOpen(): void
   onDraw(): void
+  /** Opens the picture to edit, as a double-click on it does; absent when no step can edit it. */
+  onEdit: (() => void) | undefined
   /** The other models picked to make the recipe with too. */
   also: act.ModelPick[]
   setAlso(also: act.ModelPick[]): void
@@ -839,6 +846,13 @@ export function NodeBar({
         onClick={() => act.download(assetUrl(shown.asset), `${p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`)}
       >
         <Import />
+      </IconButton>
+    ) : null
+
+  const edit =
+    mayEdit && onEdit ? (
+      <IconButton label="编辑：加步骤修改这张图 双击图片" onClick={onEdit}>
+        <Pencil />
       </IconButton>
     ) : null
 
@@ -914,6 +928,7 @@ export function NodeBar({
           <span />
           <div className="bar-actions">
             {save}
+            {edit}
             {mayEdit && (
               <IconButton label="用它画一张新图" primary onClick={onDraw}>
                 <Variant />
@@ -977,6 +992,7 @@ export function NodeBar({
               <Heart filled={!!result.liked} />
             </IconButton>
           )}
+          {edit}
           {mayEdit && mayRun && (
             <IconButton label={`变体：同样的配方换个种子 ${key('variant')}`} onClick={onVariant}>
               <Variant />

@@ -49,6 +49,16 @@ it('the other programs are named without their folders', () => {
   expect(renderToStaticMarkup(<GpuPanel gpu={GPU} />)).toContain('blender 3.0 GB、krita.exe')
 })
 
+it.each([
+  // On Linux the driver gives the whole command line; a browser's arguments hold folders of their own.
+  ['/opt/google/chrome/chrome --type=gpu-process --user-data-dir=/home/someone/.config/chrome --field-trial-handle=3,i,1', 'chrome'],
+  ['python3 /home/someone/ComfyUI/main.py --listen 0.0.0.0', 'python3'],
+  ['C:\\Program Files\\Krita\\krita.exe', 'krita.exe'],
+])('another program is named by its program alone, never its arguments (%s)', (started, name) => {
+  const html = renderToStaticMarkup(<GpuPanel gpu={{ ...GPU, others: [{ pid: 1, name: started }] }} />)
+  expect(html).toContain(`<small>${name}</small>`)
+})
+
 /** The `onClick` of every element in `node` labelled `label`, in order. */
 function clicksOf(node: ReactNode, label: string): (() => void)[] {
   if (Array.isArray(node)) return node.flatMap((n: ReactNode) => clicksOf(n, label))

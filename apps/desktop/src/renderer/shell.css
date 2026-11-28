@@ -746,9 +746,27 @@ button:disabled {
   transform-origin: 0 0;
 }
 
-.bar {
-  width: clamp(360px, calc(var(--w) / var(--inv)), 520px);
+/* A picture's recipe bar, on the picture's axis, over the lines and their tags (.edge-chip), which pass under it. */
+.recipe-anchor {
+  z-index: 4;
+}
+
+.recipe-anchor > .bar {
+  translate: -50% 0;
+}
+
+.recipe-anchor[data-side='below'] > .bar {
   margin-top: 12px;
+}
+
+.recipe-anchor[data-side='above'] > .bar {
+  translate: -50% calc(-100% - 12px);
+}
+
+/* As wide as its picture on screen and a margin either side, within what its rows need and what still reads as a bar. */
+.bar {
+  box-sizing: border-box;
+  width: clamp(280px, calc(var(--w) / var(--inv) + 48px), 520px);
   padding: 12px 14px 12px;
   border-radius: 16px;
   background: oklch(0.18 0.008 64 / 0.86);
@@ -1252,17 +1270,29 @@ fieldset.bar-fields {
   color: var(--sr-t1);
 }
 
+/* A status too long to share the row with the actions takes a row of its own above them, and wraps inside the bar. */
 .bar-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin-top: 2px;
 }
 
+.bar-foot > .run-status {
+  flex: 1 1 120px;
+}
+
+.bar-foot .bar-status {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .bar-actions {
   display: flex;
   gap: 6px;
+  margin-left: auto;
 }
 
 /* Whether the recipe can run here, left of the actions: 就绪 stays quiet, what it lacks is warm. */
@@ -1270,6 +1300,7 @@ fieldset.bar-fields {
   display: flex;
   align-items: center;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .readiness.ready {
@@ -1310,11 +1341,10 @@ fieldset.bar-fields {
   margin-top: 4px;
 }
 
-/* One row however many layers there are: the picture's own four and the detail sections after them. */
+/* As many tabs to a row as fit whole, the picture's own four and the detail sections after them, each line in full. */
 .detail-tabs {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 6px;
 }
 
@@ -1352,9 +1382,7 @@ fieldset.bar-fields {
   width: 100%;
   font-size: 11px;
   color: oklch(0.8 0.04 var(--hue));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .detail-body {
@@ -1397,29 +1425,47 @@ input.rename {
 
 /* ---- depth ---- */
 
-/* A detail card: its own colour, its title and its settings in short. No outline: light and shade carry it. */
+/*
+ * A detail card: its own colour, its title and its settings in short. No outline: light and shade carry it. The card
+ * keeps its text in the 3D scene (preserve-3d), so the text can turn to face the camera (FACING in camera.ts); a filter
+ * on the card itself would flatten it into the card's tilted plane, so its surface and its text are dimmed apart.
+ */
 .layer {
   position: absolute;
   left: 0;
   top: 0;
   box-sizing: border-box;
   transform-origin: 0 0;
+  transform-style: preserve-3d;
   border-radius: 22px;
+  opacity: min(1, calc(var(--depth) * 3));
+  cursor: pointer;
+}
+
+.layer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background:
     radial-gradient(120% 90% at 0% 0%, oklch(0.5 0.09 var(--hue) / 0.55), transparent 60%),
     linear-gradient(160deg, oklch(0.3 0.06 var(--hue)), oklch(0.17 0.03 var(--hue)));
   box-shadow: 0 40px 90px oklch(0.06 0.008 60 / 0.6);
-  opacity: min(1, calc(var(--depth) * 3));
+}
+
+.layer::before,
+.layer .face {
   filter: brightness(0.55) saturate(0.8);
-  cursor: pointer;
   transition: filter var(--sr-medium);
 }
 
-.layer:hover {
+.layer:hover::before,
+.layer:hover .face {
   filter: brightness(0.8);
 }
 
-.layer.focused {
+.layer.focused::before,
+.layer.focused .face {
   filter: none;
 }
 
@@ -1427,12 +1473,14 @@ input.rename {
   pointer-events: none;
 }
 
-/* Title and settings sit at the bottom: the card above covers the top of this one. */
+/* Title and settings sit at the bottom: the card above covers the top of this one. Facing the camera, they stand up
+   from the card's bottom edge. */
 .face {
   position: absolute;
   left: 32px;
   right: 32px;
   bottom: 28px;
+  transform-origin: 0 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1529,6 +1577,7 @@ input.rename {
 .pile .layer-label {
   position: absolute;
   left: 0;
+  transform-origin: 0 100%;
   top: calc(var(--k) * -40px);
   font-size: calc(var(--k) * 24px);
   font-weight: 500;
@@ -2598,6 +2647,7 @@ input.number {
   color: var(--sr-err);
 }
 
+/* Above every card and panel, the file browser and the export card among them: what went wrong there shows over them. */
 .toasts {
   position: fixed;
   left: 50%;
@@ -2608,10 +2658,15 @@ input.number {
   align-items: center;
   gap: 6px;
   pointer-events: none;
-  z-index: 20;
+  z-index: 90;
 }
 
 .toasts p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: min(640px, calc(100vw - 32px));
+  box-sizing: border-box;
   margin: 0;
   padding: 7px 14px;
   border-radius: 12px;
@@ -2621,10 +2676,25 @@ input.number {
   animation: toast-in 360ms var(--sr-drift);
 }
 
+/* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
+.toast-detail {
+  flex-basis: 100%;
+  margin-top: 6px;
+  color: var(--sr-t3);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  pointer-events: auto;
+}
+
 /* A toast's one action, such as 撤销: the only part of a toast that takes the pointer. */
 .toasts button {
   margin-left: 12px;
   pointer-events: auto;
+}
+
+.toasts .icon-button {
+  margin-left: auto;
 }
 
 @keyframes toast-in {
@@ -6455,12 +6525,37 @@ button.first-run-row {
     margin-top: 0;
   }
 
-  /* Its menus open upwards, into the room above it. */
+  /* Its menus open upwards, above the whole bar and as wide as it, so they cover none of it and end at the screen's
+     edges: a chip no longer holds its menu (static), the dock does. A long row wraps its tags under its name. */
+  .bar-dock .chip-wrap {
+    position: static;
+  }
+
   .bar-dock .menu {
     top: auto;
+    right: 0;
     bottom: calc(100% + 6px);
+    min-width: 0;
     max-height: 50dvh;
     overflow-y: auto;
+  }
+
+  .bar-dock .menu-item,
+  .bar-dock .model-name {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  /* The tabs keep to one row of their names, which are short and whole, so the docked bar leaves the screen above it
+     to the picture and to the bar's menus; a tab's settings in short are in its panel. */
+  .bar-dock .detail-tabs {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .bar-dock .detail-line {
+    display: none;
   }
 
   /* A tab's settings scroll inside the bar, so the picture above it stays in sight. */
@@ -6497,22 +6592,20 @@ button.first-run-row {
     --agent-width: calc(100vw - 74px - env(safe-area-inset-left) - env(safe-area-inset-right));
   }
 
-  /* More icons than the screen is wide: the row scrolls sideways, settling an icon at a time. Its padding keeps room
-     for the marks on the icons, which the scrolling would otherwise cut. */
+  /* More icons than the screen is wide: the row wraps upwards, its first line beside the star, so every icon is in
+     sight at once and none waits off the screen's edge. */
+  .corner {
+    align-items: flex-end;
+  }
+
   .unfold {
     flex: 1;
+    flex-wrap: wrap-reverse;
     min-width: 0;
-    margin-block: -8px;
-    padding-block: 8px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
   }
 
   .unfold > * {
     flex: none;
-    scroll-snap-align: start;
   }
 
   /* Panels open across the screen, above the row. */

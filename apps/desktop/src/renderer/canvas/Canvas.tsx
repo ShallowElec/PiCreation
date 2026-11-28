@@ -183,7 +183,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     steps,
   })
-  const { actions, variant, details, setDetails, openDepth, enterEdit, exitEdit, chooseStep, drawFrom } = edit
+  const { actions, variant, details, setDetails, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
 
   const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer, layers })
   // A window that turns into a phone's shows the details as the bar's tabs, so a stack open in depth folds back.
@@ -449,6 +449,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 variant={variant}
                 openDepth={openDepth}
                 drawFrom={drawFrom}
+                edit={(id) => (canEdit(id) ? () => enterEdit(id) : undefined)}
                 picks={picks}
                 setPicks={setPicks}
                 runModels={(id, others) => void runModels(id, others)}

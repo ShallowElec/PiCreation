@@ -25,10 +25,36 @@ export function reason(error: unknown): string {
   return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 }
 
-/** Says in a toast why a call to the kernel or the shell failed. */
+/**
+ * The system's errors a call can end in, by their code, in words for the user. The code is what Node and the system
+ * put first in the message ("ENOENT: no such file or directory, copyfile …"), which tells the user nothing.
+ */
+const SYSTEM_ERRORS: Record<string, string> = {
+  ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
+  EACCES: '没有读写这个文件或文件夹的权限',
+  EPERM: '没有读写这个文件或文件夹的权限',
+  EROFS: '这个位置只能读，不能写入',
+  ENOSPC: '磁盘空间不足',
+  EEXIST: '同名的文件或文件夹已经存在',
+  ENOTEMPTY: '文件夹不是空的',
+  EBUSY: '文件正被其他程序占用',
+  EISDIR: '这里要的是文件，给的却是文件夹',
+  ENOTDIR: '这里要的是文件夹，给的却是文件',
+  EMFILE: '同时打开的文件太多，请稍后再试',
+  ECONNREFUSED: '连不上对方，它的服务可能没有在运行',
+  ECONNRESET: '连接中途断开了',
+  ETIMEDOUT: '连接超时了',
+  ENOTFOUND: '找不到这个地址，请检查网络',
+  EAI_AGAIN: '找不到这个地址，请检查网络',
+}
+
+/** Says in a toast why a call to the kernel or the shell failed; a system error in words, its own words behind 「详情」. */
 export function failed(error: unknown): void {
   console.error(error)
-  toast(reason(error))
+  const text = reason(error)
+  const plain = SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
+  if (plain) toast(plain, 8000, undefined, text)
+  else toast(text)
 }
 
 /** Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch. */

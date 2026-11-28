@@ -13,6 +13,10 @@ export interface Toast {
   id: number
   text: string
   action?: ToastAction
+  /** What went wrong in the words it came in, such as a system error, behind 「详情」. */
+  detail?: string
+  /** Opened to read its detail: it stays until closed. */
+  kept?: boolean
 }
 
 let toasts: Toast[] = []
@@ -20,12 +24,18 @@ let next = 1
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
-const dismiss = (id: number) => {
+export const dismiss = (id: number) => {
   toasts = toasts.filter((t) => t.id !== id)
   emit()
 }
 
-export function toast(text: string, ms = 3600, action?: ToastAction): void {
+/** Keeps toast `id` until it is closed, as its detail is being read. */
+export const keep = (id: number) => {
+  toasts = toasts.map((t) => (t.id === id ? { ...t, kept: true } : t))
+  emit()
+}
+
+export function toast(text: string, ms = 3600, action?: ToastAction, detail?: string): void {
   const id = next++
   // Taken once: a second click would undo what the first brought back.
   const once = action && {
@@ -35,9 +45,11 @@ export function toast(text: string, ms = 3600, action?: ToastAction): void {
       action.run()
     },
   }
-  toasts = [...toasts.slice(-2), { id, text, ...(once ? { action: once } : {}) }]
+  toasts = [...toasts.slice(-2), { id, text, ...(once ? { action: once } : {}), ...(detail ? { detail } : {}) }]
   emit()
-  setTimeout(() => dismiss(id), ms)
+  setTimeout(() => {
+    if (!toasts.find((t) => t.id === id)?.kept) dismiss(id)
+  }, ms)
 }
 
 export const useToasts = (): Toast[] =>

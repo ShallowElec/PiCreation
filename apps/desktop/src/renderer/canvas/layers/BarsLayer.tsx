@@ -1,4 +1,4 @@
-import type { Dispatch, ReactNode, SetStateAction } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
@@ -6,7 +6,7 @@ import type { Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
-import { bounds, selectionBarAnchor, type Guide } from '../geometry'
+import { barSide, bounds, selectionBarAnchor, type Guide } from '../geometry'
 import { DraftBar, NodeBar } from '../RecipeBar'
 import { SelectionBar } from '../SelectionBar'
 import { useView, type View } from '../view'
@@ -31,6 +31,7 @@ export function BarsLayer({
   variant,
   openDepth,
   drawFrom,
+  edit,
   picks,
   setPicks,
   runModels,
@@ -68,6 +69,8 @@ export function BarsLayer({
   variant(id: string): void
   openDepth(id: string): void
   drawFrom(id: string): void
+  /** What opens picture `id` to edit, as a double-click on it does; nothing for one no step can edit. */
+  edit(id: string): (() => void) | undefined
   picks: Record<string, ModelPick[]>
   setPicks: Dispatch<SetStateAction<Record<string, ModelPick[]>>>
   runModels(id: string, others: ModelPick[]): void
@@ -100,26 +103,34 @@ export function BarsLayer({
   })
   const multipleBox = bounds(multiple.map((m) => m.rect))
   const quiet = still && !depth && !draft
-  /** A recipe bar under `rect` in the world, or in the dock, where it is the same wherever the camera is. */
-  const recipe = (rect: Rect, bar: ReactNode) =>
+  /**
+   * A recipe bar by `rect` in the world, clear of the pictures but `own`, or in the dock, where it is the same wherever
+   * the camera is.
+   */
+  const recipe = (rect: Rect, own: string | null, bar: ReactNode) =>
     dock ? (
       createPortal(bar, dock)
     ) : (
-      <Anchor x={rect.x} y={rect.y + rect.h} w={rect.w}>
+      <RecipeAnchor
+        view={view}
+        rect={rect}
+        others={[...byId.values()].flatMap((i) => (i.node.id === own || hidden.has(i.node.id) ? [] : [i.rect]))}
+      >
         {bar}
-      </Anchor>
+      </RecipeAnchor>
     )
   return (
     <>
       {draft &&
         ghost &&
-        recipe(ghost, <DraftBar store={store} draft={draft} change={changeDraft} create={finishDraft} cancel={cancelDraft} />)}
+        recipe(ghost, null, <DraftBar store={store} draft={draft} change={changeDraft} create={finishDraft} cancel={cancelDraft} />)}
       {/* Docked, the bar is not where the gesture moves, so it stays put instead of leaving and coming back. */}
       {solo &&
         soloRect &&
         (still || dock) &&
         recipe(
           soloRect,
+          solo,
           <NodeBar
             key={solo}
             store={store}
@@ -129,6 +140,7 @@ export function BarsLayer({
             onVariant={() => variant(solo)}
             onOpen={() => openDepth(solo)}
             onDraw={() => drawFrom(solo)}
+            onEdit={edit(solo)}
             also={picks[solo] ?? []}
             setAlso={(also) => setPicks((p) => ({ ...p, [solo]: also }))}
             onModels={(others) => runModels(solo, others)}
@@ -148,7 +160,7 @@ export function BarsLayer({
       )}
       {/* The bar counts and runs the pictures inside; a card there is neither. */}
       {quiet && soloFrame && (
-        <Anchor x={soloFrame.box.x} y={soloFrame.box.y + soloFrame.box.h} w={0}>
+        <Anchor x={soloFrame.box.x} y={soloFrame.box.y + soloFrame.box.h}>
           <FrameBar
             store={store}
             id={soloFrame.node.id}
@@ -161,12 +173,49 @@ export function BarsLayer({
   )
 }
 
-/** Holds a bar at (`x`, `y`) in the world, at the same size on screen at any zoom, under something `w` wide. */
-function Anchor({ x, y, w, children }: { x: number; y: number; w: number; children: ReactNode }) {
+/** Holds a bar at (`x`, `y`) in the world, at the same size on screen at any zoom. */
+function Anchor({ x, y, children }: { x: number; y: number; children: ReactNode }) {
+  return (
+    <div className="bar-anchor" style={{ transform: `translate(${x}px, ${y}px) scale(var(--inv))` }}>
+      {children}
+    </div>
+  )
+}
+
+/** The gap, in px on screen, between a picture and its recipe bar, as shell.css spaces them (.recipe-anchor). */
+const BAR_GAP = 12
+
+/**
+ * Holds a recipe bar centred on picture `rect`, below it, or above it where below it would cover more of the `others`
+ * (`barSide`). The bar is measured once laid out and again whenever its size changes, as when a detail tab unfolds.
+ */
+function RecipeAnchor({ view, rect, others, children }: { view: View; rect: Rect; others: Rect[]; children: ReactNode }) {
+  const zoom = useView(view, (v) => v.camera.z)
+  const root = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null)
+  useLayoutEffect(() => {
+    const bar = root.current?.firstElementChild
+    if (!(bar instanceof HTMLElement)) return
+    const measure = () =>
+      setSize((s) => (s?.w === bar.offsetWidth && s.h === bar.offsetHeight ? s : { w: bar.offsetWidth, h: bar.offsetHeight }))
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(bar)
+    return () => watch.disconnect()
+  }, [])
+  // The bar keeps its size on screen, so in the world it is as much bigger as the camera is further out.
+  const side = size ? barSide(rect, { w: size.w / zoom, h: size.h / zoom, gap: BAR_GAP / zoom }, others) : 'below'
   return (
     <div
-      className="bar-anchor"
-      style={{ transform: `translate(${x}px, ${y}px) scale(var(--inv))`, '--w': `${w}px` } as React.CSSProperties}
+      ref={root}
+      className="bar-anchor recipe-anchor"
+      data-side={side}
+      style={
+        {
+          transform: `translate(${rect.x + rect.w / 2}px, ${side === 'below' ? rect.y + rect.h : rect.y}px) scale(var(--inv))`,
+          '--w': `${rect.w}px`,
+        } as CSSProperties
+      }
     >
       {children}
     </div>
@@ -190,7 +239,7 @@ function ClearOfStatus({
 }) {
   const zoom = useView(view, (v) => v.camera.z)
   return (
-    <Anchor x={box.x} y={selectionBarAnchor(box, members, zoom)} w={0}>
+    <Anchor x={box.x} y={selectionBarAnchor(box, members, zoom)}>
       {children}
     </Anchor>
   )
