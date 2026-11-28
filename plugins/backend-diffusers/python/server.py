@@ -17,7 +17,9 @@ model may be placed, and its `out_of_memory` error's `data.placed` (`gpu`, `mode
 first that does not. `generate_video` takes `preview` (Wan's middle frame) and `vram` as `generate` does, loads
 `model.path` as the diffusers pipeline class `model.cls`, starts from the picture `first` and ends on `last` when given,
 encodes `frames` frames at `fps` to `output` (MP4) with the FFmpeg at `ffmpeg`, writes the first frame to `poster`, and
-answers with the seed, size, frames and fps it made.
+answers with the seed, size, frames and fps it made; one that would not fit the GPU even in groups of layers fails
+before it reaches the GPU with `too_large`, whose `data` has the memory it `needed`, the GPU's `total`, and its `width`,
+`height` and `frames`.
 `remove_background` cuts the subject of `input` out onto transparency with a BiRefNet model; `segment` writes a mask,
 white on the object, of what `points` (`{x, y, include}` in the picture's pixels) pick out of `input` with a SAM 2
 model.
@@ -74,9 +76,10 @@ def send(message):
 
 
 class Failure(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, data=None):
         super().__init__(message)
         self.code = code
+        self.data = data
 
 
 class Cancelled(Exception):
@@ -142,10 +145,20 @@ PREVIEW = {
 # About a dozen previews a run: each copies the latents off the GPU and writes a PNG while the GPU waits.
 PREVIEWS = 12
 
-# What a run needs on the GPU besides the weights: activations and the VAE's decode at about 1 MP, for a picture and for
-# every frame of a video, whose VAE decodes in tiles.
+# What a run of a picture needs on the GPU besides the weights: activations and the VAE's decode at about 1 MP. A
+# video's depends on its size and length (placement.py).
 HEADROOM = 3 * 2**30
-VIDEO_HEADROOM = 6 * 2**30
+# The video transformers that build a dense attention mask over all their tokens, as diffusers 0.43 writes them, and so
+# need memory that grows with the square of the video's size and length: HunyuanVideo-1.5's attention processor. The
+# others pass none to their self-attention, or one row for all queries (HunyuanVideo).
+DENSE_MASK = {"HunyuanVideo15Transformer3DModel"}
+# The video VAEs whose decode, tiled in space only, takes every frame of a tile at once, and so needs memory that grows
+# with the video's length: HunyuanVideo-1.5's. Wan's and CogVideoX's decode a few frames at a time; LTX-Video's took
+# 6.4 GiB of PyTorch's cache beside its weights for 121 frames, its floor's worth.
+WHOLE_LENGTH_DECODE = {"AutoencoderKLHunyuanVideo15"}
+# The tile, in pixels, that diffusers 0.43 gives HunyuanVideo-1.5's VAE, and the largest the server decodes in; a run
+# whose decode would not fit the GPU in it decodes in smaller ones (decode_tile).
+VAE_TILE = 256
 
 # The video encoders to write with, best first, with settings that keep the picture close to the frames, as the steps-video
 # plugin picks them: H.264 only where the machine's FFmpeg has libx264, which the app's LGPL build leaves out; that build
@@ -234,31 +247,93 @@ def place(pipe, vram):
     print(f"loaded {sum(sizes) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
 
 
-def place_video(pipe, vram):
+def decode_tile(pipe, p):
     """
-    As `place`, but where no model fits, video models, which compute far more per weight than picture models, stream
-    their layers in groups instead of one by one, as diffusers' memory guide advises: the transformers layer by layer,
-    overlapping each copy with the layer before when the system memory holds the pinned copies that takes, the VAE
-    whole on the GPU. The text and image encoders (UMT5 and CLIP for Wan, T5 for LTX-Video and CogVideoX, Qwen2.5-VL
-    and ByT5 for HunyuanVideo-1.5) go layer by layer too, without a stream: diffusers' block level splits only lists of
-    blocks that are a module's own children, and these keep theirs inside a child (T5's `encoder.block`), so it would
-    move all of an 11 GB UMT5-XXL at once, the very module that did not fit. They run once a prompt, so the many small
-    copies cost little; the largest one is UMT5's 2 GB token embedding.
+    The square tile, in pixels, that a VAE of WHOLE_LENGTH_DECODE decodes the run `p` in: the largest whose decode,
+    beside the VAE's weights, leaves the GPU its reserve. None for the other VAEs, which keep diffusers' tiles.
+    """
+    vae = pipe.vae
+    if type(vae).__name__ not in WHOLE_LENGTH_DECODE:
+        return None
+    placement = vendored("placement")
+    _, total = torch.cuda.mem_get_info()
+    budget = total - placement.reserve(total) - module_bytes(vae)
+    # diffusers' tiled decode moves by three quarters of a tile's latents and keeps that many pixels of each tile only
+    # when the quarter is a whole number of latents: tiles step by its compression over its overlap, 64 pixels.
+    step = round(vae.spatial_compression_ratio / vae.tile_overlap_factor)
+    size = (p["height"], p["width"])
+    return placement.tile(budget, p["frames"], size, VAE_TILE, step, vae.config.block_out_channels[0], vae.dtype.itemsize)
+
+
+def run_need(pipe, p, tile):
+    """
+    What a video run of `p`'s size and length needs on the GPU beside the weights, read off the loaded pipeline, when
+    its VAE decodes in `tile`s (decode_tile).
+    """
+    placement = vendored("placement")
+    transformer, vae = pipe.transformer, pipe.vae
+    decoded = 0
+    if tile:
+        # Its decoder ends at the encoder's first channels, and tiles only a picture wider or taller than a tile.
+        size = (min(p["height"], tile), min(p["width"], tile))
+        decoded = placement.decode(p["frames"], size, vae.config.block_out_channels[0], vae.dtype.itemsize)
+    if type(transformer).__name__ not in DENSE_MASK:
+        return placement.need(decoded=decoded)
+    config = transformer.config
+    patch = (config.patch_size_t, config.patch_size, config.patch_size)
+    spatial, temporal = pipe.vae_scale_factor_spatial, pipe.vae_scale_factor_temporal
+    video = placement.video_tokens(p["width"], p["height"], p["frames"], spatial, temporal, patch)
+    # Its prompts are padded to these lengths, and the picture's tokens are there also without a picture, zeroed.
+    text = pipe.tokenizer_max_length + pipe.tokenizer_2_max_length + pipe.vision_num_semantic_tokens
+    return placement.need(video + text, transformer.dtype.itemsize, decoded)
+
+
+def plan_video(pipe, vram, p):
+    """
+    How the video pipeline is to be placed for the run `p`, and what the run needs beside the weights; a run that would
+    not fit the GPU however it is placed fails here, before the GPU is used. The memory this process holds counts as
+    free, as it is what the pipeline already on the GPU takes.
+    """
+    free, total = torch.cuda.mem_get_info()
+    free += torch.cuda.memory_reserved()
+    sizes = {name: module_bytes(m) for name, m in pipe.components.items() if isinstance(m, torch.nn.Module)}
+    placement = vendored("placement")
+    needed = run_need(pipe, p, decode_tile(pipe, p))
+    how = placement.plan(sizes, needed, free, total, vram)
+    if how is None:
+        data = {"needed": placement.least(sizes, needed), "total": total, **{k: p[k] for k in ("width", "height", "frames")}}
+        raise Failure("too_large", placement.refusal(**data), data)
+    return how, needed
+
+
+def place_video(pipe, how, needed):
+    """
+    Places the video pipeline as `how` says: on the GPU or one model at a time as `place` does, or, as video models
+    compute far more per weight than picture models, in groups of layers instead of one by one, as diffusers' memory
+    guide advises: the transformers layer by layer, overlapping each copy with the layer before when the system memory
+    holds the pinned copies that takes, the VAE whole on the GPU. The text and image encoders (UMT5 and CLIP for Wan, T5
+    for LTX-Video and CogVideoX, Qwen2.5-VL and ByT5 for HunyuanVideo-1.5) go layer by layer too, without a stream:
+    diffusers' block level splits only lists of blocks that are a module's own children, and these keep theirs inside a
+    child (T5's `encoder.block`), so it would move all of an 11 GB UMT5-XXL at once, the very module that did not fit.
+    They run once a prompt, so the many small copies cost little; the largest one is UMT5's 2 GB token embedding.
     """
     free, _ = torch.cuda.mem_get_info()
     modules = {name: m for name, m in pipe.components.items() if isinstance(m, torch.nn.Module)}
     sizes = {name: module_bytes(m) for name, m in modules.items()}
-    if vram == "auto" and sum(sizes.values()) + VIDEO_HEADROOM < free:
-        loaded.placed, how = "gpu", "on the GPU"
+    # Set before the move, which can itself run out of memory.
+    loaded.placed = how
+    if how == "gpu":
+        said = "on the GPU"
         pipe.to("cuda")
-    elif vram != "lowest" and max(sizes.values()) + VIDEO_HEADROOM < free:
-        loaded.placed, how = "model", "with model CPU offload"
+    elif how == "model":
+        said = "with model CPU offload"
         pipe.enable_model_cpu_offload()
     else:
         # Wan 2.2's A14B models have two transformers, one for the noisy steps and one for the rest.
         denoisers = [name for name in modules if name.startswith("transformer")]
-        stream = psutil.virtual_memory().available >= 2 * sum(sizes[name] for name in denoisers)
-        loaded.placed, how = "group", f"with group offload{' on a stream' if stream else ''}"
+        system = vendored("placement").system_memory(psutil.virtual_memory().available)
+        stream = system >= 2 * sum(sizes[name] for name in denoisers)
+        said = f"with group offload{' on a stream' if stream else ''}"
         cuda, cpu = torch.device("cuda"), torch.device("cpu")
         for name, module in modules.items():
             if name in denoisers:
@@ -268,7 +343,8 @@ def place_video(pipe, vram):
             else:
                 apply_group_offloading(module, onload_device=cuda, offload_device=cpu, offload_type="leaf_level")
     pipe.vae.enable_tiling()
-    print(f"loaded {sum(sizes.values()) / 2**30:.1f} GB of weights {how} ({free / 2**30:.1f} GB free)", file=sys.stderr)
+    weights, run, free = (n / 2**30 for n in (sum(sizes.values()), needed, free))
+    print(f"loaded {weights:.1f} GB of weights {said} for a run needing {run:.1f} GB more ({free:.1f} GB free)", file=sys.stderr)
 
 
 @functools.cache
@@ -296,7 +372,7 @@ def load_pipeline(model, vram):
     return pipe
 
 
-def load_video(model, vram):
+def load_video(model, vram, p):
     path, name = model["path"], model["cls"]
     cls = getattr(diffusers, name, None)
     if cls is None:
@@ -308,7 +384,7 @@ def load_video(model, vram):
         # Wan's VAE decodes in float32, as the diffusers Wan docs load it, for the quality of its frames.
         extra["vae"] = diffusers.AutoencoderKLWan.from_pretrained(path, subfolder="vae", torch_dtype=torch.float32)
     pipe = cls.from_pretrained(path, torch_dtype=torch.bfloat16, **extra)
-    place_video(pipe, vram)
+    place_video(pipe, *plan_video(pipe, vram, p))
     return pipe
 
 
@@ -370,18 +446,26 @@ def load_sam2(model):
 TASK_MODELS = {"birefnet": load_birefnet, "sam2": load_sam2}
 
 
-def load(model, rid, vram="auto"):
+def frugal_enough(placed, how):
+    """Whether a pipeline `placed` one way takes no more GPU memory than placing it `how` would."""
+    order = vendored("placement").PLACEMENTS
+    return order.index(placed) >= order.index(how)
+
+
+def load(model, rid, vram="auto", p=None):
     # A video model is named by the pipeline class to load it as, the others by their family. A model placed for another
-    # mode is loaded again, so a lower mode chosen after running out of memory takes effect.
+    # mode is loaded again, so a lower mode chosen after running out of memory takes effect. So is a video model placed
+    # for a run that needed less than the run `p` does; one placed more frugally than `p` needs is kept, so that runs of
+    # different sizes do not load it again each time.
     video = "cls" in model
     key = (model["path"], model["cls"] if video else model["architecture"], vram)
-    if loaded.key == key:
+    if loaded.key == key and (not video or frugal_enough(loaded.placed, plan_video(loaded.pipe, vram, p)[0])):
         return loaded.pipe
     send({"id": rid, "event": "progress", "phase": "load"})
     unload()
     task = None if video else TASK_MODELS.get(model["architecture"])
     try:
-        pipe = load_video(model, vram) if video else task(model) if task else load_pipeline(model, vram)
+        pipe = load_video(model, vram, p) if video else task(model) if task else load_pipeline(model, vram)
     except torch.cuda.OutOfMemoryError:
         raise
     except (OSError, ValueError, KeyError, RuntimeError) as error:
@@ -570,9 +654,17 @@ def pixels(frame):
 
 def generate_video(rid, p):
     model = p["model"]
-    pipe = load(model, rid, p.get("vram", "auto"))
+    pipe = load(model, rid, p.get("vram", "auto"), p)
     if running["cancel"]:
         raise Cancelled()
+    # Set for each run, as the pipeline stays loaded for runs of other sizes and lengths.
+    tile = decode_tile(pipe, p)
+    if tile:
+        latent = tile // pipe.vae.spatial_compression_ratio
+        pipe.vae.enable_tiling(
+            tile_sample_min_height=tile, tile_sample_min_width=tile, tile_latent_min_height=latent, tile_latent_min_width=latent
+        )
+        print(f"decoding in {tile}×{tile} tiles", file=sys.stderr)
     pipe.set_progress_bar_config(disable=True)
     seed = p["seed"] if isinstance(p.get("seed"), int) and p["seed"] >= 0 else random.randrange(2**32)
     frames, fps = p["frames"], p["fps"]
@@ -768,7 +860,8 @@ def made(task, rid, p):
         placed = {"data": {"placed": loaded.placed}} if loaded.placed else {}
         return {"error": {"code": "out_of_memory", "message": str(error).splitlines()[0], **placed}}
     except Failure as error:
-        return {"error": {"code": error.code, "message": str(error)}}
+        data = {"data": error.data} if error.data else {}
+        return {"error": {"code": error.code, "message": str(error), **data}}
     except Exception as error:  # noqa: BLE001 - whatever failed, the caller is waiting for this request's answer
         traceback.print_exc()
         return {"error": {"code": "error", "message": f"{type(error).__name__}: {error}"}}

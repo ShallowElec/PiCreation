@@ -164,11 +164,21 @@ const RULE_OUT: Record<string, PluginFix> = {
 }
 
 /**
- * A server error as the run fails with it: in words for the user, with its code, and when the GPU ran out of memory
- * with the `vram` mode that rules out how the server had `placed` the model as its fix. A mode that would place it the
- * same way would load it again only to run out of memory again. The app adds its own fixes, such as a smaller size.
+ * A server error, with its `data`, as the run fails with it: in words for the user, with its code, and when the GPU ran
+ * out of memory with the `vram` mode that rules out how the server had `placed` the model as its fix. A mode that would
+ * place it the same way would load it again only to run out of memory again. A video the server refused as too large
+ * for the GPU however placed fails as out of memory too, without a mode to try, so that the app offers its own fixes:
+ * a smaller size, a shorter video.
  */
-export function runError(code: string, message: string, placed: unknown): RunError {
+export function runError(code: string, message: string, data: Record<string, unknown>): RunError {
+  if (code === 'too_large') {
+    // To the nearest GB, halves up, as the server's placement.gb says them in its own message.
+    const gb = (bytes: unknown) => Math.floor(Number(bytes) / 2 ** 30 + 0.5)
+    const run = `${Number(data['width'])}×${Number(data['height'])}、${Number(data['frames'])} 帧`
+    const words = `这个模型在 ${run}时需要约 ${gb(data['needed'])} GB 显存，这块显卡只有 ${gb(data['total'])} GB`
+    return Object.assign(new Error(words), { code: 'out_of_memory', fixes: [] })
+  }
+  const placed = data['placed']
   const fix = code === 'out_of_memory' && typeof placed === 'string' && Object.hasOwn(RULE_OUT, placed) ? RULE_OUT[placed] : undefined
   return Object.assign(new Error(explain(code, message)), { code, fixes: fix ? [fix] : [] })
 }

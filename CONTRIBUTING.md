@@ -22,7 +22,7 @@ Work however you like: by hand, with AI, or both. We ask for a few basics, and f
 
 ## Set up
 
-You need Node (the version in `.nvmrc`; the kernel needs at least that) and pnpm. Run `pnpm install`, then `pnpm dev` for the app. Run `pnpm check` before opening a PR, and `pnpm build && pnpm test:e2e` when you change the app; the video tests need FFmpeg 6 or later, with ffprobe, on PATH. Before a phase branch merges into `main`, the maintainers work through the [checkpoint form](.github/ISSUE_TEMPLATE/checkpoint.yml): what CI cannot cover, such as installers, real GPUs, other systems, a phone and review screenshots.
+You need Node (the version in `.nvmrc`; the kernel needs at least that), pnpm, and Python 3 on PATH as `python3` (`python` on Windows, where the Microsoft Store alias that only offers to install it is not enough): the unit tests run the diffusers plugin's Python tests with it, which need only its standard library. Run `pnpm install`, then `pnpm dev` for the app. Run `pnpm check` before opening a PR, and `pnpm build && pnpm test:e2e` when you change the app; the video tests need FFmpeg 6 or later, with ffprobe, on PATH. Before a phase branch merges into `main`, the maintainers work through the [checkpoint form](.github/ISSUE_TEMPLATE/checkpoint.yml): what CI cannot cover, such as installers, real GPUs, other systems, a phone and review screenshots.
 
 ## How a change gets in
 
