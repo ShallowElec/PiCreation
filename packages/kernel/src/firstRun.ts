@@ -16,12 +16,17 @@ export function cudaDevice(devices: readonly GpuDevice[]): GpuDevice | undefined
 }
 
 /**
+ * The share of the memory installed that the system reports at least. Linux's MemTotal leaves out what the firmware
+ * and the kernel keep (32 GB installed reports 31.1 GiB), and integrated graphics may keep a gigabyte or two more.
+ */
+const RAM_REPORTED = 0.9
+
+/**
  * Whether a plan fits `vramBytes` of video memory and `ramBytes` of system memory. A card sold as 12 GB reports a
- * little less (12 282 MiB), so each is taken to the nearest whole GiB.
+ * little less (12 282 MiB), so video memory is taken to the nearest whole GiB.
  */
 export function fits(plan: { vramGb: number; ramGb?: number }, vramBytes: number, ramBytes: number): boolean {
-  const gb = (bytes: number) => Math.round(bytes / 2 ** 30)
-  return plan.vramGb <= gb(vramBytes) && (plan.ramGb ?? 0) <= gb(ramBytes)
+  return plan.vramGb <= Math.round(vramBytes / 2 ** 30) && (plan.ramGb ?? 0) * 2 ** 30 * RAM_REPORTED <= ramBytes
 }
 
 /** Deep enough for ComfyUI's models/<kind>/<subfolder> and the Hugging Face cache's models--x/snapshots/<sha>/<part>. */

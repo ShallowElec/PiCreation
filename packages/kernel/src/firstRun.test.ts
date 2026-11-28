@@ -7,6 +7,7 @@ import { countModels, cudaDevice, fits } from './firstRun'
 
 const GiB = 2 ** 30
 const MiB = 2 ** 20
+const KiB = 2 ** 10
 
 const nvidia = (name: string, totalBytes: number, more: Partial<GpuDevice> = {}): GpuDevice => ({
   index: 0,
@@ -33,6 +34,7 @@ it.each<[string, { vramGb: number; ramGb?: number }, number, number, boolean]>([
   ['12 GB as the card reports it', { vramGb: 12 }, 12_282 * MiB, 16 * GiB, true],
   ['8 GB on a 6 GB card', { vramGb: 8 }, 6 * GiB, 16 * GiB, false],
   ['a plan that offloads, with enough system memory', { vramGb: 24, ramGb: 32 }, 24_564 * MiB, 31.9 * GiB, true],
+  ['a plan that offloads, on 32 GB as Linux reports it', { vramGb: 24, ramGb: 32 }, 24_564 * MiB, 32_650_936 * KiB, true],
   ['a plan that offloads, short of system memory', { vramGb: 24, ramGb: 32 }, 24 * GiB, 16 * GiB, false],
 ])('a plan fits %s only with the memory it needs', (_, plan, vram, ram, fit) => {
   expect(fits(plan, vram, ram)).toBe(fit)
