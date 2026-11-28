@@ -39,7 +39,12 @@ it("a plugin's section follows the app's, in a group of its own after the app's 
 })
 
 it.each<[string, string, string | null, Where]>([
-  ['an app section', '未安装运行环境：请在「设置 › 运行环境」中安装「Torch」', '设置 › 运行环境', { place: 'engines', section: 'components' }],
+  [
+    'an app section',
+    '未安装运行环境：请在「设置 › 运行环境」中安装「Torch」',
+    '设置 › 运行环境',
+    { place: 'engines', section: 'components' },
+  ],
   ['a section of another place', '下载失败，可在「设置 › 下载」中重试', '设置 › 下载', { place: 'models', section: 'downloads' }],
   ['a plugin’s section', '令牌见「设置 › sync」', '设置 › sync', { place: 'settings', section: 'test.notes.sync' }],
   ['no section, which stays text', '请在「设置 › 显卡」中查看', null, CANVAS],
