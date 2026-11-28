@@ -55,4 +55,27 @@ describe('libraryModels', () => {
       { id: 'cloud:keyed:clip-maker', state: 'ready', kind: 'video', source: 'cloud' },
     ])
   })
+
+  it('offers a part a model lacks only from the backends that run it, and none once the person calls it a LoRA', () => {
+    const flux: ModelEntry = { ...lora, id: 'sha256:bb', path: '/data/models/flux.safetensors', kind: 'model', architecture: 'flux' }
+    const vae = { id: 'ae', kind: 'vae' as const, name: 'AE', state: 'available' as const }
+    const local: BackendModel = { id: 'flux', name: 'Flux', backend: 'local', tiers: [], capabilities: [], file: flux.path }
+    const lacking: Holdings = {
+      ...holdings,
+      entries: [flux],
+      about: () => ({ lacks: ['vae'] }),
+      info: { ...holdings.info, models: [local], backends: [backend('local'), backend('other')] },
+      libraries: [
+        ['local', { items: [vae] }],
+        ['other', { items: [{ ...vae, id: 'sd-vae' }] }],
+      ],
+      incoming: [],
+      updates: {},
+    }
+    expect(libraryModels(lacking)[0]).toMatchObject({
+      state: 'partial',
+      missing: [{ kind: 'vae', offers: [{ backend: 'local', item: 'ae' }] }],
+    })
+    expect(libraryModels({ ...lacking, entries: [{ ...flux, kind: 'lora' }] })[0]).toMatchObject({ state: 'ready' })
+  })
 })

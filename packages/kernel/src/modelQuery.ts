@@ -60,19 +60,26 @@ export function libraryModels(h: Holdings): LibraryModel[] {
   // names another family: a VAE's family is known only where a plugin or the person said it.
   const holds = (part: Part, family: string | undefined) =>
     h.entries.some((e) => e.kind === part && (part === 'text-encoder' || !e.architecture || e.architecture === family))
-  const offers = (part: Part): MissingPart['offers'] =>
-    h.libraries.flatMap(([backend, state]) =>
-      state.items
-        .filter((i) => i.kind === part && i.state === 'available')
-        .map((i) => ({ backend, item: i.id, name: i.name, ...(i.size === undefined ? {} : { size: i.size }) })),
-    )
+  // Only the backends that run the model: another's part may not load with it. Which family a part is for, a backend's
+  // library does not say.
+  const offers = (part: Part, runsOn: string[]): MissingPart['offers'] =>
+    h.libraries
+      .filter(([backend]) => runsOn.includes(backend))
+      .flatMap(([backend, state]) =>
+        state.items
+          .filter((i) => i.kind === part && i.state === 'available')
+          .map((i) => ({ backend, item: i.id, name: i.name, ...(i.size === undefined ? {} : { size: i.size }) })),
+      )
   const downloading = new Map(h.incoming.map((d) => [d.path, d]))
 
   const local = h.entries.map((entry): LibraryModel => {
     const about = h.about(entry.id)
     const locations = [entry.path, ...entry.copies]
     const download = locations.map((l) => downloading.get(l)).find((d) => d !== undefined)
-    const missing = (about.lacks ?? []).filter((p) => !holds(p, entry.architecture)).map((kind) => ({ kind, offers: offers(kind) }))
+    const offered = offering(locations)
+    // What a file holds says nothing once the person called it a LoRA or a ControlNet.
+    const lacks = entry.kind === 'model' || entry.kind === 'video' ? (about.lacks ?? []) : []
+    const missing = lacks.filter((p) => !holds(p, entry.architecture)).map((kind) => ({ kind, offers: offers(kind, offered.runsOn) }))
     const update = h.updates[entry.id]
     const state: ModelState = download
       ? 'downloading'
@@ -92,7 +99,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       source: entry.downloaded ? 'downloaded' : entry.source.tool ? 'shared' : 'imported',
       locations,
       size: entry.size,
-      ...offering(locations),
+      ...offered,
       ...(missing.length ? { missing } : {}),
       ...(download ? { progress: { bytes: download.bytes, ...(download.size === undefined ? {} : { size: download.size }) } } : {}),
       ...(update ? { update } : {}),

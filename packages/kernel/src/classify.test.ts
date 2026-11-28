@@ -183,4 +183,14 @@ describe('classifyFolder', () => {
       architecture: 'wan-vace',
     })
   })
+
+  it('says nothing of what a model of a plugin’s family lacks, whose parts the app does not know where to look for', async () => {
+    const families = familyOrder([{ id: 'moss', name: 'MOSS', kind: 'image', diffusersClass: 'Moss', signature: ['moss_blocks'] }])
+    const file = await safetensors('moss.safetensors', ['moss_blocks.0.weight'])
+    expect(await classifyFile(file, [], families)).toEqual({ kind: 'model', architecture: 'moss', format: 'safetensors' })
+    expect(await classifyFolder(await diffusers('MossPipeline'), ['model_index.json'], [], families)).toEqual({
+      kind: 'model',
+      architecture: 'moss',
+    })
+  })
 })

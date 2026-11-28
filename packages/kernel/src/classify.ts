@@ -129,8 +129,13 @@ const BUNDLED: { part: Part; tensors: string[]; folders: string[] }[] = [
   },
 ]
 
-/** The parts none of `names` starts as. */
-function lacking(names: string[], where: 'tensors' | 'folders'): { lacks?: Part[] } {
+/**
+ * The parts none of `names` starts as, for a model of `family`; undefined when metadata named the family, which is
+ * always one of the table's. Only the table's families are known to keep their parts where BUNDLED says: a contributed
+ * one may keep them elsewhere or need none, so nothing is said of what it lacks.
+ */
+function lacking(names: string[], where: 'tensors' | 'folders', family: Family | undefined): { lacks?: Part[] } {
+  if (family && !TABLE.includes(family)) return {}
   const lacks = BUNDLED.filter((b) => !names.some((n) => b[where].some((prefix) => n.startsWith(prefix)))).map((b) => b.part)
   return lacks.length ? { lacks } : {}
 }
@@ -229,7 +234,7 @@ function byTable(names: string[], metadata: Record<string, string>, families: Fa
     (a) => (a.any && hasAny(names, a.any)) || (a.only && names.length > 0 && names.every((n) => a.only!.includes(n))),
   )
   if (addOn) return { kind: addOn.kind, ...of(addOn.kind === 'upscaler' ? undefined : (addOn.architecture ?? family)) }
-  if (family) return { kind: matched ? kindOf(matched) : 'model', architecture: family, ...lacking(names, 'tensors') }
+  if (family) return { kind: matched ? kindOf(matched) : 'model', architecture: family, ...lacking(names, 'tensors', matched) }
   const part = PARTS.find((p) => hasAny(names, p.any))
   return part ? { kind: part.kind, ...of(part.architecture) } : { kind: 'other' }
 }
@@ -252,7 +257,7 @@ export async function classifyFolder(
   const index = await readStart(join(dir, 'model_index.json'), MAX_INDEX)
   const name = /"_class_name"\s*:\s*"([^"]+)"/.exec(index)?.[1] ?? ''
   const family = families.find((f) => f.diffusersClass && name.startsWith(f.diffusersClass))
-  return { ...(family ? { kind: kindOf(family), architecture: family.id } : { kind: 'model' }), ...lacking(names, 'folders') }
+  return family ? { kind: kindOf(family), architecture: family.id, ...lacking(names, 'folders', family) } : { kind: 'model' }
 }
 
 /** What the model file at `path` is; null when it is not a model file the library lists. */
