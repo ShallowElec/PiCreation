@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { KINDS, when, type Contributes, type Kind } from '@picreation/plugin-api'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { chordOf, CONTEXT_PRIORITY, holderOf, keymapOf, matchKey, withKeys, type KeyBinding } from './keymap'
+import { EVERY_CONTEXT } from './registry'
+
+// The registry's store reads the page's window and location at import, which unit tests do not have.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+})
 
 type KeyEvent = Parameters<typeof matchKey>[0]
 
@@ -165,9 +172,11 @@ describe('changing a chord', () => {
   it.each<[string, string, string, string | undefined]>([
     ['another command’s in the same mode', 'minimap', 'N', '下一组'],
     ['another command’s however its modifiers are ordered and cased', 'tidy', 'Mod+Shift+g', '取消编组'],
+    ['a selection command’s, as the selection comes with the canvas', 'minimap', 'L', '喜欢所选图片'],
+    ['a canvas command’s, which the selection would take', 'like', 'N', '下一组'],
     ['none for a chord only another mode uses', 'like', 'ArrowRight', undefined],
     ['none for the command’s own chord', 'minimap', 'M', undefined],
   ])('a chord a command would take is held by %s', (_, command, chord, holder) => {
-    expect(holderOf(APP_KEYS, command, chord)?.label).toBe(holder)
+    expect(holderOf(APP_KEYS, command, chord, EVERY_CONTEXT)?.label).toBe(holder)
   })
 })

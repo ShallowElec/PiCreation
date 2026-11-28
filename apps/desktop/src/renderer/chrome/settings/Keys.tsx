@@ -3,7 +3,7 @@ import * as act from '../../actions'
 import { IconButton, Pencil } from '../../icons'
 import { chordOf, chordText, holderOf, numbered, type KeyBinding } from '../../keymap'
 import { MOD } from '../../labels'
-import { useKeymap } from '../../registry'
+import { EVERY_CONTEXT, useKeymap } from '../../registry'
 import { holds, useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
 import { Group, Row } from './primitives'
@@ -55,7 +55,7 @@ const CLIPBOARD = ['Mod+C', 'Mod+X', 'Mod+V']
  */
 function refusal(keymap: readonly KeyBinding[], command: string, chord: string): string | undefined {
   if (CLIPBOARD.includes(chord)) return `${chordText(chord)} 用于剪贴板，请换一个`
-  const holder = holderOf(keymap, command, chord)
+  const holder = holderOf(keymap, command, chord, EVERY_CONTEXT)
   return holder && `${chordText(chord)} 已用于「${holder.label}」，请换一个`
 }
 

@@ -37,7 +37,7 @@ import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { chordText } from '../keymap'
 import { costText, MOD } from '../labels'
-import { useKeymap, useMenu } from '../registry'
+import { useKeymap, useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { useToasts } from '../toast'
 import { Stat } from '../ui/labels'
@@ -438,15 +438,6 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
       )}
     </Flyout>
   )
-}
-
-/** The shortcut of one of the app's commands as its hints write it, from the key table; empty if it has none. */
-function useKeyOf(store: Store): (command: AppCommand) => string {
-  const keymap = useKeymap(store)
-  return (command) => {
-    const chord = keymap.find((b) => b.plugin === APP && b.command === command)?.keys[0]
-    return chord ? chordText(chord) : ''
-  }
 }
 
 /**

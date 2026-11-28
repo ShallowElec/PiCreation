@@ -165,19 +165,23 @@ function sameChord(a: string, b: string): boolean {
   return x.mod === y.mod && x.shift === y.shift && x.alt === y.alt && x.key.toLowerCase() === y.key.toLowerCase()
 }
 
-/** The modes a binding's `when` names; none means it holds in every mode. */
-const modesOf = (b: KeyBinding) => when(b.when).keys.filter((k) => k in CONTEXT_PRIORITY)
-
 /**
- * The binding that already holds `chord` where `command` would take it: one of another command with the chord in a
- * mode the command's bindings share, or in every mode. A chord bound in modes apart is no conflict, as the selection
- * and the review give L to different commands; between such the narrower mode wins (`matchKey`).
+ * The binding that already holds `chord` where `command` would take it: one of another command with the chord whose
+ * `when` holds in one of `contexts` together with one of the command's. Modes the page is in together, such as the
+ * canvas and the selection, overlap, since there the narrower one's binding takes the chord from the other (`matchKey`);
+ * modes the page is never in together, as the selection and the review that give L to different commands, do not.
  */
-export function holderOf(keymap: readonly KeyBinding[], command: string, chord: string): KeyBinding | undefined {
-  const modes = new Set(keymap.filter((b) => b.command === command).flatMap(modesOf))
-  return keymap.find((b) => {
-    if (b.command === command || !b.keys.some((k) => sameChord(k, chord))) return false
-    const theirs = modesOf(b)
-    return !modes.size || !theirs.length || theirs.some((m) => modes.has(m))
-  })
+export function holderOf(
+  keymap: readonly KeyBinding[],
+  command: string,
+  chord: string,
+  contexts: readonly WhenContext[],
+): KeyBinding | undefined {
+  const own = keymap.filter((b) => b.command === command).map((b) => when(b.when))
+  return keymap.find(
+    (b) =>
+      b.command !== command &&
+      b.keys.some((k) => sameChord(k, chord)) &&
+      contexts.some((c) => when(b.when).test(c) && own.some((o) => o.test(c))),
+  )
 }

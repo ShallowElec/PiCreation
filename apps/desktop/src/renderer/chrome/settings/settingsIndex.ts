@@ -4,7 +4,7 @@
  * so the page, the search and the 已修改 filter cannot say different things. Search also finds the sections of every
  * place, by more words than their names, and each plugin's settings and credentials, which open the plugin.
  */
-import type { AgentPreferences, AnimationId, Preferences } from '@picreation/kernel/shared/api'
+import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@picreation/kernel/shared/api'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import * as act from '../../actions'
@@ -17,6 +17,8 @@ export interface SettingDef {
   note?: string
   /** Other words it is looked for by. */
   synonyms?: readonly string[]
+  /** The names of what the plugins bring to it, such as the mirrors, which it is looked for by too. */
+  names?(state: State): readonly string[]
   /** Whether it differs from its default; absent where the default is the machine's, as a folder's is. */
   modified?(state: State): boolean
   reset?(store: Store): void
@@ -56,6 +58,12 @@ function net(...keys: (keyof NetSettings)[]): Pick<SettingDef, 'modified' | 'res
 }
 
 const NEW = defaultSettings([])
+
+/** The names of the plugins turned on that bring a contribution of `kind`. */
+const bringing = (s: State, kind: Contribution['kind']): string[] =>
+  s.plugins.plugins.filter((p) => s.contributions.entries.some((e) => e.kind === kind && e.enabled && e.plugin === p.id)).map((p) => p.name)
+
+const agentProviders = (s: State) => s.agent?.providers ?? []
 
 const ANIMATIONS: [AnimationId, string, string][] = [
   ['glide', '镜头移动', '缩放、定位以及打开或收起图片时，镜头平滑过渡。'],
@@ -115,7 +123,7 @@ export const SETTINGS = {
   minimap: {
     section: 'canvas',
     label: '小地图',
-    note: '右下角整个画布的缩略图：拖动视口框平移，点击即可定位，按 M 展开或收起。选自动时，画布内容缩到一半仍超出窗口才展开。',
+    note: '右下角整个画布的缩略图：拖动视口框平移，点击即可定位，用角上的按钮或快捷键展开或收起。选自动时，画布内容缩到一半仍超出窗口才展开。',
     synonyms: ['缩略图', '导航'],
     ...preference('minimap'),
   },
@@ -177,7 +185,8 @@ export const SETTINGS = {
   mirrors: {
     section: 'network',
     label: '镜像',
-    synonyms: ['镜像站', 'hf-mirror', 'ModelScope', 'PyPI', '下载源', '来源'],
+    synonyms: ['镜像站', '下载源', '来源'],
+    names: (s) => [...bringing(s, 'mirrors'), ...s.downloads.upstreams.flatMap((u) => [u.name, ...u.sources.map((x) => x.name)])],
     ...net('mirrors', 'picks'),
   },
   // A model belongs to its provider, so the provider goes back with its model.
@@ -186,9 +195,16 @@ export const SETTINGS = {
     label: '提供方',
     note: '选自动时，使用第一个已登录的提供方。',
     synonyms: ['Agent', '登录'],
+    names: (s) => agentProviders(s).map((p) => p.name),
     ...agent('provider', 'model'),
   },
-  agentModel: { section: 'agent', label: '模型', synonyms: ['Agent', 'Claude', '对话模型'], ...agent('model') },
+  agentModel: {
+    section: 'agent',
+    label: '模型',
+    synonyms: ['Agent', '对话模型'],
+    names: (s) => agentProviders(s).flatMap((p) => [p.name, ...p.models]),
+    ...agent('model'),
+  },
   effort: {
     section: 'agent',
     label: '思考强度',
@@ -211,13 +227,28 @@ export type SettingId = keyof typeof SETTINGS
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
-  sites: ['令牌', 'token', 'Hugging Face', 'Civitai', 'ModelScope', '登录'],
-  engine: ['后端', 'ComfyUI', 'A1111', 'WebUI', 'Diffusers', 'MOSS', 'sd.cpp', '预算', '花费', '余额'],
-  components: ['Python', 'CUDA', 'FFmpeg', 'uv', '显卡', 'GPU'],
+  sites: ['令牌', 'token', '登录'],
+  engine: ['后端', '预算', '花费', '余额'],
+  components: ['显卡', 'GPU'],
   plugins: ['API 密钥', '密钥', 'key', '云端平台', '安装', '停用'],
-  'external-agents': ['MCP', '令牌', 'Claude Code', 'SKILL.md'],
+  'external-agents': ['MCP', '令牌', 'SKILL.md'],
   general: ['远程访问', '配对码', '手机', '版本', '关于', '存储'],
   keys: ['快捷键', '按键', '键盘'],
+}
+
+/**
+ * The names of what the plugins bring to a section, which find it too: the sites, the backends and their engines, the
+ * other tools whose model folders are shared, the runtimes.
+ */
+const SECTION_NAMES: Readonly<Record<string, (state: State) => readonly string[]>> = {
+  sites: (s) => bringing(s, 'sites'),
+  engine: (s) => [
+    ...bringing(s, 'backends'),
+    ...s.backend.backends.map((b) => b.name),
+    ...(s.backend.library?.items ?? []).filter((i) => i.kind === 'engine').map((i) => i.name),
+  ],
+  models: (s) => s.contributions.entries.flatMap((e) => (e.kind === 'toolFolders' && e.enabled ? [e.data.name, e.data.tool] : [])),
+  components: (s) => s.components.map((c) => c.name),
 }
 
 /** A search's result: what it is, and where choosing it goes. `at` names its section, its plugin, or another place. */
@@ -254,12 +285,17 @@ export function search(query: string, state: State, sections: readonly Section[]
   const found: [Hit, (string | undefined)[]][] = [
     ...Object.entries(SETTINGS as Record<string, SettingDef>).flatMap(([id, d]): [Hit, (string | undefined)[]][] =>
       byId.has(d.section)
-        ? [[{ key: id, label: d.label, at: at(d.section), where: { ...placeAt(d.section), setting: id } }, [d.note, ...(d.synonyms ?? [])]]]
+        ? [
+            [
+              { key: id, label: d.label, at: at(d.section), where: { ...placeAt(d.section), setting: id } },
+              [d.note, ...(d.synonyms ?? []), ...(d.names?.(state) ?? [])],
+            ],
+          ]
         : [],
     ),
     ...sections.map((s): [Hit, (string | undefined)[]] => [
       { key: `section:${s.id}`, label: s.name, at: at(s.id), where: placeAt(s.id) },
-      [s.intro, ...(SECTION_WORDS[s.id] ?? [])],
+      [s.intro, ...(SECTION_WORDS[s.id] ?? []), ...(SECTION_NAMES[s.id]?.(state) ?? [])],
     ]),
     ...(byId.has('plugins') ? state.plugins.plugins : []).flatMap((p) =>
       [...p.settings, ...p.credentials].map((f): [Hit, (string | undefined)[]] => [

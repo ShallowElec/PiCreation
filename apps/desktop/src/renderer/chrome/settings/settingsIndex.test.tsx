@@ -29,6 +29,18 @@ const FLUX: Partial<PluginInfo> = {
   settings: [],
   credentials: [{ plugin: 'acme.flux', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }],
 }
+/** A plugin that brings a backend, whose name finds the section that holds the backends. */
+const NEBULA: Partial<PluginInfo> = { id: 'acme.nebula', name: 'Nebula 引擎', settings: [], credentials: [] }
+/** An upstream with a mirror, as a mirrors plugin's rules make the kernel report it. */
+const UPSTREAM = {
+  id: 'acme-hub',
+  name: 'Acme Hub',
+  current: 'origin',
+  sources: [
+    { id: 'origin', name: 'Acme Hub' },
+    { id: 'far', name: 'far-mirror' },
+  ],
+}
 
 function storeWith(
   changes: { preferences?: Partial<Preferences>; settings?: Partial<Settings>; net?: Partial<NetSettings> } = {},
@@ -36,21 +48,40 @@ function storeWith(
 ) {
   const session = {
     runs: [],
-    contributions: { entries: [] },
+    contributions: {
+      entries: [
+        {
+          plugin: 'acme.nebula',
+          version: '1.0.0',
+          enabled: true,
+          builtIn: false,
+          kind: 'backends',
+          id: 'nebula',
+          data: { name: 'Nebula' },
+        },
+      ],
+    },
+    backend: { backends: [] },
+    components: [],
     principal: { scopes },
     app: { version: '1.0.0' },
     preferences: { ...defaultPreferences('1.0.0'), ...changes.preferences },
     settings: { ...defaultSettings([]), ...changes.settings },
-    downloads: { downloads: [], net: { ...DEFAULT_NET, ...changes.net }, upstreams: [] },
-    plugins: { plugins: [FLUX], problems: [], allowsUnlisted: false },
+    downloads: { downloads: [], net: { ...DEFAULT_NET, ...changes.net }, upstreams: [UPSTREAM] },
+    plugins: { plugins: [FLUX, NEBULA], problems: [], allowsUnlisted: false },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
 it.each<[string, string, string, Where]>([
   ['a setting in another section, by a word of its own', '滚轮', '画布与输入', { place: 'settings', section: 'canvas', setting: 'wheel' }],
-  ['a setting by another word for it', 'hf-mirror', '网络', { place: 'settings', section: 'network', setting: 'mirrors' }],
-  ['what moved to another place, by an engine it holds', 'comfyui', '引擎与平台', { place: 'engines', section: 'engine' }],
+  [
+    'a setting by the name of a mirror a plugin brings',
+    'far-mirror',
+    '网络',
+    { place: 'settings', section: 'network', setting: 'mirrors' },
+  ],
+  ['what moved to another place, by a backend plugin it holds', 'nebula', '引擎与平台', { place: 'engines', section: 'engine' }],
   [
     'a plugin’s own credential, which opens the plugin',
     'API 密钥',

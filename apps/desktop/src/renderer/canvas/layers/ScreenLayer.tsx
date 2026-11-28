@@ -114,6 +114,7 @@ export function ScreenLayer({
         {comparing && <CompareView store={store} ids={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
         {reviewing.review && (
           <ReviewView
+            store={store}
             review={reviewing.review}
             pictures={reviewing.pictures}
             commands={reviewing.commands}
