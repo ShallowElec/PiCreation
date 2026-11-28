@@ -3541,10 +3541,6 @@ input.frame-name {
   padding: 8px 10px 8px 16px;
 }
 
-.selection-bar .bar-actions {
-  gap: 2px;
-}
-
 /* ---- minimap ---- */
 
 /* The marks of world layers that failed, on screen whatever the camera does. */
