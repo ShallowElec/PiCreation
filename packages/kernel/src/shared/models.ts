@@ -40,6 +40,8 @@ export interface ModelFolder {
   own?: boolean
   /** The tool the folder belongs to, when it is another tool's models folder. */
   tool?: string
+  /** Downloads went here before they were moved to the app's own folder of now. */
+  former?: true
   /** How many models it holds; absent until it was first looked through. */
   count?: number
   /** Why it cannot be used now, e.g. it is gone. */

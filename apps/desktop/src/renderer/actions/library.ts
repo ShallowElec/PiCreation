@@ -3,7 +3,7 @@ import type { ComponentId, ModelCard } from '@picreation/plugin-api'
 import type { EnvInfo, LibraryMethod } from '@picreation/kernel/shared/api'
 import type { ModelSearch, ModelType, NetSettings } from '@picreation/kernel/shared/models'
 import { api } from '../bridge'
-import { pickPaths } from '../shell'
+import { pickPath, pickPaths } from '../shell'
 import { failed } from './commands'
 
 /**
@@ -30,6 +30,17 @@ export const models = {
     if (paths.length) await api.importModels(paths).catch(failed)
   },
   forget: (path: string) => api.forgetModels(path).catch(failed),
+  /** Asks for the folder new downloads go to and sends them there; returns it, or null when cancelled or refused. */
+  downloadInto: async (): Promise<string | null> => {
+    try {
+      const dir = await pickPath('folder', '新下载的模型放在哪里')
+      if (dir) await api.setDownloadFolder(dir)
+      return dir
+    } catch (error) {
+      failed(error)
+      return null
+    }
+  },
   /** Deletes the files in the app's own folder; those elsewhere only with `files`, else they are no longer listed. */
   remove: (ids: string[], files: boolean) => api.removeModels(ids, { files }).catch(failed),
   /** Moves models into `folder`, the app's own or one imported (`state.models.folders`). */

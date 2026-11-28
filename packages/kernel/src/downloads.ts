@@ -107,6 +107,8 @@ export interface QueueEvents {
   changed(downloads: DownloadInfo[]): void
   /** A download is done; the queue moves on once this settles. `served` is unset when the file was there already. */
   finished(download: Wanted, served?: Served): Promise<void>
+  /** Why nothing can go to `file` now, as the user reads it, which fails its download before anything is fetched. */
+  blocked?(file: string): Promise<string | undefined>
   /** The queue could not be saved, or a stopped download's part file deleted. */
   error(message: string): void
 }
@@ -548,6 +550,8 @@ export class Downloads {
       this.#changed(false)
     }
     try {
+      const blocked = await this.#events.blocked?.(item.file)
+      if (blocked) throw new Error(blocked)
       let served: Served | undefined
       if (await this.#there(item, verifying)) item.found = true
       else {

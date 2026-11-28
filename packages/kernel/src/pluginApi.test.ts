@@ -325,7 +325,7 @@ describe('context.ask at the facade', () => {
 
 describe('context.net at the facade', () => {
   const R = '理由'
-  const library = { dir: '/models' } as ModelLibrary
+  const library = { dir: '/models', unreachable: async () => undefined } as unknown as ModelLibrary
   const FILE = { urls: ['https://hub.example/a.bin'] }
 
   it.each([
@@ -347,6 +347,18 @@ describe('context.net at the facade', () => {
     )
     expect(settled).toBe(outcome)
     expect(download.mock.calls.map(([request]) => request.target)).toEqual(outcome === 'done' ? [file] : [])
+  })
+
+  it('refuses a download into a folder of the library that is gone, saying why, before fetching anything', async () => {
+    const download = vi.fn()
+    const gone = { dir: '/models', unreachable: async () => '下载位置 /models 不存在' } as unknown as ModelLibrary
+    const api = pluginApi(services({ library: gone, net: { download } as unknown as PluginApiServices['net'] }))
+    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    await expect(api.call(hub, 'net.download', ['h', FILE, '/models/a.bin'])).rejects.toMatchObject({
+      code: 'refused',
+      message: '下载位置 /models 不存在',
+    })
+    expect(download).not.toHaveBeenCalled()
   })
 
   it('refuses a second download into a file that is downloading, since both would write its part file', async () => {
@@ -375,6 +387,8 @@ describe('context.net at the facade', () => {
     void api.call(from('test.a', hosts), 'net.download', ['h', FILE, '/models/a.bin'])
     void api.call(from('test.b', hosts), 'net.download', ['h', FILE, '/models/b.bin'])
     api.exited('test.a')
+    // The kernel checks the folder before it starts either.
+    await vi.waitFor(() => expect(signals).toHaveLength(2))
     expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
   })
 
