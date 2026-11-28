@@ -29,7 +29,7 @@ import { outsideDefinition } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, LibraryMethod, PipelineInfo, PluginSetting } from './shared/api'
 import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, entryFor, familyOf } from './shared/models'
+import { autoV2, cloudModelId, entryFor, familyOf } from './shared/models'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -418,18 +418,21 @@ export class Backends {
     return [...this.#libraries]
   }
 
-  /** The files on this machine `job` runs with: its model's, its LoRAs' and its VAE's, as the backend that owns its model names them. */
-  files(job: Job): string[] {
+  /**
+   * The models `job` runs with, as the backend that owns its model names them: the files on this machine of its model,
+   * its LoRAs and its VAE, and, of a platform, its model's id in the 模型库.
+   */
+  uses(job: Job): { files: string[]; ids: string[] } {
     const backend = this.#ownerOf(job.recipe.model)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
-    if (!catalog) return []
+    if (backend === undefined || !catalog) return { files: [], ids: [] }
     const r = job.recipe
-    const choices = [
-      catalog.models.find((c) => c.id === r.model),
-      ...r.loras.map((l) => catalog.loras.find((c) => c.id === l.id)),
-      catalog.vaes.find((c) => c.id === r.vae),
-    ]
-    return choices.flatMap((c) => (c?.file === undefined ? [] : [c.file]))
+    const model = catalog.models.find((c) => c.id === r.model)
+    const choices = [model, ...r.loras.map((l) => catalog.loras.find((c) => c.id === l.id)), catalog.vaes.find((c) => c.id === r.vae)]
+    return {
+      files: choices.flatMap((c) => (c?.file === undefined ? [] : [c.file])),
+      ids: catalog.cloud && model && model.file === undefined ? [cloudModelId(backend, model.id)] : [],
+    }
   }
 
   /** Acts on the active backend's library. */

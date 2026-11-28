@@ -163,6 +163,9 @@ export interface MissingPart {
   offers: { backend: string; item: string; name: string; size?: number }[]
 }
 
+/** The 模型库's id of model `model` of platform `backend`, which has no file to be known by. */
+export const cloudModelId = (backend: string, model: string) => `cloud:${backend}:${model}`
+
 /** One set of weights in the 模型库, wherever its copies are, or a model of a platform the person has a key for. */
 export interface LibraryModel {
   /** The library's id, `download:<path>` while it downloads, `cloud:<backend>:<model>` for a platform's model. */

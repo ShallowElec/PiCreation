@@ -127,8 +127,8 @@ export class ModelLibrary {
   /** What the index listed of families and tool folders when last read. */
   #families
   #declared
-  /** Files to open again: a plugin's rule may name what the app's table could not. */
-  readonly #reread = new Set<string>()
+  /** Files the next scan opens again: a plugin's rule may name what the app's table could not. */
+  #reread = new Set<string>()
   /** SHA-256 of files the queue checked as it downloaded them, so they need not be read again. */
   readonly #hashes = new Map<string, string>()
   /** Files that could not be read to hash this session. */
@@ -268,35 +268,48 @@ export class ModelLibrary {
 
   /**
    * Moves models into `folder`, the app's own or one used in place: each one's file or folder where it is used from,
-   * keeping its name and what the library knows of it. A name already taken there is refused before anything moves.
+   * keeping its name and what the library knows of it. A name already taken there, or taken by two of the models, is
+   * refused before anything moves; nothing moved is ever put over another file.
    */
   async move(ids: string[], folder: string): Promise<void> {
     const imported = this.#saved.imports.some((i) => i.path === folder)
     if ((folder !== this.dir && !imported) || !(await stat(folder).catch(() => null))?.isDirectory())
       throw new KernelError('refused', '只能移到模型库的文件夹里')
-    const moves = ids.map((id) => this.#entry(id)).map((e) => ({ from: e.path, to: join(folder, basename(e.path)) }))
-    for (const { from, to } of moves) {
-      if (from !== to && (await stat(to).catch(() => null))) throw new KernelError('conflict', `${folder} 里已经有 ${basename(to)}`)
+    const moves = [...new Set(ids)]
+      .map((id) => this.#entry(id))
+      .map((e) => ({ from: e.path, to: join(folder, basename(e.path)) }))
+      .filter(({ from, to }) => from !== to)
+    const taken = new Set<string>()
+    for (const { to } of moves) {
+      // Two models of one name, such as model.safetensors of two folders, would end as one file.
+      if (taken.has(to)) throw new KernelError('conflict', `有多个模型都叫 ${basename(to)}，不能移到同一个文件夹`)
+      taken.add(to)
+      if (await stat(to).catch(() => null)) throw new KernelError('conflict', `${folder} 里已经有 ${basename(to)}`)
     }
-    for (const { from, to } of moves) {
-      if (from === to) continue
-      await rename(from, to).catch(async (error: unknown) => {
-        // Another disk: rename cannot move across one, so the bytes are copied, keeping the times the library knows them by.
-        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
-        await cp(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false })
-        await rm(from, { recursive: true, force: true })
-      })
-      // A single file imported on its own is now in a library folder, which lists it.
-      this.#saved.imports = this.#saved.imports.filter((i) => i.path !== from)
-      for (const record of [this.#saved.known, this.#saved.told, this.#saved.sources, this.#saved.cards, this.#saved.marks]) {
-        const kept = record[from]
-        if (kept === undefined) continue
-        ;(record as Record<string, unknown>)[to] = kept
-        delete record[from]
+    try {
+      for (const { from, to } of moves) {
+        // rename puts a file over one of the same name, which may have come since the check above.
+        if (await stat(to).catch(() => null)) throw new KernelError('conflict', `${folder} 里已经有 ${basename(to)}`)
+        await rename(from, to).catch(async (error: unknown) => {
+          // Another disk: rename cannot move across one, so the bytes are copied, keeping the times the library knows them by.
+          if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+          await cp(from, to, { recursive: true, preserveTimestamps: true, errorOnExist: true, force: false })
+          await rm(from, { recursive: true, force: true })
+        })
+        // A single file imported on its own is now in a library folder, which lists it.
+        this.#saved.imports = this.#saved.imports.filter((i) => i.path !== from)
+        for (const record of [this.#saved.known, this.#saved.told, this.#saved.sources, this.#saved.cards, this.#saved.marks]) {
+          const kept = record[from]
+          if (kept === undefined) continue
+          ;(record as Record<string, unknown>)[to] = kept
+          delete record[from]
+        }
       }
+    } finally {
+      // What did move keeps what the library knew of it, though a later one failed.
+      await this.#save()
+      await this.rescan()
     }
-    await this.#save()
-    await this.rescan()
   }
 
   /** Reads these models' files again for what they are, as after a plugin taught the library a new rule. */
@@ -340,11 +353,12 @@ export class ModelLibrary {
     this.#build()
   }
 
-  /** A run used these files; the models they are of were used now. */
-  async used(files: string[], at = Date.now()): Promise<void> {
+  /** A run used these files, and these models of no file, a platform's, by id; the models were used now. */
+  async used({ files, ids }: { files: string[]; ids: string[] }, at = Date.now()): Promise<void> {
     const entries = files.map((f) => entryFor(this.#entries, f)).filter((e) => e !== undefined)
-    if (!entries.length) return
-    for (const entry of entries) this.#mark(this.#keyOf(entry), { used: at })
+    const keys = [...entries.map((e) => this.#keyOf(e)), ...ids]
+    if (!keys.length) return
+    for (const key of keys) this.#mark(key, { used: at })
     await this.#save()
   }
 
@@ -493,6 +507,9 @@ export class ModelLibrary {
     this.#emit()
     // One list for the whole scan, though the index may change under it.
     const order = this.#families
+    // What is asked to be read again while this scan runs may be what it already passed, so it is left to the next.
+    const reread = this.#reread
+    this.#reread = new Set()
     try {
       if (tools) {
         const { places, profiles } = usualPlaces()
@@ -513,14 +530,14 @@ export class ModelLibrary {
       const families = createHash('sha256').update(JSON.stringify(order)).digest('hex')
       if (this.#saved.families !== families) {
         for (const [path, kept] of Object.entries(this.#saved.known))
-          if (kept.format === 'folder' || kept.format === 'safetensors') this.#reread.add(path)
+          if (kept.format === 'folder' || kept.format === 'safetensors') reread.add(path)
         this.#saved.families = families
       }
       const known: Record<string, Known> = {}
       for (const s of seen) {
         const kept = this.#saved.known[s.path]
         const same = kept && kept.size === s.size && kept.modified === s.modified
-        if (same && !this.#reread.has(s.path)) {
+        if (same && !reread.has(s.path)) {
           known[s.path] = kept
           continue
         }
@@ -530,10 +547,12 @@ export class ModelLibrary {
         const added = kept?.added ?? Date.now()
         known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}), added }
       }
-      this.#reread.clear()
       this.#saved.known = known
       this.#seen = seen.filter((s) => known[s.path])
       await this.#save()
+    } catch (error) {
+      for (const path of reread) this.#reread.add(path)
+      throw error
     } finally {
       this.#scanning = false
     }

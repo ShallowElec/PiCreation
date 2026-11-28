@@ -10,6 +10,7 @@ import type { Part } from './classify'
 import type { About } from './modelLibrary'
 import type { BackendInfo } from './shared/api'
 import {
+  cloudModelId,
   FACETS,
   type Facet,
   type LibraryModel,
@@ -121,7 +122,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
   const cloud = info.models
     .filter((m) => m.file === undefined && keyed.has(m.backend))
     .map((m): LibraryModel => {
-      const id = `cloud:${m.backend}:${m.id}`
+      const id = cloudModelId(m.backend, m.id)
       return {
         id,
         name: m.name,

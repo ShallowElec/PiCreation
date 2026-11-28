@@ -53,13 +53,14 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
       newRecipe: () => newPictureRecipe(parts.settings(), backends.info()),
       provenance: (job) => {
-        // Asked once for each request whose results are kept, which is when its models were used.
-        void parts.library
-          .used(backends.files(job))
-          .catch((error: unknown) => logs.add('kernel', 'warn', `could not record which models a run used: ${String(error)}`))
         const made = backends.provenance(job)
         return made && { app: version, ...made }
       },
+      // When a model was last used only sorts the 模型库, which a run must not fail over.
+      used: (job) =>
+        void parts.library
+          .used(backends.uses(job))
+          .catch((error: unknown) => logs.add('kernel', 'warn', `could not record which models a run used: ${String(error)}`)),
       pipeline: (job, assetPath) => backends.pipeline(job, assetPath),
       // A picture that was made, and maybe paid for, is kept without its recipe rather than lost; the log says why.
       embed: (file, mime, meta) =>

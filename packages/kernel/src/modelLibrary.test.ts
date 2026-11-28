@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Contributes, Manifest } from '@picreation/plugin-api'
@@ -7,12 +7,24 @@ import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
 import { createKernel, type Kernel } from './kernel'
 import { ModelLibrary } from './modelLibrary'
+import type * as Classify from './classify'
+
+/** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
+const reading = vi.hoisted(() => ({ wait: undefined as ((path: string) => Promise<void>) | undefined }))
+vi.mock('./classify', async (actual) => {
+  const real = await actual<typeof Classify>()
+  return {
+    ...real,
+    classifyFile: async (...args: Parameters<typeof real.classifyFile>) => (await reading.wait?.(args[0]), real.classifyFile(...args)),
+  }
+})
 
 let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-library-'))
 })
 afterEach(async () => {
+  reading.wait = undefined
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -214,10 +226,58 @@ describe('ModelLibrary', () => {
     const library = await open()
     await library.import([join(dir, 'mine')])
     await library.idle()
-    await library.used([copy], 1234)
+    await library.used({ files: [copy], ids: ['cloud:seedream:v4'] }, 1234)
     await library.close()
     const again = await open()
     expect(again.about(again.list()[0]!.id)).toMatchObject({ used: 1234 })
+    expect(again.about('cloud:seedream:v4')).toMatchObject({ used: 1234 })
+  })
+
+  it('reads a file again when asked to while a scan that already passed it is under way', async () => {
+    const file = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    await utimes(file, 1000, 1000)
+    const library = await open()
+    const id = library.list()[0]!.id
+    // The same size and time of change, so only reading it again tells it is no longer a LoRA.
+    await safetensors(file, ['aaaa_unet_input_blocks_1.aaaa_down.weight'])
+    await utimes(file, 1000, 1000)
+    await safetensors(join(dir, 'mine/grain.safetensors'), LORA, 'grain')
+    const passed = Promise.withResolvers<void>()
+    const go = Promise.withResolvers<void>()
+    reading.wait = async (path) => {
+      if (!path.endsWith('grain.safetensors')) return
+      passed.resolve()
+      await go.promise
+    }
+    const importing = library.import([join(dir, 'mine')])
+    await passed.promise
+    const refreshing = library.refresh([id])
+    go.resolve()
+    await Promise.all([importing, refreshing])
+    expect(library.list().find((e) => e.path === file)).toMatchObject({ kind: 'model', architecture: 'sd1' })
+  })
+
+  it('moves models with their cards and marks, refusing two of one name or a name the folder has', async () => {
+    const first = await safetensors(join(dir, 'data/models/a/model.safetensors'), LORA, 'a')
+    const second = await safetensors(join(dir, 'data/models/b/model.safetensors'), LORA, 'b')
+    await mkdir(join(dir, 'mine'))
+    const library = await open()
+    await library.import([join(dir, 'mine')])
+    await library.idle()
+    const id = (path: string) => library.list().find((e) => e.path === path)!.id
+    await library.register({ path: first, architecture: 'flux' })
+    await library.setCard(id(first), { name: 'Film' })
+    await library.favourite([id(first)], true)
+    await expect(library.move([id(first), id(second)], join(dir, 'mine'))).rejects.toMatchObject({ code: 'conflict' })
+    expect([await readFile(first, 'latin1'), await readFile(second, 'latin1')].map((b) => b.slice(-1))).toEqual(['a', 'b'])
+    await library.move([id(first), id(first)], join(dir, 'mine'))
+    await library.idle()
+    const moved = join(dir, 'mine/model.safetensors')
+    const entry = library.list().find((e) => e.path === moved)!
+    expect(entry).toMatchObject({ architecture: 'flux', card: { name: 'Film' } })
+    expect(library.about(entry.id)).toMatchObject({ favourite: true })
+    await expect(library.move([id(second)], join(dir, 'mine'))).rejects.toMatchObject({ code: 'conflict' })
+    expect((await readFile(moved, 'latin1')).slice(-1)).toBe('a')
   })
 
   it('takes what a plugin says a file is over what it worked out, and keeps it across restarts', async () => {
