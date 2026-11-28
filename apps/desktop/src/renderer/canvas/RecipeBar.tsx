@@ -8,7 +8,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -947,9 +947,22 @@ export function DraftBar({
       remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => x.from !== input.from) })),
     }
   })
+  const runnable = runnableModels(backend)
   // With no model that can run, a new picture would only fail, or never start: the bar says where to get one instead.
-  const none = runnableModels(backend).length === 0
+  // While the backends are starting that is not known yet, and a picture asked for meanwhile waits for its backend.
+  const none = !backend.starting && runnable.length === 0
   const make = () => !none && create(true, others)
+  // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
+  // after launch, gets the one a new picture would start on once one can; a model the person picked stays.
+  const given = useRef(draft.recipe.model)
+  const model = draft.recipe.model
+  const refill = runnable.length > 0 && model === given.current && !runnable.some((m) => m.id === model)
+  useEffect(() => {
+    if (!refill) return
+    const { model, tier } = act.newRecipe(store)
+    given.current = model
+    change((d) => ({ ...d, recipe: fitRecipe({ ...d.recipe, model, tier }, store.state.backend) }))
+  }, [refill, store, change])
   return (
     <Bar
       store={store}

@@ -491,6 +491,7 @@ export class Backends {
       settings: declared ? this.#settings(declared.plugin) : [],
       credentials: declared ? this.#credentials(declared.plugin).fields : [],
       ...(library ? { library } : {}),
+      ...(!this.#calls || starting ? { starting: true as const } : {}),
     }
   }
 

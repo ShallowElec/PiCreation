@@ -309,6 +309,8 @@ describe('newPictureRecipe', () => {
       models: [model('sketch', 'local'), model('cloud-a', 'cloud'), model('slow-a', 'starting'), model('paint', 'local')],
       backends: backends.map((b) => ({ ...b, offers: nothingOffered })),
     }) as unknown as BackendInfo
+  /** Before the active backend has reported: it offers nothing yet. */
+  const starting = { ...info(backend('local', false)), models: [], starting: true } as BackendInfo
   const all = info(backend('local', true), backend('cloud', true, 'API 密钥'), backend('starting', false))
   const settings = (model: string) => ({ model, tier: '', width: 1024, height: 768, count: 1 })
 
@@ -323,6 +325,7 @@ describe('newPictureRecipe', () => {
       'slow-a',
       '',
     ],
+    ['the user’s default while the backends are starting, as the run waits for them', starting, 'paint', 'paint'],
   ])('starts on %s', (_, offered, chosen, picked) => {
     expect(newPictureRecipe(settings(chosen), offered).model).toBe(picked)
   })

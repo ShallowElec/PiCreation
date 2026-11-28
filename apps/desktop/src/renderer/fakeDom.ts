@@ -70,6 +70,8 @@ class FakeNode {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
   setPointerCapture = () => undefined
+  // React focuses an element with `autoFocus` as it mounts, as a new picture's description is.
+  focus = () => undefined
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
     done(new Blob([], { type: 'image/png' }))
