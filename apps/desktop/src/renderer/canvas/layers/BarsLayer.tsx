@@ -111,7 +111,9 @@ export function BarsLayer({
     dock ? (
       createPortal(bar, dock)
     ) : (
+      // Keyed by what it holds: a bar for another picture is a new element to measure, as when Ctrl+D selects the variant.
       <RecipeAnchor
+        key={own ?? 'draft'}
         view={view}
         rect={rect}
         others={[...byId.values()].flatMap((i) => (i.node.id === own || hidden.has(i.node.id) ? [] : [i.rect]))}
@@ -187,7 +189,8 @@ const BAR_GAP = 12
 
 /**
  * Holds a recipe bar centred on picture `rect`, below it, or above it where below it would cover more of the `others`
- * (`barSide`). The bar is measured once laid out and again whenever its size changes, as when a detail tab unfolds.
+ * (`barSide`). The bar is measured once laid out and again whenever its size changes, as when a detail tab unfolds; an
+ * anchor holds one bar, its first child, for as long as it is mounted.
  */
 function RecipeAnchor({ view, rect, others, children }: { view: View; rect: Rect; others: Rect[]; children: ReactNode }) {
   const zoom = useView(view, (v) => v.camera.z)

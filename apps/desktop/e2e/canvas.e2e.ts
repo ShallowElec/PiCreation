@@ -174,6 +174,39 @@ test("a picture's bar is about as wide as the picture, and goes above it rather 
   }
 })
 
+test('the bar of a variant made with Ctrl+D goes above it when a picture sits close below the variant', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '灯塔')
+    await expect(node(window, '灯塔')).toBeVisible()
+    await window.keyboard.press('Escape')
+    // A variant goes to the right of its picture, 40 apart; this one goes close under where the variant will be, and
+    // clear of the bar under the first picture.
+    const [first, { z }] = [(await node(window, '灯塔').boundingBox())!, await cameraOf(window)]
+    const right = first.x + first.width + 40 * z
+    await window.mouse.dblclick(right + first.width / 2, first.y + first.height + 40 * z + first.height / 2)
+    await window.keyboard.type('港口')
+    await window.keyboard.press('Enter')
+    await expect(node(window, '港口')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    await node(window, '灯塔').click()
+    await expect(window.locator('.recipe-anchor[data-side="below"]')).toHaveCount(1)
+    // The selection moves to the variant without a press, so the bar shown is another picture's under the same anchor.
+    await window.keyboard.press('Control+d')
+    await expect(node(window, '灯塔')).toHaveCount(2)
+    await expect(window.locator('.recipe-anchor[data-side="above"]')).toHaveCount(1)
+    await expect
+      .poll(async () => {
+        const [b, other] = [await window.locator('.bar').boundingBox(), await node(window, '港口').boundingBox()]
+        return b && other && !overlap(b, other)
+      })
+      .toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 test("a line that runs under a picture's bar passes under it: its tag never covers the bar's chips", async () => {
   const app = await launch()
   try {
