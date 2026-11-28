@@ -481,6 +481,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         downloading.add(into)
         let told = -Infinity
         return transfer(id, handle, async (signal) => {
+          const blocked = await s.library.unreachable(into)
+          if (blocked) throw new PluginApiError('refused', blocked)
           await s.net.download({ ...request, target: into }, signal, ({ bytes, total }) => {
             const now = Date.now()
             // The last piece is told whatever the time, so a plugin showing it sees the whole file arrive.

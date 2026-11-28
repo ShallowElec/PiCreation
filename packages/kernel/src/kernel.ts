@@ -9,7 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { LoginProvider, LogLevel } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir } from 'node:fs/promises'
-import { basename, join, sep } from 'node:path'
+import { basename, join } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
@@ -333,12 +333,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         plugins.downloads(downloads)
       },
       finished: async ({ file, urls, sha256, model, folder }, served) => {
-        if (!file.startsWith(library.dir + sep)) return
+        // One queued before the person moved downloads elsewhere finishes where it was queued for.
+        if (!library.takesDownload(file)) return
         const from = served && served.url !== urls[0] ? { servedFrom: served.url } : {}
         const mirror = served?.mirror ? { mirror: served.mirror.name } : {}
         const of = folder ? { folder } : {}
         await library.downloaded(file, { url: urls[0], ...from, ...mirror, ...(sha256 ? { sha256 } : {}), ...model, ...of })
       },
+      blocked: (file): Promise<string | undefined> => library.unreachable(file),
       error: (message) => logs.add('kernel', 'error', message),
     },
     network,

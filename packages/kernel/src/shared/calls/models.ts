@@ -31,8 +31,8 @@ export const modelsCalls = {
   rescanModels: call('manage', z.boolean().optional()).returns(),
   /**
    * Sends new model downloads to `dir` from now on, made if it is not there. What was downloaded before stays where it
-   * is and listed. Refused, saying why, while a model is downloading, or for a folder that cannot be written, a system
-   * folder or one of the app's or another tool's.
+   * is and listed. Refused, saying why, while a model is downloading, or for a folder that cannot be written, holds files
+   * already, is a system or settings folder, or is one of the app's or another tool's.
    */
   setDownloadFolder: call('manage', absolutePath('模型下载位置')).returns(),
 } satisfies CallTable

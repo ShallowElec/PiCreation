@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Contributes, Manifest } from '@picreation/plugin-api'
+import { API_VERSION, type Contributes, type Manifest, type ModelEntry } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
@@ -238,7 +239,7 @@ describe('ModelLibrary', () => {
     const before = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
     await library.downloaded(before, { url: 'https://example.com/film.safetensors', card: { name: 'Film' } })
     const moved = join(dir, 'disk/models')
-    await library.downloadInto(moved)
+    await library.downloadInto(moved, () => false)
     const after = await safetensors(join(moved, 'grain.safetensors'), LORA, 'grain')
     await library.rescan()
     await library.close()
@@ -258,15 +259,34 @@ describe('ModelLibrary', () => {
     const library = await open()
     await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
     const moved = join(dir, 'disk/models')
-    await library.downloadInto(moved)
+    await library.downloadInto(moved, () => false)
     await safetensors(join(moved, 'grain.safetensors'), LORA, 'grain')
-    await library.downloadInto(join(dir, 'data/models'))
+    await library.downloadInto(join(dir, 'data/models'), () => false)
     await library.idle()
     expect(library.state().folders).toMatchObject([
       { path: join(dir, 'data/models'), own: true },
       { path: moved, former: true },
     ])
     expect(library.list().map((m) => m.downloaded)).toEqual([true, false])
+  })
+
+  it('keeps taking downloads into the folder left, though it held nothing, while one may still land there', async () => {
+    const library = await open()
+    const left = join(dir, 'data/models')
+    await library.downloadInto(join(dir, 'disk/models'), (folder) => folder === left)
+    expect(library.state().folders[1]).toMatchObject({ path: left, former: true })
+    expect(library.takesDownload(join(left, 'film.safetensors'))).toBe(true)
+  })
+
+  it('tells that a folder downloads were moved to is gone, and refuses downloads into it rather than making it again', async () => {
+    const library = await open()
+    const moved = join(dir, 'disk/models')
+    await library.downloadInto(moved, () => false)
+    await rm(moved, { recursive: true })
+    await library.rescan()
+    expect(library.state().folders[0]).toMatchObject({ path: moved, own: true, problem: expect.stringContaining('路径不存在') })
+    expect(await library.unreachable(join(moved, 'film.safetensors'))).toContain('磁盘没有连接')
+    expect(await library.unreachable(join(dir, 'data/models/film.safetensors'))).toBeUndefined()
   })
 
   it('does not list a folder while its group is downloading, and lists it as one model with its card once done', async () => {
@@ -504,25 +524,118 @@ describe('the 模型库 query', () => {
 
 describe('the download folder', () => {
   let kernel: Kernel | undefined
+  beforeEach(async () => {
+    // Home folders of the test's own, so a refusal that fails makes nothing in the real one.
+    await mkdir(join(dir, 'home'))
+    vi.stubEnv('HOME', join(dir, 'home'))
+    vi.stubEnv('APPDATA', join(dir, 'home/AppData/Roaming'))
+  })
   afterEach(async () => {
     await kernel?.close()
     kernel = undefined
+    vi.unstubAllEnvs()
   })
+
+  const start = async (downloads: object[] = []) => {
+    await mkdir(join(dir, 'data'), { recursive: true })
+    await writeFile(join(dir, 'data/downloads.json'), JSON.stringify(downloads))
+    kernel = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      pluginDirs: [join(dir, 'plugins')],
+      version: '1.2.3',
+    })
+    return kernel
+  }
 
   it.each([
     ['the root', () => '/', '它是根目录'],
     ['a system folder', () => '/usr/share/models', '系统文件夹'],
     ['the data folder', () => join(dir, 'data'), '内核的数据文件夹'],
     ['a folder in the data folder other than the default', () => join(dir, 'data/plugins'), '内核的数据文件夹'],
+    ['a plugin’s folder', () => join(dir, 'plugins/notes/models'), '插件「笔记」的文件夹'],
     ['a folder inside one imported in place', () => join(dir, 'shared/loras'), '导入的文件夹'],
+    ['a link to one imported in place', () => join(dir, 'linked/loras'), '导入的文件夹'],
+    ['a folder of programs’ settings in the home folder', () => join(homedir(), '.config/autostart'), '隐藏文件夹'],
+    ['a folder of desktop entries', () => join(homedir(), '.local/share/applications'), '隐藏文件夹'],
+    ['a folder of keys', () => join(homedir(), '.ssh'), '隐藏文件夹'],
+    ['the startup folder', () => join(dir, 'home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup'), '启动项'],
+    ['a folder that holds files', () => join(dir, 'documents'), '里面已经有文件'],
     ['a file', () => join(dir, 'notes.txt'), '它不是文件夹'],
   ])('refuses %s, saying why, and downloads go where they went', async (_, path, why) => {
     await mkdir(join(dir, 'shared'))
+    await symlink(join(dir, 'shared'), join(dir, 'linked'), 'junction')
+    await mkdir(join(dir, 'documents'))
+    await writeFile(join(dir, 'documents/letter.txt'), '')
     await writeFile(join(dir, 'notes.txt'), '')
-    const k = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
-    kernel = k
+    await mkdir(join(dir, 'plugins/notes'), { recursive: true })
+    const manifest = {
+      schemaVersion: 2,
+      id: 'test.notes',
+      version: '1.0.0',
+      name: '笔记',
+      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    }
+    await writeFile(join(dir, 'plugins/notes/manifest.json'), JSON.stringify(manifest))
+    const k = await start()
     await k.importModels([join(dir, 'shared')])
     await expect(k.setDownloadFolder(path())).rejects.toThrow(why)
     expect((await k.firstRun()).disk.path).toBe(join(dir, 'data/models'))
+  })
+
+  it('lets downloads go back to the data folder’s own, though the data folder is among programs’ settings', async () => {
+    const data = join(homedir(), '.config/PiCreation')
+    kernel = await createKernel({ dataDir: data, projectsDir: join(dir, 'projects'), version: '1.2.3' })
+    await kernel.setDownloadFolder(join(dir, 'disk/models'))
+    await kernel.setDownloadFolder(join(data, 'models'))
+    expect((await kernel.firstRun()).disk.path).toBe(join(data, 'models'))
+  })
+
+  it('refuses while a model is still downloading into the folder, and downloads go where they went', async () => {
+    const file = join(dir, 'data/models/film.safetensors')
+    const paused = {
+      id: 'd',
+      owner: 'test',
+      name: 'film',
+      urls: ['https://example.com/film'],
+      file,
+      state: 'paused',
+      priority: 0,
+      bytes: 0,
+      order: 1,
+    }
+    const k = await start([paused])
+    await expect(k.setDownloadFolder(join(dir, 'disk/models'))).rejects.toThrow('还有模型正在下载')
+    expect((await k.firstRun()).disk.path).toBe(join(dir, 'data/models'))
+  })
+
+  it('lists a download that finishes, after the move, in the folder it was queued for, with where it came from', async () => {
+    const file = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const bytes = await readFile(file)
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const url = 'https://example.com/film.safetensors'
+    const failed = {
+      id: 'd',
+      owner: 'test',
+      name: 'film',
+      urls: [url],
+      file,
+      size: bytes.length,
+      sha256,
+      state: 'failed',
+      priority: 0,
+      bytes: 0,
+      order: 1,
+    }
+    const k = await start([failed])
+    await k.setDownloadFolder(join(dir, 'disk/models'))
+    const listed = new Promise<ModelEntry>((resolve) =>
+      k.on('models', ({ models }) => {
+        const entry = models.find((m) => m.path === file && m.source.url)
+        if (entry) resolve(entry)
+      }),
+    )
+    await k.resumeDownload('d')
+    expect(await listed).toMatchObject({ path: file, source: { url } })
   })
 })

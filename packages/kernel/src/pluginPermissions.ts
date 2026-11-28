@@ -101,7 +101,7 @@ function forms(path: string): string[] | undefined {
  * `path` and the real path of where it would be: that of its nearest folder that exists, with the rest joined on, as a
  * guarded folder may not exist yet and still sit under a link, as the system's temporary folder does on macOS.
  */
-function fenced(path: string): string[] {
+export function fenced(path: string): string[] {
   let at = resolve(path)
   let rest = ''
   while (!existsSync(at) && dirname(at) !== at) {

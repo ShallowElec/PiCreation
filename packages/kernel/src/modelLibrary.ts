@@ -154,7 +154,9 @@ const HASHED_EVERY_MS = 1000
 const GENERIC = new Set(['model', 'diffusion_pytorch_model', 'pytorch_lora_weights', 'adapter_model', 'lora'])
 
 const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + sep)
-const overlap = (a: string, b: string) => inside(a, b) || inside(b, a)
+const MISSING = '路径不存在，可能已被移动或删除'
+/** What a system puts in a folder by itself, which leaves it as empty as it was. */
+const LITTER = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const nameOf = (path: string) => {
   const stem = basename(path, extname(path))
   return GENERIC.has(stem) ? basename(dirname(path)) : stem
@@ -162,6 +164,8 @@ const nameOf = (path: string) => {
 
 export class ModelLibrary {
   #dir: string
+  /** The folder downloads go to until the person moves them, in the data folder, made whenever it is not there. */
+  readonly #default: string
   readonly #file: string
   readonly #changed: (state: ModelsState) => void
   readonly #log: (message: string) => void
@@ -210,6 +214,7 @@ export class ModelLibrary {
     this.#declared = this.#toolFolders()
     this.#file = file
     this.#dir = dir
+    this.#default = dir
     this.#changed = changed
     this.#log = log
   }
@@ -238,11 +243,10 @@ export class ModelLibrary {
     return {
       models: this.#entries,
       folders: [
-        { path: this.dir, own: true, ...(scanned ? { count: count(this.dir) } : {}) },
-        ...this.#saved.imports.map((i): ModelFolder => ({
+        ...[{ path: this.dir, own: true as const }, ...this.#saved.imports].map((i): ModelFolder => ({
           ...i,
           ...(scanned ? { count: count(i.path) } : {}),
-          ...(this.#missing.has(i.path) ? { problem: '路径不存在，可能已被移动或删除' } : {}),
+          ...(this.#missing.has(i.path) ? { problem: MISSING } : {}),
         })),
       ],
       found: this.#found.filter((f) => !this.#saved.imports.some((i) => inside(f.path, i.path))),
@@ -307,26 +311,30 @@ export class ModelLibrary {
   }
 
   /**
-   * Sends new downloads to the folder `dir`, made if it is not there; it must take a file. What was downloaded before
-   * stays where it is, listed with all the library knows of it: the folder it is in is used in place, as an import
-   * is, and is the app's own again once chosen again. A folder that overlaps one of another tool's, or one the person
-   * imported, is refused, as removing a model of the app's own folder deletes its files, and those are not the app's.
+   * Sends new downloads to the folder `dir`, made if it is not there; it must take a file, and be new or empty unless
+   * downloads went there before, as models already in a folder are what importing is for. What was downloaded before
+   * stays where it is, listed with all the library knows of it: the folder it is in is used in place, as an import is,
+   * and is the app's own again once chosen again. So is the folder left when `coming` says a download may still land
+   * in it, one queued or failed for it, which `takesDownload` then still takes.
    */
-  async downloadInto(dir: string): Promise<void> {
+  async downloadInto(dir: string, coming: (folder: string) => boolean): Promise<void> {
     if (dir === this.#dir) return
-    const theirs = [...this.#saved.imports.filter((i) => !i.former), ...this.#found].find((f) => overlap(f.path, dir))
-    if (theirs)
-      throw new KernelError(
-        'refused',
-        `它与${theirs.tool ? `${theirs.tool} 的` : '导入的'}文件夹 ${theirs.path} 重叠，那里的模型不是应用下载的`,
-      )
+    if (dir !== this.#default && !this.#saved.imports.some((i) => i.former && i.path === dir)) {
+      // A folder that cannot be read is refused below, saying why.
+      const names = await readdir(dir).catch(() => [])
+      if (names.some((n) => !LITTER.has(n)))
+        throw new KernelError(
+          'refused',
+          `模型不能放在 ${dir}：里面已经有文件。已有的模型请用「导入」在原处使用，下载位置要选新的或空的文件夹`,
+        )
+    }
     await writable(dir)
     const before = this.#dir
     const names = await readdir(before).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
       return []
     })
-    const holds = names.length > 0
+    const holds = names.length > 0 || coming(before)
     this.#saved.imports = [
       // A folder downloads went to before, chosen again or inside the one chosen, is the app's own again.
       ...this.#saved.imports.filter((i) => !inside(i.path, dir)),
@@ -336,6 +344,27 @@ export class ModelLibrary {
     this.#saved.dir = dir
     await this.#save()
     await this.rescan()
+  }
+
+  /** Whether `file` is in the folder downloads go to, or one they went to before the person moved them. */
+  takesDownload(file: string): boolean {
+    return this.#downloadFolderOf(file) !== undefined
+  }
+
+  /**
+   * Why nothing can be downloaded to `file` now, undefined when it can: the folder downloads go or went to that holds
+   * it, which the person chose, is gone, as with the disk it was on. Making it again would put the download on the disk
+   * it was mounted on; the default folder, in the data folder, is made whenever need be.
+   */
+  async unreachable(file: string): Promise<string | undefined> {
+    const folder = this.#downloadFolderOf(file)
+    if (folder === undefined || folder === this.#default) return undefined
+    if ((await stat(folder).catch(() => null))?.isDirectory()) return undefined
+    return `下载位置 ${folder} 不存在，可能已被移动或删除，或者它所在的磁盘没有连接；接上后重试，或在模型库里改位置`
+  }
+
+  #downloadFolderOf(file: string): string | undefined {
+    return [this.#dir, ...this.#saved.imports.filter((i) => i.former).map((i) => i.path)].find((f) => file.startsWith(f + sep))
   }
 
   /**
@@ -615,12 +644,16 @@ export class ModelLibrary {
       const hidden = new Set(this.#saved.hidden)
       this.#missing = new Set()
       const roots: { path: string; tool?: string }[] = [{ path: this.dir }, ...this.#saved.imports]
-      // The app's folder may be inside one downloads went to before; it is looked through with it, so seen once.
-      for (const root of roots.filter((r) => !roots.some((o) => r.path.startsWith(o.path + sep)))) {
+      for (const root of roots) {
         const info = await stat(root.path).catch(() => null)
         if (!info) {
-          if (root.path !== this.dir) this.#missing.add(root.path)
-        } else if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen, order, hidden)
+          // The default folder is made by the first download into it.
+          if (root.path !== this.#default) this.#missing.add(root.path)
+          continue
+        }
+        // The app's folder may be inside one downloads went to before; it is looked through with it, so seen once.
+        if (roots.some((o) => root.path.startsWith(o.path + sep))) continue
+        if (info.isDirectory()) await this.#visit(root.path, 0, root.tool, seen, order, hidden)
         else if (MODEL_FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
