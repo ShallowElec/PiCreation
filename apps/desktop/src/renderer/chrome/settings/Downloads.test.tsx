@@ -1,13 +1,19 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { DownloadRow } from './Downloads'
+import { mount } from '../../fakeDom'
+import { Store } from '../../store'
+import { DownloadList, DownloadRow } from './Downloads'
+import { OFFERED } from './Models'
 
 // The section reads the page's window and location at import, which unit tests do not have: this is the page in a
-// browser on the kernel's machine.
+// browser on the kernel's machine. React checks the window for a focused iframe on each commit, and `act` warns unless
+// told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const part = (state: DownloadStage, rest: Partial<DownloadPart> = {}): DownloadPart => ({
@@ -74,4 +80,24 @@ it('names each file of a download in parts by its kind, with how far it is', () 
   ]
   const { text } = said(download('running', { kind: 'video', parts }))
   for (const legend of ['视频模型 已完成', '文本编码器 46%', 'VAE 排队']) expect(text).toContain(legend)
+})
+
+/** The 下载 tab with nothing downloading. */
+function emptyQueue() {
+  const session = { runs: [], downloads: { downloads: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return { store, page: mount(<DownloadList store={store} />) }
+}
+
+it('opens 网络 in settings from its header, as how downloads reach the network lives there alone', async () => {
+  const { store, page } = emptyQueue()
+  await page.click('网络设置')
+  expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
+})
+
+it('with nothing downloading, says what the tab is for and leads to the recommended models', async () => {
+  const { store, page } = emptyQueue()
+  expect(page.text()).toContain('没有下载任务')
+  await page.click('挑选推荐的模型')
+  expect(store.state.place).toEqual(OFFERED)
 })

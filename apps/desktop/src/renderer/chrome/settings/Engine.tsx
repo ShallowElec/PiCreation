@@ -17,7 +17,7 @@ import { isEnter } from '../../keys'
 import { placeAt } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { Card, Chip, Stat, Status, type Tone } from '../../ui/labels'
+import { Card, Chip, Empty, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { ComponentList } from './Components'
 import { LogPanel } from '../LogPanel'
@@ -118,7 +118,9 @@ export function Engines({ store }: { store: Store }) {
       <section className="engines-part" aria-label="本机引擎">
         <h3>本机引擎</h3>
         {finding && <p className="quiet">正在查找引擎…</p>}
-        {!finding && local.length === 0 && <Missing store={store} what="本机引擎" />}
+        {!finding && local.length === 0 && (
+          <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，装好后用这台电脑的显卡生成图片，模型文件留在本机。" />
+        )}
         <div className="engine-grid">
           {local.map((b) => (
             <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
@@ -136,7 +138,9 @@ export function Engines({ store }: { store: Store }) {
       <section className="engines-part" aria-label="云端平台">
         <h3>云端平台</h3>
         {finding && <p className="quiet">正在查找云端平台…</p>}
-        {!finding && cloud.length === 0 && <Missing store={store} what="云端平台" />}
+        {!finding && cloud.length === 0 && (
+          <Missing store={store} title="还没有云端平台" text="云端平台由插件提供，填好密钥后在平台的服务器上生成，按次计费。" />
+        )}
         <div className="engine-grid">
           {cloud.map((b) => (
             <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
@@ -157,14 +161,13 @@ export function Engines({ store }: { store: Store }) {
   )
 }
 
-/** A part with no card: what is missing, and the way to the plugins that bring one. */
-const Missing = ({ store, what }: { store: Store; what: string }) => (
-  <p className="quiet">
-    {`还没有${what}。`}
-    <button className="link" onClick={() => store.set({ place: placeAt('plugins') })}>
+/** A part with no card: what it would hold, and the way to the plugins that bring one. */
+const Missing = ({ store, title, text }: { store: Store; title: string; text: string }) => (
+  <Empty title={title} text={text}>
+    <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
       安装插件
     </button>
-  </p>
+  </Empty>
 )
 
 /** The first GPU and how much of its memory is in use; the 运行环境 part below says who holds it. */

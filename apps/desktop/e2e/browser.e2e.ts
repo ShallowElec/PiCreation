@@ -49,6 +49,19 @@ test('in a browser, the page the kernel serves makes a picture where the user do
   }
 })
 
+test('in a browser, the sky stays in the window behind a place, one sky for the canvas and the places', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    await page.locator('.canvas').waitFor()
+    await page.getByRole('button', { name: '菜单' }).click()
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
+    await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
+  } finally {
+    await close()
+  }
+})
+
 test('in a browser, opening a project picks its folder in the file browser, which Escape closes', async ({ page }) => {
   const { close } = await open(page)
   try {
@@ -470,7 +483,7 @@ test.describe('on a phone', () => {
     }
   })
 
-  test('on a phone settings fill the screen, with every section reachable from the list above them', async ({ page }) => {
+  test('on a phone settings fill the screen above the ✦ row, with every section reachable from the list above them', async ({ page }) => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
@@ -478,7 +491,20 @@ test.describe('on a phone', () => {
       await page.getByRole('button', { name: '设置', exact: true }).tap()
       const card = page.getByRole('region', { name: '设置' })
       const screen = page.viewportSize()!
-      await expect.poll(() => card.boundingBox()).toEqual({ x: 0, y: 0, width: screen.width, height: screen.height })
+      await expect.poll(() => card.boundingBox()).toEqual({ x: 0, y: 0, width: screen.width, height: expect.any(Number) })
+      // The page ends where the ✦ row's band starts, which keeps room for the marks on its icons, and the row stays
+      // unfolded below it, so nothing on the page passes under the row and the star still takes a tap.
+      const row = (await page.locator('.corner').boundingBox())!
+      const { height } = (await card.boundingBox())!
+      expect(height).toBeLessThanOrEqual(row.y)
+      expect(height).toBeGreaterThan(row.y - 32)
+      const star = page.locator('.star')
+      expect(
+        await star.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('.star') === el
+        }),
+      ).toBe(true)
       const sections = card.locator('.place-nav-group').getByRole('button')
       expect(await sections.count()).toBeGreaterThan(1)
       for (const section of await sections.all()) {

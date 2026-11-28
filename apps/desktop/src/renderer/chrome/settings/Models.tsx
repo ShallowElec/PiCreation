@@ -24,11 +24,11 @@ import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Close, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { capabilityName } from '../../labels'
-import { CANVAS } from '../../places/places'
+import { CANVAS, placeAt, type Where } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
-import { Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
 import { ModelSiteInfo } from './ModelSiteInfo'
@@ -45,6 +45,9 @@ export const KINDS: Record<ModelKind, string> = {
   upscaler: '放大模型',
   other: '其他',
 }
+
+/** The models the backends recommend, at the foot of the 模型 tab, which the place scrolls to when it opens there. */
+export const OFFERED: Where = { ...placeAt('models'), setting: 'offered' }
 
 const VIDEO_CAPABILITIES = new Set(['text-to-video', 'image-to-video', 'last-frame'])
 
@@ -436,8 +439,12 @@ export function Models({ store }: { store: Store }) {
   const [result, setResult] = useState<Result>(null)
   const layout = view === 'grid' ? GRID : LIST
   const listRef = useRef<HTMLDivElement>(null)
+  const offeredRef = useRef<HTMLDivElement>(null)
   const total = result && 'page' in result ? result.page.total : 0
-  const cells = total + 1
+  const filtered = text.trim() !== '' || Object.keys(facets).length > 0
+  // Nothing in the library: the empty state offers every way in, so the grid does not hold its import card alone.
+  const empty = result !== null && 'page' in result && total === 0 && !filtered
+  const cells = empty ? 0 : total + 1
   const rows = useWindowRows(listRef, layout, cells)
   const offset = Math.floor((rows.first * rows.columns) / CHUNK) * CHUNK
 
@@ -490,8 +497,16 @@ export function Models({ store }: { store: Store }) {
     }
   }
 
+  // A place asked for at 可下载 brings it to the middle as it opens, before the library's first page has given the grid
+  // its height; so it is brought there again once the page is in, and not after, as the person may have scrolled.
+  const loaded = result !== null
+  useLayoutEffect(() => {
+    const asked = store.state.place
+    if (loaded && asked.place === OFFERED.place && asked.setting === OFFERED.setting)
+      offeredRef.current?.scrollIntoView({ block: 'center' })
+  }, [loaded, store])
+
   const page = result && 'page' in result ? result : null
-  const filtered = text.trim() !== '' || Object.keys(facets).length > 0
   const shownRows = Math.ceil(cells / rows.columns)
   const first = rows.first * rows.columns
   const last = Math.min(cells, (rows.last + 1) * rows.columns)
@@ -559,20 +574,19 @@ export function Models({ store }: { store: Store }) {
               </button>
             </p>
           )}
-          {page && total === 0 && (
+          {empty && <EmptyLibrary store={store} onOffered={() => offeredRef.current?.scrollIntoView({ block: 'center' })} />}
+          {page && total === 0 && filtered && (
             <p className="models-note">
-              {filtered ? '没有符合条件的模型。' : '模型库为空：导入本机已有的模型文件夹，或下载下方推荐的模型。'}
-              {filtered && (
-                <button
-                  className="link"
-                  onClick={() => {
-                    setText('')
-                    setFacets({})
-                  }}
-                >
-                  清除筛选
-                </button>
-              )}
+              没有符合条件的模型。
+              <button
+                className="link"
+                onClick={() => {
+                  setText('')
+                  setFacets({})
+                }}
+              >
+                清除筛选
+              </button>
             </p>
           )}
           <div ref={listRef} className="models-window" style={{ height: page ? shownRows * layout.row : 0 }}>
@@ -606,7 +620,9 @@ export function Models({ store }: { store: Store }) {
               onToggle={() => setUnrecognised(!unrecognised)}
             />
           )}
-          <Folders store={store} disk={page?.page.disk.folders} />
+          <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />
+          {/* Where the recommended models start, which the place brings to the middle of the window. */}
+          <div ref={offeredRef} data-setting={OFFERED.setting} />
           <Offered store={store} />
         </div>
       </div>
@@ -629,6 +645,45 @@ function Disk({ page }: { page: ModelsPage }) {
         segments={kinds.sort(([, a], [, b]) => b - a).map(([k, n]) => ({ value: n, tone: tone(k) }))}
       />
     </span>
+  )
+}
+
+/** The model files the backends offer, other than their engines' builds and node packs, which their cards hold. */
+const offeredItems = (b: BackendInfo['backends'][number]) => b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? []
+
+/**
+ * An empty library, and the ways in: the models the backends recommend, further down the page; a folder of models
+ * imported where it is; and each other tool's models folder found on this machine, shared where it is.
+ */
+function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void }) {
+  const found = useStore(store, (s) => s.models.found)
+  const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b).length > 0))
+  return (
+    <Empty title="模型库还是空的" text="下载推荐的模型，或者把本机已有的模型文件夹加进来。导入和共用都只记录位置，不复制文件。">
+      {offers && (
+        <button className="pill primary" onClick={onOffered}>
+          下载推荐的
+        </button>
+      )}
+      <button className="pill" onClick={() => void act.models.importPaths('folder')}>
+        导入文件夹
+      </button>
+      {found.length > 0 && (
+        <ul className="models-found" aria-label="在本机找到的模型文件夹">
+          {found.map((f) => (
+            <li key={f.path}>
+              <span className="library-name">
+                <Chip>{f.tool}</Chip>
+                <span className="path">{f.path}</span>
+              </span>
+              <button className="pill" aria-label={`共用 ${f.path}`} onClick={() => void act.models.import([f.path])}>
+                共用
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Empty>
   )
 }
 
@@ -828,8 +883,11 @@ function TypeForm({ model, families }: { model: LibraryModel; families: Names['f
   )
 }
 
-/** The folders the library reads, with the disk each takes, and other tools' folders found to share. */
-function Folders({ store, disk }: { store: Store; disk: Record<string, number> | undefined }) {
+/**
+ * The folders the library reads, with the disk each takes, and other tools' folders found to share, unless an empty
+ * library's page offers those already.
+ */
+function Folders({ store, disk, withFound }: { store: Store; disk: Record<string, number> | undefined; withFound: boolean }) {
   const { folders, found } = useStore(store, (s) => s.models)
   return (
     <Group title="模型文件夹" note="导入仅记录位置，不复制文件。其他工具的模型文件夹可直接共用。">
@@ -870,22 +928,23 @@ function Folders({ store, disk }: { store: Store; disk: Record<string, number> |
             </span>
           </li>
         ))}
-        {found.map((f) => (
-          <li key={f.path} className="library-item found-folder">
-            <div className="library-text">
-              <span className="library-name">
-                <Chip>{f.tool}</Chip>
-                <span className="path">{f.path}</span>
+        {withFound &&
+          found.map((f) => (
+            <li key={f.path} className="library-item found-folder">
+              <div className="library-text">
+                <span className="library-name">
+                  <Chip>{f.tool}</Chip>
+                  <span className="path">{f.path}</span>
+                </span>
+                <small>在本机发现，尚未共用</small>
+              </div>
+              <span className="links">
+                <button className="link" onClick={() => void act.models.import([f.path])}>
+                  共用
+                </button>
               </span>
-              <small>在本机发现，尚未共用</small>
-            </div>
-            <span className="links">
-              <button className="link" onClick={() => void act.models.import([f.path])}>
-                共用
-              </button>
-            </span>
-          </li>
-        ))}
+            </li>
+          ))}
       </ul>
     </Group>
   )
@@ -897,9 +956,7 @@ function Folders({ store, disk }: { store: Store; disk: Record<string, number> |
  */
 export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
-  const offers = backends
-    .map((b) => ({ b, items: b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? [] }))
-    .filter(({ items }) => items.length > 0)
+  const offers = backends.map((b) => ({ b, items: offeredItems(b) })).filter(({ items }) => items.length > 0)
   return offers.map(({ b, items }) => (
     <Group
       key={b.id}

@@ -1,5 +1,5 @@
-import { StarField } from '@picreation/starry'
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, type RefObject } from 'react'
+import { SkyContext } from '../../places/Stage'
 import { framing, toWorld, worldTransform, type Camera, type Point, type Rect } from '../camera'
 import { bounds } from '../geometry'
 import { TITLES_GROW_BELOW } from '../lod'
@@ -9,11 +9,6 @@ interface Binding {
   view: View
   rootRef: RefObject<HTMLDivElement | null>
   worldRef: RefObject<HTMLDivElement | null>
-  skyRef: RefObject<HTMLCanvasElement | null>
-  /** The user wants the star field. */
-  showSky: boolean
-  /** A picture is being made on this machine's GPU: the star field stands still. */
-  quiet: boolean
   /** The pictures as the canvas last rendered them, for the open picture's place and the first framing. */
   itemsRef: RefObject<ReadonlyMap<string, { rect: Rect }>>
   byId: ReadonlyMap<string, { rect: Rect }>
@@ -31,12 +26,12 @@ export interface CameraBinding {
 }
 
 /**
- * Keeps the world layer, the star field and the viewport in step with the camera, and frames the pictures once when
- * the canvas first shows.
+ * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures
+ * once when the canvas first shows.
  */
 export function useCameraBinding(b: Binding): CameraBinding {
-  const { view, rootRef, worldRef, skyRef, showSky, quiet, itemsRef, byId, projectsRef, layers } = b
-  const sky = useRef<StarField | null>(null)
+  const { view, rootRef, worldRef, itemsRef, byId, projectsRef, layers } = b
+  const sky = useContext(SkyContext)
 
   // The world layer follows the camera every frame without React re-rendering the pictures. The pictures are read
   // through their ref; `byId` among the dependencies applies the camera again when the open one moves.
@@ -55,32 +50,11 @@ export function useCameraBinding(b: Binding): CameraBinding {
       world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       rootRef.current?.classList.toggle('in-depth', !!open)
-      const behind = projectsRef.current.projectCamera()
-      sky.current?.view(behind.x, behind.y, behind.z)
+      sky.follow(projectsRef.current.projectCamera())
     }
     apply()
     return view.subscribe(apply)
-  }, [view, byId, worldRef, itemsRef, rootRef, projectsRef, layers])
-
-  // The star field, when the user wants it; it starts where the camera is and follows it from then on.
-  useEffect(() => {
-    const canvas = skyRef.current
-    if (!showSky || !canvas) return
-    const field = new StarField(canvas, { band: true, parallax: 0.04 })
-    sky.current = field
-    const behind = projectsRef.current.projectCamera()
-    field.view(behind.x, behind.y, behind.z)
-    return () => {
-      field.destroy()
-      sky.current = null
-    }
-  }, [showSky, view, skyRef, projectsRef])
-
-  // The sky stands still while a picture is made on this machine's GPU; one turned on meanwhile starts still.
-  useEffect(() => {
-    if (quiet) sky.current?.pause()
-    else sky.current?.resume()
-  }, [quiet, showSky])
+  }, [view, byId, worldRef, itemsRef, rootRef, projectsRef, layers, sky])
 
   useEffect(() => {
     const root = rootRef.current
