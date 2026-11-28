@@ -7,7 +7,8 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { draggedOf, FacetColumn, familyNames, Models, ModelTile, Offered } from './Models'
+import { placeAt } from '../../places/places'
+import { draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -209,4 +210,27 @@ it('an empty library offers each way in: the recommended models, a folder to imp
   expect(shown.said()).toEqual(expect.arrayContaining(['下载推荐的', '导入文件夹', '共用 /home/me/ComfyUI/models']))
   await shown.click('共用 /home/me/ComfyUI/models')
   expect(share).toHaveBeenCalledWith(['/home/me/ComfyUI/models'])
+})
+
+it.each([
+  ['at 可下载 brings them into view once its first page has given the grid its height, and not again', OFFERED, 1],
+  ['at its top leaves 可下载 where it is', placeAt('models'), 0],
+])('the library opened %s', async (_, where, times) => {
+  let answer!: (page: ModelsPage) => void
+  vi.spyOn(api, 'queryModels').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+  const session = {
+    runs: [],
+    backend: { id: 'moss', models: [], backends: [backend('moss', 'MOSS-Image')] },
+    models: { models: [model({})], folders: [], found: [] },
+    downloads: { downloads: [] },
+    contributions: { entries: [] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ place: where })
+  const shown = mount(<Models store={store} />)
+  expect(shown.scrolled()).toEqual([])
+  await shown.settle(() => answer(PAGE))
+  await shown.settle(() => store.set({ downloads: { downloads: [] } }))
+  const offered = shown.scrolled().filter((s) => s['data-setting'] === OFFERED.setting)
+  expect(offered.map((s) => s.times)).toEqual(times ? [times] : [])
 })

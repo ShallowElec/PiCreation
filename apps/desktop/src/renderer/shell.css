@@ -2824,7 +2824,10 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* In the last column even before the facets are there, so the first page coming in does not move what is below it,
+   可下载 among them, which the place may already have brought to the middle. */
 .models-results {
+  grid-column: -2;
   min-width: 0;
 }
 

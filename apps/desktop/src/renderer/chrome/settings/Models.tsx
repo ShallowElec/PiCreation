@@ -497,6 +497,15 @@ export function Models({ store }: { store: Store }) {
     }
   }
 
+  // A place asked for at 可下载 brings it to the middle as it opens, before the library's first page has given the grid
+  // its height; so it is brought there again once the page is in, and not after, as the person may have scrolled.
+  const loaded = result !== null
+  useLayoutEffect(() => {
+    const asked = store.state.place
+    if (loaded && asked.place === OFFERED.place && asked.setting === OFFERED.setting)
+      offeredRef.current?.scrollIntoView({ block: 'center' })
+  }, [loaded, store])
+
   const page = result && 'page' in result ? result : null
   const shownRows = Math.ceil(cells / rows.columns)
   const first = rows.first * rows.columns
