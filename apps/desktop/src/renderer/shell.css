@@ -1519,6 +1519,12 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* What was measured of a choice, such as a source's speed, quieter than its name. */
+.choice-aside {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
 .choice button[aria-checked='true'] {
   background: var(--sr-t1);
   color: var(--sr-star-ink);
@@ -2727,12 +2733,22 @@ input.number {
   margin-top: 36px;
 }
 
+/* A group's name, then how many it holds and, for files, how much room they take. */
 .settings-group > h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 0 4px 22px;
   color: var(--sr-t2);
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.04em;
+}
+
+.settings-group-aside {
+  color: var(--sr-t4);
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .settings-group > p {
@@ -2912,6 +2928,18 @@ input.number {
 
 .library-text .ui-meter {
   margin-top: 6px;
+}
+
+/* An update's download, at the right edge of its row: wide enough to read how far it is. */
+.update-meter {
+  width: 220px;
+}
+
+/* What a row's thing measures, each value under its name, in a line that wraps. */
+.library-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
 }
 
 /* A GPU's memory as one bar: our runtimes in tones of the star, other programs dim, the rest the empty track. */
@@ -4919,6 +4947,9 @@ input.frame-name {
 }
 
 .deliver-head p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 3px 0 0;
   color: var(--sr-t3);
   font-size: 13px;

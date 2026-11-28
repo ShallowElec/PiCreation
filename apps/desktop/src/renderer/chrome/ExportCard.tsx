@@ -32,6 +32,7 @@ import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
 import { SettingsText } from './settings/sections'
+import { Chip } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
 export type DeliveryKind = 'export' | 'sheet' | 'share'
@@ -170,7 +171,10 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
       <div ref={card} className="deliver-card" role="dialog" aria-label={TITLES[request.kind]}>
         <header className="deliver-head">
           <h2>{TITLES[request.kind]}</h2>
-          <p>{request.liked ? `全部喜欢的图 · ${count} 张` : `所选的图 · ${count} 张`}</p>
+          <p>
+            {request.liked ? '全部喜欢的图' : '所选的图'}
+            <Chip>{count} 张</Chip>
+          </p>
           <span className="deliver-close">
             <CancelButton label="关闭 Esc" small onClick={fold} />
           </span>

@@ -40,11 +40,12 @@ export function NewPictures({ store }: { store: Store }) {
           <Row
             key={b.id}
             className="model-row"
-            label={groups.length > 1 ? `模型 · ${b.name}` : '模型'}
+            label="模型"
             note={groups.length > 1 ? undefined : '新图片使用的生成模型。'}
             detail={
-              (b.cloud || b.missing) && (
+              (groups.length > 1 || b.cloud || b.missing) && (
                 <span className="links">
+                  {groups.length > 1 && <Chip>{b.name}</Chip>}
                   {b.cloud && <Chip>云端</Chip>}
                   {b.missing && (
                     <button className="link" onClick={() => store.set({ place: placeAt('plugins', b.plugin) })}>

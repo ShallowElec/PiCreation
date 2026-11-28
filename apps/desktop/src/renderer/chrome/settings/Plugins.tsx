@@ -9,7 +9,7 @@ import { Coin, Download, Folder, Globe, IconButton, Log, Plugin, Settings, Sheet
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Chip } from '../../ui/labels'
+import { Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row } from './primitives'
 
@@ -38,19 +38,35 @@ const PROCESS_STATE: Record<PluginProcess['state'], string> = {
 const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'needs-consent', 'blocked'])
 
 /**
- * Where an installed plugin stands, with why when it does not run as it should, as its row says it: a provider an
- * agent wrote that needs repair says what the platform said last, and a new version waiting for consent is named.
+ * Where an installed plugin stands, as its row says it: a provider an agent wrote that needs repair says what the
+ * platform said last. Why it does not run as it should is the row's next line.
  */
-function stateText(p: Pick<PluginInfo, 'state' | 'reason' | 'restartIn' | 'repair' | 'update'>): string {
-  const waiting = p.update && `新版本 v${p.update} 等待确认`
-  if (p.repair) return [`需要修复：${p.repair.errors.at(-1) ?? ''}`, waiting].filter(Boolean).join(' · ')
+function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): string {
+  if (p.repair) return `需要修复：${p.repair.errors.at(-1) ?? ''}`
   if (p.state === 'crashed' && p.restartIn !== undefined) return `已崩溃，${Math.ceil(p.restartIn / 1000)} 秒后重启`
-  return [PLUGIN_STATE[p.state], p.reason, waiting].filter(Boolean).join(' · ')
+  return PLUGIN_STATE[p.state]
 }
 
-/** A program a plugin runs, as its row lists it: what it is, where it stands, and why it last went down. */
-function processText(p: PluginProcess): string {
-  return [p.name, PROCESS_STATE[p.state], p.port !== undefined && `端口 ${p.port}`, p.lastError].filter(Boolean).join(' · ')
+const PROCESS_TONE: Record<PluginProcess['state'], Tone> = {
+  idle: 'neutral',
+  starting: 'info',
+  ready: 'ok',
+  backoff: 'warn',
+  exited: 'neutral',
+}
+
+/** A program a plugin runs, as its row lists it: what it is, where it stands, its port, and why it last went down. */
+function ProcessLine({ p }: { p: PluginProcess }) {
+  return (
+    <>
+      <span className="library-name">
+        <small>{p.name}</small>
+        <Status tone={p.lastError ? 'danger' : PROCESS_TONE[p.state]}>{PROCESS_STATE[p.state]}</Status>
+        {p.port !== undefined && <Chip>端口 {p.port}</Chip>}
+      </span>
+      {p.lastError && <small className="bad">{p.lastError}</small>}
+    </>
+  )
 }
 
 /**
@@ -147,15 +163,19 @@ export function PluginList({ store }: { store: Store }) {
                     <span className="library-name">
                       {p.name}
                       <Chip>{p.builtIn ? '内置' : `v${p.version}`}</Chip>
+                      {p.update && <Status tone="info">新版本 v{p.update} 等待确认</Status>}
                       <Capabilities lines={p.capabilities} />
                     </span>
-                    <small className={p.repair || BAD.has(p.state) ? 'bad' : ''}>
-                      {[stateText(p), p.builtIn ? `v${p.version}` : p.id, p.license].filter(Boolean).join(' · ')}
-                    </small>
+                    <small className={p.repair || BAD.has(p.state) ? 'bad' : ''}>{stateText(p)}</small>
+                    {p.reason && !p.repair && <small className={BAD.has(p.state) ? 'bad' : ''}>{p.reason}</small>}
+                    <span className="library-facts">
+                      <Stat label={p.builtIn ? '版本' : '标识'} mono>
+                        {p.builtIn ? `v${p.version}` : p.id}
+                      </Stat>
+                      {p.license && <Stat label="许可证">{p.license}</Stat>}
+                    </span>
                     {p.processes.map((proc) => (
-                      <small key={proc.name} className={proc.lastError ? 'bad' : ''}>
-                        {processText(proc)}
-                      </small>
+                      <ProcessLine key={proc.name} p={proc} />
                     ))}
                     {update && update.added.length > 0 && (
                       <small className="caps-added">{`v${update.version} 新增权限：${update.added.map((a) => a.text).join('；')}`}</small>
@@ -234,9 +254,21 @@ export function PluginList({ store }: { store: Store }) {
                         <Chip>{`v${e.version}`}</Chip>
                         <Capabilities lines={e.capabilities} />
                       </span>
-                      <small className={e.blocked ? 'bad' : ''}>
-                        {e.blocked ? `已封禁：${e.blocked}` : [e.id, e.license, bytes(e.size)].filter(Boolean).join(' · ')}
-                      </small>
+                      {e.blocked ? (
+                        <small className="bad">已封禁：{e.blocked}</small>
+                      ) : (
+                        <span className="library-facts">
+                          <Stat label="标识" mono>
+                            {e.id}
+                          </Stat>
+                          {e.license && <Stat label="许可证">{e.license}</Stat>}
+                          {e.size !== undefined && (
+                            <Stat label="大小" mono>
+                              {bytes(e.size)}
+                            </Stat>
+                          )}
+                        </span>
+                      )}
                     </div>
                     {!e.blocked &&
                       (installing.has(e.id) ? (

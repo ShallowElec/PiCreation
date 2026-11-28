@@ -40,6 +40,7 @@ import { costText, MOD } from '../labels'
 import { useKeymap, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { useToasts } from '../toast'
+import { Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
@@ -87,7 +88,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   // A repair waiting for consent still needs the person: the plugin fails until they allow it or propose another.
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair || p.update))
-  const starTip = asking ? '菜单 · 有询问等待回答' : repair ? '菜单 · 有插件需要处理' : '菜单'
+  const starTip = asking ? '菜单：有询问等待回答' : repair ? '菜单：有插件需要处理' : '菜单'
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   const backend = useStore(store, (s) => s.backend)
   const place = useStore(store, (s) => s.place.place)
@@ -186,7 +187,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: onlyLiked,
     },
     queue: {
-      label: active ? `队列 · ${active} 张在做` : failed ? `队列 · ${failed} 张失败` : '队列',
+      label: active ? `队列：${active} 张在做` : failed ? `队列：${failed} 张失败` : '队列',
       icon: <icon.Queue />,
       onClick: () => toggle('queue'),
       on: panel === 'queue',
@@ -208,14 +209,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     models: { label: PLACE_NAMES.models, icon: <icon.Models />, onClick: () => go('models'), on: place === 'models' },
     engines: {
-      label: backend.ready ? PLACE_NAMES.engines : `${PLACE_NAMES.engines} · ${backend.problem ?? '不可用'}`,
+      label: backend.ready ? PLACE_NAMES.engines : `${PLACE_NAMES.engines}：${backend.problem ?? '不可用'}`,
       icon: <icon.Engine />,
       onClick: () => go('engine'),
       on: place === 'engines',
       ...(backend.ready ? {} : { mark: '!' }),
     },
     plugins: {
-      label: repair ? `${PLACE_NAMES.plugins} · 有插件需要处理` : PLACE_NAMES.plugins,
+      label: repair ? `${PLACE_NAMES.plugins}：有插件需要处理` : PLACE_NAMES.plugins,
       icon: <icon.Plugin />,
       onClick: () => go('plugins'),
       on: place === 'plugins',
@@ -223,20 +224,20 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     sites: { label: '模型网站', icon: <icon.Globe />, onClick: () => toggle('sites'), on: panel === 'sites' },
     downloads: {
-      label: downloading ? `下载 · ${downloading} 项进行中` : stalled ? '下载 · 有任务失败' : '下载',
+      label: downloading ? `下载：${downloading} 项进行中` : stalled ? '下载：有任务失败' : '下载',
       icon: <icon.Download />,
       onClick: () => go('downloads'),
       ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
     },
     logs: {
-      label: unseenLogs ? `引擎日志 · ${unseenLogs} 条新的提示或错误` : '引擎日志',
+      label: unseenLogs ? `引擎日志：${unseenLogs} 条新的提示或错误` : '引擎日志',
       icon: <icon.Log />,
       onClick: () => toggle('logs'),
       on: panel === 'logs',
       ...(unseenLogs ? { mark: unseenLogs > 99 ? '99+' : String(unseenLogs) } : {}),
     },
     presence: {
-      label: `在线 ${present.length} · ${present.map((p) => p.name).join('、')}`,
+      label: `在线 ${present.length} 人：${present.map((p) => p.name).join('、')}`,
       icon: <icon.People />,
       mark: String(present.length),
     },
@@ -387,12 +388,6 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
   const spent = sumCosts([...projectCost(doc), ...llm])
   const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
-  const totals = [
-    coming.length ? `进行中合计约 ${coming.map(money).join(' + ')}` : '',
-    spent.length ? `本项目已花费 ${spent.map(money).join(' + ')}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
   const show = (id: string) => {
     const node = doc.nodes[id]
     const p = readImage(node)
@@ -426,7 +421,20 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
           </div>
         )
       })}
-      {totals && <p className="quiet spent">{totals}</p>}
+      {(coming.length > 0 || spent.length > 0) && (
+        <p className="library-facts spent">
+          {coming.length > 0 && (
+            <Stat label="进行中合计" mono>
+              约 {coming.map(money).join(' + ')}
+            </Stat>
+          )}
+          {spent.length > 0 && (
+            <Stat label="本项目已花费" mono>
+              {spent.map(money).join(' + ')}
+            </Stat>
+          )}
+        </p>
+      )}
     </Flyout>
   )
 }

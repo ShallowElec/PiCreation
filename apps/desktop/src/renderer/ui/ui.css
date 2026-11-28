@@ -138,9 +138,11 @@ button.ui-chip[aria-pressed='true'] {
   font-size: 11px;
 }
 
+/* A value can be a path or an id with no place to break, so it breaks anywhere rather than run out of its row. */
 .ui-stat-value {
   color: var(--sr-t1);
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
 .ui-card {

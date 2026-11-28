@@ -1,7 +1,7 @@
 /** The row an engine build, model file or node pack the backend offers appears as, alike in Engine and in Models. */
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
-import { Chip, Status } from '../../ui/labels'
+import { Chip, Stat, Status } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { bytes } from './primitives'
 
@@ -25,6 +25,11 @@ export function LibraryRow({ item }: { item: LibraryItem }) {
   const pack = item.kind === 'node'
   const states = pack ? PACK_STATE : LIBRARY_STATE
   const removable = (item.kind === 'engine' || pack) && (item.state === 'installed' || item.state === 'update')
+  const downloading = item.state === 'downloading'
+  const fraction = progress?.fraction ?? 0
+  // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
+  const speed = (downloading && progress?.bytesPerSecond) || undefined
+  const eta = downloading ? progress?.etaSeconds : undefined
   return (
     <li className={`library-item ${item.state}`}>
       <div className="library-text">
@@ -33,20 +38,31 @@ export function LibraryRow({ item }: { item: LibraryItem }) {
           {item.active && <Status tone="ok">使用中</Status>}
           {item.recommended && !item.active && <Chip>推荐</Chip>}
         </span>
-        <small>
-          {item.state === 'downloading' && progress
-            ? [
-                `下载中 ${Math.round(progress.fraction * 100)}%`,
-                progress.bytesPerSecond ? `${bytes(progress.bytesPerSecond)}/s` : '',
-                progress.etaSeconds !== undefined ? `剩余约 ${Math.ceil(progress.etaSeconds)} 秒` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            : item.state === 'failed'
-              ? [states.failed, item.problem].filter(Boolean).join('：')
-              : [states[item.state], item.note, bytes(item.size)].filter(Boolean).join(' · ')}
-        </small>
-        {item.state === 'downloading' && !pack && <Meter value={progress?.fraction ?? 0} progress />}
+        {downloading && !pack ? (
+          <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />
+        ) : (
+          <small>{item.state === 'failed' ? [states.failed, item.problem].filter(Boolean).join('：') : states[item.state]}</small>
+        )}
+        {item.note && <small>{item.note}</small>}
+        {(item.size !== undefined || speed !== undefined || eta !== undefined) && (
+          <span className="library-facts">
+            {item.size !== undefined && (
+              <Stat label="大小" mono>
+                {bytes(item.size)}
+              </Stat>
+            )}
+            {speed !== undefined && (
+              <Stat label="速度" mono>
+                {bytes(speed)}/s
+              </Stat>
+            )}
+            {eta !== undefined && (
+              <Stat label="剩余" mono>
+                约 {Math.ceil(eta)} 秒
+              </Stat>
+            )}
+          </span>
+        )}
       </div>
       <span className="links">
         {item.state === 'available' && (

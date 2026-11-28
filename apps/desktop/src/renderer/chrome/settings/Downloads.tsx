@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { DownloadInfo, DownloadState } from '@picreation/plugin-api'
 import type { NetSettings, UpstreamStatus } from '@picreation/kernel/shared/models'
 import * as act from '../../actions'
@@ -5,6 +6,7 @@ import { Choice } from '../../canvas/controls'
 import { Again, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
+import { Stat, StatusDot } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { bytes, Foot, Group, Row } from './primitives'
 
@@ -28,24 +30,41 @@ function remaining(seconds: number): string {
 export function DownloadRow({ d }: { d: DownloadInfo }) {
   const fraction = d.size ? d.bytes / d.size : 0
   const running = d.state === 'running'
-  const said =
-    d.state === 'failed'
-      ? `${DOWNLOAD_STATE.failed}：${d.problem ?? ''}`
-      : [
-          running ? `${DOWNLOAD_STATE.running} ${Math.round(fraction * 100)}%` : DOWNLOAD_STATE[d.state],
-          d.size && d.state !== 'done' ? `${d.bytes ? bytes(d.bytes) : '0'} / ${bytes(d.size)}` : bytes(d.size),
-          running && d.bytesPerSecond ? `${bytes(d.bytesPerSecond)}/s` : '',
-          running && d.via ? `经 ${d.via}` : '',
-          running && d.etaSeconds !== undefined ? `剩余约 ${remaining(d.etaSeconds)}` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
+  const failed = d.state === 'failed'
+  const amount = d.size && d.state !== 'done' ? `${d.bytes ? bytes(d.bytes) : '0'} / ${bytes(d.size)}` : bytes(d.size)
+  // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
+  const speed = (running && d.bytesPerSecond) || undefined
+  const eta = running ? d.etaSeconds : undefined
+  const via = running ? d.via : undefined
   return (
     <li className={`library-item download ${d.state}`}>
       <div className="library-text">
         <span className="library-name">{d.name}</span>
-        <small>{said}</small>
-        {(running || d.state === 'paused') && <Meter value={fraction} progress />}
+        {running || d.state === 'paused' ? (
+          <Meter value={fraction} progress label={DOWNLOAD_STATE[d.state]} valueText={`${Math.round(fraction * 100)}%`} />
+        ) : (
+          <small>{failed ? `${DOWNLOAD_STATE.failed}：${d.problem ?? ''}` : DOWNLOAD_STATE[d.state]}</small>
+        )}
+        {!failed && (amount || speed !== undefined || eta !== undefined || via) && (
+          <span className="library-facts">
+            {amount && (
+              <Stat label="大小" mono>
+                {amount}
+              </Stat>
+            )}
+            {speed !== undefined && (
+              <Stat label="速度" mono>
+                {bytes(speed)}/s
+              </Stat>
+            )}
+            {eta !== undefined && (
+              <Stat label="剩余" mono>
+                约 {remaining(eta)}
+              </Stat>
+            )}
+            {via && <Stat label="经由">{via}</Stat>}
+          </span>
+        )}
       </div>
       <span className="links">
         {(running || d.state === 'queued') && (
@@ -82,10 +101,20 @@ const MIRROR_NOTES: Record<NetSettings['mirrors'], string> = {
 
 type Source = UpstreamStatus['sources'][number]
 
-/** A source's name and what was last measured of it: hf-mirror · 12 MB/s. */
-function sourceLabel(s: Source): string {
-  if (s.down) return `${s.name} · 暂不可用`
-  return s.bytesPerSecond ? `${s.name} · ${bytes(s.bytesPerSecond)}/s` : s.name
+/** A source's name and what was last measured of it: its speed in quiet figures, or a red dot while it cools down. */
+function sourceLabel(s: Source): ReactNode {
+  if (s.down)
+    return (
+      <>
+        {s.name} <StatusDot tone="danger" label="暂不可用" />
+      </>
+    )
+  if (!s.bytesPerSecond) return s.name
+  return (
+    <>
+      {s.name} <span className="choice-aside ui-mono">{bytes(s.bytesPerSecond)}/s</span>
+    </>
+  )
 }
 
 /**

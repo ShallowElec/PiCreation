@@ -6,7 +6,7 @@ import { useStore, type Store } from '../../store'
 import { Card } from '../../ui/labels'
 
 /** A titled group of settings or of list items, on one quiet field of tone. */
-export function Group({ title, note, children }: { title?: string; note?: string | undefined; children: ReactNode }) {
+export function Group({ title, note, children }: { title?: ReactNode; note?: string | undefined; children: ReactNode }) {
   return (
     <section className="settings-group">
       {title && <h3>{title}</h3>}
