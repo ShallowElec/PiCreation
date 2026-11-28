@@ -219,7 +219,7 @@ describe('downloadModel', () => {
     const { promise: indexDone, resolve: release } = Promise.withResolvers<void>()
     held.set(weights, indexDone)
     kernel.on('downloads', ({ downloads }) => {
-      if (downloads.some((d) => d.file === join(folder, 'model_index.json') && d.state === 'done')) release()
+      if (downloads.some((d) => d.path === folder && d.parts.some((p) => p.name === 'model_index.json' && p.state === 'done'))) release()
     })
     const whole = new Promise<boolean>((resolve) =>
       kernel.on('models', ({ models }) => {

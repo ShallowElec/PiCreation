@@ -265,7 +265,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const network = new Net({
     rules: () => mirrorRules.rules(),
     settings: net,
-    changed: (upstreams) => emit('downloads', { downloads: queue.list(), net: net(), upstreams }),
+    changed: (upstreams) => emit('downloads', { downloads: queue.groups(library.dir), net: net(), upstreams }),
     error: (message) => logs.add('kernel', 'error', message),
   })
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
@@ -327,7 +327,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     join(dataDir, 'downloads.json'),
     {
       changed: (downloads) => {
-        emit('downloads', { downloads, net: net(), upstreams: network.status() })
+        emit('downloads', { downloads: queue.groups(library.dir), net: net(), upstreams: network.status() })
         plugins.downloads(downloads)
       },
       finished: async ({ file, urls, sha256, model, folder }, served) => {

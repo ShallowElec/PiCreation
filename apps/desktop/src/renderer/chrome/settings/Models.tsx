@@ -12,7 +12,7 @@ import { LibraryRow } from './libraryRow'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Foot, Group, Row } from './primitives'
 
-const KINDS: { kind: ModelKind; label: string }[] = [
+export const KINDS: { kind: ModelKind; label: string }[] = [
   { kind: 'model', label: '基础模型' },
   { kind: 'video', label: '视频模型' },
   { kind: 'lora', label: 'LoRA' },
