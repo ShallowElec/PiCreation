@@ -6767,8 +6767,9 @@ button.first-run-row {
     max-height: calc(100dvh - var(--dock-bottom) - env(safe-area-inset-top) - 16px);
   }
 
+  /* Above the row however many lines it wraps to, which Corners measures, and the marks on its icons. */
   .place {
-    bottom: calc(var(--strip-bottom) + 64px);
+    bottom: calc(var(--strip-bottom) + var(--corner-height, 44px) + 20px);
   }
 
   .place-column {
