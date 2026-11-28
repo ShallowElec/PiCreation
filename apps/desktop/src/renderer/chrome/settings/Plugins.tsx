@@ -26,6 +26,7 @@ import {
   Trash,
 } from '../../icons'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
+import { Slide } from '../../places/Slide'
 import { shell } from '../../shell'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -238,50 +239,74 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   const { updates, installable } = catalogRows(read.catalog ?? { plugins: [] })
   if (!sections.some((s) => s.id === 'plugins')) return null
   const at = sections.find((s) => s.id === where.section)
-  const shown = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
-  const back = () => store.set({ place: placeAt('plugins') })
-  if (shown)
-    return (
-      <PluginPage
-        store={store}
-        plugin={shown}
-        sections={sections.filter((s) => s.plugin === shown.id)}
-        update={updates.get(shown.id)}
-        onBack={back}
-      />
-    )
-  if (at?.Component && at.id === 'external-agents')
-    return (
-      <div className="plugin-page">
-        <BackLink onClick={back} />
-        <header className="settings-head">
-          <h2>{at.name}</h2>
-          <p>{at.intro}</p>
-        </header>
-        <at.Component store={store} />
-      </div>
-    )
-  const tab = at?.id === 'catalog' ? 'catalog' : 'plugins'
+  const wanted = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
   const agents = sections.find((s) => s.id === 'external-agents')
+  const back = () => store.set({ place: placeAt('plugins') })
+  const view = wanted ? `plugin:${wanted.id}` : at?.id === 'external-agents' ? at.id : 'list'
+  const tab = at?.id === 'catalog' ? 'catalog' : 'plugins'
+  const draw = (view: string) => {
+    if (view === 'list')
+      return (
+        <div className="plugins-place">
+          <Tabs
+            label="插件"
+            value={tab}
+            onChange={(section) => store.set({ place: placeAt(section) })}
+            tabs={[
+              {
+                value: 'plugins',
+                label: '已安装',
+                count: info.plugins.length,
+                ...(info.plugins.some(troubled) && { countTone: 'danger' }),
+              },
+              { value: 'catalog', label: '插件目录', ...(read.catalog && { count: installable.length }) },
+            ]}
+          />
+          {/* The tabs stay put while the one chosen comes in from below or above, by its place beside the other. */}
+          <Slide view={tab} spot={(t) => ({ depth: 0, order: t === 'catalog' ? 1 : 0 })} jump={!!where.setting}>
+            {(t) => (
+              <div role="tabpanel" aria-label={t === 'catalog' ? '插件目录' : '已安装'}>
+                {t === 'catalog' ? (
+                  <CatalogTab store={store} read={read} installable={installable} />
+                ) : (
+                  <InstalledTab store={store} info={info} updates={updates} {...(agents && { agents })} />
+                )}
+              </div>
+            )}
+          </Slide>
+        </div>
+      )
+    if (view === agents?.id)
+      return (
+        agents.Component && (
+          <div className="plugin-page">
+            <BackLink onClick={back} />
+            <header className="settings-head">
+              <h2>{agents.name}</h2>
+              <p>{agents.intro}</p>
+            </header>
+            <agents.Component store={store} />
+          </div>
+        )
+      )
+    const shown = info.plugins.find((p) => `plugin:${p.id}` === view)
+    return (
+      shown && (
+        <PluginPage
+          store={store}
+          plugin={shown}
+          sections={sections.filter((s) => s.plugin === shown.id)}
+          update={updates.get(shown.id)}
+          onBack={back}
+        />
+      )
+    )
+  }
+  // A plugin's page and 外部 Agent's lie a step in from the lists: they come in from the side and go back out that way.
   return (
-    <div className="plugins-place">
-      <Tabs
-        label="插件"
-        value={tab}
-        onChange={(section) => store.set({ place: placeAt(section) })}
-        tabs={[
-          { value: 'plugins', label: '已安装', count: info.plugins.length, ...(info.plugins.some(troubled) && { countTone: 'danger' }) },
-          { value: 'catalog', label: '插件目录', ...(read.catalog && { count: installable.length }) },
-        ]}
-      />
-      <div role="tabpanel" aria-label={tab === 'catalog' ? '插件目录' : '已安装'}>
-        {tab === 'catalog' ? (
-          <CatalogTab store={store} read={read} installable={installable} />
-        ) : (
-          <InstalledTab store={store} info={info} updates={updates} {...(agents && { agents })} />
-        )}
-      </div>
-    </div>
+    <Slide view={view} spot={(v) => ({ depth: v === 'list' ? 0 : 1, order: 0 })} jump={!!where.setting}>
+      {draw}
+    </Slide>
   )
 }
 

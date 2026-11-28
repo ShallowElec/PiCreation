@@ -169,6 +169,16 @@ it.each<[string, boolean, RegExp]>([
   expect(text.match(/印章样式/g)).toHaveLength(1)
 })
 
+it('a plugin’s page slides in beside the list, which stays drawn until it has slid out', async () => {
+  const store = storeFor([plugin()])
+  const shown = await place(store, INSTALLED)
+  await shown.click('印章')
+  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], true)).list} />)
+  expect(shown.text()).toMatch(/已安装1.*全部插件/)
+  await shown.fire('animationend', 'leaving')
+  expect(shown.text()).not.toContain('已安装1')
+})
+
 it('the plugin page lists what the plugin brings: the models its engines run, and each kind with its names', async () => {
   const store = storeFor([plugin()], {
     entries: [contribution('backends', 'stamp', { name: '印章引擎' }), contribution('editSteps', 'cutout', { name: '去背景' })],

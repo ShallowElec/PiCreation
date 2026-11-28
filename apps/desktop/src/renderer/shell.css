@@ -3390,8 +3390,9 @@ input.number {
 }
 
 /* From one section to another the camera moves down or up the place by its height: the section shown leaves one way
-   as the next arrives from the other, the place clipping both until they settle. */
-.place.sliding {
+   as the next arrives from the other, the place clipping both until they settle. Into a page deeper in, such as a
+   plugin's own, and back out, it moves across by the window's width instead (places/Slide.tsx). */
+.place:has(.place-pages.sliding) {
   overflow: hidden;
 }
 
@@ -3419,6 +3420,26 @@ input.number {
 @keyframes place-page-out {
   to {
     translate: 0 calc(var(--toward) * -100dvh);
+  }
+}
+
+.place-pages.sliding.across > .place-page {
+  animation-name: place-page-across-in;
+}
+
+.place-pages.sliding.across > .place-page.leaving {
+  animation-name: place-page-across-out;
+}
+
+@keyframes place-page-across-in {
+  from {
+    translate: calc(var(--toward) * 100dvw) 0;
+  }
+}
+
+@keyframes place-page-across-out {
+  to {
+    translate: calc(var(--toward) * -100dvw) 0;
   }
 }
 
@@ -4312,7 +4333,7 @@ input.number {
 }
 
 /* 插件: its tabs under the place's heading, then the tab's lists. */
-.plugins-place > [role='tabpanel'] > .settings-group:first-child {
+.plugins-place [role='tabpanel'] > .settings-group:first-child {
   margin-top: 20px;
 }
 
