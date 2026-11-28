@@ -19,8 +19,8 @@ export function vramLine(run: RunState | undefined): string | null {
 
 /**
  * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
- * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none. With
- * `store`, a settings path the status names is a link; a picture's card has none, as its bar says the same with links.
+ * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none. A settings
+ * path the status names is a link to that section.
  */
 export function RunStatus({
   status,
@@ -33,14 +33,12 @@ export function RunStatus({
   run: RunState | undefined
   className: string
   onFix?: (index: number) => void
-  store?: Store
+  store: Store
 }) {
   const vram = vramLine(run)
   return (
     <div className="run-status">
-      <span className={`${className}${status?.bad ? ' bad' : ''}`}>
-        {status && store ? <SettingsText store={store} text={status.text} /> : status?.text}
-      </span>
+      <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status && <SettingsText store={store} text={status.text} />}</span>
       {vram && <span className="run-vram">{vram}</span>}
       {onFix &&
         run?.state === 'failed' &&

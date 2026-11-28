@@ -23,6 +23,7 @@ import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { CancelButton, RunButton } from '../icons'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { duration } from '../motion'
+import type { Store } from '../store'
 import { LAYER_WIDTH, type Rect } from './camera'
 import type { Frame } from './EditLayer'
 import { STATUS_GAP } from './geometry'
@@ -58,6 +59,8 @@ export interface DropZones {
 }
 
 interface Props {
+  /** For the links in its status to the settings the status names. */
+  store: Store
   node: NodeRecord
   p: ImageParams
   rect: Rect
@@ -182,6 +185,7 @@ function Clip({
 const PEEK = 2
 function ImageNodeView({
   node,
+  store,
   p,
   rect,
   freshness,
@@ -359,7 +363,7 @@ function ImageNodeView({
       {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
         <div className="below" style={{ top: rect.h + STATUS_GAP }}>
-          <RunStatus status={said} run={run} className="status" onFix={(i) => actions.fix(node.id, i)} />
+          <RunStatus store={store} status={said} run={run} className="status" onFix={(i) => actions.fix(node.id, i)} />
           {busy ? (
             <CancelButton small onClick={() => actions.cancel(node.id)} />
           ) : (
