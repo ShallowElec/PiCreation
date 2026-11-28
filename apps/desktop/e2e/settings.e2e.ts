@@ -1,10 +1,14 @@
+import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { cameraOf, launch, test } from './app'
+import { cameraOf, launch, makePicture, node, test } from './app'
 
-/** Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them. */
+/**
+ * Each place beside the canvas, by its icon in the ✦ row, with its sections in the order its side list shows them; a
+ * place of one page has no list.
+ */
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '网站']],
-  ['引擎与平台', ['引擎', '运行环境']],
+  ['引擎与平台', []],
   ['插件', ['插件', '外部 Agent']],
   ['设置', ['通用', '画布与输入', '外观与动画', '新建图片的默认值', '快捷键', '网络', 'Agent', '分享']],
 ]
@@ -21,7 +25,8 @@ test('every place opens from its icon, and every section of it from its side lis
         const page = window.getByRole('region', { name: place })
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(place)
         const list = page.locator('.place-nav-group')
-        await expect(list.getByRole('button')).toHaveText(sections)
+        if (!sections.length) await expect(page.locator('nav')).toHaveCount(0)
+        else await expect(list.getByRole('button')).toHaveText(sections)
         for (const name of sections) {
           await list.getByRole('button', { name, exact: true }).click()
           await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible()
@@ -95,6 +100,34 @@ test('a setting found by search is changed in its row, and keeps its value and i
     await place.locator('.place-nav-group').getByRole('button', { name: '画布与输入', exact: true }).click()
     await expect(row.getByRole('radio', { name: '平移画布' })).toHaveAttribute('aria-checked', 'true')
     await expect(row.getByText('已修改')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('an engine’s card opens its log, and a platform’s card takes a key once the platform does', async () => {
+  const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.5], '雾中灯塔')
+    await expect(node(window, '雾中灯塔')).toBeVisible()
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.locator('.unfold').getByRole('button', { name: '引擎与平台', exact: true }).click()
+    const place = window.getByRole('region', { name: '引擎与平台' })
+
+    const engine = place.locator('.engine-card', { hasText: '演示后端' })
+    await engine.getByRole('button', { name: '日志', exact: true }).click()
+    await expect(engine.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
+
+    const platform = place.locator('.engine-card', { hasText: '测试平台' })
+    await expect(platform.getByText('没有密钥')).toBeVisible()
+    const key = platform.getByLabel('API 密钥')
+    await key.fill('good-0123456789')
+    await key.press('Enter')
+    await expect(platform.getByText('密钥有效')).toBeVisible()
+    await expect(platform.getByText('余额')).toBeVisible()
+    await platform.getByRole('button', { name: '显示末四位' }).click()
+    await expect(platform.getByText('•••• 6789')).toBeVisible()
   } finally {
     await app.close()
   }

@@ -1,125 +1,576 @@
-import { useState } from 'react'
-import type { LibraryState } from '@picreation/plugin-api'
-import { money, projectCost, sumCosts } from '@picreation/kernel/shared/image'
+/**
+ * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine and for each cloud
+ * platform, what the project spent and may spend, and the runtimes the engines share. Ready cards come first; each card
+ * that is not ready says what to do next.
+ */
+import { useCallback, useState, type ClipboardEvent } from 'react'
+import type { ProjectDocument } from '@picreation/core'
+import type { BackendSummary, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
+import { gb } from '@picreation/kernel/shared/gpu'
+import { money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
+import { Again, Close, Engine as EngineIcon, Eye, Folder, IconButton, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
+import { placeAt } from '../../places/places'
+import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
+import { Card, Chip, Stat, Status, type Tone } from '../../ui/labels'
+import { Meter, SegmentedProgress } from '../../ui/meters'
+import { ComponentList } from './Components'
+import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
-import { Foot, Group, Row, typedAmount, usePreferences } from './primitives'
+import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText } from './sections'
 
+type Look = { tone: Tone; label: string }
+
+/** Where a backend that runs on this machine stands, as its card's pill says it. */
+export type EngineState = 'ready' | 'installing' | 'absent' | 'failed' | 'starting'
+
+const ENGINE_LOOK: Record<EngineState, Look> = {
+  ready: { tone: 'ok', label: '可用' },
+  installing: { tone: 'info', label: '安装中' },
+  absent: { tone: 'neutral', label: '未安装' },
+  failed: { tone: 'danger', label: '不可用' },
+  starting: { tone: 'neutral', label: '启动中' },
+}
+
+const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.library?.items.filter((i) => i.kind === 'engine') ?? []
+
+/**
+ * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
+ * since its card then shows the progress. A backend that offers builds and has none on disk, or lacks an environment,
+ * is not installed, which is no failure.
+ */
+export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'library'>, envs: Pick<EnvInfo, 'state'>[] = []): EngineState {
+  const builds = engineBuilds(b)
+  if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
+  if (b.ready) return 'ready'
+  if (b.starting) return 'starting'
+  if ((builds.length > 0 && builds.every((i) => i.state === 'available')) || envs.some((e) => e.state === 'absent')) return 'absent'
+  return 'failed'
+}
+
+/** Where a cloud platform's key stands, as its card's pill says it. */
+export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked'
+
+const PLATFORM_LOOK: Record<PlatformState, Look> = {
+  valid: { tone: 'ok', label: '密钥有效' },
+  invalid: { tone: 'danger', label: '密钥无效' },
+  none: { tone: 'neutral', label: '没有密钥' },
+  unchecked: { tone: 'info', label: '密钥未验证' },
+}
+
+/** A platform the last check could not tell about counts as unchecked: its key is saved, nothing says it is wrong. */
+export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): PlatformState {
+  if (b.missing) return 'none'
+  if (b.key?.state === 'valid') return 'valid'
+  if (b.key?.state === 'invalid') return 'invalid'
+  return 'unchecked'
+}
+
+/** The cards in the order the place shows them: ready ones first, each part in the order the plugins declare them. */
+const readyFirst = (list: BackendSummary[], ready: (b: BackendSummary) => boolean) => [
+  ...list.filter(ready),
+  ...list.filter((b) => !ready(b)),
+]
+
+/**
+ * What the project's pictures made by `backend` cost in the calendar month of `now`. Only the open project's: what
+ * other projects spent is not where the page can read it.
+ */
+export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Cost[] {
+  const start = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
+  return sumCosts(
+    Object.values(doc.nodes).flatMap((node) =>
+      (readImage(node)?.results ?? []).flatMap(({ made }) =>
+        made?.cost && made.provenance?.backend.id === backend && (made.at ?? 0) >= start ? [made.cost] : [],
+      ),
+    ),
+  )
+}
+
+export function Engines({ store }: { store: Store }) {
+  const backend = useStore(store, (s) => s.backend)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const envs = useStore(store, (s) => s.envs)
+  const gpu = useStore(store, (s) => s.gpu)
+  // Opened for one plugin, such as a model whose platform needs its key: its card comes into view.
+  const wanted = useStore(store, (s) => s.place.plugin)
+  const inView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
+  const local = readyFirst(
+    backend.backends.filter((b) => !b.cloud),
+    (b) => b.ready,
+  )
+  const cloud = readyFirst(
+    backend.backends.filter((b) => b.cloud),
+    (b) => platformState(b) === 'valid',
+  )
+  const pluginOf = (b: BackendSummary) => plugins.find((p) => p.id === b.plugin)
+  const finding = backend.starting && backend.backends.length === 0
+  return (
+    <>
+      <GpuHead gpu={gpu} />
+      <section className="engines-part" aria-label="本机引擎">
+        <h3>本机引擎</h3>
+        {finding && <p className="quiet">正在查找引擎…</p>}
+        {!finding && local.length === 0 && <Missing store={store} what="本机引擎" />}
+        <div className="engine-grid">
+          {local.map((b) => (
+            <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
+              <EngineCard
+                store={store}
+                b={b}
+                plugin={pluginOf(b)}
+                envs={envs.filter((e) => e.plugin === b.plugin)}
+                wanted={b.plugin === wanted}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="engines-part" aria-label="云端平台">
+        <h3>云端平台</h3>
+        {finding && <p className="quiet">正在查找云端平台…</p>}
+        {!finding && cloud.length === 0 && <Missing store={store} what="云端平台" />}
+        <div className="engine-grid">
+          {cloud.map((b) => (
+            <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
+              <PlatformCard store={store} b={b} plugin={pluginOf(b)} />
+            </div>
+          ))}
+        </div>
+        <Spend store={store} />
+      </section>
+      <section className="engines-part" aria-label="运行环境">
+        <h3>运行环境</h3>
+        <p className="quiet">
+          引擎共用的运行环境由应用统一提供：优先使用本机已安装的版本，缺失时才下载，下载内容只保存在 PiCreation 的数据文件夹中。
+        </p>
+        <ComponentList store={store} />
+      </section>
+    </>
+  )
+}
+
+/** A part with no card: what is missing, and the way to the plugins that bring one. */
+const Missing = ({ store, what }: { store: Store; what: string }) => (
+  <p className="quiet">
+    {`还没有${what}。`}
+    <button className="link" onClick={() => store.set({ place: placeAt('plugins') })}>
+      安装插件
+    </button>
+  </p>
+)
+
+/** The first GPU and how much of its memory is in use; the 运行环境 part below says who holds it. */
+function GpuHead({ gpu }: { gpu: GpuState }) {
+  const device = gpu.devices[0]
+  if (!device)
+    return (
+      <div className="engines-head">
+        <Chip icon={<EngineIcon />}>未检测到显卡</Chip>
+      </div>
+    )
+  const used = device.usedBytes
+  return (
+    <div className="engines-head">
+      <Chip icon={<EngineIcon />}>{device.name}</Chip>
+      {used !== undefined && (
+        <span className="engines-vram">
+          <Meter
+            max={device.totalBytes}
+            label="显存"
+            valueText={`${gb(used)} / ${gb(device.totalBytes)}`}
+            segments={[{ value: used, tone: gpu.pressure === 'high' ? 'warn' : 'accent' }]}
+          />
+        </span>
+      )}
+    </div>
+  )
+}
+
+const UPDATE_CHOICES: { value: UpdatePolicy; label: string }[] = [
+  { value: 'notify', label: '提醒我' },
+  { value: 'auto', label: '自动' },
+  { value: 'pinned', label: '固定此版本' },
+]
+
+const ENV_TONE: Record<EnvInfo['state'], Tone> = { ready: 'ok', installing: 'info', outdated: 'warn', failed: 'danger', absent: 'neutral' }
+
+/**
+ * A backend that runs on this machine: where it stands, what it runs on, and what to do with it. Opened for its plugin
+ * (`wanted`), as from 插件 to fill in where its engine runs, its settings show unfolded.
+ */
+function EngineCard({
+  store,
+  b,
+  plugin,
+  envs,
+  wanted,
+}: {
+  store: Store
+  b: BackendSummary
+  plugin?: PluginInfo
+  envs: EnvInfo[]
+  wanted: boolean
+}) {
+  const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
+  const [open, setOpen] = useState<'logs' | 'more' | null>(wanted && configurable ? 'more' : null)
+  const toggle = (part: 'logs' | 'more') => setOpen(open === part ? null : part)
+  const state = engineState(b, envs)
+  const look = ENGINE_LOOK[state]
+  const builds = engineBuilds(b)
+  const installing = builds.find((i) => i.state === 'downloading')
+  const failed = builds.find((i) => i.state === 'failed')
+  const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
+  const components = useStore(store, (s) => s.components).filter((c) => c.owner === b.plugin)
+  return (
+    <Card className={`engine-card ${state}`}>
+      <header className="engine-card-head">
+        <h4>{b.name}</h4>
+        <Status tone={look.tone}>{look.label}</Status>
+      </header>
+      {state === 'installing' ? (
+        <Installing item={installing} envs={envs} />
+      ) : state === 'absent' ? (
+        offered?.note && (
+          <span className="engine-chips">
+            <Chip>{offered.note}</Chip>
+          </span>
+        )
+      ) : (
+        <span className="engine-stats">
+          {b.engine && (
+            <Stat label="版本" mono>
+              {b.engine.version}
+            </Stat>
+          )}
+          {b.modelCount !== undefined && <Stat label="能跑">{b.modelCount} 个模型</Stat>}
+          <Stat label="来源">{builds.some((i) => i.active) ? 'PiCreation 安装' : '本机已有'}</Stat>
+        </span>
+      )}
+      {(state === 'failed' || state === 'starting') && b.problem && (
+        <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
+          <SettingsText store={store} text={failed?.problem ?? b.problem} />
+        </p>
+      )}
+      {(envs.length > 0 || components.length > 0) && (
+        <span className="engine-chips">
+          {envs.map((e) => (
+            <Chip key={e.id} tone={ENV_TONE[e.state]}>
+              {e.name}
+            </Chip>
+          ))}
+          {components.map((c) => (
+            <Chip key={c.id} tone={c.state === 'failed' || c.state === 'unavailable' ? 'danger' : 'neutral'}>
+              {c.version ? `${c.name} ${c.version}` : c.name}
+            </Chip>
+          ))}
+        </span>
+      )}
+      {state === 'absent' && (
+        // A build asks for its environments as it installs; without builds to offer, the environments are the install.
+        <button
+          className="engine-install"
+          onClick={() => {
+            if (offered) void act.library.download(offered.id, b.id)
+            else for (const e of envs) if (e.state === 'absent') void act.envs.install(e)
+          }}
+        >
+          <span>安装</span>
+          {offered?.size !== undefined && <span className="ui-mono">{bytes(offered.size)}</span>}
+        </button>
+      )}
+      {/* Kept when not installed too: a setting, such as the address of an engine of the user's own, may be what it needs. */}
+      <div className="engine-actions">
+        <IconButton label={open === 'logs' ? '收起日志' : '日志'} onClick={() => toggle('logs')}>
+          <Log />
+        </IconButton>
+        {shell && plugin && (
+          <IconButton label="打开文件夹" onClick={() => void shell?.reveal(plugin.dir).catch(act.failed)}>
+            <Folder />
+          </IconButton>
+        )}
+        {failed && (
+          <IconButton label="重试" onClick={() => void act.library.download(failed.id, b.id)}>
+            <Again />
+          </IconButton>
+        )}
+        {installing && (
+          <IconButton label="取消安装" onClick={() => void act.library.cancel(installing.id, b.id)}>
+            <Close size={16} />
+          </IconButton>
+        )}
+        {(b.library || configurable) && (
+          <IconButton label={open === 'more' ? '收起版本与设置' : '版本与设置'} onClick={() => toggle('more')}>
+            <Settings />
+          </IconButton>
+        )}
+        {builds.some((i) => i.state !== 'available') && (
+          <label className="engine-update">
+            更新
+            <Choice
+              value={b.update ?? 'notify'}
+              options={UPDATE_CHOICES}
+              onChange={(policy) => void api.setEngineUpdate(b.id, policy as UpdatePolicy).catch(act.failed)}
+            />
+          </label>
+        )}
+      </div>
+      {open === 'logs' && (
+        <div className="engine-log">
+          <LogPanel store={store} source={b.plugin} />
+        </div>
+      )}
+      {open === 'more' && <EngineDetails store={store} b={b} plugin={plugin} />}
+    </Card>
+  )
+}
+
+/** An install under way: the engine build's download and each Python environment being built, as one bar in parts. */
+function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvInfo[] }) {
+  const progress = item?.progress
+  // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
+  const speed = progress?.bytesPerSecond || undefined
+  const percent = (fraction: number) => `${Math.round(fraction * 100)}%`
+  const building = envs.filter((e) => e.state === 'installing')
+  // An environment's size is not known before it is built, so every part takes an equal share of the bar.
+  const parts = [
+    ...(item
+      ? [{ key: item.id, size: 1, progress: progress?.fraction ?? 0, legend: `${item.name} ${percent(progress?.fraction ?? 0)}` }]
+      : []),
+    ...building.map((e) => ({
+      key: e.id,
+      size: 1,
+      progress: e.progress?.fraction ?? 0,
+      legend: `${e.name} ${percent(e.progress?.fraction ?? 0)}`,
+      tone: 'info' as const,
+    })),
+  ]
+  return (
+    <>
+      <SegmentedProgress parts={parts} label="安装进度" />
+      {(speed !== undefined || progress?.etaSeconds !== undefined) && (
+        <span className="engine-stats">
+          {speed !== undefined && (
+            <Stat label="速度" mono>
+              {bytes(speed)}/s
+            </Stat>
+          )}
+          {progress?.etaSeconds !== undefined && (
+            <Stat label="还要" mono>
+              {Math.ceil(progress.etaSeconds)} 秒
+            </Stat>
+          )}
+        </span>
+      )}
+    </>
+  )
+}
+
+/**
+ * What a card unfolds to: the engine builds to install, use or remove, its node packs, its plugin's settings, and its
+ * credentials, such as the address and login of an engine the user runs: an engine's plugin shows them only here.
+ */
+function EngineDetails({ store, b, plugin }: { store: Store; b: BackendSummary; plugin?: PluginInfo }) {
+  const [all, setAll] = useState(false)
+  const builds = engineBuilds(b)
+  // The builds that matter here: the one suggested for this GPU and any the user has; the rest on request.
+  const mine = builds.filter((i) => i.recommended || i.active || i.state !== 'available')
+  return (
+    <div className="engine-details">
+      {builds.length > 0 && (
+        <Group title="引擎版本">
+          <ul className="library">
+            {(all ? builds : mine).map((item) => (
+              <LibraryRow key={item.id} item={item} backend={b.id} />
+            ))}
+          </ul>
+          {builds.length > mine.length && (
+            <button className="library-more link" onClick={() => setAll(!all)}>
+              {all ? '仅显示推荐与已安装的版本' : `显示全部版本（另有 ${builds.length - mine.length} 个）`}
+            </button>
+          )}
+        </Group>
+      )}
+      {b.library && <NodePacks library={b.library} backend={b.id} />}
+      {plugin && plugin.settings.length > 0 && (
+        <Group title="引擎设置">
+          {plugin.settings.map((setting) => (
+            <PluginSettingRow key={setting.key} store={store} setting={setting} />
+          ))}
+        </Group>
+      )}
+      {plugin && plugin.credentials.length > 0 && (
+        <Group title="连接">
+          {plugin.credentials.map((c) => (
+            <CredentialRow key={c.key} c={c} />
+          ))}
+        </Group>
+      )}
+      {b.library && <Refreshed library={b.library} backend={b.id} />}
+    </div>
+  )
+}
+
 /** When the list of downloads was refreshed, or why it could not be, with a way to check again. */
-function Refreshed({ library }: { library: LibraryState }) {
+function Refreshed({ library, backend }: { library: LibraryState; backend: string }) {
   return (
     <Foot
       text={library.problem ?? (library.refreshed ? `列表更新于 ${new Date(library.refreshed).toLocaleString()}` : undefined)}
       bad={!!library.problem}
     >
-      <button className="link" onClick={() => void act.library.refresh()}>
+      <button className="link" onClick={() => void act.library.refresh(backend)}>
         检查更新
       </button>
     </Foot>
   )
 }
 
-export function Engine({ store }: { store: Store }) {
-  const backend = useStore(store, (s) => s.backend)
-  const [allEngines, setAllEngines] = useState(false)
-  const engines = backend.library?.items.filter((i) => i.kind === 'engine') ?? []
-  // The builds that matter here: the one suggested for this GPU and any the user has; the rest on request.
-  const mine = engines.filter((i) => i.recommended || i.active || i.state !== 'available')
-  const shown = allEngines ? engines : mine
-  return (
-    <>
-      <Group title="后端">
-        {backend.backends.length > 1 && (
-          <Row label="当前后端" note="生成图片时使用的后端。">
-            <Choice
-              value={backend.id}
-              options={backend.backends.map((b) => ({ value: b.id, label: b.name }))}
-              onChange={(id) => void api.useBackend(id).catch(act.failed)}
-            />
-          </Row>
-        )}
-        <Row label="状态" note={backend.note}>
-          <span className={backend.ready ? 'ok' : 'bad'}>
-            {backend.ready ? '可用' : <SettingsText store={store} text={backend.problem ?? '不可用'} />}
-          </span>
-          {backend.busy && <span className="quiet">{backend.busy}</span>}
-        </Row>
-      </Group>
-      {backend.credentials.length > 0 && (
-        <Group title="账户" note="凭据加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
-          {backend.credentials.map((c) => (
-            <CredentialRow key={c.key} c={c} />
-          ))}
-          <Balance />
-        </Group>
-      )}
-      <Spend store={store} />
-      {engines.length > 0 && (
-        <Group title="引擎版本" note="已根据本机显卡推荐合适的版本。安装后将自动检查新版本。">
-          <ul className="library">
-            {shown.map((item) => (
-              <LibraryRow key={item.id} item={item} />
-            ))}
-          </ul>
-          {engines.length > mine.length && (
-            <button className="library-more link" onClick={() => setAllEngines(!allEngines)}>
-              {allEngines ? '仅显示推荐与已安装的版本' : `显示全部版本（另有 ${engines.length - mine.length} 个）`}
-            </button>
-          )}
-        </Group>
-      )}
-      {backend.library && <NodePacks library={backend.library} />}
-      {backend.settings.length > 0 && (
-        <Group title="引擎设置">
-          {backend.settings.map((setting) => (
-            <PluginSettingRow key={`${setting.plugin}/${setting.key}`} store={store} setting={setting} />
-          ))}
-        </Group>
-      )}
-      {backend.library && <Refreshed library={backend.library} />}
-    </>
-  )
-}
-
 /** The engine's node packs: those installed, and those its workflows need, to install. */
-export function NodePacks({ library }: { library: LibraryState }) {
+export function NodePacks({ library, backend }: { library: LibraryState; backend?: string }) {
   const packs = library.items.filter((i) => i.kind === 'node')
   if (!packs.length) return null
   return (
     <Group title="节点包" note="节点包是 Python 代码，会以你的权限运行；安装前会先询问。">
       <ul className="library">
         {packs.map((item) => (
-          <LibraryRow key={item.id} item={item} />
+          <LibraryRow key={item.id} item={item} backend={backend} />
         ))}
       </ul>
     </Group>
   )
 }
 
-/** What is left on the account of the backend in use, asked for on request since it costs the provider a call. */
-function Balance() {
-  const [said, setSaid] = useState<string | null>(null)
+/** A cloud platform: whether it takes its key, what is left and spent there, and the key itself. */
+function PlatformCard({ store, b, plugin }: { store: Store; b: BackendSummary; plugin?: PluginInfo }) {
+  const [replacing, setReplacing] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [hint, setHint] = useState<string | null>(null)
+  const doc = useStore(store, (s) => s.doc)
+  const state = platformState(b)
+  const look = checking ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
+  const secret = plugin?.credentials.find((c) => c.type === 'secret')
+  const others = plugin?.credentials.filter((c) => c !== secret) ?? []
+  const spent = monthSpent(doc, b.id, new Date())
+  const check = () => {
+    setChecking(true)
+    return api
+      .checkKey(b.id)
+      .catch(act.failed)
+      .finally(() => setChecking(false))
+  }
+  const save = (value: string) => {
+    if (!plugin || !secret || !value.trim()) return
+    setHint(null)
+    void api
+      .saveCredential(plugin.id, secret.key, value)
+      .then(() => {
+        setReplacing(false)
+        return check()
+      })
+      .catch(act.failed)
+  }
   return (
-    <Row label="账户余额">
-      <span className="links">
-        {said && <span>{said}</span>}
-        <button className="link" onClick={() => void api.balance().then((b) => setSaid(b ? money(b) : '该后端不提供余额查询'), act.failed)}>
-          查询
-        </button>
+    <Card className={`engine-card platform ${state}`}>
+      <header className="engine-card-head">
+        <h4>{b.name}</h4>
+        <Status tone={look.tone}>{look.label}</Status>
+      </header>
+      <span className="engine-stats">
+        {b.key?.state === 'valid' && (
+          <Stat label="余额" mono>
+            {money(b.key.balance)}
+          </Stat>
+        )}
+        {b.modelCount !== undefined && <Stat label="能跑">{b.modelCount} 个模型</Stat>}
+        <Stat label="本项目本月花费" mono>
+          {spent.length ? spent.map(money).join(' + ') : '暂无'}
+        </Stat>
       </span>
-    </Row>
+      {b.key && 'reason' in b.key && b.key.reason && (
+        <p className={b.key.state === 'invalid' ? 'engine-problem bad' : 'engine-problem'}>{b.key.reason}</p>
+      )}
+      {secret &&
+        (secret.saved && !replacing ? (
+          <div className="engine-actions">
+            <span className="platform-key ui-mono">{hint ? `•••• ${hint}` : '••••••••'}</span>
+            {!hint && (
+              <IconButton
+                label="显示末四位"
+                onClick={() => void api.credentialHint(secret.plugin, secret.key).then((h) => setHint(h ?? '密钥过短，不显示'), act.failed)}
+              >
+                <Eye />
+              </IconButton>
+            )}
+            <IconButton label="检查密钥" disabled={checking} onClick={() => void check()}>
+              <Again />
+            </IconButton>
+            <IconButton label="更换密钥" onClick={() => setReplacing(true)}>
+              <Settings />
+            </IconButton>
+            <IconButton label="清除密钥" onClick={() => void api.saveCredential(secret.plugin, secret.key, '').catch(act.failed)}>
+              <Trash />
+            </IconButton>
+          </div>
+        ) : (
+          <KeyField title={secret.title} hint={secret.description} save={save} />
+        ))}
+      {others.length > 0 && (
+        <div className="engine-details">
+          {others.map((c) => (
+            <CredentialRow key={c.key} c={c} />
+          ))}
+        </div>
+      )}
+    </Card>
   )
 }
 
 /**
- * What the current project has spent, the part of it spent outside runs (calls to language models and platform trials), and the budget a run
- * that would go past asks first against. Amounts are kept per currency: there are no exchange rates to add them up by.
+ * Where a key is pasted: a paste is saved and checked at once, as a key is pasted far more often than typed; typed, it
+ * waits for Enter. `hint` is the plugin's sentence on where to get one.
+ */
+function KeyField({ title, hint, save }: { title: string; hint?: string; save(value: string): void }) {
+  const [draft, setDraft] = useState('')
+  const paste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text/plain')
+    if (!text.trim()) return
+    e.preventDefault()
+    setDraft('')
+    save(text)
+  }
+  return (
+    <div className="platform-key-field">
+      <input
+        type="password"
+        value={draft}
+        aria-label={title}
+        placeholder={`粘贴${title}`}
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => setDraft(e.currentTarget.value)}
+        onPaste={paste}
+        onKeyDown={(e) => {
+          if (isEnter(e) && draft.trim()) {
+            save(draft)
+            setDraft('')
+          }
+        }}
+      />
+      {hint && <small>怎么获取密钥：{hint}</small>}
+    </div>
+  )
+}
+
+/**
+ * What the open project has spent, and the budget a run that would go past asks first against, as a meter once it
+ * is set. Amounts are kept per currency: there are no exchange rates to add them up by.
  */
 function Spend({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
@@ -131,8 +582,21 @@ function Spend({ store }: { store: Store }) {
   const { budget } = preferences
   const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')
   const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
+  const inBudget = budget ? (spent.find((c) => c.currency === budget.currency)?.amount ?? 0) : 0
   return (
     <Group title="费用" note="每次生成、模型对话和平台试用都记录花费；不同币种分别累计，不做换算。">
+      {budget && (
+        <Row label="本项目预算">
+          <span className="engines-budget">
+            <Meter
+              max={budget.amount}
+              label="已用"
+              valueText={`${money({ amount: inBudget, currency: budget.currency })} / ${money(budget)}`}
+              segments={[{ value: inBudget, tone: inBudget > budget.amount ? 'danger' : 'accent' }]}
+            />
+          </span>
+        </Row>
+      )}
       <Row label="本项目已花费">
         <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
       </Row>
@@ -141,7 +605,10 @@ function Spend({ store }: { store: Store }) {
           <span>{llm.map(money).join(' + ')}</span>
         </Row>
       )}
-      <Row label="项目预算" note="生成或运行编辑步骤前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费。留空则不提醒。">
+      <Row
+        label={budget ? '项目预算' : '设预算'}
+        note="生成或运行编辑步骤前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费。留空则不提醒。"
+      >
         <input
           className="pref-input budget"
           key={String(budget?.amount)}

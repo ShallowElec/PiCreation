@@ -45,10 +45,8 @@ test('a first run with nothing installed makes no picture, and a new picture say
     await expect(blocked).toBeDisabled()
     await window.keyboard.type('雾中灯塔')
     await window.keyboard.press('Enter')
-    await bar.getByRole('button', { name: '设置 › 引擎' }).click()
-    await expect(
-      window.getByRole('region', { name: '引擎与平台' }).getByRole('heading', { level: 2, name: '引擎', exact: true }),
-    ).toBeVisible()
+    await bar.getByRole('button', { name: '引擎与平台' }).click()
+    await expect(window.getByRole('region', { name: '引擎与平台' }).getByRole('heading', { level: 1, name: '引擎与平台' })).toBeVisible()
     // Counted once the engines are open, by when a picture Enter had asked for would be on the canvas.
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {

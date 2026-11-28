@@ -6,6 +6,7 @@ import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Coin, Download, Folder, Globe, IconButton, Log, Plugin, Settings, Sheet } from '../../icons'
+import { placeAt } from '../../places/places'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -147,6 +148,10 @@ export function PluginList({ store }: { store: Store }) {
   // Opened to fill in a plugin's credentials, from a model it offers: its settings show unfolded, in view.
   const wanted = useStore(store, (s) => s.place.plugin ?? null)
   const [open, setOpen] = useState<string | null>(wanted)
+  // A backend's credentials are filled in on its card in 引擎与平台: a platform's key beside whether the platform takes
+  // it, an engine's address and login with its other settings.
+  const backends = useStore(store, (s) => s.backend.backends)
+  const backendOf = (p: PluginInfo) => backends.find((b) => b.plugin === p.id)
   const unfolded = useCallback((el: HTMLLIElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
   const install = (kind: 'folder' | 'archive') =>
     void act.installPlugin(kind).then((name) => name && toast(`已安装「${name}」`), act.failed)
@@ -156,6 +161,8 @@ export function PluginList({ store }: { store: Store }) {
         <ul className="library">
           {plugins.map((p) => {
             const update = updates.get(p.id)
+            const backend = backendOf(p)
+            const credentials = backend ? [] : p.credentials
             return (
               <li key={p.id} ref={p.id === wanted ? unfolded : undefined} className={`library-item plugin${p.enabled ? '' : ' off'}`}>
                 <div className="plugin-head">
@@ -192,9 +199,14 @@ export function PluginList({ store }: { store: Store }) {
                             {`更新到 v${update.version}`}
                           </button>
                         ))}
-                      {p.settings.length + p.credentials.length > 0 && (
+                      {credentials.length < p.credentials.length && (
+                        <button className="link" onClick={() => store.set({ place: placeAt('engine', p.id) })}>
+                          {backend?.cloud ? '密钥' : '连接'}
+                        </button>
+                      )}
+                      {p.settings.length + credentials.length > 0 && (
                         <button className="link" onClick={() => setOpen(open === p.id ? null : p.id)}>
-                          {open === p.id ? '收起设置' : `设置（${p.settings.length + p.credentials.length}）`}
+                          {open === p.id ? '收起设置' : `设置（${p.settings.length + credentials.length}）`}
                         </button>
                       )}
                       {shell && (
@@ -223,7 +235,7 @@ export function PluginList({ store }: { store: Store }) {
                     {p.settings.map((setting) => (
                       <PluginSettingRow key={setting.key} store={store} setting={setting} />
                     ))}
-                    {p.credentials.map((c) => (
+                    {credentials.map((c) => (
                       <CredentialRow key={c.key} c={c} />
                     ))}
                   </div>

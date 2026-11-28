@@ -1,8 +1,9 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Capability, ControlChoice, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
+import type { Capability, ControlChoice, Cost, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { KeyCheck, UpdatePolicy } from './shared/api'
 import type { Input, Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
@@ -472,7 +473,126 @@ describe('Backends', () => {
       schedulers: [],
       controls: [],
     })
-    await expect(backends.check(job([]), files)).rejects.toThrow('请先在「设置 › 插件」中填写「云端」的API 密钥')
+    await expect(backends.check(job([]), files)).rejects.toThrow('请先在「引擎与平台」中填写「云端」的API 密钥')
+  })
+
+  describe('a newer engine build', () => {
+    const library = (state: 'installed' | 'update'): LibraryState => ({
+      items: [
+        { id: 'engine:v2', kind: 'engine', name: 'v2', state, active: true },
+        { id: 'engine:v1', kind: 'engine', name: 'v1', state: 'update' },
+      ],
+    })
+
+    it.each<[UpdatePolicy, string[], string]>([
+      ['notify', [], 'update'],
+      ['auto', ['engine:v2'], 'update'],
+      ['pinned', [], 'installed'],
+    ])('under %s starts the update of the build in use %j and shows it as %s', (policy, started, shown) => {
+      const libraryCall = vi.fn(async () => {})
+      const backends = new Backends(
+        'local',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+        undefined,
+        () => policy,
+      )
+      backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], { libraryCall } as unknown as BackendCalls)
+      backends.library('local', library('update'))
+      // A later report of the same listing does not start it again.
+      backends.library('local', library('update'))
+      expect(libraryCall.mock.calls).toEqual(started.map((id) => ['local', 'download', [id]]))
+      expect(backends.info().backends[0]?.library?.items[0]?.state).toBe(shown)
+    })
+
+    it('under auto starts what is listed as soon as the policy is chosen', () => {
+      const libraryCall = vi.fn(async () => {})
+      let policy: UpdatePolicy = 'notify'
+      const backends = new Backends(
+        'local',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+        undefined,
+        () => policy,
+      )
+      backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], { libraryCall } as unknown as BackendCalls)
+      backends.library('local', library('update'))
+      policy = 'auto'
+      backends.updatePolicyChanged('local')
+      expect(libraryCall).toHaveBeenCalledWith('local', 'download', ['engine:v2'])
+    })
+  })
+
+  describe('a platform key check', () => {
+    /** What provider-kit throws when a platform refuses the key. */
+    const AUTH = 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'
+    const setup = (balance: () => Promise<Cost | null>) => {
+      let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
+      const backends = new Backends(
+        'cloud',
+        () => [],
+        () => ({ fields: [], values }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], {
+        balance: vi.fn(balance),
+      } as unknown as BackendCalls)
+      return { backends, replaceKey: (apiKey: string) => (values = { apiKey }) }
+    }
+
+    it.each<[string, () => Promise<Cost | null>, KeyCheck]>([
+      [
+        'takes the key with the balance it answers',
+        async () => ({ amount: 18.4, currency: 'USD' }),
+        { state: 'valid', balance: { amount: 18.4, currency: 'USD' } },
+      ],
+      ['refuses the key with the platform’s reason', () => Promise.reject(new Error(AUTH)), { state: 'invalid', reason: AUTH }],
+      ['cannot tell when the platform has no balance call', async () => null, { state: 'unknown' }],
+      [
+        'cannot tell when the platform cannot be reached',
+        () => Promise.reject(new Error('无法连接到平台：fetch failed')),
+        { state: 'unknown', reason: '无法连接到平台：fetch failed' },
+      ],
+      [
+        'cannot tell when the account is empty',
+        () => Promise.reject(new Error('账户余额不足，请充值后重试')),
+        { state: 'unknown', reason: '账户余额不足，请充值后重试' },
+      ],
+    ])('%s, and the backend shows it without the key', async (_, balance, check) => {
+      const { backends } = setup(balance)
+      expect(await backends.checkKey('cloud')).toEqual(check)
+      const info = backends.info()
+      expect(info.backends[0]?.key).toEqual(check)
+      expect(JSON.stringify(info)).not.toContain('sk-first')
+    })
+
+    // A key with characters an address encodes, so the masked forms differ from the key as typed.
+    const KEY = 'sk-first/0123+456789'
+    it.each([
+      ['as typed', `Incorrect API key provided: ${KEY}`],
+      ['in an address', `GET https://api.example.com/v1/balance?key=${encodeURIComponent(KEY)} failed`],
+    ])('keeps the key out of a reason that carries it %s', async (_, message) => {
+      const { backends, replaceKey } = setup(() => Promise.reject(new Error(message)))
+      replaceKey(KEY)
+      const check = await backends.checkKey('cloud')
+      expect(check).toMatchObject({ state: 'unknown', reason: expect.stringContaining('••••') })
+      for (const form of [KEY, encodeURIComponent(KEY)]) {
+        expect(JSON.stringify(check)).not.toContain(form)
+        expect(JSON.stringify(backends.info())).not.toContain(form)
+      }
+    })
+
+    it('is forgotten once the key is replaced', async () => {
+      const { backends, replaceKey } = setup(async () => ({ amount: 1, currency: 'USD' }))
+      await backends.checkKey('cloud')
+      replaceKey('sk-second-0123456789')
+      expect(backends.info().backends[0]?.key).toBeUndefined()
+    })
   })
 
   describe('engine tasks', () => {
@@ -546,7 +666,7 @@ describe('Backends', () => {
         'it is offered only by a backend without credentials, naming the missing one',
         { active: [r], local: [], cloud: [cut('c')] },
         {},
-        '「云端」能去除背景，但请先在「设置 › 插件」中填写「云端」的API 密钥',
+        '「云端」能去除背景，但请先在「引擎与平台」中填写「云端」的API 密钥',
       ],
       ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '后端还在启动，还不知道哪个能「去除背景」'],
     ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {

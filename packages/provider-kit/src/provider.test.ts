@@ -150,7 +150,7 @@ describe('a provider definition', () => {
   })
 
   it.each([
-    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或没有权限，请在「设置 › 插件」中检查后重试'],
+    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
     [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
     [{ status: 400, json: { error: { code: 'unsafe', message: 'no' } } }, '内容未通过平台的安全审核，请修改描述或输入图片后重试'],
     [{ status: 400, json: { error: { message: 'width too large' } } }, '平台拒绝了这个请求（HTTP 400）：width too large'],

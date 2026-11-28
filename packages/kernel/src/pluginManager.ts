@@ -75,6 +75,8 @@ const MAX_TOPIC_LENGTH = 128
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
 /** Where in the vault the built-in agent's namespaces are. */
 const AGENT_SECRETS = 'picreation.agent.'
+/** The shortest secret whose last four characters are shown: of a shorter one, four would be too large a part. */
+const HINT_MIN_LENGTH = 12
 /**
  * The library methods that may switch the engine, which restarts it: its environment can download a runtime library the
  * first time, and the library's state shows how that goes. Download, cancel and refresh answer within the usual limit.
@@ -359,6 +361,18 @@ export class PluginManager {
         const value = this.#secrets[plugin]?.[key]
         return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
       })
+  }
+
+  /**
+   * The last four characters of a saved secret, so the user can tell which key is saved without the key coming back to
+   * a page; null when none is saved, or when it is so short that four characters would give much of it away. Only a
+   * secret the plugin declares: the vault also holds the built-in agent's logins, which no page may read any part of.
+   */
+  credentialHint(plugin: string, key: string): string | null {
+    if (this.#o.contributions.get('credentials', plugin, key)?.data.type !== 'secret') return null
+    const saved = this.#secrets[plugin]
+    const value = saved && Object.hasOwn(saved, key) ? saved[key] : undefined
+    return value !== undefined && value.length >= HINT_MIN_LENGTH ? value.slice(-4) : null
   }
 
   /** What a backend's plugin gets with every call, and the first credential it needs that is missing. */

@@ -29,8 +29,13 @@ const FLUX: Partial<PluginInfo> = {
   settings: [],
   credentials: [{ plugin: 'acme.flux', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }],
 }
-/** A plugin that brings a backend, whose name finds the section that holds the backends. */
-const NEBULA: Partial<PluginInfo> = { id: 'acme.nebula', name: 'Nebula 引擎', settings: [], credentials: [] }
+/** A plugin that brings a backend, whose name finds the section that holds the backends, and whose address is on its card. */
+const NEBULA: Partial<PluginInfo> = {
+  id: 'acme.nebula',
+  name: 'Nebula 引擎',
+  settings: [],
+  credentials: [{ plugin: 'acme.nebula', key: 'url', type: 'text', title: '服务地址', saved: true }],
+}
 /** An upstream with a mirror, as a mirrors plugin's rules make the kernel report it. */
 const UPSTREAM = {
   id: 'acme-hub',
@@ -61,7 +66,7 @@ function storeWith(
         },
       ],
     },
-    backend: { backends: [] },
+    backend: { backends: [{ id: 'nebula', name: 'Nebula', plugin: 'acme.nebula' }] },
     components: [],
     principal: { scopes },
     app: { version: '1.0.0' },
@@ -87,6 +92,12 @@ it.each<[string, string, string, Where]>([
     'API 密钥',
     'Flux 云端',
     { place: 'plugins', section: 'plugins', plugin: 'acme.flux' },
+  ],
+  [
+    'a backend plugin’s credential, which opens its card in 引擎与平台',
+    '服务地址',
+    'Nebula 引擎',
+    { place: 'engines', section: 'engine', plugin: 'acme.nebula' },
   ],
 ])('search finds %s', (_, query, at, where) => {
   const store = storeWith()

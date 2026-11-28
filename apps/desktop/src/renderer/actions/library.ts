@@ -6,14 +6,17 @@ import { api } from '../bridge'
 import { pickPaths } from '../shell'
 import { failed } from './commands'
 
-/** What the user can do in the active backend's library; its state comes with the backend (`state.backend.library`). */
-const libraryCall = (method: LibraryMethod, args: string[] = []) => api.libraryCall(method, args).catch(failed)
+/**
+ * What the user can do in a backend's library, the active backend's when none is named; each backend's state comes with
+ * it (`state.backend.backends`).
+ */
+const libraryCall = (method: LibraryMethod, args: string[], backend?: string) => api.libraryCall(method, args, backend).catch(failed)
 export const library = {
-  download: (id: string) => libraryCall('download', [id]),
-  cancel: (id: string) => libraryCall('cancel', [id]),
-  remove: (id: string) => libraryCall('remove', [id]),
-  use: (id: string) => libraryCall('use', [id]),
-  refresh: () => libraryCall('refresh'),
+  download: (id: string, backend?: string) => libraryCall('download', [id], backend),
+  cancel: (id: string, backend?: string) => libraryCall('cancel', [id], backend),
+  remove: (id: string, backend?: string) => libraryCall('remove', [id], backend),
+  use: (id: string, backend?: string) => libraryCall('use', [id], backend),
+  refresh: (backend?: string) => libraryCall('refresh', [], backend),
 }
 
 /** The app's model library (`state.models`). `importPaths` asks for the files or folders first. */

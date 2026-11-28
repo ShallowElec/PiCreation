@@ -6,15 +6,14 @@
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { placeAt } from '../../places/places'
+import { PLACE_NAMES, placeAt } from '../../places/places'
 import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
 import { Agent } from './Agent'
 import { CanvasInput } from './CanvasInput'
-import { ComponentList } from './Components'
 import { DownloadList } from './Downloads'
-import { Engine } from './Engine'
+import { Engines } from './Engine'
 import { ExternalAgents } from './ExternalAgents'
 import { General } from './General'
 import { Keys } from './Keys'
@@ -99,9 +98,9 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
   {
     id: 'engine',
     group: '生成',
-    name: '引擎',
-    intro: '用于生成图片和视频的后端与推理引擎、后端的账户，以及花费与预算。',
-    Component: Engine,
+    name: PLACE_NAMES.engines,
+    intro: '在本机运行模型的引擎、云端平台的密钥与花费，以及它们共用的运行环境。',
+    Component: Engines,
   },
   {
     id: 'models',
@@ -117,14 +116,6 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '网站',
     intro: '下载模型的网站：读取受限或私有模型所用的 API 令牌，以及清除登录。令牌只发送给对应的网站。',
     Component: SitesSection,
-  },
-  {
-    id: 'components',
-    group: '生成',
-    name: '运行环境',
-    intro:
-      '插件所需的运行环境由此统一提供：优先使用本机已安装的版本，缺失时才下载。下载内容仅保存在 PiCreation 的数据文件夹中，不修改系统。',
-    Component: ComponentList,
   },
   {
     id: 'plugins',
@@ -176,23 +167,41 @@ export function useSections(store: Store): Sections {
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
 export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
 
-/** A settings path as a message names it, 「设置 › 引擎」, with the section's name captured. */
-const PATH = /「设置 › ([^」]+)」/
+/**
+ * Where a message names a place or a section, as 「设置 › 下载」 or 「引擎与平台」, with what is between the brackets
+ * captured. The 引擎与平台 place is one page, so it is named without a section.
+ */
+const PATH = new RegExp(`「(设置 › [^」]+|${PLACE_NAMES.engines})」`)
+const PREFIX = '设置 › '
 
 /**
- * `text` with each settings path it names as a link that opens the section of that name, the app's or a plugin's, in
- * the place that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say without carrying
- * links of their own. A name no section has stays text.
+ * Sections whose settings moved into the 引擎与平台 place, which messages written before, a plugin's too, still name.
+ * They open the place and are shown under its name.
+ */
+const MOVED: Record<string, string> = { 引擎: 'engine', 运行环境: 'engine' }
+
+/**
+ * `text` with each settings path or place it names as a link that opens the section of that name, the app's or a
+ * plugin's, in the place that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say
+ * without carrying links of their own. A name no section has stays text.
  */
 export function SettingsText({ store, text }: { store: Store; text: string }): ReactNode {
   const sections = useSections(store)
-  // Split by a pattern with one group, the names are every other part.
+  // Split by a pattern with one group, what is between the brackets is every other part.
   const parts = text.split(PATH).map((part, i) => {
     if (i % 2 === 0) return part
-    const section = sections.find((s) => s.name === part)
-    if (!section) return `「设置 › ${part}」`
+    const name = part.startsWith(PREFIX) ? part.slice(PREFIX.length) : part
+    const named = sections.find((s) => s.name === name)
+    const section = named ?? sections.find((s) => s.id === MOVED[name])
+    if (!section) return `「${part}」`
     const open = () => store.set({ place: placeAt(section.id) })
-    return createElement(Fragment, null, '「', createElement('button', { className: 'link', onClick: open }, `设置 › ${part}`), '」')
+    return createElement(
+      Fragment,
+      null,
+      '「',
+      createElement('button', { className: 'link', onClick: open }, named ? part : section.name),
+      '」',
+    )
   })
   return createElement(Fragment, null, ...parts)
 }

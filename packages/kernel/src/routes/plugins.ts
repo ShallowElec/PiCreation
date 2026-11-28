@@ -7,6 +7,7 @@ export function pluginsRoutes({ plugins, current }: KernelParts): Handlers<typeo
   return {
     savePluginSetting: (plugin, key, value) => plugins.saveSetting(plugin, key, value),
     saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
+    credentialHint: (plugin, key) => plugins.credentialHint(plugin, key),
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: (source) => plugins.install(source),
     removePlugin: (id) => plugins.remove(id),
