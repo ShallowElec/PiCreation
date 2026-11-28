@@ -18,6 +18,8 @@ import {
   isStale,
   kindOf,
   money,
+  placeOf,
+  placesOf,
   readImage,
   roles,
   shownResult,
@@ -419,7 +421,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '找模型',
     description:
       'The models there are to pick from, across backends, each in one line: id, name, backend, whether it is ready or ' +
-      'what it needs, base model, tiers, what it can do, and price. Use the id in a recipe.',
+      'what it needs, where it runs when several backends offer it, base model, tiers, what it can do, and price. Use ' +
+      'the id in a recipe, and the backend as its runsOn when the model has no backend chosen yet.',
     effect: 'read',
     input: z.object({
       text: z.string().min(1).optional().describe('Part of the model id or name, in any case'),
@@ -460,6 +463,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
           `${excerpt(b?.name ?? m.backend, 40)} (${b?.cloud ? 'cloud' : 'this machine'})`,
           b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
+          ...(placesOf(info, m.id).length > 1 ? [runsOnText(placeOf(info, m.id), m.backend)] : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           `tiers ${excerpt(m.tiers.join(', '))}`,
           `can ${excerpt(m.capabilities.join(', '), 100)}`,
@@ -474,6 +478,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     },
   })
 }
+
+/** Where a model several backends offer runs, as said on the line of its entry of `backend`. */
+const runsOnText = (place: string | undefined, backend: string) =>
+  place === backend ? 'runs here' : place === undefined ? 'no backend chosen yet: pass runsOn' : `runs on ${excerpt(place, 40)}`
 
 const PER: Record<Price['per'], string> = { run: 'run', second: 'second', megapixel: 'megapixel' }
 const priceText = (price: Price) => `${money(price)} per ${PER[price.per]} at ${price.tier}`

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "id": "test.twin",
+  "version": "1.0.0",
+  "name": "test.twin",
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "host": "host.ts",
+  "contributes": {
+    "backends": [{ "id": "twin", "name": "第二个演示后端" }]
+  }
+}

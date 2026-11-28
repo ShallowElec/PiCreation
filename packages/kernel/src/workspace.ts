@@ -14,7 +14,9 @@ const prefsSchema = z.object({
   /** The projects opened last, most recent first; see projects.ts. */
   recentProjects: z.array(z.string()).optional(),
   settings: settingsSchema.optional(),
-  /** The backend the user picked. */
+  /** The backend each model runs on, as the person chose it, by model id. */
+  runsOn: z.record(z.string(), z.string()).optional(),
+  /** The one backend once picked for every model, read only to give its models to it in `runsOn`. */
   backend: z.string().optional(),
   /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
   engineUpdates: z.record(z.string(), updatePolicySchema).optional(),

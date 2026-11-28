@@ -91,6 +91,7 @@ export function mount(first: ReactNode) {
     createElementNS: (_: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => new FakeNode('#text', text),
     addEventListener: () => undefined,
+    removeEventListener: () => undefined,
   })
   // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))

@@ -50,7 +50,7 @@ const catalog: Offering = {
   capabilities: ['text-to-image', 'image-to-image', 'references', 'control'],
   ...offers,
   models: [
-    { id: 'm1', name: 'M1', tiers: ['high'] },
+    { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
   ],
 }
@@ -99,10 +99,12 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
   const registry = new ToolRegistry()
   let made = 0
   const newId = () => `id-${++made}`
+  const placed: [string, string][] = []
   const tools = editTools({
     views,
     catalog: () => catalog,
     newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
+    runOn: async (model, backend) => void placed.push([model, backend]),
     newId,
     steps: () => steps,
   })
@@ -163,7 +165,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }
-  return { call, user, views, shown, asked }
+  return { call, user, views, shown, asked, placed }
 }
 
 const doc = () => session.bus.document
@@ -204,6 +206,15 @@ describe('edit tools', () => {
     expect(session.bus.undoLabel).toBe('Agent：画一座灯塔')
     expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
     expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it('keeps where the model of a picture runs when told, and refuses a backend that does not offer it', async () => {
+    const { call, placed } = await setup()
+    const made = await call('create_pictures', { pictures: [{ prompt: '灯塔', runsOn: 'local' }] })
+    expect(made.text).toContain('m1 runs on local from now on.')
+    const refused = await call('edit_recipes', { items: ['p1'], runsOn: 'cloud' })
+    expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('Backend cloud does not offer m1') })
+    expect(placed).toEqual([['m1', 'local']])
   })
 
   it('places new pictures in the view of the page the agent acts for, clear of the pictures there', async () => {

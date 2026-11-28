@@ -127,8 +127,8 @@ export interface KernelOptions {
   /** The app's version, written into every project saved and shown to the user. */
   version: string
   /**
-   * The backend to use whatever the user picked last, as tests do with `fake`. The built-in demo backend is loaded only
-   * when this names it.
+   * The home backend, which the 引擎 section shows, as tests make the demo backend with `fake`; MOSS when left out. The
+   * built-in demo backend is loaded only when this names it.
    */
   backend?: string
   /** The built-in agent's models instead of those of the login providers, as tests do with a scripted one. */
@@ -519,6 +519,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     views,
     catalog: () => backends.info(),
     newRecipe: (prompt) => newPictureRecipe(settings(), backends.info(), prompt),
+    runOn: (model, backend) => backends.runOn(model, backend),
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))
@@ -738,8 +739,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await prefs.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
-  const { backend, projects: folder, lastProject: last } = prefs.value
-  if (!options.backend && backend) backends.use(backend)
+  const { runsOn, backend: legacy, projects: folder, lastProject: last } = prefs.value
+  backends.remember(runsOn ?? {}, legacy, (choices) => prefs.update({ runsOn: choices, backend: undefined }))
   if (folder) workspace.projects = folder
   let opened = false
   if (last) {

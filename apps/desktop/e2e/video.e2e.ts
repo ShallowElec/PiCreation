@@ -30,7 +30,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.keyboard.press('Enter')
     const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
     await expect(clip).toBeVisible()
-    await expect(bar.locator('.bar-status')).toHaveText(/预计花费 ¥1\.00/)
+    await expect(bar.locator('.run-estimate')).toHaveText(/¥1\.00/)
 
     // The picture as its first frame: a line dropped level with the middle of the video lands on that socket.
     await picture.hover()
@@ -183,7 +183,7 @@ test('weighs a video made with a second priced model against the budget as a who
     const bar = window.locator('.bar')
     await bar.getByTitle('生成图片还是视频').click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await bar.getByTitle('模型和档位').click()
+    await bar.getByTitle('用别的模型同时生成，生成后并排对比').click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 演示视频 · 极速 生成' }).click()
     await window.keyboard.press('Escape')
     await bar.locator('.prompt').click()
@@ -198,7 +198,8 @@ test('weighs a video made with a second priced model against the budget as a who
     // The new picture is kept, not made, and stays selected with its second model, to try again.
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(bar.locator('.bar-status')).toHaveText(/^尚未生成/)
-    await expect(bar.getByTitle('模型和档位')).toHaveText('演示视频 · 高 +1')
+    await expect(bar.getByTitle('档位：质量和速度')).toHaveText('档位高')
+    await expect(bar.getByTitle('用别的模型同时生成，生成后并排对比')).toHaveText('对比1')
   } finally {
     await app.close()
   }

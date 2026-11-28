@@ -1,13 +1,14 @@
 /**
  * The recipe bar under the selected picture: what most runs need, without opening anything. The description is edited
- * in place; whether it makes a picture or a video, model, size, a video's length and frame rate, count, seed and what
- * must not appear are chips, each offering only what the model takes; the run button is always at the right, with what
- * a run would cost when the backend says. A picture not made yet (a draft) gets the same bar under an empty frame.
+ * in place; whether it makes a picture or a video, model, where it runs, tier, size, a video's length and frame rate,
+ * count, seed and what must not appear are chips, each offering only what the model takes, and 对比 adds other models to
+ * the run; the run button is always at the right, with about how long a run takes and what it costs when the backend
+ * says. A picture not made yet (a draft) gets the same bar under an empty frame.
  * Details that are rarely touched live in the picture's depth layers instead. A page whose token may not edit sees the
  * recipe without being able to change it, and one that may not run gets no run button.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
+import type { Cost, ModelEntry, ModelRef } from '@picreation/plugin-api'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
@@ -20,6 +21,8 @@ import {
   modelBlocker,
   money,
   offersFor,
+  placeOf,
+  placesOf,
   readImage,
   roleName,
   runnableModels,
@@ -38,16 +41,18 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
-import { costText, modelName, modelTags, needsText, priceText } from '../labels'
+import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
 import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
+import { CountBadge, Chip as Tag } from '../ui/labels'
 import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
 import { CatalogInstall } from './MissingNode'
+import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
 import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
 
@@ -143,100 +148,57 @@ export const othersOf = (
   )
 
 /**
- * The models a recipe can use, grouped by the backend that runs them when there are several: each model its tags
- * (本机 or 云端, about how long a run takes, what it can do, and LoRA 不适用 when picking it would drop the recipe's
- * LoRAs) and its price per run when it has one, and a backend still missing a credential links to where it is filled
- * in. Its models can still be picked; a run then says what is missing. A model that cannot take the inputs in `roles`
- * cannot be picked or added, and says why; tags never hide or disable one. Beside each model but the recipe's own, a
- * toggle adds it to the run: the recipe is then made with each model added too, each into a picture of its own.
+ * The 对比 chip's menu: every other model and tier that can make what the recipe makes, each a toggle that adds it to
+ * the run, so the recipe is made with each one added too, each into a picture of its own, then shown side by side. One
+ * that cannot take the recipe's inputs, or cannot run where it runs, cannot be added and says why.
  */
-function ModelMenu({
-  doc,
+function CompareMenu({
   backend,
   recipe,
   roles,
   also,
-  pick,
   toggle,
-  onKeys,
 }: {
-  doc: ProjectDocument
   backend: BackendInfo
   recipe: Recipe
   roles: Role[]
   also: act.ModelPick[]
-  pick(model: string, tier: string): void
   toggle(pick: act.ModelPick): void
-  onKeys(plugin: string): void
 }) {
-  const models = backend.models.filter((m) => canMake(backend, m.id, recipe.output))
-  const groups = [...new Set(models.map((m) => m.backend))].map((id) => ({
-    b: backend.backends.find((b) => b.id === id),
-    models: models.filter((m) => m.backend === id),
-  }))
-  const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
-  return groups.map(({ b, models }) => (
-    <div key={b?.id ?? ''} className="menu-group">
-      {groups.length > 1 && b && (
-        <div className="menu-head">
-          <span>{b.name}</span>
-          {b.missing && (
-            <button className="link" onClick={() => onKeys(b.plugin)}>
-              {needsText(b.missing)}
-            </button>
-          )}
-        </div>
-      )}
-      {models.flatMap((m) => {
-        const blocker = modelBlocker(backend, m.id, roles)
-        // The same fitting a pick does, so the tag says exactly when picking this model drops a LoRA.
-        const drops = fitRecipe({ ...recipe, model: m.id }, backend).loras.length < recipe.loras.length
-        const tags = modelTags(m, backend.backends, results)
-        return m.tiers.map((tier) => {
-          const price = m.prices?.find((p) => p.tier === tier)
-          const name = modelName(backend, m.id, tier)
-          const own = m.id === recipe.model && tier === recipe.tier
-          const added = also.some((a) => a.model === m.id && a.tier === tier)
-          return (
-            <div key={`${m.id}/${tier}`} className="menu-row">
-              <MenuItem picked={own} disabled={!!blocker} title={blocker ?? undefined} onPick={() => pick(m.id, tier)}>
-                <span className="model-name">
-                  {name}
-                  {tags.map((t) => (
-                    <span key={t} className="tag">
-                      {t}
-                    </span>
-                  ))}
-                  {drops && <span className="tag warn">LoRA 不适用</span>}
-                </span>
-                {blocker ? (
-                  <span className="quiet-inline">{blocker}</span>
-                ) : (
-                  price && <span className="quiet-inline">{priceText(price)}</span>
-                )}
-              </MenuItem>
-              {own ? (
-                <span className="menu-also" />
-              ) : (
-                <button
-                  className="menu-also"
-                  role="menuitemcheckbox"
-                  aria-checked={added}
-                  aria-label={`同时用 ${name} 生成`}
-                  title={blocker ?? '同时用这个模型生成一张，生成后并排对比'}
-                  disabled={!!blocker}
-                  onClick={() => toggle({ model: m.id, tier })}
-                >
-                  {added ? '✓' : '+'}
-                </button>
-              )}
-            </div>
-          )
-        })
-      })}
-    </div>
-  ))
+  // A model several backends offer is listed once, by the entry of the backend it runs on.
+  const models = backend.models.filter((m, i, all) => all.findIndex((o) => o.id === m.id) === i && canMake(backend, m.id, recipe.output))
+  return models.flatMap((m) => {
+    const blocker = modelBlocker(backend, m.id, roles) ?? runBlocker(backend, m.id)?.reason ?? null
+    return m.tiers.flatMap((tier) => {
+      if (m.id === recipe.model && tier === recipe.tier) return []
+      const name = modelName(backend, m.id, tier)
+      const added = also.some((a) => a.model === m.id && a.tier === tier)
+      return [
+        <button
+          key={`${m.id}/${tier}`}
+          className="menu-item"
+          role="menuitemcheckbox"
+          aria-checked={added}
+          aria-label={`同时用 ${name} 生成`}
+          title={blocker ?? undefined}
+          disabled={!!blocker}
+          onClick={() => toggle({ model: m.id, tier })}
+        >
+          {name}
+          <span className="menu-check">{added ? '✓' : '+'}</span>
+        </button>,
+      ]
+    })
+  })
 }
+
+/** A chip's value under the small name of what it sets, as 模型, 运行于 and 档位 show. */
+const Named = ({ name, children }: { name: string; children: ReactNode }) => (
+  <>
+    <span className="chip-name">{name}</span>
+    {children}
+  </>
+)
 
 function Bar({
   store,
@@ -265,7 +227,18 @@ function Bar({
   readOnly = false,
 }: BarProps) {
   const [negative, setNegative] = useState(false)
+  const gpu = useStore(store, (s) => s.gpu)
+  const roles = inputs.map((i) => i.role)
+  // The entry of the backend the model runs on, which `info` lists first.
   const model = backend.models.find((m) => m.id === recipe.model)
+  const at = placeOf(backend, recipe.model)
+  const places = placesOf(backend, recipe.model)
+  const blocked = runBlocker(backend, recipe.model)
+  const price = (tier: string) => model?.prices?.find((p) => p.tier === tier)
+  const keys = (close: () => void) => (plugin: string) => {
+    close()
+    onKeys(plugin)
+  }
   const limits = model?.limits
   const sizes = limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
   const size = sizes.find((s) => s.width === recipe.width && s.height === recipe.height)
@@ -363,32 +336,65 @@ function Bar({
               }
             </Chip>
           )}
-          <Chip label={`${modelName(backend, recipe.model, recipe.tier)}${others.length ? ` +${others.length}` : ''}`} title="模型和档位">
+          <Chip label={<Named name="模型">{model?.name ?? (recipe.model || '未选')}</Named>} title="模型" wide>
             {(close) => (
               <ModelMenu
                 doc={doc}
-                backend={backend}
+                info={backend}
+                library={library}
+                gpu={gpu}
                 recipe={recipe}
-                roles={inputs.map((i) => i.role)}
-                also={others}
-                pick={(m, tier) => {
-                  fit({ model: m, tier })
-                  close()
-                }}
-                toggle={(pick) =>
-                  setOthers(
-                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
-                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
-                      : [...others, pick],
-                  )
-                }
-                onKeys={(plugin) => {
-                  close()
-                  onKeys(plugin)
-                }}
+                roles={roles}
+                fit={fit}
+                close={close}
+                onKeys={keys(close)}
               />
             )}
           </Chip>
+          {(at !== undefined || places.length > 0) && (
+            <Chip
+              label={<Named name="运行于">{at === undefined ? '选一处' : placeName(backend, at).name}</Named>}
+              title={blocked?.reason ?? (at !== undefined && placeName(backend, at).cloud ? '在云端平台运行' : '在本机运行')}
+              warn={!!blocked}
+              wide
+            >
+              {(close) => (
+                <PlaceChooser
+                  info={backend}
+                  doc={doc}
+                  library={library}
+                  gpu={gpu}
+                  model={recipe.model}
+                  tier={recipe.tier}
+                  ask={at === undefined}
+                  choose={(b) => void api.runOn(recipe.model, b).then(close, act.failed)}
+                  onKeys={keys(close)}
+                />
+              )}
+            </Chip>
+          )}
+          {model && model.tiers.length > 1 && (
+            <Chip label={<Named name="档位">{tierName(recipe.tier)}</Named>} title="档位：质量和速度">
+              {(close) =>
+                model.tiers.map((tier) => {
+                  const cost = price(tier)
+                  return (
+                    <MenuItem
+                      key={tier}
+                      picked={tier === recipe.tier}
+                      onPick={() => {
+                        set({ tier })
+                        close()
+                      }}
+                    >
+                      {tierName(tier)}
+                      {cost && <span className="quiet-inline">{priceText(cost)}</span>}
+                    </MenuItem>
+                  )
+                })
+              }
+            </Chip>
+          )}
           <Chip label={size ? size.label : `${recipe.width}×${recipe.height}`} title={`尺寸 ${recipe.width}×${recipe.height}`}>
             {(close) =>
               sizes.map((s) => (
@@ -478,6 +484,35 @@ function Bar({
               + 不要出现
             </button>
           )}
+          <Chip
+            label={
+              others.length ? (
+                <>
+                  对比
+                  <CountBadge count={others.length} tone="accent" />
+                </>
+              ) : (
+                '对比…'
+              )
+            }
+            title="用别的模型同时生成，生成后并排对比"
+          >
+            {() => (
+              <CompareMenu
+                backend={backend}
+                recipe={recipe}
+                roles={roles}
+                also={others}
+                toggle={(pick) =>
+                  setOthers(
+                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                      : [...others, pick],
+                  )
+                }
+              />
+            )}
+          </Chip>
           {sweep && (
             <button
               className="chip quiet"
@@ -648,27 +683,67 @@ export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof fre
 }
 
 /**
- * The status with the backends' checks added, one per model the run makes the recipe with: refusals always show,
- * naming their models when there are several; how long and what a run would cost, summed over the models that would
- * run, only while nothing runs. A run of several makes each with a request of its own, so it costs that many times one.
+ * The status with the refusals of the backends' checks in its place, one per model the run makes the recipe with,
+ * naming their models when there are several; only while nothing runs.
  */
-function withCheck(status: { text: string; bad: boolean } | null, checks: ModelCheck[] | null, busy: boolean, count: number) {
+function withCheck(status: { text: string; bad: boolean } | null, checks: ModelCheck[] | null, busy: boolean) {
   if (!checks || busy) return status
   const refusals = checks
     .filter((c) => !c.result.ok)
     .map((c) => `${checks.length > 1 ? `${c.model}：` : ''}${c.result.reason ?? '后端说这样跑不了'}`)
-  const fine = checks.filter((c) => c.result.ok)
+  return refusals.length ? { text: refusals.join('；'), bad: true } : status
+}
+
+/** About how long a run takes and what it costs. */
+interface Estimated {
+  seconds?: number
+  costs: Cost[]
+}
+
+/**
+ * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
+ * each runs on. A run of several makes each with a request of its own, so it costs that many times one.
+ */
+function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
+  const fine = checks?.filter((c) => c.result.ok) ?? []
   const timed = fine.flatMap((c) => c.result.seconds ?? [])
-  const costs = sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
-  const estimate = [
-    timed.length ? `约 ${Math.max(1, Math.round(timed.reduce((a, b) => a + b, 0)))} 秒` : '',
-    costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
-  if (refusals.length) return { text: [...refusals, estimate].filter(Boolean).join(' · '), bad: true }
-  if (!estimate) return status
-  return status ? { ...status, text: `${status.text} · ${estimate}` } : { text: estimate, bad: false }
+  return {
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    costs: sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
+  }
+}
+
+/** The estimate beside the run button: a time chip and a chip per currency it costs in, each only when known. */
+function Estimate({ estimate }: { estimate: Estimated | null }) {
+  if (!estimate || (estimate.seconds === undefined && !estimate.costs.length)) return null
+  return (
+    <span className="run-estimate" title="预计时间和花费">
+      {estimate.seconds !== undefined && <Tag>约 {Math.max(1, Math.round(estimate.seconds))} 秒</Tag>}
+      {estimate.costs.map((c) => (
+        <Tag key={c.currency} tone="warn">
+          {money(c)}
+        </Tag>
+      ))}
+    </span>
+  )
+}
+
+/** What fixes a blocked run: where a platform's key is filled in, or the engines. Another backend is the 运行于 chip. */
+function Fix({ store, blocker, onKeys }: { store: Store; blocker: PlaceBlocker; onKeys(plugin: string): void }) {
+  const { fix, plugin } = blocker
+  if (fix === 'key' && plugin)
+    return (
+      <button className="link" onClick={() => onKeys(plugin)}>
+        填密钥
+      </button>
+    )
+  if (fix === 'engine')
+    return (
+      <button className="link" onClick={() => store.set({ place: placeAt('engine', plugin) })}>
+        设置引擎
+      </button>
+    )
+  return null
 }
 
 /** The run button's word for the picture's state. */
@@ -732,6 +807,7 @@ export function NodeBar({
       )
     : []
   const check = useCheck(store, id, others)
+  const keys = (plugin: string) => store.set({ place: placeAt('engine', plugin) })
   const [renaming, setRenaming] = useState(false)
   const [sweeping, setSweeping] = useState(false)
   // The picture a run was asked of while its recipe lacked something, whose bar then says what. The run still goes:
@@ -742,12 +818,14 @@ export function NodeBar({
   const result = currentResult(p)
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
+  const blocked = p.recipe ? runBlocker(backend, p.recipe.model) : null
   const ready = p.recipe && readiness(p.recipe, backend, library, plugins, result?.made?.provenance)
   const needs = ready && 'needs' in ready ? ready.needs : []
   // Taken when the user asks, as one step to undo: a file showing up on its own does not change the recipe.
   const fill = ready && 'needs' in ready ? ready.fill : undefined
   const use = () => void (fill && act.setRecipe(store, id, fill))
   const go = () => {
+    if (blocked) return
     if (needs.length) setAskedRun(id)
     if (others.length) onModels(others)
     else void act.run(store, [id])
@@ -861,7 +939,7 @@ export function NodeBar({
       doc={doc}
       backend={backend}
       library={library}
-      onKeys={(plugin) => store.set({ place: placeAt('engine', plugin) })}
+      onKeys={keys}
       set={(patch) => void act.setRecipe(store, id, patch)}
       latestPrompt={() => act.latestPrompt(store, id)}
       others={others}
@@ -871,9 +949,11 @@ export function NodeBar({
       inputs={inputs}
       results={results}
       status={
-        askedRun === id && needs.length && !busy
-          ? { text: `缺：${needs.map(needName).join('、')}`, bad: true }
-          : withCheck(statusOf(run, fresh), check, busy, p.recipe.count)
+        blocked && !busy
+          ? { text: blocked.reason, bad: true }
+          : askedRun === id && needs.length && !busy
+            ? { text: `缺：${needs.map(needName).join('、')}`, bad: true }
+            : withCheck(statusOf(run, fresh), check, busy)
       }
       run={run}
       {...(mayRun ? { onFix: (index: number) => void act.applyFix(id, index) } : {})}
@@ -907,8 +987,14 @@ export function NodeBar({
               <Layers />
             </IconButton>
           )}
+          {mayRun && !busy && blocked && <Fix store={store} blocker={blocked} onKeys={keys} />}
+          {mayRun && !busy && <Estimate estimate={checked(check, p.recipe.count)} />}
           {mayRun &&
-            (busy ? <CancelButton onClick={() => void api.cancel(id)} /> : <RunButton label={runLabel(run, fresh)} onClick={go} />)}
+            (busy ? (
+              <CancelButton onClick={() => void api.cancel(id)} />
+            ) : (
+              <RunButton label={runLabel(run, fresh)} {...(blocked ? { blocked: blocked.reason } : {})} onClick={go} />
+            ))}
         </>
       }
     />
@@ -916,6 +1002,24 @@ export function NodeBar({
 }
 
 const NO_MODEL = '还没有可用的模型'
+
+/**
+ * What a run of `recipe` takes and costs on the backend its model runs on, as that backend declares it, or as the runs
+ * of it in `doc` took; only a price per run is known before the size of what it makes. Nothing while it cannot run.
+ */
+function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
+  const model = info.models.find((m) => m.id === recipe.model)
+  if (!model || runBlocker(info, recipe.model)) return null
+  const seconds = runSeconds(
+    model,
+    Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? []),
+  )
+  const price = model.prices?.find((p) => p.tier === recipe.tier && p.per === 'run')
+  return {
+    ...(seconds === undefined ? {} : { seconds: seconds * recipe.count }),
+    costs: price ? [{ amount: price.amount * recipe.count, currency: price.currency }] : [],
+  }
+}
 
 /** The bar of a picture not made yet. */
 export function DraftBar({
@@ -953,10 +1057,12 @@ export function DraftBar({
     }
   })
   const runnable = runnableModels(backend)
+  const keys = (plugin: string) => store.set({ place: placeAt('engine', plugin) })
   // With no model that can run, a new picture would only fail, or never start: the bar says where to get one instead.
   // While the backends are starting that is not known yet, and a picture asked for meanwhile waits for its backend.
   const none = !backend.starting && runnable.length === 0
-  const make = () => !none && create(true, others)
+  const blocked = runBlocker(backend, draft.recipe.model)
+  const make = () => !none && !blocked && create(true, others)
   // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
   // after launch, gets the one a new picture would start on once one can; a model the person picked stays, and so
   // does one a ref names, as a model dragged from the 模型库 that nothing here runs: the bar says what it lacks.
@@ -977,7 +1083,7 @@ export function DraftBar({
       doc={doc}
       backend={backend}
       library={library}
-      onKeys={(plugin) => store.set({ place: placeAt('engine', plugin) })}
+      onKeys={keys}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
       latestPrompt={() => draft.recipe.prompt}
       others={others}
@@ -987,11 +1093,19 @@ export function DraftBar({
       onEscape={cancel}
       head={<span className="name quiet-name">新图</span>}
       inputs={inputs}
-      status={none ? { text: `${NO_MODEL}：请在「设置 › 引擎」中安装引擎，或接入云端平台`, bad: true } : null}
+      status={
+        none
+          ? { text: `${NO_MODEL}：请在「设置 › 引擎」中安装引擎，或接入云端平台`, bad: true }
+          : blocked
+            ? { text: blocked.reason, bad: true }
+            : null
+      }
       actions={
         <>
           <CancelButton label="不要这张图 Esc" onClick={cancel} />
-          <RunButton label="生成" {...(none ? { blocked: NO_MODEL } : {})} onClick={make} />
+          {blocked && <Fix store={store} blocker={blocked} onKeys={keys} />}
+          <Estimate estimate={declared(backend, doc, draft.recipe)} />
+          <RunButton label="生成" {...(none ? { blocked: NO_MODEL } : blocked ? { blocked: blocked.reason } : {})} onClick={make} />
         </>
       }
     />

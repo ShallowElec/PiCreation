@@ -38,6 +38,7 @@ const holdings: Holdings = {
     id: 'keyed',
     name: 'keyed',
     models: [offered('keyed', 'clip-maker'), offered('keyless', 'other-maker')],
+    runsOn: {},
     backends: [backend('keyed'), backend('keyless', 'API Key')],
     settings: [],
     credentials: [],

@@ -267,6 +267,7 @@ describe('the models a bundle names', () => {
     id: 'comfy',
     name: 'ComfyUI',
     models: [{ id: 'flux', name: 'flux', file, tiers: ['high'], backend: 'comfy', capabilities: [] }],
+    runsOn: {},
     backends: [{ id: 'comfy', name: 'ComfyUI', plugin: 'acme.comfy', ready: true, offers }],
     settings: [],
     credentials: [],

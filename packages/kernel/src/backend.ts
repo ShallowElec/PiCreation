@@ -1,7 +1,7 @@
 /**
  * The backends that make pictures, videos and sound, as the app sees them. Plugins register backends in the plugin
- * host; this keeps what each one offers, knows which one the user picked, and turns a node's run into the requests that
- * backend takes: one per picture asked for, each writing into a temporary folder that the project then stores from.
+ * host; this keeps what each one offers, knows which one each model runs on, and turns a node's run into the requests
+ * that backend takes: one per picture asked for, each writing into a temporary folder that the project then stores from.
  */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -29,8 +29,9 @@ import type {
 import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, PluginSetting, UpdatePolicy } from './shared/api'
-import { capabilitiesOf, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
+import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, cloudModelId, entryFor, familyOf } from './shared/models'
+import { KernelError } from './shared/rpc'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -143,7 +144,7 @@ export interface DeclaredBackend {
   generated?: boolean
 }
 
-/** The active backend, ready to take a request. */
+/** A backend, ready to take a request. */
 interface Ready {
   backend: string
   catalog: BackendCatalog
@@ -370,12 +371,21 @@ export class Backends {
   readonly #credentials: (plugin: string) => PluginCredentials
   #declared: DeclaredBackend[] = []
   #calls: BackendCalls | null = null
-  #active: string
+  /**
+   * The backend whose models are listed even before it is ready, and give a new picture its model. It does not say
+   * where a model runs: `#choices` does.
+   */
+  readonly #home: string
+  /** The backend each model runs on, as the person chose it, by model id. */
+  #choices: Record<string, string> = {}
+  /** The one backend that once ran every model, until each model it offers has been given it as its own (`remember`). */
+  #legacy: string | undefined
+  #save: (choices: Record<string, string>) => Promise<void> = async () => undefined
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
   readonly #health: Pick<ProviderHealth, 'record'> | undefined
 
   constructor(
-    active: string,
+    home: string,
     settings: (plugin: string) => PluginSetting[],
     credentials: (plugin: string) => PluginCredentials,
     changed: (info: BackendInfo) => void,
@@ -384,7 +394,7 @@ export class Backends {
     updates: (backend: string) => UpdatePolicy = () => 'notify',
   ) {
     this.#updates = updates
-    this.#active = active
+    this.#home = home
     this.#settings = settings
     this.#credentials = credentials
     this.#changed = changed
@@ -396,7 +406,39 @@ export class Backends {
   attach(declared: DeclaredBackend[], calls: BackendCalls): void {
     this.#declared = declared
     this.#calls = calls
+    // A backend whose plugin is gone runs no model any more, so no model is given it.
+    if (this.#legacy !== undefined && !declared.some((d) => d.id === this.#legacy)) this.#migrated({})
     this.#emit()
+  }
+
+  /**
+   * Where each model runs, as saved, and `legacy`, the one backend the person once picked for every model: once it is
+   * ready, each model it offers that has no backend of its own yet runs on it, and `save` keeps the result.
+   */
+  remember(choices: Record<string, string>, legacy: string | undefined, save: (choices: Record<string, string>) => Promise<void>): void {
+    this.#choices = choices
+    this.#legacy = legacy
+    this.#save = save
+    this.#emit()
+  }
+
+  /** Runs `model` on `backend` from now on, and keeps that. */
+  async runOn(model: string, backend: string): Promise<void> {
+    const declared = this.#declared.find((d) => d.id === backend)
+    if (!declared) throw new KernelError('invalid', `没有名为 ${backend} 的后端`)
+    if (!this.#catalogs.get(backend)?.models.some((m) => m.id === model))
+      throw new KernelError('invalid', `「${declared.name}」没有模型「${model}」`)
+    this.#choices = { ...this.#choices, [model]: backend }
+    this.#emit()
+    await this.#save(this.#choices)
+  }
+
+  /** The legacy backend is done with: `moved` are the models it runs from now on, unless one already had a backend. */
+  #migrated(moved: Record<string, string>): void {
+    this.#legacy = undefined
+    this.#choices = { ...moved, ...this.#choices }
+    // Kept in memory meanwhile: a failed write only means the move is made again at the next start.
+    this.#save(this.#choices).catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
   }
 
   /** A backend's catalog changed; `null` when it is gone. */
@@ -404,6 +446,8 @@ export class Backends {
     if (catalog) {
       this.#catalogs.set(backend, catalog)
       this.#reported.add(backend)
+      // Only once it is ready: one that is starting, or lacks its engine, lists none or only some of its models.
+      if (catalog.ready && backend === this.#legacy) this.#migrated(Object.fromEntries(catalog.models.map((m) => [m.id, backend])))
     } else this.#catalogs.delete(backend)
     for (const wake of this.#waiting) wake()
     this.#emit()
@@ -467,7 +511,7 @@ export class Backends {
    * its LoRAs and its VAE, and, of a platform, its model's id in the 模型库.
    */
   uses(job: Job): { files: string[]; ids: string[] } {
-    const backend = this.#ownerOf(job.recipe.model)
+    const backend = this.#placeOf(job.recipe.model)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (backend === undefined || !catalog) return { files: [], ids: [] }
     const r = job.recipe
@@ -479,20 +523,13 @@ export class Backends {
     }
   }
 
-  /** Acts on `backend`'s library, the active backend's when none is named. */
-  libraryCall(method: LibraryMethod, args: unknown[], backend = this.#active): Promise<void> {
+  /** Acts on `backend`'s library, the home one's when left out. */
+  libraryCall(method: LibraryMethod, args: unknown[], backend = this.#home): Promise<void> {
     if (!this.#calls || !this.#libraries.has(backend)) throw new Error('这个后端没有可管理的引擎和模型')
     return this.#calls.libraryCall(backend, method, args)
   }
 
-  /** Makes `backend` the one that runs pictures. Before the plugins are found any id is taken, and checked by `info`. */
-  use(backend: string): void {
-    if (this.#calls && !this.#declared.some((d) => d.id === backend)) throw new Error(`没有名为 ${backend} 的后端`)
-    this.#active = backend
-    this.#emit()
-  }
-
-  /** Re-reads the active backend's plugin settings, after the user changed one. */
+  /** Re-reads the backends' plugin settings, after the user changed one. */
   refresh(): void {
     this.#emit()
   }
@@ -506,40 +543,63 @@ export class Backends {
     )
   }
 
-  /** The backend that offers `model`: the active one when it does, else the first other that is ready and does. */
-  #ownerOf(model: string): string | undefined {
-    const offers = (id: string) => this.#catalogs.get(id)?.models.some((m) => m.id === model)
-    if (offers(this.#active)) return this.#active
-    return this.#declared.find((d) => this.#catalogs.get(d.id)?.ready && offers(d.id))?.id
+  /** The home backend has not reported yet, so which models can run is not known. */
+  #starting(): boolean {
+    return this.#declared.some((d) => d.id === this.#home) && !this.#reported.has(this.#home)
+  }
+
+  /**
+   * The backends whose models are listed: the home one, whose models come first and give a new picture its model, and,
+   * once it has reported or cannot, each other one that is ready. Until then another backend that was quicker to start
+   * must not stand in for it.
+   */
+  #listed(): string[] {
+    const others = this.#starting() ? [] : this.#declared.filter((d) => d.id !== this.#home && this.#catalogs.get(d.id)?.ready)
+    return [this.#home, ...others.map((d) => d.id)]
+  }
+
+  /** The listed backends that offer `model`: the places it can be run, as a page offers them. */
+  #offering(model: string): string[] {
+    return this.#listed().filter((id) => this.#catalogs.get(id)?.models.some((m) => m.id === model))
+  }
+
+  /** The backend `model` runs on; see resolvePlace. */
+  #placeOf(model: string): string | undefined {
+    return resolvePlace(this.#offering(model), this.#choices[model])
   }
 
   info(): BackendInfo {
-    const declared = this.#declared.find((d) => d.id === this.#active)
-    const library = this.#shownLibrary(this.#active)
-    const catalog = this.#catalogOf(this.#active)
-    // The active backend's models come first and give a new picture its model; until it has reported or cannot, another
-    // backend that was quicker to start must not stand in for it.
-    const starting = declared !== undefined && !this.#reported.has(this.#active)
-    const others = !starting ? this.#declared.filter((d) => d.id !== this.#active && this.#catalogs.get(d.id)?.ready) : []
-    const models = [{ id: this.#active, catalog }, ...others.map((d) => ({ id: d.id, catalog: this.#catalogOf(d.id) }))].flatMap(
-      ({ id, catalog: c }) =>
-        c.models.map((m) => {
-          const sha256 = m.file === undefined ? undefined : entryFor(this.#files, m.file)?.sha256
-          const family = familyOf(m, this.#files)
-          return {
-            ...m,
-            capabilities: m.capabilities ?? c.capabilities,
-            backend: id,
-            ...(sha256 ? { sha256 } : {}),
-            ...(family ? { family } : {}),
-          }
-        }),
-    )
+    const declared = this.#declared.find((d) => d.id === this.#home)
+    const library = this.#shownLibrary(this.#home)
+    const catalog = this.#catalogOf(this.#home)
+    const models = this.#listed().flatMap((id) => {
+      const c = this.#catalogOf(id)
+      return c.models.map((m) => {
+        const sha256 = m.file === undefined ? undefined : entryFor(this.#files, m.file)?.sha256
+        const family = familyOf(m, this.#files)
+        return {
+          ...m,
+          capabilities: m.capabilities ?? c.capabilities,
+          backend: id,
+          ...(sha256 ? { sha256 } : {}),
+          ...(family ? { family } : {}),
+        }
+      })
+    })
+    // A model several backends offer is listed for each, the one it runs on first, so what is looked up by its id alone,
+    // such as the LoRAs it can take, is that backend's. Models keep the order they are first listed in.
+    const first = new Map<string, number>()
+    models.forEach((m, i) => first.set(m.id, first.get(m.id) ?? i))
+    const ordered = models
+      .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id) === m.backend ? 0 : 1 }))
+      .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || a.i - b.i)
+      .map(({ m }) => m)
     return {
       ...catalog,
-      models,
-      id: this.#active,
-      name: declared?.name ?? this.#active,
+      models: ordered,
+      runsOn: { ...this.#choices },
+      id: this.#home,
+      name: declared?.name ?? this.#home,
       backends: this.#declared.map((d) => {
         const c = this.#catalogs.get(d.id)
         const { vaes, loras, samplers, schedulers, controls, problem } = this.#catalogOf(d.id)
@@ -567,16 +627,16 @@ export class Backends {
       settings: declared ? this.#settings(declared.plugin) : [],
       credentials: declared ? this.#credentials(declared.plugin).fields : [],
       ...(library ? { library } : {}),
-      ...(!this.#calls || starting ? { starting: true as const } : {}),
+      ...(!this.#calls || this.#starting() ? { starting: true as const } : {}),
     }
   }
 
   /**
-   * What `job` is run by: the backend that owns its model, its plugin and engine, and the files of the backend's catalog
-   * its recipe uses, hashed when the library has them. Undefined when no ready backend offers the model any more.
+   * What `job` is run by: the backend its model runs on, its plugin and engine, and the files of the backend's catalog
+   * its recipe uses, hashed when the library has them. Undefined when that backend is not known or gone.
    */
   provenance(job: Job): Omit<Provenance, 'app'> | undefined {
-    const backend = this.#ownerOf(job.recipe.model)
+    const backend = this.#placeOf(job.recipe.model)
     const declared = this.#declared.find((d) => d.id === backend)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (!declared || !catalog) return undefined
@@ -610,9 +670,9 @@ export class Backends {
     job: Job,
     assetPath: (asset: string) => string | null,
   ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
-    const owner = this.#ownerOf(job.recipe.model)
+    const owner = this.#placeOf(job.recipe.model)
     const declared = this.#declared.find((d) => d.id === owner)
-    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#active), assetPath, join(this.#requests.root, 'run'))
+    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#home), assetPath, join(this.#requests.root, 'run'))
     const made = this.provenance(job)
     const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
     const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []
@@ -672,7 +732,7 @@ export class Backends {
 
   /** What `model` draws well and at most, as its catalog says. */
   #limits(model: string): EngineLimits {
-    const catalog = this.#catalogs.get(this.#ownerOf(model) ?? this.#active)
+    const catalog = this.#catalogs.get(this.#placeOf(model) ?? this.#home)
     return engineLimits(catalog?.models.find((m) => m.id === model)?.limits)
   }
 
@@ -886,7 +946,7 @@ export class Backends {
 
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on the active backend, then on a ready local one, then on a ready cloud one. A string says why there is none:
+   * can on a ready local backend, then on a ready cloud one. A string says why there is none:
    * what a backend able to do it lacks, that backends are still starting, or that none offers it.
    */
   #choose(call: TaskCall): { ready: Ready; model: ModelChoice } | string {
@@ -898,17 +958,18 @@ export class Backends {
     }
     if (call.model) {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
-      const owner = this.#ownerOf(call.model)
-      const model = owner === undefined ? undefined : this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
-      if (owner === undefined || !model) return `找不到模型「${call.model}」`
+      const owner = this.#placeOf(call.model)
+      // Several backends offering it with none chosen is not a missing model: the person picks where it runs.
+      if (owner === undefined) return this.#unplaced(call.model)
+      const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
+      if (!model) return `找不到模型「${call.model}」`
       if (!able(owner, model.id)) return `「${model.name}」不能${verb}`
       const ready = this.#usable(owner)
       return typeof ready === 'string' ? ready : { ready, model }
     }
     const where = (cloud: boolean) => this.#declared.filter((d) => !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
     const tries: [string | undefined, string?][] = [
-      [this.#ownerOf(call.recipe.model), call.recipe.model],
-      [this.#active],
+      [this.#placeOf(call.recipe.model), call.recipe.model],
       ...[...where(false), ...where(true)].map((id): [string] => [id]),
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
@@ -925,9 +986,35 @@ export class Backends {
     return `没有可用的后端能「${verb}」`
   }
 
-  /** The backend that runs `model`, ready to take a request; the active one when no backend offers it. */
+  /** The backend `model` runs on, ready to take a request; the reason, thrown, when there is none or it is not ready. */
   #ready(model: string): Ready {
-    return this.#reach(this.#ownerOf(model) ?? this.#active)
+    const place = this.#placeOf(model)
+    if (place === undefined) throw new Error(this.#unplaced(model))
+    const ready = this.#reach(place)
+    if (!ready.catalog.models.some((m) => m.id === model)) {
+      throw new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(model)}」`)
+    }
+    return ready
+  }
+
+  /** Why `model` runs nowhere: several backends offer it and none was chosen, or none offers it. */
+  #unplaced(model: string): string {
+    const offering = this.#offering(model)
+    if (offering.length > 1) {
+      const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
+      return `「${this.#nameOf(model)}」可以在${names}运行，请先在「运行于」中选一处`
+    }
+    if (!this.#calls || !this.#declared.every((d) => this.#reported.has(d.id))) return '后端还在启动'
+    return `没有后端提供模型「${model}」`
+  }
+
+  /** `model`'s name, as a backend that offers it names it. */
+  #nameOf(model: string): string {
+    for (const catalog of this.#catalogs.values()) {
+      const found = catalog.models.find((m) => m.id === model)
+      if (found) return found.name
+    }
+    return model
   }
 
   #reach(backend: string): Ready {
@@ -948,7 +1035,10 @@ export class Backends {
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
   async #started(signal: AbortSignal, model: string): Promise<Ready> {
-    await this.#settled(signal, () => !!this.#ownerOf(model))
+    await this.#settled(signal, () => {
+      const place = this.#placeOf(model)
+      return place !== undefined && this.#offering(model).includes(place)
+    })
     return this.#ready(model)
   }
 

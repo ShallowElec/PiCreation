@@ -403,6 +403,23 @@ export const runnableModels = <M extends { backend: string }>(info: { models: M[
   info.models.filter((m) => info.backends.some((b) => b.id === m.backend && b.ready && !b.missing))
 
 /**
+ * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
+ * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it.
+ * Undefined when several offer it and none was chosen, or none does, so the person picks before it runs.
+ */
+export const resolvePlace = (places: readonly string[], chosen: string | undefined): string | undefined =>
+  chosen ?? (places.length === 1 ? places[0] : undefined)
+
+/** The backends that offer `model`, each once, in the order `info` lists them. */
+export const placesOf = (info: Pick<BackendInfo, 'models'>, model: string): string[] => [
+  ...new Set(info.models.filter((m) => m.id === model).map((m) => m.backend)),
+]
+
+/** Where `model` runs, as `info` tells it; see resolvePlace. */
+export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn'>, model: string): string | undefined =>
+  resolvePlace(placesOf(info, model), info.runsOn[model])
+
+/**
  * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default
  * gives way to one that can, and the model is empty when none can rather than one that would fail or a stand-in's.
  * While the backends are starting none is known to run yet, and the default stays, as the run waits for its backend.
@@ -473,7 +490,7 @@ export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
  * runs it, as the kernel picks that backend, else the active one's.
  */
 export function offersFor(info: Offering, model: string): Offers {
-  // The active backend's models come first, so a model two backends offer is the active one's, as a run would be.
+  // The entry of the backend a model runs on comes first, so a model two backends offer is that one's, as a run is.
   const owner = info.models.find((m) => m.id === model)?.backend ?? info.id
   const { vaes, loras, samplers, schedulers, controls } = info.backends?.find((b) => b.id === owner)?.offers ?? info
   return { vaes, loras, samplers, schedulers, controls }
