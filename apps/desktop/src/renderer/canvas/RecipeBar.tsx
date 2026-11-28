@@ -38,9 +38,10 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
-import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
+import { costText, modelName, modelTags, needsText, priceText } from '../labels'
 import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
+import { useKeyOf } from '../registry'
 import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -736,6 +737,7 @@ export function NodeBar({
   // The picture a run was asked of while its recipe lacked something, whose bar then says what. The run still goes:
   // while the backends start, a model they are about to offer is missing too, and the kernel keeps such a run.
   const [askedRun, setAskedRun] = useState<string | null>(null)
+  const key = useKeyOf(store)
   if (!p) return null
   const result = currentResult(p)
   const fresh = freshness(doc, id)
@@ -817,7 +819,7 @@ export function NodeBar({
             ))}
           {p.results.length > SHOWN && <span className="quiet-inline">共 {p.results.length} 张</span>}
         </div>
-        <IconButton label="检阅 R" small onClick={onReview}>
+        <IconButton label={`检阅 ${key('review')}`} small onClick={onReview}>
           <Stack />
         </IconButton>
       </div>
@@ -888,17 +890,20 @@ export function NodeBar({
           {mayEdit && <ReadinessChip store={store} state={ready} onUse={use} />}
           {save}
           {result && mayEdit && (
-            <IconButton label={result.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [id], !result.liked)}>
+            <IconButton
+              label={`${result.liked ? '取消喜欢' : '喜欢'} ${key('like')}`}
+              onClick={() => void act.like(store, [id], !result.liked)}
+            >
               <Heart filled={!!result.liked} />
             </IconButton>
           )}
           {mayEdit && mayRun && (
-            <IconButton label={`变体：同样的配方换个种子 ${MOD}D`} onClick={onVariant}>
+            <IconButton label={`变体：同样的配方换个种子 ${key('variant')}`} onClick={onVariant}>
               <Variant />
             </IconButton>
           )}
           {depthView && (
-            <IconButton label="细节：采样、LoRA、模型和输入 Enter" onClick={onOpen}>
+            <IconButton label={`细节：采样、LoRA、模型和输入 ${key('openDepth')}`} onClick={onOpen}>
               <Layers />
             </IconButton>
           )}

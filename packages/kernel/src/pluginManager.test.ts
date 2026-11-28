@@ -23,7 +23,8 @@ import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import { RequestFolders } from './requestFolders'
 import type { SecretStore, Secrets } from './secrets'
 import type { PluginEvent } from './shared/api'
-import { DEFAULT_NET, Workspace } from './workspace'
+import { DEFAULT_NET } from './shared/prefs'
+import { Workspace } from './workspace'
 
 let dir: string
 let plugins: PluginManager | undefined

@@ -8,9 +8,10 @@ import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { ArrowBack, ArrowForward, Export, Eye, Heart, IconButton, Pick, Stack, Tidy } from '../icons'
-import { MOD } from '../labels'
 import { duration } from '../motion'
+import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
+import type { Store } from '../store'
 import type { Rect } from './camera'
 import { currentOf, shownOf, type Review, type ReviewItem } from './review'
 
@@ -35,6 +36,7 @@ export interface ReviewCommands {
 }
 
 interface Props {
+  store: Store
   review: Review
   pictures(id: string): ImageParams | undefined
   commands: ReviewCommands
@@ -91,7 +93,8 @@ function trace(elements: Iterable<HTMLElement>, flights: Animation[]) {
   return Promise.allSettled(flights.map((f) => f.finished)).finally(() => cancelAnimationFrame(frame))
 }
 
-export function ReviewView({ review, pictures, commands, from, viewport, onClosed }: Props) {
+export function ReviewView({ store, review, pictures, commands, from, viewport, onClosed }: Props) {
+  const key = useKeyOf(store)
   const shown = shownOf(review, pictures)
   const current = currentOf(review, pictures)
   const entries = (review.grid ? shown : [current ?? []].flat()).flatMap((item) => {
@@ -183,7 +186,7 @@ export function ReviewView({ review, pictures, commands, from, viewport, onClose
           </div>
         )
       })}
-      {entries.length === 0 && <p className="review-empty">还没有喜欢的结果，按 F 显示全部</p>}
+      {entries.length === 0 && <p className="review-empty">还没有喜欢的结果，按 {key('reviewLikedOnly')} 显示全部</p>}
       <div className="review-foot" style={place ? { top: place.y + place.h + 16 } : undefined}>
         <span className="review-label">
           {one && <span>{one.name}</span>}
@@ -193,29 +196,31 @@ export function ReviewView({ review, pictures, commands, from, viewport, onClose
           </span>
         </span>
         <span className="review-actions">
-          <IconButton label="上一张 ←" disabled={shown.length < 2} onClick={commands.previous}>
+          <IconButton label={`上一张 ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
             <ArrowBack />
           </IconButton>
-          <IconButton label="下一张 →" disabled={shown.length < 2} onClick={commands.next}>
+          <IconButton label={`下一张 ${key('reviewNext')}`} disabled={shown.length < 2} onClick={commands.next}>
             <ArrowForward />
           </IconButton>
-          <IconButton label={shownLiked ? '取消喜欢 L' : '喜欢 L'} disabled={!current} onClick={commands.like}>
+          <IconButton label={`${shownLiked ? '取消喜欢' : '喜欢'} ${key('reviewLike')}`} disabled={!current} onClick={commands.like}>
             <Heart filled={shownLiked} />
           </IconButton>
-          <IconButton label={review.likedOnly ? '显示全部 F' : '只看喜欢的 F'} onClick={commands.likedOnly}>
+          <IconButton label={`${review.likedOnly ? '显示全部' : '只看喜欢的'} ${key('reviewLikedOnly')}`} onClick={commands.likedOnly}>
             <Eye />
           </IconButton>
-          <IconButton label={review.grid ? '单张 G' : '网格 G'} onClick={commands.grid}>
+          <IconButton label={`${review.grid ? '单张' : '网格'} ${key('reviewGrid')}`} onClick={commands.grid}>
             {review.grid ? <Stack /> : <Tidy />}
           </IconButton>
-          <IconButton label={`导出显示的结果 ${MOD}E`} disabled={!current} onClick={commands.export}>
+          <IconButton label={`导出显示的结果 ${key('reviewExport')}`} disabled={!current} onClick={commands.export}>
             <Export />
           </IconButton>
-          <IconButton label="设为当前 Enter" primary disabled={!current} onClick={commands.pick}>
+          <IconButton label={`设为当前 ${key('reviewPick')}`} primary disabled={!current} onClick={commands.pick}>
             <Pick />
           </IconButton>
         </span>
-        <span className="review-hint">← → 切换，Enter 设为当前，Esc 返回画布</span>
+        <span className="review-hint">
+          {key('reviewPrevious')} {key('reviewNext')} 切换，{key('reviewPick')} 设为当前，{key('escape')} 返回画布
+        </span>
       </div>
     </div>
   )

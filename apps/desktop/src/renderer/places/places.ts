@@ -1,7 +1,8 @@
 /**
  * Where the window is: on the canvas, or in one of the places beside it that hold what is not drawing (the model
  * library, the engines and platforms, the plugins, the settings). Each of the app's and the plugins' settings sections
- * (chrome/settings/sections.ts) belongs to one place, which shows it as a page of its own.
+ * (chrome/settings/sections.ts) belongs to one place, which shows it as a page of its own; a plugin's belong to 插件,
+ * with the rest of what the plugin brings.
  */
 
 type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings'
@@ -13,6 +14,8 @@ export interface Where {
   section?: string
   /** A plugin whose settings the section shows unfolded, as a model needing its key asks. */
   plugin?: string
+  /** A setting the section scrolls to and marks, as a search's result names it (chrome/settings/settingsIndex.ts). */
+  setting?: string
 }
 
 export const CANVAS: Where = { place: 'canvas' }
@@ -31,7 +34,8 @@ const HOMES = new Map<string, Away>([
   ['external-agents', 'plugins'],
 ])
 
-const placeOf = (section: string): Away => HOMES.get(section) ?? 'settings'
+// A plugin's section is named `<plugin id>.<id>`; the app's have no dot.
+const placeOf = (section: string): Away => HOMES.get(section) ?? (section.includes('.') ? 'plugins' : 'settings')
 
 /** Where opening `section` goes: its place, at it. */
 export const placeAt = (section: string, plugin?: string): Where => ({
@@ -39,6 +43,12 @@ export const placeAt = (section: string, plugin?: string): Where => ({
   section,
   ...(plugin !== undefined && { plugin }),
 })
+
+/** Opening `place` again, as its icon does: at the section it showed last, or its first. */
+export const reopen = (place: Away, last: Partial<Record<Away, string>>): Where => {
+  const section = last[place]
+  return section === undefined ? { place } : { place, section }
+}
 
 /** The sections `where` holds, in their order, and the one it shows; none for the canvas or a place left empty. */
 export function sectionsAt<S extends { id: string }>(where: Where, sections: readonly S[]): { list: S[]; current: S | undefined } {

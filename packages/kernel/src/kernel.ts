@@ -82,6 +82,7 @@ import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type History, type Settings } from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
 import type { NetSettings } from './shared/models'
+import { DEFAULT_NET, defaultPreferences, defaultSettings } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
@@ -95,7 +96,7 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, NEW_PROJECT, recordInstall, Workspace } from './workspace'
+import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
 export interface KernelOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */

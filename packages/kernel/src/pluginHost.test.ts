@@ -12,7 +12,7 @@ import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type PluginApiServices } from './pluginApi'
 import { HOST_READS, PluginError, PluginHost, type HostEvents, type ProcessPermissions } from './pluginHost'
 import { permissionFlags, type PermissionPaths } from './pluginPermissions'
-import { DEFAULT_NET } from './workspace'
+import { DEFAULT_NET } from './shared/prefs'
 
 let dir: string
 let host: PluginHost | undefined

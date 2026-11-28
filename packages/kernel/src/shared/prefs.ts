@@ -1,5 +1,9 @@
-/** What the app remembers of the user's choices, as pages save it: defaults for new pictures, preferences and the network. */
+/**
+ * What the app remembers of the user's choices, as pages save it: defaults for new pictures, preferences and the network,
+ * and the values each starts from, which the settings page also reads to mark a setting changed and to reset it.
+ */
 import { z } from 'zod'
+import type { Settings } from './api'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -25,6 +29,7 @@ export const preferencesSchema = z.object({
     // Models are priced in USD; a cap in another currency could never be reached, and a turn's model calls would have none.
     turnCap: z.object({ amount: z.number().positive(), currency: z.literal('USD', '每轮的模型花费上限以美元计') }),
   }),
+  keys: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
 })
 
 /**
@@ -45,3 +50,34 @@ export const netSchema = z.object({
   mirrors: z.enum(['auto', 'off']).default('auto'),
   picks: z.record(z.string(), z.string()).default({}),
 })
+
+export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2, mirrors: 'auto', picks: {} }
+
+/** Defaults; a nightly build keeps following nightly builds until the user says otherwise. */
+export function defaultPreferences(version: string): z.infer<typeof preferencesSchema> {
+  return {
+    wheel: 'zoom',
+    sky: true,
+    minimap: 'auto',
+    motion: 'system',
+    depthView: true,
+    still: [],
+    updateChannel: version.includes('-nightly') ? 'nightly' : 'stable',
+    autoUpdate: true,
+    budget: null,
+    agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
+    keys: {},
+  }
+}
+
+/** Defaults for new pictures when the user has not chosen any, from the first of `models`, those that can run now. */
+export function defaultSettings(models: { id: string; tiers: string[] }[]): Settings {
+  const model = models[0]
+  return {
+    model: model?.id ?? '',
+    tier: model?.tiers.includes('high') ? 'high' : (model?.tiers[0] ?? ''),
+    width: 1024,
+    height: 768,
+    count: 1,
+  }
+}

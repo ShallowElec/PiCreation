@@ -5,27 +5,9 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { Install, Settings } from './shared/api'
+import type { Install } from './shared/api'
 import { netSchema, preferencesSchema, settingsSchema } from './shared/prefs'
 import { writeAtomic } from './project'
-
-export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2, mirrors: 'auto', picks: {} }
-
-/** Defaults; a nightly build keeps following nightly builds until the user says otherwise. */
-export function defaultPreferences(version: string): z.infer<typeof preferencesSchema> {
-  return {
-    wheel: 'zoom',
-    sky: true,
-    minimap: 'auto',
-    motion: 'system',
-    depthView: true,
-    still: [],
-    updateChannel: version.includes('-nightly') ? 'nightly' : 'stable',
-    autoUpdate: true,
-    budget: null,
-    agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
-  }
-}
 
 const prefsSchema = z.object({
   lastProject: z.string().optional(),
@@ -126,17 +108,5 @@ export class Workspace {
 
   dirOf(name: string): string {
     return join(this.projects, name)
-  }
-}
-
-/** Defaults for new pictures when the user has not chosen any, from the first of `models`, those that can run now. */
-export function defaultSettings(models: { id: string; tiers: string[] }[]): Settings {
-  const model = models[0]
-  return {
-    model: model?.id ?? '',
-    tier: model?.tiers.includes('high') ? 'high' : (model?.tiers[0] ?? ''),
-    width: 1024,
-    height: 768,
-    count: 1,
   }
 }

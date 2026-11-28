@@ -32,12 +32,12 @@ async function answerDialogs(app: ElectronApplication, response: number) {
 
 const asked = (app: ElectronApplication) => app.evaluate(() => (globalThis as { asked?: number }).asked ?? 0)
 
-/** Opens settings › 远程访问 in the app's window. */
+/** Opens settings › 通用, which holds 远程访问, in the app's window. */
 async function openRemote(window: Page) {
   await window.getByRole('button', { name: '菜单' }).click()
   await window.getByRole('button', { name: '设置', exact: true }).click()
   const card = window.getByRole('region', { name: '设置' })
-  await card.locator('nav').getByRole('button', { name: '远程访问', exact: true }).click()
+  await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
   return card
 }
 
@@ -56,13 +56,13 @@ async function pairSecondBrowser(app: ElectronApplication, browser: Browser) {
   await card.getByLabel('端口').fill(String(port))
   await card.getByLabel('端口').press('Enter')
   const enable = card.locator('.pref', { hasText: '允许其他设备访问' })
-  await enable.getByRole('radio', { name: '开' }).click()
+  await enable.getByRole('switch').click()
   await expect.poll(() => asked(app)).toBe(1)
-  await expect(enable.getByRole('radio', { name: '关' })).toHaveAttribute('aria-checked', 'true')
+  await expect(enable.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
 
   await answerDialogs(app, 0)
-  await enable.getByRole('radio', { name: '开' }).click()
-  await expect(enable.getByRole('radio', { name: '开' })).toHaveAttribute('aria-checked', 'true')
+  await enable.getByRole('switch').click()
+  await expect(enable.getByRole('switch')).toHaveAttribute('aria-checked', 'true')
   await card.getByRole('button', { name: '生成配对码' }).click()
   const code = (await card.getByRole('status', { name: '配对码' }).textContent())?.replace(/\D/g, '') ?? ''
   expect(code).toMatch(/^\d{6}$/)

@@ -4,8 +4,10 @@
  * is laid over the canvas, and it stays mounted, so its camera, selection and drafts are as they were. While a place
  * shows, only it takes the pointer and the keys; Escape goes back.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Finder } from '../chrome/settings/Finder'
 import { groupsOf, useSections, type SectionDef } from '../chrome/settings/sections'
+import { modifiedCount } from '../chrome/settings/settingsIndex'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
@@ -13,6 +15,8 @@ import { CANVAS, PLACE_NAMES, sectionsAt, type Away, type Where } from './places
 
 /** How long, in ms, the slide to or from a place takes: a camera move across one window's width. */
 const SLIDE_MS = 480
+/** How long, in ms, the slide from one section to another takes: a camera move down or up the place by its height. */
+const PAGE_MS = 360
 
 export function Stage({ store, children }: { store: Store; children: ReactNode }) {
   const where = useStore(store, (s) => s.place)
@@ -53,20 +57,69 @@ export function Stage({ store, children }: { store: Store; children: ReactNode }
 }
 
 function PlacePage({ store, where, place, inert }: { store: Store; where: Where; place: Away; inert: boolean }) {
-  const { list, current } = sectionsAt(where, useSections(store))
+  const sections = useSections(store)
+  const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
-  // The keys go to the place as it arrives, so the arrows and Page Down scroll it; a new section starts at its top.
-  // Block bodies: Chrome's scrollTo answers a promise, which React would take for the effect's cleanup.
+  const [modified, setModified] = useState(false)
+  // Another section slides in from below when it comes after the one shown in the list, from above when before, and
+  // the one shown slides out the other way, as the camera would move down or up the place; a search's result jumps.
+  const [shownId, setShownId] = useState(current?.id)
+  const [leaving, setLeaving] = useState<{ section: SectionDef; down: boolean } | null>(null)
+  const ms = duration('place', PAGE_MS)
+  if (current && current.id !== shownId) {
+    const from = list.find((s) => s.id === shownId)
+    setShownId(current.id)
+    setLeaving(from && ms && !where.setting ? { section: from, down: list.indexOf(current) > list.indexOf(from) } : null)
+  }
+  // The keys go to the place as it arrives, so the arrows and Page Down scroll it; a new section starts at its top, or
+  // at the setting a search chose. Block bodies: Chrome's scrollTo answers a promise, which React would take for the
+  // effect's cleanup.
   useEffect(() => {
     root.current?.focus({ preventScroll: true })
   }, [])
   useLayoutEffect(() => {
-    root.current?.scrollTo({ top: 0 })
-  }, [current?.id])
+    const found = where.setting && root.current?.querySelector(`[data-setting="${CSS.escape(where.setting)}"]`)
+    if (found) found.scrollIntoView({ block: 'center' })
+    else root.current?.scrollTo({ top: 0 })
+  }, [current?.id, where.setting, modified])
+  useEffect(() => {
+    const last = store.state.lastSection
+    if (current && last[place] !== current.id) store.set({ lastSection: { ...last, [place]: current.id } })
+  }, [store, place, current])
+  // As one string, which stays the same while the sections with a change do, so the page draws again only then.
+  const changed = useStore(store, (s) =>
+    modified
+      ? list
+          .filter((section) => modifiedCount(s, [section]))
+          .map((section) => section.id)
+          .join(' ')
+      : '',
+  )
   const groups = groupsOf(list).filter((g) => list.some((s) => s.group === g))
   const name = PLACE_NAMES[place]
+  const nav = groups.map((g) => (
+    <div key={g} className="place-nav-group" role="group" aria-label={g}>
+      {/* One group needs no title: the place's name already says what it is about. */}
+      {groups.length > 1 && <h3>{g}</h3>}
+      {list
+        .filter((s) => s.group === g)
+        .map((s) => (
+          <button
+            key={s.id}
+            aria-current={!modified && s.id === current?.id}
+            onClick={() => {
+              setModified(false)
+              store.set({ place: { place, section: s.id } })
+            }}
+          >
+            {s.name}
+          </button>
+        ))}
+    </div>
+  ))
+  const shown = modified ? list.filter((s) => changed.split(' ').includes(s.id)) : []
   return (
-    <section ref={root} className="place" data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
+    <section ref={root} className={`place${leaving ? ' sliding' : ''}`} data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
       <div className="place-column">
         <header className="place-head">
           <h1>{name}</h1>
@@ -77,22 +130,49 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
         <div className={`place-main${list.length > 1 ? '' : ' single'}`}>
           {list.length > 1 && (
             <nav className="place-nav">
-              {groups.map((g) => (
-                <div key={g} className="place-nav-group" role="group" aria-label={g}>
-                  {/* One group needs no title: the place's name already says what it is about. */}
-                  {groups.length > 1 && <h3>{g}</h3>}
-                  {list
-                    .filter((s) => s.group === g)
-                    .map((s) => (
-                      <button key={s.id} aria-current={s.id === current?.id} onClick={() => store.set({ place: { place, section: s.id } })}>
-                        {s.name}
-                      </button>
-                    ))}
-                </div>
-              ))}
+              {place === 'settings' ? (
+                <Finder store={store} sections={sections} own={list} modified={modified} onModified={setModified}>
+                  {nav}
+                </Finder>
+              ) : (
+                nav
+              )}
             </nav>
           )}
-          {current && <Page store={store} section={current} />}
+          {modified ? (
+            <div className="only-modified">
+              {shown.length ? (
+                shown.map((s) => <Page key={s.id} store={store} section={s} />)
+              ) : (
+                <p className="settings-text">所有设置都是默认值。</p>
+              )}
+            </div>
+          ) : (
+            current && (
+              <div
+                className={leaving ? 'place-pages sliding' : 'place-pages'}
+                style={leaving ? ({ '--slide-ms': `${ms}ms`, '--toward': leaving.down ? 1 : -1 } as CSSProperties) : undefined}
+              >
+                {/* By key, so the section that leaves is the one that was shown, not drawn again from its start. */}
+                {(leaving ? [leaving.section, current] : [current]).map((s) =>
+                  s === current ? (
+                    <div key={s.id} className="place-page">
+                      <Page store={store} section={s} />
+                    </div>
+                  ) : (
+                    <div
+                      key={s.id}
+                      className="place-page leaving"
+                      inert
+                      onAnimationEnd={(e) => e.target === e.currentTarget && setLeaving(null)}
+                    >
+                      <Page store={store} section={s} />
+                    </div>
+                  ),
+                )}
+              </div>
+            )
+          )}
         </div>
       </div>
     </section>

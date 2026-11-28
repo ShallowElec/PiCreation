@@ -18,6 +18,7 @@ export {
   rewire,
   runPluginCommand,
   savePreferences,
+  saveSettings,
   setCurrent,
   setRecipe,
   setSteps,
