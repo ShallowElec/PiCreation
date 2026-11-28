@@ -1,5 +1,6 @@
 import type { CheckResult } from '@picreation/plugin-api'
-import { fitRecipe, inputEdges, readImage } from '@picreation/kernel/shared/image'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { fitRecipe, inputEdges, placeOf, readImage } from '@picreation/kernel/shared/image'
 import { useEffect, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
@@ -11,6 +12,18 @@ export interface ModelCheck {
   pick: act.ModelPick
   model: string
   result: CheckResult
+}
+
+/**
+ * Where each of `models` runs and whether that backend can run now, as one value that changes when either does: the
+ * kernel checks a run on that backend, so choosing another in 运行于, or the chosen one becoming ready, asks again.
+ */
+export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, models: readonly string[]): unknown[] {
+  return models.map((model) => {
+    const at = placeOf(info, model)
+    const b = info.backends.find((x) => x.id === at)
+    return [at ?? null, b?.ready ?? false, b?.missing ?? null]
+  })
 }
 
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
@@ -25,7 +38,14 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const backend = useStore(store, (s) => s.backend)
   const recipe = readImage(doc.nodes[id])?.recipe
   const key = recipe
-    ? JSON.stringify([recipe, others, inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]), backend.id, backend.ready])
+    ? JSON.stringify([
+        recipe,
+        others,
+        inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
+        backend.id,
+        backend.ready,
+        placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
+      ])
     : ''
   const [result, setResult] = useState<ModelCheck[] | null>(null)
   useEffect(() => {

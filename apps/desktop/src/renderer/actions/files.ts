@@ -84,7 +84,7 @@ export async function pasteRecipes(store: Store, text: string, at: { x: number; 
   const models = new Set(store.state.backend.models.map((m) => m.id))
   const missing = plan.nodes.filter((n) => n.params.recipe && !models.has(n.params.recipe.model)).length
   const count = plan.nodes.length
-  toast(missing ? `已导入 ${count} 张图的配方，其中 ${missing} 张所用的模型在当前后端不可用。` : `已导入 ${count} 张图的配方，尚未生成。`)
+  toast(missing ? `已导入 ${count} 张图的配方，其中 ${missing} 张所用的模型这里没有后端提供。` : `已导入 ${count} 张图的配方，尚未生成。`)
   return (outcome.result as { ids: string[] }).ids
 }
 

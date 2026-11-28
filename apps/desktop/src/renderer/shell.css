@@ -896,6 +896,19 @@ button:disabled {
   color: var(--sr-t1);
 }
 
+/* A setting that keeps the recipe from running, such as a backend that cannot run its model. */
+.chip.warn {
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+}
+
+/* The small name of what a chip sets, before its value: 模型, 运行于, 档位. */
+.chip-name {
+  margin-right: 6px;
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
 .chip.quiet {
   background: transparent;
   color: var(--sr-t4);
@@ -1016,63 +1029,27 @@ fieldset.bar-fields {
   opacity: 0.45;
 }
 
-/* A model and, at its right, the toggle that adds it to the run; the recipe's own model keeps an empty cell there. */
-.menu-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+/* A menu with no room below its chip opens above it. */
+.menu.flip {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 
-.menu-row .menu-item {
-  flex: 1;
+/* Room for a row of details: the model picker and the chooser of where a model runs. */
+.menu.wide {
+  width: min(380px, calc(100vw - 32px));
 }
 
-/* A model's name with its tags beside it, quiet; the tag that warns a pick drops the recipe's LoRAs is warmer. */
-.model-name {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.model-name .tag {
-  padding: 0 6px;
-  border-radius: 999px;
-  background: oklch(0.975 0.014 85 / 0.06);
+/* The toggle of a model in the 对比 menu: + to add it to the run, ✓ once added. */
+.menu-check {
   color: var(--sr-t4);
-  font-size: 10.5px;
 }
 
-.model-name .tag:first-of-type {
-  margin-left: 4px;
-}
-
-.model-name .tag.warn {
-  background: var(--sr-warn-soft);
-  color: var(--sr-warn);
-}
-
-.menu-also {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  color: var(--sr-t4);
-  font-size: 13px;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-button.menu-also:hover:not(:disabled) {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-}
-
-.menu-also[aria-checked='true'] {
+.menu-item[aria-checked='true'] .menu-check {
   color: var(--sr-star);
 }
 
-/* The model menu, by backend; long once cloud backends join, so it scrolls within the room below its chip. */
+/* The model picker: groups of one row per model, set apart by space alone. */
 .menu-group {
   display: flex;
   flex-direction: column;
@@ -1080,9 +1057,115 @@ button.menu-also:hover:not(:disabled) {
 }
 
 .menu-group + .menu-group {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid var(--sr-s3);
+  margin-top: 8px;
+}
+
+.picker .ui-search {
+  margin-bottom: 6px;
+}
+
+.picker-row {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  white-space: normal;
+}
+
+.picker-row:disabled {
+  opacity: 0.55;
+}
+
+.picker-thumb {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.picker-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.picker-why,
+.picker-empty,
+.places-note {
+  margin: 0;
+  color: var(--sr-t4);
+  font-size: 11.5px;
+  white-space: normal;
+}
+
+.picker-empty,
+.places-note {
+  padding: 4px 10px 6px;
+}
+
+.picker-more {
+  align-self: flex-start;
+  margin: 6px 10px 2px;
+  font-size: 12px;
+}
+
+/* The chooser of where a model runs: per backend, its name and chips, then what a run costs and takes there. */
+.place-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.place-row .link {
+  flex: none;
+  margin-right: 8px;
+  font-size: 12px;
+}
+
+.place-pick {
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  white-space: normal;
+}
+
+.place-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.place-stats {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.place-stats .ui-meter {
+  flex: 1;
+  min-width: 96px;
+}
+
+/* How long a run takes and what it costs, beside the run button. */
+.run-estimate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .menu-head {
@@ -1093,11 +1176,6 @@ button.menu-also:hover:not(:disabled) {
   color: var(--sr-t3);
   font-size: 11.5px;
   white-space: nowrap;
-}
-
-.menu-head .link {
-  margin-left: auto;
-  font-size: 11.5px;
 }
 
 .menu input.number {

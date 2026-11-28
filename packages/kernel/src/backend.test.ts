@@ -109,7 +109,7 @@ describe('estimated', () => {
 })
 
 describe('Backends', () => {
-  it('shows the active backend’s library and sends library calls to that backend, or to the one named', async () => {
+  it('shows each backend’s library with that backend, and sends a library call to the one it names, else the home one', async () => {
     const libraryCall = vi.fn(async () => {})
     const shown: (LibraryState | undefined)[] = []
     const backends = new Backends(
@@ -129,15 +129,18 @@ describe('Backends', () => {
     const state: LibraryState = { items: [] }
     backends.library('fake', state)
     expect(backends.info().library).toBeUndefined()
+    expect(backends.info().backends.map((b) => b.library)).toEqual([undefined, state])
     backends.library('moss', state)
     expect(shown.at(-1)).toBe(state)
     await backends.libraryCall('download', ['engine:cu13'])
-    expect(libraryCall).toHaveBeenCalledWith('moss', 'download', ['engine:cu13'])
-    await backends.libraryCall('download', ['vae'], 'fake')
-    expect(libraryCall).toHaveBeenLastCalledWith('fake', 'download', ['vae'])
+    await backends.libraryCall('download', ['engine:v1'], 'fake')
+    expect(libraryCall.mock.calls).toEqual([
+      ['moss', 'download', ['engine:cu13']],
+      ['fake', 'download', ['engine:v1']],
+    ])
   })
 
-  it('lists the models of every ready backend after the active one’s, and checks a run on the backend whose model it uses', async () => {
+  it('lists the models of every ready backend after the home one’s, and checks a run on the backend whose model it uses', async () => {
     const check = vi.fn(async () => ({ ok: true }))
     const backends = new Backends(
       'local',
@@ -208,7 +211,7 @@ describe('Backends', () => {
       )
     const listed = (backends: Backends) => backends.info().models.map((m) => m.id)
 
-    it('are held back until the active backend has reported', () => {
+    it('are held back until the home backend has reported', () => {
       const backends = make()
       backends.attach(declared, {} as BackendCalls)
       backends.catalog('cloud', offering('c'))
@@ -221,7 +224,7 @@ describe('Backends', () => {
     it.each<[string, (b: Backends) => void, boolean]>([
       ['before the plugins are found', () => undefined, true],
       [
-        'until the active backend has reported, though another has',
+        'until the home backend has reported, though another has',
         (b) => {
           found(b)
           b.catalog('cloud', offering('c'))
@@ -229,7 +232,7 @@ describe('Backends', () => {
         true,
       ],
       [
-        'no more once the active backend has reported, even when it dropped out since',
+        'no more once the home backend has reported, even when it dropped out since',
         (b) => {
           found(b)
           b.catalog('local', offering('m'))
@@ -244,9 +247,9 @@ describe('Backends', () => {
     })
 
     it.each([
-      ['the active backend is not declared', (b: Backends) => b.attach(declared.slice(1), {} as BackendCalls)],
+      ['the home backend is not declared', (b: Backends) => b.attach(declared.slice(1), {} as BackendCalls)],
       [
-        'the active backend reported and then dropped out',
+        'the home backend reported and then dropped out',
         (b: Backends) => {
           b.attach(declared, {} as BackendCalls)
           b.catalog('local', offering('m'))
@@ -467,7 +470,7 @@ describe('Backends', () => {
     backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], { check: vi.fn() } as unknown as BackendCalls)
     backends.catalog('cloud', {
       ready: true,
-      models: [],
+      models: [{ id: 'm', name: 'M', tiers: ['high'] }],
       capabilities: [],
       vaes: [],
       loras: [],
@@ -597,10 +600,111 @@ describe('Backends', () => {
     })
   })
 
+  describe('where a model runs', () => {
+    const catalogOf = (models: string[], ready = true) => ({
+      ready,
+      ...(ready ? {} : { problem: '引擎没有安装' }),
+      models: models.map((id) => ({ id, name: id.toUpperCase(), tiers: ['high'] })),
+      capabilities: ['text-to-image' as const],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    /** The home backend `a` and the backend `b`, offering what `offers` says, with `choices` saved. */
+    function places(offers: { a: string[]; b: string[]; bReady?: boolean }, choices: Record<string, string> = {}) {
+      const check = vi.fn(async (_backend: string) => ({ ok: true }))
+      const backends = new Backends(
+        'a',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.remember(choices, undefined, async () => undefined)
+      backends.attach(
+        [
+          { id: 'a', name: 'A', plugin: 'pa', version: '1.0.0' },
+          { id: 'b', name: 'B', plugin: 'pb', version: '1.0.0' },
+        ],
+        { check } as unknown as BackendCalls,
+      )
+      backends.catalog('a', catalogOf(offers.a))
+      backends.catalog('b', catalogOf(offers.b, offers.bReady ?? true))
+      return { backends, check }
+    }
+
+    it.each<[string, Parameters<typeof places>, string]>([
+      ['its only backend, with no question', [{ a: [], b: ['m'] }], 'b'],
+      ['the backend chosen for it, over the home one', [{ a: ['m'], b: ['m'] }, { m: 'b' }], 'b'],
+      [
+        'the backend chosen for it, though another is the only one that offers it now',
+        [{ a: ['m'], b: [] }, { m: 'b' }],
+        '「B」现在没有模型「M」',
+      ],
+      ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
+      ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行，请先在「运行于」中选一处'],
+      ['nowhere when none offers it', [{ a: [], b: [] }], '没有后端提供模型「m」'],
+    ])('a run goes to %s', async (_, [offers, choices], where) => {
+      const { backends, check } = places(offers, choices)
+      const sent = backends.check(job([], { model: 'm' }), files).then(
+        () => check.mock.calls[0]?.[0],
+        (error: Error) => error.message,
+      )
+      expect(await sent).toBe(where)
+    })
+
+    it('lists a model several backends offer once for each, the one it runs on first', () => {
+      const { backends } = places({ a: ['m', 'n'], b: ['m'] }, { m: 'b' })
+      expect(backends.info().models.map((m) => `${m.id}@${m.backend}`)).toEqual(['m@b', 'm@a', 'n@a'])
+    })
+
+    it('keeps the backend chosen for a model, and refuses one that does not offer it', async () => {
+      const { backends } = places({ a: ['m'], b: ['m'] })
+      const save = vi.fn(async () => undefined)
+      backends.remember({}, undefined, save)
+      await backends.runOn('m', 'b')
+      expect(save).toHaveBeenCalledWith({ m: 'b' })
+      expect(backends.info().runsOn).toEqual({ m: 'b' })
+      await expect(backends.runOn('n', 'b')).rejects.toThrow('「B」没有模型「n」')
+    })
+
+    it.each<[string, string, Record<string, string> | undefined]>([
+      [
+        'gives each model the backend once picked for every model when that one is ready, keeping a choice made since',
+        'b',
+        { m: 'b', n: 'a' },
+      ],
+      ['forgets a backend once picked for every model whose plugin is gone', 'gone', { n: 'a' }],
+    ])('%s', (_, legacy, saved) => {
+      const save = vi.fn(async () => undefined)
+      const backends = new Backends(
+        'a',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.remember({ n: 'a' }, legacy, save)
+      backends.attach(
+        [
+          { id: 'a', name: 'A', plugin: 'pa', version: '1.0.0' },
+          { id: 'b', name: 'B', plugin: 'pb', version: '1.0.0' },
+        ],
+        {} as BackendCalls,
+      )
+      backends.catalog('b', catalogOf(['m', 'n'], false))
+      backends.catalog('b', catalogOf(['m', 'n']))
+      expect(save.mock.calls).toEqual([[saved]])
+      expect(backends.info().runsOn).toEqual(saved)
+    })
+  })
+
   describe('engine tasks', () => {
     /** A model that cuts subjects out, named as its id in capitals. */
     const cut = (id: string): ModelChoice => ({ id, name: id.toUpperCase(), tiers: ['standard'], capabilities: ['remove-background'] })
-    // The recipe's model `r` lives on the active backend and only draws from words.
+    // The recipe's model `r` lives on the home backend and only draws from words.
     const r: ModelChoice = { id: 'r', name: 'R', tiers: ['high'], capabilities: ['text-to-image'] }
     const call = (overrides: Partial<TaskCall> = {}): TaskCall => ({
       task: 'remove-background',
@@ -652,7 +756,7 @@ describe('Backends', () => {
     it.each([
       ['the step’s model', { active: [r, cut('a')], local: [], cloud: [cut('c')] }, { model: 'c' }, '云端 · C'],
       ['the recipe’s model', { active: [cut('a')], local: [cut('l')], cloud: [] }, { recipe: { ...recipe, model: 'l' } }, '本机 · L'],
-      ['the active backend', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, '当前 · A'],
+      ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, '当前 · A'],
       ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, '本机 · L'],
       ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, '云端 · C'],
     ])('a task goes to %s', async (_, models, overrides, runs) => {
@@ -664,6 +768,12 @@ describe('Backends', () => {
     it.each([
       ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有可用的后端能「去除背景」'],
       ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能去除背景'],
+      [
+        'the model chosen for it is offered by two backends and none was chosen for it',
+        { active: [r, cut('x')], local: [cut('x')], cloud: [] },
+        { model: 'x' },
+        '「X」可以在当前、本机运行，请先在「运行于」中选一处',
+      ],
       [
         'it is offered only by a backend without credentials, naming the missing one',
         { active: [r], local: [], cloud: [cut('c')] },

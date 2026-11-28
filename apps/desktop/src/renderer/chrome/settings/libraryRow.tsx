@@ -16,10 +16,10 @@ const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
 const PACK_STATE: Record<LibraryItem['state'], string> = { ...LIBRARY_STATE, downloading: '安装中', failed: '安装失败' }
 
 /**
- * One engine build, model file or node pack `backend` (the active one when none is named) can fetch: what it is, where
+ * One engine build, model file or node pack backend `backend` (the home one when left out) can fetch: what it is, where
  * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
  */
-export function LibraryRow({ item, backend }: { item: LibraryItem; backend?: string | undefined }) {
+export function LibraryRow({ item, backend }: { item: LibraryItem; backend?: string }) {
   const lib = act.library
   const progress = item.progress
   const pack = item.kind === 'node'

@@ -32,9 +32,11 @@ const picture = (model: string): ImageParams => {
   return p
 }
 
-/** The active backend, with only what a step's check reads of it and its downloads. */
-const backend = (change: { ready?: boolean; missing?: string; downloading?: number } = {}): BackendInfo => {
-  const { ready = true, missing, downloading = 0 } = change
+/** The home backend, with only what a step's check reads of it and its downloads. */
+const backend = (
+  change: { ready?: boolean; missing?: string; downloading?: number; runsOn?: Record<string, string> } = {},
+): BackendInfo => {
+  const { ready = true, missing, downloading = 0, runsOn = {} } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
   return {
     id: 'moss',
@@ -42,6 +44,7 @@ const backend = (change: { ready?: boolean; missing?: string; downloading?: numb
     models: ready ? [{ id: 'm', backend: 'moss' }] : [],
     backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, ...(missing ? { missing } : {}) }],
     library,
+    runsOn,
   } as unknown as BackendInfo
 }
 
@@ -49,6 +52,11 @@ it.each([
   ['the backend becomes ready', [picture('m'), backend({ ready: false })], [picture('m'), backend()]],
   ['a credential the backend needs is filled in', [picture('m'), backend({ missing: 'API 密钥' })], [picture('m'), backend()]],
   ['the picture’s model changes', [picture('m'), backend()], [picture('x'), backend()]],
+  [
+    'another backend is chosen to run a model',
+    [picture('m'), backend({ runsOn: { m: 'moss' } })],
+    [picture('m'), backend({ runsOn: { m: 'other' } })],
+  ],
 ] as const)('checks a picture’s steps again when %s', (_, before, after) => {
   expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))
 })

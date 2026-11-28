@@ -1,0 +1,384 @@
+/**
+ * Choosing a recipe's model and where it runs. The model picker lists each model once, however many backends offer it,
+ * with what it can do and where it can run; the ones that cannot run now are folded away, each with its reason. The
+ * place chooser lists every backend that offers a model, with what a run costs there and about how long it takes, and
+ * on this machine whether the model fits the graphics card. A model several backends offer asks the first time it is
+ * used, and keeps the answer; one with a single backend uses it without asking. A run never moves to another backend
+ * on its own: when the chosen one cannot run, the run button says why.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import type { ModelEntry } from '@picreation/plugin-api'
+import { useEffect, useState, type KeyboardEvent } from 'react'
+import { thumbUrl, type BackendInfo, type BackendModel, type GpuState } from '@picreation/kernel/shared/api'
+import { gb } from '@picreation/kernel/shared/gpu'
+import {
+  canMake,
+  fitRecipe,
+  modelBlocker,
+  placeOf,
+  placesOf,
+  readImage,
+  stillOf,
+  type Recipe,
+  type Role,
+} from '@picreation/kernel/shared/image'
+import { cloudModelId, entryFor } from '@picreation/kernel/shared/models'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
+import { SearchField } from '../ui/inputs'
+import { Chip, Stat } from '../ui/labels'
+import { Meter } from '../ui/meters'
+
+/** Why a run cannot go now, and what fixes it: a credential to fill in, an engine to set up, or another backend. */
+export interface PlaceBlocker {
+  reason: string
+  fix: 'choose' | 'key' | 'engine'
+  /** The plugin whose credential or engine it is. */
+  plugin?: string
+}
+
+/** Why `model` cannot run on `backend` now, or null when it can. */
+function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceBlocker | null {
+  const b = info.backends.find((x) => x.id === backend)
+  if (!b) return { reason: `没有找到后端 ${backend}，请在「运行于」中换一处`, fix: 'choose' }
+  if (b.missing) return { reason: `「${b.name}」还没有填写${b.missing}`, fix: 'key', plugin: b.plugin }
+  if (!b.ready) return { reason: `「${b.name}」还没准备好`, fix: 'engine', plugin: b.plugin }
+  if (!info.models.some((m) => m.id === model && m.backend === backend)) {
+    return { reason: `「${b.name}」现在没有这个模型，请在「运行于」中换一处`, fix: 'choose' }
+  }
+  return null
+}
+
+/**
+ * Why a recipe of `model` cannot run now for where it runs: no backend chosen while several offer it, or the chosen
+ * one cannot run it. Null when it can, and when no backend offers the model, which the recipe's readiness explains.
+ */
+export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | null {
+  if (!model || info.starting) return null
+  const at = placeOf(info, model)
+  if (at !== undefined) return placeBlocker(info, model, at)
+  return placesOf(info, model).length > 1 ? { reason: '请先选择在哪里运行', fix: 'choose' } : null
+}
+
+/** Whether `model` asks where it runs before it is used: several backends offer it and none was chosen. */
+const asksWhere = (info: BackendInfo, model: string): boolean => placeOf(info, model) === undefined && placesOf(info, model).length > 1
+
+/** The name `backend` is shown by, and whether it is a platform over the network. */
+export function placeName(info: BackendInfo, backend: string): { name: string; cloud: boolean } {
+  const b = info.backends.find((x) => x.id === backend)
+  return { name: b?.name ?? backend, cloud: !!b?.cloud }
+}
+
+/** One model as the picker lists it. */
+interface Row {
+  model: BackendModel
+  places: string[]
+  /** Why it cannot run now, with the recipe's inputs; null when it can. */
+  blocker: string | null
+  /** Picking it would drop the recipe's LoRAs, which its backend does not offer for it. */
+  drops: boolean
+}
+
+/** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
+function rows(info: BackendInfo, recipe: Recipe, roles: readonly Role[]): Row[] {
+  const seen = new Set<string>()
+  return info.models.flatMap((model) => {
+    if (seen.has(model.id) || !canMake(info, model.id, recipe.output)) return []
+    seen.add(model.id)
+    const places = placesOf(info, model.id)
+    const at = placeOf(info, model.id)
+    const runs = (at === undefined ? places : [at]).some((p) => !placeBlocker(info, model.id, p))
+    const why = modelBlocker(info, model.id, roles) ?? (runs ? null : placeBlocker(info, model.id, at ?? places[0] ?? '')?.reason)
+    // The same fitting a pick does, so the row says exactly when picking it drops a LoRA.
+    const drops = fitRecipe({ ...recipe, model: model.id }, info).loras.length < recipe.loras.length
+    return [{ model, places, blocker: why ?? null, drops }]
+  })
+}
+
+const VIDEO = '视频'
+
+/** The group a model is listed under: 视频 for one that makes videos, else its base-model family. */
+const groupOf = (m: BackendModel) =>
+  m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video') ? VIDEO : m.family ? familyName(m.family) : '其他'
+
+/** The models the person marked as favourites in the 模型库, by the backend's ids for them. */
+function useFavourites(info: BackendInfo): Set<string> {
+  const [ids, setIds] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    let live = true
+    api.queryModels({ facets: { favourite: ['yes'] }, limit: 1000 }).then((page) => {
+      // The library knows a file by where it is, a platform's model by its id there.
+      const marked = (m: BackendModel) =>
+        page.models.some((l) => (m.file !== undefined ? l.locations.includes(m.file) : l.id === cloudModelId(m.backend, m.id)))
+      if (live) setIds(new Set(info.models.filter(marked).map((m) => m.id)))
+    }, act.failed)
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once as the picker opens: favourites change in the 模型库, not while it is open
+  }, [])
+  return ids
+}
+
+/** How many models 最近 shows. */
+const RECENT = 4
+
+/**
+ * The model picker: a search field, where Enter takes the first match, then 最近 and 收藏, then every model by its
+ * group. `pick` takes a model that can run.
+ */
+function ModelPicker({
+  doc,
+  info,
+  recipe,
+  roles,
+  pick,
+}: {
+  doc: ProjectDocument
+  info: BackendInfo
+  recipe: Recipe
+  roles: readonly Role[]
+  pick(model: string): void
+}) {
+  const [query, setQuery] = useState('')
+  const [all, setAll] = useState(false)
+  const favourites = useFavourites(info)
+  const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
+  const listed = rows(info, recipe, roles)
+  // The recipe's own model stays in sight, so the picker always shows what is picked.
+  const shown = listed.filter((r) => all || !r.blocker || r.model.id === recipe.model)
+  const hidden = listed.length - shown.length
+  const words = query.trim().toLowerCase()
+  const hits = shown.filter((r) => `${r.model.id}\n${r.model.name}`.toLowerCase().includes(words))
+  const newest = results
+    .flatMap((r) => (r.made ? [{ model: r.made.recipe.model, at: r.made.at ?? 0, still: stillOf(r) }] : []))
+    .sort((a, b) => b.at - a.at)
+  const thumb = (model: string) => newest.find((r) => r.model === model)?.still
+  const recent = [...new Set(newest.map((r) => r.model))].flatMap((id) => shown.filter((r) => r.model.id === id)).slice(0, RECENT)
+  const groups: [string, Row[]][] = words
+    ? [['', hits]]
+    : [
+        ['最近', recent],
+        ['收藏', shown.filter((r) => favourites.has(r.model.id))],
+        ...[...new Set(shown.map((r) => groupOf(r.model)))].map((g): [string, Row[]] => [g, shown.filter((r) => groupOf(r.model) === g)]),
+      ]
+  const enter = (e: KeyboardEvent) => {
+    const top = hits.find((r) => !r.blocker)
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || !top) return
+    e.preventDefault()
+    pick(top.model.id)
+  }
+  return (
+    <div className="picker">
+      <div onKeyDown={enter}>
+        <SearchField value={query} label="搜索模型" placeholder="搜索模型，回车选第一个" onChange={setQuery} />
+      </div>
+      {groups.map(
+        ([name, list]) =>
+          list.length > 0 && (
+            <div key={name} className="menu-group">
+              {name && <div className="menu-head">{name}</div>}
+              {list.map((r) => (
+                <ModelRow key={r.model.id} info={info} row={r} picked={r.model.id === recipe.model} thumb={thumb(r.model.id)} pick={pick} />
+              ))}
+            </div>
+          ),
+      )}
+      {words && !hits.length && <p className="picker-empty">没有找到「{query.trim()}」</p>}
+      {hidden > 0 && (
+        <button className="link picker-more" onClick={() => setAll(true)}>
+          显示不能运行的 {hidden} 个
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ModelRow({
+  info,
+  row,
+  picked,
+  thumb,
+  pick,
+}: {
+  info: BackendInfo
+  row: Row
+  picked: boolean
+  thumb: string | undefined
+  pick(model: string): void
+}) {
+  const { model, places, blocker, drops } = row
+  const where = places.length > 1 ? `${places.length} 处可跑` : placeName(info, model.backend).cloud ? '云端' : '本机'
+  return (
+    <button
+      className="menu-item picker-row"
+      role="menuitemradio"
+      aria-checked={picked}
+      aria-label={model.name}
+      disabled={!!blocker && !picked}
+      title={blocker ?? undefined}
+      onClick={() => pick(model.id)}
+    >
+      {thumb ? <img className="picker-thumb" src={thumbUrl(thumb)} alt="" /> : <span className="picker-thumb thumb-empty" />}
+      <span className="picker-main">
+        <span className="picker-name">{model.name}</span>
+        <span className="picker-chips">
+          {capabilityTags(model.capabilities).map((tag) => (
+            <Chip key={tag} tone={tag === VIDEO ? 'video' : 'neutral'}>
+              {tag}
+            </Chip>
+          ))}
+          {drops && <Chip tone="warn">LoRA 不适用</Chip>}
+        </span>
+        {blocker && <span className="picker-why">{blocker}</span>}
+      </span>
+      <Chip tone="info">{where}</Chip>
+    </button>
+  )
+}
+
+/**
+ * Where `model` can run, each backend that offers it: what a run there costs and about how long it takes, and on this
+ * machine its file's size against the graphics card's memory. The quickest one is marked; one whose platform has no
+ * key yet links to where it is filled in. `choose` makes one the model's own.
+ */
+export function PlaceChooser({
+  info,
+  doc,
+  library,
+  gpu,
+  model,
+  tier,
+  ask,
+  choose,
+  onKeys,
+}: {
+  info: BackendInfo
+  doc: ProjectDocument
+  library: ModelEntry[]
+  gpu: GpuState
+  model: string
+  tier: string
+  /** The first time: the chooser says it asks once. */
+  ask: boolean
+  choose(backend: string): void
+  onKeys(plugin: string): void
+}) {
+  const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
+  const at = placeOf(info, model)
+  const entries = placesOf(info, model).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
+  const name = entries[0]?.name ?? model
+  const seconds = new Map(entries.map((m) => [m.backend, runSeconds(m, results)]))
+  const timed = entries.filter((m) => seconds.get(m.backend) !== undefined && !placeBlocker(info, model, m.backend))
+  const fastest =
+    timed.length > 1 ? timed.reduce((a, b) => ((seconds.get(b.backend) ?? 0) < (seconds.get(a.backend) ?? 0) ? b : a)) : undefined
+  const vram = gpu.devices[0]?.totalBytes
+  return (
+    <div className="places">
+      <div className="menu-head">「{name}」在哪里运行？</div>
+      {ask && <p className="places-note">第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。</p>}
+      {entries.map((m) => {
+        const { name: where, cloud } = placeName(info, m.backend)
+        const blocker = placeBlocker(info, model, m.backend)
+        const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
+        const s = seconds.get(m.backend)
+        const size = m.file === undefined ? undefined : entryFor(library, m.file)?.size
+        return (
+          <div key={m.backend} className="place-row">
+            <button
+              className="menu-item place-pick"
+              role="menuitemradio"
+              aria-checked={m.backend === at}
+              aria-label={where}
+              title={blocker?.reason}
+              onClick={() => choose(m.backend)}
+            >
+              <span className="place-name">
+                {where}
+                <Chip tone={cloud ? 'info' : 'neutral'}>{cloud ? '云端' : '本机'}</Chip>
+                {m === fastest && <Chip tone="accent">最快</Chip>}
+              </span>
+              <span className="place-stats">
+                <Stat label="花费">{price ? priceText(price) : cloud ? '未标价' : '免费'}</Stat>
+                <Stat label="约" mono>
+                  {s === undefined ? '—' : `${Math.max(1, Math.round(s))} 秒`}
+                </Stat>
+                {!cloud && size !== undefined && vram !== undefined && (
+                  <Meter
+                    label="显存"
+                    segments={[{ value: size, tone: size > vram ? 'danger' : 'ok' }]}
+                    max={vram}
+                    valueText={`${gb(size)} / ${gb(vram)}`}
+                  />
+                )}
+              </span>
+              {blocker && blocker.fix !== 'key' && <span className="picker-why">{blocker.reason}</span>}
+            </button>
+            {blocker?.fix === 'key' && blocker.plugin && (
+              <button className="link" onClick={() => onKeys(blocker.plugin ?? '')}>
+                填密钥
+              </button>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * The 模型 chip's menu: the picker, and once a model several backends offer is picked for the first time, the chooser
+ * for where it runs, in its place. `fit` brings the recipe within the model picked.
+ */
+export function ModelMenu({
+  doc,
+  info,
+  library,
+  gpu,
+  recipe,
+  roles,
+  fit,
+  close,
+  onKeys,
+}: {
+  doc: ProjectDocument
+  info: BackendInfo
+  library: ModelEntry[]
+  gpu: GpuState
+  recipe: Recipe
+  roles: readonly Role[]
+  fit(patch: Partial<Recipe>): void
+  close(): void
+  onKeys(plugin: string): void
+}) {
+  const [asking, setAsking] = useState<string | null>(null)
+  if (asking) {
+    return (
+      <PlaceChooser
+        info={info}
+        doc={doc}
+        library={library}
+        gpu={gpu}
+        model={asking}
+        tier={recipe.tier}
+        ask
+        choose={(backend) => void api.runOn(asking, backend).then(close, act.failed)}
+        onKeys={onKeys}
+      />
+    )
+  }
+  return (
+    <ModelPicker
+      doc={doc}
+      info={info}
+      recipe={recipe}
+      roles={roles}
+      pick={(model) => {
+        fit({ model })
+        if (asksWhere(info, model)) setAsking(model)
+        else close()
+      }}
+    />
+  )
+}

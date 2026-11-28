@@ -2,14 +2,18 @@ import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { DraftBar } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
-// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
+// for Escape on the window and fits itself to the window.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('innerHeight', 900)
+  vi.stubGlobal('innerWidth', 1600)
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -28,6 +32,7 @@ const starting = {
   backends: [{ id: 'local', name: '本地', plugin: 'p', ready: false, offers: offered }],
   settings: [],
   credentials: [],
+  runsOn: {},
   starting: true,
 } as unknown as BackendInfo
 
@@ -55,6 +60,7 @@ function firstRun() {
     models: { models: [] },
     plugins: { plugins: [], problems: [] },
     preferences: { depthView: true },
+    gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     contributions: { entries: [] },
     downloads: { downloads: [] },
     principal: { scopes: ['view', 'edit', 'run'] },
@@ -62,15 +68,18 @@ function firstRun() {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
-/** A new picture's bar, opened as the page opens one, from `recipe` if given; `seen` holds its draft as it is now. */
-function drafting(store: Store, recipe?: act.Draft['recipe']) {
+/**
+ * A new picture's bar, opened as the page opens one, from `recipe` if given; `seen` holds its draft as it is now.
+ * `create` makes it.
+ */
+function drafting(store: Store, { recipe, create = () => undefined }: { recipe?: act.Draft['recipe']; create?: () => void } = {}) {
   const seen = { draft: null as act.Draft | null, change: (_: (d: act.Draft) => act.Draft) => undefined as void }
   const none = () => undefined
   const Drafting = () => {
     const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: recipe ?? act.newRecipe(store), inputs: [] }))
     seen.draft = draft
     seen.change = setDraft
-    return <DraftBar store={store} draft={draft} change={setDraft} create={none} cancel={none} />
+    return <DraftBar store={store} draft={draft} change={setDraft} create={create} cancel={none} />
   }
   return { page: mount(<Drafting />), seen }
 }
@@ -96,7 +105,7 @@ it('a new picture keeps a model its recipe names by a ref, as one dragged from t
   const store = firstRun()
   store.set({ backend: reported(true) })
   const named = { ...act.newRecipe(store), model: 'sdxl-base', refs: [{ kind: 'model' as const, name: 'sdxl-base' }] }
-  const { page, seen } = drafting(store, named)
+  const { page, seen } = drafting(store, { recipe: named })
   await page.settle()
   expect(seen.draft?.recipe.model).toBe('sdxl-base')
 })
@@ -110,4 +119,82 @@ it.each([
   await page.settle(() => store.set({ backend }))
   expect(page.text().includes('还没有可用的模型')).toBe(said)
   expect(page.said().includes('还没有可用的模型')).toBe(said)
+})
+
+/** `reported(true)` with `sketch` offered by a second backend too, ready and keyed, and `runsOn` saved. */
+const twice = (runsOn: Record<string, string> = {}) => {
+  const info = reported(true)
+  return {
+    ...info,
+    runsOn,
+    models: [...info.models, model('sketch', 'other')],
+    backends: [...info.backends, { id: 'other', name: '另一处', plugin: 'r', ready: true, offers: offered }],
+  } as unknown as BackendInfo
+}
+
+const noFavourites = () =>
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0, facets: {} as never, disk: { kinds: {}, folders: {} } })
+
+it.each([
+  ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '运行于本地'],
+  ['asks where its model runs when several backends offer it', twice(), '请先选择在哪里运行', '运行于选一处'],
+  ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '运行于另一处'],
+])('a new picture %s', async (_, backend, run, chip) => {
+  const store = firstRun()
+  const create = vi.fn()
+  const { page } = drafting(store, { create })
+  await page.settle(() => store.set({ backend }))
+  expect(page.said()).toContain(chip)
+  await page.click(run)
+  expect(create).toHaveBeenCalledTimes(run === '生成' ? 1 : 0)
+})
+
+it('a new picture whose model is kept on a backend that cannot run it is not made, says why and offers the fix', async () => {
+  const store = firstRun()
+  const create = vi.fn()
+  const { page } = drafting(store, { create })
+  const info = reported(true)
+  const pinned = { ...info, runsOn: { sketch: 'cloud' }, models: [...info.models, model('sketch', 'cloud')] } as unknown as BackendInfo
+  await page.settle(() => store.set({ backend: pinned }))
+  const reason = '「云端」还没有填写API 密钥'
+  expect(page.text()).toContain(reason)
+  expect(page.said()).toContain('填密钥')
+  await page.click(reason)
+  expect(create).not.toHaveBeenCalled()
+})
+
+it('the model picker lists a model several backends offer once, saying how many places can run it', async () => {
+  noFavourites()
+  const store = firstRun()
+  const { page } = drafting(store)
+  await page.settle(() => store.set({ backend: twice() }))
+  await page.click('模型sketch')
+  expect(page.said().filter((name) => name === 'sketch')).toHaveLength(1)
+  expect(page.text()).toContain('2 处可跑')
+})
+
+/** A new picture's bar on `backend`, with the model picker opened and `sketch` picked in it. */
+async function picking(backend: BackendInfo) {
+  noFavourites()
+  const store = firstRun()
+  const { page } = drafting(store)
+  await page.settle(() => store.set({ backend }))
+  await page.click('模型sketch')
+  await page.click('sketch')
+  return page
+}
+
+it.each([
+  ['goes back to the recipe for a model one backend offers', reported(true), false],
+  ['asks where a model several backends offer runs', twice(), true],
+])('picking a model %s', async (_, backend, asks) => {
+  const page = await picking(backend)
+  expect(page.text().includes('「sketch」在哪里运行？')).toBe(asks)
+})
+
+it('keeps where a model runs once it is chosen', async () => {
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  const page = await picking(twice())
+  await page.click('另一处')
+  expect(runOn).toHaveBeenCalledWith('sketch', 'other')
 })

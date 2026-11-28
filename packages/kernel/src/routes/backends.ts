@@ -4,10 +4,7 @@ import type { Handlers } from '../shared/rpc'
 
 export function backendsRoutes({ backends, prefs }: KernelParts): Handlers<typeof backendsCalls> {
   return {
-    async useBackend(id) {
-      backends.use(id)
-      await prefs.update({ backend: id })
-    },
+    runOn: (model, backend) => backends.runOn(model, backend),
     checkKey: (id) => backends.checkKey(id),
     async setEngineUpdate(id, policy) {
       const { [id]: _was, ...others } = prefs.value.engineUpdates ?? {}

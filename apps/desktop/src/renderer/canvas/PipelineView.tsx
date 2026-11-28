@@ -14,6 +14,7 @@ import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import type { StepKinds } from './EditLayer'
+import { placesKey } from './hooks/useCheck'
 
 /** The 流程 card's face: how much goes into the picture, in short. */
 export function flowLines(doc: ProjectDocument, id: string): string[] {
@@ -131,7 +132,9 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const backend = useStore(store, (s) => s.backend)
   const steps = useEditSteps(store)
   const p = readImage(doc.nodes[id])
-  const key = p?.recipe ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, backend.id, backend.ready]) : ''
+  const key = p?.recipe
+    ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, backend.id, backend.ready, placesKey(backend, [p.recipe.model])])
+    : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
   const [raw, setRaw] = useState(false)
   // `key` changes with what the kernel works the pipeline out from, so the kernel is asked again then.

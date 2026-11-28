@@ -50,19 +50,36 @@ const median = (values: number[]): number => {
   return sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2
 }
 
+/** What a model can do, as tags in a fixed order. */
+export const capabilityTags = (capabilities: readonly Capability[]): string[] =>
+  CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => capabilities.includes(c))).map(([tag]) => tag)
+
 /**
- * A model's tags in the model menu: 本机 or 云端; about how long a run takes, as its backend declares or else as the
- * median of the runs of it among `results` (the project's), so one slow run does not set it; then what it can do.
+ * About how long a run of `model` takes on its backend, in seconds: as the backend declares, or else the median of the
+ * runs of it there among `results` (the project's), so one slow run does not set it. A run from before results said
+ * where they were made counts for every backend.
  */
-export function modelTags(model: BackendModel, backends: BackendInfo['backends'], results: readonly Result[]): string[] {
-  const runs = results.flatMap(({ made }) => (made?.recipe.model === model.id && made.ms !== undefined ? [made.ms] : []))
-  const seconds = model.seconds ?? (runs.length ? median(runs) / 1000 : undefined)
-  return [
-    backends.find((b) => b.id === model.backend)?.cloud ? '云端' : '本机',
-    ...(seconds === undefined ? [] : [`≈${Math.max(1, Math.round(seconds))} 秒`]),
-    ...CAPABILITY_TAGS.filter(([, needs]) => needs.some((c) => model.capabilities.includes(c))).map(([tag]) => tag),
-  ]
+export function runSeconds(model: BackendModel, results: readonly Result[]): number | undefined {
+  const here = (made: NonNullable<Result['made']>) => (made.provenance?.backend.id ?? model.backend) === model.backend
+  const runs = results.flatMap(({ made }) => (made?.recipe.model === model.id && made.ms !== undefined && here(made) ? [made.ms] : []))
+  return model.seconds ?? (runs.length ? median(runs) / 1000 : undefined)
 }
+
+/** Model families by the library's names for them. */
+const FAMILIES: Record<string, string> = {
+  sd1: 'SD 1.5',
+  sd2: 'SD 2',
+  sdxl: 'SDXL',
+  sd3: 'SD 3',
+  flux: 'Flux',
+  'moss-image': 'MOSS-Image',
+  wan: 'Wan',
+  'hunyuan-video': 'HunyuanVideo',
+  ltx: 'LTX-Video',
+  clip: 'CLIP',
+  t5: 'T5',
+}
+export const familyName = (family: string): string => FAMILIES[family] ?? family
 
 /**
  * The choices a picker lists for a model of base-model `family`: those that go with it first, then, with `all`, those

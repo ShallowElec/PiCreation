@@ -40,6 +40,8 @@ export interface EditToolsOptions {
   catalog(): Offering
   /** The recipe a new picture with `prompt` starts from: the person's defaults where the backend offers them. */
   newRecipe(prompt: string): Recipe
+  /** Runs `model` on `backend` from now on, for the person too, as the 运行于 control does. */
+  runOn(model: string, backend: string): Promise<void>
   /** Makes ids for edit steps. */
   newId(): string
   /** The edit steps of the plugins turned on. */
@@ -107,6 +109,21 @@ const given = <T extends object>(fields: T): Partial<T> =>
 
 const describe = (r: Recipe) => `${r.model}, ${r.width}×${r.height}, ${r.count} per run`
 
+/** Where the models of the pictures run from now on, kept for each model as the person's 运行于 is. */
+const runsOnField = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    'A backend id from find_models to run the model on. A model several backends offer runs nowhere until one is chosen; the choice is kept for that model, for the person too.',
+  )
+
+/** `backend` offers `model`, or the call is refused before anything is written. */
+function offers(catalog: Offering, model: string, backend: string): void {
+  if (!catalog.models.some((m) => m.id === model && m.backend === backend))
+    throw new KernelError('invalid', `Backend ${backend} does not offer ${model}. Call find_models for where it runs.`)
+}
+
 /** The fields of a recipe a tool may set as they are; the description has its own patch. */
 const recipeFields = {
   negative: z.string().optional().describe('What must not appear.'),
@@ -131,6 +148,7 @@ const createInput = z.object({
         prompt: z.string().min(1).describe('What the picture shows.'),
         name: z.string().optional().describe('Left out, named after the prompt.'),
         ...recipeFields,
+        runsOn: runsOnField,
         inputs: z
           .array(z.object({ from: picture, role: lineRoles }))
           .optional()
@@ -154,6 +172,7 @@ const editInput = z.object({
     .optional()
     .describe('set the whole description, append text to its end as given (with any separator), or replace every occurrence of a phrase.'),
   ...recipeFields,
+  runsOn: runsOnField,
   strength: z.number().optional().describe('How far a redraw may move from its init picture, 0–1.'),
 })
 
@@ -315,8 +334,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     async run({ pictures: wanted, beside }, ctx) {
       const doc = ctx.session.bus.document
       const offering = catalog()
-      const made = wanted.map(({ prompt, name, inputs, ...fields }) => {
+      const placed = new Map<string, string>()
+      const made = wanted.map(({ prompt, name, inputs, runsOn, ...fields }) => {
         const recipe = fitted({ ...newRecipe(prompt), ...given(fields) }, offering, fields.model)
+        if (runsOn) {
+          offers(offering, recipe.model, runsOn)
+          placed.set(recipe.model, runsOn)
+        }
         const params: ImageParams = {
           name: name ?? nameFromPrompt(prompt),
           recipe,
@@ -353,7 +377,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, sources) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
       const lines = ids.map((id, i) => `${handleOf(ctx, id)} "${made[i]!.params.name}" (${describe(made[i]!.params.recipe!)})`)
-      return { text: `Added ${lines.join('; ')}. Nothing is made yet.` }
+      return { text: `Added ${lines.join('; ')}. Nothing is made yet.${await runOn(placed)}` }
     },
   }
 
@@ -388,21 +412,33 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: editInput,
     source: 'builtin',
     targets: ({ items }) => items,
-    async run({ items, prompt, ...fields }, ctx) {
+    async run({ items, prompt, runsOn, ...fields }, ctx) {
       const offering = catalog()
-      return each(items, (id) => {
+      const placed = new Map<string, string>()
+      const result = each(items, (id) => {
         const p = pictureOf(ctx, id)
         if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
         const merged = { ...p.recipe, ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }
         // Fitted only when what it is fitted to changes, as the recipe bar does: a new description keeps every LoRA.
         const refit = [fields.model, fields.output, fields.width, fields.height].some((v) => v !== undefined)
         const next = refit ? fitted(merged, offering, fields.model) : merged
+        if (runsOn) {
+          offers(offering, next.model, runsOn)
+          placed.set(next.model, runsOn)
+        }
         const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
         if (!Object.keys(changed).length) return `${handleOf(ctx, id)}: already so.`
         write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
         return `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
       })
+      return { ...result, text: result.text + (await runOn(placed)) }
     },
+  }
+
+  /** Keeps where each model of `placed` runs, and says so. */
+  async function runOn(placed: Map<string, string>): Promise<string> {
+    for (const [model, backend] of placed) await options.runOn(model, backend)
+    return [...placed].map(([model, backend]) => `\n${model} runs on ${backend} from now on.`).join('')
   }
 
   function patched(ctx: ToolContext, id: string, prompt: string, patch: z.infer<typeof promptPatch> | undefined): string {

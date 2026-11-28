@@ -210,9 +210,9 @@ const CHECK_AFTER_MS = 150
 
 /**
  * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
- * steps, the picture they start from, its recipe (the model that redraws, the description), and which backends can
- * run what, which says who runs a step, what it costs and whether it can run yet. Not the backend's downloads, which
- * change often and none of that.
+ * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
+ * what and where each model runs, which say who runs a step, what it costs and whether it can run yet. Not the
+ * backend's downloads, which change often and none of that.
  */
 export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
   const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
@@ -224,6 +224,7 @@ export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
     backend.ready,
     backends,
     backend.models.map((m) => m.id),
+    backend.runsOn,
   ])
 }
 
@@ -471,7 +472,7 @@ function Timeline({
           media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
-          models={backend.models}
+          models={backend}
           cannotSelect={taskBlocker('segment', backend)}
           run={run}
           busy={busy}
@@ -654,7 +655,7 @@ function StepPanel({
   media: 'image' | 'video'
   check: StepCheck | undefined
   problem: string | undefined
-  models: BackendInfo['models']
+  models: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
   /** Why no backend can select an object now, when none can. */
   cannotSelect: string | undefined
   run: RunState | undefined
