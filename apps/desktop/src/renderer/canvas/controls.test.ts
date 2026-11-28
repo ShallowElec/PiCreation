@@ -12,7 +12,7 @@ it.each([
     box(400, 300, 920, 600),
     MENU,
     DESKTOP,
-    { x: 928, y: 420, height: 868 },
+    { x: 928, top: 420, height: 464 },
   ],
   [
     'left of a bar at the window’s right edge',
@@ -20,7 +20,7 @@ it.each([
     box(1100, 300, 1580, 600),
     MENU,
     DESKTOP,
-    { x: 712, y: 420, height: 868 },
+    { x: 712, top: 420, height: 464 },
   ],
   [
     'beside its bar but up, as far as it must to stay in the window',
@@ -28,7 +28,23 @@ it.each([
     box(400, 700, 920, 880),
     MENU,
     DESKTOP,
-    { x: 928, y: 584, height: 868 },
+    { x: 928, top: 584, height: 300 },
+  ],
+  [
+    'beside its bar low in the window, with room to grow only down to the window’s bottom',
+    box(500, 560, 560, 584),
+    box(400, 300, 920, 600),
+    { width: 380, height: 120 },
+    DESKTOP,
+    { x: 928, top: 560, height: 324 },
+  ],
+  [
+    'beside its bar at the window’s top, scrolling, when it is taller than the window',
+    box(500, 420, 560, 444),
+    box(400, 300, 920, 600),
+    { width: 380, height: 1200 },
+    DESKTOP,
+    { x: 928, top: 16, height: 868 },
   ],
   [
     'below a bar with no room beside it',
@@ -36,15 +52,15 @@ it.each([
     box(100, 100, 950, 400),
     MENU,
     { width: 1000, height: 900 },
-    { x: 500, y: 408, height: 476 },
+    { x: 500, top: 408, height: 476 },
   ],
   [
-    'above a phone’s bar docked at the bottom, where there is more room',
+    'above a phone’s bar docked at the bottom, where there is more room, held by its bottom so that it grows up',
     box(20, 600, 80, 644),
     box(8, 500, 382, 760),
     { width: 358, height: 300 },
     { width: 390, height: 844 },
-    { x: 16, y: 192, height: 476 },
+    { x: 16, bottom: 492, height: 476 },
   ],
 ])('a menu that must leave its bar in sight opens %s', (_, chip, bar, menu, screen, at) => {
   expect(besideBar(chip, bar, menu, screen)).toEqual(at)

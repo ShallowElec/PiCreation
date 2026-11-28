@@ -179,26 +179,27 @@ const GAP = 8
 /**
  * Where on screen a menu goes that must leave every row of its bar in sight, as the model picker and the chooser of
  * where a model runs must, the run button's reason among them: beside the bar where the window has room for the menu,
- * right before left, level with its chip; otherwise below the bar, or above it when that has more room. `height` is
- * the room it has, which it scrolls within.
+ * right before left, level with its chip; otherwise below the bar, or above it when that has more room. A menu above
+ * is placed by its `bottom` edge, so that rows it gains later, as a list unfolds, push it up, away from the bar; one
+ * placed by its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls
+ * within, so it never covers the bar or runs off the window however much it grows.
  */
 export function besideBar(
   chip: Box,
   bar: Box,
   menu: { width: number; height: number },
   screen: { width: number; height: number },
-): { x: number; y: number; height: number } {
+): { x: number; height: number } & ({ top: number } | { bottom: number }) {
   const right = screen.width - EDGE - (bar.right + GAP) >= menu.width
   if (right || bar.left - GAP - EDGE >= menu.width) {
-    const height = screen.height - 2 * EDGE
-    const y = Math.max(EDGE, Math.min(chip.top, screen.height - EDGE - Math.min(menu.height, height)))
-    return { x: right ? bar.right + GAP : bar.left - GAP - menu.width, y, height }
+    const top = Math.max(EDGE, Math.min(chip.top, screen.height - EDGE - menu.height))
+    return { x: right ? bar.right + GAP : bar.left - GAP - menu.width, top, height: screen.height - EDGE - top }
   }
   const x = Math.max(EDGE, Math.min(chip.left, screen.width - EDGE - menu.width))
   const below = screen.height - EDGE - (bar.bottom + GAP)
   const above = bar.top - GAP - EDGE
-  if (menu.height <= below || below >= above) return { x, y: bar.bottom + GAP, height: below }
-  return { x, y: bar.top - GAP - Math.min(menu.height, above), height: above }
+  if (menu.height <= below || below >= above) return { x, top: bar.bottom + GAP, height: below }
+  return { x, bottom: bar.top - GAP, height: above }
 }
 
 /**
@@ -254,8 +255,8 @@ export function Chip({
         const bar = root.current?.closest('.bar')?.getBoundingClientRect() ?? chip
         const at = besideBar(chip, bar, box, { width: innerWidth, height: innerHeight })
         menu.style.left = `${(at.x - chip.left) / scale}px`
-        menu.style.top = `${(at.y - chip.top) / scale}px`
-        menu.style.bottom = 'auto'
+        menu.style.top = 'top' in at ? `${(at.top - chip.top) / scale}px` : 'auto'
+        menu.style.bottom = 'bottom' in at ? `${(chip.bottom - at.bottom) / scale}px` : 'auto'
         menu.style.maxHeight = `${Math.max(160, at.height) / scale}px`
         return
       }
