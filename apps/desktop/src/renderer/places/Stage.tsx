@@ -5,17 +5,7 @@
  * While a place shows, only it takes the pointer and the keys; Escape goes back.
  */
 import { StarField } from '@picreation/starry'
-import {
-  createContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-} from 'react'
+import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { Camera } from '../canvas/camera'
 import { Finder } from '../chrome/settings/Finder'
 import { PluginsPlace } from '../chrome/settings/Plugins'
