@@ -3,10 +3,10 @@
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
 import {
-  defaultRecipe,
   fitRecipe,
   IMAGE,
   nameFromPrompt,
+  newPictureRecipe,
   readImage,
   type ImageParams,
   type Recipe,
@@ -23,8 +23,8 @@ import { connect, createdId, failed, send } from './commands'
 
 export { NODE_SIZE }
 
-/** The recipe a new picture starts from, with the user's defaults and the active backend's choices. */
-export const newRecipe = (store: Store, prompt = ''): Recipe => defaultRecipe(store.state.settings, store.state.backend, prompt)
+/** The recipe a new picture starts from, with the user's defaults and a model that can run now, if any can. */
+export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe(store.state.settings, store.state.backend, prompt)
 
 /** A picture not made yet: where its middle will be, its recipe, and the pictures that will feed it. */
 export interface Draft {

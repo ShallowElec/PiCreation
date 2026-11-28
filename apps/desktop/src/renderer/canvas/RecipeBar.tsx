@@ -8,7 +8,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -22,6 +22,7 @@ import {
   offersFor,
   readImage,
   roleName,
+  runnableModels,
   shownResult,
   stillOf,
   sumCosts,
@@ -83,6 +84,8 @@ interface InputChip {
 }
 
 interface BarProps {
+  /** For the links in the status to the settings it names. */
+  store: Store
   recipe: Recipe
   /** The project, whose results tell how fast each model in the model menu has run. */
   doc: ProjectDocument
@@ -235,6 +238,7 @@ function ModelMenu({
 }
 
 function Bar({
+  store,
   recipe,
   doc,
   details,
@@ -487,7 +491,7 @@ function Bar({
         {sweep?.on && sweep.fields}
       </fieldset>
       <div className="bar-foot">
-        <RunStatus status={status} run={run} className="bar-status" {...(onFix ? { onFix } : {})} />
+        <RunStatus store={store} status={status} run={run} className="bar-status" {...(onFix ? { onFix } : {})} />
         <div className="bar-actions">{actions}</div>
       </div>
       {details}
@@ -850,6 +854,7 @@ export function NodeBar({
 
   return (
     <Bar
+      store={store}
       recipe={p.recipe}
       doc={doc}
       backend={backend}
@@ -905,6 +910,8 @@ export function NodeBar({
   )
 }
 
+const NO_MODEL = '还没有可用的模型'
+
 /** The bar of a picture not made yet. */
 export function DraftBar({
   store,
@@ -940,8 +947,25 @@ export function DraftBar({
       remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => x.from !== input.from) })),
     }
   })
+  const runnable = runnableModels(backend)
+  // With no model that can run, a new picture would only fail, or never start: the bar says where to get one instead.
+  // While the backends are starting that is not known yet, and a picture asked for meanwhile waits for its backend.
+  const none = !backend.starting && runnable.length === 0
+  const make = () => !none && create(true, others)
+  // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
+  // after launch, gets the one a new picture would start on once one can; a model the person picked stays.
+  const given = useRef(draft.recipe.model)
+  const model = draft.recipe.model
+  const refill = runnable.length > 0 && model === given.current && !runnable.some((m) => m.id === model)
+  useEffect(() => {
+    if (!refill) return
+    const { model, tier } = act.newRecipe(store)
+    given.current = model
+    change((d) => ({ ...d, recipe: fitRecipe({ ...d.recipe, model, tier }, store.state.backend) }))
+  }, [refill, store, change])
   return (
     <Bar
+      store={store}
       recipe={draft.recipe}
       doc={doc}
       backend={backend}
@@ -951,16 +975,16 @@ export function DraftBar({
       latestPrompt={() => draft.recipe.prompt}
       others={others}
       setOthers={(also) => change((d) => ({ ...d, also }))}
-      submit={() => create(true, others)}
+      submit={make}
       autoFocus
       onEscape={cancel}
       head={<span className="name quiet-name">新图</span>}
       inputs={inputs}
-      status={null}
+      status={none ? { text: `${NO_MODEL}：请在「设置 › 引擎」中安装引擎，或接入云端平台`, bad: true } : null}
       actions={
         <>
           <CancelButton label="不要这张图 Esc" onClick={cancel} />
-          <RunButton label="生成" onClick={() => create(true, others)} />
+          <RunButton label="生成" {...(none ? { blocked: NO_MODEL } : {})} onClick={make} />
         </>
       }
     />

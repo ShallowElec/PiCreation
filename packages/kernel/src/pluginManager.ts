@@ -147,6 +147,8 @@ export interface PluginManagerOptions {
   dataDir: string
   /** The plugins that come with the app: they can be turned off but not removed. */
   builtIn?: string
+  /** Ids of plugins in `builtIn` that are not loaded at all, as the demo backend is outside tests. */
+  withheld?: ReadonlySet<string>
   /** More folders of plugins, such as ones being developed; trusted, as the developer named them at start. */
   pluginDirs?: string[]
   /** Installs plugins from a folder or an archive, not only from the plugin catalog (`--allow-unlisted-plugins`). */
@@ -449,11 +451,13 @@ export class PluginManager {
   }
 
   async #discover(): Promise<void> {
-    const { builtIn, pluginDirs, prefs, logs, contributions, catalog } = this.#o
-    const { plugins, problems, shadowed, superseded } = await discoverPlugins(
+    const { builtIn, withheld, pluginDirs, prefs, logs, contributions, catalog } = this.#o
+    const discovered = await discoverPlugins(
       [...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])],
       builtIn ? { bundled: builtIn, installed: this.#installed } : undefined,
     )
+    const { problems, shadowed, superseded } = discovered
+    const plugins = discovered.plugins.filter(({ manifest, dir }) => !(withheld?.has(manifest.id) && this.#isBuiltIn(dir)))
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
     if (!this.#swept) await this.#sweepStaged()
     await this.#trust.load()

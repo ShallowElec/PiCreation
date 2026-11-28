@@ -80,7 +80,7 @@ import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type History, type Settings } from './shared/api'
-import { defaultRecipe, isPictureAsset } from './shared/image'
+import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
 import type { NetSettings } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
@@ -125,7 +125,10 @@ export interface KernelOptions {
   pluginCatalogKey?: string
   /** The app's version, written into every project saved and shown to the user. */
   version: string
-  /** The backend to use whatever the user picked last, as tests do with `fake`. */
+  /**
+   * The backend to use whatever the user picked last, as tests do with `fake`. The built-in demo backend is loaded only
+   * when this names it.
+   */
   backend?: string
   /** The built-in agent's models instead of those of the login providers, as tests do with a scripted one. */
   agentModels?(providers: readonly LoginProvider[]): AgentModels
@@ -204,6 +207,9 @@ export interface Kernel extends Api {
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
 const COMPONENT_CHECK_MS = 6 * 60 * 60 * 1000
+/** The demo backend that tests make pictures with, and the built-in plugin that brings it. */
+const FAKE_BACKEND = 'fake'
+const FAKE_PLUGIN = 'picreation.fake-backend'
 
 /**
  * Opens the project used last (when it is gone, the default one) and returns the kernel. The plugins start after it
@@ -253,7 +259,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     requests,
     health,
   )
-  const settings = (): Settings => prefs.value.settings ?? defaultSettings(backends.info().models)
+  const settings = (): Settings => prefs.value.settings ?? defaultSettings(runnableModels(backends.info()))
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
   const network = new Net({
     rules: () => mirrorRules.rules(),
@@ -392,6 +398,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
+    // The demo backend paints the same canned pictures whatever is asked: a user who met it would take it for the app.
+    ...(options.backend === FAKE_BACKEND ? {} : { withheld: new Set([FAKE_PLUGIN]) }),
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
@@ -508,7 +516,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   for (const tool of editTools({
     views,
     catalog: () => backends.info(),
-    newRecipe: (prompt) => defaultRecipe(settings(), backends.info(), prompt),
+    newRecipe: (prompt) => newPictureRecipe(settings(), backends.info(), prompt),
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))

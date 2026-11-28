@@ -45,6 +45,7 @@ import { Flyout } from './Flyout'
 import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
 import { SearchPanel } from './SearchPanel'
+import { SettingsText } from './settings/sections'
 import { SitesFlyout } from './SitesFlyout'
 
 /** The panels, each by the command of the row item that opens it. */
@@ -347,7 +348,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       <Mount id="canvas.screen.corner" store={store} tray={corner}>
         <AskCard store={store} navigation={navigation} onShown={setCarded} />
       </Mount>
-      <Toasts />
+      <Toasts store={store} />
     </>
   )
 }
@@ -583,13 +584,13 @@ function RenameField({ name, done }: { name: string; done: (name: string) => voi
   )
 }
 
-function Toasts() {
+function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()
   return (
     <div className="toasts" role="status">
       {toasts.map((t) => (
         <p key={t.id}>
-          {t.text}
+          <SettingsText store={store} text={t.text} />
           {t.action && (
             <button className="link" onClick={t.action.run}>
               {t.action.label}

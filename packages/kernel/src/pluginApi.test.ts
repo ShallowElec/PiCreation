@@ -466,7 +466,7 @@ describe('context.python at the facade', () => {
     const api = pluginApi(services({ envs: envs() }))
     await expect(api.call(runner, 'python.ready', ['torch'])).rejects.toMatchObject({
       code: 'refused',
-      message: '未安装运行环境：请在「设置 › 组件」中安装「Torch 运行环境」',
+      message: '未安装运行环境：请在「设置 › 运行环境」中安装「Torch 运行环境」',
     })
     await api.call(runner, 'python.install', ['torch'])
     expect(await api.call(runner, 'python.ready', ['torch'])).toBe(PYTHON)

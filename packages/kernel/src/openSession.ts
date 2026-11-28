@@ -7,7 +7,7 @@ import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
 import { Project } from './project'
 import { Session } from './session'
-import { defaultRecipe, readImage } from './shared/image'
+import { newPictureRecipe, readImage } from './shared/image'
 
 /**
  * Opens the project in `dir` and the runs kept from its last time, and returns how to start it as a session wired to
@@ -51,7 +51,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
-      newRecipe: () => defaultRecipe(parts.settings(), backends.info()),
+      newRecipe: () => newPictureRecipe(parts.settings(), backends.info()),
       provenance: (job) => {
         const made = backends.provenance(job)
         return made && { app: version, ...made }

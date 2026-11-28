@@ -200,7 +200,7 @@ export function PluginList({ store }: { store: Store }) {
                 {open === p.id && (
                   <div className="plugin-settings">
                     {p.settings.map((setting) => (
-                      <PluginSettingRow key={setting.key} setting={setting} />
+                      <PluginSettingRow key={setting.key} store={store} setting={setting} />
                     ))}
                     {p.credentials.map((c) => (
                       <CredentialRow key={c.key} c={c} />

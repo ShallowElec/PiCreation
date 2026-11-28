@@ -519,7 +519,7 @@ export class Managed implements Library {
     // A release unpacked before, whose environment failed to install, is not downloaded again.
     const fresh = !(await exists(join(target, INSTALLED)))
     if (fresh) await this.#unpack(tag, target, signal)
-    this.#stepTo('正在安装 ComfyUI 运行环境，进度见「设置 › 组件」', 0.2)
+    this.#stepTo('正在安装 ComfyUI 运行环境，进度见「设置 › 运行环境」', 0.2)
     await this.#services.python.install(ENV)
     if (tag !== RELEASE.tag) {
       this.#stepTo('正在为预览版派生运行环境', 0.6)

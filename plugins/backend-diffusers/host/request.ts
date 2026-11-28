@@ -179,6 +179,6 @@ function explain(code: string, message: string): string {
   if (code === 'model') return `无法加载模型：${message}`
   if (code === 'lora') return `无法加载 LoRA：${message}`
   if (code === 'encode') return `无法编码视频：${message}`
-  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 组件」中修复「Diffusers 运行环境」'
+  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 运行环境」中修复「Diffusers 运行环境」'
   return message
 }

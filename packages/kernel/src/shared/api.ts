@@ -112,6 +112,11 @@ export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
   credentials: CredentialInfo[]
   /** The engines and models it offers to download, when it has any. */
   library?: LibraryState
+  /**
+   * The plugins are still being found, or the active backend has not reported yet: which models can run is not known,
+   * so none offered is no sign that none can.
+   */
+  starting?: true
 }
 
 export type RunState =
