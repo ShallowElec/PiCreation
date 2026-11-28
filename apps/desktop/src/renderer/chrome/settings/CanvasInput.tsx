@@ -1,0 +1,41 @@
+import type { Preferences } from '@picreation/kernel/shared/api'
+import { Choice } from '../../canvas/controls'
+import type { Store } from '../../store'
+import { Switch } from '../../ui/inputs'
+import { Group, Setting, usePreferences } from './primitives'
+
+export function CanvasInput({ store }: { store: Store }) {
+  const [preferences, save] = usePreferences(store)
+  return (
+    <>
+      <Group title="鼠标与触控板">
+        <Setting store={store} id="wheel">
+          <Choice
+            value={preferences.wheel}
+            options={[
+              { value: 'zoom', label: '缩放画布' },
+              { value: 'pan', label: '平移画布' },
+            ]}
+            onChange={(wheel) => save({ wheel: wheel as Preferences['wheel'] })}
+          />
+        </Setting>
+      </Group>
+      <Group title="画布">
+        <Setting store={store} id="minimap">
+          <Choice
+            value={preferences.minimap}
+            options={[
+              { value: 'auto', label: '自动' },
+              { value: 'shown', label: '展开' },
+              { value: 'hidden', label: '收起' },
+            ]}
+            onChange={(minimap) => save({ minimap: minimap as Preferences['minimap'] })}
+          />
+        </Setting>
+        <Setting store={store} id="depthView">
+          <Switch checked={preferences.depthView} label="三维视图" onChange={(depthView) => save({ depthView })} />
+        </Setting>
+      </Group>
+    </>
+  )
+}

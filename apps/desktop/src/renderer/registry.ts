@@ -6,11 +6,13 @@
 import { stepKind, when, type WhenContext } from '@picreation/plugin-api'
 import { useEffect, useMemo, useState } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import type { Scope } from '@picreation/kernel/shared/auth'
+import type { AppCommand } from '@picreation/kernel/shared/appContributions'
+import { SCOPES, type Scope } from '@picreation/kernel/shared/auth'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { reason } from './actions/commands'
 import { api } from './bridge'
-import { keymapOf, type KeyBinding } from './keymap'
+import { chordText, keymapOf, withKeys, type KeyBinding } from './keymap'
 import { useStore, type Focus, type State, type Store } from './store'
 
 /** What the page is, beside what the canvas is in: whether there are downloads, its token's scopes, who else is there. */
@@ -37,6 +39,17 @@ export function whenContext(focus: Focus, page: PageContext): WhenContext {
   const scopes = Object.fromEntries(page.scopes.map((scope) => [`scope.${scope}`, true]))
   return { ...mode, downloads: page.downloads, ...scopes, presence: page.others }
 }
+
+/**
+ * Every context a page whose token holds every scope can be in: each focus, with and without downloads and others. Two
+ * bindings of one chord conflict when both hold in one of them (keymap.ts `holderOf`).
+ */
+export const EVERY_CONTEXT: readonly WhenContext[] = Array.from({ length: 256 }, (_, n) =>
+  whenContext(
+    { depth: !!(n & 1), library: !!(n & 2), selection: !!(n & 4), edit: !!(n & 8), mask: !!(n & 16), review: !!(n & 32) },
+    { downloads: !!(n & 64), scopes: SCOPES, others: !!(n & 128) },
+  ),
+)
 
 /** Whether someone other than the page's holder has a page open: the list has each principal once, the holder too. */
 const othersThere = (state: State): boolean => state.clients.length > 1
@@ -94,10 +107,20 @@ export function useEditSteps(store: Store): ReadonlyMap<string, Contribution<'ed
   return useMemo(() => editStepsOf(entries), [entries])
 }
 
-/** The merged key table, made again only when the index changes. */
+/** The merged key table with the user's own chords, made again only when the index or those change. */
 export function useKeymap(store: Store): KeyBinding[] {
   const { entries } = useStore(store, (s) => s.contributions)
-  return useMemo(() => keymapOf(entries), [entries])
+  const keys = useStore(store, (s) => s.preferences.keys)
+  return useMemo(() => withKeys(keymapOf(entries), keys), [entries, keys])
+}
+
+/** The shortcut of one of the app's commands as its hints write it, from the key table; empty if it has none. */
+export function useKeyOf(store: Store): (command: AppCommand) => string {
+  const keymap = useKeymap(store)
+  return (command) => {
+    const chord = keymap.find((b) => b.plugin === APP && b.command === command)?.keys[0]
+    return chord ? chordText(chord) : ''
+  }
 }
 
 /**

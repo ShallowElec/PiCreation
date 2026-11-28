@@ -28,7 +28,7 @@ import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/a
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, client, onConnection, start } from './bridge'
-import { CANVAS, type Where } from './places/places'
+import { CANVAS, type Away, type Where } from './places/places'
 import { shell } from './shell'
 import { toast } from './toast'
 
@@ -80,6 +80,8 @@ export interface State {
   library: boolean
   /** Where the window is: the canvas, or a place beside it at one of its sections (places/places.ts). */
   place: Where
+  /** The section each place showed last, which its icon opens it at again. */
+  lastSection: Partial<Record<Away, string>>
   /** The plugins the page is installing from the plugin catalog, until the kernel answers; see `installFromCatalog`. */
   installing: ReadonlySet<string>
   /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
@@ -192,6 +194,7 @@ export class Store {
       openSearch: false,
       library: false,
       place: CANVAS,
+      lastSection: {},
       installing: new Set(),
       openLogs: false,
       focus: NO_FOCUS,

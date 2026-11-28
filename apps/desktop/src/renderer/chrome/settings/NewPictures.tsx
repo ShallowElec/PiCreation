@@ -1,13 +1,12 @@
 import type { Settings } from '@picreation/kernel/shared/api'
 import { canMake } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
-import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { needsText, tierName } from '../../labels'
 import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { Chip } from '../../ui/labels'
-import { Group, Row } from './primitives'
+import { Group, Setting } from './primitives'
 
 const SIZES: [number, number][] = [
   [1024, 1024],
@@ -20,11 +19,7 @@ const SIZES: [number, number][] = [
 export function NewPictures({ store }: { store: Store }) {
   const settings = useStore(store, (s) => s.settings)
   const backend = useStore(store, (s) => s.backend)
-  const save = (patch: Partial<Settings>) => {
-    const next = { ...settings, ...patch }
-    store.set({ settings: next })
-    void api.saveSettings(next).catch(act.failed)
-  }
+  const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
   const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
   // One row per backend that offers models, its own first; a cloud backend says so, and what it still needs.
@@ -37,11 +32,12 @@ export function NewPictures({ store }: { store: Store }) {
     <Group title="默认参数">
       {groups.length ? (
         groups.map(({ b, models }) => (
-          <Row
+          <Setting
             key={b.id}
+            store={store}
+            id="model"
             className="model-row"
-            label="模型"
-            note={groups.length > 1 ? undefined : '新图片使用的生成模型。'}
+            note={groups.length > 1 ? null : undefined}
             detail={
               (groups.length > 1 || b.cloud || b.missing) && (
                 <span className="links">
@@ -67,23 +63,23 @@ export function NewPictures({ store }: { store: Store }) {
                 })
               }}
             />
-          </Row>
+          </Setting>
         ))
       ) : (
-        <Row label="模型" note="新图片使用的生成模型。">
+        <Setting store={store} id="model">
           <span className="quiet">暂无可用模型</span>
-        </Row>
+        </Setting>
       )}
       {model && (
-        <Row label="质量档位" note="档位越高，画面越精细，耗时也越长。">
+        <Setting store={store} id="tier">
           <Choice
             value={settings.tier}
             options={model.tiers.map((t) => ({ value: t, label: tierName(t) }))}
             onChange={(tier) => save({ tier })}
           />
-        </Row>
+        </Setting>
       )}
-      <Row label="图片尺寸" note="宽 × 高，单位为像素。">
+      <Setting store={store} id="size">
         <Choice
           value={`${settings.width}x${settings.height}`}
           options={SIZES.map(([w, h]) => ({ value: `${w}x${h}`, label: `${w} × ${h}` }))}
@@ -92,14 +88,14 @@ export function NewPictures({ store }: { store: Store }) {
             if (width && height) save({ width, height })
           }}
         />
-      </Row>
-      <Row label="每次生成张数" note="每次运行生成的候选图片数量。">
+      </Setting>
+      <Setting store={store} id="count">
         <Choice
           value={String(settings.count)}
           options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
           onChange={(v) => save({ count: Number(v) })}
         />
-      </Row>
+      </Setting>
     </Group>
   )
 }

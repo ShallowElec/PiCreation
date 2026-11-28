@@ -5,7 +5,7 @@
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
-import { MOD } from '../labels'
+import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { IconMenu, MenuAction } from './controls'
 import { aligned, distributed, type Alignment } from './geometry'
@@ -38,15 +38,16 @@ export function SelectionBar({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const mayShare = useStore(store, (s) => holds(s, 'manage'))
+  const key = useKeyOf(store)
   return (
     <div className="bar selection-bar">
       <span className="bar-status">已选 {items.length} 张</span>
       <div className="bar-actions">
-        <icon.IconButton label="并排对比 C" onClick={onCompare}>
+        <icon.IconButton label={`并排对比 ${key('compare')}`} onClick={onCompare}>
           <icon.Compare />
         </icon.IconButton>
         {mayEdit && (
-          <icon.IconButton label="全部喜欢 L" onClick={() => void act.like(store, ids, true)}>
+          <icon.IconButton label={`全部喜欢 ${key('like')}`} onClick={() => void act.like(store, ids, true)}>
             <icon.Heart />
           </icon.IconButton>
         )}
@@ -95,7 +96,7 @@ export function SelectionBar({
           </icon.IconButton>
         )}
         {mayEdit && (
-          <icon.IconButton label={`编组 ${MOD}G`} onClick={onGroup}>
+          <icon.IconButton label={`编组 ${key('group')}`} onClick={onGroup}>
             <icon.Frame />
           </icon.IconButton>
         )}
@@ -105,7 +106,7 @@ export function SelectionBar({
               <MenuAction
                 icon={<icon.Export />}
                 label="导出"
-                hint={`${MOD}E`}
+                hint={key('export')}
                 onPick={() => {
                   close()
                   openDelivery(store, 'export', ids, anchor)
@@ -146,7 +147,7 @@ export function SelectionBar({
           </icon.IconButton>
         )}
         {mayRun && (
-          <icon.IconButton label={`全部生成 ${MOD}Enter`} primary onClick={() => void act.run(store, ids)}>
+          <icon.IconButton label={`全部生成 ${key('run')}`} primary onClick={() => void act.run(store, ids)}>
             <icon.Generate />
           </icon.IconButton>
         )}

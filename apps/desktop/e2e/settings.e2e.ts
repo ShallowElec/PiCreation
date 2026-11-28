@@ -6,7 +6,7 @@ const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '网站']],
   ['引擎与平台', ['引擎', '运行环境']],
   ['插件', ['插件', '外部 Agent']],
-  ['设置', ['通用', '外观与动画', '新建图片', '快捷键', 'Agent', '存储', '分享', '远程访问', '关于与更新']],
+  ['设置', ['通用', '画布与输入', '外观与动画', '新建图片的默认值', '快捷键', '网络', 'Agent', '分享']],
 ]
 
 test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
@@ -20,9 +20,10 @@ test('every place opens from its icon, and every section of it from its side lis
         await window.locator('.unfold').getByRole('button', { name: place, exact: true }).click()
         const page = window.getByRole('region', { name: place })
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(place)
-        await expect(page.locator('nav').getByRole('button')).toHaveText(sections)
+        const list = page.locator('.place-nav-group')
+        await expect(list.getByRole('button')).toHaveText(sections)
         for (const name of sections) {
-          await page.locator('nav').getByRole('button', { name, exact: true }).click()
+          await list.getByRole('button', { name, exact: true }).click()
           await expect(page.getByRole('heading', { level: 2, name, exact: true })).toBeVisible()
         }
       })
@@ -63,6 +64,37 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     await expect(place).toHaveCount(0)
     await expect.poll(() => canvas.boundingBox()).toEqual({ x: 0, y: 0, width: w, height: h })
     expect(await cameraOf(window)).toEqual(camera)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a setting found by search is changed in its row, and keeps its value and its 已修改 mark after a reload', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const open = async () => {
+      await window.locator('.canvas').waitFor()
+      await window.getByRole('button', { name: '菜单' }).click()
+      await window.getByRole('button', { name: '设置', exact: true }).click()
+    }
+    await open()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.getByRole('searchbox', { name: '搜索设置' }).fill('滚轮')
+    await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
+    // The result opens the section that holds the row, another than the one shown, and marks the row.
+    await expect(place.locator('.settings-head h2')).toHaveText('画布与输入')
+    const row = place.locator('.pref[data-setting="wheel"]')
+    await expect(row).toHaveAttribute('data-found', 'true')
+    await expect(row.getByText('已修改')).toHaveCount(0)
+    await row.getByRole('radio', { name: '平移画布' }).click()
+    await expect(row.getByText('已修改')).toBeVisible()
+
+    await window.reload()
+    await open()
+    await place.locator('.place-nav-group').getByRole('button', { name: '画布与输入', exact: true }).click()
+    await expect(row.getByRole('radio', { name: '平移画布' })).toHaveAttribute('aria-checked', 'true')
+    await expect(row.getByText('已修改')).toBeVisible()
   } finally {
     await app.close()
   }

@@ -1,6 +1,6 @@
 /**
- * 远程访问: whether other devices may open this canvas, pairing a new one, and the devices that may. Only the shell
- * turns it on or makes a code, each after it asked natively; in a browser the section says how to do both from the
+ * 远程访问, in 通用: whether other devices may open this canvas, pairing a new one, and the devices that may. Only the shell
+ * turns it on or makes a code, each after it asked natively; in a browser it says how to do both from the
  * command line on the kernel's machine.
  */
 import { useCallback, useEffect, useState } from 'react'
@@ -16,7 +16,8 @@ import { pickPath, shell } from '../../shell'
 import { toast } from '../../toast'
 import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
-import { Foot, Group, ON_OFF, Row } from './primitives'
+import { Switch } from '../../ui/inputs'
+import { Foot, Group, Row } from './primitives'
 
 type Security = Shell['security']
 
@@ -60,7 +61,7 @@ export function Remote() {
 
 function FromTheCommandLine() {
   return (
-    <Group>
+    <Group title="远程访问">
       <p className="settings-text">
         远程访问只能在运行内核的电脑上设置：在那台电脑上打开 PiCreation，或在终端运行{' '}
         <code>picreation-kernel pair --data &lt;数据文件夹&gt; --role editor --expires 7d</code> 生成配对码（只读访问用{' '}
@@ -101,9 +102,9 @@ function RemoteSettings({ security }: { security: Security }) {
 
   return (
     <>
-      <Group title="访问">
+      <Group title="远程访问">
         <Row label="允许其他设备访问" note="开启后，同一网络中的设备打开下面的地址，输入配对码即可进入画布。开启前会再次确认。">
-          <Choice value={state.enabled ? 'on' : 'off'} options={ON_OFF} onChange={(v) => change({ enabled: v === 'on' })} />
+          <Switch checked={state.enabled} label="允许其他设备访问" onChange={(enabled) => change({ enabled })} />
         </Row>
         <Row label="端口" note="1024 到 65535 之间。">
           <input

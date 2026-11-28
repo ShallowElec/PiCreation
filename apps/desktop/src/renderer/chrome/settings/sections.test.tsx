@@ -46,7 +46,7 @@ it.each<[string, string, string | null, Where]>([
     { place: 'engines', section: 'components' },
   ],
   ['a section of another place', '下载失败，可在「设置 › 下载」中重试', '设置 › 下载', { place: 'models', section: 'downloads' }],
-  ['a plugin’s section', '令牌见「设置 › sync」', '设置 › sync', { place: 'settings', section: 'test.notes.sync' }],
+  ['a plugin’s section', '令牌见「设置 › sync」', '设置 › sync', { place: 'plugins', section: 'test.notes.sync' }],
   ['no section, which stays text', '请在「设置 › 显卡」中查看', null, CANVAS],
 ])('a settings path a message names opens the place holding the section of that name, at it: %s', async (_, text, link, where) => {
   const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'manage'] } }
@@ -59,5 +59,5 @@ it.each<[string, string, string | null, Where]>([
 })
 
 it('a page that may not manage sees only the sections that change nothing, and no plugin’s', () => {
-  expect(sectionsOf([section('notes', '扩展')], false).map((s) => s.id)).toEqual(['keys', 'about'])
+  expect(sectionsOf([section('notes', '扩展')], false).map((s) => s.id)).toEqual(['general', 'keys'])
 })

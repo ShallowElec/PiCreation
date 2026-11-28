@@ -12,7 +12,7 @@ import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import type { Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
-import { Group, Row, typedAmount, usePreferences } from './primitives'
+import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
 
 /** Where a provider's login stands, in words: what a login under way is doing, or how the person is logged in. */
 export function loginState(p: AgentProvider): string {
@@ -124,7 +124,7 @@ export function Agent({ store }: { store: Store }) {
         )}
       </Group>
       <Group title="对话">
-        <Row label="提供方" note="选自动时，使用第一个已登录的提供方。">
+        <Setting store={store} id="agentProvider">
           <Choice
             value={prefs.provider ?? ''}
             options={[
@@ -137,8 +137,8 @@ export function Agent({ store }: { store: Store }) {
             // A model belongs to its provider, so another provider starts again from its newest.
             onChange={(id) => saveAgent({ provider: id || null, model: null })}
           />
-        </Row>
-        <Row label="模型" note={modelNote(providers, prefs)}>
+        </Setting>
+        <Setting store={store} id="agentModel" note={modelNote(providers, prefs)}>
           {inUse && (
             <Chip label={modelLabel(inUse, prefs)} title="Agent 使用的模型">
               {(close) => (
@@ -169,15 +169,15 @@ export function Agent({ store }: { store: Store }) {
               )}
             </Chip>
           )}
-        </Row>
-        <Row label="思考强度" note="强度越高，回答越周全，耗时和花费也越多。">
+        </Setting>
+        <Setting store={store} id="effort">
           <Choice
             value={prefs.effort}
             options={EFFORT}
             onChange={(effort) => saveAgent({ effort: effort as AgentPreferences['effort'] })}
           />
-        </Row>
-        <Row label="每轮花费上限" note="一轮中模型对话的花费达到上限即停止。生成等其他花费以你批准的计划为上限。模型按美元计价。">
+        </Setting>
+        <Setting store={store} id="turnCap">
           <input
             className="pref-input budget"
             key={String(prefs.turnCap.amount)}
@@ -192,7 +192,7 @@ export function Agent({ store }: { store: Store }) {
             }}
           />
           <span className="quiet">{prefs.turnCap.currency}</span>
-        </Row>
+        </Setting>
       </Group>
       <Group title="权限">
         <Row label="Agent 能做什么" note={TIERS} />
