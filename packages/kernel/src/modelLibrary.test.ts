@@ -233,6 +233,42 @@ describe('ModelLibrary', () => {
     ])
   })
 
+  it('sends new downloads to the folder moved to, and keeps listing what was downloaded before, as it was, across restarts', async () => {
+    const library = await open()
+    const before = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    await library.downloaded(before, { url: 'https://example.com/film.safetensors', card: { name: 'Film' } })
+    const moved = join(dir, 'disk/models')
+    await library.downloadInto(moved)
+    const after = await safetensors(join(moved, 'grain.safetensors'), LORA, 'grain')
+    await library.rescan()
+    await library.close()
+    const again = await open()
+    expect(again.dir).toBe(moved)
+    expect(again.state().folders).toMatchObject([
+      { path: moved, own: true },
+      { path: join(dir, 'data/models'), former: true },
+    ])
+    expect(again.list()).toMatchObject([
+      { path: before, source: { url: 'https://example.com/film.safetensors' }, card: { name: 'Film' } },
+      { path: after, downloaded: true },
+    ])
+  })
+
+  it('makes a folder downloads went to before the app’s own again when it is chosen again', async () => {
+    const library = await open()
+    await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const moved = join(dir, 'disk/models')
+    await library.downloadInto(moved)
+    await safetensors(join(moved, 'grain.safetensors'), LORA, 'grain')
+    await library.downloadInto(join(dir, 'data/models'))
+    await library.idle()
+    expect(library.state().folders).toMatchObject([
+      { path: join(dir, 'data/models'), own: true },
+      { path: moved, former: true },
+    ])
+    expect(library.list().map((m) => m.downloaded)).toEqual([true, false])
+  })
+
   it('does not list a folder while its group is downloading, and lists it as one model with its card once done', async () => {
     const folder = join(dir, 'data/models/hub/pipe')
     await mkdir(join(folder, 'unet'), { recursive: true })
@@ -463,5 +499,30 @@ describe('the 模型库 query', () => {
     expect(await readFile(theirs)).toBeTruthy()
     await k.removeModels([await id(other)], { files: true })
     await expect(stat(other)).rejects.toThrow()
+  })
+})
+
+describe('the download folder', () => {
+  let kernel: Kernel | undefined
+  afterEach(async () => {
+    await kernel?.close()
+    kernel = undefined
+  })
+
+  it.each([
+    ['the root', () => '/', '它是根目录'],
+    ['a system folder', () => '/usr/share/models', '系统文件夹'],
+    ['the data folder', () => join(dir, 'data'), '内核的数据文件夹'],
+    ['a folder in the data folder other than the default', () => join(dir, 'data/plugins'), '内核的数据文件夹'],
+    ['a folder inside one imported in place', () => join(dir, 'shared/loras'), '导入的文件夹'],
+    ['a file', () => join(dir, 'notes.txt'), '它不是文件夹'],
+  ])('refuses %s, saying why, and downloads go where they went', async (_, path, why) => {
+    await mkdir(join(dir, 'shared'))
+    await writeFile(join(dir, 'notes.txt'), '')
+    const k = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+    kernel = k
+    await k.importModels([join(dir, 'shared')])
+    await expect(k.setDownloadFolder(path())).rejects.toThrow(why)
+    expect((await k.firstRun()).disk.path).toBe(join(dir, 'data/models'))
   })
 })

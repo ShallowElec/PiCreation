@@ -896,7 +896,7 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
           <li key={f.path} className="library-item">
             <div className="library-text">
               <span className="library-name">
-                {f.own ? <Chip tone="accent">应用下载</Chip> : f.tool && <Chip>{f.tool}</Chip>}
+                {f.own ? <Chip tone="accent">应用下载</Chip> : f.former ? <Chip>原下载位置</Chip> : f.tool && <Chip>{f.tool}</Chip>}
                 <span className="path">{f.path}</span>
               </span>
               {f.problem ? (
@@ -920,7 +920,11 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
                   在文件夹中显示
                 </button>
               )}
-              {!f.own && (
+              {f.own ? (
+                <button className="link quiet-link" onClick={() => void act.models.downloadInto()}>
+                  改位置
+                </button>
+              ) : (
                 <button className="link quiet-link" onClick={() => void act.models.forget(f.path)}>
                   移除
                 </button>

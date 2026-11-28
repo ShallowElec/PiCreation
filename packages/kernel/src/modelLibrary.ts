@@ -6,9 +6,9 @@
  * the same bytes in two places are then listed once. Removing deletes only what is in the app's own folder, unless the
  * person asks for the files of the other folders too; without that, a model of another folder is only no longer listed.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, type Dirent, type Stats } from 'node:fs'
-import { cp, lstat, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -68,8 +68,13 @@ export interface About extends Omit<Marks, 'kind' | 'architecture'> {
 }
 
 interface Saved {
-  /** Folders and single files used in place, with the tool a folder belongs to. */
-  imports: { path: string; tool?: string }[]
+  /** Where downloads go, when the person moved them from the default folder. */
+  dir?: string
+  /**
+   * Folders and single files used in place, with the tool a folder belongs to; `former` for a folder downloads went to
+   * before they were moved, which holds what the app downloaded.
+   */
+  imports: { path: string; tool?: string; former?: true }[]
   /** What each file or folder is, by path, while its size and time of change stay the same. */
   known: Record<string, Known>
   /** What plugins said a file is, by path; it wins over what the library worked out. */
@@ -113,6 +118,28 @@ async function holdsLinks(path: string): Promise<boolean> {
   return (await readdir(path, { recursive: true, withFileTypes: true })).some((e) => e.isSymbolicLink())
 }
 
+/**
+ * Makes the folder `dir` if need be and writes a file in it, then removes the file: what a folder's mode says does not
+ * tell on every system whether a file can be made there.
+ */
+async function writable(dir: string): Promise<void> {
+  const probe = join(dir, `.picreation-${randomUUID()}`)
+  try {
+    await mkdir(dir, { recursive: true })
+    await writeFile(probe, '')
+    await rm(probe)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    const why =
+      code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+        ? '没有写入它的权限'
+        : code === 'EEXIST' || code === 'ENOTDIR'
+          ? '它不是文件夹'
+          : `不能在里面写文件（${code ?? String(error)}）`
+    throw new KernelError('refused', `模型不能放在 ${dir}：${why}`)
+  }
+}
+
 const linkedProblem = (path: string, doing: string) =>
   new KernelError(
     'refused',
@@ -127,14 +154,14 @@ const HASHED_EVERY_MS = 1000
 const GENERIC = new Set(['model', 'diffusion_pytorch_model', 'pytorch_lora_weights', 'adapter_model', 'lora'])
 
 const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + sep)
+const overlap = (a: string, b: string) => inside(a, b) || inside(b, a)
 const nameOf = (path: string) => {
   const stem = basename(path, extname(path))
   return GENERIC.has(stem) ? basename(dirname(path)) : stem
 }
 
 export class ModelLibrary {
-  /** The app's own models folder, where downloads go. */
-  readonly dir: string
+  #dir: string
   readonly #file: string
   readonly #changed: (state: ModelsState) => void
   readonly #log: (message: string) => void
@@ -182,9 +209,14 @@ export class ModelLibrary {
     this.#families = this.#familyOrder()
     this.#declared = this.#toolFolders()
     this.#file = file
-    this.dir = dir
+    this.#dir = dir
     this.#changed = changed
     this.#log = log
+  }
+
+  /** The app's own models folder, where downloads go: `dir` as constructed until the person moves it. */
+  get dir(): string {
+    return this.#dir
   }
 
   /** Reads what is kept, then looks through the folders, and for other tools' folders, in the background. */
@@ -194,6 +226,7 @@ export class ModelLibrary {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
+    if (this.#saved.dir) this.#dir = this.#saved.dir
     this.#loaded = true
     this.#read.resolve()
     void this.rescan(true).catch((error: unknown) => this.#log(`could not look through the model folders: ${String(error)}`))
@@ -269,6 +302,38 @@ export class ModelLibrary {
   /** Stops using an imported folder or file; nothing is deleted. */
   async forget(path: string): Promise<void> {
     this.#saved.imports = this.#saved.imports.filter((i) => i.path !== path)
+    await this.#save()
+    await this.rescan()
+  }
+
+  /**
+   * Sends new downloads to the folder `dir`, made if it is not there; it must take a file. What was downloaded before
+   * stays where it is, listed with all the library knows of it: the folder it is in is used in place, as an import
+   * is, and is the app's own again once chosen again. A folder that overlaps one of another tool's, or one the person
+   * imported, is refused, as removing a model of the app's own folder deletes its files, and those are not the app's.
+   */
+  async downloadInto(dir: string): Promise<void> {
+    if (dir === this.#dir) return
+    const theirs = [...this.#saved.imports.filter((i) => !i.former), ...this.#found].find((f) => overlap(f.path, dir))
+    if (theirs)
+      throw new KernelError(
+        'refused',
+        `它与${theirs.tool ? `${theirs.tool} 的` : '导入的'}文件夹 ${theirs.path} 重叠，那里的模型不是应用下载的`,
+      )
+    await writable(dir)
+    const before = this.#dir
+    const names = await readdir(before).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return []
+    })
+    const holds = names.length > 0
+    this.#saved.imports = [
+      // A folder downloads went to before, chosen again or inside the one chosen, is the app's own again.
+      ...this.#saved.imports.filter((i) => !inside(i.path, dir)),
+      ...(holds && !inside(before, dir) ? [{ path: before, former: true as const }] : []),
+    ]
+    this.#dir = dir
+    this.#saved.dir = dir
     await this.#save()
     await this.rescan()
   }
@@ -549,7 +614,9 @@ export class ModelLibrary {
       const seen: Seen[] = []
       const hidden = new Set(this.#saved.hidden)
       this.#missing = new Set()
-      for (const root of [{ path: this.dir } as { path: string; tool?: string }, ...this.#saved.imports]) {
+      const roots: { path: string; tool?: string }[] = [{ path: this.dir }, ...this.#saved.imports]
+      // The app's folder may be inside one downloads went to before; it is looked through with it, so seen once.
+      for (const root of roots.filter((r) => !roots.some((o) => r.path.startsWith(o.path + sep)))) {
         const info = await stat(root.path).catch(() => null)
         if (!info) {
           if (root.path !== this.dir) this.#missing.add(root.path)

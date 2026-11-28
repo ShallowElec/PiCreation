@@ -14,6 +14,9 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
+/** The folder the user picks in the folder chooser. */
+const picked = vi.hoisted(() => ({ path: null as string | null }))
+vi.mock(import('../shell'), async (original) => ({ ...(await original()), pickPath: () => Promise.resolve(picked.path) }))
 
 const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image'] })
 
@@ -151,6 +154,31 @@ it('of the other plans only those that fit the free space can be picked', async 
   for (const name of ['FLUX.1 schnell', 'SD 1.5']) await page.click(page.said().find((s) => s.startsWith(name))!)
   await page.click('开始下载')
   expect(start.mock.calls).toEqual([['diffusers/SD 1.5']])
+})
+
+it('preselects the first plan that fits the free space when the recommended one does not', async () => {
+  const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
+  const alternatives = [
+    { name: 'FLUX.1 schnell', vramGb: 24, bytes: 33.7e9 },
+    { name: 'SD 1.5', vramGb: 6, bytes: 2e9 },
+  ]
+  const page = mount(<FirstRun store={firstRun({ free: 5.9e9, alternatives })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('开始下载')
+  expect(start.mock.calls).toEqual([['diffusers/SD 1.5']])
+})
+
+it('weighs the plan against the space left where the models are moved to', async () => {
+  picked.path = '/small/models'
+  const move = vi.spyOn(api, 'setDownloadFolder').mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 5.9e9, total: 64e9 })
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).not.toContain('磁盘只剩')
+  await page.click('改模型的位置')
+  expect(move).toHaveBeenCalledWith('/small/models')
+  expect(page.text()).toContain('/small/models')
+  expect(page.text()).toContain('需要 9.0 GB，磁盘只剩 5.9 GB')
 })
 
 it('a plan that did not fit starts once space is made and checked again', async () => {

@@ -238,16 +238,17 @@ export function LocalPath({ store, lookup, recheck }: { store: Store; lookup: Lo
   const gpu = known?.gpu
   const sizes = useSizes(known?.plans)
   const plans = known?.plans ?? []
-  const plan = plans.find((p) => p.id === chosen) ?? plans[0]
-  const size = plan && sizes.get(plan.id)
   const envOf = (p: StarterPlan) => envs.find((e) => e.plugin === p.engine.plugin && e.id === p.engine.env)
+  // An alternative leaves out an engine already built, as the plan shown does, so one that fits is never greyed out.
+  const totalFor = (p: StarterPlan) => totalOf(partsOf(p, sizes.get(p.id), envOf(p)?.state === 'ready'))
+  const free = known?.disk.freeBytes
+  // Until the user picks one, the first plan that fits: the recommended one may not, where another does.
+  const plan = plans.find((p) => p.id === chosen) ?? plans.find((p) => noRoom(totalFor(p), free) === undefined) ?? plans[0]
+  const size = plan && sizes.get(plan.id)
   const env = plan && envOf(plan)
   const downloading = net.downloads.some((d) => d.state === 'running' || d.state === 'queued') || env?.state === 'installing'
   const parts = plan ? partsOf(plan, size, env?.state === 'ready') : []
   const total = totalOf(parts)
-  // An alternative leaves out an engine already built, as the plan shown does, so one that fits is never greyed out.
-  const totalFor = (p: StarterPlan) => totalOf(partsOf(p, sizes.get(p.id), envOf(p)?.state === 'ready'))
-  const free = known?.disk.freeBytes
   const full = noRoom(total, free)
   // The model's files come from the upstream that owns its page, through the source the download service picks now.
   const upstream = plan?.upstream === undefined ? undefined : net.upstreams.find((u) => u.id === plan.upstream)
@@ -443,8 +444,11 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   )
 }
 
-/** Where pictures and models go, with the space left there, asked once before anything is downloaded. */
-export function Folders({ store, lookup }: { store: Store; lookup: Lookup }) {
+/**
+ * Where pictures and models go, with the space left there, asked once before anything is downloaded; `movedModels`
+ * hears where new models go once the user moved them.
+ */
+export function Folders({ store, lookup, movedModels }: { store: Store; lookup: Lookup; movedModels(dir: string): void }) {
   const app = useStore(store, (s) => s.app)
   const disk = lookup && !(lookup instanceof Error) ? lookup.disk : undefined
   return (
@@ -463,6 +467,13 @@ export function Folders({ store, lookup }: { store: Store; lookup: Lookup }) {
           <Stat label="模型放在" mono>
             {disk.path}
           </Stat>
+          <button
+            className="link"
+            aria-label="改模型的位置"
+            onClick={() => void act.models.downloadInto().then((dir) => dir && movedModels(dir))}
+          >
+            改位置
+          </button>
           <span className="first-run-space">
             <Meter value={disk.totalBytes - disk.freeBytes} max={disk.totalBytes} label="剩余空间" valueText={bytes(disk.freeBytes)} />
           </span>

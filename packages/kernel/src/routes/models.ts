@@ -1,9 +1,32 @@
+import { join, resolve, sep } from 'node:path'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
+import { readRefusal } from '../pluginPermissions'
 import type { modelsCalls } from '../shared/calls/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 
-export function modelsRoutes({ library, backends, queue, updates }: KernelParts): Handlers<typeof modelsCalls> {
+/** The system's own folders, which no download goes into. */
+const systemFolders = (): string[] =>
+  process.platform === 'win32'
+    ? [process.env['SystemRoot'], process.env['ProgramFiles'], process.env['ProgramFiles(x86)']].filter((p) => p !== undefined)
+    : [
+        '/bin',
+        '/boot',
+        '/dev',
+        '/etc',
+        '/lib',
+        '/lib32',
+        '/lib64',
+        '/proc',
+        '/sbin',
+        '/sys',
+        '/usr',
+        '/System',
+        '/Library',
+        '/Applications',
+      ]
+
+export function modelsRoutes({ library, backends, queue, updates, plugins, dataDir }: KernelParts): Handlers<typeof modelsCalls> {
   const models = () =>
     libraryModels({
       entries: library.list(),
@@ -33,5 +56,20 @@ export function modelsRoutes({ library, backends, queue, updates }: KernelParts)
     setModelType: (id, type) => library.setType(id, type),
     setModelCard: (id, card) => library.setCard(id, card),
     rescanModels: (tools) => library.rescan(tools === true),
+    async setDownloadFolder(path) {
+      // Where a download under way goes was fixed when it was queued, and it would finish outside the library.
+      if (queue.incoming(library.dir).length > 0)
+        throw new KernelError('conflict', '还有模型正在下载到现在的文件夹，等下载完成或取消后再改位置')
+      const dir = resolve(path)
+      // Plugins that read the library read this folder; the default one is in the data folder, and nothing else there is.
+      const own = join(dataDir, 'models')
+      const why = readRefusal(dir, [
+        ...(dir === own || dir.startsWith(own + sep) ? [] : [{ path: dataDir, why: '内核的数据文件夹' }]),
+        ...plugins.guarded(),
+        ...systemFolders().map((folder) => ({ path: folder, why: '系统文件夹' })),
+      ])
+      if (why) throw new KernelError('refused', `模型不能放在 ${dir}：${why}`)
+      await library.downloadInto(dir)
+    },
   }
 }
