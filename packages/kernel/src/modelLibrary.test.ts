@@ -375,6 +375,54 @@ describe('the 模型库 query', () => {
     ])
   })
 
+  it.each([
+    ['a name', 'grain', ['grain']],
+    ['a trigger word', 'analog', ['film']],
+    ['a note', 'portraits', ['film']],
+    ['every one of several words', 'film warm', ['film']],
+    ['no model for a word none has', 'film cold', []],
+  ])('finds by %s', async (_, text, names) => {
+    await safetensors(join(dir, 'data/models/film.safetensors'), LORA, 'film')
+    await safetensors(join(dir, 'data/models/grain.safetensors'), LORA, 'grain')
+    const k = await start()
+    const film = (await k.queryModels({ text: 'film' })).models[0]!
+    await k.setModelCard(film.id, { triggerWords: ['analog'], notes: 'Warm tones for portraits' })
+    expect((await k.queryModels({ text })).models.map((m) => m.name)).toEqual(names)
+  })
+
+  it('sorts by size, largest first, and pages what matches, counting all of it', async () => {
+    for (const [name, extra] of [
+      ['small', ''],
+      ['large', 'x'.repeat(200)],
+      ['medium', 'x'.repeat(100)],
+    ])
+      await safetensors(join(dir, `data/models/${name}.safetensors`), LORA, extra)
+    const k = await start()
+    const page = await k.queryModels({ sort: 'size', offset: 1, limit: 1 })
+    expect([page.models.map((m) => m.name), page.total]).toEqual([['medium'], 3])
+  })
+
+  it('marks models as favourites and takes the mark off again, refusing an id it does not list', async () => {
+    await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
+    const k = await start()
+    const [film] = (await k.queryModels({})).models
+    const favourites = async () => (await k.queryModels({ facets: { favourite: ['yes'] } })).total
+    await k.favouriteModels([film!.id], true)
+    expect(await favourites()).toBe(1)
+    await k.favouriteModels([film!.id], false)
+    expect(await favourites()).toBe(0)
+    await expect(k.favouriteModels(['sha256:none'], true)).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('lists a removed model of a shared folder again once the person imports it', async () => {
+    const theirs = await safetensors(join(dir, 'ComfyUI/models/loras/film.safetensors'), LORA)
+    const k = await start([join(dir, 'ComfyUI/models')])
+    await k.removeModels([(await k.queryModels({})).models[0]!.id])
+    expect((await k.queryModels({})).total).toBe(0)
+    await k.importModels([theirs])
+    expect((await k.queryModels({})).models.map((m) => m.locations)).toEqual([[theirs]])
+  })
+
   it('removes a model of a shared folder from the list without deleting its file, unless asked to', async () => {
     const theirs = await safetensors(join(dir, 'ComfyUI/models/loras/film.safetensors'), LORA, 'theirs')
     const other = await safetensors(join(dir, 'ComfyUI/models/loras/grain.safetensors'), LORA, 'other')
