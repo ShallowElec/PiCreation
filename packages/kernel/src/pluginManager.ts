@@ -602,13 +602,7 @@ export class PluginManager {
       const flags = () => {
         const project = this.#o.project()
         const { folders, found } = this.#o.library.state()
-        const { picked, refused } = pickedReads(this.settingsOf(id), [
-          { path: dataDir, why: '内核的数据文件夹' },
-          ...this.#found.filter((p) => p.manifest.id !== id).map((p) => ({ path: p.dir, why: `插件「${p.manifest.name}」的文件夹` })),
-          // The whole root, as it also holds what the calls of a plugin removed since left; the plugin reaches its own
-          // call folders without a pick.
-          { path: this.#o.requests.root, why: '插件调用的文件夹' },
-        ])
+        const { picked, refused } = pickedReads(this.settingsOf(id), [{ path: dataDir, why: '内核的数据文件夹' }, ...this.guarded(id)])
         for (const { title, path, why } of refused) {
           const line = `不让插件「${name}」读取设置「${title}」中的 ${path}：${why}`
           if (!told.has(line)) this.#o.logs.add('kernel', 'warn', line)
@@ -734,6 +728,19 @@ export class PluginManager {
   /** The proxy changed. */
   proxy(proxy: string): void {
     for (const host of this.#hosts.values()) host.event('proxy', proxy)
+  }
+
+  /**
+   * The plugins' own folders, but that of plugin `except`, and the folders of their calls: what no path a plugin is
+   * given to read may overlap, with why, as the user is told.
+   */
+  guarded(except?: string): { path: string; why: string }[] {
+    return [
+      ...this.#found.filter((p) => p.manifest.id !== except).map((p) => ({ path: p.dir, why: `插件「${p.manifest.name}」的文件夹` })),
+      // The whole root, as it also holds what the calls of a plugin removed since left; a plugin reaches its own call
+      // folders without a pick.
+      { path: this.#o.requests.root, why: '插件调用的文件夹' },
+    ]
   }
 
   /** The model library changed. */

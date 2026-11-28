@@ -542,6 +542,16 @@ describe('Downloads as pages see them', () => {
     expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
   })
 
+  it('fails a download whose folder cannot take it now, saying why, before fetching anything', async () => {
+    const download = vi.fn()
+    const events = { changed() {}, finished: async () => {}, error() {}, blocked: async () => '下载位置不存在' }
+    const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
+    queues.push(queue)
+    await queue.load()
+    await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow('下载位置不存在')
+    expect(download).not.toHaveBeenCalled()
+  })
+
   it('keeps a minute of a download’s speeds, one a second', async () => {
     let now = 1_000_000
     const told: ((p: Progress) => void)[] = []

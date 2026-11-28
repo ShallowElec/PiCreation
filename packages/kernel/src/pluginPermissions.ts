@@ -101,7 +101,7 @@ function forms(path: string): string[] | undefined {
  * `path` and the real path of where it would be: that of its nearest folder that exists, with the rest joined on, as a
  * guarded folder may not exist yet and still sit under a link, as the system's temporary folder does on macOS.
  */
-function fenced(path: string): string[] {
+export function fenced(path: string): string[] {
   let at = resolve(path)
   let rest = ''
   while (!existsSync(at) && dirname(at) !== at) {
@@ -120,6 +120,30 @@ interface Refusal {
 
 const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
 
+/** A folder plugins are not let read through a path they are given, with why, as the user is told. */
+interface Guarded {
+  path: string
+  why: string
+}
+
+const fencesOf = (guarded: readonly Guarded[]) =>
+  guarded.flatMap(({ path, why }) => fenced(path).map((at) => ({ at, why: `它与${why}重叠` })))
+
+/** Why a path, as written and real, may not be read: a root, the home folder or one above it, or one that overlaps a fence. */
+function refusal(paths: string[], fences: { at: string; why: string }[], home: string[]): string | undefined {
+  if (paths.some((p) => parse(p).root === p)) return '它是根目录'
+  if (paths.some((p) => home.some((h) => h === p || h.startsWith(p + sep)))) return '它是用户主目录或包含它'
+  return fences.find(({ at }) => paths.some((p) => overlap(p, at)))?.why
+}
+
+/**
+ * Why plugins may not be let read the folder `path`, as they read the model library's, by the rules of `pickedReads`;
+ * undefined when they may. The folder need not exist yet.
+ */
+export function readRefusal(path: string, guarded: readonly Guarded[]): string | undefined {
+  return refusal(fenced(path), fencesOf(guarded), forms(homedir()) ?? [])
+}
+
 /**
  * The paths the person picked in a plugin's own `file` and `folders` settings, which its process may read: picking one
  * there is the consent, as with a macOS security-scoped bookmark or the File System Access API, so it needs no
@@ -129,25 +153,18 @@ const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.
  * `guarded` (the kernel's data folder, which holds the credentials, other plugins' folders and the folders of their
  * calls) is `refused`, with why; its real path is checked too, so a link cannot reach them.
  */
-export function pickedReads(
-  settings: readonly SettingValue[],
-  guarded: readonly { path: string; why: string }[],
-): { picked: Picked; refused: Refusal[] } {
+export function pickedReads(settings: readonly SettingValue[], guarded: readonly Guarded[]): { picked: Picked; refused: Refusal[] } {
   const folders: string[] = []
   const files: string[] = []
   const refused: Refusal[] = []
-  const fences = guarded.flatMap(({ path, why }) => fenced(path).map((at) => ({ at, why: `它与${why}重叠` })))
+  const fences = fencesOf(guarded)
   const home = forms(homedir()) ?? []
   for (const { title, type, value } of settings) {
     const values = type === 'folders' && Array.isArray(value) ? value : type === 'file' ? [value] : []
     for (const path of values) {
       const both = typeof path === 'string' && path !== '' ? forms(path) : undefined
       if (!both) continue
-      const why = both.some((p) => parse(p).root === p)
-        ? '它是根目录'
-        : both.some((p) => home.some((h) => h === p || h.startsWith(p + sep)))
-          ? '它是用户主目录或包含它'
-          : fences.find(({ at }) => both.some((p) => overlap(p, at)))?.why
+      const why = refusal(both, fences, home)
       if (why) refused.push({ title, path, why })
       else (type === 'file' ? files : folders).push(...both)
     }

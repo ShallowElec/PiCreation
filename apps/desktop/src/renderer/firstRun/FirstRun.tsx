@@ -44,6 +44,12 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         act.failed,
       )
 
+  /** New models go to `dir` now: the map names it, and every plan's fit is weighed against the space left there. */
+  const movedModels = (dir: string) => {
+    setLookup((l) => (l && !(l instanceof Error) ? { ...l, disk: { ...l.disk, path: dir } } : l))
+    recheck()
+  }
+
   useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
 
   const leaving = stage.at === 'done'
@@ -82,7 +88,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         <LocalPath store={store} lookup={lookup} recheck={recheck} />
         <FoundPath store={store} lookup={lookup} />
       </div>
-      <Folders store={store} lookup={lookup} />
+      <Folders store={store} lookup={lookup} movedModels={movedModels} />
       {downloading && <p className="first-run-note">下载在后台进行，期间可以继续使用画布。</p>}
     </div>
   )

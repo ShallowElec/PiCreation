@@ -704,7 +704,7 @@ export async function activate(context) {
       })
       const services: Partial<PluginApiServices> = {
         dataDir: dir,
-        library: { dir: join(dir, 'models') } as ModelLibrary,
+        library: { dir: join(dir, 'models'), unreachable: async () => undefined } as unknown as ModelLibrary,
         net,
         tell: (_, topic, payload) => host?.event(topic, payload),
       }
