@@ -524,6 +524,7 @@ export function useCardContent(
     foot: (
       <>
         <RunStatus
+          store={store}
           status={status}
           run={run}
           className="bar-status"

@@ -135,6 +135,7 @@ export function NodesLayer({
             )}
           >
             <ImageNode
+              store={store}
               node={node}
               p={p}
               rect={rect}

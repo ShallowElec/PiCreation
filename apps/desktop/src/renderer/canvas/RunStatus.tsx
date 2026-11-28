@@ -4,6 +4,8 @@
  */
 import type { RunState } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
+import { SettingsText } from '../chrome/settings/sections'
+import type { Store } from '../store'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
@@ -17,23 +19,26 @@ export function vramLine(run: RunState | undefined): string | null {
 
 /**
  * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
- * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none.
+ * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none. A settings
+ * path the status names is a link to that section.
  */
 export function RunStatus({
   status,
   run,
   className,
   onFix,
+  store,
 }: {
   status: { text: string; bad: boolean } | null
   run: RunState | undefined
   className: string
   onFix?: (index: number) => void
+  store: Store
 }) {
   const vram = vramLine(run)
   return (
     <div className="run-status">
-      <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status?.text}</span>
+      <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status && <SettingsText store={store} text={status.text} />}</span>
       {vram && <span className="run-vram">{vram}</span>}
       {onFix &&
         run?.state === 'failed' &&

@@ -27,7 +27,7 @@ export function Row({
   children,
 }: {
   label: string
-  note?: string | undefined
+  note?: ReactNode
   detail?: ReactNode
   className?: string
   children?: ReactNode

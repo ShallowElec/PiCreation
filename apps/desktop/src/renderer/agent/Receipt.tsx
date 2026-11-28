@@ -10,6 +10,7 @@ import type { PluginInfo } from '@picreation/kernel/shared/api'
 import { readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { client } from '../bridge'
+import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
@@ -92,7 +93,8 @@ export function ReceiptCard({
       {failing.map((p) => (
         <p key={p.id} className="receipt-line bad">
           「{p.name}」需要修复：{p.repair.errors.at(-1)}
-          {p.update && ` · 新版本 v${p.update} 等待在「设置 › 插件」确认`} <RepairLink store={store} plugin={p} />
+          {p.update && <SettingsText store={store} text={` · 新版本 v${p.update} 等待在「设置 › 插件」确认`} />}{' '}
+          <RepairLink store={store} plugin={p} />
         </p>
       ))}
       <footer className="receipt-foot">

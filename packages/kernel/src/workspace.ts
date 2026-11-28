@@ -129,7 +129,7 @@ export class Workspace {
   }
 }
 
-/** Defaults for new pictures when the user has not chosen any, from the first model the backend offers. */
+/** Defaults for new pictures when the user has not chosen any, from the first of `models`, those that can run now. */
 export function defaultSettings(models: { id: string; tiers: string[] }[]): Settings {
   const model = models[0]
   return {

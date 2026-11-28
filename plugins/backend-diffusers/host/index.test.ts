@@ -207,7 +207,7 @@ describe('the diffusers backend', () => {
   })
 
   it("is not ready while the environment gives no Python, and says why in the kernel's words", async () => {
-    const why = '未安装运行环境：请在「设置 › 组件」中安装「Diffusers 运行环境」'
+    const why = '未安装运行环境：请在「设置 › 运行环境」中安装「Diffusers 运行环境」'
     const b = await backend({ python: new Error(why), change: () => {} })
     expect(b.catalog()).toMatchObject({ ready: false, problem: why })
     await expect(b.generate(request('a fox'), job())).rejects.toThrow(why)

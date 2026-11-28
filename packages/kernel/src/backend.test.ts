@@ -214,6 +214,32 @@ describe('Backends', () => {
       expect(listed(backends)).toEqual(['m', 'c'])
     })
 
+    const found = (b: Backends) => b.attach(declared, {} as BackendCalls)
+    it.each<[string, (b: Backends) => void, boolean]>([
+      ['before the plugins are found', () => undefined, true],
+      [
+        'until the active backend has reported, though another has',
+        (b) => {
+          found(b)
+          b.catalog('cloud', offering('c'))
+        },
+        true,
+      ],
+      [
+        'no more once the active backend has reported, even when it dropped out since',
+        (b) => {
+          found(b)
+          b.catalog('local', offering('m'))
+          b.catalog('local', null)
+        },
+        false,
+      ],
+    ])('are said to be still to come %s', (_, arrange, starting) => {
+      const backends = make()
+      arrange(backends)
+      expect(backends.info().starting === true).toBe(starting)
+    })
+
     it.each([
       ['the active backend is not declared', (b: Backends) => b.attach(declared.slice(1), {} as BackendCalls)],
       [
