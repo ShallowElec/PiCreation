@@ -65,7 +65,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   /** Where a phone's recipe bar is docked, along the bottom of the screen, out of the camera's reach. */
   const [dock, setDock] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
-  const skyRef = useRef<HTMLCanvasElement>(null)
 
   const editState = useEditing()
   const { editing, editingRef, setEditing } = editState
@@ -145,9 +144,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const projectsRef = useRef(projects)
   projectsRef.current = projects
 
-  const showSky = useStore(store, (s) => s.preferences.sky)
   // While a picture is made on this machine's GPU, the decoration stands still: the specks and the looping CSS
-  // animations (on the page's root, so the corners stop too); the camera binding stills the sky.
+  // animations (on the page's root, so the corners stop too); the stage stills the sky.
   const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
   useEffect(() => {
     quietSparkles(quiet)
@@ -159,9 +157,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     view,
     rootRef,
     worldRef,
-    skyRef,
-    showSky,
-    quiet,
     itemsRef,
     byId,
     projectsRef,
@@ -375,7 +370,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         else navigation.forward()
       }}
     >
-      {showSky && <canvas ref={skyRef} className="sky" aria-hidden="true" />}
       {/* The world layers' marks, which their own place would carry off with the camera. */}
       <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">

@@ -69,6 +69,15 @@ interface RowItem {
 export function Corners({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const [unfolded, setUnfolded] = useState(false)
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
+  // On a phone a place's page ends above the row, which wraps to as many lines as its icons need (shell.css `.place`).
+  useEffect(() => {
+    if (!corner) return
+    const measure = () => document.documentElement.style.setProperty('--corner-height', `${corner.offsetHeight}px`)
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(corner)
+    return () => watch.disconnect()
+  }, [corner])
   const [carded, setCarded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
   const [agentOpen, setAgentOpen] = useState(false)
