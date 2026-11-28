@@ -14,7 +14,7 @@ export const preferencesSchema = z.object({
   minimap: z.enum(['auto', 'shown', 'hidden']),
   motion: z.enum(['system', 'off', 'slow', 'normal', 'fast']),
   depthView: z.boolean(),
-  still: z.array(z.enum(['glide', 'coast', 'flight', 'develop', 'unfold', 'sparkle'])),
+  still: z.array(z.enum(['glide', 'coast', 'flight', 'develop', 'unfold', 'place', 'sparkle'])),
   updateChannel: z.enum(['stable', 'nightly']),
   autoUpdate: z.boolean(),
   budget: z.object({ amount: z.number().positive(), currency: z.string().min(1) }).nullable(),

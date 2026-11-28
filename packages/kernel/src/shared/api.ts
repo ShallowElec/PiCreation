@@ -158,10 +158,11 @@ export type Settings = Pick<Recipe, 'model' | 'tier' | 'width' | 'height' | 'cou
 
 /**
  * The animations that can be turned off on their own: the camera gliding to a place, the canvas coasting after a
- * pan, a detail card flying out of the stack, a picture developing out of star noise, settings unfolding from the star,
- * and the faint starlight things shed as they move.
+ * pan, a detail card flying out of the stack, a picture developing out of star noise, cards unfolding from the star,
+ * the canvas sliding aside for a place beside it (the model library, settings and the like), and the faint starlight
+ * things shed as they move.
  */
-export type AnimationId = 'glide' | 'coast' | 'flight' | 'develop' | 'unfold' | 'sparkle'
+export type AnimationId = 'glide' | 'coast' | 'flight' | 'develop' | 'unfold' | 'place' | 'sparkle'
 
 /** How the app behaves, as the user likes it. */
 export interface Preferences {
@@ -376,7 +377,7 @@ export interface GpuState {
   pressure: 'ok' | 'high'
 }
 
-/** Facts about the app and where it keeps things, for the settings card. */
+/** Facts about the app and where it keeps things, for the settings. */
 export interface AppInfo {
   name: string
   version: string

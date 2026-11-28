@@ -2566,77 +2566,114 @@ input.number {
   margin-left: 10px;
 }
 
-/* ---- settings: one card over the darkened canvas ---- */
+/* ---- the stage: the canvas, and the places beside it (places/Stage.tsx) ---- */
 
-.settings {
+/* The canvas's own box; while it slides, the transform carries the canvas's fixed layers with it. The easing is the
+   camera's (`ease` in canvas/camera.ts), as this is the camera moving across. The duration is set inline. */
+.stage {
   position: fixed;
   inset: 0;
-  z-index: 40;
-  display: grid;
-  place-items: center;
+  transition: transform 0ms cubic-bezier(0.65, 0, 0.35, 1);
 }
 
-.settings-scrim {
+.stage.away {
+  transform: translateX(-100%);
+}
+
+/* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
+   (.corner: 20 px up, 44 px tall, the marks on its icons a little above), so the page stops short of that band and
+   nothing on it passes under the row. */
+.place {
   position: absolute;
-  inset: 0;
-  background: oklch(0.08 0.006 60 / 0.55);
-  backdrop-filter: blur(3px);
-}
-
-.settings-card {
-  position: relative;
-  display: grid;
-  grid-template-columns: 256px 1fr;
-  width: min(1180px, calc(100vw - 64px));
-  height: min(820px, calc(100vh - 80px));
-  border-radius: 28px;
-  background: var(--panel);
-  box-shadow: 0 60px 140px oklch(0.04 0.006 60 / 0.72);
-  overflow: hidden;
+  inset: 0 0 84px;
+  translate: 100% 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--sr-void);
   user-select: text;
   font-size: 14px;
+  --measure: 1100px;
+  --nav: 200px;
 }
 
-/* Its name is shown below it: above, the card's top edge would cut it off. */
-.settings-close {
-  position: absolute;
-  top: 20px;
-  right: 20px;
-  z-index: 2;
+.place:focus {
+  outline: none;
 }
 
-.settings-close [data-tip]::after {
-  top: calc(100% + 8px);
-  bottom: auto;
+.place[data-place='settings'] {
+  --measure: 760px;
 }
 
-.settings-nav {
-  position: relative;
+.place-column {
+  box-sizing: border-box;
+  max-width: calc(var(--nav) + 56px + var(--measure) + 96px);
+  margin: 0 auto;
+  padding: 0 48px 48px;
+}
+
+.place-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   display: flex;
-  flex-direction: column;
-  gap: 22px;
-  padding: 38px 18px 28px;
-  background: oklch(0.17 0.008 64);
-  overflow: auto;
-  /* In a short window the list scrolls, without a bar that would read as a line down the card. */
-  scrollbar-width: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 40px 0 28px;
+  background: var(--sr-void);
 }
 
-.settings-nav h2 {
-  margin: 0 0 4px;
-  padding: 0 14px;
-  font-size: 22px;
+.place-head h1 {
+  margin: 0;
+  font-size: 30px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
-.settings-nav-group {
+.place-back {
+  color: var(--sr-t3);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: color var(--sr-quick);
+}
+
+.place-back:hover {
+  color: var(--sr-t1);
+}
+
+.place-back kbd {
+  font: inherit;
+}
+
+.place-main {
+  display: grid;
+  grid-template-columns: var(--nav) minmax(0, var(--measure));
+  justify-content: center;
+  gap: 56px;
+}
+
+.place-main.single {
+  grid-template-columns: minmax(0, var(--measure));
+}
+
+/* The section list stays in view beside a long page, under the heading. */
+.place-nav {
+  position: sticky;
+  top: 112px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.place-nav-group {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.settings-nav-group h3 {
+.place-nav-group h3 {
   margin: 0 0 6px;
   padding: 0 14px;
   color: var(--sr-t4);
@@ -2645,73 +2682,30 @@ input.number {
   letter-spacing: 0.06em;
 }
 
-.settings-nav button {
-  position: relative;
-  z-index: 1;
+.place-nav button {
   padding: 9px 14px;
   border-radius: 10px;
   text-align: left;
   color: var(--sr-t3);
   font-size: 14.5px;
-  transition: color var(--sr-quick);
+  transition:
+    color var(--sr-quick),
+    background var(--sr-quick);
 }
 
-.settings-nav button:hover,
-.settings-nav button[aria-current='true'] {
+.place-nav button:hover,
+.place-nav button[aria-current='true'] {
   color: var(--sr-t1);
 }
 
-/* In a short window the whole list still fits. */
-@media (max-height: 800px) {
-  .settings-nav {
-    gap: 12px;
-    padding-top: 28px;
-  }
-
-  .settings-nav button {
-    padding-block: 7px;
-  }
-}
-
-/* The light behind the chosen item; it glides from item to item, and takes each one's size (SettingsCard.tsx). */
-.settings-nav-mark {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 10px;
+.place-nav button[aria-current='true'] {
   background: oklch(0.975 0.014 85 / 0.085);
-  pointer-events: none;
-}
-
-/* The pages lie on top of each other while one gives way to the next; each scrolls by itself. */
-.settings-body {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.settings-page {
-  position: absolute;
-  inset: 0;
-  padding: 44px clamp(28px, 5vw, 64px) 64px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scroll-behavior: smooth;
-  /* The same right edge on every page, whether it scrolls or not. */
-  scrollbar-gutter: stable;
-  /* Content scrolls out softly under the edges instead of being cut. */
-  mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 48px), transparent);
-}
-
-.settings-page.leaving {
-  pointer-events: none;
 }
 
 .settings-head h2 {
   margin: 0;
   width: fit-content;
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
@@ -2805,58 +2799,58 @@ input.number {
   font-size: 14px;
 }
 
-.settings-card .choice {
+.place .choice {
   justify-content: flex-end;
 }
 
-.settings-card .choice button {
+.place .choice button {
   padding: 7px 14px;
   background: oklch(0.975 0.014 85 / 0.06);
   font-size: 13.5px;
 }
 
-.settings-card .choice button[aria-checked='true'] {
+.place .choice button[aria-checked='true'] {
   background: var(--sr-t1);
 }
 
-.settings-card .path {
+.place .path {
   color: var(--sr-t2);
   font-size: 13px;
   word-break: break-all;
 }
 
-.settings-card .path-row {
+.place .path-row {
   display: flex;
   gap: 14px;
   align-items: baseline;
 }
 
-.settings-card .links {
+.place .links {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
 }
 
-.settings-card .link {
+.place .link {
   color: var(--sr-star);
   font-size: 13.5px;
   white-space: nowrap;
 }
 
-.settings-card .link:hover {
+.place .link:hover {
   text-decoration: underline;
 }
 
-.settings-card .quiet-link {
+.place .quiet-link {
   color: var(--sr-t3);
 }
 
-.settings-card .quiet {
+.place .quiet {
   color: var(--sr-t4);
   font-size: 13.5px;
 }
 
-.settings-card .ok {
+.place .ok {
   color: var(--sr-ok);
 }
 
@@ -3052,7 +3046,7 @@ input.number {
 }
 
 .model-filter input,
-.settings-card .pref-input,
+.place .pref-input,
 .card-field input {
   border: 0;
   border-radius: 10px;
@@ -3068,13 +3062,13 @@ input.number {
   padding: 9px 14px;
 }
 
-.settings-card .pref-input {
+.place .pref-input {
   width: 16em;
   padding: 7px 12px;
 }
 
-.settings-card .pref-input.budget,
-.settings-card .pref-input.remote-port {
+.place .pref-input.budget,
+.place .pref-input.remote-port {
   width: 7em;
 }
 
@@ -3130,7 +3124,7 @@ input.number {
 }
 
 .model-filter input:focus,
-.settings-card .pref-input:focus,
+.place .pref-input:focus,
 .card-field input:focus {
   background: oklch(0.975 0.014 85 / 0.1);
 }
@@ -5205,7 +5199,7 @@ input.frame-name {
   height: 11px;
 }
 
-.settings-card .link.bad {
+.place .link.bad {
   color: var(--sr-err);
 }
 
@@ -5313,15 +5307,14 @@ input.frame-name {
   /* A finger needs 44 px to hit what it aims at. */
   .bar-dock :is(.chip, .detail-tab, .menu-item, .bar-results button),
   .selection-bar .menu-item,
-  .settings-nav button {
+  .place-nav button {
     min-height: 44px;
   }
 
   .bar-dock .icon-button,
   .bar-dock .icon-button.small,
   .selection-bar .icon-button,
-  .unfold .icon-button,
-  .settings-close .icon-button {
+  .unfold .icon-button {
     width: 44px;
     height: 44px;
   }
@@ -5372,49 +5365,45 @@ input.frame-name {
     max-height: calc(100dvh - var(--dock-bottom) - env(safe-area-inset-top) - 16px);
   }
 
-  .settings-card {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    width: 100vw;
-    height: 100dvh;
-    border-radius: 0;
+  .place {
+    bottom: calc(var(--strip-bottom) + 64px);
   }
 
-  /* The sections are a row across the top, on the card's own tone, scrolled sideways; it stops short of the close
-     button. */
-  .settings-nav {
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-    background: none;
-    margin-right: calc(env(safe-area-inset-right) + 60px);
-    padding: calc(env(safe-area-inset-top) + 8px) 8px 8px calc(env(safe-area-inset-left) + 8px);
-    overflow: auto hidden;
-    overscroll-behavior-x: contain;
+  .place-column {
+    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 16px) 32px calc(env(safe-area-inset-left) + 16px);
   }
 
-  .settings-nav h2,
-  .settings-nav-group h3 {
+  .place-head {
+    padding: 20px 0 16px;
+  }
+
+  .place-head h1 {
+    font-size: 24px;
+  }
+
+  /* No keyboard to press Escape on. */
+  .place-back kbd {
     display: none;
   }
 
-  .settings-nav-group {
-    flex: none;
-    flex-direction: row;
+  /* The section list stacks above the page, its items wrapping across the screen. */
+  .place-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
   }
 
-  .settings-nav button {
-    padding-block: 0;
-    white-space: nowrap;
+  .place-nav {
+    position: static;
+    flex-flow: row wrap;
+    gap: 4px;
   }
 
-  .settings-close {
-    top: calc(env(safe-area-inset-top) + 8px);
-    right: calc(env(safe-area-inset-right) + 8px);
+  .place-nav-group {
+    display: contents;
   }
 
-  .settings-page {
-    padding: 24px calc(env(safe-area-inset-right) + 16px) 48px calc(env(safe-area-inset-left) + 16px);
+  .place-nav-group h3 {
+    display: none;
   }
 
   .pref {

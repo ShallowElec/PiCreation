@@ -39,6 +39,7 @@ import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, RunButton, Stack, Variant } from '../icons'
 import { costText, MOD, modelName, modelTags, needsText, priceText } from '../labels'
 import { useNarrow } from '../narrow'
+import { placeAt } from '../places/places'
 import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { Chip, MenuItem, NumberField, Text } from './controls'
@@ -853,7 +854,7 @@ export function NodeBar({
       doc={doc}
       backend={backend}
       library={library}
-      onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
+      onKeys={(plugin) => store.set({ place: placeAt('plugins', plugin) })}
       set={(patch) => void act.setRecipe(store, id, patch)}
       latestPrompt={() => act.latestPrompt(store, id)}
       others={others}
@@ -945,7 +946,7 @@ export function DraftBar({
       doc={doc}
       backend={backend}
       library={library}
-      onKeys={(plugin) => store.set({ settingsAt: { section: 'plugins', plugin } })}
+      onKeys={(plugin) => store.set({ place: placeAt('plugins', plugin) })}
       set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
       latestPrompt={() => draft.recipe.prompt}
       others={others}
