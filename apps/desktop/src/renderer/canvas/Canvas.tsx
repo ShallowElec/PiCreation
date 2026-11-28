@@ -205,7 +205,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     comparingRef,
     draftRef,
     setSelection,
-    draftWords: (at, text) => startDraft(at, [], act.newRecipe(store, text)),
+    draft: (at, recipe) => startDraft(at, [], recipe),
     socketUnder,
     local,
   })

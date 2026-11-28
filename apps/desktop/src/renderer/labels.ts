@@ -1,5 +1,5 @@
 /** How the backend's words are shown. */
-import type { Capability, Choice, Cost, Price } from '@picreation/plugin-api'
+import type { Capability, Choice, Cost, KnownCapability, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
 import { money, sameFamily, type Result } from '@picreation/kernel/shared/image'
 
@@ -16,14 +16,32 @@ export function modelName(backend: BackendInfo, model: string, tier: string): st
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */
 export const loraName = (offers: Pick<Offers, 'loras'>, id: string): string => offers.loras.find((l) => l.id === id)?.name ?? id
 
-/** The tags of what a model can do, in the order they show, each with the capabilities that earn it. */
+/** The words for what a model can do; a capability with none is not shown as a tag or a chip. */
+const CAPABILITY_NAMES = {
+  'text-to-image': '图片',
+  'image-to-image': '图生图',
+  inpaint: '局部重绘',
+  outpaint: '扩图',
+  references: '参考图',
+  control: '构图',
+  'instruct-edit': '按描述改图',
+  'text-to-video': '视频',
+  'image-to-video': '图生视频',
+  'last-frame': '首尾帧',
+} satisfies Partial<Record<KnownCapability, string>>
+const named: Partial<Record<Capability, string>> = CAPABILITY_NAMES
+
+/** What capability `c` is called, or undefined for one that is not shown. */
+export const capabilityName = (c: Capability): string | undefined => named[c]
+
+/** The tags of what a model can do in the model menu, in the order they show, each with the capabilities that earn it. */
 const CAPABILITY_TAGS: [string, Capability[]][] = [
-  ['图生图', ['image-to-image']],
-  ['局部重绘', ['inpaint']],
-  ['参考图', ['references']],
-  ['构图', ['control']],
-  ['视频', ['text-to-video', 'image-to-video']],
-  ['首尾帧', ['last-frame']],
+  [CAPABILITY_NAMES['image-to-image'], ['image-to-image']],
+  [CAPABILITY_NAMES.inpaint, ['inpaint']],
+  [CAPABILITY_NAMES.references, ['references']],
+  [CAPABILITY_NAMES.control, ['control']],
+  [CAPABILITY_NAMES['text-to-video'], ['text-to-video', 'image-to-video']],
+  [CAPABILITY_NAMES['last-frame'], ['last-frame']],
 ]
 
 const median = (values: number[]): number => {

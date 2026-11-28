@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
+import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Again, Close, First, Folder, Globe, IconButton, Play } from '../../icons'
 import { shell } from '../../shell'
@@ -41,7 +42,7 @@ const RANK: Record<DownloadStage, number> = { running: 0, verifying: 0, failed: 
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const moving = (g: DownloadGroup) => g.state === 'running' || g.state === 'verifying'
-const kindName = (kind: string | undefined) => KINDS.find((k) => k.kind === kind)?.label
+const kindName = (kind: ModelKind | undefined) => (kind ? KINDS[kind] : undefined)
 
 /** Time left in two units at most: 40 秒, 2 分 10 秒, 45 分, 1 小时 5 分. */
 function timeLeft(seconds: number): string {

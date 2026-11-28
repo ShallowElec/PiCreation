@@ -6,10 +6,12 @@
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { PLACE_NAMES, placeAt } from '../../places/places'
 import { PluginMount } from '../../plugins/PluginMount'
 import { shell } from '../../shell'
-import { holds, useStore, type Store } from '../../store'
+import { holds, useStore, type State, type Store } from '../../store'
+import type { Tab } from '../../ui/inputs'
 import { Agent } from './Agent'
 import { CanvasInput } from './CanvasInput'
 import { DownloadList } from './Downloads'
@@ -42,7 +44,16 @@ export interface SectionDef {
   Component: (props: { store: Store }) => ReactNode
   /** Shown to a page whose token may not `manage` too, as it changes nothing; the others save through calls that need it. */
   anyone?: true
+  /** How many things it holds, for the badge on its tab in a place of tabs (places/places.ts `TABBED`); 0 shows none. */
+  count?: (state: State) => number
+  countTone?: Tab['countTone']
 }
+
+/** The models the 模型库 lists: the library's, and those of each platform the person has a key for. */
+const listedModels = ({ models, backend }: State) => models.models.length + listedCloudModels(backend).length
+
+/** The downloads under way or waiting, a failed one too, as it waits for a retry. */
+const openDownloads = ({ downloads }: State) => downloads.downloads.filter((d) => d.state !== 'done' && d.state !== 'cancelled').length
 
 // A tuple type, so the first section, the fallback, exists without a check.
 export const SECTIONS: [SectionDef, ...SectionDef[]] = [
@@ -106,10 +117,19 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'models',
     group: '生成',
     name: '模型',
-    intro: '本机的全部模型：应用下载的、导入的，以及与其他工具共用的文件夹中的。相同的文件只列出一次，导入的文件不会被复制。',
+    intro: '本机与云端平台的全部模型。导入只记录位置，不复制文件。',
     Component: Models,
+    count: listedModels,
   },
-  { id: 'downloads', group: '生成', name: '下载', intro: '模型与引擎的下载任务。', Component: DownloadList },
+  {
+    id: 'downloads',
+    group: '生成',
+    name: '下载',
+    intro: '模型与引擎的下载任务。',
+    Component: DownloadList,
+    count: openDownloads,
+    countTone: 'accent',
+  },
   {
     id: 'sites',
     group: '生成',
