@@ -210,3 +210,14 @@ it('the chooser of where a model runs shows no time where it has none to go by',
   expect(page.text()).toContain('「sketch」在哪里运行？')
   expect(page.text()).not.toContain('约')
 })
+
+it('picking another model drops the ref of a model dragged from the 模型库', async () => {
+  noFavourites()
+  const store = firstRun()
+  store.set({ backend: unready() })
+  const { page, seen } = drafting(store, { recipe: act.modelRecipe(store, { ref, model: 'sdxl-base' }) })
+  await page.settle()
+  await page.click('模型sdxl-base')
+  await page.click('sketch')
+  expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
+})

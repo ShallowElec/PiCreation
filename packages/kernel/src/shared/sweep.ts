@@ -4,7 +4,7 @@
  * it is, the seed included, so the grid shows what the axes change and nothing else.
  */
 import type { CheckResult, Cost } from '@picreation/plugin-api'
-import { canMake, fitRecipe, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
+import { canMake, fitChange, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
 
 /** What an axis changes from cell to cell. */
 export type Axis =
@@ -200,7 +200,8 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const placed = kept.map((axis, n) => ({ axis, i: n === 0 ? col : row }))
-      const fitted = fitRecipe(
+      const fitted = fitChange(
+        base,
         placed.reduce((r, { axis, i }) => apply(r, axis, i), base),
         catalog,
       )

@@ -12,7 +12,7 @@ import { FRAME, frameAround, readFrame } from '../shared/frame'
 import {
   connectBlocker,
   currentResult,
-  fitRecipe,
+  fitChange,
   IMAGE,
   inputEdges,
   mediaKinds,
@@ -93,13 +93,17 @@ function pictureRects(doc: ProjectDocument) {
   })
 }
 
-/** `recipe` fitted to what the backends offer; refused when it names a model none offers or one that cannot make it. */
-function fitted(recipe: Recipe, catalog: Offering, model: string | undefined): Recipe {
+/**
+ * `recipe` with `patch`, fitted to what the backends offer; refused when the patch names a model none offers or one
+ * that cannot make it.
+ */
+function fitted(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
+  const { model } = patch
   if (model !== undefined && !catalog.models.some((m) => m.id === model))
     throw new KernelError('invalid', `There is no model ${model}. Call find_models for the models there are.`)
-  const fit = fitRecipe(recipe, catalog)
+  const fit = fitChange(recipe, patch, catalog)
   if (model !== undefined && fit.model !== model)
-    throw new KernelError('invalid', `Model ${model} cannot make ${recipe.output}. Call find_models for one that can.`)
+    throw new KernelError('invalid', `Model ${model} cannot make ${fit.output}. Call find_models for one that can.`)
   return fit
 }
 
@@ -336,7 +340,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const offering = catalog()
       const placed = new Map<string, string>()
       const made = wanted.map(({ prompt, name, inputs, runsOn, ...fields }) => {
-        const recipe = fitted({ ...newRecipe(prompt), ...given(fields) }, offering, fields.model)
+        const recipe = fitted(newRecipe(prompt), given(fields), offering)
         if (runsOn) {
           offers(offering, recipe.model, runsOn)
           placed.set(recipe.model, runsOn)
@@ -418,10 +422,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const result = each(items, (id) => {
         const p = pictureOf(ctx, id)
         if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
-        const merged = { ...p.recipe, ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }
+        const patch = { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }
         // Fitted only when what it is fitted to changes, as the recipe bar does: a new description keeps every LoRA.
         const refit = [fields.model, fields.output, fields.width, fields.height].some((v) => v !== undefined)
-        const next = refit ? fitted(merged, offering, fields.model) : merged
+        const next = refit ? fitted(p.recipe, patch, offering) : { ...p.recipe, ...patch }
         if (runsOn) {
           offers(offering, next.model, runsOn)
           placed.set(next.model, runsOn)

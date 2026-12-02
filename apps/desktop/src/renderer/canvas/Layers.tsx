@@ -14,7 +14,7 @@ import { contributionId } from '@picreation/kernel/shared/appContributions'
 import {
   canMake,
   currentResult,
-  fitRecipe,
+  fitChange,
   inputEdges,
   offersFor,
   readImage,
@@ -467,7 +467,7 @@ export function useCardContent(
         <Choice
           value={recipe.model}
           options={backend.models.filter((m) => canMake(backend, m.id, recipe.output)).map((m) => ({ value: m.id, label: m.name }))}
-          onChange={(model) => set(fitRecipe({ ...recipe, model }, backend))}
+          onChange={(model) => set(fitChange(recipe, { model }, backend))}
         />
       </Field>
       <Field label="档位">
