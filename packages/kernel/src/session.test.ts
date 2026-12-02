@@ -5,10 +5,10 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { Cost, EditStepContribution, JobState, StepMade } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
 import type { RunState } from './shared/api'
 import { VIEW } from './shared/savedView'
-import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
+import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
 import type { Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
@@ -904,5 +904,92 @@ describe('Session', () => {
     const id = create(params())
     await session.flush()
     expect((await Project.open(dir, 'p', '0.1.0')).document.nodes[id]?.type).toBe(IMAGE)
+  })
+})
+
+describe('Session.fillRefs', () => {
+  const file = (name: string, sha256: string, kind: ModelEntry['kind']): ModelEntry => ({
+    id: `sha256:${sha256}`,
+    sha256,
+    path: `/models/${name}.safetensors`,
+    copies: [],
+    kind,
+    format: 'safetensors',
+    size: 1,
+    modified: 0,
+    downloaded: true,
+    source: {},
+    card: { name },
+  })
+  const downloaded = [file('base', 'b'.repeat(64), 'model'), file('ink', 'c'.repeat(64), 'lora'), file('grain', 'd'.repeat(64), 'lora')]
+  const none = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  const choice = (id: string, name: string) => ({ id, name, file: `/models/${name}.safetensors` })
+  /** What the backend offers: model `other` while it is `up`, and the downloaded files once they have `landed`. */
+  const offering = (landed: boolean, up = true): Offering => ({
+    id: 'local',
+    capabilities: ['text-to-image'],
+    ...none,
+    models: [
+      ...(up ? [{ id: 'local:other', name: 'Other', tiers: [], backend: 'local' }] : []),
+      ...(landed ? [{ ...choice('local:base', 'base'), tiers: [], backend: 'local' }] : []),
+    ],
+    backends: [{ id: 'local', offers: { ...none, loras: landed ? [choice('lora:ink', 'ink'), choice('lora:grain', 'grain')] : [] } }],
+  })
+  /** A Civitai example's models, by the names it gave them and the hashes of the files queued for them. */
+  const refs: ModelRef[] = [
+    { kind: 'model', name: 'V5.1 (VAE)', sha256: 'b'.repeat(64) },
+    { kind: 'lora', name: 'Ink Wash', sha256: 'c'.repeat(64), strength: 0.7 },
+    { kind: 'lora', name: 'Film Grain', sha256: 'd'.repeat(64), strength: 0.4 },
+  ]
+
+  it('puts the downloaded model and LoRAs in place once a backend offers them, as no step to undo', async () => {
+    const { session, create } = await open()
+    const id = create(params({ model: 'V5.1 (VAE)', refs }))
+    const history = session.history()
+    session.fillRefs(offering(false), [])
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('V5.1 (VAE)')
+    session.fillRefs(offering(true), downloaded)
+    expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({
+      model: 'local:base',
+      loras: [
+        { id: 'lora:ink', strength: 0.7 },
+        { id: 'lora:grain', strength: 0.4 },
+      ],
+      refs: [],
+    })
+    expect(session.history()).toEqual(history)
+  })
+
+  it('keeps a model picked while the files downloaded, and adds only the LoRAs the recipe lacks', async () => {
+    const { session, create } = await open()
+    const id = create(params({ model: 'V5.1 (VAE)', refs }))
+    session.execute({
+      command: 'image.setRecipe',
+      args: { id, recipe: { model: 'local:other', loras: [{ id: 'lora:ink', strength: 1 }] } },
+    })
+    session.fillRefs(offering(true), downloaded)
+    expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({
+      model: 'local:other',
+      loras: [
+        { id: 'lora:ink', strength: 1 },
+        { id: 'lora:grain', strength: 0.4 },
+      ],
+    })
+  })
+
+  it('keeps a model picked while the files downloaded once no backend offers it any more', async () => {
+    const { session, create } = await open()
+    const id = create(params({ model: 'V5.1 (VAE)', refs }))
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: 'local:other' } } })
+    session.fillRefs(offering(true), downloaded)
+    session.fillRefs(offering(true, false), downloaded)
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('local:other')
+  })
+
+  it('leaves a picture without refs as it is, though a backend offers a model of its name', async () => {
+    const { session, create } = await open()
+    const id = create(params({ model: 'base' }))
+    session.fillRefs(offering(true), downloaded)
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('base')
   })
 })

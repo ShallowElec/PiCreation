@@ -828,7 +828,8 @@ export function NodeBar({
   const blocked = p.recipe ? runBlocker(backend, p.recipe.model) : null
   const ready = p.recipe && readiness(p.recipe, backend, library, plugins, result?.made?.provenance)
   const needs = ready && 'needs' in ready ? ready.needs : []
-  // Taken when the user asks, as one step to undo: a file showing up on its own does not change the recipe.
+  // Taken when the user asks, as one step to undo; the kernel takes it on its own only when what the backends offer
+  // changes, as after a download (`Session.fillRefs`).
   const fill = ready && 'needs' in ready ? ready.fill : undefined
   const use = () => void (fill && act.setRecipe(store, id, fill))
   const go = () => {
