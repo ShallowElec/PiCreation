@@ -137,7 +137,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'sites',
     group: '生成',
     name: '网站',
-    intro: '下载模型的网站：读取受限或私有模型所用的 API 令牌，以及清除登录。令牌只发送给对应的网站。',
+    intro: '下载模型的网站：打开网站，读取受限或私有模型所用的 API 令牌，以及清除登录。令牌只发送给对应的网站。',
     Component: SitesSection,
   },
   {

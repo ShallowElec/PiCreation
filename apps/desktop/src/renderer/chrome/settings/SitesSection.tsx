@@ -1,6 +1,6 @@
 /**
- * The model sites the plugins turned on, one group each: the API token the kernel signs in to the site with, and
- * signing out of it, in the kernel and in the desktop app's window for the site.
+ * The model sites the plugins turned on, one group each: opening the site, the API token the kernel signs in to the
+ * site with, and signing out of it, in the kernel and in the desktop app's window for the site.
  */
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
@@ -10,14 +10,26 @@ import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { Empty } from '../../ui/labels'
+import { OpenSite } from '../SitesFlyout'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
 
-/** One site: its token, when its rule signs in with one, and 清除登录. */
+/**
+ * One site: 打开网站, its token when its rule signs in with one, and 清除登录. The site opens here as well as from the ✦
+ * row's 模型网站, so the tab that lists the sites by name is not a dead end.
+ */
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
   const help = site.token?.help
   return (
     <Group title={site.name}>
+      <Row
+        label="网站"
+        note={shell ? '在网站窗口中打开，模型页上可以直接下载到模型库。' : '在新标签页中打开，用浏览器扩展把模型发送到 PiCreation。'}
+      >
+        <OpenSite site={site} className="link">
+          打开网站
+        </OpenSite>
+      </Row>
       {token && (
         <CredentialRow
           c={{ ...token, title: 'API 令牌' }}
@@ -30,11 +42,14 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
           }
         />
       )}
-      <Row label="登录" note={shell ? '清除保存的 API 令牌，以及网站窗口中的登录状态、存储与缓存。' : '清除保存的 API 令牌。'}>
-        <button className="link quiet-link" onClick={() => void act.sites.clearLogin(site)}>
-          清除登录
-        </button>
-      </Row>
+      {/* In a browser a site with no token keeps no login the app could clear. */}
+      {(shell || token) && (
+        <Row label="登录" note={shell ? '清除保存的 API 令牌，以及网站窗口中的登录状态、存储与缓存。' : '清除保存的 API 令牌。'}>
+          <button className="link quiet-link" onClick={() => void act.sites.clearLogin(site)}>
+            清除登录
+          </button>
+        </Row>
+      )}
     </Group>
   )
 }
@@ -51,15 +66,13 @@ export function SitesSection({ store }: { store: Store }) {
   if (!sites) return null
   const tokenOf = ({ token }: SiteShellRule) =>
     token && plugins.find((p) => p.id === token.plugin)?.credentials.find((c) => c.key === token.credential)
-  // In a browser a site with no token keeps no login the app could clear.
-  const shown = sites.filter((site) => shell || tokenOf(site))
-  if (shown.length === 0)
+  if (sites.length === 0)
     return (
-      <Empty title="还没有模型网站" text="模型网站由插件提供，启用后可以在这里填写网站的 API 令牌。">
+      <Empty title="还没有模型网站" text="模型网站由插件提供，启用后可以在这里打开网站、填写网站的 API 令牌。">
         <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
           安装插件
         </button>
       </Empty>
     )
-  return shown.map((site) => <SiteLogin key={site.id} site={site} token={tokenOf(site)} />)
+  return sites.map((site) => <SiteLogin key={site.id} site={site} token={tokenOf(site)} />)
 }

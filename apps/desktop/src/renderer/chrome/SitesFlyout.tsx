@@ -8,7 +8,7 @@
 import type { RemoteState } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Shell } from '../../shared/shell'
 import * as act from '../actions'
 import type { Choice, Found } from '../actions/sites'
@@ -75,28 +75,41 @@ export function SiteIcons({ sites }: { sites: readonly SiteShellRule[] }) {
   return (
     <>
       <div className="sites">
-        {sites.map((site) =>
-          shell ? (
-            <button key={site.id} className="icon-button" aria-label={site.name} data-tip={site.name} onClick={() => act.sites.open(site)}>
-              <Glyph site={site} />
-            </button>
-          ) : (
-            <a
-              key={site.id}
-              className="icon-button"
-              href={site.home}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={site.name}
-              data-tip={site.name}
-            >
-              <Glyph site={site} />
-            </a>
-          ),
-        )}
+        {sites.map((site) => (
+          <OpenSite key={site.id} site={site} className="icon-button" label={site.name}>
+            <Glyph site={site} />
+          </OpenSite>
+        ))}
       </div>
       {!shell && <p className="quiet">在浏览器中打开网站，用扩展把模型发送到 PiCreation</p>}
     </>
+  )
+}
+
+/**
+ * What opens `site`: in the desktop app a button for its window, where a model page offers its files; in a browser a
+ * link to its home in a new tab, where the extension sends a model to the app.
+ */
+export function OpenSite({
+  site,
+  className,
+  label,
+  children,
+}: {
+  site: SiteShellRule
+  className: string
+  label?: string
+  children: ReactNode
+}) {
+  const named = label === undefined ? {} : { 'aria-label': label, 'data-tip': label }
+  return shell ? (
+    <button className={className} {...named} onClick={() => act.sites.open(site)}>
+      {children}
+    </button>
+  ) : (
+    <a className={className} href={site.home} target="_blank" rel="noreferrer" {...named}>
+      {children}
+    </a>
   )
 }
 
