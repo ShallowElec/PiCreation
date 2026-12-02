@@ -1,5 +1,11 @@
-import { devices, expect, test, type Locator, type Page } from '@playwright/test'
-import { makePicture, newHome, node, personToken, startKernel, TWO_RUNS } from './app'
+import { execFile, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { devices, expect, type Locator, type Page } from '@playwright/test'
+import { makePicture, newHome, node, personToken, startKernel, test, TWO_RUNS } from './app'
 
 /** The smallest PNG there is: one transparent pixel, in base64. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg=='
@@ -37,6 +43,26 @@ async function open(page: Page, { overNetwork = false } = {}): Promise<{ home: s
     },
   }
 }
+
+test('a kernel a test starts is stopped when the test times out before its own close', async () => {
+  test.skip(process.platform === 'win32', 'pgrep finds the processes')
+  // A run of Playwright's own: a timeout ends the test in the middle, and only that run's worker shows what is left.
+  const home = newHome()
+  const cli = createRequire(import.meta.url).resolve('@playwright/test/cli')
+  const config = fileURLToPath(new URL('fixtures/kernel-timeout/playwright.config.ts', import.meta.url))
+  const env = { ...process.env, KERNEL_TIMEOUT_HOME: home }
+  try {
+    const run = await promisify(execFile)(process.execPath, [cli, 'test', '--config', config], { env }).catch(
+      (error: { stdout: string }) => error,
+    )
+    expect(run.stdout).toContain('Test timeout of 1ms exceeded')
+    expect(existsSync(join(home, 'kernel-up'))).toBe(true)
+    // The command lines of the kernel and of its plugin hosts name folders in the home, which no other process does.
+    expect(spawnSync('pgrep', ['-af', home], { encoding: 'utf8' }).stdout).toBe('')
+  } finally {
+    spawnSync('pkill', ['-KILL', '-f', home])
+  }
+})
 
 test('in a browser, the page the kernel serves makes a picture where the user double-clicks and shows it', async ({ page }) => {
   const { close } = await open(page)
