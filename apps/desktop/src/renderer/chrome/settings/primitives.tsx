@@ -3,7 +3,9 @@ import type { ReactNode } from 'react'
 import type { Preferences } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { IconButton, Undo } from '../../icons'
+import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
+import { toast } from '../../toast'
 import { Card, Chip } from '../../ui/labels'
 import { SETTINGS, type SettingDef, type SettingId } from './settingsIndex'
 
@@ -161,4 +163,24 @@ export function bytes(n: number | undefined): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
   if (n >= 1e6) return `${Math.round(n / 1e6)} MB`
   return `${Math.max(1, Math.round(n / 1e3))} KB`
+}
+
+/** A port, taken on Enter or on leaving the field; one outside 1024 to 65535 goes back to `value`, with a toast. */
+export function PortInput({ value, label, onChange }: { value: number; label: string; onChange(port: number): void }) {
+  return (
+    <input
+      className="pref-input port"
+      defaultValue={value}
+      inputMode="numeric"
+      aria-label={label}
+      onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
+      onBlur={(e) => {
+        const port = Number(e.currentTarget.value.trim())
+        if (port === value) return
+        if (Number.isInteger(port) && port >= 1024 && port <= 65535) return onChange(port)
+        e.currentTarget.value = String(value)
+        toast('端口需为 1024 到 65535 之间的整数')
+      }}
+    />
+  )
 }

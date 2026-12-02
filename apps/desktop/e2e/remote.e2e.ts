@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { createServer, type AddressInfo } from 'node:net'
 import { isAbsolute } from 'node:path'
 import { expect, type Browser, type ElectronApplication, type Page } from '@playwright/test'
+import { LOCAL_PORT } from '../src/shared/shell'
 import { launch, test } from './app'
 
 // The second device is Chrome, launched once for the file by Playwright's worker-scoped `browser` (see browser.e2e.ts).
@@ -53,8 +54,8 @@ async function pairSecondBrowser(app: ElectronApplication, browser: Browser) {
   // A port of the test's own, so two workers never meet on the default one; changing it while off asks nothing.
   await answerDialogs(app, 1)
   const port = await freePort()
-  await card.getByLabel('端口').fill(String(port))
-  await card.getByLabel('端口').press('Enter')
+  await card.getByLabel('端口', { exact: true }).fill(String(port))
+  await card.getByLabel('端口', { exact: true }).press('Enter')
   const enable = card.locator('.pref', { hasText: '允许其他设备访问' })
   await enable.getByRole('switch').click()
   await expect.poll(() => asked(app)).toBe(1)
@@ -135,7 +136,26 @@ function initializeOverStdio({ command, args, env }: StdioConfig) {
   return JSON.parse(ran.stdout.split('\n')[0] ?? '') as { result?: unknown; error?: { message: string } }
 }
 
-test('an agent token made in 外部 Agent is shown once with a stdio config that reaches the kernel until it is revoked', async () => {
+type HttpConfig = { url: string; headers: Record<string, string> }
+
+/** Posts an `initialize` to an HTTP config's `/mcp`, as a client would; the status it answers. */
+async function initializeOverHttp({ url, headers }: HttpConfig) {
+  const initialize = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } },
+  }
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify(initialize),
+  })
+  await res.body?.cancel()
+  return res.status
+}
+
+test('an agent token made in 外部 Agent is shown once with configs that reach the kernel on its fixed port until it is revoked', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -150,10 +170,18 @@ test('an agent token made in 外部 Agent is shown once with a stdio config that
 
     await answerDialogs(app, 0)
     await card.getByRole('button', { name: '创建令牌' }).click()
-    const stdio = card.locator('.pref', { hasText: 'stdio 配置' }).locator('.mcp-config')
-    const config = (JSON.parse((await stdio.textContent()) ?? '') as { mcpServers: { picreation: StdioConfig } }).mcpServers.picreation
-    expect([config.command, config.args[0], config.args[3]].every((path) => path !== undefined && isAbsolute(path))).toBe(true)
-    expect(initializeOverStdio(config).result).toBeDefined()
+    const shown = async <T>(client: string, label: string) => {
+      await card.getByRole('radio', { name: client }).click()
+      const text = await card.locator('.pref', { hasText: label }).locator('.mcp-config').textContent()
+      return (JSON.parse(text ?? '') as { mcpServers: { picreation: T } }).mcpServers.picreation
+    }
+    const http = await shown<HttpConfig>('Cursor', 'Cursor 配置')
+    // The shell asks for its fixed port, and takes the next free one while another app, or another worker, holds it.
+    expect(Number(new URL(http.url).port)).toBeGreaterThanOrEqual(LOCAL_PORT)
+    expect(await initializeOverHttp(http)).toBe(200)
+    const stdio = await shown<StdioConfig>('高级', 'stdio 配置')
+    expect([stdio.command, stdio.args[0], stdio.args[3]].every((path) => path !== undefined && isAbsolute(path))).toBe(true)
+    expect(initializeOverStdio(stdio).result).toBeDefined()
 
     await card.getByRole('button', { name: '完成' }).click()
     await expect(card.locator('.mcp-config')).toHaveCount(0)
@@ -161,7 +189,8 @@ test('an agent token made in 外部 Agent is shown once with a stdio config that
     await expect(agent.locator('.ui-chip', { hasText: '可以修改' })).toBeVisible()
     await agent.getByRole('button', { name: '撤销' }).click()
     await expect(agent).toHaveCount(0)
-    expect(initializeOverStdio(config).error?.message).toContain('401')
+    expect(initializeOverStdio(stdio).error?.message).toContain('401')
+    expect(await initializeOverHttp(http)).toBe(401)
   } finally {
     await app.close()
   }

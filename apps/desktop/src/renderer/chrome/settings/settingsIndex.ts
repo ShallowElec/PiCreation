@@ -231,7 +231,7 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
   plugins: ['安装', '停用'],
   'external-agents': ['MCP', '令牌', 'SKILL.md'],
-  general: ['远程访问', '配对码', '手机', '版本', '关于', '存储'],
+  general: ['远程访问', '配对码', '手机', '版本', '关于', '存储', '本机连接', '端口', '浏览器扩展'],
   keys: ['快捷键', '按键', '键盘'],
 }
 

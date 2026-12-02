@@ -53,7 +53,7 @@ const hostsOf = (site: Site) => site.hosts.join('、')
 
 /**
  * Pairing again on a refused token; any other failure shown, in the offer's place when there is one, with a way to
- * pair again, since the kernel may have moved: the app's takes a new port at each launch unless remote access is on.
+ * pair again, since the kernel may have moved: the app's listens on the next free port when its own was taken.
  * The kept pairing stays until a new one is made.
  */
 async function shown(paired: Pairing, work: () => Promise<View>, offer?: OfferView): Promise<View> {

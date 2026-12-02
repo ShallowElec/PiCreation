@@ -60,8 +60,12 @@ function widens(now: RemoteSettings, next: RemoteSettings): boolean {
 const where = ({ host, port }: RemoteSettings) =>
   host === '0.0.0.0' || host === '::' ? `这台电脑所有网络地址的 ${port} 端口` : `${host} 的 ${port} 端口`
 
-/** The shell's `security` calls, answered through `admin`; the native dialogs belong to `window` while it is open. */
-export function security(admin: Admin, window: () => BrowserWindow | null): Shell['security'] {
+/**
+ * The shell's `security` calls, answered through `admin`; the native dialogs belong to `window` while it is open. With
+ * `appImage`, the file the app runs from, an agent's stdio config runs that file's `mcp`, as the kernel's own Node and
+ * file are inside a mount whose path changes at every launch.
+ */
+export function security(admin: Admin, window: () => BrowserWindow | null, appImage?: string): Shell['security'] {
   const confirm = async (message: string, detail: string) => {
     const box: MessageBoxOptions = { type: 'warning', message, detail, buttons: ['允许', '取消'], defaultId: 1, cancelId: 1, noLink: true }
     const parent = window()
@@ -122,7 +126,7 @@ export function security(admin: Admin, window: () => BrowserWindow | null): Shel
       if (!(await confirm('创建 Agent 令牌？', detail))) return null
       // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
       const { token, mcp } = await admin('tokens.create', request)
-      return { token, ...(mcp && { mcp }) }
+      return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }
     },
   }
 }

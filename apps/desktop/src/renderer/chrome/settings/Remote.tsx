@@ -11,13 +11,11 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Close, IconButton } from '../../icons'
-import { isEnter } from '../../keys'
 import { pickPath, shell } from '../../shell'
-import { toast } from '../../toast'
 import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Switch } from '../../ui/inputs'
-import { Foot, Group, Row } from './primitives'
+import { Foot, Group, PortInput, Row } from './primitives'
 
 type Security = Shell['security']
 
@@ -107,21 +105,7 @@ function RemoteSettings({ security }: { security: Security }) {
           <Switch checked={state.enabled} label="允许其他设备访问" onChange={(enabled) => change({ enabled })} />
         </Row>
         <Row label="端口" note="1024 到 65535 之间。">
-          <input
-            className="pref-input remote-port"
-            key={answers}
-            defaultValue={state.port}
-            inputMode="numeric"
-            aria-label="端口"
-            onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
-            onBlur={(e) => {
-              const port = Number(e.currentTarget.value.trim())
-              if (port === state.port) return
-              if (Number.isInteger(port) && port >= 1024 && port <= 65535) return change({ port })
-              e.currentTarget.value = String(state.port)
-              toast('端口需为 1024 到 65535 之间的整数')
-            }}
-          />
+          <PortInput key={answers} value={state.port} label="端口" onChange={(port) => change({ port })} />
         </Row>
         <Row
           label="证书"

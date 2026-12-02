@@ -17,7 +17,7 @@ import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { toast } from '../../toast'
 import { Chip } from '../../ui/labels'
-import { httpConfig, stdioConfig } from './mcpConfig'
+import { mcpConfig, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
 import { When } from './Remote'
 
@@ -100,8 +100,10 @@ function FromTheCommandLine() {
         <code>
           picreation-kernel tokens create --data &lt;数据文件夹&gt; --name &lt;名字&gt; --kind agent --scopes view,edit --expires never
         </code>
-        。只看用 <code>--scopes view</code>；可以花钱用 <code>--scopes view,edit,run</code>，可加 <code>--allowance 5CNY</code>。客户端运行{' '}
-        <code>picreation-kernel mcp --data &lt;数据文件夹&gt;</code> 连接，令牌放在环境变量 <code>PICREATION_MCP_TOKEN</code> 中。
+        。只看用 <code>--scopes view</code>；可以花钱用 <code>--scopes view,edit,run</code>，可加 <code>--allowance 5CNY</code>
+        。客户端在那台电脑上用 HTTP 连接内核的 <code>/mcp</code>，请求头带 <code>Authorization: Bearer &lt;令牌&gt;</code>
+        ；只能启动程序的客户端运行 <code>picreation-kernel mcp --data &lt;数据文件夹&gt;</code>，令牌放在环境变量{' '}
+        <code>PICREATION_MCP_TOKEN</code> 中。
       </p>
     </Group>
   )
@@ -180,23 +182,36 @@ function NewToken({ security, made }: { security: Shell['security']; made(): voi
   )
 }
 
-/** The token just made, shown this once, and the client configs that carry it. */
+/** Each client's config, in the form it reads; stdio last, for clients that only start programs. */
+const CLIENTS = [
+  { value: 'claude-code', label: 'Claude Code', config: 'Claude Code 命令', note: '在终端运行这条命令，所有项目都能使用。' },
+  { value: 'cursor', label: 'Cursor', config: 'Cursor 配置', note: '合并进 ~/.cursor/mcp.json。' },
+  { value: 'codex', label: 'Codex', config: 'Codex 配置', note: '加入 ~/.codex/config.toml。' },
+  {
+    value: 'stdio',
+    label: '高级',
+    config: 'stdio 配置',
+    note: '适用于只能启动程序的客户端：客户端启动 PiCreation 的连接程序，由它转发到内核。没有移进「应用程序」文件夹的 macOS 应用每次打开时路径都会变，这份配置随之失效。',
+  },
+] as const satisfies readonly { value: McpClient; label: string; config: string; note: string }[]
+
+type Client = (typeof CLIENTS)[number]
+
+/** The token just made, shown this once, and the config that carries it for the client picked. */
 function Created({ name, token, mcp, onDone }: { name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
+  const [client, setClient] = useState<Client>(CLIENTS[0])
   return (
     <Group title={`「${name}」的令牌`} note="令牌只显示这一次，点完成或离开这一页后无法再查看；遗失后撤销它，再新建一个。">
       <Copyable label="令牌" text={token} />
       {mcp && (
         <>
-          <Copyable
-            label="stdio 配置"
-            note="推荐。客户端自己启动 PiCreation 的连接程序，内核换了端口也能连上；使用时 PiCreation 需要在运行。Linux 的 AppImage 和没有移进「应用程序」文件夹的 macOS 应用，每次打开时路径都会变，应用重新打开后这份配置会失效。"
-            text={stdioConfig(mcp, token)}
-          />
-          <Copyable
-            label="HTTP 配置"
-            note="适用于直接连接 HTTP 的客户端。应用每次打开时端口都会变，变了之后要改配置里的 url。"
-            text={httpConfig(mcp, token)}
-          />
+          <Row
+            label="客户端"
+            note="客户端连接这台电脑上 PiCreation 的固定端口，使用时 PiCreation 需要在运行。端口在「通用 › 本机连接」里设置。"
+          >
+            <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
+          </Row>
+          <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />
         </>
       )}
       <Row label="已复制到客户端" note="点完成后，令牌不再显示。">

@@ -66,6 +66,11 @@ export interface ServeOptions {
   host: string
   /** 0 picks a free port. */
   port: number
+  /**
+   * When `port` is taken, listen on the next free one above it rather than fail, so a shell that starts its kernel on
+   * a fixed port still starts while something else holds it.
+   */
+  nextFree?: boolean
   /** The secret the admin channel takes; without it there is no admin channel. */
   adminSecret?: string
   /** The built web UI; without it only the API is served. */
@@ -80,6 +85,9 @@ export interface Server {
   url: string
   close(): Promise<void>
 }
+
+/** How many ports above a taken one `nextFree` tries; a run of taken ports that long means something else is wrong. */
+const NEXT_FREE_TRIES = 100
 
 /** Pictures are content-addressed, so a browser may keep them for good. */
 const IMMUTABLE = 'private, max-age=31536000, immutable'
@@ -368,7 +376,7 @@ function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: string)
   }
 }
 
-export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, tls }: ServeOptions): Promise<Server> {
+export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret, webRoot, tls }: ServeOptions): Promise<Server> {
   // First, so a certificate that does not load stops the server before anything else is set up, with OpenSSL's reason.
   const secure = tls && createSecureServer(await readTls(tls))
   const server = secure || createServer()
@@ -763,11 +771,18 @@ export async function serve(kernel: Kernel, { host, port, adminSecret, webRoot, 
       stopRevoke()
       reject(error)
     }
-    server.once('error', failed)
-    server.listen(port, host, () => {
-      server.off('error', failed)
+    let tried = port
+    const taken = (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EADDRINUSE' || !nextFree || tried >= Math.min(port + NEXT_FREE_TRIES, 65535)) return failed(error)
+      server.once('error', taken)
+      server.listen(++tried, host)
+    }
+    server.once('error', taken)
+    server.once('listening', () => {
+      server.off('error', taken)
       resolve()
     })
+    server.listen(port, host)
   })
   const stopRenewing = secure ? renewTls(secure, tls, (message) => kernel.log('error', message)) : () => undefined
   const bound = (server.address() as AddressInfo).port
