@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { currentOf, leave, next, openReview, pick, picksOf, prev, toggleGrid, toggleLikedOnly, type Review, type Stacks } from './review'
+import {
+  currentOf,
+  leave,
+  next,
+  openReview,
+  pick,
+  picksOf,
+  prev,
+  show,
+  stepStrip,
+  stripTravel,
+  toggleGrid,
+  toggleLikedOnly,
+  type Review,
+  type ReviewItem,
+  type Stacks,
+  type Strip,
+} from './review'
 
 /** Pictures by id, each its results' liked marks and its current result. */
 const stacksOf =
@@ -49,6 +66,85 @@ describe('stepping', () => {
 
   it('does not move while flying back', () => {
     expect(shownAt(next(leave(opened(FOUR)), FOUR), FOUR)).toBe(0)
+  })
+
+  it.each([
+    ['→ from the last', 3, next, 1],
+    ['← from the first', 0, prev, -1],
+    ['→ in the middle', 1, next, 1],
+    ['← in the middle', 2, prev, -1],
+  ] as const)('a step %s goes the way its key points, from the result shown', (_, from, move, toward) => {
+    expect(move({ ...opened(FOUR), index: from }, FOUR).stepped).toEqual({ from: { node: 'a', result: from }, toward })
+  })
+
+  it.each([
+    ['the grid', (r: Review) => toggleGrid(r)],
+    ['liked only', (r: Review) => toggleLikedOnly(r, FOUR)],
+    ['a result chosen', (r: Review) => show(r, FOUR, { node: 'a', result: 3 })],
+  ])('%s keeps the last step, so only a step slides the strip', (_, change) => {
+    const stepped = next(opened(FOUR), FOUR)
+    expect(change(stepped).stepped).toBe(stepped.stepped)
+  })
+
+  it('a step in the grid moves only the highlight, so closing the grid slides no strip for it', () => {
+    const grid = toggleGrid(next(opened(FOUR), FOUR))
+    const stepped = next(grid, FOUR)
+    expect(shownAt(stepped, FOUR)).toBe(2)
+    expect(toggleGrid(stepped).stepped).toBe(grid.stepped)
+  })
+})
+
+describe('stepStrip', () => {
+  const WIDTH = 1000
+  // Results laid out alike in the window's middle, but for a narrow second one.
+  const laid = (i: ReviewItem) => (i.result === 1 ? { x: 450, w: 100 } : { x: 300, w: 400 })
+  const drawn = (strip: Strip, slid: number) =>
+    new Map([strip.shown, ...strip.trail].map((e) => [e.key, { x: laid(e.item).x + e.offset + slid, w: laid(e.item).w }]))
+  const past = ({ x, w }: { x: number; w: number }) => x + w <= 0 || x >= WIDTH
+
+  it.each([
+    ['→ → through four', 4, [1, 1]],
+    ['→ ← back through four', 4, [1, -1]],
+    ['← ← through four', 4, [-1, -1]],
+    ['→ → round two', 2, [1, 1]],
+    ['→ → → round two', 2, [1, 1, 1]],
+  ] as const)(
+    '%s, each step taken halfway through the last, moves nothing that shows, and leaves only the result shown in the window',
+    (_, count, steps) => {
+      let strip: Strip = { shown: { key: 'a:0', item: { node: 'a', result: 0 }, offset: 0 }, trail: [] }
+      let slid = 0
+      for (const toward of steps) {
+        const to = { node: 'a', result: (strip.shown.item.result + toward + count) % count }
+        const before = drawn(strip, slid)
+        const next = stepStrip(strip, to, toward, laid, WIDTH)
+        const after = drawn(next, slid - next.shift)
+        for (const [key, at] of before) expect(after.get(key)).toEqual(at)
+        const coming = after.get(next.shown.key)!
+        expect(Math.sign(coming.x - laid(to).x)).toBe(toward)
+        // It comes from where it shows already, else from past the edge the key points to.
+        expect(before.has(next.shown.key) || (toward > 0 ? coming.x >= WIDTH : coming.x + coming.w <= 0)).toBe(true)
+        const settled = drawn(next, 0)
+        expect(next.trail.every((e) => past(settled.get(e.key)!))).toBe(true)
+        strip = next
+        slid = (slid - next.shift) / 2
+      }
+    },
+  )
+})
+
+describe('stripTravel', () => {
+  const WIDTH = 1000
+  it.each([
+    ['→ between pictures alike', 1, { x: 300, w: 400 }, { x: 300, w: 400 }],
+    ['← between pictures alike', -1, { x: 300, w: 400 }, { x: 300, w: 400 }],
+    ['→ from a wide picture to a narrow one', 1, { x: 100, w: 800 }, { x: 450, w: 100 }],
+    ['← from a narrow picture to a wide one', -1, { x: 450, w: 100 }, { x: 100, w: 800 }],
+  ] as const)('%s: the next comes in from past the edge the key points to as the one shown goes past the other', (_, toward, from, to) => {
+    const travel = stripTravel(toward, from, to, WIDTH)
+    // How far past the window's edges the result stepped to starts and the one left ends; both at least on the edge.
+    const past = toward > 0 ? [to.x + travel - WIDTH, -(from.x + from.w - travel)] : [-(to.x + to.w - travel), from.x + travel - WIDTH]
+    expect(Math.min(...past)).toBeGreaterThanOrEqual(0)
+    expect(past).toContain(0)
   })
 })
 
