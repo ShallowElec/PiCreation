@@ -18,7 +18,11 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const NAMES = { backends: new Map([['comfyui', 'ComfyUI']]), families: familyNames([]) }
+/** A family `id` named `name` that a plugin, turned on or not, contributes. */
+const family = (id: string, name: string, enabled = true) =>
+  ({ plugin: 'p', version: '1', enabled, builtIn: false, kind: 'modelFamilies', id, data: { name, kind: 'image' } }) as Contribution
+
+const NAMES = { backends: new Map([['comfyui', 'ComfyUI']]), families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]) }
 
 const model = (patch: Partial<LibraryModel>): LibraryModel => ({
   id: 'm',
@@ -75,11 +79,9 @@ it('a card shows a non-commercial licence before its family and what it can make
   expect(html.indexOf('非商用许可')).toBeLessThan(html.indexOf('Flux'))
 })
 
-it('names the library’s own families and those of the plugins turned on', () => {
-  const family = (id: string, name: string, enabled: boolean) =>
-    ({ plugin: 'p', version: '1', enabled, builtIn: false, kind: 'modelFamilies', id, data: { name, kind: 'video' } }) as Contribution
-  const names = familyNames([family('ltx2', 'LTX-2', true), family('mochi', 'Mochi', false)])
-  expect([names.get('sdxl'), names.get('ltx2'), names.get('mochi')]).toEqual(['SDXL', 'LTX-2', undefined])
+it('names the text encoders the library names and the families of the plugins turned on, and no other family', () => {
+  const names = familyNames([family('ltx2', 'LTX-2'), family('mochi', 'Mochi', false)])
+  expect([names.get('clip'), names.get('ltx2'), names.get('mochi'), names.get('sdxl')]).toEqual(['CLIP', 'LTX-2', undefined, undefined])
 })
 
 const PAGE: ModelsPage = {

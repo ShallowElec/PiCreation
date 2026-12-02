@@ -26,7 +26,7 @@ import {
   type ModelType,
 } from './shared/models'
 import { KernelError } from './shared/rpc'
-import { findToolFolders, usualPlaces } from './toolFolders'
+import { findToolFolders, folderKinds, usualPlaces } from './toolFolders'
 
 /** What plugins say of a file or folder, as `register` and a download's `model` take it. */
 export const toldSchema = z.object({ kind: kindSchema.optional(), architecture: z.string().min(1).optional(), card: cardSchema.optional() })
@@ -89,6 +89,8 @@ interface Saved {
   hidden: string[]
   /** The families `known` was worked out with, as a hash; with other families, folders and safetensors are read again. */
   families?: string
+  /** The tools' folders of a kind `known` was worked out with, as a hash; with others, files of no family are read again. */
+  folderKinds?: string
 }
 
 /** A file or folder model a scan came across. */
@@ -632,13 +634,13 @@ export class ModelLibrary {
     this.#emit()
     // One list for the whole scan, though the index may change under it.
     const order = this.#families
+    const folders = folderKinds(this.#declared)
     // What is asked to be read again while this scan runs may be what it already passed, so it is left to the next.
     const reread = this.#reread
     this.#reread = new Set()
     try {
       if (tools) {
-        const { places, profiles } = usualPlaces()
-        this.#found = await findToolFolders(places, profiles, this.#declared)
+        this.#found = await findToolFolders(usualPlaces(), this.#declared)
       }
       const seen: Seen[] = []
       const hidden = new Set(this.#saved.hidden)
@@ -657,12 +659,21 @@ export class ModelLibrary {
         else if (MODEL_FORMATS[extname(root.path).toLowerCase()])
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
-      // A family added or gone, with a new version of the app or a plugin turned on or off, may name them otherwise.
-      const families = createHash('sha256').update(JSON.stringify(order)).digest('hex')
+      // A family or a tool's folder of a kind added or gone, with a plugin turned on or off or of a new version, may
+      // name them otherwise: the families any folder or safetensors file; the folders only a file the families leave
+      // without a family, as a file whose header names one is never told by its folder.
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+      const families = hash(order)
       if (this.#saved.families !== families) {
         for (const [path, kept] of Object.entries(this.#saved.known))
           if (kept.format === 'folder' || kept.format === 'safetensors') reread.add(path)
         this.#saved.families = families
+      }
+      const kinds = hash([...folders])
+      if (this.#saved.folderKinds !== kinds) {
+        for (const [path, kept] of Object.entries(this.#saved.known))
+          if (kept.format !== 'folder' && kept.architecture === undefined) reread.add(path)
+        this.#saved.folderKinds = kinds
       }
       const known: Record<string, Known> = {}
       for (const s of seen) {
@@ -672,7 +683,7 @@ export class ModelLibrary {
           known[s.path] = kept
           continue
         }
-        const what = s.folder ? await this.#folderKind(s.path, order) : await classifyFile(s.path, this.#rules, order)
+        const what = s.folder ? await this.#folderKind(s.path, order) : await classifyFile(s.path, this.#rules, order, folders)
         if (!what) continue
         const sha256 = (same ? kept.sha256 : undefined) ?? this.#hashes.get(s.path)
         const added = kept?.added ?? Date.now()

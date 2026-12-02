@@ -13,7 +13,6 @@ import type {
   ProcessService,
   Supervised,
 } from '@picreation/plugin-api'
-import { APP_MANIFEST } from './appManifest'
 import { type Classified, classifyFile, familyOrder } from './classify'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
@@ -124,8 +123,8 @@ export function localGpu(devices: GpuDevice[] = []): LocalGpu {
 
 /**
  * What the model library makes of the model file at `path` with a plugin's classifier `rules` and the model `families`
- * its manifest contributes, tried after the app's own as the library tries them; null when it lists no such file.
+ * contributed, in the order given; null when it lists no such file. A file it does not open is named by no tool folder.
  */
 export function classifyModel(path: string, rules: ClassifierRule[], families: ModelFamily[] = []): Promise<Classified | null> {
-  return classifyFile(path, rules, familyOrder([...(APP_MANIFEST.contributes?.modelFamilies ?? []), ...families]))
+  return classifyFile(path, rules, familyOrder(families), new Map())
 }
