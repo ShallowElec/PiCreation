@@ -3,7 +3,7 @@
  * the one shown comes up from below and one before it from above, while a view deeper in, such as a plugin's own page
  * under 插件's list, comes in from the right and goes back out that way. Without motion the next view simply shows.
  */
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { duration } from '../motion'
 
 /** How long, in ms, the slide from one view to another takes: a camera move down, up or across the place. */
@@ -42,6 +42,16 @@ export function Slide({
       setLeaving({ view: shown, across, toward: (across ? to.depth > from.depth : to.order > from.order) ? 1 : -1 })
     }
   }
+  // The view leaving goes out from where it shows, though the place scrolls to the next view's top as the slide begins
+  // (Stage.tsx, whose effects run after this one): once they have, the view is moved back as far as the scroll took it.
+  const out = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const page = out.current
+    if (!page) return
+    page.style.top = ''
+    const shows = page.getBoundingClientRect().top
+    queueMicrotask(() => (page.style.top = `${shows - page.getBoundingClientRect().top}px`))
+  }, [leaving])
   const slide = leaving ? (leaving.across ? ' sliding across' : ' sliding') : ''
   return (
     <div
@@ -52,6 +62,7 @@ export function Slide({
       {leaving && (
         <div
           key={leaving.view}
+          ref={out}
           className="place-page leaving"
           inert
           onAnimationEnd={(e) => {

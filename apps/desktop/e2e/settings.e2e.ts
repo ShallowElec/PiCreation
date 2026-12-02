@@ -108,6 +108,47 @@ test('a setting found by search is changed in its row, and keeps its value and i
   }
 })
 
+/** Settings opened in a window too short for a section of nine rows, so the last of them starts below the fold. */
+async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
+  const window = await app.firstWindow()
+  await window.locator('.canvas').waitFor()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
+  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '设置', exact: true }).click()
+  return window.getByRole('region', { name: '设置' })
+}
+
+test('a section scrolled down slides out from where it shows when another is chosen', async () => {
+  const app = await launch()
+  try {
+    const place = await shortSettings(app)
+    await place.locator('.place-nav-group').getByRole('button', { name: '外观与动画', exact: true }).click()
+    const row = place.locator('.pref[data-setting="still.sparkle"]')
+    await expect(row).toBeVisible()
+    await expect(place.locator('.place-page.leaving')).toHaveCount(0)
+    const scrolled = await place.evaluate((el) => {
+      el.scrollTo({ top: el.scrollHeight })
+      return el.scrollTop
+    })
+    expect(scrolled).toBeGreaterThan(100)
+    // How far the row is from where it showed on the first frame of the slide, but for the slide's own move.
+    const moved = await row.evaluate(async (el) => {
+      const before = el.getBoundingClientRect().top
+      const button = [...document.querySelectorAll<HTMLElement>('.place-nav-group button')].find((b) => b.textContent === '通用')
+      button?.click()
+      await new Promise(requestAnimationFrame)
+      const page = el.closest('.place-page')
+      const translate = page ? getComputedStyle(page).translate : 'none'
+      const slid = translate === 'none' ? 0 : parseFloat(translate.split(' ')[1] ?? '0')
+      return { leaving: !!page?.classList.contains('leaving'), by: el.getBoundingClientRect().top - slid - before }
+    })
+    expect(moved.leaving).toBe(true)
+    expect(Math.abs(moved.by)).toBeLessThan(2)
+  } finally {
+    await app.close()
+  }
+})
+
 test('an engine’s card opens its log, and a platform’s card takes a key once the platform does', async () => {
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {
