@@ -19,6 +19,7 @@ import {
   type ModelsPage,
   type ModelSearch,
   type ModelUpdate,
+  entryOf,
   listedCloudModels,
 } from './shared/models'
 
@@ -47,9 +48,10 @@ const marked = ({ favourite, used, added, type }: About) => ({
 
 export function libraryModels(h: Holdings): LibraryModel[] {
   const { info } = h
-  const offering = (id: string, locations: string[]) => {
-    const has = (c: Choice) => c.file !== undefined && locations.includes(c.file)
-    // A backend's model is listed by the entry of its file, whether the backend names its path or only its name.
+  const offering = (id: string) => {
+    // A backend's model is listed by the entry of its file, whether the backend names its path or only its name; an
+    // add-on may still go by the backend's own id, with the path or the name of its file beside it.
+    const has = (c: Choice) => c.id === id || entryOf(c, h.entries)?.id === id
     const models = info.models.filter((m) => m.id === id)
     const withAddOns = info.backends.filter((b) => [...b.offers.loras, ...b.offers.vaes, ...b.offers.controls].some(has))
     return {
@@ -77,7 +79,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     const about = h.about(entry.id)
     const locations = [entry.path, ...entry.copies]
     const download = locations.map((l) => downloading.get(l)).find((d) => d !== undefined)
-    const offered = offering(entry.id, locations)
+    const offered = offering(entry.id)
     // What a file holds says nothing once the person called it a LoRA or a ControlNet.
     const lacks = entry.kind === 'model' || entry.kind === 'video' ? (about.lacks ?? []) : []
     const missing = lacks.filter((p) => !holds(p, entry.architecture)).map((kind) => ({ kind, offers: offers(kind, offered.runsOn) }))

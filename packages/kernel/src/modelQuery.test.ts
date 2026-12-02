@@ -86,4 +86,14 @@ describe('libraryModels', () => {
     })
     expect(libraryModels({ ...lacking, entries: [{ ...flux, kind: 'lora' }] })[0]).toMatchObject({ state: 'ready' })
   })
+
+  it.each([
+    ['its entry', { id: lora.id }],
+    ['its own id and the path of its file', { id: 'film', file: lora.path }],
+    ['its own id and only the name of its file', { id: 'film', fileName: 'film.safetensors' }],
+  ])('lists a backend that offers a LoRA by %s as one it runs on', (_, named) => {
+    const comfy = { ...backend('comfy'), offers: { ...backend('comfy').offers, loras: [{ ...named, name: 'Film' }] } }
+    const offering: Holdings = { ...holdings, info: { ...holdings.info, models: [], backends: [comfy] }, incoming: [], updates: {} }
+    expect(libraryModels(offering).find((m) => m.id === lora.id)?.runsOn).toEqual(['comfy'])
+  })
 })
