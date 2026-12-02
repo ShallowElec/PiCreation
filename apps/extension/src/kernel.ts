@@ -45,6 +45,8 @@ function kernelOrigin(address: string): string {
   return url.origin
 }
 
+export const UNREACHABLE = '请确认 PiCreation 已打开；它的端口被占用时会改用别的端口，这时按应用「连接浏览器扩展」里的新地址重新配对'
+
 /** The name the app lists the extension under among the paired devices. */
 const deviceName = () =>
   /\bFirefox\//.test(navigator.userAgent) ? 'Firefox 扩展' : /\bEdg\//.test(navigator.userAgent) ? 'Edge 扩展' : 'Chrome 扩展'
@@ -61,7 +63,10 @@ async function post(origin: string, path: string, body: unknown, token?: string)
       body: JSON.stringify(body),
     })
   } catch (error) {
-    throw new Error(`连不上 ${origin}：${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    // The app's kernel keeps its port across launches, so the usual reasons are that it is closed or that its port was
+    // taken at this launch and it listens on the next free one.
+    const why = error instanceof Error ? error.message : String(error)
+    throw new Error(`连不上 ${origin}（${why}）。${UNREACHABLE}`, { cause: error })
   }
   if (response.status === 401 && token) throw new Unpaired(origin)
   let answer: unknown

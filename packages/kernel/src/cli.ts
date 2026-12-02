@@ -4,8 +4,8 @@
  * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel. `picreation-kernel mcp` is an external agent's MCP
  * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`).
  *
- * `--host` and `--port` are where the kernel always listens; turning on remote access through the admin channel adds a
- * second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
+ * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
+ * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
@@ -34,7 +34,7 @@ export type KernelReport =
 /** What a shell tells the kernel it started. */
 export type ShellMessage = { type: 'shutdown' }
 
-const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
+const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
@@ -81,6 +81,7 @@ const { values } = parseArgs({
   options: {
     host: { type: 'string', default: '127.0.0.1' },
     port: { type: 'string', default: '0' },
+    'next-free-port': { type: 'boolean', default: false },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -140,11 +141,12 @@ try {
       serve(served, { host, port, ...(remoteTls ? { tls: remoteTls } : {}), ...(values.web ? { webRoot: resolve(values.web) } : {}) }),
     // Asked for by the admin channel, which `server` below serves, so it listens by then. This process's own Node and
     // file, both absolute, run the stdio proxy whatever started the kernel, a shell or a person at a terminal.
-    mcpLaunch: () => ({ url: mcpUrl(server), node: process.execPath, cli: fileURLToPath(import.meta.url), dataDir }),
+    mcpLaunch: () => ({ url: mcpUrl(server), command: process.execPath, args: [fileURLToPath(import.meta.url)], dataDir }),
   })
   server = await serve(kernel, {
     host: values.host,
     port: Number(values.port),
+    nextFree: values['next-free-port'],
     adminSecret: secret,
     ...(tls ? { tls } : {}),
     ...(values.web ? { webRoot: resolve(values.web) } : {}),

@@ -2,7 +2,7 @@ import { dialog } from 'electron'
 import type { RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
-import { security } from './remote'
+import { ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
 
@@ -12,7 +12,12 @@ const ON: RemoteState = { ...OFF, enabled: true, urls: ['http://192.168.1.5:4760
 const TLS = { cert: '/c.pem', key: '/k.pem' }
 const ALLOW = { response: 0, checkboxChecked: false }
 const CANCEL = { response: 1, checkboxChecked: false }
-const LAUNCH = { url: 'http://127.0.0.1:47600/mcp', node: '/opt/node/bin/node', cli: '/opt/kernel/dist/cli.js', dataDir: '/home/a/data' }
+const LAUNCH = {
+  url: 'http://127.0.0.1:47620/mcp',
+  command: '/opt/node/bin/node',
+  args: ['/opt/kernel/dist/cli.js'],
+  dataDir: '/home/a/data',
+}
 
 /** What the dialog at `call` described. */
 const shown = (call = 0) => (ask.mock.calls[call]?.[0] as { detail: string }).detail
@@ -21,7 +26,7 @@ const shown = (call = 0) => (ask.mock.calls[call]?.[0] as { detail: string }).de
  * The calls with an admin channel whose remote access starts as `served`, and every admin call they made but the reads.
  * `remote.set` merges its settings in, as the kernel does.
  */
-function calls(served: RemoteState) {
+function calls(served: RemoteState, appImage?: string) {
   let state = served
   const made: unknown[][] = []
   const admin = vi.fn((name: string, ...args: unknown[]) => {
@@ -32,7 +37,7 @@ function calls(served: RemoteState) {
       name === 'tokens.create' ? { principal: {}, token: 'pc_a_b', mcp: LAUNCH } : { code: '123456', expiresAt: 1, urls: [] },
     )
   })
-  return { access: security(admin as never, () => null), made }
+  return { access: security(admin as never, () => null, appImage), made }
 }
 
 beforeEach(() => ask.mockReset())
@@ -132,11 +137,32 @@ it('once allowed, asks the kernel for a code that lasts the days given', async (
   expect(made).toEqual([['pair.start', { role: 'editor', ttlMs: 7 * 24 * 60 * 60 * 1000 }]])
 })
 
-it('once allowed, hands the page the agent token and how its MCP client reaches the kernel, and not the principal', async () => {
-  ask.mockResolvedValue(ALLOW)
-  const { access } = calls(OFF)
-  expect(await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })).toEqual({
-    token: 'pc_a_b',
-    mcp: LAUNCH,
-  })
+it.each([
+  ['the kernel’s Node and file', undefined, LAUNCH],
+  ['an AppImage’s own file', '/home/a/PiCreation.AppImage', { ...LAUNCH, command: '/home/a/PiCreation.AppImage', args: [] }],
+])(
+  'once allowed, hands the page the agent token and how its MCP client reaches the kernel, running %s, and not the principal',
+  async (_, appImage, mcp) => {
+    ask.mockResolvedValue(ALLOW)
+    const { access } = calls(OFF, appImage)
+    expect(await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })).toEqual({ token: 'pc_a_b', mcp })
+  },
+)
+
+it.each([
+  [
+    'its own',
+    { APPIMAGE: '/home/a/PiCreation.AppImage', APPDIR: '/tmp/.mount_PiCreaB' },
+    '/tmp/.mount_PiCreaB/picreation',
+    '/home/a/PiCreation.AppImage',
+  ],
+  [
+    'none, when started from another AppImage’s terminal',
+    { APPIMAGE: '/opt/Cursor.AppImage', APPDIR: '/tmp/.mount_CursorX' },
+    '/usr/lib/picreation/picreation',
+    undefined,
+  ],
+  ['none, outside any AppImage', {}, '/usr/lib/picreation/picreation', undefined],
+])('takes as the AppImage the app runs from %s', (_, env, execPath, image) => {
+  expect(ownAppImage(env, execPath)).toBe(image)
 })

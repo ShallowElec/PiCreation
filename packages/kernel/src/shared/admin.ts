@@ -23,14 +23,13 @@ export const tokenRequestSchema = z
 export type TokenRequest = z.output<typeof tokenRequestSchema>
 
 /**
- * How an MCP client reaches the kernel, every path absolute: over HTTP at `url`, which moves when the kernel starts
- * again on another port, or over stdio by running `<node> <cli> mcp --data <dataDir>`, which finds the kernel in its
- * data folder wherever it listens.
+ * How an MCP client reaches the kernel, every path absolute: over HTTP at `url`, or over stdio by running `command`
+ * with `args`, then `mcp --data <dataDir>`, which finds the kernel in its data folder wherever it listens.
  */
 export interface McpLaunch {
   url: string
-  node: string
-  cli: string
+  command: string
+  args: string[]
   dataDir: string
 }
 

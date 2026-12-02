@@ -29,6 +29,23 @@ export type UpdatePreferences = Pick<Preferences, 'updateChannel' | 'autoUpdate'
  */
 export type PairRequest = ({ role: 'editor' | 'viewer' } | { scopes: Scope[] }) & { ttlDays: number | null }
 
+/**
+ * The loopback port the shell starts the kernel on unless the user chose another: fixed, so the browser extension's
+ * kept address and an agent's HTTP config keep working across launches. Apart from remote access's 47600, and from the
+ * 47613 a development kernel takes.
+ */
+export const LOCAL_PORT = 47620
+
+/**
+ * The kernel's loopback port: `port` as set, which the next launch asks for; `asked`, what this launch asked for; and
+ * `listening`, where the kernel listens, the next free port above `asked` when that was taken.
+ */
+export interface LocalPort {
+  port: number
+  asked: number
+  listening: number
+}
+
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
@@ -70,6 +87,9 @@ export interface Shell {
   openSite(site: string): Promise<void>
   /** Signs the app out of model site `site`: forgets its window's cookies, storage and cache. */
   clearSiteSession(site: string): Promise<void>
+  localPort(): Promise<LocalPort>
+  /** Sets the loopback port the kernel listens on from the next launch; refused outside 1024 to 65535. */
+  setLocalPort(port: number): Promise<LocalPort>
   /**
    * Who may reach the kernel and which installed plugins run, through its admin channel, which no page can call. Each
    * call that lets more in first asks the user in a native dialog, which no script can answer; cancelled, it changes
@@ -105,6 +125,8 @@ export const shellChannels = {
   updateState: 'updates:state',
   openSite: 'site:open',
   clearSiteSession: 'site:clear',
+  localPort: 'kernel:local-port',
+  setLocalPort: 'kernel:set-local-port',
   remote: 'security:remote',
   setRemote: 'security:set-remote',
   pair: 'security:pair',
