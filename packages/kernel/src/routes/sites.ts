@@ -9,8 +9,10 @@
  * Agents find and download models through the same lookups and `downloadModel`, as two tools (`sites/tools.ts`).
  */
 import { stat } from 'node:fs/promises'
+import { posix } from 'node:path'
 import { requireScope } from '../auth'
 import { within, type Wanted } from '../downloads'
+import { folderIdentity } from '../modelLibrary'
 import type { KernelParts } from '../parts'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
@@ -70,7 +72,12 @@ export function sitesRoutes({
       const have = file.sha256 && models.find((m) => m.sha256 === file.sha256)
       return have ? { ...file, have: have.id } : file
     })
-    const shownGroups = groups.map(({ folder: _folder, files: members, ...group }) => ({ ...group, files: members.map((f) => f.name) }))
+    // A model folder's group carries the identity the folder will have in the library, which a recipe may name.
+    const shownGroups = groups.map(({ folder, files: members, ...group }) => {
+      const relative = (base: string) => members.map((f) => ({ path: posix.relative(base, f.path), sha256: f.sha256 }))
+      const sha256 = folder === undefined ? undefined : folderIdentity(relative(folder))
+      return { ...group, files: members.map((f) => f.name), ...(sha256 ? { sha256 } : {}) }
+    })
     const shownExamples = examples?.map((example) => ({
       ...example,
       resources: example.resources.map((r) => {

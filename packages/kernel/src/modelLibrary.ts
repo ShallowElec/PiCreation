@@ -2,14 +2,15 @@
  * The app's model library: every model file and folder in the app's own models folder (what it downloaded) and in the
  * folders and files the user imported or shared from another tool, used where they are and never copied. A scan walks
  * the folders and opens only files that are new or changed: what each one is, and its SHA-256 once worked out, are kept
- * in library.json by path, size and time of change. Hashes are worked out in the background, smallest file first;
- * the same bytes in two places are then listed once. Removing deletes only what is in the app's own folder, unless the
- * person asks for the files of the other folders too; without that, a model of another folder is only no longer listed.
+ * in library.json by path, size and time of change. Hashes are worked out in the background, smallest first; a model
+ * folder's is that of its weight files (`folderIdentity`). The same bytes in two places are then listed once. Removing
+ * deletes only what is in the app's own folder, unless the person asks for the files of the other folders too; without
+ * that, a model of another folder is only no longer listed.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, type Dirent, type Stats } from 'node:fs'
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import type { ClassifierRule, ModelCard, ModelEntry, ModelFormat, ModelKind, ModelSource } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Contributions } from './contributions'
@@ -39,6 +40,13 @@ export const ruleSchema = z
   })
   .refine((r) => r.tensors || r.folder, 'a rule needs tensors or a folder')
 
+/** A file's SHA-256, while its size and time of change stay the same. */
+interface Hashed {
+  size: number
+  modified: number
+  sha256: string
+}
+
 interface Known {
   size: number
   modified: number
@@ -62,6 +70,8 @@ interface Marks extends ModelType {
 /** What the library keeps of a model besides its entry. */
 export interface About extends Omit<Marks, 'kind' | 'architecture'> {
   lacks?: Part[]
+  /** A model folder whose identity is still being worked out from its weights. */
+  identifying?: true
   added?: number
   /** The type the person set, which the entry already shows. */
   type?: ModelType
@@ -77,6 +87,8 @@ interface Saved {
   imports: { path: string; tool?: string; former?: true }[]
   /** What each file or folder is, by path, while its size and time of change stay the same. */
   known: Record<string, Known>
+  /** The SHA-256 of each weight file of a model folder, by path, which the folder's identity is worked out from. */
+  weights?: Record<string, Hashed>
   /** What plugins said a file is, by path; it wins over what the library worked out. */
   told: Record<string, { kind?: ModelKind; architecture?: string }>
   /** Cards by SHA-256, or by path for what has none yet. */
@@ -162,6 +174,30 @@ const LITTER = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const nameOf = (path: string) => {
   const stem = basename(path, extname(path))
   return GENERIC.has(stem) ? basename(dirname(path)) : stem
+}
+
+/** The weights of a model folder, as against its configs and tokenizer files, which its identity leaves out. */
+const WEIGHT = /\.(safetensors|bin|gguf|pt|ckpt)$/i
+/**
+ * Whether the file at `path`, relative to a model folder with `/`, counts in the folder's identity: a weight in one of
+ * its subfolders. A diffusers pipeline keeps its weights only in its component folders, while a site's single
+ * checkpoint downloads beside them, as Hugging Face's `sd_xl_base_1.0.safetensors` does into the folder of the repo's
+ * pipeline; counting the top level would make the identity depend on which of the two was downloaded.
+ */
+const counted = (path: string) => path.includes('/') && WEIGHT.test(path)
+
+/**
+ * A model folder's identity, the same wherever the folder is: the SHA-256 of one `<sha256>  <path>` line per weight
+ * file in its subfolders (`counted`), as sha256sum writes them, each path relative to the folder with `/`, in the
+ * order of the paths. It is worked out alike from the files and from a site's listing of them. Undefined when a
+ * weight's hash is not known, or the folder has no such weights, which would make every such folder the same.
+ */
+export function folderIdentity(files: { path: string; sha256?: string | undefined }[]): string | undefined {
+  const weights = files.filter((f) => counted(f.path))
+  if (!weights.length || weights.some((f) => f.sha256 === undefined)) return undefined
+  // By code unit, not locale, so every machine orders them alike.
+  const lines = weights.sort((a, b) => (a.path < b.path ? -1 : 1)).map((f) => `${f.sha256}  ${f.path}\n`)
+  return createHash('sha256').update(lines.join('')).digest('hex')
 }
 
 export class ModelLibrary {
@@ -381,7 +417,11 @@ export class ModelLibrary {
       if ((inside(path, this.dir) || files) && (await holdsLinks(path))) throw linkedProblem(path, '删除文件')
     for (const entry of entries) {
       for (const path of [entry.path, ...entry.copies]) {
-        if (inside(path, this.dir) || files) await rm(path, { recursive: true, force: true })
+        if (inside(path, this.dir) || files) {
+          await rm(path, { recursive: true, force: true })
+          const weights = this.#saved.weights ?? {}
+          for (const weight of Object.keys(weights)) if (inside(weight, path)) delete weights[weight]
+        }
         // A single file used in place is that import, which goes with it.
         if (this.#saved.imports.some((i) => i.path === path)) this.#saved.imports = this.#saved.imports.filter((i) => i.path !== path)
         else if (!inside(path, this.dir) && !files) this.#saved.hidden.push(path)
@@ -456,9 +496,11 @@ export class ModelLibrary {
     const known = [entry.path, ...entry.copies].map((p) => this.#saved.known[p])
     const added = Math.min(...known.map((k) => k?.added ?? Infinity))
     const lacks = this.#saved.known[entry.path]?.lacks
+    const identifying = entry.format === 'folder' && !entry.sha256 && !this.#unhashable.has(entry.path)
     return {
       ...marks,
       ...(lacks ? { lacks } : {}),
+      ...(identifying ? { identifying: true as const } : {}),
       ...(added < Infinity ? { added } : {}),
       ...(kind || architecture ? { type: { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) } } : {}),
     }
@@ -589,7 +631,8 @@ export class ModelLibrary {
 
   /**
    * A download into the app's folder is done: what its asker said of it, and the hash the queue checked. What is said
-   * of a file of a model `folder` is said of the folder, whose source is the page rather than any one file's address.
+   * of a file of a model `folder` is said of the folder, whose source is the page rather than any one file's address;
+   * the file's hash is kept for the folder's identity, which is then known once its files are all there.
    */
   async downloaded(
     file: string,
@@ -600,6 +643,10 @@ export class ModelLibrary {
   ): Promise<void> {
     const { url, servedFrom, mirror, sha256, kind, architecture, card, site, page, siteId, ref, version, folder } = meta
     await this.#read.promise
+    if (sha256 && folder) {
+      const { size, mtimeMs } = await stat(file)
+      ;(this.#saved.weights ??= {})[file] = { size, modified: mtimeMs, sha256 }
+    } else if (sha256) this.#hashes.set(file, sha256)
     const at = folder ?? file
     this.#saved.sources[at] = {
       ...(url && !folder ? { url } : {}),
@@ -612,10 +659,9 @@ export class ModelLibrary {
       ...(version ? { version } : {}),
     }
     if (kind || architecture) this.#saved.told[at] = { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) }
-    // A folder has no hash of its own to keep its card by.
-    const key = folder ?? sha256 ?? file
+    // A folder's card is kept by its path until its identity is known, and then moves to it.
+    const key = folder ? (this.#saved.known[folder]?.sha256 ?? folder) : (sha256 ?? file)
     if (card) this.#saved.cards[key] = { ...this.#saved.cards[key], ...card }
-    if (sha256) this.#hashes.set(file, sha256)
     await this.#save()
     await this.rescan()
   }
@@ -685,7 +731,9 @@ export class ModelLibrary {
         }
         const what = s.folder ? await this.#folderKind(s.path, order) : await classifyFile(s.path, this.#rules, order, folders)
         if (!what) continue
-        const sha256 = (same ? kept.sha256 : undefined) ?? this.#hashes.get(s.path)
+        // A downloaded folder's weights came with their hashes, so it is known without reading them.
+        const sha256 = (same ? kept.sha256 : undefined) ?? (s.folder ? await this.#folderHash(s.path, false) : this.#hashes.get(s.path))
+        if (sha256) this.#rekeyed(s.path, sha256)
         const added = kept?.added ?? Date.now()
         known[s.path] = { size: s.size, modified: s.modified, format: 'folder', ...what, ...(sha256 ? { sha256 } : {}), added }
       }
@@ -753,33 +801,78 @@ export class ModelLibrary {
     }
   }
 
-  /** Works out the files' hashes one at a time, smallest first, until all are known or the library closes. */
+  /** Works out the files' and folders' hashes one at a time, smallest first, until all are known or the library closes. */
   async #hashAll(): Promise<void> {
     for (;;) {
       const next = this.#seen
-        .filter((s) => !s.folder && !this.#saved.known[s.path]?.sha256 && !this.#unhashable.has(s.path))
+        .filter((s) => !this.#saved.known[s.path]?.sha256 && !this.#unhashable.has(s.path))
         .sort((a, b) => a.size - b.size)[0]
       if (!next || this.#closed) return
-      const sha256 = await this.#hash(next.path)
-      if (sha256 === null) {
+      const sha256 = next.folder ? await this.#folderHash(next.path, true) : await this.#hash(next.path)
+      if (!sha256) {
         if (!this.#closed) this.#unhashable.add(next.path)
         continue
       }
       const known = this.#saved.known[next.path]
       if (!known || known.size !== next.size || known.modified !== next.modified) continue
       known.sha256 = sha256
-      for (const record of [this.#saved.cards, this.#saved.marks]) {
-        const kept = record[next.path]
-        if (!kept) continue
-        record[sha256] = { ...kept, ...record[sha256] }
-        delete record[next.path]
-      }
+      this.#rekeyed(next.path, sha256)
       await this.#save()
       this.#timer ??= setTimeout(() => {
         this.#timer = undefined
         this.#build()
       }, HASHED_EVERY_MS)
     }
+  }
+
+  /** The cards and marks kept by `path`, kept by its hash `sha256` now, which they then follow wherever the model is. */
+  #rekeyed(path: string, sha256: string): void {
+    for (const record of [this.#saved.cards, this.#saved.marks]) {
+      const kept = record[path]
+      if (!kept) continue
+      record[sha256] = { ...kept, ...record[sha256] }
+      delete record[path]
+    }
+  }
+
+  /**
+   * The model folder's identity (`folderIdentity`), from the hashes of its weights kept by path, size and time of
+   * change, and, with `read`, from reading those not kept. Undefined without `read` while one is not kept; null when
+   * one cannot be read, the library closed meanwhile, or the folder has no weights.
+   */
+  async #folderHash(dir: string, read: boolean): Promise<string | null | undefined> {
+    const kept = (this.#saved.weights ??= {})
+    const files = []
+    let listed
+    try {
+      listed = await readdir(dir, { recursive: true, withFileTypes: true })
+    } catch (error) {
+      this.#log(`could not list ${dir} to hash it: ${String(error)}`)
+      return null
+    }
+    // Hidden folders hold what tools leave behind, such as the Hugging Face CLI's download records.
+    const paths = listed
+      .filter(fileOrLink)
+      .map((e) => join(e.parentPath, e.name))
+      .filter((path) => {
+        const parts = relative(dir, path).split(sep)
+        return counted(parts.join('/')) && !parts.some((p) => p.startsWith('.'))
+      })
+    for (const path of paths) {
+      const info = await linkedStat(path)
+      if (!info?.isFile()) return null
+      const was = kept[path]
+      let sha256 = was && was.size === info.size && was.modified === info.mtimeMs ? was.sha256 : undefined
+      if (sha256 === undefined) {
+        if (!read) return undefined
+        const hashed = await this.#hash(path)
+        if (hashed === null) return null
+        sha256 = hashed
+        kept[path] = { size: info.size, modified: info.mtimeMs, sha256 }
+      }
+      files.push({ path: relative(dir, path).split(sep).join('/'), sha256 })
+    }
+    return folderIdentity(files) ?? null
   }
 
   /** The file's SHA-256; null when it cannot be read, or the library closed meanwhile. */

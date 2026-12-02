@@ -14,6 +14,7 @@ import type { Choice, Found } from '../actions/sites'
 import { api } from '../bridge'
 import { IconButton, Plugin } from '../icons'
 import { useSiteRules } from '../registry'
+import { Chip } from '../ui/labels'
 import { shell } from '../shell'
 import type { Store } from '../store'
 import { PortTaken, useLocalPort } from './settings/LocalConnection'
@@ -189,21 +190,34 @@ const Glyph = ({ site }: { site: SiteShellRule }) => (
 
 /**
  * The files of an offer to pick one from: its groups first, each a whole folder or set of parts downloaded as one
- * model, then its files.
+ * model, then its files. `matched`, the one whose hash a recipe names, is marked.
  */
-export function OfferFiles({ offer, onPick }: { offer: SiteOffer; onPick: (choice: Choice) => void }) {
+export function OfferFiles({
+  offer,
+  matched,
+  onPick,
+}: {
+  offer: SiteOffer
+  matched?: Choice | undefined
+  onPick: (choice: Choice) => void
+}) {
+  const matchedId = matched && ('group' in matched ? matched.group : matched.file)
+  const item = (id: string) => (id === matchedId ? 'item matched' : 'item')
+  const same = (id: string) => id === matchedId && <Chip tone="accent">哈希一致</Chip>
   return (
     <div className="offer">
       <p className="offer-name">{offer.card.name}</p>
       {offer.groups.map((group) => (
-        <button key={group.id} className="item" onClick={() => onPick({ group: group.id })}>
+        <button key={group.id} className={item(group.id)} onClick={() => onPick({ group: group.id })}>
           <span>{`整个文件夹 · ${group.name}`}</span>
+          {same(group.id)}
           <kbd>{[`${group.files.length} 个文件`, bytes(group.size)].filter(Boolean).join(' · ')}</kbd>
         </button>
       ))}
       {offer.files.map((file) => (
-        <button key={file.id} className="item" onClick={() => onPick({ file: file.id })}>
+        <button key={file.id} className={item(file.id)} onClick={() => onPick({ file: file.id })}>
           <span>{file.name}</span>
+          {same(file.id)}
           <kbd>{[bytes(file.size), file.have ? '已在模型库中' : ''].filter(Boolean).join(' · ')}</kbd>
         </button>
       ))}

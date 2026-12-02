@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
 import { createKernel, type Kernel } from './kernel'
-import { ModelLibrary } from './modelLibrary'
+import { folderIdentity, ModelLibrary } from './modelLibrary'
 import type * as Classify from './classify'
 
 /** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
@@ -362,6 +362,77 @@ describe('ModelLibrary', () => {
       { path: folder, format: 'folder', architecture: 'sdxl', card: { name: 'Pipe' }, source: { site: 'Hub' } },
     ])
     expect(library.list()[0]?.source).not.toHaveProperty('url')
+  })
+
+  /** A diffusers folder at `folder`, its UNet's weights set apart by `extra`. */
+  async function pipeline(folder: string, extra = ''): Promise<string> {
+    await mkdir(join(folder, 'unet'), { recursive: true })
+    await writeFile(join(folder, 'model_index.json'), JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }))
+    await writeFile(join(folder, 'unet/config.json'), '{}')
+    return safetensors(join(folder, 'unet/diffusion_pytorch_model.safetensors'), ['input_blocks.0.weight'], extra)
+  }
+
+  it('knows a folder by the same identity at two places, and by another once a weight file in one changes', async () => {
+    const mine = join(dir, 'mine/pipe')
+    const theirs = join(dir, 'theirs/pipe')
+    await pipeline(mine)
+    const weights = await pipeline(theirs)
+    const library = await open()
+    await library.import([join(dir, 'mine'), join(dir, 'theirs')])
+    await library.idle()
+    const [entry] = library.list()
+    expect(library.list()).toMatchObject([{ id: expect.stringMatching(/^sha256:/), path: mine, copies: [theirs], format: 'folder' }])
+    await safetensors(weights, ['input_blocks.0.weight'], 'retrained')
+    await library.rescan()
+    await library.idle()
+    expect(library.list().map((e) => e.path)).toEqual([mine, theirs])
+    expect(library.list().find((e) => e.path === mine)?.id).toBe(entry?.id)
+    expect(library.list().find((e) => e.path === theirs)?.id).toMatch(/^sha256:/)
+    expect(library.list().find((e) => e.path === theirs)?.id).not.toBe(entry?.id)
+  })
+
+  it('knows a downloaded folder by the hashes its site gave for its weights, without reading them', async () => {
+    const folder = join(dir, 'data/models/hub/pipe')
+    const weights = await pipeline(folder)
+    const downloading = new Set([folder])
+    const library = await open(undefined, (f) => downloading.has(f))
+    downloading.delete(folder)
+    // Not the file's own hash, so a folder known by it was not read.
+    const told = 'e'.repeat(64)
+    // Known as soon as the scan after the download lists it, before any file is hashed.
+    await library.downloaded(weights, { sha256: told, site: 'Hub', folder })
+    const identity = folderIdentity([{ path: 'unet/diffusion_pytorch_model.safetensors', sha256: told }])
+    expect(library.list()).toMatchObject([{ id: `sha256:${identity}`, path: folder }])
+  })
+
+  it('knows a folder with a single checkpoint beside its components by the identity of its site group', async () => {
+    const folder = join(dir, 'mine/pipe')
+    const weights = await pipeline(folder)
+    await safetensors(join(folder, 'sd_xl_base_1.0.safetensors'), ['conditioner.embedders.0.weight'])
+    const library = await open()
+    await library.import([join(dir, 'mine')])
+    await library.idle()
+    // The site's group lists only the index and the component folders' files.
+    const sha256 = createHash('sha256')
+      .update(await readFile(weights))
+      .digest('hex')
+    const group = folderIdentity([
+      { path: 'model_index.json' },
+      { path: 'unet/config.json' },
+      { path: 'unet/diffusion_pytorch_model.safetensors', sha256 },
+    ])
+    expect(library.list()).toMatchObject([{ id: `sha256:${group}`, path: folder }])
+  })
+
+  it('says an imported folder is being identified until its weights are hashed', async () => {
+    await pipeline(join(dir, 'mine/pipe'))
+    const library = await open()
+    await library.import([join(dir, 'mine')])
+    // The hashing starts after the scan and reads the weights, which has not happened yet.
+    expect(library.about(library.list()[0]!.id).identifying).toBe(true)
+    await library.idle()
+    const [entry] = library.list()
+    expect([entry?.id, library.about(entry!.id).identifying]).toEqual([expect.stringMatching(/^sha256:/), undefined])
   })
 
   it('keeps when a run last used a model, whichever of its copies the run named, across restarts', async () => {

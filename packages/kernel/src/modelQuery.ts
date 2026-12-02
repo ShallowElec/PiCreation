@@ -86,13 +86,15 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     const update = h.updates[entry.id]
     const state: ModelState = download
       ? 'downloading'
-      : entry.kind === 'other' && !entry.architecture
-        ? 'unrecognised'
-        : missing.length
-          ? 'partial'
-          : update
-            ? 'update'
-            : 'ready'
+      : about.identifying
+        ? 'identifying'
+        : entry.kind === 'other' && !entry.architecture
+          ? 'unrecognised'
+          : missing.length
+            ? 'partial'
+            : update
+              ? 'update'
+              : 'ready'
     return {
       id: entry.id,
       name: entry.card.name,

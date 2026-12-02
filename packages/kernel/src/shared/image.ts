@@ -67,7 +67,11 @@ export const canMake = (catalog: Catalog, model: string, output: MediaKind): boo
 
 const hex = (digits: number) => z.string().regex(new RegExp(`^[0-9a-f]{${digits}}$`))
 
-/** A model, LoRA or VAE an imported recipe names, with the hashes its file gave to tell which file it is. */
+/**
+ * A model, LoRA or VAE an imported recipe names, with the hashes its file gave to tell which file it is. `alternates`
+ * are the model library's ids of the same model in other formats, such as a checkpoint's diffusers folder
+ * (`sha256:<folder identity>`): any of them answers for it.
+ */
 export const modelRefSchema = z.object({
   kind: z.enum(['model', 'lora', 'vae']),
   name: z.string(),
@@ -77,7 +81,9 @@ export const modelRefSchema = z.object({
   blake3: hex(64).optional(),
   family: z.string().optional(),
   strength: z.number().optional(),
+  alternates: z.array(z.string()).optional(),
 }) satisfies z.ZodType<ModelRef>
+export type RecipeRef = z.infer<typeof modelRefSchema>
 
 export const recipeSchema = z.object({
   /** What a run makes. Recipes from before videos read as pictures. */

@@ -97,7 +97,8 @@ test('a first run makes no picture until a platform key is pasted on the star ma
 test('the first run opens the sample board as a project of its own, its pictures on the canvas with nothing to run them', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  // The board's model is known by its hash, so the import notice reads its Hugging Face page, which a test does not reach.
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: [...PROBING, 'picreation.site-huggingface'] }))
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()

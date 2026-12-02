@@ -465,6 +465,8 @@ export interface NeededModel {
   sha256?: string
   /** The short hash A1111 and Civitai show (`autoV2`). */
   autov2?: string
+  /** The model library's ids of the same model in other formats, any of which answers for it (`RecipeRef`). */
+  alternates?: string[]
   kind?: string
   /** Where it was downloaded from or found, as the model library recorded it. */
   sources: string[]

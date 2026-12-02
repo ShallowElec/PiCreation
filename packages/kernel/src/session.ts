@@ -25,7 +25,7 @@ import {
   type Recipe,
   type Result,
 } from './shared/image'
-import { renamedRecipe, type CurrentIds } from './shared/models'
+import { refHash, renamedRecipe, type CurrentIds } from './shared/models'
 import { callOf, shown, staleSteps, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
@@ -207,10 +207,12 @@ export class Session {
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const recipe = readImage(node)?.recipe
       if (!recipe?.refs.length) continue
-      // The model ref stands for the recipe's model only while the recipe keeps the name the import gave it. A model
-      // picked since stays even once no backend offers it, so the ref goes, with the fill that writes the recipe.
+      // The model ref stands for the recipe's model only while the recipe keeps the name the import gave it, or the id
+      // of the ref's hash, as a shared recipe names the file. A model picked since stays even once no backend offers it,
+      // so the ref goes, with the fill that writes the recipe.
       const ref = recipe.refs.find((r) => r.kind === 'model')
-      const picked = ref !== undefined && recipe.model !== ref.name.trim()
+      const picked =
+        ref !== undefined && recipe.model !== ref.name.trim() && (ref.sha256 === undefined || refHash(recipe.model) !== ref.sha256)
       const ready = readiness(picked ? { ...recipe, refs: recipe.refs.filter((r) => r !== ref) } : recipe, info, models, [])
       if (!ready || !('needs' in ready) || !ready.fill) continue
       const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })

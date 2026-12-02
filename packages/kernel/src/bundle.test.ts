@@ -337,6 +337,34 @@ describe('the sample board', () => {
       await requests.close()
     }
   })
+
+  it('the shipped board counts the SDXL fp16 diffusers folder the first run downloads as its model', async () => {
+    const shipped = fileURLToPath(new URL('../../../apps/desktop/resources/sample-board.picreation', import.meta.url))
+    // The folder's identity at Hugging Face revision 462165984030, from the site's listing.
+    const identity = '5bc72210b5ed718e74f76a2c027c0863736fcfe6cba0aed04f7faa2aa216095c'
+    const app = await createKernel({ dataDir: join(dir, 'app'), projectsDir: projects(), version: '1.2.3', sampleBoard: shipped })
+    try {
+      const report = await app.openSampleBoard()
+      const folder: ModelEntry = {
+        id: `sha256:${identity}`,
+        sha256: identity,
+        path: '/models/huggingface/stabilityai/stable-diffusion-xl-base-1.0',
+        copies: [],
+        kind: 'model',
+        architecture: 'sdxl',
+        format: 'folder',
+        size: 1,
+        modified: 0,
+        downloaded: true,
+        source: {},
+        card: { name: 'stable-diffusion-xl-base-1.0' },
+      }
+      const none: BackendInfo = { models: [], runsOn: {}, backends: [] }
+      expect(report.models.map((m) => hasModel(m, none, [folder]))).toEqual([true])
+    } finally {
+      await app.close()
+    }
+  })
 })
 
 describe('the models a bundle names', () => {
@@ -379,5 +407,11 @@ describe('the models a bundle names', () => {
     ])
     // On a machine whose library lacks the file, a model known by its hash is missing even where a backend names it.
     expect(needed.map((m) => hasModel(m, info, []))).toEqual([false, true])
+  })
+
+  it('counts a model as there when the library holds another format of it that the bundle lists', () => {
+    const folder: ModelEntry = { ...entry, id: `sha256:${'f'.repeat(64)}`, sha256: 'f'.repeat(64), path: '/models/flux', format: 'folder' }
+    const needed = { ref: `sha256:${'a'.repeat(64)}`, sha256: 'a'.repeat(64), alternates: [folder.id] }
+    expect([hasModel(needed, info, [folder]), hasModel(needed, info, [entry])]).toEqual([true, false])
   })
 })

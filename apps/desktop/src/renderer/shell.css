@@ -2237,6 +2237,13 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* The file or folder whose hash a recipe names, among an offer's (ImportNotice). */
+.offer .item.matched {
+  align-items: center;
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
 .flyout kbd,
 .offer kbd {
   font: inherit;
