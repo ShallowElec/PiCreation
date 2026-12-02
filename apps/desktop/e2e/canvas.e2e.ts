@@ -1168,27 +1168,32 @@ test('→ in review slides the strip in from the right, frame by frame, to the n
     await window.keyboard.press('r')
     const review = window.getByRole('dialog', { name: '检阅' })
     await expect(review.locator('.review-label')).toContainText('1 / 4')
-    // Where the strip is on each frame from before the key until it has settled, or for two seconds of frames.
-    const moving = review.locator('.review-strip').evaluate(
+    // Where the strip is on each frame from before the key until it has settled, or for two seconds of frames. The key
+    // waits until the first frame is recorded: pressed sooner, the whole slide can pass before the recording starts.
+    const recording = await review.locator('.review-strip').evaluateHandle(
       (strip) =>
-        new Promise<number[]>((done) => {
+        new Promise<{ moved: Promise<number[]> }>((started) => {
           const at: number[] = []
-          const frame = () => {
-            const transform = getComputedStyle(strip).transform
-            at.push(transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41)
-            const settled = at.some((x) => x !== 0) && strip.getAnimations().length === 0
-            if (settled || at.length > 120) done(at)
-            else requestAnimationFrame(frame)
-          }
-          requestAnimationFrame(frame)
+          const moved = new Promise<number[]>((done) => {
+            const frame = () => {
+              const transform = getComputedStyle(strip).transform
+              at.push(transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41)
+              if (at.length === 1) started({ moved })
+              const settled = at.some((x) => x !== 0) && strip.getAnimations().length === 0
+              if (settled || at.length > 120) done(at)
+              else requestAnimationFrame(frame)
+            }
+            requestAnimationFrame(frame)
+          })
         }),
     )
     await window.keyboard.press('ArrowRight')
-    const at = await moving
+    const at = await recording.evaluate((r) => r.moved)
     await expect(review.locator('.review-label')).toContainText('2 / 4')
     const along = at.filter((x) => x !== 0)
     expect(new Set(along).size).toBeGreaterThanOrEqual(2)
     expect(along.every((x) => x > 0)).toBe(true)
+    expect(along).toEqual(along.toSorted((a, b) => b - a))
   } finally {
     await app.close()
   }
