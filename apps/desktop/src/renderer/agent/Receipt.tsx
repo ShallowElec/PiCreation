@@ -14,7 +14,7 @@ import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { Chip } from '../ui/labels'
+import { Chip, CountBadge } from '../ui/labels'
 import { costsText, receiptCounts, receiptLine } from './receipt'
 import { repairEstimate, type Failing } from './repair'
 
@@ -92,7 +92,8 @@ export function ReceiptCard({
         <span>{receiptLine(receipt)}</span>
         {receiptCounts(receipt.counts).map(([label, count]) => (
           <Chip key={label}>
-            {label} {count}
+            {label}
+            <CountBadge count={count} />
           </Chip>
         ))}
       </p>
