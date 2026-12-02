@@ -2,6 +2,7 @@
 import type { Capability, Choice, DownloadState, ModelEntry, ModelFormat, ModelKind, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, BackendModel } from './api'
+import type { Recipe } from './image'
 
 /** The extensions the library lists, by format; `.sft` is a short safetensors name some tools use. */
 export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
@@ -51,6 +52,16 @@ export function formerRefs(choice: Choice, models: ModelEntry[]): string[] {
   const entry = entryOf(choice, models)
   const paths = [...(choice.file === undefined ? [] : [choice.file]), ...(entry ? [entry.path, ...entry.copies] : [])]
   return [choice.id, ...paths.map((p) => `path:${p}`)]
+}
+
+/** The id recipes name a model or LoRA by now, for an id one may have named it by before; undefined when none is known. */
+export type CurrentIds = (kind: 'model' | 'lora', id: string) => string | undefined
+
+/** `r` with its model and LoRAs named by the ids `current` gives them; `r` itself when every id in it is current. */
+export function renamedRecipe(r: Recipe, current: CurrentIds): Recipe {
+  const model = (r.model && current('model', r.model)) || r.model
+  const loras = r.loras.map((l) => ({ ...l, id: current('lora', l.id) ?? l.id }))
+  return model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) ? r : { ...r, model, loras }
 }
 
 /** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */

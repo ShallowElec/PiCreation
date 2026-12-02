@@ -30,6 +30,7 @@ const backends: SessionBackends = {
   steps: { check: unused, run: unused, contribution: unused },
   task: unused,
   newRecipe: unused,
+  current: () => undefined,
   provenance: () => undefined,
   used: () => undefined,
   embed: unused,

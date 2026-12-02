@@ -785,6 +785,50 @@ describe('Backends', () => {
       expect(three().backends.current(kind, id)).toBe(now)
     })
 
+    it('runs a job queued while its files were being hashed, with them as its backend names them, and says what it ran', async () => {
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }))
+      const backends = new Backends(
+        'diffusers',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', version: '1.0.0' }], {
+        generate,
+      } as unknown as BackendCalls)
+      const unhashed = library.map(({ sha256: _, ...e }) => ({ ...e, id: `path:${e.path}` }))
+      backends.libraryModels(unhashed)
+      backends.catalog('diffusers', {
+        ...empty,
+        ready: true,
+        models: [{ id: named.diffusers.model, name: 'SDXL', tiers: [], file: '/models/sdxl.safetensors' }],
+        loras: [{ id: named.diffusers.lora, name: 'Ink', file: '/models/loras/ink.safetensors' }],
+      })
+      const queued = job([], {
+        model: 'path:/models/sdxl.safetensors',
+        loras: [{ id: 'path:/models/loras/ink.safetensors', strength: 0.5 }],
+        count: 1,
+      })
+      backends.libraryModels(library)
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      await backends.runner(files).generate(queued, hooks)
+      expect(generate).toHaveBeenCalledWith(
+        'diffusers',
+        expect.objectContaining({ model: named.diffusers.model, loras: [{ id: named.diffusers.lora, strength: 0.5 }] }),
+        expect.anything(),
+      )
+      expect(backends.provenance(queued)?.models.map((m) => `${m.id} ${m.name}`)).toEqual([`${SDXL} SDXL`, `${INK} Ink`])
+    })
+
     it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {
       const { backends, save } = three()
       expect(backends.info().runsOn).toEqual({ [SDXL]: 'comfyui' })

@@ -69,7 +69,8 @@ export function readiness(
   if (lacking && !owner && !refs.some((r) => r.kind === 'model')) {
     // A model named by its file's hash is found by it on another machine, made here or not.
     const sha256 = used?.sha256 ?? refHash(recipe.model)
-    refs.unshift({ kind: 'model', name: used?.name ?? recipe.model, ...(sha256 ? { sha256 } : {}) })
+    const known = sha256 ? libraryFile({ kind: 'model', name: recipe.model, sha256 }, models)?.card.name : undefined
+    refs.unshift({ kind: 'model', name: used?.name ?? known ?? recipe.model, ...(sha256 ? { sha256 } : {}) })
   }
   const { unresolved } = resolveRefs(refs, info, models, recipe.model)
   const files = refs.map((ref): FileNeed => ({

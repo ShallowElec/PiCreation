@@ -25,7 +25,8 @@ import {
   type Recipe,
   type Result,
 } from './shared/image'
-import { callOf, shown, staleSteps, type Output, type Step, type StepCheck } from './shared/steps'
+import { renamedRecipe, type CurrentIds } from './shared/models'
+import { callOf, shown, staleSteps, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
@@ -62,6 +63,8 @@ function spentOn(results: Result[]): Cost | undefined {
  */
 export interface SessionBackends {
   runner(assetPath: (asset: string) => string | null): Runner
+  /** The id a project names a model or LoRA by now, for one it may name it by from before; see Backends.current. */
+  current: CurrentIds
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(model: string): boolean
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
@@ -221,31 +224,66 @@ export class Session {
   }
 
   /**
-   * Names each picture's model and LoRAs, in its recipe and in the recipes its results were made with, by the ids that
-   * `current` gives for the ids they had: those of a project made while each backend named a file its own way, or before
-   * the library hashed the file. An id `current` does not know stays, so the recipe shows the model it needs. It is the
-   * app's doing, not a step to undo, and changes nothing once every id is current. Results' recipes change with it, so a
-   * picture that was current stays current.
+   * Names the models each picture uses by the ids `SessionBackends.current` gives for the ids they had: those of a
+   * project made while each backend named a file its own way, or before the library hashed the file. That is the model
+   * and LoRAs of its recipe and of the recipes and provenance its results were made with, and the models its edit steps
+   * and their outputs name. An id no backend knows stays, so the recipe shows the model it needs. It is the app's doing,
+   * not a step to undo, and changes nothing once every id is current. What was made changes with what it was made
+   * from, so a picture or a step that was current stays current.
    */
-  renameModels(current: (kind: 'model' | 'lora', id: string) => string | undefined): void {
-    /** `r` itself when every id in it is current. */
-    const renamed = (r: Recipe): Recipe => {
-      const model = (r.model && current('model', r.model)) || r.model
-      const loras = r.loras.map((l) => ({ ...l, id: current('lora', l.id) ?? l.id }))
-      return model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) ? r : { ...r, model, loras }
+  renameModels(): void {
+    const current: CurrentIds = (kind, id) => this.#backends.current(kind, id)
+    const named = (models: Provenance['models']): Provenance['models'] => {
+      const renamed = models.map((m) => {
+        const now = m.kind === 'model' || m.kind === 'lora' ? current(m.kind, m.id) : undefined
+        return now && now !== m.id ? { ...m, id: now } : m
+      })
+      return renamed.every((m, i) => m === models[i]) ? models : renamed
     }
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const p = readImage(node)
-      if (!p?.recipe) continue
-      const recipe = renamed(p.recipe)
+      if (!p) continue
+      const recipe = p.recipe && renamedRecipe(p.recipe, current)
       const results = p.results.map((r) => {
-        const made = r.made && renamed(r.made.recipe)
-        return r.made && made && made !== r.made.recipe ? { ...r, made: { ...r.made, recipe: made } } : r
+        if (!r.made) return r
+        const made = renamedRecipe(r.made.recipe, current)
+        const models = r.made.provenance && named(r.made.provenance.models)
+        if (made === r.made.recipe && models === r.made.provenance?.models) return r
+        const provenance = r.made.provenance && models ? { ...r.made.provenance, models } : undefined
+        return { ...r, made: { ...r.made, recipe: made, ...(provenance ? { provenance } : {}) } }
       })
-      if (recipe === p.recipe && results.every((r, i) => r === p.results[i])) continue
-      const outcome = this.bus.execute({ command: 'node.setParams', args: { id, params: { recipe, results } }, actor: 'system' })
-      if (!outcome.ok) throw new Error(outcome.message)
+      const steps = p.steps.map((step) => {
+        const settings = this.#renamedSettings(step.kind, step.settings)
+        return settings === step.settings ? step : { ...step, settings }
+      })
+      const outputs = Object.fromEntries(
+        Object.entries(p.outputs).map(([step, o]) => {
+          const settings = this.#renamedSettings(o.made.step.kind, o.made.step.settings)
+          return [step, settings === o.made.step.settings ? o : { ...o, made: { ...o.made, step: { ...o.made.step, settings } } }]
+        }),
+      )
+      const changed = {
+        ...(recipe !== p.recipe ? { recipe } : {}),
+        ...(results.some((r, i) => r !== p.results[i]) ? { results } : {}),
+        ...(steps.some((s, i) => s !== p.steps[i]) ? { steps } : {}),
+        ...(Object.entries(outputs).some(([step, o]) => o !== p.outputs[step]) ? { outputs } : {}),
+      }
+      if (Object.keys(changed).length) this.#system(id, changed)
     }
+  }
+
+  /** A step's `settings`, each model a model field names by an id it had before named by its id now; `settings` itself when none is. */
+  #renamedSettings(kind: string, settings: StepCallRecord['settings']): StepCallRecord['settings'] {
+    const fields = this.#backends.steps.contribution(kind)?.settings ?? {}
+    let renamed = settings
+    for (const [key, field] of Object.entries(fields)) {
+      const id = settings[key]
+      // '' leaves the model to the app.
+      if (field.type !== 'model' || typeof id !== 'string' || !id) continue
+      const now = this.#backends.current('model', id)
+      if (now && now !== id) renamed = { ...renamed, [key]: now }
+    }
+    return renamed
   }
 
   /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
@@ -476,7 +514,9 @@ export class Session {
    * cost is shared among them. A picture gets its recipe written into its file first, so a copy dragged out of the app
    * carries it, and its asset is the file with the recipe.
    */
-  async #store(job: Job, made: Made & { seed: number }, at: number, ms: number): Promise<Result[]> {
+  async #store(asked: Job, made: Made & { seed: number }, at: number, ms: number): Promise<Result[]> {
+    // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
+    const job = { ...asked, recipe: renamedRecipe(asked.recipe, (kind, id) => this.#backends.current(kind, id)) }
     const share = made.cost && { ...made.cost, amount: made.cost.amount / made.outputs.length }
     const provenance = this.#backends.provenance(job)
     const modelName = provenance?.models.find((m) => m.kind === 'model')?.name
@@ -551,7 +591,8 @@ export class Session {
             if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
             const output = await this.#storeOutput(made, {
               input: from,
-              step: callOf(kept),
+              // As the picture names its models now, which may have changed while it ran (`renameModels`).
+              step: { ...callOf(kept), settings: this.#renamedSettings(kept.kind, kept.settings) },
               ...(spent[0] ? { cost: spent[0] } : {}),
               at: Date.now(),
             })
