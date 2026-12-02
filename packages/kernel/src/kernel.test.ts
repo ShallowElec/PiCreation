@@ -125,15 +125,46 @@ it('has no main backend: a backend named moss that has not reported holds back n
     version: '1.2.3',
   })
   try {
-    const offered = new Promise<void>((resolve) => kernel.on('backend', (info) => info.models.length > 0 && resolve()))
+    const offered = new Promise<void>((resolve) => kernel.on('backend', (info) => info.models.length > 0 && !info.starting && resolve()))
     await offered
     const { backend } = await kernel.session()
     expect(backend.models.map((m) => [m.id, m.backend])).toEqual([['c', 'cloud']])
+    expect(backend.backends.find((b) => b.id === 'moss')?.problem).toBe('插件没有注册这个后端')
     const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
     expect(await kernel.check((outcome.result as { id: string }).id)).toEqual({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('is not starting for ever when a plugin declares a backend but has no code to run it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.disk',
+    version: '0.1.0',
+    name: 'disk',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    contributes: { backends: [{ id: 'disk', name: 'disk' }] },
+  }
+  await mkdir(join(dir, 'plugins', 'disk'), { recursive: true })
+  await writeFile(join(dir, 'plugins', 'disk', 'manifest.json'), JSON.stringify(manifest))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    // The plugins may have been found before the kernel was handed over, with nothing more to tell.
+    const settled = new Promise<void>((resolve) => kernel.on('backend', (info) => !info.starting && resolve()))
+    if ((await kernel.session()).backend.starting) await settled
+    const { backend } = await kernel.session()
+    expect(backend.backends.map((b) => [b.id, b.problem])).toEqual([['disk', '插件没有可运行的代码']])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
