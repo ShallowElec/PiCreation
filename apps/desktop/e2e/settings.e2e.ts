@@ -90,8 +90,8 @@ test('a setting found by search is changed in its row, and keeps its value and i
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('searchbox', { name: '搜索设置' }).fill('滚轮')
     await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
-    // The result opens the section that holds the row, another than the one shown, and marks the row.
-    await expect(place.locator('.settings-head h2')).toHaveText('画布与输入')
+    // The result opens the section that holds the row, another than the one shown, which slides in, and marks the row.
+    await expect(place.getByRole('heading', { level: 2, name: '画布与输入', exact: true })).toBeVisible()
     const row = place.locator('.pref[data-setting="wheel"]')
     await expect(row).toHaveAttribute('data-found', 'true')
     await expect(row.getByText('已修改')).toHaveCount(0)
@@ -103,6 +103,62 @@ test('a setting found by search is changed in its row, and keeps its value and i
     await place.locator('.place-nav-group').getByRole('button', { name: '画布与输入', exact: true }).click()
     await expect(row.getByRole('radio', { name: '平移画布' })).toHaveAttribute('aria-checked', 'true')
     await expect(row.getByText('已修改')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+/** Settings opened in a window too short for a section of nine rows, so the last of them starts below the fold. */
+async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
+  const window = await app.firstWindow()
+  await window.locator('.canvas').waitFor()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
+  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '设置', exact: true }).click()
+  return window.getByRole('region', { name: '设置' })
+}
+
+test('a setting found by search in another section is brought into view once its section has slid in', async () => {
+  const app = await launch()
+  try {
+    const place = await shortSettings(app)
+    await place.getByRole('searchbox', { name: '搜索设置' }).fill('星光粒子')
+    await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
+    await expect(place.getByRole('heading', { level: 2, name: '外观与动画', exact: true })).toBeVisible()
+    const row = place.locator('.pref[data-setting="still.sparkle"]')
+    await expect(row).toHaveAttribute('data-found', 'true')
+    await expect(row).toBeInViewport()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a section scrolled down slides out from where it shows when another is chosen', async () => {
+  const app = await launch()
+  try {
+    const place = await shortSettings(app)
+    await place.locator('.place-nav-group').getByRole('button', { name: '外观与动画', exact: true }).click()
+    const row = place.locator('.pref[data-setting="still.sparkle"]')
+    await expect(row).toBeVisible()
+    await expect(place.locator('.place-page.leaving')).toHaveCount(0)
+    const scrolled = await place.evaluate((el) => {
+      el.scrollTo({ top: el.scrollHeight })
+      return el.scrollTop
+    })
+    expect(scrolled).toBeGreaterThan(100)
+    // How far the row is from where it showed on the first frame of the slide, but for the slide's own move.
+    const moved = await row.evaluate(async (el) => {
+      const before = el.getBoundingClientRect().top
+      const button = [...document.querySelectorAll<HTMLElement>('.place-nav-group button')].find((b) => b.textContent === '通用')
+      button?.click()
+      await new Promise(requestAnimationFrame)
+      const page = el.closest('.place-page')
+      const translate = page ? getComputedStyle(page).translate : 'none'
+      const slid = translate === 'none' ? 0 : parseFloat(translate.split(' ')[1] ?? '0')
+      return { leaving: !!page?.classList.contains('leaving'), by: el.getBoundingClientRect().top - slid - before }
+    })
+    expect(moved.leaving).toBe(true)
+    expect(Math.abs(moved.by)).toBeLessThan(2)
   } finally {
     await app.close()
   }

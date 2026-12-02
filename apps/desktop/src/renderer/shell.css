@@ -5890,6 +5890,12 @@ input.frame-name {
   z-index: 20;
 }
 
+/* What a step slides along: the result shown and, while it slides, the one left behind (canvas/ReviewView.tsx). */
+.review-strip {
+  position: absolute;
+  inset: 0;
+}
+
 .review-slot {
   position: absolute;
   overflow: hidden;

@@ -134,16 +134,24 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
   const [modified, setModified] = useState(false)
-  // The keys go to the place as it arrives, so the arrows and Page Down scroll it; a new section starts at its top, or
-  // at the setting a search chose. Block bodies: Chrome's scrollTo answers a promise, which React would take for the
-  // effect's cleanup.
+  // The keys go to the place as it arrives, so the arrows and Page Down scroll it. Block bodies: Chrome's scrollTo
+  // answers a promise, which React would take for the effect's cleanup.
   useEffect(() => {
     root.current?.focus({ preventScroll: true })
   }, [])
-  useLayoutEffect(() => {
+  // The place arrives at the setting a search chose, and on a page already shown glides to it. A section that slides
+  // in comes from its top, as the camera moves down or up the place; it glides on to the setting once it has landed,
+  // since a page still on its way would put the setting a window's height from where it ends up.
+  const arrived = useRef(false)
+  const reveal = () => {
     const found = where.setting && root.current?.querySelector(`[data-setting="${CSS.escape(where.setting)}"]`)
-    if (found) found.scrollIntoView({ block: 'center' })
-    else root.current?.scrollTo({ top: 0 })
+    if (found) found.scrollIntoView({ block: 'center', behavior: arrived.current && duration('place', 1) ? 'smooth' : 'instant' })
+    return !!found
+  }
+  useLayoutEffect(() => {
+    if (root.current?.querySelector('.place-pages.sliding') || !reveal()) root.current?.scrollTo({ top: 0 })
+    arrived.current = true
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `reveal` reads this render's `where`
   }, [current?.id, where.plugin, where.setting, modified])
   useEffect(() => {
     const last = store.state.lastSection
@@ -234,15 +242,15 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
               </div>
             ) : (
               current && (
-                // Another section comes in by its place in the list, as the camera would move down or up the place; a
-                // search's result jumps.
+                // Another section comes in by its place in the list, as the camera would move down or up the place, also
+                // for a search's result. One in another place lies too far to move to: that place simply shows.
                 <Slide
                   view={current.id}
                   spot={(id) => {
                     const order = list.findIndex((s) => s.id === id)
                     return order < 0 ? undefined : { depth: 0, order }
                   }}
-                  jump={!!where.setting}
+                  onLanded={reveal}
                 >
                   {(id) => {
                     const section = list.find((s) => s.id === id)

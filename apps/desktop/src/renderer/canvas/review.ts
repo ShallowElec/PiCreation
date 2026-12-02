@@ -5,6 +5,7 @@
  * ReviewView draws it and the canvas's keys drive it.
  */
 import type { PicturePick } from '@picreation/kernel/shared/delivery'
+import type { Rect } from './camera'
 
 /** Result `result` of picture `node`. */
 export interface ReviewItem {
@@ -22,6 +23,14 @@ export interface Review {
   likedOnly: boolean
   /** Flying back to the canvas: nothing changes any more. */
   leaving: boolean
+  /** The last step through the results, which the view slides the strip for once: a new step is a new object. */
+  stepped: Step | null
+}
+
+/** A step from the result shown to the next or the previous one, `toward` the way its key points. */
+export interface Step {
+  from: ReviewItem
+  toward: 1 | -1
 }
 
 /** A picture's results and the one it shows, as the document has them now; nothing when it is gone. */
@@ -36,7 +45,7 @@ export function openReview(ids: readonly string[], stacks: Stacks): Review | nul
   const [first] = items
   if (!first || items.length < 2) return null
   const index = items.findIndex((i) => i.node === first.node && i.result === stacks(first.node)?.current)
-  return { ids, items, index: Math.max(0, index), grid: false, likedOnly: false, leaving: false }
+  return { ids, items, index: Math.max(0, index), grid: false, likedOnly: false, leaving: false, stepped: null }
 }
 
 /**
@@ -58,10 +67,66 @@ export const next = (r: Review, stacks: Stacks): Review => step(r, stacks, 1)
 /** The previous result shown, the last before the first. */
 export const prev = (r: Review, stacks: Stacks): Review => step(r, stacks, -1)
 
+// The step keeps the key's way also where the index wraps round, so the strip moves the way the key points. In the grid
+// a step only moves the highlight: no strip slides for it, then or once the grid closes.
 function step(r: Review, stacks: Stacks, by: 1 | -1): Review {
+  const from = currentOf(r, stacks)
   const count = shownOf(r, stacks).length
-  if (r.leaving || count === 0) return r
-  return { ...r, index: (Math.min(r.index, count - 1) + by + count) % count }
+  if (r.leaving || !from) return r
+  const index = (Math.min(r.index, count - 1) + by + count) % count
+  return { ...r, index, stepped: r.grid ? r.stepped : { from, toward: by } }
+}
+
+/**
+ * How far the strip of results travels on a step from the result laid out at `from` to the one at `to`, in a window
+ * `width` wide: the result stepped to starts just past the window's edge on the side the key points to and the one
+ * left goes just past the other, so neither shows up or vanishes inside the window.
+ */
+export function stripTravel(toward: 1 | -1, from: Pick<Rect, 'x' | 'w'>, to: Pick<Rect, 'x' | 'w'>, width: number): number {
+  return toward > 0 ? Math.max(width - to.x, from.x + from.w) : Math.max(to.x + to.w, width - from.x)
+}
+
+/** A result drawn on the strip, as element `key`: `offset` along the strip from where it lies when it is the one shown. */
+export interface OnStrip {
+  key: string
+  item: ReviewItem
+  offset: number
+}
+
+/** The strip a step slides: the result shown, at its own place, and those it left behind that may still show. */
+export interface Strip {
+  shown: OnStrip
+  trail: OnStrip[]
+}
+
+/** The element key of a result as it is first drawn. */
+export const keyOf = (i: ReviewItem) => `${i.node}:${i.result}`
+
+/**
+ * The strip after a step `toward` one way to `to`, from results laid out at `laid` in a window `width` wide, and how far
+ * the strip moved under them (`shift`), which the view makes up for at once and then slides away. The result stepped to
+ * comes from where it already lies ahead on the strip, as on a step back while the strip still slides; else from just
+ * past the window's edge the key points to, also when an earlier copy of it, round the end of the results, is still
+ * going out the other way. Everything already on the strip keeps its place on it, so nothing that shows vanishes.
+ */
+export function stepStrip(
+  strip: Strip,
+  to: ReviewItem,
+  toward: 1 | -1,
+  laid: (item: ReviewItem) => Pick<Rect, 'x' | 'w'>,
+  width: number,
+): Strip & { shift: number } {
+  const all = [strip.shown, ...strip.trail]
+  const ahead = all.find((e) => same(e.item, to) && e.offset * toward > 0)
+  const shift = ahead ? -ahead.offset : -toward * stripTravel(toward, laid(strip.shown.item), laid(to), width)
+  const taken = new Set(all.map((e) => e.key))
+  let key = keyOf(to)
+  for (let copy = 1; taken.has(key); copy++) key = `${keyOf(to)}#${copy}`
+  return {
+    shown: ahead ? { ...ahead, offset: 0 } : { key, item: to, offset: 0 },
+    trail: all.filter((e) => e !== ahead).map((e) => ({ ...e, offset: e.offset + shift })),
+    shift,
+  }
 }
 
 export const toggleGrid = (r: Review): Review => (r.leaving ? r : { ...r, grid: !r.grid })

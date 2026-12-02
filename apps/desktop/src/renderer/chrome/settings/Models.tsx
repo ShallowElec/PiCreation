@@ -495,11 +495,13 @@ export function Models({ store }: { store: Store }) {
   }
 
   // A place asked for at 可下载 brings it to the middle as it opens, before the library's first page has given the grid
-  // its height; so it is brought there again once the page is in, and not after, as the person may have scrolled.
+  // its height; so it is brought there again once the page is in, and not after, as the person may have scrolled. A
+  // page still sliding in is left to the place, which moves on to 可下载 once it has landed (places/Stage.tsx).
   const loaded = result !== null
   useLayoutEffect(() => {
     const asked = store.state.place
-    if (loaded && asked.place === OFFERED.place && asked.setting === OFFERED.setting)
+    const sliding = offeredRef.current?.closest('.place-pages.sliding')
+    if (loaded && !sliding && asked.place === OFFERED.place && asked.setting === OFFERED.setting)
       offeredRef.current?.scrollIntoView({ block: 'center' })
   }, [loaded, store])
 
