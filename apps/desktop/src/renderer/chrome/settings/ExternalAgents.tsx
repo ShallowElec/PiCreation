@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { McpLaunch } from '@picreation/kernel/shared/admin'
 import type { Principal, Scope } from '@picreation/kernel/shared/auth'
 import { money } from '@picreation/kernel/shared/image'
-import type { Shell } from '../../../shared/shell'
+import type { LocalPort, Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import { download } from '../../actions/files'
 import { api } from '../../bridge'
@@ -17,6 +17,7 @@ import { isEnter } from '../../keys'
 import { shell } from '../../shell'
 import { toast } from '../../toast'
 import { Chip } from '../../ui/labels'
+import { PortTaken, useLocalPort } from './LocalConnection'
 import { mcpConfig, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
 import { When } from './Remote'
@@ -200,6 +201,7 @@ type Client = (typeof CLIENTS)[number]
 /** The token just made, shown this once, and the config that carries it for the client picked. */
 function Created({ name, token, mcp, onDone }: { name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
   const [client, setClient] = useState<Client>(CLIENTS[0])
+  const [local] = useLocalPort()
   return (
     <Group title={`「${name}」的令牌`} note="令牌只显示这一次，点完成或离开这一页后无法再查看；遗失后撤销它，再新建一个。">
       <Copyable label="令牌" text={token} />
@@ -207,11 +209,12 @@ function Created({ name, token, mcp, onDone }: { name: string; token: string; mc
         <>
           <Row
             label="客户端"
-            note="客户端连接这台电脑上 PiCreation 的固定端口，使用时 PiCreation 需要在运行。端口在「通用 › 本机连接」里设置。"
+            note="客户端通过「通用 › 本机连接」里的端口连接这台电脑上的 PiCreation，使用时 PiCreation 需要在运行。多人共用的电脑上请用「高级」，它不经过这个端口。"
           >
             <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
           </Row>
           <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />
+          {client.value !== 'stdio' && <ConfigPort local={local} />}
         </>
       )}
       <Row label="已复制到客户端" note="点完成后，令牌不再显示。">
@@ -220,6 +223,21 @@ function Created({ name, token, mcp, onDone }: { name: string; token: string; mc
         </button>
       </Row>
     </Group>
+  )
+}
+
+/**
+ * Shown under an HTTP config while the kernel listens elsewhere than it asked: the config carries this launch's port,
+ * which stops working once the app is back on the port set, unless that port was just set to this one.
+ */
+export function ConfigPort({ local }: { local: LocalPort | null }) {
+  if (!local || local.listening === local.asked || local.listening === local.port) return null
+  return (
+    <Row
+      label="端口"
+      note={`这份配置用的是这次临时换到的 ${local.listening}。下次打开应用回到 ${local.port} 后，要把配置里的 ${local.listening} 改成 ${local.port}；「高级」里的配置不受端口影响。`}
+      detail={<PortTaken local={local} />}
+    />
   )
 }
 
