@@ -128,7 +128,7 @@ it('has no main backend: a backend named moss that has not reported holds back n
     const offered = new Promise<void>((resolve) => kernel.on('backend', (info) => info.models.length > 0 && !info.starting && resolve()))
     await offered
     const { backend } = await kernel.session()
-    expect(backend.models.map((m) => [m.id, m.backend])).toEqual([['c', 'cloud']])
+    expect(backend.models.map((m) => [m.id, m.backend])).toEqual([['cloud:cloud:c', 'cloud']])
     expect(backend.backends.find((b) => b.id === 'moss')?.problem).toBe('插件没有注册这个后端')
     const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
