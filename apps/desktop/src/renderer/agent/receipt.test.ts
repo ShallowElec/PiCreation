@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
-import { receiptLine, shownReceipt, spendText, walk } from './receipt'
+import { receiptCounts, receiptLine, shownReceipt, spendText, walk } from './receipt'
 
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 const cny = (amount: number) => ({ amount, currency: 'CNY' })
@@ -48,6 +48,21 @@ describe('receiptLine', () => {
 })
 
 it.each([
+  [
+    'what a turn made, changed and generated',
+    { created: 2, changed: 1, generated: 1 },
+    [
+      ['新建', 2],
+      ['改', 1],
+      ['生成', 1],
+    ],
+  ],
+  ['nothing it did not do', { created: 0, changed: 3, generated: 0 }, [['改', 3]]],
+])('receiptCounts gives a chip for %s', (_, counts, chips) => {
+  expect(receiptCounts(counts)).toEqual(chips)
+})
+
+it.each([
   ['the model calls against the turn cap', {}, 'US$0.42 / US$1.00'],
   [
     'and with a plan, what was spent in its currency against it',
@@ -67,6 +82,7 @@ describe('shownReceipt', () => {
     reply: '',
     entries: [],
     total: [],
+    counts: { created: 0, changed: 0, generated: 0 },
   })
   const receipts = [receipt('newest', 'done'), receipt('older', 'error'), receipt('elsewhere', 'error')]
   const prompts = [

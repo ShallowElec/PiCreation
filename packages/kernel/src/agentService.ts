@@ -6,13 +6,13 @@
  */
 import { readFile } from 'node:fs/promises'
 import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost } from '@picreation/agent'
-import type { Actor } from '@picreation/core'
+import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { refusal } from './auth'
 import type { Session } from './session'
-import type { AgentState, AgentTurn, Receipt } from './shared/agent'
+import type { AgentState, AgentTurn, Receipt, ReceiptCounts } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
@@ -92,7 +92,8 @@ interface Running {
   capped: boolean
 }
 
-type Ended = Omit<Receipt, 'entries' | 'total'>
+/** A receipt as the turn left it; what the ledger and the runs still add is read as the receipt is. */
+type Ended = Omit<Receipt, 'entries' | 'total' | 'counts'> & { counts: Omit<ReceiptCounts, 'generated'> }
 
 /** The provider, model and effort a turn runs with. */
 interface Choice {
@@ -107,6 +108,19 @@ interface Choice {
  */
 const keyOf = (caller: CallContext) => JSON.stringify([caller.principal?.id ?? null, caller.client ?? null])
 const isOf = (running: Running, caller: CallContext) => running.client === caller.client && running.owner === caller.principal?.id
+
+/**
+ * The nodes `changes` added and the ones already there that they changed, by each node's first write: one added and
+ * then edited is added. Only nodes still in `document` count, since one deleted, by the turn or by someone else while
+ * it ran, is no longer there to show.
+ */
+function nodeCounts(changes: readonly Change[], document: ProjectDocument): Omit<ReceiptCounts, 'generated'> {
+  const added = new Map<string, boolean>()
+  for (const { table, id, before } of changes)
+    if (table === 'nodes' && !added.has(id) && id in document.nodes) added.set(id, before === undefined)
+  const created = [...added.values()].filter(Boolean).length
+  return { created, changed: added.size - created }
+}
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (c.currency === currency ? sum + c.amount : sum), 0)
@@ -368,6 +382,7 @@ export class AgentService {
         const { entries, total } = session.ledger.turn(ended.turn)
         return {
           ...ended,
+          counts: { ...ended.counts, generated: session.generated(ended.turn) },
           entries: entries.map(({ kind, title, targets, cost, estimated, billing }) => ({
             kind,
             title,
@@ -496,6 +511,8 @@ export class AgentService {
       label: running.label,
       at: Date.now(),
       ...ended,
+      // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
+      counts: nodeCounts(session.bus.turnChanges(turn), session.bus.document),
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()
