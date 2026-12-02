@@ -14,7 +14,7 @@ import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation
 import {
   canMake,
   currentResult,
-  fitRecipe,
+  fitChange,
   freshness,
   inputEdges,
   isStale,
@@ -247,7 +247,7 @@ function Bar({
   const outputs = OUTPUTS.filter(({ output }) => output === recipe.output || backend.models.some((m) => canMake(backend, m.id, output)))
   const video = recipe.output === 'video'
   /** A change that may take the recipe outside what its model does, brought back within it. */
-  const fit = (patch: Partial<Recipe>) => set(fitRecipe({ ...recipe, ...patch }, backend))
+  const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const triggers = recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)
   const setPrompt = (value: string) => set({ prompt: value })
   return (
@@ -1089,7 +1089,7 @@ export function DraftBar({
     if (!refill) return
     const { model, tier } = act.newRecipe(store)
     given.current = model
-    change((d) => ({ ...d, recipe: fitRecipe({ ...d.recipe, model, tier }, store.state.backend) }))
+    change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
   }, [refill, store, change])
   return (
     <Bar

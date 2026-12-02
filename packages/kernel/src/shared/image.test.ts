@@ -5,6 +5,7 @@ import type { BackendInfo } from './api'
 import {
   anyCanRun,
   connectBlocker,
+  fitChange,
   fitRecipe,
   freshness,
   IMAGE,
@@ -21,6 +22,7 @@ import {
   runBlocker,
   type ImageParams,
   type Recipe,
+  type RecipeRef,
   type Role,
 } from './image'
 
@@ -256,6 +258,19 @@ describe('fitRecipe', () => {
     ['changes nothing its model’s backend offers', {}, {}],
   ])('%s', (_, patch, changed) => {
     expect(fitRecipe({ ...onXl, ...patch }, two)).toEqual({ ...onXl, ...patch, ...changed })
+  })
+})
+
+describe('fitChange', () => {
+  const model: RecipeRef = { kind: 'model', name: 'Juggernaut XL' }
+  const xlLora: RecipeRef = { kind: 'lora', name: 'xl-detail', family: 'sdxl' }
+  const anyLora: RecipeRef = { kind: 'lora', name: 'ink' }
+  const imported: Recipe = { ...recipe, model: 'xl', refs: [model, xlLora, anyLora] }
+  it.each<[string, Partial<Recipe>, RecipeRef[]]>([
+    ['drops the model ref and the LoRA refs of another family when another model is picked', { model: 'flux' }, [anyLora]],
+    ['keeps every ref while the model stays', { model: 'xl', width: 768 }, [model, xlLora, anyLora]],
+  ])('%s', (_, patch, refs) => {
+    expect(fitChange(imported, patch, two).refs).toEqual(refs)
   })
 })
 
