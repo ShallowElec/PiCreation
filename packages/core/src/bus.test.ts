@@ -339,6 +339,25 @@ describe('CommandBus', () => {
     expect(bus.document.nodes[a]).toBeDefined()
   })
 
+  it('gives what a turn’s steps wrote oldest first, and leaves out a step of it that was undone', () => {
+    const { bus, run, create } = setup()
+    const agent = { actor: 'agent:s1', turn: 't1' } as const
+    const a = create(agent)
+    create()
+    // The person's undo ends the turn's step, so what the turn writes next is a step of its own.
+    bus.undo({ actor: 'user' })
+    run('node.setParams', { id: a, params: { prompt: 'fox' } }, agent)
+    const b = create(agent)
+    const written = () => bus.turnChanges('t1').map((c) => [c.id, c.before === undefined, c.after === undefined])
+    expect(written()).toEqual([
+      [a, true, false],
+      [a, false, false],
+      [b, true, false],
+    ])
+    bus.undoTurn('t1', { actor: 'user' })
+    expect(written()).toEqual([[a, true, false]])
+  })
+
   it('ends only the turn endTurn names', () => {
     const { bus, create } = setup()
     const a = create({ actor: 'agent:s1', turn: 't1' })

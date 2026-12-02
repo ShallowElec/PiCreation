@@ -2053,6 +2053,14 @@ input.number {
   font-variant-numeric: tabular-nums;
 }
 
+/* The turn's own line: how it ended and what it spent, then its count chips. */
+.flyout .receipt-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
 .flyout .receipt-line.bad {
   color: var(--sr-err);
 }

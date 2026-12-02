@@ -100,6 +100,8 @@ export class Session {
   #keeping = false
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
+  /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
+  readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
   readonly #backends: SessionBackends
   readonly #runner: Runner
@@ -211,6 +213,11 @@ export class Session {
       const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })
       if (!outcome.ok) throw new Error(outcome.message)
     }
+  }
+
+  /** How many results the runs started in `turn` have added to their pictures so far, free ones included. */
+  generated(turn: string): number {
+    return this.#generated.get(turn) ?? 0
   }
 
   /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
@@ -425,7 +432,7 @@ export class Session {
           if (spent) this.runs.spent(run, spent)
         },
       })
-      this.#done(kept.job, kept.results, signal)
+      this.#done(kept, signal)
     }
     return run
   }
@@ -580,11 +587,15 @@ export class Session {
     if (!outcome.ok) throw new Error(outcome.message)
   }
 
-  /** Adds what a run made to its node. Cancelled meanwhile, or the node was deleted: the files stay in assets/ unused. */
-  #done(job: Job, results: Result[], signal: AbortSignal): void {
+  /**
+   * Adds what a run made to its node, and counts it for the turn that started the run. Cancelled meanwhile, or the node
+   * was deleted: the files stay in assets/ unused, and the turn made nothing.
+   */
+  #done({ job, results, origin }: KeptRun, signal: AbortSignal): void {
     const p = readImage(this.bus.document.nodes[job.node])
     if (signal.aborted || this.#closed || !p) return
     this.#system(job.node, { results: [...p.results, ...results], current: p.results.length })
+    if (origin?.turn !== undefined) this.#generated.set(origin.turn, this.generated(origin.turn) + results.length)
   }
 }
 

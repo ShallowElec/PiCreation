@@ -55,6 +55,16 @@ export const PROPOSE_PROVIDER_TITLE = '提议安装平台'
 /** How a turn ended: `capped` is stopped because what it spent reached its cap. */
 export type TurnOutcome = 'done' | 'aborted' | 'capped' | 'error'
 
+/** How many nodes a turn put on the canvas and changed, and how many pictures the runs it started made. */
+export interface ReceiptCounts {
+  /** Added by its steps and still there. */
+  created: number
+  /** There before it, changed by its steps and still there. */
+  changed: number
+  /** The results its runs added, free ones included, which the ledger does not list. */
+  generated: number
+}
+
 /** A turn that ended, with what it did and spent; runs it started keep adding to it after it ends. */
 export interface Receipt {
   turn: string
@@ -69,6 +79,7 @@ export interface Receipt {
   message?: string
   entries: ReceiptEntry[]
   total: Cost[]
+  counts: ReceiptCounts
 }
 
 export interface AgentState {

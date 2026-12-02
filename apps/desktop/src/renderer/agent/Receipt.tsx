@@ -1,7 +1,7 @@
 /**
- * A turn's receipt, above the prompt line: how the turn ended and what it did and spent, the model's last reply,
- * 撤销这一轮, and 明细, which unfolds the turn's actions upward as the ledger has them, each with what it was done to and
- * what it cost. Below the turn's line, each provider plugin an agent wrote that needs repair, with 让 Agent 修复 and
+ * A turn's receipt, above the prompt line: how the turn ended and what it spent, how many pictures it made and
+ * changed, the model's last reply, 撤销这一轮, and 明细, which unfolds the turn's actions upward as the ledger has them,
+ * each with what it was done to and what it cost. Below the turn's line, each provider plugin an agent wrote that needs repair, with 让 Agent 修复 and
  * whether a repair already waits for consent: one the person declined can be proposed again.
  */
 import { useState } from 'react'
@@ -14,7 +14,8 @@ import { SettingsText } from '../chrome/settings/sections'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { costsText, receiptLine } from './receipt'
+import { Chip, CountBadge } from '../ui/labels'
+import { costsText, receiptCounts, receiptLine } from './receipt'
 import { repairEstimate, type Failing } from './repair'
 
 /** What one action cost, in words; nothing for one that cost nothing. */
@@ -87,7 +88,15 @@ export function ReceiptCard({
           ))}
         </ul>
       )}
-      <p className={`receipt-line${receipt.outcome === 'done' ? '' : ' bad'}`}>{receiptLine(receipt)}</p>
+      <p className={`receipt-line receipt-summary${receipt.outcome === 'done' ? '' : ' bad'}`}>
+        <span>{receiptLine(receipt)}</span>
+        {receiptCounts(receipt.counts).map(([label, count]) => (
+          <Chip key={label}>
+            {label}
+            <CountBadge count={count} />
+          </Chip>
+        ))}
+      </p>
       {receipt.message && <p className="quiet">{receipt.message}</p>}
       {receipt.reply && <p className="receipt-reply">{receipt.reply}</p>}
       {failing.map((p) => (
