@@ -23,7 +23,6 @@ const entry = (path: string, sha256: string, architecture?: string): ModelEntry 
 const model = (id: string, name: string, more: Partial<Choice> = {}) => ({ id, name, tiers: [], backend: 'local', ...more })
 const nothing = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const info: Offering = {
-  id: 'local',
   capabilities: ['text-to-image'],
   ...nothing,
   models: [
@@ -72,11 +71,16 @@ describe('resolveRefs', () => {
       { kind: 'lora', name: 'missing', autov3: '0123456789ab' },
       { kind: 'vae', name: 'sdxl-vae-fp16-fix' },
     ]
-    expect(resolveRefs(refs, info, library)).toEqual({
+    expect(resolveRefs(refs, info, library, 'local:juggernaut')).toEqual({
       loras: [{ id: 'lora:ink', strength: 0.7 }],
       vae: 'vae:fix',
       unresolved: [refs[1]],
     })
+  })
+
+  it('leaves the LoRAs to find while the model runs on no backend, as no backend’s LoRAs are its', () => {
+    const refs: ModelRef[] = [{ kind: 'lora', name: 'ink_wash', strength: 0.7 }]
+    expect(resolveRefs(refs, info, library, 'nowhere')).toEqual({ loras: [], unresolved: refs })
   })
 })
 
@@ -84,14 +88,14 @@ describe('applyRefs', () => {
   it('puts the ids of what it finds in place and keeps only the rest in refs', () => {
     const recipe = {
       ...defaultRecipe({ model: '', tier: '', width: 512, height: 512, count: 1 }, { ...info, models: [] }),
-      model: 'nowhere',
+      model: 'local:juggernaut',
       refs: [
         { kind: 'model' as const, name: 'nowhere' },
         { kind: 'lora' as const, name: 'Ink', strength: 0.5 },
       ],
     }
     expect(applyRefs(recipe, info, library)).toMatchObject({
-      model: 'nowhere',
+      model: 'local:juggernaut',
       loras: [{ id: 'lora:ink', strength: 0.5 }],
       vae: '',
       refs: [{ kind: 'model', name: 'nowhere' }],

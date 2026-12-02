@@ -22,7 +22,7 @@ beforeEach(async () => {
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
     token: TOKEN,
   })
 })
@@ -252,7 +252,7 @@ describe('the sample board', () => {
       dataDir: join(dir, 'app'),
       projectsDir: projects(),
       version: '1.2.3',
-      backend: 'fake',
+      fakeBackend: true,
       sampleBoard: board,
     })
     try {
@@ -288,16 +288,9 @@ describe('the models a bundle names', () => {
   }
   const offers = { vaes: [], loras: [{ id: 'ink', name: '水墨' }], samplers: [], schedulers: [], controls: [] }
   const info: BackendInfo = {
-    ready: true,
-    capabilities: [],
-    ...offers,
-    id: 'comfy',
-    name: 'ComfyUI',
     models: [{ id: 'flux', name: 'flux', file, tiers: ['high'], backend: 'comfy', capabilities: [] }],
     runsOn: {},
     backends: [{ id: 'comfy', name: 'ComfyUI', plugin: 'acme.comfy', ready: true, offers }],
-    settings: [],
-    credentials: [],
   }
 
   it('records the hash, name and sources the library has for each model and LoRA a recipe names', async () => {

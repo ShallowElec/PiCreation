@@ -40,7 +40,7 @@ test('a first run with nothing installed makes no picture, and a new picture say
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
-  const app = await launch(home, { PICREATION_BACKEND: '' })
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
     await draftAt(window, [0.3, 0.8])
@@ -68,7 +68,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const platform = fileURLToPath(new URL('./fixtures/platform', import.meta.url))
-  const app = await launch(home, { PICREATION_BACKEND: '', PICREATION_PLUGIN_DIRS: platform })
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '', PICREATION_PLUGIN_DIRS: platform })
   try {
     const window = await app.firstWindow()
     const map = window.getByRole('region', { name: '开始使用' })
@@ -98,7 +98,7 @@ test('the first run opens the sample board as a project of its own, its pictures
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
-  const app = await launch(home, { PICREATION_BACKEND: '' })
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
     await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '先看看示例画板' }).click()

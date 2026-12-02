@@ -33,10 +33,10 @@ async function start(): Promise<{ kernel: Kernel; backend: BackendInfo }> {
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
   })
   open.push(kernel)
-  const backend = await new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.ready && resolve(b)))
+  const backend = await new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
   return { kernel, backend }
 }
 

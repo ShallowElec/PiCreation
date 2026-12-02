@@ -16,8 +16,6 @@ const prefsSchema = z.object({
   settings: settingsSchema.optional(),
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: z.record(z.string(), z.string()).optional(),
-  /** The one backend once picked for every model, read only to give its models to it in `runsOn`. */
-  backend: z.string().optional(),
   /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
   engineUpdates: z.record(z.string(), updatePolicySchema).optional(),
   // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as

@@ -27,10 +27,9 @@ const recipe: Recipe = {
 }
 
 const catalog: Offering = {
-  capabilities: ['text-to-image'],
   models: [
-    { id: 'xl', name: 'XL', tiers: ['high'], family: 'sdxl', capabilities: ['text-to-image', 'control'] },
-    { id: 'flux', name: 'Flux', tiers: ['high'], family: 'flux', capabilities: ['text-to-image'] },
+    { id: 'xl', name: 'XL', tiers: ['high'], family: 'sdxl', capabilities: ['text-to-image', 'control'], backend: 'local' },
+    { id: 'flux', name: 'Flux', tiers: ['high'], family: 'flux', capabilities: ['text-to-image'], backend: 'local' },
     {
       id: 'turbo',
       name: 'Turbo',
@@ -41,12 +40,17 @@ const catalog: Offering = {
       backend: 'cloud',
     },
   ],
-  vaes: [],
-  loras: [{ id: 'detail', name: 'Detail', family: 'sdxl' }],
-  samplers: ['euler', 'dpmpp_2m'],
-  schedulers: ['normal'],
-  controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }],
   backends: [
+    {
+      id: 'local',
+      offers: {
+        vaes: [],
+        loras: [{ id: 'detail', name: 'Detail', family: 'sdxl' }],
+        samplers: ['euler', 'dpmpp_2m'],
+        schedulers: ['normal'],
+        controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }],
+      },
+    },
     {
       id: 'cloud',
       offers: {

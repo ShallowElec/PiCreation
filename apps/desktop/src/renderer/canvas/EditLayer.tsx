@@ -34,17 +34,16 @@ const MISSING = '缺插件'
 /** The plugin a stored step's kind (`<plugin>:<step>`) names. */
 const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
 
-type Backends = Pick<BackendInfo, 'ready' | 'models' | 'backends'>
+type Backends = Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 /**
  * Why engine task `task` cannot run yet: no model a ready backend of `backend` lists offers it. A backend that offers
  * it but lacks a credential says which. The words are the kernel's, which a step's blocker shows once it is added.
- * Undefined when one can, or while it is not known: until the active backend is ready, the models of the others are not
- * listed yet, nor perhaps its own.
+ * Undefined when one can, or while it is not known: until every backend has reported, the one that can may be missing.
  */
 export function taskBlocker(task: string, backend: Backends): string | undefined {
-  if (!backend.ready) return undefined
-  // Only ready backends' models are listed then, so a backend that offers the task and cannot run lacks a credential.
+  if (backend.starting) return undefined
+  // Of the ready backends that offer the task, one that cannot run lacks a credential.
   const offering = backend.models.flatMap((m) =>
     m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
   )
@@ -220,8 +219,6 @@ export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
     p.steps,
     currentResult(p)?.asset ?? null,
     p.recipe ?? null,
-    backend.id,
-    backend.ready,
     backends,
     backend.models.map((m) => m.id),
     backend.runsOn,

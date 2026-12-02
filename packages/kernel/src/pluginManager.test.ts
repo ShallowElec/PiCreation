@@ -178,8 +178,6 @@ async function start(
   const data = join(dir, 'data')
   const prefs = new PrefsStore(new Workspace(join(dir, 'projects'), join(data, 'prefs.json')))
   const backends = new Backends(
-    'b',
-    () => [],
     () => ({ fields: [], values: {} }),
     () => {},
     requests,

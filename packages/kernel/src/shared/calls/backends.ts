@@ -13,14 +13,6 @@ export const backendsCalls = {
   setEngineUpdate: call('manage', z.string(), updatePolicySchema).returns(),
   /** Runs a model on a backend that offers it from now on: `runOn(model, backend)`, kept in the preferences. */
   runOn: call('run', z.string().min(1), z.string().min(1)).returns(),
-  /**
-   * Acts on a backend's library, the home one's when none is named, e.g. `libraryCall('download', [id], 'comfyui')`; see
-   * the plugin-api's Library.
-   */
-  libraryCall: call(
-    'manage',
-    libraryMethod,
-    z.array(z.union([z.string(), z.array(z.string())])).max(1),
-    z.string().min(1).optional(),
-  ).returns(),
+  /** Acts on a backend's library, e.g. `libraryCall('download', [id], 'comfyui')`; see the plugin-api's Library. */
+  libraryCall: call('manage', libraryMethod, z.array(z.union([z.string(), z.array(z.string())])).max(1), z.string().min(1)).returns(),
 } satisfies CallTable

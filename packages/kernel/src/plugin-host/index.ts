@@ -539,7 +539,7 @@ function init(plugin: HostedPlugin, shared: SharedState): void {
   activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS).then(
     (module) => {
       activated = module
-      send({ type: 'status', state: 'activated' })
+      send({ type: 'status', state: 'activated', unregistered: plugin.backends.filter((id) => !targets.has(`backend:${id}`)) })
     },
     (error: unknown) => send({ type: 'status', state: 'failed', reason: messageOf(error) }),
   )

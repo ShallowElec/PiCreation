@@ -132,9 +132,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const backend = useStore(store, (s) => s.backend)
   const steps = useEditSteps(store)
   const p = readImage(doc.nodes[id])
-  const key = p?.recipe
-    ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, backend.id, backend.ready, placesKey(backend, [p.recipe.model])])
-    : ''
+  const key = p?.recipe ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, placesKey(backend, [p.recipe.model])]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
   const [raw, setRaw] = useState(false)
   // `key` changes with what the kernel works the pipeline out from, so the kernel is asked again then.

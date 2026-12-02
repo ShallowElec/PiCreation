@@ -48,7 +48,7 @@ function startKernel(resources, home) {
   const args = [
     join(resources, 'kernel', 'dist', 'cli.js'),
     ...['--data', join(home, 'data'), '--projects', join(home, 'projects')],
-    ...['--builtin-plugins', join(resources, 'plugins'), '--backend', 'fake'],
+    ...['--builtin-plugins', join(resources, 'plugins'), '--fake-backend'],
   ]
   const kernel = spawn(node, args, { stdio: ['ignore', 'pipe', 'inherit'] })
   const ready = new Promise((resolve, reject) => {
@@ -131,7 +131,7 @@ try {
     console.log(`[smoke] components: ${components.map((c) => `${c.id} ${c.state}`).join(', ')}`)
   })
 
-  const env = { ...process.env, PICREATION_HOME: join(home, 'app'), PICREATION_BACKEND: 'fake' }
+  const env = { ...process.env, PICREATION_HOME: join(home, 'app'), PICREATION_FAKE_BACKEND: '1' }
   if (process.platform === 'linux') {
     const x = await step('start Xvfb', xServer)
     cleanups.push(x.stop)

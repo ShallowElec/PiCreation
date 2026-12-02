@@ -119,11 +119,6 @@ const choice = (id: string, file: string) => ({ id, name: id, file })
 const offers = { vaes: [], loras: [choice('detail-lora', '/models/loras/detail.safetensors')], samplers: [], schedulers: [], controls: [] }
 /** ComfyUI, ready, running SDXL (the default, as the first) and Flux from their files, named by their entries, with one LoRA. */
 const INFO = {
-  id: 'comfyui',
-  name: 'ComfyUI',
-  ready: true,
-  capabilities: ['text-to-image'],
-  ...offers,
   models: [choice('sha256:sdxl', '/models/sdxl.safetensors'), choice('sha256:flux', '/models/flux.safetensors')].map((c) => ({
     ...c,
     backend: 'comfyui',
@@ -131,8 +126,7 @@ const INFO = {
     capabilities: ['text-to-image'],
   })),
   backends: [{ id: 'comfyui', name: 'ComfyUI', plugin: 'p', ready: true, offers }],
-  settings: [],
-  credentials: [],
+  runsOn: {},
 } as unknown as BackendInfo
 
 function storeWith(info: BackendInfo) {
@@ -181,11 +175,11 @@ const backend = (id: string, model: string) => {
   return { id, name: id, plugin: id, ready: true, offers: {}, library }
 }
 
-it('offers the model files of every backend, not only the one that runs pictures, and fetches each from its own', async () => {
+it('offers the model files of every backend, and fetches each from its own', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
   const session = {
     runs: [],
-    backend: { id: 'moss', backends: [backend('comfyui', 'Wan 2.2'), backend('moss', 'MOSS-Image')] },
+    backend: { backends: [backend('comfyui', 'Wan 2.2'), backend('moss', 'MOSS-Image')] },
   }
   const shown = mount(<Offered store={new Store(session as unknown as Session, { state: 'idle' })} />)
   expect(shown.text()).toContain('MOSS-Image')
@@ -201,7 +195,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
   const share = vi.spyOn(api, 'importModels').mockResolvedValue(undefined as never)
   const session = {
     runs: [],
-    backend: { id: 'moss', models: [], backends: [backend('moss', 'MOSS-Image')] },
+    backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
     models: { models: [], folders: [], found: [{ tool: 'ComfyUI', path: '/home/me/ComfyUI/models' }] },
     downloads: { downloads: [] },
     contributions: { entries: [] },
@@ -222,7 +216,7 @@ it.each([
   vi.spyOn(api, 'queryModels').mockReturnValue(new Promise((resolve) => (answer = resolve)))
   const session = {
     runs: [],
-    backend: { id: 'moss', models: [], backends: [backend('moss', 'MOSS-Image')] },
+    backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
     contributions: { entries: [] },

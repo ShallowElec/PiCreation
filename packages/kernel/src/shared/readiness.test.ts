@@ -8,7 +8,6 @@ const SHA = 'a1b2c3d4e5'.padEnd(64, '0')
 const KEPT = 'f6e5d4c3b2'.padEnd(64, '0')
 const nothing = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const info: Offering = {
-  id: 'local',
   capabilities: ['text-to-image'],
   ...nothing,
   models: [
