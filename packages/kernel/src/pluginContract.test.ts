@@ -99,6 +99,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     read: () => ({ document: { nodes: {}, edges: {} }, rev: 0 }),
     agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
     ask: async () => ({ action: 'unavailable' }),
+    spend: { run: async () => ({}) },
     name: (plugin) => plugin,
     invoke: offline,
     processes: supervisor,
@@ -182,6 +183,12 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     },
     gpu: gpuClient({ request, notify }).service,
     ask: async (question) => (await request('ask', question)) === true,
+    spend: {
+      run: async (spend, fn) => {
+        await request('spend.begin', spend)
+        return fn(() => {})
+      },
+    },
     python: pythonClient(request).service,
     models: {
       dir: join(dataDir, 'models'),

@@ -29,6 +29,7 @@ const backends: SessionBackends = {
   priced: () => false,
   steps: { check: unused, run: unused, contribution: unused },
   task: unused,
+  checkTask: unused,
   newRecipe: unused,
   current: () => undefined,
   provenance: () => undefined,
@@ -142,7 +143,7 @@ function tools(view?: ClientView, models = info) {
     views,
     backends: () => models,
     budget: () => null,
-    spend: new SpendGate({ session: () => session, budget: () => null, ask: unused }),
+    spend: new SpendGate({ session: () => session, budget: () => null, ask: unused, warn: unused }),
     thumbnailAt: unused,
   })
   const dispatcher = new Dispatcher({

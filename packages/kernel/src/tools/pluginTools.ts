@@ -4,7 +4,8 @@
  * the commands the plugin runs during it go in as the caller, in the caller's turn: undoing the turn takes them back
  * with the rest. They are held to the effect the tool declares, which is all the dispatcher let through and only the
  * plugin's word in JSON: a read tool writes nothing, and a delete passes only in an approved destructive tool, for the
- * pictures its arguments name, with the grant that approval gives the caller.
+ * pictures its arguments name, with the grant that approval gives the caller. What the plugin spends during a call
+ * (`context.spend`) goes through the budget gate as the caller's, which only a `run` tool may do.
  */
 import { randomUUID } from 'node:crypto'
 import type { Effect, Outcome } from '@picreation/core'
@@ -183,6 +184,8 @@ export class PluginTools {
         progress: (kind, value) => {
           if (kind === 'progress' && typeof value === 'string') ctx.progress(value)
         },
+        // What the plugin spends during the call is the caller's, weighed against what its turn may spend.
+        spend: async (spend) => ctx.spend(spend),
       })
     } catch (error) {
       if (ctx.signal.aborted) throw error

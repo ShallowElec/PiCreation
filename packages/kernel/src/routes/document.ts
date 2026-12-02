@@ -62,6 +62,8 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     check: (node, recipe) => current().check(node, recipe),
     pipeline: (node) => current().pipeline(node),
     checkSteps: (node) => current().checkSteps(node),
-    selectObject: (asset, points) => current().selectObject(asset, points),
+    // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
+    selectObject: (asset, points, ctx) =>
+      current().selectObject(asset, points, (s) => spend.run({ ...s, actor: 'user', client: ctx.client })),
   }
 }
