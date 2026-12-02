@@ -19,7 +19,7 @@ import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared
 import { siteBrowser } from './browser'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
-import { security, type AdminCalls } from './remote'
+import { ownAppImage, security, type AdminCalls } from './remote'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
 
@@ -235,7 +235,7 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.clearSiteSession, (_event, site: unknown) => sites.clear(site))
   ipcMain.handle(shellChannels.localPort, () => local)
   // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
-  const access = security(admin, () => window, process.env['APPIMAGE'])
+  const access = security(admin, () => window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
   // Only the app's own window may ask: a model site's window has a preload of its own and no business here.
   const fromWindow =
     <A extends unknown[], R>(call: (...args: A) => R) =>

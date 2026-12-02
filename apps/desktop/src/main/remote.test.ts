@@ -2,7 +2,7 @@ import { dialog } from 'electron'
 import type { RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
-import { security } from './remote'
+import { ownAppImage, security } from './remote'
 
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
 
@@ -148,3 +148,21 @@ it.each([
     expect(await access.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })).toEqual({ token: 'pc_a_b', mcp })
   },
 )
+
+it.each([
+  [
+    'its own',
+    { APPIMAGE: '/home/a/PiCreation.AppImage', APPDIR: '/tmp/.mount_PiCreaB' },
+    '/tmp/.mount_PiCreaB/picreation',
+    '/home/a/PiCreation.AppImage',
+  ],
+  [
+    'none, when started from another AppImage’s terminal',
+    { APPIMAGE: '/opt/Cursor.AppImage', APPDIR: '/tmp/.mount_CursorX' },
+    '/usr/lib/picreation/picreation',
+    undefined,
+  ],
+  ['none, outside any AppImage', {}, '/usr/lib/picreation/picreation', undefined],
+])('takes as the AppImage the app runs from %s', (_, env, execPath, image) => {
+  expect(ownAppImage(env, execPath)).toBe(image)
+})
