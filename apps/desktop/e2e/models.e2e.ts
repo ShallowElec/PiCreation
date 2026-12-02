@@ -67,3 +67,26 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     await app.close()
   }
 })
+
+test('a model site opens in its own window in three clicks from the folded ✦', async () => {
+  const app = await launch()
+  try {
+    // The site's window would load the real site: its session answers every https request itself instead.
+    await app.evaluate(({ session }) => {
+      session
+        .fromPartition('persist:site-huggingface')
+        .protocol.handle('https', () => new Response('<title>Hugging Face</title>', { headers: { 'content-type': 'text/html' } }))
+    })
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const opened = app.waitForEvent('window')
+    // These three clicks and nothing between them: a fourth step needed anywhere leaves the window unopened.
+    await window.getByRole('button', { name: '菜单' }).click()
+    await window.locator('.unfold').getByRole('button', { name: '模型网站' }).click()
+    await window.locator('.flyout').getByRole('button', { name: 'Hugging Face' }).click()
+    const site = await opened
+    await expect.poll(() => new URL(site.url()).host).toBe('huggingface.co')
+  } finally {
+    await app.close()
+  }
+})
