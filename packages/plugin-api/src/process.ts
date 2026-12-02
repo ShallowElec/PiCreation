@@ -1,7 +1,7 @@
 /**
  * Programs the kernel runs for a plugin, such as a Python engine or a local server: `context.process`. The kernel
  * spawns them, not the plugin's process, so it sees and stops every one: they stop when their plugin stops or crashes,
- * and when the app quits. Needs the `process` capability.
+ * and when the app quits.
  */
 import type { CancelSignal } from './backend'
 import type { ComponentId } from './services'
@@ -16,8 +16,8 @@ export interface ProcessSpec {
   /** An absolute folder; the kernel's own when left out. */
   cwd?: string
   /**
-   * Set on top of what it gets anyway: the variables every plugin process gets, those the manifest declares under
-   * `capabilities.env`, and those of `net` and `components`.
+   * Set on top of what it gets anyway: the kernel's environment, but for its token, and the variables of `net` and
+   * `components`.
    */
   env?: Record<string, string>
   /**

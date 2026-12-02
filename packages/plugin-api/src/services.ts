@@ -166,7 +166,7 @@ export interface PluginServices {
   readonly downloads: DownloadQueue
   /**
    * The internet through the kernel, which applies the proxy, the mirrors and the bandwidth limit it applies to its own
-   * downloads. Each URL's host must be one the manifest declares under `capabilities.net`; a mirror needs none.
+   * downloads.
    */
   readonly net: {
     /**

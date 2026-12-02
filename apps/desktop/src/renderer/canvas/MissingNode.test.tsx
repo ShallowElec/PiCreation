@@ -6,13 +6,10 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { MissingNode, MissingStep } from './MissingNode'
 
-// The page in the desktop app, whose preload set the shell before the page's modules read it at import. React checks
-// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
+// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {
-    HTMLIFrameElement: class {},
-    picreationShell: { security: { consentPlugin: () => Promise.resolve(false) } },
-  })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -23,7 +20,7 @@ beforeEach(() => vi.restoreAllMocks())
 
 const ID = 'someone.notes'
 const GENERATED = '2026-11-20T00:00:00.000Z'
-const entry = (id: string): CatalogPlugin => ({ id, name: '便签本', version: '1.0.0', size: 1, capabilities: [], update: false, added: [] })
+const entry = (id: string): CatalogPlugin => ({ id, name: '便签本', version: '1.0.0', size: 1, update: false })
 const LISTED: PluginCatalogInfo = { plugins: [entry(ID)], generated: GENERATED }
 const NOT_LISTED: PluginCatalogInfo = { plugins: [entry('someone.other')], generated: GENERATED }
 
@@ -38,7 +35,6 @@ const plugin = (state: PluginInfo['state']): PluginInfo => ({
   settings: [],
   credentials: [],
   processes: [],
-  capabilities: [],
 })
 
 const storeWith = (plugins: PluginInfo[] = []) => {
@@ -111,7 +107,6 @@ it('a card that found no catalog yet offers the install once the page’s plugin
 
 // The kernel refuses to install a plugin it has: such a button would only fail.
 it.each([
-  ['needs-consent', '需要确认后才能运行', ['需要确认…', '删除']],
   ['off', '已停用', ['启用', '删除']],
   ['starting', '启动中', ['删除']],
 ] as const)('a step whose plugin is installed and %s says so and offers no install', async (state, says, buttons) => {

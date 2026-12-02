@@ -31,6 +31,7 @@ export const preferencesSchema = z.object({
     turnCap: z.object({ amount: z.number().positive(), currency: z.literal('USD', '每轮的模型花费上限以美元计') }),
   }),
   keys: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
+  pluginsNoticed: z.boolean(),
 })
 
 /**
@@ -68,6 +69,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     budget: null,
     agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
     keys: {},
+    pluginsNoticed: false,
   }
 }
 

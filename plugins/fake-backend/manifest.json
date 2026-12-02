@@ -5,10 +5,6 @@
   "license": "Apache-2.0",
   "name": "演示后端",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
-  "capabilities": {
-    "env": { "names": ["PICREATION_MOCK_STEP_MS"], "reason": "测试时设定每一步的耗时" },
-    "project": { "access": "write", "reason": "Agent 用它的工具给图片命名" }
-  },
   "host": "host/index.ts",
   "contributes": {
     "agentTools": [

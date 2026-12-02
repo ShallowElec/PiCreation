@@ -74,17 +74,6 @@ function Detail({ detail }: { detail: AskDetail }) {
           </tfoot>
         </table>
       )
-    case 'capabilities':
-      return (
-        <ul className="ask-capabilities">
-          {detail.items.map((item, i) => (
-            <li key={i}>
-              <span>{item.label}</span>
-              {item.reason && <small>{item.reason}</small>}
-            </li>
-          ))}
-        </ul>
-      )
     case 'image':
       return <img className="ask-image" src={thumbUrl(detail.asset)} alt="" />
     case 'diff':

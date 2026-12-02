@@ -1,6 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ZipWriter } from '@picreation/kernel/zip'
@@ -79,10 +78,8 @@ test('the plugins section shows which plugins run and why one failed or was stop
     const throws = window.locator('.plugin', { hasText: 'test.throws' })
     await expect(throws).toContainText('启动失败')
     await expect(throws).toContainText('this plugin always fails')
-    // Plugins run under the permission model by default, which stops one that writes where it did not declare.
-    await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText(
-      `插件「test.outside」没有声明的访问：写入 ${join(tmpdir(), 'picreation-e2e-outside.txt')}`,
-    )
+    // A plugin has the app's rights, so one that writes outside its own folders runs.
+    await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText('运行中')
     await good.getByRole('switch').click()
     await expect(good).toContainText('已停用')
   } finally {
@@ -280,13 +277,12 @@ async function publishCatalog(home: string, plugins: string[], blocked: { id: st
     const bytes = Buffer.concat(pieces)
     const url = `${manifest['id']}-${manifest['version']}.zip`
     writeFileSync(join(dir, url), bytes)
-    const { id, name, version, license, capabilities } = manifest
+    const { id, name, version, license } = manifest
     entries.push({
       id,
       name,
       version,
       license,
-      capabilities,
       size: bytes.length,
       sha256: createHash('sha256').update(bytes).digest('hex'),
       url,
@@ -304,14 +300,10 @@ async function publishCatalog(home: string, plugins: string[], blocked: { id: st
 /** The plugin rows of a tab of 插件 that name `name`. */
 const rowIn = (tab: Locator, name: string) => tab.locator('.plugin', { hasText: name })
 
-test('a catalog plugin installs after consent, and its page changes its setting', async () => {
+test('a catalog plugin installs with one click, says once that it has the app’s rights, and its page changes its setting', async () => {
   const home = newHome()
   const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')]))
   try {
-    // The native confirmation answers 允许.
-    await app.evaluate(({ dialog }) => {
-      dialog.showMessageBox = (() => Promise.resolve({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox
-    })
     const window = await app.firstWindow()
     const catalog = await openPlugins(window, '插件目录')
     const offered = rowIn(catalog, '印章插件')
@@ -320,12 +312,16 @@ test('a catalog plugin installs after consent, and its page changes its setting'
     await offered.getByRole('button', { name: '安装', exact: true }).click()
     await expect(offered).toHaveCount(0)
     await window.getByRole('tab', { name: '已安装' }).click()
-    const installed = rowIn(window.getByRole('tabpanel', { name: '已安装' }), '印章插件')
+    const tab = window.getByRole('tabpanel', { name: '已安装' })
+    const installed = rowIn(tab, '印章插件')
     await expect(installed).toContainText('运行中')
+    const notice = tab.getByText('第三方插件拥有和应用相同的权限，只安装信任的插件。')
+    await expect(notice).toBeVisible()
+    await tab.getByRole('button', { name: '知道了' }).click()
+    await expect(notice).toHaveCount(0)
     await installed.getByRole('button', { name: '印章插件', exact: true }).click()
     const page = window.locator('.plugin-page')
     await expect(page.getByRole('heading', { level: 2 })).toHaveText('印章插件')
-    await expect(page.locator('.cap-chip')).toHaveText(['读取打开的项目'])
     const style = page.locator('.pref', { hasText: '印章样式' })
     await expect(style.getByRole('radio', { name: '圆形' })).toHaveAttribute('aria-checked', 'true')
     await style.getByRole('radio', { name: '方形' }).click()

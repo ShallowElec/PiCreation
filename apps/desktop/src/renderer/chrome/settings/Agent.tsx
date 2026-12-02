@@ -75,7 +75,8 @@ const EFFORT = [
   { value: 'high', label: '高' },
 ]
 
-const TIERS = '查看和修改直接做；花钱在计划和预算内直接做，超出先问；删除总是先问；导出密钥、安装插件、改权限不允许。'
+const TIERS =
+  '查看和修改直接做；花钱在计划和预算内直接做，超出先问；删除和安装 Agent 编写的平台插件总是先问；导出密钥、安装其他插件、改权限不允许。'
 
 export function Agent({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)

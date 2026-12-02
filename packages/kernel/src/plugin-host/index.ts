@@ -255,8 +255,7 @@ function libraryTarget(target: string, library: Library): TargetHandler {
 
 /**
  * Target `editStep:<id>`: `plan(call)`, `migrate(settings, from)` and `run(call, scope)`. A run's pictures are decoded
- * and encoded by the kernel, so no plugin's process loads native code, which Node's permission model cannot hold; those
- * calls, its redraws and its engine calls go to the kernel under the run's id, which ties them to the run: the kernel
+ * and encoded by the kernel, so a plugin's process needs no image library of its own; those calls, its redraws and its engine calls go to the kernel under the run's id, which ties them to the run: the kernel
  * holds them to the run's files and calls them off when the run is cancelled.
  */
 function editStepTarget(target: string, runner: EditStepRunner): TargetHandler {

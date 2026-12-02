@@ -1,13 +1,13 @@
 /**
  * The kernel's facade for plugin processes: each method a plugin's process can call with an `api` message, with the
- * schema of its arguments, the capability it needs and what it does. A new method is one entry here; the protocol
+ * schema of its arguments and what it does. A new method is one entry here; the protocol
  * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
  * the plugin the kernel started the process for, never what the process says it is.
  */
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import type { Effect, Invocation, Outcome } from '@picreation/core'
-import { allowsHost, type BackendCatalog, type Capabilities, type DocumentSnapshot, type LibraryState } from '@picreation/plugin-api'
+import type { Invocation, Outcome } from '@picreation/core'
+import type { BackendCatalog, DocumentSnapshot, LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import { pluginRuntime, type Components } from './components'
 import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
@@ -18,7 +18,7 @@ import { ruleSchema, toldSchema, type ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
 import type { Topics } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
-import { processSpecSchema, runSpecSchema, type ProcessOwner, type ProcessSupervisor } from './processes'
+import { processSpecSchema, runSpecSchema, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
@@ -29,16 +29,12 @@ export interface PluginCaller {
   id: string
   /** Who the document's history names for what the plugin changes. */
   actor: `plugin:${string}`
-  /** The plugin's folder, which it may name files in without a capability, as it may its data folder. */
-  dir: string
-  /** What its manifest declares; a method that needs more is refused. */
-  capabilities: Capabilities
   /** The turn of the kernel's call the plugin's code was answering, which the commands it runs then join. */
   turn?: string
 }
 
 /** Why the facade refused a call, so the plugin can tell a mistake of its own from a failure of the work. */
-export type RefusalCode = 'invalid' | 'not-found' | 'capability' | 'stale' | 'refused'
+export type RefusalCode = 'invalid' | 'not-found' | 'stale' | 'refused'
 
 export class PluginApiError extends Error {
   readonly code: RefusalCode
@@ -50,9 +46,7 @@ export class PluginApiError extends Error {
   }
 }
 
-export interface ApiMethod<A extends unknown[]> {
-  /** The capability the call needs and the caller has not declared, if any; checked after the arguments. */
-  capability?(caller: PluginCaller, args: A): string | undefined
+interface ApiMethod<A extends unknown[]> {
   args: z.ZodType<A>
   run(caller: PluginCaller, args: A): unknown
 }
@@ -62,7 +56,7 @@ export interface PluginApi {
   call(caller: PluginCaller, method: string, args: unknown[]): Promise<unknown>
 }
 
-export function definePluginApi<M extends Record<string, unknown[]>>(methods: { [K in keyof M]: ApiMethod<M[K]> }): PluginApi {
+function definePluginApi<M extends Record<string, unknown[]>>(methods: { [K in keyof M]: ApiMethod<M[K]> }): PluginApi {
   const table = methods as Record<string, ApiMethod<unknown[]>>
   return {
     async call(caller, method, args) {
@@ -71,8 +65,6 @@ export function definePluginApi<M extends Record<string, unknown[]>>(methods: { 
       if (!entry) throw new PluginApiError('not-found', `内核没有提供 ${method}`)
       const parsed = entry.args.safeParse(args)
       if (!parsed.success) throw new PluginApiError('invalid', `${method} 的参数不对：${z.prettifyError(parsed.error)}`)
-      const missing = entry.capability?.(caller, parsed.data)
-      if (missing) throw new PluginApiError('capability', `插件未声明能力「${missing}」`)
       return await entry.run(caller, parsed.data)
     },
   }
@@ -99,8 +91,6 @@ export interface PluginApiServices {
   declares(plugin: string, backend: string): boolean
   /** The open project's document and its revision. */
   read(): DocumentSnapshot
-  /** What command `command` does to the project; undefined for none such. */
-  effectOf(command: string): Effect | undefined
   /** Runs a command on the open project's document. */
   execute(invocation: Invocation): Outcome
   /** The programs run for plugins (`context.process`). */
@@ -176,10 +166,6 @@ const OUTCOME_CODE: Partial<Record<Extract<Outcome, { ok: false }>['code'], Refu
 /** The id a plugin's process gives a program it asks for, to name it in later calls and in the events about it. */
 const handleSchema = z.string().min(1).max(100)
 
-/** What the programs run for `caller` get to know of it. */
-const ownerOf = ({ id, capabilities }: PluginCaller): ProcessOwner => ({ id, env: capabilities.env?.names ?? [] })
-const needsProcess = ({ capabilities }: PluginCaller) => (capabilities.process ? undefined : 'process')
-
 /** The most of a `net.fetch` answer's body the kernel reads and sends to the plugin: metadata, not files. */
 const MAX_FETCH_BYTES = 32 * 1024 * 1024
 /** How often a download tells its plugin how far it got: a few times a second, not with every piece. */
@@ -194,12 +180,6 @@ const fetchInitSchema = z.strictObject({
   body: z.union([z.string(), z.instanceof(Uint8Array)]).optional(),
   mirrors: z.boolean().optional(),
 })
-
-/** The first host of `urls` that `caller` does not declare under `net`, as the capability it lacks. */
-function undeclaredHost({ capabilities }: PluginCaller, urls: string[]): string | undefined {
-  const host = urls.map((url) => new URL(url).hostname).find((h) => !allowsHost(capabilities.net?.hosts ?? [], h))
-  return host === undefined ? undefined : `net: ${host}`
-}
 
 /** An answer's body, refused once it passes `MAX_FETCH_BYTES`, so a plugin cannot fill the kernel's memory. */
 async function cappedBody(response: Response): Promise<Uint8Array> {
@@ -289,10 +269,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     if (downloading.has(into)) throw new PluginApiError('refused', `这个文件正在下载：${file}`)
     return into
   }
-  const needsWrite = ({ capabilities }: PluginCaller) => (capabilities.project?.access === 'write' ? undefined : 'project.access: write')
-  // A run spends the person's money, which `project` alone does not let a plugin do.
-  const needsSpend = ({ capabilities }: PluginCaller, command: string) =>
-    s.effectOf(command) === 'run' && !capabilities.spend ? 'spend' : undefined
   /** Tells the plugin how a command the bus would not run went wrong. */
   const result = (outcome: Outcome) => {
     if (outcome.ok) return outcome.result
@@ -300,7 +276,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
   }
   const api = definePluginApi({
     'agentTools.execute': {
-      capability: needsWrite,
       args: z.tuple([z.string(), z.string().min(1), z.unknown()]),
       run: ({ id }, [call, command, args]) => {
         const outcome = s.agentTools.execute(id, call, command, args)
@@ -351,11 +326,9 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     // Any name: the kernel answers one it does not have with an error. A component is a program, or the libraries one
     // loads, that the plugin is about to run.
     'components.need': {
-      capability: ({ capabilities }) => (capabilities.process ? undefined : 'process'),
       args: z.tuple([z.string()]),
       run: (_, [id]) => s.components.need(id),
     },
-    // Providing needs no capability of its own: the runtime's code runs in the plugin's process, under what it declares.
     'components.provide': {
       args: z.tuple([z.string()]),
       run: ({ id }, [component]) =>
@@ -366,7 +339,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         ),
     },
     'document.execute': {
-      capability: (caller, [command]) => needsWrite(caller) ?? needsSpend(caller, command),
       args: z.tuple([z.string().min(1), z.unknown(), z.strictObject({ baseRev: z.int().nonnegative().optional() }).optional()]),
       // The actor and the turn are the facade's, never the process's word, so the history names the plugin for what it
       // changes, and a plugin's process cannot put its edits into a turn of another's.
@@ -382,7 +354,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         ),
     },
     'document.read': {
-      capability: ({ capabilities }) => (capabilities.project ? undefined : 'project.access: read'),
       args: z.tuple([]),
       run: () => s.read(),
     },
@@ -439,7 +410,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     // Called off, it answers nothing rather than fail: the plugin has rejected its own wait, and no failure goes to its log.
     'gpu.acquire': {
-      capability: needsProcess,
       args: z.tuple([handleSchema, z.strictObject({ bytes: z.number().min(0).optional(), label: z.string().trim().min(1).max(200) })]),
       run: async ({ id }, [handle, { bytes, label }]) => {
         const own = leases.get(id) ?? new Map<string, { abort: AbortController; lease?: Lease }>()
@@ -457,7 +427,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     'gpu.devices': { args: z.tuple([]), run: () => s.gpu.devices() },
     'gpu.holding': {
-      capability: needsProcess,
       args: z.tuple([z.number().min(0)]),
       run: ({ id }, [bytes]) => s.arbiter.holding(id, bytes),
     },
@@ -474,7 +443,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     'net.cancel': { args: z.tuple([transferSchema]), run: ({ id }, [handle]) => transfers.get(id)?.get(handle)?.abort() },
     'net.download': {
-      capability: (caller, [, { urls }]) => undeclaredHost(caller, urls),
       args: z.tuple([transferSchema, netFileSchema, absolutePath('下载位置')]),
       run: ({ id }, [handle, request, file]) => {
         const into = target(id, file)
@@ -495,7 +463,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     'net.env': { args: z.tuple([z.array(z.string())]), run: (_, [upstreams]) => s.net.env(upstreams) },
     'net.fetch': {
-      capability: (caller, [, url]) => undeclaredHost(caller, [url]),
       args: z.tuple([transferSchema, webUrl, fetchInitSchema]),
       run: ({ id }, [handle, url, { body, ...init }]) =>
         transfer(id, handle, async (signal) => {
@@ -508,7 +475,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         }),
     },
     'net.resolve': {
-      capability: (caller, [url]) => undeclaredHost(caller, [url]),
       args: z.tuple([webUrl, z.enum(['file', 'index'])]),
       run: (_, [url, use]) => s.net.resolve(url, use),
     },
@@ -516,18 +482,16 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'process.ready': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => supervised(id, handle).ready() },
     // The run's own lines go back to the process that asked, which hears them while it waits for the answer.
     'process.run': {
-      capability: needsProcess,
       args: z.tuple([handleSchema, runSpecSchema]),
       run: (caller, [handle, spec]) =>
-        s.processes.run(ownerOf(caller), handle, spec, (stream, line) => s.tell(caller.id, 'process.line', { handle, stream, line })),
+        s.processes.run({ id: caller.id }, handle, spec, (stream, line) => s.tell(caller.id, 'process.line', { handle, stream, line })),
     },
     'process.stop': { args: z.tuple([handleSchema]), run: ({ id }, [handle]) => s.processes.stop(id, handle) },
     'process.supervise': {
-      capability: needsProcess,
       args: z.tuple([handleSchema, processSpecSchema]),
       run: (caller, [handle, spec]) => {
         if (s.processes.get(caller.id, handle)) throw new PluginApiError('invalid', `进程 ${handle} 已经存在`)
-        const program = s.processes.supervise(ownerOf(caller), handle, spec)
+        const program = s.processes.supervise({ id: caller.id }, handle, spec)
         program.onLine((stream, line) => s.tell(caller.id, 'process.line', { handle, stream, line }))
         program.onState((state, ended) => s.tell(caller.id, 'process.state', { handle, state, ...(ended ? { ended: ended.message } : {}) }))
       },
@@ -537,7 +501,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       run: ({ id }, [handle, line]) => supervised(id, handle).write(line),
     },
     'python.derive': {
-      capability: needsProcess,
       args: z.tuple([
         z.string(),
         z.strictObject({
@@ -560,7 +523,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       },
     },
     'python.install': {
-      capability: needsProcess,
       args: z.tuple([z.string()]),
       run: async ({ id }, [env]) => {
         await ownEnv(id, env)
@@ -570,7 +532,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       },
     },
     'python.ready': {
-      capability: needsProcess,
       args: z.tuple([z.string()]),
       run: async ({ id }, [env]) => {
         const info = await ownEnv(id, env)
@@ -583,10 +544,6 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
     // Listing a file makes the library, and every backend that reads it, read the file.
     'models.register': {
-      capability: ({ id, dir, capabilities }, [{ path }]) =>
-        inside(dir, path) || inside(join(s.dataDir, 'plugins', id), path) || capabilities.fs?.read.includes('models')
-          ? undefined
-          : 'fs.read: models',
       args: z.tuple([registeredSchema]),
       run: async (_, [{ card, ...told }]) => {
         await s.library.register({ ...told, ...(card ? { card } : {}) })

@@ -5,7 +5,6 @@
   "license": "Apache-2.0",
   "name": "OpenAI",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
-  "capabilities": { "net": { "hosts": ["api.openai.com"], "reason": "调用 OpenAI 的图片接口" }, "spend": { "reason": "按次付费生成图片" } },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "openai", "name": "OpenAI" }],

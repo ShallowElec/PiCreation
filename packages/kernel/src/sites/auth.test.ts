@@ -59,7 +59,6 @@ beforeAll(async () => {
       version: '0.1.0',
       name: id,
       engines: { '@picreation/plugin-api': `^${API_VERSION}` },
-      capabilities: { net: { hosts: [`*.${id}.example`], reason: '读取模型网站' } },
       contributes: {
         sites: [`sites/${id}.json`],
         credentials: {

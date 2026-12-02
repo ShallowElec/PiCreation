@@ -71,14 +71,6 @@ export const Plugin = () => (
   </Icon>
 )
 
-/** Money: a coin, for what costs it. */
-export const Coin = () => (
-  <Icon>
-    <circle cx="12" cy="12" r="8.5" />
-    <path d="M14.5 9.2c-.5-.8-1.4-1.2-2.5-1.2-1.4 0-2.5.8-2.5 2s1.1 1.6 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2-.4-2.5-1.2M12 6.5V8m0 8v1.5" />
-  </Icon>
-)
-
 export const Undo = () => (
   <Icon>
     <path d="M8.5 13.5 4 9l4.5-4.5" />

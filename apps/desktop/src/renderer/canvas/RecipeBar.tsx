@@ -39,7 +39,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
+import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
 import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
 import { useNarrow } from '../narrow'
@@ -564,8 +564,6 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
         <CatalogInstall store={store} plugin={need.id} />
       ) : need.state === 'off' || need.state === 'struck' ? (
         link('启用', () => void api.enablePlugin(need.id, true).catch(act.failed))
-      ) : need.state === 'needs-consent' ? (
-        <Consent plugin={need} />
       ) : (
         quiet(PLUGIN_STATE[need.state])
       )

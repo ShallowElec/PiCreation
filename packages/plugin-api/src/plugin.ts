@@ -104,7 +104,7 @@ export interface PluginContext extends PluginServices {
      */
     emit(topic: string, payload: Json): void
   }
-  /** Programs the kernel runs for the plugin (see process.ts); each call is refused without the `process` capability. */
+  /** Programs the kernel runs for the plugin (see process.ts). */
   readonly process: ProcessService
   readonly providers: {
     /**

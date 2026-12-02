@@ -144,7 +144,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'plugins',
     group: '扩展',
     name: '插件',
-    intro: '为 PiCreation 增加后端、引擎与功能。从插件目录安装，确认它要用的权限后运行。',
+    intro: '为 PiCreation 增加后端、引擎与功能。从插件目录一键安装。',
   },
   {
     id: 'catalog',

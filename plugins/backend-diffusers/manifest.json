@@ -7,14 +7,6 @@
   "engines": {
     "@picreation/plugin-api": "^0.6.0"
   },
-  "capabilities": {
-    "net": {
-      "hosts": ["*.huggingface.co", "*.hf.co"],
-      "reason": "下载单文件模型所需的配置"
-    },
-    "process": { "reason": "在 Python 环境中运行 Diffusers" },
-    "fs": { "read": ["models"], "reason": "加载模型库中的模型" }
-  },
   "host": "host/index.ts",
   "contributes": {
     "backends": [

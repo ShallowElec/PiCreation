@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
 import { jsonLines } from './plugin-host/process'
-import { ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
+import { pluginEnvironment, ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
 
 let dir: string
 let supervisor: ProcessSupervisor | undefined
@@ -61,8 +61,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 })`
 
 /** Plugin `test.a`, which declares the kernel's token too, which it still never gets. */
-const A = { id: 'test.a', env: ['PICREATION_TOKEN'] }
-const B = { id: 'test.b', env: [] }
+const A = { id: 'test.a' }
+const B = { id: 'test.b' }
 
 function start(deps: Partial<ProcessDeps> = {}): ProcessSupervisor {
   supervisor = new ProcessSupervisor({
@@ -271,9 +271,9 @@ describe('ProcessSupervisor', () => {
     expect(all.map(alive)).toEqual([false, false])
   })
 
-  it('a child gets the Net service’s variables and its libraries’ folders, and not the kernel’s secrets', async () => {
+  it('a child gets the Net service’s variables, its libraries’ folders and the kernel’s environment, but not its token', async () => {
     vi.stubEnv('PICREATION_TOKEN', 'the kernel’s token')
-    vi.stubEnv('SOME_SECRET', 'not declared')
+    vi.stubEnv('SOME_SETTING', 'the user’s')
     const env = vi.fn(async () => ({ HTTPS_PROXY: 'http://proxy.test:8080', HF_ENDPOINT: 'https://hf-mirror.com' }))
     const processes = start({ net: { env }, components: { need: async (id) => `/opt/${id}/lib` } })
     const out: string[] = []
@@ -284,8 +284,16 @@ describe('ProcessSupervisor', () => {
     expect(env).toHaveBeenCalledWith(['huggingface'])
     expect(seen).toMatchObject({ HTTPS_PROXY: 'http://proxy.test:8080', HF_ENDPOINT: 'https://hf-mirror.com', OWN: '1' })
     expect(seen['LD_LIBRARY_PATH']?.split(':')[0]).toBe('/opt/cuda-12/lib')
-    expect([seen['PICREATION_TOKEN'], seen['SOME_SECRET']]).toEqual([undefined, undefined])
+    expect([seen['PICREATION_TOKEN'], seen['SOME_SETTING']]).toEqual([undefined, 'the user’s'])
   })
+
+  it.each(['NODE_OPTIONS', 'PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP', 'VIRTUAL_ENV', 'CONDA_PREFIX'])(
+    'a plugin and the programs run for it do not get %s from the kernel’s environment',
+    (name) => {
+      vi.stubEnv(name, '/somewhere/else')
+      expect(pluginEnvironment()).not.toHaveProperty(name)
+    },
+  )
 
   it('ready takes a line that looks like a pattern as plain text', async () => {
     const program = start().supervise(A, 'h', lines({ ready: { line: ['never', 'line:(go)'] } }))

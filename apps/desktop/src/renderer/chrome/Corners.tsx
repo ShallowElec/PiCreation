@@ -10,7 +10,7 @@
  * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
  * stays visible folded: the way back out of depth, and a mark on the star while pictures are being made or have
  * failed, while a question waits for an answer in its card (ask/AskCard.tsx), or while a provider plugin an agent wrote
- * needs repair or a new version of one waits for consent. The first page of a project just
+ * needs repair. The first page of a project just
  * imported shows above the row what it lacks (ImportNotice.tsx).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
@@ -97,8 +97,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const active = shown.filter((r) => r.state !== 'failed').length
   const failed = shown.filter((r) => r.state === 'failed').length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
-  // A repair waiting for consent still needs the person: the plugin fails until they allow it or propose another.
-  const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair || p.update))
+  const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
   const starTip = asking ? '菜单：有询问等待回答' : repair ? '菜单：有插件需要处理' : '菜单'
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run.
