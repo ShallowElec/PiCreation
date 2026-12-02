@@ -91,6 +91,8 @@ function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {
  * page of the app's own origin, nor anything a browser could take for it.
  */
 const UI_FILES = new Set(['.js', '.mjs', '.css', '.json', '.svg', '.png', '.webp', '.woff2'])
+/** The files an icon a manifest or a site rule names may be (plugin-api's `pluginImage`). */
+const ICON_FILES = new Set(['.svg', '.png'])
 
 /**
  * The size of `value` as JSON in bytes, or undefined when it is not JSON. A plugin's process can send what JSON would
@@ -354,6 +356,10 @@ export class PluginManager {
           name: manifest.name,
           version: manifest.version,
           ...(manifest.license ? { license: manifest.license } : {}),
+          ...(manifest.description ? { description: manifest.description } : {}),
+          ...(manifest.author ? { author: manifest.author } : {}),
+          ...(manifest.homepage ? { homepage: manifest.homepage } : {}),
+          ...(manifest.repository ? { repository: manifest.repository } : {}),
           dir,
           builtIn: this.#isBuiltIn(dir),
           enabled: !off.has(manifest.id),
@@ -578,6 +584,18 @@ export class PluginManager {
     const folder = found && this.#uiFolder(found)
     const file = folder && (await fileInside(folder, path))
     return file && UI_FILES.has(extname(file)) ? file : null
+  }
+
+  /**
+   * The icon file of plugin `id` at `path` in its folder, for `/plugins/<id>[@<tag>]/icons/<path>`, or null: an SVG or
+   * PNG inside the folder once links are followed, of a plugin turned on and not blocked. Any such file of the plugin's
+   * is served, not only those it names, as the plugin runs with the app's rights and its page module could show it anyway.
+   */
+  async pluginIcon(id: string, path: string): Promise<string | null> {
+    const found = this.#found.find((p) => p.manifest.id === id)
+    if (!found || this.#blocked.has(id) || this.#o.prefs.value.disabledPlugins?.includes(id)) return null
+    const file = await fileInside(found.dir, path)
+    return file && ICON_FILES.has(extname(file)) ? file : null
   }
 
   /**
@@ -885,6 +903,7 @@ export class PluginManager {
           name: plain(entry.name, 64),
           version: entry.version,
           ...(entry.license ? { license: entry.license } : {}),
+          ...(entry.description ? { description: plain(entry.description, 200) } : {}),
           size: entry.size,
           ...(installed ? { installed } : {}),
           update: updatable && !blocked && newer(entry.version, found.manifest.version),

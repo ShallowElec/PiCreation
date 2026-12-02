@@ -26,6 +26,7 @@ const entrySchema = z.object({
   name: manifestSchema.shape.name,
   version: manifestSchema.shape.version,
   license: manifestSchema.shape.license,
+  description: manifestSchema.shape.description,
   size: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   /** Absolute, or relative to the catalog's own address. */

@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "modelscope",
   "name": "ModelScope",
+  "icon": "icons/modelscope.png",
   "home": "https://modelscope.cn/aigc/models",
   "hosts": ["modelscope.cn"],
   "downloads": ["/models/:owner/:name/resolve/*"],

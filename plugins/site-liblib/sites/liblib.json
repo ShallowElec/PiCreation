@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "liblib",
   "name": "LiblibAI",
+  "icon": "icons/liblib.png",
   "home": "https://www.liblib.art/",
   "hosts": ["liblib.art", "liblib.ai", "liblib.cloud"],
   "downloads": ["/web/model/*"],

@@ -4,12 +4,20 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "Google Gemini",
+  "description": "用 Google Gemini 的 Nano Banana 生成和编辑图片，用 Gemini Omni 生成带声音的视频。需要 Google AI Studio 的 API 密钥。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-google",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "google", "name": "Google Gemini" }],
     "credentials": {
-      "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 Google AI Studio 的 API Keys 页面创建，需开通付费。" }
+      "apiKey": {
+        "type": "secret",
+        "title": "API 密钥",
+        "description": "在 Google AI Studio 的 API Keys 页面创建，需开通付费。",
+        "getKeyUrl": "https://aistudio.google.com/apikey"
+      }
     }
   }
 }

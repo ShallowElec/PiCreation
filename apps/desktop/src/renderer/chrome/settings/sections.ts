@@ -4,9 +4,11 @@
  * builds its section list and pages from these alone.
  */
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
-import type { Contribution } from '@picreation/kernel/shared/api'
+import { pluginIconUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { listedCloudModels } from '@picreation/kernel/shared/models'
+import { isSectionIcon } from '@picreation/plugin-api'
+import { PluginImage, SECTION_ICON } from '../../icons'
 import { PLACE_NAMES, placeAt } from '../../places/places'
 import { shell } from '../../shell'
 import { holds, useStore, type State, type Store } from '../../store'
@@ -170,9 +172,19 @@ type Sections = [SectionDef, ...SectionDef[]]
 export function sectionsOf(entries: readonly Contribution[], manage: boolean): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
-    const { name, group, intro, fields = [], component } = e.data
+    const { name, group, intro, icon, fields = [], component } = e.data
+    const drawn =
+      icon && (isSectionIcon(icon) ? createElement(SECTION_ICON[icon]) : createElement(PluginImage, { src: pluginIconUrl(e.plugin, icon) }))
     const Component = ({ store }: { store: Store }) =>
-      createElement(DeclaredSection, { store, plugin: e.plugin, name, intro, fields, ...(component && { component }) })
+      createElement(DeclaredSection, {
+        store,
+        plugin: e.plugin,
+        name,
+        intro,
+        fields,
+        ...(drawn && { icon: drawn }),
+        ...(component && { component }),
+      })
     return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields }]
   })
   const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => manage || s.anyone)

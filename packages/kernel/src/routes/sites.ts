@@ -14,6 +14,7 @@ import { requireScope } from '../auth'
 import { within, type Wanted } from '../downloads'
 import { folderIdentity } from '../modelLibrary'
 import type { KernelParts } from '../parts'
+import { pluginIconUrl } from '../shared/api'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
@@ -142,9 +143,10 @@ export function sitesRoutes({
   const handlers: Handlers<typeof sitesCalls> = {
     siteRules: async () =>
       (await sites.sites()).map(({ plugin, rule }) => {
-        if (!rule.auth) return shellRule(rule)
+        const shown = { ...shellRule(rule), ...(rule.icon ? { icon: pluginIconUrl(plugin, rule.icon) } : {}) }
+        if (!rule.auth) return shown
         const { credential, help } = rule.auth
-        return { ...shellRule(rule), token: { plugin, credential, ...(help ? { help } : {}) } }
+        return { ...shown, token: { plugin, credential, ...(help ? { help } : {}) } }
       }),
 
     async siteStep(site, url, answers) {

@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "stable-diffusion.cpp",
+  "description": "用 stable-diffusion.cpp 在本机运行 GGUF 和 safetensors 模型，支持 NVIDIA、AMD、Intel 显卡、Apple 芯片和 CPU。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-sdcpp",
   "engines": {
     "@picreation/plugin-api": "^0.6.0"
   },

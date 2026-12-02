@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "MOSS 本地引擎",
+  "description": "在本机用 MOSS 引擎运行 MOSS-Image 模型生成图片。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-moss",
   "engines": {
     "@picreation/plugin-api": "^0.6.0"
   },

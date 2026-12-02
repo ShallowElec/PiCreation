@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "火山方舟",
+  "description": "用火山方舟的 Seedream 生成和编辑图片，用 Seedance 生成视频。按次付费，需要 API 密钥。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-ark",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {
@@ -12,7 +15,8 @@
       "apiKey": {
         "type": "secret",
         "title": "API 密钥",
-        "description": "在火山方舟控制台的 API Key 管理页面创建，并开通要使用的模型。"
+        "description": "在火山方舟控制台的 API Key 管理页面创建，并开通要使用的模型。",
+        "getKeyUrl": "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
       }
     }
   }

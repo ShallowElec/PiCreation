@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "LiblibAI",
+  "description": "在 LiblibAI 下载模型时，把下载交给 PiCreation，直接放进模型库。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/site-liblib",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "contributes": {
     "sites": ["sites/liblib.json"]

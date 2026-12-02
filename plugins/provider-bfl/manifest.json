@@ -4,12 +4,20 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "Black Forest Labs",
+  "description": "用 Black Forest Labs 的 FLUX API 生成、编辑和局部重绘图片。按次付费，需要 API 密钥。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-bfl",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "bfl", "name": "Black Forest Labs" }],
     "credentials": {
-      "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 BFL 控制台的 API Keys 页面创建。" },
+      "apiKey": {
+        "type": "secret",
+        "title": "API 密钥",
+        "description": "在 BFL 控制台的 API Keys 页面创建。",
+        "getKeyUrl": "https://dashboard.bfl.ai/get-started"
+      },
       "region": {
         "type": "text",
         "title": "区域",

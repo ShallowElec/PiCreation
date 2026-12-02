@@ -12,7 +12,7 @@ import type { LocalPort, Shell } from '../../shared/shell'
 import * as act from '../actions'
 import type { Choice, Found } from '../actions/sites'
 import { api } from '../bridge'
-import { IconButton, Plugin } from '../icons'
+import { IconButton, Plugin, PluginImage } from '../icons'
 import { useSiteRules } from '../registry'
 import { Chip } from '../ui/labels'
 import { shell } from '../shell'
@@ -78,7 +78,7 @@ export function SiteIcons({ sites }: { sites: readonly SiteShellRule[] }) {
       <div className="sites">
         {sites.map((site) => (
           <OpenSite key={site.id} site={site} className="icon-button" label={site.name}>
-            <Glyph site={site} />
+            <SiteGlyph site={site} />
           </OpenSite>
         ))}
       </div>
@@ -181,12 +181,15 @@ export function KernelAddress({ local }: { local: LocalPort | null }) {
   )
 }
 
-/** A site rule carries no icon, so a site shows as the first letter of its name. */
-const Glyph = ({ site }: { site: SiteShellRule }) => (
-  <span className="site-glyph" aria-hidden="true">
-    {[...site.name][0]?.toUpperCase()}
-  </span>
-)
+/** A site's icon, or the first letter of its name for a site whose rule names none. */
+const SiteGlyph = ({ site }: { site: SiteShellRule }) =>
+  site.icon ? (
+    <PluginImage src={site.icon} />
+  ) : (
+    <span className="site-glyph" aria-hidden="true">
+      {[...site.name][0]?.toUpperCase()}
+    </span>
+  )
 
 /**
  * The files of an offer to pick one from: its groups first, each a whole folder or set of parts downloaded as one

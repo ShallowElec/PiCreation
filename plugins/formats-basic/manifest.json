@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "基础格式",
+  "description": "读取 A1111、ComfyUI、InvokeAI 和 PiCreation 写在图片里的配方，并把配方写进导出的 PNG、JPEG 和 WebP。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/formats-basic",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {

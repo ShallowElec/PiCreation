@@ -72,6 +72,8 @@ export interface CredentialInfo {
   title: string
   description?: string
   optional?: boolean
+  /** The provider's page where a person gets the key. */
+  getKeyUrl?: string
   saved: boolean
   /** A saved `text`. */
   value?: string
@@ -247,6 +249,11 @@ export interface PluginInfo {
   version: string
   /** Its licence, an SPDX expression, when its manifest gives one. */
   license?: string
+  /** What it does, who made it, its own page and where its source is, as its manifest gives them. */
+  description?: string
+  author?: string
+  homepage?: string
+  repository?: string
   /** Its folder, to open for the user. */
   dir: string
   /** Comes with the app; it can be turned off but not removed. */
@@ -301,6 +308,8 @@ export interface CatalogPlugin {
   name: string
   version: string
   license?: string
+  /** What it does, as its manifest says. */
+  description?: string
   /** Of its archive, in bytes. */
   size: number
   /** The version on this machine, built in or installed. */
@@ -722,5 +731,8 @@ export const assetUrl = (asset: string): string => `/assets/${asset}`
 export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `/thumbs/${width}/${asset}`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
 export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `/library/${key}/thumbs/${width}/${asset}`
+/** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
+export const pluginIconUrl = (plugin: string, path: string): string =>
+  `/plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`
 /** The newest preview of a running picture; the count makes each new one a new address, so no cache serves the last. */
 export const previewUrl = (node: string, count: number): string => `/previews/${encodeURIComponent(node)}?v=${count}`

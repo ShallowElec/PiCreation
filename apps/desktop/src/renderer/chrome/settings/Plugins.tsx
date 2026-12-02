@@ -9,7 +9,7 @@ import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import { Back, Close, Download, Engine, FolderOpen, IconButton, People, Trash } from '../../icons'
+import { Back, Close, Code, Download, Engine, FolderOpen, Globe, IconButton, IconLink, People, Trash } from '../../icons'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { shell } from '../../shell'
@@ -283,7 +283,8 @@ function InstalledTab({
                     {p.name}
                     <Chip>{p.builtIn ? '内置' : `v${p.version}`}</Chip>
                   </span>
-                  {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
+                  {/* Where it stands matters more than what it does while it does not run as it should. */}
+                  {why ? <small className={troubled(p) ? 'bad' : ''}>{why}</small> : p.description && <small>{p.description}</small>}
                 </button>
                 <span className="plugin-tags">
                   {update && <Chip tone="info">{`可更新到 v${update.version}`}</Chip>}
@@ -367,6 +368,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
                   {e.name}
                   <Chip>{`v${e.version}`}</Chip>
                 </span>
+                {e.description && <small>{e.description}</small>}
                 {e.blocked ? (
                   <small className="bad">已封禁：{e.blocked}</small>
                 ) : (
@@ -481,8 +483,23 @@ function PluginPage({
             {p.builtIn && <Chip tone="accent">内置</Chip>}
             {p.license && <Chip>{p.license}</Chip>}
           </span>
+          {p.description && <p className="plugin-about">{p.description}</p>}
           {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
           <PluginActions store={store} plugin={p} />
+          {(p.homepage || p.repository) && (
+            <span className="links">
+              {p.homepage && (
+                <IconLink label="主页" href={p.homepage}>
+                  <Globe />
+                </IconLink>
+              )}
+              {p.repository && (
+                <IconLink label="源代码" href={p.repository}>
+                  <Code />
+                </IconLink>
+              )}
+            </span>
+          )}
         </div>
         <span className="plugin-switch">
           启用
@@ -545,6 +562,7 @@ function PluginPage({
         <Row label="标识">
           <span className="ui-mono">{p.id}</span>
         </Row>
+        {p.author && <Row label="作者">{p.author}</Row>}
         <Row label="位置" detail={<span className="path">{p.dir}</span>}>
           {shell && (
             <IconButton label="在文件夹中显示" onClick={() => void shell?.reveal(p.dir).catch(act.failed)}>

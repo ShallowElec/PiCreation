@@ -8,7 +8,7 @@ import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstR
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
+import { GetKey, PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { pasteText } from '../labels'
 import { placeAt } from '../places/places'
@@ -118,6 +118,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
         {asking && credential && <KeyField platform={b.name} credential={credential} saved={check} />}
+        {asking && credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
         {(state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
         {!asking && !checking && !b.ready && <Status tone="warn">暂时不可用</Status>}
         {b.key?.state === 'valid' && (
