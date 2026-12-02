@@ -12,11 +12,26 @@ const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 const open = new Set<ElectronApplication>()
 const launches = new WeakMap<TestInfo, number>()
 
+/** Kernels `startKernel` started that have not exited yet. */
+const kernels = new Set<ChildProcess>()
+
+/**
+ * Ends a kernel and everything it started. Off Windows it leads a process group of its own (`startKernel`), so one
+ * signal reaches its plugin hosts and their programs too, even those a kernel that is stuck would never stop.
+ */
+async function kill(kernel: ChildProcess) {
+  const exited = new Promise((resolve) => kernel.once('exit', resolve))
+  if (process.platform === 'win32') kernel.kill('SIGKILL')
+  else process.kill(-kernel.pid!, 'SIGKILL')
+  await exited
+}
+
 /**
  * The tests' `test`. It closes the apps a test leaves open, so a test that times out before its own `finally` still
- * saves their traces.
+ * saves their traces. A test that times out never reaches its `finally`, and a kernel it started outlives the worker,
+ * so the worker ends the kernels left running as it stops.
  */
-export const test = playwrightTest.extend<{ closeLeftoverApps: void }>({
+export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLeftoverKernels: void }>({
   closeLeftoverApps: [
     // eslint-disable-next-line no-empty-pattern -- Playwright reads a fixture's dependencies from this pattern; it has none.
     async ({}, use) => {
@@ -24,6 +39,14 @@ export const test = playwrightTest.extend<{ closeLeftoverApps: void }>({
       await Promise.all([...open].map((app) => app.close()))
     },
     { auto: true },
+  ],
+  stopLeftoverKernels: [
+    // eslint-disable-next-line no-empty-pattern -- as above.
+    async ({}, use) => {
+      await use()
+      await Promise.all([...kernels].map(kill))
+    },
+    { auto: true, scope: 'worker' },
   ],
 })
 
@@ -135,8 +158,11 @@ export function startKernel(home: string, args: string[] = []): Promise<{ kernel
       ...['--plugin-catalog', catalogIn(home)],
       ...args,
     ],
-    { env: { ...process.env, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] },
+    // On Windows a detached kernel would open a console window of its own.
+    { env: { ...process.env, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'], detached: process.platform !== 'win32' },
   )
+  kernels.add(kernel)
+  kernel.once('exit', () => kernels.delete(kernel))
   return new Promise((resolve, reject) => {
     kernel.stdout?.on('data', (chunk: Buffer) => {
       const url = chunk.toString().match(/on (http:\/\/\S+\?token=\S+)/)?.[1]
