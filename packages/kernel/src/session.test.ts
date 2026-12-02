@@ -924,13 +924,13 @@ describe('Session.fillRefs', () => {
   const downloaded = [file('base', 'b'.repeat(64), 'model'), file('ink', 'c'.repeat(64), 'lora'), file('grain', 'd'.repeat(64), 'lora')]
   const none = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
   const choice = (id: string, name: string) => ({ id, name, file: `/models/${name}.safetensors` })
-  /** What the backend offers: model `other` always, and the downloaded files once they have `landed`. */
-  const offering = (landed: boolean): Offering => ({
+  /** What the backend offers: model `other` while it is `up`, and the downloaded files once they have `landed`. */
+  const offering = (landed: boolean, up = true): Offering => ({
     id: 'local',
     capabilities: ['text-to-image'],
     ...none,
     models: [
-      { id: 'local:other', name: 'Other', tiers: [], backend: 'local' },
+      ...(up ? [{ id: 'local:other', name: 'Other', tiers: [], backend: 'local' }] : []),
       ...(landed ? [{ ...choice('local:base', 'base'), tiers: [], backend: 'local' }] : []),
     ],
     backends: [{ id: 'local', offers: { ...none, loras: landed ? [choice('lora:ink', 'ink'), choice('lora:grain', 'grain')] : [] } }],
@@ -975,6 +975,15 @@ describe('Session.fillRefs', () => {
         { id: 'lora:grain', strength: 0.4 },
       ],
     })
+  })
+
+  it('keeps a model picked while the files downloaded once no backend offers it any more', async () => {
+    const { session, create } = await open()
+    const id = create(params({ model: 'V5.1 (VAE)', refs }))
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: 'local:other' } } })
+    session.fillRefs(offering(true), downloaded)
+    session.fillRefs(offering(true, false), downloaded)
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('local:other')
   })
 
   it('leaves a picture without refs as it is, though a backend offers a model of its name', async () => {

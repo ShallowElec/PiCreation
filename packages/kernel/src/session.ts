@@ -196,14 +196,17 @@ export class Session {
   /**
    * Puts in place, in each picture's recipe, the refs a choice of the backends `info` now answers to, as once the file
    * a reproduced or imported picture was waiting on has downloaded. It is the app's doing, not a step to undo. A picture
-   * with no refs is left as it is, and so is a model picked since: readiness counts a model ref only while no backend
-   * offers the recipe's model.
+   * with no refs is left as it is, and so is a model picked since.
    */
   fillRefs(info: Offering, models: ModelEntry[]): void {
     for (const [id, node] of Object.entries(this.bus.document.nodes)) {
       const recipe = readImage(node)?.recipe
       if (!recipe?.refs.length) continue
-      const ready = readiness(recipe, info, models, [])
+      // The model ref stands for the recipe's model only while the recipe keeps the name the import gave it. A model
+      // picked since stays even once no backend offers it, so the ref goes, with the fill that writes the recipe.
+      const ref = recipe.refs.find((r) => r.kind === 'model')
+      const picked = ref !== undefined && recipe.model !== ref.name.trim()
+      const ready = readiness(picked ? { ...recipe, refs: recipe.refs.filter((r) => r !== ref) } : recipe, info, models, [])
       if (!ready || !('needs' in ready) || !ready.fill) continue
       const outcome = this.bus.execute({ command: 'image.setRecipe', args: { id, recipe: ready.fill }, actor: 'system' })
       if (!outcome.ok) throw new Error(outcome.message)
