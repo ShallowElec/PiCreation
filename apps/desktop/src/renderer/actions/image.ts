@@ -31,13 +31,14 @@ export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe
 
 /**
  * The recipe a picture drafted from a model dragged out of the 模型库 starts from: with that model, or the default
- * model with a dragged LoRA or VAE. A model no backend here runs keeps its name and its ref, as an imported recipe's
- * does, so the bar says what it lacks instead of drafting with another model.
+ * model with a dragged LoRA or VAE. A dragged model keeps its ref, as an imported recipe's does, so the bar keeps it
+ * and says what it lacks instead of drafting with another model, also when the backend that lists it cannot run yet.
  */
 export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe {
   const { backend, models } = store.state
   const recipe = newRecipe(store)
-  if (model !== undefined) return fitRecipe({ ...recipe, model, output: canMake(backend, model, 'image') ? 'image' : 'video' }, backend)
+  if (model !== undefined)
+    return fitRecipe({ ...recipe, model, output: canMake(backend, model, 'image') ? 'image' : 'video', refs: [ref] }, backend)
   if (ref.kind === 'model') return { ...recipe, model: ref.name, refs: [ref] }
   return applyRefs({ ...recipe, refs: [ref] }, backend, models.models)
 }

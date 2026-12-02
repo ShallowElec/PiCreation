@@ -147,7 +147,11 @@ function storeWith(info: BackendInfo) {
 }
 
 it.each([
-  ['a model a backend runs drafts with that model', { id: 'sha256:flux' }, { model: 'sha256:flux', refs: [] }],
+  [
+    'a model a backend runs drafts with that model, named by its ref',
+    { id: 'sha256:flux', name: 'flux' },
+    { model: 'sha256:flux', refs: [{ kind: 'model', name: 'flux' }] },
+  ],
   [
     'a LoRA drafts the default model with it',
     { kind: 'lora', name: 'detail', locations: ['/models/loras/detail.safetensors'] },

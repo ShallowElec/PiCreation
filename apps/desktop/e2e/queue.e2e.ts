@@ -25,7 +25,7 @@ test('cancelling a queued picture leaves the running one going', async () => {
     await expect(line(window, '海边的小屋')).toContainText('排队中')
     await line(window, '海边的小屋').getByRole('button', { name: '取消' }).click()
     await expect(line(window, '海边的小屋')).toHaveCount(0)
-    await expect(line(window, '雾中灯塔').locator('progress')).toBeVisible()
+    await expect(line(window, '雾中灯塔').getByRole('progressbar')).toBeVisible()
     // The cancelled picture is still the one selected, so its bar says it.
     await expect(window.locator('.bar-status')).toHaveText(/^尚未生成/)
   } finally {
