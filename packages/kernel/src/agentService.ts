@@ -6,7 +6,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost } from '@picreation/agent'
-import type { Actor, Change } from '@picreation/core'
+import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
@@ -110,15 +110,16 @@ const keyOf = (caller: CallContext) => JSON.stringify([caller.principal?.id ?? n
 const isOf = (running: Running, caller: CallContext) => running.client === caller.client && running.owner === caller.principal?.id
 
 /**
- * The nodes `changes` added and the ones already there that they changed, by each node's first and last write: one
- * added and then edited is added, one deleted counts as neither, since it is no longer there to show.
+ * The nodes `changes` added and the ones already there that they changed, by each node's first write: one added and
+ * then edited is added. Only nodes still in `document` count, since one deleted, by the turn or by someone else while
+ * it ran, is no longer there to show.
  */
-function nodeCounts(changes: readonly Change[]): Omit<ReceiptCounts, 'generated'> {
-  const nodes = new Map<string, { added: boolean; there: boolean }>()
-  for (const { table, id, before, after } of changes)
-    if (table === 'nodes') nodes.set(id, { added: nodes.get(id)?.added ?? before === undefined, there: after !== undefined })
-  const there = [...nodes.values()].filter((n) => n.there)
-  return { created: there.filter((n) => n.added).length, changed: there.filter((n) => !n.added).length }
+function nodeCounts(changes: readonly Change[], document: ProjectDocument): Omit<ReceiptCounts, 'generated'> {
+  const added = new Map<string, boolean>()
+  for (const { table, id, before } of changes)
+    if (table === 'nodes' && !added.has(id) && id in document.nodes) added.set(id, before === undefined)
+  const created = [...added.values()].filter(Boolean).length
+  return { created, changed: added.size - created }
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -511,7 +512,7 @@ export class AgentService {
       at: Date.now(),
       ...ended,
       // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
-      counts: nodeCounts(session.bus.turnChanges(turn)),
+      counts: nodeCounts(session.bus.turnChanges(turn), session.bus.document),
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()

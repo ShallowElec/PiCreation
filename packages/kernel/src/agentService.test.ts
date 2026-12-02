@@ -294,6 +294,22 @@ describe('AgentService', () => {
     await expect.poll(async () => (await receipt(turn)).counts).toEqual({ created: 2, changed: 1, generated: 1 })
   })
 
+  it('leaves out of the receipt a node the turn added that the person deleted while it ran', async () => {
+    let person = () => {}
+    const models = fauxAgentModels([
+      calls(['add_note', { name: '灯塔' }], ['add_note', { name: '海' }]),
+      () => {
+        person()
+        return fauxAssistantMessage('好')
+      },
+    ])
+    const { agent, session, receipt } = await setup({ models })
+    person = () => void session.execute({ command: 'node.delete', args: { ids: ['node-2'] } })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect((await receipt(turn)).counts).toEqual({ created: 1, changed: 0, generated: 0 })
+    expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
+  })
+
   it('ends the turn on the bus, so a later write under its id is a step of its own', async () => {
     const { agent, session, receipt } = await setup({
       models: fauxAgentModels([calls(['add_note', { name: '灯塔' }]), fauxAssistantMessage('好')]),
