@@ -4,6 +4,7 @@
  */
 import {
   canMake,
+  fitChange,
   fitRecipe,
   IMAGE,
   nameFromPrompt,
@@ -34,8 +35,7 @@ export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe
  * The recipe a picture drafted from a model dragged out of the 模型库 starts from: with that model, or the default
  * model with a dragged LoRA or VAE. A model nothing here runs now, as one whose backend lists it but cannot run yet,
  * keeps its ref, as an imported recipe's does, so the bar keeps it and says what it lacks instead of drafting with
- * another model. One that runs now gets no ref: nothing drops a ref when the model changes, so it would outlive a pick
- * of another model and name the wrong one.
+ * another model. One that runs now gets no ref, as it waits for nothing.
  */
 export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe {
   const { backend, models } = store.state
@@ -165,7 +165,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const taken = allRects(store)
   const planned: { on: string; recipe: Recipe }[] = []
   const nodes = others.map((pick, i) => {
-    const fitted = fitRecipe({ ...recipe, ...pick }, store.state.backend)
+    const fitted = fitChange(recipe, pick, store.state.backend)
     planned.push({ on: id, recipe: fitted })
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
     const position = besides(source, size, taken)

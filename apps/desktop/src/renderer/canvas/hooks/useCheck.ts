@@ -1,6 +1,6 @@
 import type { CheckResult } from '@picreation/plugin-api'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { fitRecipe, inputEdges, placeOf, readImage } from '@picreation/kernel/shared/image'
+import { fitChange, inputEdges, placeOf, readImage } from '@picreation/kernel/shared/image'
 import { useEffect, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
@@ -51,20 +51,18 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     let live = true
     const timer = setTimeout(() => {
       const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitRecipe({ ...recipe, ...pick }, backend) : undefined))).then(
-        (settled) => {
-          // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
-          // alone says nothing, and the run itself reports what goes wrong.
-          const checks = settled.flatMap((s, i) => {
-            const pick = picks[i] ?? { model: '', tier: '' }
-            const model = modelName(backend, pick.model, pick.tier)
-            if (s.status === 'fulfilled') return [{ pick, model, result: s.value }]
-            const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
-            return picks.length > 1 ? [{ pick, model, result: { ok: false, reason } }] : []
-          })
-          if (live) setResult(checks.length ? checks : null)
-        },
-      )
+      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))).then((settled) => {
+        // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
+        // alone says nothing, and the run itself reports what goes wrong.
+        const checks = settled.flatMap((s, i) => {
+          const pick = picks[i] ?? { model: '', tier: '' }
+          const model = modelName(backend, pick.model, pick.tier)
+          if (s.status === 'fulfilled') return [{ pick, model, result: s.value }]
+          const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
+          return picks.length > 1 ? [{ pick, model, result: { ok: false, reason } }] : []
+        })
+        if (live) setResult(checks.length ? checks : null)
+      })
     }, CHECK_AFTER_MS)
     return () => {
       live = false

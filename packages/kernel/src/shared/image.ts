@@ -502,6 +502,18 @@ export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
 }
 
 /**
+ * `recipe` with `patch`, fitted to its model. Once that makes it another model's, as when the person picks one, the
+ * refs that stood for the model it had go: its model ref, which readiness, a fill and an exported recipe would still
+ * take for the model, and the LoRA and VAE refs made for another family than the new model's.
+ */
+export function fitChange(recipe: Recipe, patch: Partial<Recipe>, catalog: Offering): Recipe {
+  const fitted = fitRecipe({ ...recipe, ...patch }, catalog)
+  if (fitted.model === recipe.model) return fitted
+  const family = catalog.models.find((m) => m.id === fitted.model)?.family
+  return { ...fitted, refs: fitted.refs.filter((r) => r.kind !== 'model' && sameFamily(r.family, family)) }
+}
+
+/**
  * The VAEs, LoRAs, samplers, schedulers and control adapters a recipe of `model` picks from: those of the backend that
  * runs it, as the kernel picks that backend; none when no backend offers the model.
  */

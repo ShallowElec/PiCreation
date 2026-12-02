@@ -64,6 +64,9 @@ const catalog: Offering = {
   ],
 }
 
+/** The model ref of a recipe imported with the XL model, named as the tool that made it named the file. */
+const xlRef = { kind: 'model' as const, name: 'sd_xl_base_1.0' }
+
 const cells = (axes: Axis[], base = recipe) => {
   const result = sweep(base, axes, catalog, [], () => 0.5)
   if ('refused' in result) throw new Error(result.refused)
@@ -110,7 +113,7 @@ describe('sweep', () => {
       ],
     ],
     [
-      'a model axis fits each cell to its model',
+      'a model axis fits each cell to its model, and only the source’s own model keeps the ref that names it',
       [
         {
           kind: 'model',
@@ -121,12 +124,12 @@ describe('sweep', () => {
         },
       ],
       [
-        { name: 'XL', row: 0, col: 0, has: { model: 'xl', loras: [{ id: 'detail', strength: 1 }] } },
-        { name: 'Flux', row: 0, col: 1, has: { model: 'flux', loras: [] } },
+        { name: 'XL', row: 0, col: 0, has: { model: 'xl', loras: [{ id: 'detail', strength: 1 }], refs: [xlRef] } },
+        { name: 'Flux', row: 0, col: 1, has: { model: 'flux', loras: [], refs: [] } },
       ],
     ],
   ])('%s', (_, axes, expected) => {
-    const base = axes[0]?.kind === 'model' ? { ...recipe, loras: [{ id: 'detail', strength: 1 }] } : recipe
+    const base = axes[0]?.kind === 'model' ? { ...recipe, loras: [{ id: 'detail', strength: 1 }], refs: [xlRef] } : recipe
     const got = cells(axes, base)
     expect(got.map(({ name, row, col }) => ({ name, row, col }))).toEqual(expected.map(({ name, row, col }) => ({ name, row, col })))
     got.forEach(({ r }, i) => expect(r).toMatchObject(expected[i]?.has ?? {}))

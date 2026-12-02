@@ -256,6 +256,16 @@ describe('edit tools', () => {
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
   })
 
+  it('drops the ref to the model a recipe had when the agent picks another', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [first] = pictureIds()
+    user('image.setRecipe', { id: first, recipe: { refs: [{ kind: 'model', name: 'Juggernaut XL' }] } })
+    await call('inspect_item', { item: 'p1' })
+    await call('edit_recipes', { items: ['p1'], model: 'plain' })
+    expect(picture(first!)?.recipe).toMatchObject({ model: 'plain', refs: [] })
+  })
+
   const recipeEdit = { items: ['p1'], prompt: { append: '，夜景' } }
   it.each([
     ['a picture inspect_item shows', 'inspect_item', { item: 'p1' }, 'edit_recipes', recipeEdit],

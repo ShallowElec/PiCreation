@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
-import { defaultRecipe, fitRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
+import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
 import { importRecipes, recipeFile } from './shared/recipe'
 
 let dir = ''
@@ -266,6 +266,15 @@ describe('recipe files', () => {
     const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
     if (typeof plan === 'string') throw new Error(plan)
     expect(plan.nodes[0]?.params.recipe).toMatchObject({ model, refs: [{ kind: 'model', name: 'Juggernaut XL', sha256 }] })
+  })
+
+  it('name the model picked after an import, not the one the imported recipe named', async () => {
+    const imported = { ...recipe('甲', 2), model: 'moss-image-sft', refs: [{ kind: 'model' as const, name: 'sd_xl_base_1.0' }] }
+    const a = await picture('甲', fitChange(imported, { model: 'moss-image-base' }, backend))
+    const file = recipeFile((await kernel.session()).document, [a], backend.models, maskOnly)
+    const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(plan.nodes[0]?.params.recipe).toMatchObject({ model: 'moss-image-base', refs: [] })
   })
 
   it('leave out an inpaint mask, which is a picture and not a setting', async () => {
