@@ -93,11 +93,25 @@ it('a new picture keeps the model the person picked while the backend was starti
   expect(seen.draft?.recipe.model).toBe('cloud-a')
 })
 
-it('a new picture keeps a model its recipe names by a ref, as one dragged from the 模型库 that nothing here runs', async () => {
+/** `reported(true)` with `sdxl-base` listed by a local engine that cannot run yet, as one whose Python is missing. */
+const unready = () => {
+  const info = reported(true)
+  return {
+    ...info,
+    models: [...info.models, model('sdxl-base', 'engine')],
+    backends: [...info.backends, { id: 'engine', name: '引擎', plugin: 'e', ready: false, offers: offered }],
+  } as unknown as BackendInfo
+}
+
+const ref = { kind: 'model' as const, name: 'sdxl-base' }
+
+it.each<[string, BackendInfo, (store: Store) => act.Draft['recipe']]>([
+  ['nothing here lists', reported(true), (store) => ({ ...act.newRecipe(store), model: 'sdxl-base', refs: [ref] })],
+  ['a backend lists but cannot run yet', unready(), (store) => act.modelRecipe(store, { ref, model: 'sdxl-base' })],
+])('a new picture keeps a model dragged from the 模型库 that %s', async (_, backend, recipe) => {
   const store = firstRun()
-  store.set({ backend: reported(true) })
-  const named = { ...act.newRecipe(store), model: 'sdxl-base', refs: [{ kind: 'model' as const, name: 'sdxl-base' }] }
-  const { page, seen } = drafting(store, { recipe: named })
+  store.set({ backend })
+  const { page, seen } = drafting(store, { recipe: recipe(store) })
   await page.settle()
   expect(seen.draft?.recipe.model).toBe('sdxl-base')
 })

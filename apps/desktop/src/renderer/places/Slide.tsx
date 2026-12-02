@@ -44,6 +44,7 @@ export function Slide({
   }
   // The view leaving goes out from where it shows, though the place scrolls to the next view's top as the slide begins
   // (Stage.tsx, whose effects run after this one): once they have, the view is moved back as far as the scroll took it.
+  // It keeps its room in the place meanwhile (shell.css), so no shorter view cuts the scroll back before it is measured.
   const out = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const page = out.current
