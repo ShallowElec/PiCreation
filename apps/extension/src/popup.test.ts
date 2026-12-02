@@ -1,5 +1,6 @@
 import type { SiteOffer, SiteShellRule, SiteStep } from '@picreation/kernel/shared/sites'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { UNREACHABLE } from './kernel'
 import { opened, pairWith, pick } from './popup'
 
 const KERNEL = 'http://192.168.1.5:47600'
@@ -138,6 +139,6 @@ it('offers to pair again at the kept address when the kernel cannot be reached',
 
   const view = await opened()
 
-  expect(view).toEqual({ kind: 'note', text: `连不上 ${KERNEL}：Failed to fetch`, repair: KERNEL })
+  expect(view).toEqual({ kind: 'note', text: `连不上 ${KERNEL}（Failed to fetch）。${UNREACHABLE}`, repair: KERNEL })
   expect(stored.pairing).toEqual({ address: KERNEL, token: 'pc_ext_secret' })
 })

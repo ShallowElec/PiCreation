@@ -3,7 +3,7 @@
  * what only a desktop app has: native dialogs, the file manager, the window and menu, updates, and the model sites'
  * windows (`browser.ts`).
  */
-import { execFile, fork, type ChildProcess } from 'node:child_process'
+import { execFile, fork, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -15,10 +15,11 @@ import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' 
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
-import { shellChannels, type UpdatePreferences } from '../shared/shell'
+import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
+import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
-import { security, type AdminCalls } from './remote'
+import { ownAppImage, security, type AdminCalls } from './remote'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
 
@@ -30,6 +31,7 @@ let window: BrowserWindow | null = null
 let kernel: ChildProcess | null = null
 let quitting = false
 let port = 0
+let local: LocalPort
 const token = randomBytes(32).toString('base64url')
 
 /** Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error. */
@@ -117,19 +119,23 @@ async function checkNode(node: string): Promise<void> {
   }
 }
 
+const localPortFile = () => join(app.getPath('userData'), 'local-port.json')
+
 /**
  * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
  * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
- * plugin host it forks runs on the same Node. Resolves with its port once it listens.
+ * plugin host it forks runs on the same Node. Resolves with its port once it listens: `asked`, or the next free one
+ * above it when that is taken.
  */
-async function startKernel(token: string): Promise<number> {
+async function startKernel(token: string, asked: number): Promise<number> {
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
   const args = [
     ...['--host', '127.0.0.1'],
-    // In development the dev server forwards the kernel's routes to a fixed port; see electron.vite.config.ts.
-    ...['--port', devServer ? (process.env['PICREATION_DEV_KERNEL_PORT'] ?? '') : '0'],
+    ...['--port', String(asked)],
+    // In development the dev server forwards the kernel's routes to its port, so there a taken port must fail.
+    ...(devServer ? [] : ['--next-free-port']),
     ...['--data', app.getPath('userData')],
     ...['--projects', home ? join(home, 'projects') : join(app.getPath('documents'), 'PiCreation')],
     ...['--web', webRoot()],
@@ -227,7 +233,9 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.resumeUpdates, () => updates.resume())
   ipcMain.handle(shellChannels.openSite, (_event, site: unknown) => sites.open(site))
   ipcMain.handle(shellChannels.clearSiteSession, (_event, site: unknown) => sites.clear(site))
-  const access = security(admin, () => window)
+  ipcMain.handle(shellChannels.localPort, () => local)
+  // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
+  const access = security(admin, () => window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
   // Only the app's own window may ask: a model site's window has a preload of its own and no business here.
   const fromWindow =
     <A extends unknown[], R>(call: (...args: A) => R) =>
@@ -239,6 +247,10 @@ function handleShellRequests(): void {
   ipcMain.handle(shellChannels.setRemote, fromWindow(access.setRemote))
   ipcMain.handle(shellChannels.pair, fromWindow(access.pair))
   ipcMain.handle(shellChannels.createToken, fromWindow(access.createToken))
+  ipcMain.handle(
+    shellChannels.setLocalPort,
+    fromWindow(async (wanted: unknown) => (local = { ...local, port: await saveLocalPort(localPortFile(), wanted) })),
+  )
 }
 
 async function openWindow(port: number, token: string): Promise<void> {
@@ -312,20 +324,37 @@ app.on('before-quit', (event) => {
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })
 
-void app
-  .whenReady()
-  .then(async () => {
-    // The window is all canvas; on macOS the menu stays, since the system bar holds it and Cmd+Q lives there.
-    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
-    handleShellRequests()
-    try {
-      port = await startKernel(token)
-    } catch (error) {
-      // Without a kernel and its project there is nothing to show; say why instead of running on with no window.
-      dialog.showErrorBox('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
-      app.quit()
-      return
-    }
-    await openWindow(port, token)
+/**
+ * Started as `<app> mcp --data <dir>`, which an agent's stdio config does on an AppImage (see `remote.ts`), the app runs
+ * only the kernel's stdio proxy on its Node, with the client's stdin and stdout, and opens nothing.
+ */
+const proxying = app.isPackaged && process.argv.slice(1).find((arg) => !arg.startsWith('-')) === 'mcp'
+
+if (proxying) {
+  const proxy = spawn(nodeBinary(), [kernelEntry(), ...process.argv.slice(process.argv.indexOf('mcp'))], { stdio: 'inherit' })
+  proxy.once('error', (error) => {
+    console.error('[mcp] could not start the proxy:', error)
+    app.exit(1)
   })
-  .catch((error: unknown) => console.error('[window] the app did not start:', error))
+  proxy.once('exit', (code) => app.exit(code ?? 1))
+} else {
+  void app
+    .whenReady()
+    .then(async () => {
+      // The window is all canvas; on macOS the menu stays, since the system bar holds it and Cmd+Q lives there.
+      if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+      handleShellRequests()
+      try {
+        const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
+        port = await startKernel(token, asked)
+        local = { port: asked, asked, listening: port }
+      } catch (error) {
+        // Without a kernel and its project there is nothing to show; say why instead of running on with no window.
+        dialog.showErrorBox('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
+        app.quit()
+        return
+      }
+      await openWindow(port, token)
+    })
+    .catch((error: unknown) => console.error('[window] the app did not start:', error))
+}

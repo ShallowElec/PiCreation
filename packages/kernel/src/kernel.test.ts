@@ -46,8 +46,8 @@ it.each([
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const launch = {
     url: 'http://127.0.0.1:47600/mcp',
-    node: '/opt/node/bin/node',
-    cli: '/opt/kernel/dist/cli.js',
+    command: '/opt/node/bin/node',
+    args: ['/opt/kernel/dist/cli.js'],
     dataDir: join(dir, 'data'),
   }
   const kernel = await createKernel({

@@ -433,6 +433,20 @@ describe('the HTTP layer', () => {
     }
   })
 
+  it('listens on the next free port above a taken one when told to', async () => {
+    const next = await serve(kernel, { host: '127.0.0.1', port: server.port, nextFree: true })
+    try {
+      expect(next.port).toBeGreaterThan(server.port)
+      expect((await fetch(`${next.url}?token=${TOKEN}`, { redirect: 'manual' })).status).toBe(302)
+    } finally {
+      await next.close()
+    }
+  })
+
+  it('fails on a taken port when not told to look further', async () => {
+    await expect(serve(kernel, { host: '127.0.0.1', port: server.port })).rejects.toMatchObject({ code: 'EADDRINUSE' })
+  })
+
   it('makes a picture with the fake backend in the plugin host', { timeout: 20_000 }, async () => {
     const params = picture('灯塔', await backendReady)
     const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
@@ -913,6 +927,7 @@ describe('the MCP endpoint', () => {
 
   it.each<[string, number, () => Promise<Record<string, string>>]>([
     ['no token', 401, () => Promise.resolve({})],
+    ['a token the kernel never made', 401, () => Promise.resolve({ authorization: 'Bearer pc_nobody_secret' })],
     ['the launch token', 401, () => Promise.resolve(auth)],
     ['the kernel’s cookie', 401, () => Promise.resolve({ cookie: `picreation-${server.port}=${TOKEN}` })],
     ['a device’s token', 401, async () => ({ authorization: `Bearer ${(await makeToken([...ROLES.editor])).token}` })],

@@ -5,11 +5,10 @@
  * clicked is queued into the library. This is the way in where there is no site window, as in a browser. The icon by
  * the title pairs the browser extension with this kernel.
  */
-import type { RemoteState } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Shell } from '../../shared/shell'
+import type { LocalPort, Shell } from '../../shared/shell'
 import * as act from '../actions'
 import type { Choice, Found } from '../actions/sites'
 import { api } from '../bridge'
@@ -17,6 +16,7 @@ import { IconButton, Plugin } from '../icons'
 import { useSiteRules } from '../registry'
 import { shell } from '../shell'
 import type { Store } from '../store'
+import { PortTaken, useLocalPort } from './settings/LocalConnection'
 import { bytes } from './settings/primitives'
 import { PairCode, usePairingCode } from './settings/Remote'
 
@@ -120,16 +120,15 @@ export function OpenSite({
  */
 export function ExtensionPairing({ security }: { security: Shell['security'] | undefined }) {
   const [devices, setDevices] = useState<Principal[]>([])
-  const [remote, setRemote] = useState<RemoteState | null>(null)
+  const [local] = useLocalPort()
   const refresh = useCallback(() => void api.devices().then(setDevices, act.failed), [])
   useEffect(refresh, [refresh])
-  useEffect(() => void security?.remote().then(setRemote, act.failed), [security])
   const { code, clock, joined, start, clear } = usePairingCode(devices, refresh)
   const paired = devices.filter((d) => d.scopes.includes('sites'))
   return (
     <div className="extension">
       <p className="quiet">在扩展中填入内核地址和配对码</p>
-      <KernelAddress shell={!!security} remote={remote} />
+      <KernelAddress local={local} />
       {!security ? (
         <p className="quiet">
           在运行内核的电脑上运行 <code>picreation-kernel pair --data &lt;数据文件夹&gt; --scopes sites --expires never</code> 生成配对码
@@ -163,22 +162,22 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
 }
 
 /**
- * The address the extension keeps with its token. The app's kernel listens on a port picked at each launch, so the page's
- * own address stops working at the next one; the network listener's port is the one fixed, and it is reached on
- * loopback when it listens on every address. A browser's page already uses the address it was given.
+ * The address the extension keeps with its token: with the shell, the kernel's fixed loopback port, which lasts across
+ * launches unless it was taken at this one; in a browser, the address the page was given.
  */
-export function KernelAddress({ shell, remote }: { shell: boolean; remote: RemoteState | null }) {
-  if (!shell || !remote) return <p className="path">{location.origin}</p>
-  if (!remote.enabled)
-    return (
-      <>
-        <p className="path">{location.origin}</p>
-        <p className="quiet">这个地址在应用每次启动后都会改变。开启「远程访问」后，改用它的固定端口</p>
-      </>
-    )
-  const host = remote.host === '0.0.0.0' || remote.host === '::' ? '127.0.0.1' : remote.host
-  const name = host.includes(':') ? `[${host}]` : host
-  return <p className="path">{`${remote.tls ? 'https' : 'http'}://${name}:${remote.port}`}</p>
+export function KernelAddress({ local }: { local: LocalPort | null }) {
+  if (!local) return <p className="path">{location.origin}</p>
+  return (
+    <>
+      <p className="path">{`http://127.0.0.1:${local.listening}`}</p>
+      {local.listening !== local.asked && (
+        <>
+          <PortTaken local={local} />
+          <p className="quiet">{`应用下次打开时会回到 ${local.asked}，扩展需要再配对一次`}</p>
+        </>
+      )}
+    </>
+  )
 }
 
 /** A site rule carries no icon, so a site shows as the first letter of its name. */
