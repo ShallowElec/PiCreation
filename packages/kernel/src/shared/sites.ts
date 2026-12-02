@@ -122,6 +122,8 @@ export interface SiteFileGroup {
   files: string[]
   /** Bytes of all its files, when the site gives each one's. */
   size?: number
+  /** A model folder's identity, which the library gives the folder once downloaded, when the site gives each weight's hash. */
+  sha256?: string
 }
 
 /** A picture made with the model of an offer, which `reproduceExample` makes again. */

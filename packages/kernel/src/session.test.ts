@@ -986,6 +986,21 @@ describe('Session.fillRefs', () => {
     expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('local:other')
   })
 
+  it('puts in place the folder a shared recipe lists as its model in another format', async () => {
+    const folder = '/models/sdxl-diffusers'
+    const diffusers: ModelEntry = { ...file('sdxl-diffusers', 'f'.repeat(64), 'model'), path: folder, format: 'folder' }
+    const { session, create } = await open()
+    const checkpoint = { kind: 'model' as const, name: 'SDXL base', sha256: 'a'.repeat(64), family: 'sdxl' }
+    const id = create(params({ model: `sha256:${'a'.repeat(64)}`, refs: [{ ...checkpoint, alternates: [diffusers.id] }] }))
+    const runs: Offering = {
+      capabilities: ['text-to-image'],
+      ...none,
+      models: [{ id: diffusers.id, name: 'sdxl-diffusers', file: folder, tiers: [], backend: 'local' }],
+    }
+    session.fillRefs(runs, [diffusers])
+    expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({ model: diffusers.id, refs: [] })
+  })
+
   it('leaves a picture without refs as it is, though a backend offers a model of its name', async () => {
     const { session, create } = await open()
     const id = create(params({ model: 'base' }))

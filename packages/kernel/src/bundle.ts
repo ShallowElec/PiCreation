@@ -47,6 +47,7 @@ const neededSchema = z.object({
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
   autov2: z.string().optional(),
+  alternates: z.array(z.string()).optional(),
   kind: z.string().optional(),
   // Only web addresses: the report offers them for downloading.
   sources: z.array(z.url({ protocol: /^https?$/ })),
@@ -97,8 +98,12 @@ function refsOf(document: ProjectDocument): Ref[] {
   return [...refs.values()]
 }
 
-/** Whether this machine has `model`: a file of its hash in the library, or, when its hash is not known, a backend offering it. */
-export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256'>, info: BackendInfo, library: ModelEntry[]): boolean {
+/**
+ * Whether this machine has `model`: a file of its hash, or one of its alternates, in the library, or, when its hash is
+ * not known, a backend offering it.
+ */
+export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256' | 'alternates'>, info: BackendInfo, library: ModelEntry[]): boolean {
+  if (library.some((e) => model.alternates?.includes(e.id))) return true
   if (model.sha256) return library.some((e) => e.sha256 === model.sha256)
   const offered = (o: Offers) => [...o.loras, ...o.vaes].some((c) => c.id === model.ref)
   return info.models.some((m) => m.id === model.ref) || info.backends.some((b) => offered(b.offers))

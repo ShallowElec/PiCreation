@@ -213,7 +213,7 @@ describe('downloadModel', () => {
     })
   })
 
-  it('queues all members of a group into its folder and lists the folder, as one model, once they are all there', async () => {
+  it('queues all members of a group into its folder and lists the folder, as one model known by the identity its offer showed, once they are all there', async () => {
     const offer = await offerOf('6')
     expect(offer.files.map((f) => f.name)).toEqual(['unet/diffusion_pytorch_model.safetensors'])
     const folder = join(models(), 'hub', '6')
@@ -235,6 +235,7 @@ describe('downloadModel', () => {
     expect(await whole).toBe(true)
     const { source, ...listedEntry } = await entry
     expect(listedEntry).toMatchObject({ format: 'folder', architecture: 'sdxl', downloaded: true, card: { name: 'Pipeline' } })
+    expect(listedEntry.id).toBe(`sha256:${offer.groups[0]!.sha256!}`)
     expect(source).toEqual({ site: 'Hub', page: `${SITE}/m/6`, siteId: 'hub', ref: { model: '6' }, version: 'v1' })
     held.delete(weights)
   })
@@ -245,7 +246,8 @@ describe('downloadModel', () => {
     const weights = listed((m) => m.path === join(folder, 'unet', 'diffusion_pytorch_model.safetensors') && m.sha256 !== undefined)
     await kernel.downloadModel({ offer: offer.id, files: [offer.files[0]!.id] })
     await weights
-    const whole = listed((m) => m.path === folder)
+    // Model 6's folder has the same weights, so this one is listed as a copy of it.
+    const whole = listed((m) => [m.path, ...m.copies].includes(folder))
     expect((await kernel.downloadModel({ offer: offer.id, group: offer.groups[0]!.id })).queued).toHaveLength(3)
     expect(await whole).toMatchObject({ format: 'folder', card: { name: 'Pipeline' } })
   })
