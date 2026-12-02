@@ -5,6 +5,7 @@
  * ReviewView draws it and the canvas's keys drive it.
  */
 import type { PicturePick } from '@picreation/kernel/shared/delivery'
+import type { Rect } from './camera'
 
 /** Result `result` of picture `node`. */
 export interface ReviewItem {
@@ -22,6 +23,14 @@ export interface Review {
   likedOnly: boolean
   /** Flying back to the canvas: nothing changes any more. */
   leaving: boolean
+  /** The last step through the results, which the view slides the strip for once: a new step is a new object. */
+  stepped: Step | null
+}
+
+/** A step from the result shown to the next or the previous one, `toward` the way its key points. */
+export interface Step {
+  from: ReviewItem
+  toward: 1 | -1
 }
 
 /** A picture's results and the one it shows, as the document has them now; nothing when it is gone. */
@@ -36,7 +45,7 @@ export function openReview(ids: readonly string[], stacks: Stacks): Review | nul
   const [first] = items
   if (!first || items.length < 2) return null
   const index = items.findIndex((i) => i.node === first.node && i.result === stacks(first.node)?.current)
-  return { ids, items, index: Math.max(0, index), grid: false, likedOnly: false, leaving: false }
+  return { ids, items, index: Math.max(0, index), grid: false, likedOnly: false, leaving: false, stepped: null }
 }
 
 /**
@@ -58,10 +67,21 @@ export const next = (r: Review, stacks: Stacks): Review => step(r, stacks, 1)
 /** The previous result shown, the last before the first. */
 export const prev = (r: Review, stacks: Stacks): Review => step(r, stacks, -1)
 
+// The step keeps the key's way also where the index wraps round, so the strip moves the way the key points.
 function step(r: Review, stacks: Stacks, by: 1 | -1): Review {
+  const from = currentOf(r, stacks)
   const count = shownOf(r, stacks).length
-  if (r.leaving || count === 0) return r
-  return { ...r, index: (Math.min(r.index, count - 1) + by + count) % count }
+  if (r.leaving || !from) return r
+  return { ...r, index: (Math.min(r.index, count - 1) + by + count) % count, stepped: { from, toward: by } }
+}
+
+/**
+ * How far the strip of results travels on a step from the result laid out at `from` to the one at `to`, in a window
+ * `width` wide: the result stepped to starts just past the window's edge on the side the key points to and the one
+ * left goes just past the other, so neither shows up or vanishes inside the window.
+ */
+export function stripTravel(toward: 1 | -1, from: Pick<Rect, 'x' | 'w'>, to: Pick<Rect, 'x' | 'w'>, width: number): number {
+  return toward > 0 ? Math.max(width - to.x, from.x + from.w) : Math.max(to.x + to.w, width - from.x)
 }
 
 export const toggleGrid = (r: Review): Review => (r.leaving ? r : { ...r, grid: !r.grid })

@@ -1,8 +1,7 @@
 /**
  * One view of a place and, while the next takes its place, the one it leaves, moving as the camera would: a view after
  * the one shown comes up from below and one before it from above, while a view deeper in, such as a plugin's own page
- * under 插件's list, comes in from the right and goes back out that way. Without motion, or when told to `jump`, the
- * next view simply shows.
+ * under 插件's list, comes in from the right and goes back out that way. Without motion the next view simply shows.
  */
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { duration } from '../motion'
@@ -19,15 +18,15 @@ interface Spot {
 export function Slide({
   view,
   spot,
-  jump = false,
+  onLanded,
   children,
 }: {
   /** The view to show, by a name that stays the same while it is the same view. */
   view: string
   /** Where a view lies; none for one that is gone, which gives way without moving. */
   spot(view: string): Spot | undefined
-  /** Show the next view without moving, as for a search's result. */
-  jump?: boolean
+  /** The view that came in has settled, as a search's result waits for before it moves on to the setting found. */
+  onLanded?(): void
   children(view: string): ReactNode
 }) {
   const ms = duration('place', PAGE_MS)
@@ -37,7 +36,7 @@ export function Slide({
     const from = spot(shown)
     const to = spot(view)
     setShown(view)
-    if (!from || !to || !ms || jump) setLeaving(null)
+    if (!from || !to || !ms) setLeaving(null)
     else {
       const across = from.depth !== to.depth
       setLeaving({ view: shown, across, toward: (across ? to.depth > from.depth : to.order > from.order) ? 1 : -1 })
@@ -55,7 +54,11 @@ export function Slide({
           key={leaving.view}
           className="place-page leaving"
           inert
-          onAnimationEnd={(e) => e.target === e.currentTarget && setLeaving(null)}
+          onAnimationEnd={(e) => {
+            if (e.target !== e.currentTarget) return
+            setLeaving(null)
+            onLanded?.()
+          }}
         >
           {children(leaving.view)}
         </div>

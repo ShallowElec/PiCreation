@@ -12,8 +12,8 @@ vi.hoisted(() => {
 afterEach(() => setMotion({ motion: 'system', still: [] }))
 
 const spot = (view: string) => ({ depth: view === 'list' ? 0 : 1, order: 0 })
-const slide = (view: string, jump = false) => (
-  <Slide view={view} spot={spot} jump={jump}>
+const slide = (view: string, onLanded?: () => void) => (
+  <Slide view={view} spot={spot} {...(onLanded && { onLanded })}>
     {(v) => `[${v}]`}
   </Slide>
 )
@@ -26,13 +26,21 @@ it('the view shown stays drawn beside the next until it has slid out', async () 
   expect(shown.text()).toBe('[page]')
 })
 
-it.each<[string, () => void, boolean]>([
-  ['motion is off', () => setMotion({ motion: 'off', still: [] }), false],
-  ['the place’s animation is turned off', () => setMotion({ motion: 'system', still: ['place'] }), false],
-  ['told to jump, as to a search’s result', () => undefined, true],
-])('the next view simply shows when %s', (_, still, jump) => {
+it('says the next view has landed only once the one shown has slid out', async () => {
+  const landed = vi.fn()
+  const shown = mount(slide('list', landed))
+  shown.show(slide('page', landed))
+  expect(landed).not.toHaveBeenCalled()
+  await shown.fire('animationend', 'leaving')
+  expect(landed).toHaveBeenCalledOnce()
+})
+
+it.each<[string, () => void]>([
+  ['motion is off', () => setMotion({ motion: 'off', still: [] })],
+  ['the place’s animation is turned off', () => setMotion({ motion: 'system', still: ['place'] })],
+])('the next view simply shows when %s', (_, still) => {
   still()
   const shown = mount(slide('list'))
-  shown.show(slide('page', jump))
+  shown.show(slide('page'))
   expect(shown.text()).toBe('[page]')
 })

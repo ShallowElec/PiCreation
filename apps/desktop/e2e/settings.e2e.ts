@@ -90,8 +90,8 @@ test('a setting found by search is changed in its row, and keeps its value and i
     const place = window.getByRole('region', { name: '设置' })
     await place.getByRole('searchbox', { name: '搜索设置' }).fill('滚轮')
     await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
-    // The result opens the section that holds the row, another than the one shown, and marks the row.
-    await expect(place.locator('.settings-head h2')).toHaveText('画布与输入')
+    // The result opens the section that holds the row, another than the one shown, which slides in, and marks the row.
+    await expect(place.getByRole('heading', { level: 2, name: '画布与输入', exact: true })).toBeVisible()
     const row = place.locator('.pref[data-setting="wheel"]')
     await expect(row).toHaveAttribute('data-found', 'true')
     await expect(row.getByText('已修改')).toHaveCount(0)

@@ -263,7 +263,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
             ]}
           />
           {/* The tabs stay put while the one chosen comes in from below or above, by its place beside the other. */}
-          <Slide view={tab} spot={(t) => ({ depth: 0, order: t === 'catalog' ? 1 : 0 })} jump={!!where.setting}>
+          <Slide view={tab} spot={(t) => ({ depth: 0, order: t === 'catalog' ? 1 : 0 })}>
             {(t) => (
               <div role="tabpanel" aria-label={t === 'catalog' ? '插件目录' : '已安装'}>
                 {t === 'catalog' ? (
@@ -304,7 +304,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   }
   // A plugin's page and 外部 Agent's lie a step in from the lists: they come in from the side and go back out that way.
   return (
-    <Slide view={view} spot={(v) => ({ depth: v === 'list' ? 0 : 1, order: 0 })} jump={!!where.setting}>
+    <Slide view={view} spot={(v) => ({ depth: v === 'list' ? 0 : 1, order: 0 })}>
       {draw}
     </Slide>
   )

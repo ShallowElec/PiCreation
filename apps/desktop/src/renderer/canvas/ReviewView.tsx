@@ -1,9 +1,10 @@
 /**
  * Reviewing a stack (review.ts): the pictures leave their places on the canvas and become one large result, while the
  * canvas steps back. In the grid the stack fans out into every result, and back into the one chosen. Escape sends it
- * back to its place. The keys are the canvas's own, in the `review` context; the buttons here run the same commands.
+ * back to its place. Stepping through the results slides them along a strip the way the key points, the next one in as
+ * the one shown goes out. The keys are the canvas's own, in the `review` context; the buttons here run the same commands.
  */
-import { useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
@@ -13,9 +14,11 @@ import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
 import type { Store } from '../store'
 import type { Rect } from './camera'
-import { currentOf, shownOf, type Review, type ReviewItem } from './review'
+import { currentOf, shownOf, stripTravel, type Review, type ReviewItem, type Step } from './review'
 
 const FLIGHT_MS = 420
+/** Shorter than a flight, so going through many results by key is not slowed. */
+const STEP_MS = 260
 const EASING = 'cubic-bezier(.22,.8,.24,1)'
 const GAP = 16
 const SIDE = 72
@@ -97,7 +100,19 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const key = useKeyOf(store)
   const shown = shownOf(review, pictures)
   const current = currentOf(review, pictures)
-  const entries = (review.grid ? shown : [current ?? []].flat()).flatMap((item) => {
+  const currentKey = current && keyOf(current)
+  const ms = duration('glide', STEP_MS)
+  // The step the strip slides for, until it settles. Anything but a step that changes what shows ends the slide, as
+  // does the grid; without motion a step simply shows the next result.
+  const [seen, setSeen] = useState(review.stepped)
+  const [slide, setSlide] = useState<{ step: Step; to: string } | null>(null)
+  if (review.stepped !== seen) {
+    setSeen(review.stepped)
+    setSlide(review.stepped && currentKey && ms ? { step: review.stepped, to: currentKey } : null)
+  }
+  const step =
+    slide && slide.to === currentKey && keyOf(slide.step.from) !== currentKey && !review.grid && !review.leaving ? slide.step : null
+  const entries = (review.grid ? shown : [current ?? [], step?.from ?? []].flat()).flatMap((item) => {
     const p = pictures(item.node)
     const made = p?.results[item.result]
     // The result the picture shows is drawn as the canvas draws it, after its edit steps.
@@ -107,21 +122,44 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const room = { x: SIDE, y: TOP, w: viewport.w - 2 * SIDE, h: viewport.h - TOP - BOTTOM }
   const aspects = entries.map((e) => e.r.width / e.r.height)
   const rects = review.grid ? gridOf(aspects, room) : aspects.map((a) => fit(a, room))
-  const places = new Map(entries.map((e, i) => [e.key, rects[i]!]))
+  // The result left behind lies one travel back along the strip from where it was shown; it is no place of its own.
+  const behind = step && entries[1]?.item === step.from ? entries[1].key : undefined
+  const back = step && behind ? -step.toward * stripTravel(step.toward, rects[1]!, rects[0]!, viewport.w) : 0
+  const places = new Map(entries.flatMap((e, i) => (e.key === behind ? [] : [[e.key, rects[i]!] as const])))
 
   const slots = useRef(new Map<string, HTMLDivElement>())
   /** Where each slot was laid out last, and which was the shown one: what the next layout moves from. */
   const last = useRef<{ places: Map<string, Rect>; current: string | undefined } | null>(null)
   const layout = JSON.stringify([...places])
-  const currentKey = current && keyOf(current)
+  const strip = useRef<HTMLDivElement>(null)
 
-  // Every change of layout moves each picture on from where it was: in from the canvas when review opens, out of the
-  // shown one when the grid fans out, into its place when one is chosen. Stepping through results swaps them at once,
-  // as culling tools do, since a flight on every key would slow going through many.
+  // A step slides the strip from one travel aside back home, bringing the result stepped to into its place. A step taken
+  // while the strip still moves goes on from where the strip is, so the result that was shown never jumps.
+  useLayoutEffect(() => {
+    const element = strip.current
+    if (!element) return
+    if (!step) {
+      for (const a of element.getAnimations()) a.finish()
+      return
+    }
+    const moving = getComputedStyle(element).transform
+    const at = moving === 'none' ? 0 : new DOMMatrixReadOnly(moving).m41
+    for (const a of element.getAnimations()) a.cancel()
+    const slid = element.animate([{ transform: `translateX(${at - back}px)` }, { transform: 'none' }], {
+      duration: ms,
+      easing: EASING,
+    })
+    slid.onfinish = () => setSlide(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `back` and `ms` are what they were when the step was taken
+  }, [step])
+
+  // Every other change of layout moves each picture on from where it was: in from the canvas when review opens, out of
+  // the shown one when the grid fans out, into its place when one is chosen.
   useLayoutEffect(() => {
     if (review.leaving) return
     const before = last.current
     last.current = { places, current: currentKey }
+    if (step) return
     const ms = duration('glide', FLIGHT_MS)
     const flights = [...slots.current].flatMap(([key, el]) => {
       const end = places.get(key)
@@ -154,38 +192,41 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
 
   return (
     <div className={`review${review.leaving ? ' leaving' : ''}${review.grid ? ' grid' : ''}`} role="dialog" aria-label="检阅">
-      {entries.map((e) => {
-        const rect = places.get(e.key)!
-        const style = { left: rect.x, top: rect.y, width: rect.w, height: rect.h } as CSSProperties
-        const still = stillOf(e.r)
-        const width = steppedWidth(rect.w, devicePixelRatio)
-        return (
-          <div
-            key={e.key}
-            ref={(el) => {
-              if (el) slots.current.set(e.key, el)
-              else slots.current.delete(e.key)
-            }}
-            className={`review-slot${review.grid && e.key === currentKey ? ' current' : ''}`}
-            style={style}
-            aria-label={`${e.name} 第 ${e.item.result + 1} 张`}
-            onClick={review.grid ? () => commands.show(e.item) : undefined}
-          >
-            {kindOf(e.r) === 'video' && !review.grid ? (
-              <video src={assetUrl(e.r.asset)} aria-label={e.name} autoPlay muted loop playsInline />
-            ) : still ? (
-              <img src={review.grid && width ? thumbUrl(still, width) : assetUrl(still)} alt={e.name} draggable={false} />
-            ) : (
-              <span className="thumb-empty" />
-            )}
-            {review.grid && e.liked && (
-              <span className="review-liked" aria-label="喜欢">
-                <Heart filled />
-              </span>
-            )}
-          </div>
-        )
-      })}
+      <div ref={strip} className="review-strip">
+        {entries.map((e, i) => {
+          const laid = rects[i]!
+          const rect = e.key === behind ? { ...laid, x: laid.x + back } : laid
+          const style = { left: rect.x, top: rect.y, width: rect.w, height: rect.h } as CSSProperties
+          const still = stillOf(e.r)
+          const width = steppedWidth(rect.w, devicePixelRatio)
+          return (
+            <div
+              key={e.key}
+              ref={(el) => {
+                if (el) slots.current.set(e.key, el)
+                else slots.current.delete(e.key)
+              }}
+              className={`review-slot${review.grid && e.key === currentKey ? ' current' : ''}`}
+              style={style}
+              aria-label={`${e.name} 第 ${e.item.result + 1} 张`}
+              onClick={review.grid ? () => commands.show(e.item) : undefined}
+            >
+              {kindOf(e.r) === 'video' && !review.grid ? (
+                <video src={assetUrl(e.r.asset)} aria-label={e.name} autoPlay muted loop playsInline />
+              ) : still ? (
+                <img src={review.grid && width ? thumbUrl(still, width) : assetUrl(still)} alt={e.name} draggable={false} />
+              ) : (
+                <span className="thumb-empty" />
+              )}
+              {review.grid && e.liked && (
+                <span className="review-liked" aria-label="喜欢">
+                  <Heart filled />
+                </span>
+              )}
+            </div>
+          )
+        })}
+      </div>
       {entries.length === 0 && <p className="review-empty">还没有喜欢的结果，按 {key('reviewLikedOnly')} 显示全部</p>}
       <div className="review-foot" style={place ? { top: place.y + place.h + 16 } : undefined}>
         <span className="review-label">

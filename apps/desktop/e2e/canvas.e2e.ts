@@ -1159,6 +1159,40 @@ test('R reviews the results of a picture, and → → Enter makes the third one 
   }
 })
 
+test('→ in review slides the strip in from the right, frame by frame, to the next result', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '检阅' })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    // Where the strip is on each frame from before the key until it has settled, or for two seconds of frames.
+    const moving = review.locator('.review-strip').evaluate(
+      (strip) =>
+        new Promise<number[]>((done) => {
+          const at: number[] = []
+          const frame = () => {
+            const transform = getComputedStyle(strip).transform
+            at.push(transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41)
+            const settled = at.some((x) => x !== 0) && strip.getAnimations().length === 0
+            if (settled || at.length > 120) done(at)
+            else requestAnimationFrame(frame)
+          }
+          requestAnimationFrame(frame)
+        }),
+    )
+    await window.keyboard.press('ArrowRight')
+    const at = await moving
+    await expect(review.locator('.review-label')).toContainText('2 / 4')
+    const along = at.filter((x) => x !== 0)
+    expect(new Set(along).size).toBeGreaterThanOrEqual(2)
+    expect(along.every((x) => x > 0)).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the review grid shows every result, and a like given there shows on the canvas once Escape brings it back', async () => {
   const app = await launch()
   try {
