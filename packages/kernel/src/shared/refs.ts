@@ -3,7 +3,7 @@
  * made the picture named it, with a hash where the file gave one; the same file here may go by another name.
  */
 import type { Choice, ModelEntry, ModelRef } from '@picreation/plugin-api'
-import { offersFor, type Offering, type Recipe } from './image'
+import { offersFor, type Offering, type Recipe, type RecipeRef } from './image'
 import { autoV2, entryOf, familyOf } from './models'
 
 export interface Resolved {
@@ -24,9 +24,10 @@ const loose = (name: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '')
 
-/** The library's file that `ref` names by its SHA-256 or AutoV2. */
-export const libraryFile = (ref: ModelRef, models: ModelEntry[]): ModelEntry | undefined =>
-  models.find((m) => m.sha256 && (m.sha256 === ref.sha256 || (ref.autov2 !== undefined && autoV2(m.sha256) === ref.autov2)))
+/** The library's file or folder that `ref` names by its SHA-256 or AutoV2, else one of its alternates. */
+export const libraryFile = (ref: RecipeRef, models: ModelEntry[]): ModelEntry | undefined =>
+  models.find((m) => m.sha256 && (m.sha256 === ref.sha256 || (ref.autov2 !== undefined && autoV2(m.sha256) === ref.autov2))) ??
+  models.find((m) => ref.alternates?.includes(m.id))
 
 /**
  * The choice `ref` is: the one whose file the library knows by the ref's SHA-256 or AutoV2, else one of its exact name,
