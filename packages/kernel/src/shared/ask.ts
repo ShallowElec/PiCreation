@@ -16,7 +16,6 @@ export type AskDetail =
   | { type: 'link'; url: string; label: string }
   | { type: 'steps'; steps: { text: string; effect: Effect; cost?: Cost[] }[] }
   | { type: 'costs'; rows: { label: string; cost: Cost[] }[]; total: Cost[] }
-  | { type: 'capabilities'; items: { label: string; reason?: string }[] }
   | { type: 'image'; asset: string }
   | { type: 'diff'; before: string; after: string }
 

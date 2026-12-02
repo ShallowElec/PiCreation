@@ -51,8 +51,6 @@ function lines(detail: AskDetail): string[] {
       return detail.steps.map((step) => `· ${step.text}${step.cost?.length ? `（${list(step.cost)}）` : ''}`)
     case 'costs':
       return [...detail.rows.map((row) => `${row.label}：${list(row.cost)}`), `合计：${list(detail.total)}`]
-    case 'capabilities':
-      return detail.items.map((item) => `· ${item.label}${item.reason ? `：${item.reason}` : ''}`)
     case 'image':
       // A project picture is a file on this machine, which the client has no way to show.
       return ['（附有一张图，打开 PiCreation 可以看到）']

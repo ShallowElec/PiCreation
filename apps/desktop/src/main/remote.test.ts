@@ -1,5 +1,5 @@
 import { dialog } from 'electron'
-import type { PendingConsent, RemoteState } from '@picreation/kernel/shared/admin'
+import type { RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
 import { security } from './remote'
@@ -12,28 +12,20 @@ const ON: RemoteState = { ...OFF, enabled: true, urls: ['http://192.168.1.5:4760
 const TLS = { cert: '/c.pem', key: '/k.pem' }
 const ALLOW = { response: 0, checkboxChecked: false }
 const CANCEL = { response: 1, checkboxChecked: false }
-const PENDING: PendingConsent = {
-  plugin: { id: 'acme.tool', name: '工具', version: '2.0.0' },
-  capabilities: [{ key: 'net', text: '访问网络：api.example.com', reason: '调用接口' }],
-  added: [{ key: 'process', text: '在本机运行程序', reason: '运行程序' }],
-  notices: ['未经目录审查'],
-}
 const LAUNCH = { url: 'http://127.0.0.1:47600/mcp', node: '/opt/node/bin/node', cli: '/opt/kernel/dist/cli.js', dataDir: '/home/a/data' }
 
 /** What the dialog at `call` described. */
 const shown = (call = 0) => (ask.mock.calls[call]?.[0] as { detail: string }).detail
 
 /**
- * The calls with an admin channel whose remote access starts as `served` and where plugin `acme.tool` waits for
- * consent as PENDING, and every admin call they made but the reads. `remote.set` merges its settings in, as the kernel
- * does.
+ * The calls with an admin channel whose remote access starts as `served`, and every admin call they made but the reads.
+ * `remote.set` merges its settings in, as the kernel does.
  */
 function calls(served: RemoteState) {
   let state = served
   const made: unknown[][] = []
   const admin = vi.fn((name: string, ...args: unknown[]) => {
     if (name === 'remote.get') return Promise.resolve(state)
-    if (name === 'plugins.pending') return Promise.resolve(PENDING)
     made.push([name, ...args])
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
     return Promise.resolve(
@@ -51,7 +43,6 @@ const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>
   ['serving it with a certificate while on', ON, (s) => s.setRemote({ tls: TLS })],
   ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 })],
   ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })],
-  ['letting a plugin run', OFF, (s) => s.consentPlugin('acme.tool')],
 ]
 
 it.each(widening)('asks natively before %s, and a cancel calls nothing', async (_, served, act) => {
@@ -148,12 +139,4 @@ it('once allowed, hands the page the agent token and how its MCP client reaches 
     token: 'pc_a_b',
     mcp: LAUNCH,
   })
-})
-
-it('once allowed, lets only the version it described run, after listing what that version adds', async () => {
-  ask.mockResolvedValue(ALLOW)
-  const { access, made } = calls(OFF)
-  expect(await access.consentPlugin('acme.tool')).toBe(true)
-  expect(shown()).toBe('在本机运行程序（运行程序）\n\n未经目录审查')
-  expect(made).toEqual([['plugins.consent', { id: 'acme.tool', version: '2.0.0' }]])
 })

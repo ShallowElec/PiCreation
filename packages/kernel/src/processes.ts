@@ -13,55 +13,20 @@ import type { ComponentId, LogLevel, ProcessSpec, ProcessState } from '@picreati
 import type { PluginProcess } from './shared/api'
 
 /**
- * What a plugin's process gets of the kernel's environment, by name, and passes on to the programs it runs: what Node,
- * Python and their tools need to find programs, folders, the locale, the proxy, the GPUs to use, shared libraries and
- * extra TLS roots; a plugin gets others only by declaring them under `capabilities.env`. Windows names are
- * case-insensitive, hence the upper case.
+ * Never passed: the token is the kernel's, and lets whoever holds it act as the user over the kernel's API without a
+ * token of their own; NODE_OPTIONS sets up the kernel's own Node, such as a debugger's port, which another process
+ * would take as its own.
  */
-const PASSED = new Set([
-  'PATH',
-  'HOME',
-  'USERPROFILE',
-  'USERNAME',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'PROGRAMDATA',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  'LANG',
-  'SYSTEMROOT',
-  'SYSTEMDRIVE',
-  'WINDIR',
-  'COMSPEC',
-  'PATHEXT',
-  'LD_LIBRARY_PATH',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'ALL_PROXY',
-  'NO_PROXY',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'REQUESTS_CA_BUNDLE',
-])
-/** Besides the locale and XDG folders: GPU selection for CUDA and ROCm, e.g. the GFX version consumer AMD GPUs need. */
-const PASSED_PREFIXES = ['LC_', 'XDG_', 'CUDA_', 'HIP_', 'ROCR_', 'HSA_']
-/** Never passed, whatever a manifest declares: the token is the kernel's, and lets whoever holds it act as the user. */
-const WITHHELD = new Set(['PICREATION_TOKEN'])
+const WITHHELD = new Set(['PICREATION_TOKEN', 'NODE_OPTIONS'])
 
 type Env = Record<string, string | undefined>
 
-/** The kernel's environment as a plugin's processes get it: the usual variables and those its manifest declares. */
-export function pluginEnvironment(declared: readonly string[]): Env {
-  const own = new Set(declared.map((name) => name.toUpperCase()))
-  return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => {
-      const upper = name.toUpperCase()
-      if (WITHHELD.has(upper)) return false
-      return PASSED.has(upper) || own.has(upper) || PASSED_PREFIXES.some((prefix) => upper.startsWith(prefix))
-    }),
-  )
+/**
+ * The kernel's environment as a plugin's processes and the programs run for it get it: all of it but WITHHELD, as a
+ * plugin runs with the app's rights. Windows names are case-insensitive, hence the upper case.
+ */
+export function pluginEnvironment(): Env {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !WITHHELD.has(name.toUpperCase())))
 }
 
 /**
@@ -239,8 +204,6 @@ export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
 export interface ProcessOwner {
   /** The plugin's id, which its programs' log lines go under. */
   id: string
-  /** The environment variables its manifest declares (`capabilities.env`). */
-  env: readonly string[]
 }
 
 export interface ProcessDeps {
@@ -345,7 +308,7 @@ class Launcher {
 
   /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */
   async environment(spec: z.infer<typeof runSpecSchema>): Promise<Env> {
-    let env: Env = { ...pluginEnvironment(this.#owner.env), ...(await this.#deps.net.env(spec.net ?? [])) }
+    let env: Env = { ...pluginEnvironment(), ...(await this.#deps.net.env(spec.net ?? [])) }
     const components = spec.components ?? []
     if (components.length) env = libraryEnv(await Promise.all(components.map((id) => this.#deps.components.need(id))), env)
     return { ...env, ...spec.env }

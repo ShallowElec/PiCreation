@@ -2,13 +2,11 @@
  * The plugins: where they are found, which are on, what the user set and saved for them, and the process each one with
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
-import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
-import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
-import { isDeepStrictEqual } from 'node:util'
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { AgentSecrets } from '@picreation/agent'
 import type { Invocation, Outcome } from '@picreation/core'
 import type {
-  CapabilityLine,
   CheckResult,
   Cost,
   DownloadInfo,
@@ -20,7 +18,6 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
-import { capabilityLines } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
 import type { Components } from './components'
@@ -32,9 +29,8 @@ import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
-import { HOST_READS, INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
+import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
-import { permissionFlags, pickedReads, type PluginPermissions } from './pluginPermissions'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
 import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
@@ -43,7 +39,6 @@ import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } fro
 import type { PrefsStore } from './prefs'
 import { newer } from './runtimes'
 import type { SecretStore, Secrets } from './secrets'
-import type { PendingConsent } from './shared/admin'
 import type {
   CatalogPlugin,
   Contribution,
@@ -60,7 +55,6 @@ import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
-import { Trust, type Asked } from './trust'
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
 const MAX_EVENT_BYTES = 256 * 1024
@@ -85,7 +79,7 @@ const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
 
-/** Characters that could break a consent dialog's or a terminal's lines, reorder its text or send escape codes. */
+/** Characters that could break a line of the app's own, reorder its text or send escape codes. */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
 
 /** Text a plugin wrote, as one line of at most `max` characters, so it cannot pass for the app's own lines. */
@@ -94,15 +88,10 @@ function plain(text: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
 
-/** Capability lines as the user reads them, each reason a plain line. */
-const shown = (lines: CapabilityLine[]) => lines.map((l) => ({ ...l, reason: plain(l.reason, 200) }))
-
-/** Throws unless an archive's manifest is the catalog entry's plugin, at its version, declaring what it lists. */
+/** Throws unless an archive's manifest is the catalog entry's plugin, at its version. */
 function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {
   if (manifest.id !== entry.id || manifest.version !== entry.version)
     throw new KernelError('refused', `插件包是 ${manifest.id} ${manifest.version}，插件目录里列的是 ${entry.id} ${entry.version}，没有安装`)
-  if (!isDeepStrictEqual(manifest.capabilities ?? {}, entry.capabilities ?? {}))
-    throw new KernelError('refused', '插件包声明的权限与插件目录里列的不同，没有安装')
 }
 
 /**
@@ -138,12 +127,6 @@ interface EventGate {
   timer?: NodeJS.Timeout
 }
 
-/**
- * How the working folder of a staged version starts, in `plugin-staging`: with an underscore, which no plugin id has,
- * so no catalog download's folder (`<id>-…`) is taken for one.
- */
-const STAGED = 'update_'
-
 export interface PluginManagerOptions {
   /** Plugins' own data goes under plugins/<id> here, and the plugins the user installs beside it. */
   dataDir: string
@@ -151,12 +134,10 @@ export interface PluginManagerOptions {
   builtIn?: string
   /** Ids of plugins in `builtIn` that are not loaded at all, as the demo backend is outside tests. */
   withheld?: ReadonlySet<string>
-  /** More folders of plugins, such as ones being developed; trusted, as the developer named them at start. */
+  /** More folders of plugins, such as ones being developed. */
   pluginDirs?: string[]
   /** Installs plugins from a folder or an archive, not only from the plugin catalog (`--allow-unlisted-plugins`). */
   allowUnlisted?: boolean
-  /** How plugins' processes run under Node's permission model (`--plugin-permissions`); `off` when left out. */
-  permissions?: PluginPermissions
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
   /** Which plugins an agent wrote need repair, which their settings show. */
@@ -189,9 +170,8 @@ export interface PluginManagerOptions {
   net(): NetSettings
   /** Runs a command a plugin sends on the open project's document. */
   execute(invocation: Invocation): Outcome
-  /** The open project's document as a plugin reads it, and what a command does to it. */
+  /** The open project's document as a plugin reads it. */
   read: PluginApiServices['read']
-  effectOf: PluginApiServices['effectOf']
   /** The agent tool calls under way, whose commands a plugin sends as part of the call. */
   agentTools: PluginApiServices['agentTools']
   /** Puts a plugin's question to the person (`context.ask`). */
@@ -225,32 +205,13 @@ export class PluginManager {
   /** The last save of the vault; the next waits for it and starts from what it saved, so no save undoes another. */
   #saving: Promise<unknown> = Promise.resolve()
   readonly #gates = new Map<string, EventGate>()
-  readonly #trust: Trust
-  /** The installed plugins that wait for the user's consent, with what to allow, from the last look. */
-  #pending = new Map<string, Asked>()
   /** Built-in and installed plugins whose version the catalog blocks, with why, from the last look. */
   #blocked = new Map<string, string>()
   /** The manifests of the built-in plugins a newer catalog copy replaces, by id, from the last look. */
   #bundled = new Map<string, Manifest>()
-  /**
-   * The version of each plugin installed from the catalog since the kernel started, whose consent dialog leaves out
-   * 未经目录审查. Kept in memory only, so after a restart the dialog shows the notice: the cautious side.
-   */
-  readonly #listed = new Map<string, string>()
-  /**
-   * Versions the kernel wrote of installed plugins, such as an agent's repair of a provider it wrote, that wait for the
-   * user's consent while the version they replace keeps running: each one's working folder, holding the plugin at
-   * `<work>/<id>`, its manifest, and what it changes, in the writer's words. Kept in memory: after a restart the writer
-   * proposes again, and the first `discover` deletes the folders left behind.
-   */
-  readonly #staged = new Map<string, { work: string; manifest: Manifest; changes: string[] }>()
-  /** Whether the folders staged before this kernel started are gone; `stage` needs a plugin found first, so none is ours. */
-  #swept = false
-
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
-    this.#trust = new Trust(join(options.dataDir, 'trust.json'), (message) => options.logs.add('kernel', 'warn', message))
     const { dataDir, agentTools, logs, components, gpu, arbiter, backends, library, queue, steps, execute, processes, network, envs } =
       options
     const api = pluginApi({
@@ -265,7 +226,6 @@ export class PluginManager {
       steps,
       execute,
       read: options.read,
-      effectOf: options.effectOf,
       processes,
       envs,
       net: network,
@@ -394,13 +354,11 @@ export class PluginManager {
         const { manifest, dir, entry, ui } = found
         const status = off.has(manifest.id) ? undefined : this.#hosts.get(manifest.id)?.status()
         const errors = manifest.meta && this.#o.health?.failing(manifest.id, manifest.version)
-        const staged = this.#staged.get(manifest.id)
         return {
           id: manifest.id,
           name: manifest.name,
           version: manifest.version,
           ...(manifest.license ? { license: manifest.license } : {}),
-          capabilities: shown(capabilityLines(manifest.capabilities ?? {})),
           dir,
           builtIn: this.#isBuiltIn(dir),
           enabled: !off.has(manifest.id),
@@ -408,11 +366,9 @@ export class PluginManager {
             ? 'blocked'
             : off.has(manifest.id)
               ? 'off'
-              : this.#pending.has(manifest.id)
-                ? 'needs-consent'
-                : !entry
-                  ? 'idle'
-                  : (status?.state ?? 'starting'),
+              : !entry
+                ? 'idle'
+                : (status?.state ?? 'starting'),
           ...(this.#blocked.has(manifest.id)
             ? { reason: this.#blocked.get(manifest.id) }
             : status?.state === 'failed'
@@ -421,7 +377,6 @@ export class PluginManager {
                 ? { restartIn: status.restartIn }
                 : {}),
           ...(manifest.meta && errors ? { repair: { docs: manifest.meta.docs, errors } } : {}),
-          ...(staged ? { update: staged.manifest.version } : {}),
           settings: this.settingsOf(manifest.id),
           credentials: this.credentialsInfo(manifest.id),
           processes: this.#o.processes.list(manifest.id),
@@ -477,9 +432,6 @@ export class PluginManager {
     const { problems, shadowed, superseded } = discovered
     const plugins = discovered.plugins.filter(({ manifest, dir }) => !(withheld?.has(manifest.id) && this.#isBuiltIn(dir)))
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
-    if (!this.#swept) await this.#sweepStaged()
-    await this.#trust.load()
-    // One after another: each rewrites trust.json.
     for (const copy of superseded) await this.#dropSuperseded(copy)
     this.#bundled = new Map(shadowed.map((p) => [p.manifest.id, p.manifest]))
     // `--plugins` folders are the developer's own, which the catalog's block list does not reach.
@@ -489,22 +441,14 @@ export class PluginManager {
         return reason ? [[manifest.id, plain(reason, 200)] as const] : []
       }),
     )
-    // Only what the user installed waits: built-in plugins come with the app, and `--plugins` folders are named at start.
-    this.#pending = new Map(
-      plugins.flatMap(({ manifest, dir }) => {
-        const installed = dirname(dir) === this.#installed && !this.#blocked.has(manifest.id)
-        const asked = installed ? this.#trust.needsConsent(manifest, this.#bundled.get(manifest.id)) : null
-        return asked ? [[manifest.id, asked] as const] : []
-      }),
-    )
     const off = new Set(prefs.value.disabledPlugins)
-    // A plugin waiting for consent, or blocked, declares nothing that runs, as if it were off.
+    // A blocked plugin declares nothing that runs, as if it were off.
     const left = contributions.rebuild(
       plugins.map(({ manifest, dir }) => ({
         manifest,
         dir,
         builtIn: this.#isBuiltIn(dir),
-        enabled: !off.has(manifest.id) && !this.#pending.has(manifest.id) && !this.#blocked.has(manifest.id),
+        enabled: !off.has(manifest.id) && !this.#blocked.has(manifest.id),
       })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
@@ -516,14 +460,11 @@ export class PluginManager {
   }
 
   /**
-   * Deletes a catalog copy of a built-in plugin that the app now bundles at its version or a higher one, with what the
-   * user allowed it: the bundled one runs, and a later copy from the catalog is asked about anew. Its environments stay,
-   * since the bundled one uses them. One that cannot be deleted now is ignored until the next look.
+   * Deletes a catalog copy of a built-in plugin that the app now bundles at its version or a higher one: the bundled one
+   * runs. Its environments stay, since the bundled one uses them. One that cannot be deleted now is ignored until the next look.
    */
   async #dropSuperseded({ manifest, dir }: FoundPlugin): Promise<void> {
     try {
-      await this.#trust.revoke(manifest.id)
-      this.#listed.delete(manifest.id)
       await rm(dir, { recursive: true, force: true })
       this.#o.logs.add(
         'kernel',
@@ -547,7 +488,7 @@ export class PluginManager {
     }))
     const wanted = new Map(
       this.#found.flatMap(({ manifest, entry, dir }) =>
-        entry && !off.has(manifest.id) && !this.#pending.has(manifest.id) && !this.#blocked.has(manifest.id)
+        entry && !off.has(manifest.id) && !this.#blocked.has(manifest.id)
           ? [[manifest.id, { entry, dir, name: manifest.name }] as const]
           : [],
       ),
@@ -563,9 +504,7 @@ export class PluginManager {
     const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
     await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
     if (this.#stopped) return
-    const mode = this.#o.permissions ?? 'off'
-    for (const [id, { entry, dir, name }] of starting) {
-      const capabilities = contributions.capabilitiesOf(id)
+    for (const [id, { entry, name }] of starting) {
       const plugin = {
         id,
         entry,
@@ -597,41 +536,8 @@ export class PluginManager {
           .list('components', { enabled: true })
           .filter((c) => c.plugin === id)
           .map((c) => c.id),
-        env: capabilities.env?.names ?? [],
       }
-      /** The refusals logged, so a path picked once is not logged again at every derivation. */
-      const told = new Set<string>()
-      // Read at each start of the process and at each `renew`, as the library finds other tools' folders after the
-      // plugins have started, the user opens other projects, and picks other paths in the plugin's settings.
-      const flags = () => {
-        const project = this.#o.project()
-        const { folders, found } = this.#o.library.state()
-        const { picked, refused } = pickedReads(this.settingsOf(id), [{ path: dataDir, why: '内核的数据文件夹' }, ...this.guarded(id)])
-        for (const { title, path, why } of refused) {
-          const line = `不让插件「${name}」读取设置「${title}」中的 ${path}：${why}`
-          if (!told.has(line)) this.#o.logs.add('kernel', 'warn', line)
-          told.add(line)
-        }
-        return permissionFlags(
-          capabilities,
-          {
-            plugin: dir,
-            host: HOST_READS,
-            data: plugin.dataDir,
-            requests: this.#o.requests.of(id),
-            models: folders.map((f) => f.path),
-            toolFolders: found.map((f) => f.path),
-            project: project === null ? [] : [project],
-            programs: (process.env['PATH'] ?? '').split(delimiter).filter(Boolean),
-            picked,
-          },
-          {
-            media: plugin.backends.length + plugin.editSteps.length + plugin.importers.length > 0,
-            calls: plugin.backends.length + plugin.editSteps.length + plugin.exporters.length > 0,
-          },
-        )
-      }
-      this.#hosts.set(id, new PluginHost(plugin, name, this.#events, { mode, flags }))
+      this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
     }
     // The backends of a plugin with no code to run never report, and the app would wait for them for ever.
     for (const { id, plugin } of this.#declared) if (!wanted.has(plugin)) backends.catalog(id, nothing('插件没有可运行的代码'))
@@ -650,24 +556,20 @@ export class PluginManager {
    * the turn of the kernel's call `call` it was made in, if any.
    */
   #caller(plugin: string, call?: number): PluginCaller {
-    const found = this.#found.find((p) => p.manifest.id === plugin)
-    if (!found) throw new KernelError('not-found', `no plugin ${plugin}`)
-    const capabilities = this.#o.contributions.capabilitiesOf(plugin)
+    if (!this.#found.some((p) => p.manifest.id === plugin)) throw new KernelError('not-found', `no plugin ${plugin}`)
     return {
       id: plugin,
       actor: `plugin:${plugin}`,
-      dir: found.dir,
-      capabilities,
       ...(call === undefined ? {} : { turn: `plugin:${plugin}:${call}` }),
     }
   }
 
   /**
-   * The folder of a plugin's page module while the page may load it: the plugin is on, has the user's consent, is not
-   * struck or blocked and declares `ui`.
+   * The folder of a plugin's page module while the page may load it: the plugin is on, is not struck or blocked and
+   * declares `ui`.
    */
   #uiFolder({ manifest, ui }: FoundPlugin): string | undefined {
-    if (!ui || !manifest.capabilities?.ui || this.#pending.has(manifest.id) || this.#blocked.has(manifest.id)) return undefined
+    if (!ui || this.#blocked.has(manifest.id)) return undefined
     if (this.#o.prefs.value.disabledPlugins?.includes(manifest.id)) return undefined
     return this.#hosts.get(manifest.id)?.status().state === 'struck' ? undefined : dirname(ui)
   }
@@ -684,17 +586,14 @@ export class PluginManager {
   }
 
   /**
-   * The actor plugin `plugin`'s page components edit the document as: while the page may load its module, and only
-   * with `project.access: write`, which its process needs to edit too.
+   * The actor plugin `plugin`'s page components edit the document as, while the page may load its module.
    */
   pageActor(plugin: string): `plugin:${string}` {
     const found = this.#found.find((p) => p.manifest.id === plugin)
     if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
     const { name } = found.manifest
     if (!this.#uiFolder(found)) throw new KernelError('refused', `插件「${name}」的界面现在不能使用`)
-    const { actor, capabilities } = this.#caller(plugin)
-    if (capabilities.project?.access !== 'write') throw new KernelError('refused', `插件「${name}」未声明能力「project.access: write」`)
-    return actor
+    return this.#caller(plugin).actor
   }
 
   /** The name the plugin's manifest gives it, for the user; its id when it is not found. */
@@ -737,14 +636,12 @@ export class PluginManager {
   }
 
   /**
-   * The plugins' own folders, but that of plugin `except`, and the folders of their calls: what no path a plugin is
-   * given to read may overlap, with why, as the user is told.
+   * The plugins' own folders and the folders of their calls, which models may not go into, with why, as the user is told.
    */
-  guarded(except?: string): { path: string; why: string }[] {
+  guarded(): { path: string; why: string }[] {
     return [
-      ...this.#found.filter((p) => p.manifest.id !== except).map((p) => ({ path: p.dir, why: `插件「${p.manifest.name}」的文件夹` })),
-      // The whole root, as it also holds what the calls of a plugin removed since left; a plugin reaches its own call
-      // folders without a pick.
+      ...this.#found.map((p) => ({ path: p.dir, why: `插件「${p.manifest.name}」的文件夹` })),
+      // The whole root, as it also holds what the calls of a plugin removed since left.
       { path: this.#o.requests.root, why: '插件调用的文件夹' },
     ]
   }
@@ -752,14 +649,6 @@ export class PluginManager {
   /** The model library changed. */
   models(dir: string, models: ModelEntry[]): void {
     for (const host of this.#hosts.values()) host.event('models', { dir, models })
-  }
-
-  /**
-   * What plugins' permission flags are derived from changed: the library's folders, or the project open. Each process
-   * whose flags differ by now starts again with them (`PluginHost.renew`).
-   */
-  renew(): void {
-    for (const host of this.#hosts.values()) host.renew()
   }
 
   /** The download queue changed. */
@@ -805,7 +694,6 @@ export class PluginManager {
     if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
     const { name } = found.manifest
     if (this.#o.prefs.value.disabledPlugins?.includes(plugin)) throw new KernelError('refused', `插件「${name}」已停用`)
-    if (this.#pending.has(plugin)) throw new KernelError('refused', `插件「${name}」需要确认后才能运行`)
     if (this.#blocked.has(plugin)) throw new KernelError('refused', `插件「${name}」已被封禁：${this.#blocked.get(plugin)}`)
     const host = this.#hosts.get(plugin)
     const state = host?.status().state
@@ -887,11 +775,7 @@ export class PluginManager {
     const { prefs } = this.#o
     const values = { ...prefs.value.plugins?.[plugin], [key]: value }
     await prefs.update({ plugins: { ...prefs.value.plugins, [plugin]: values } })
-    const host = this.#hosts.get(plugin)
-    // A path picked in a file or folder setting is the plugin's to read: its process starts again with the flags that
-    // allow it before it hears of the change, rather than reach for it first and be denied.
-    host?.renew()
-    host?.settings(values)
+    this.#hosts.get(plugin)?.settings(values)
     // The pages show a plugin's settings from its info, so they hear of the new value as they do of a saved credential.
     this.#o.changed(this.info())
   }
@@ -954,74 +838,42 @@ export class PluginManager {
   /**
    * Installs the plugin folder or archive at `source`, which only a kernel started with `--allow-unlisted-plugins`
    * does, or a folder the kernel `written` itself, such as a provider an agent drafted, which no catalog could have
-   * listed; returns its name. The plugin then waits for the user's consent, as does a new version that allows more.
+   * listed; returns its name. It runs at once unless the user turned it off.
    */
   async install(source: string, { written = false }: { written?: boolean } = {}): Promise<string> {
     if (!this.#o.allowUnlisted && !written) throw new KernelError('refused', '只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动')
     const taken = new Set([...this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id), ...this.#bundled.keys()])
     const manifest = await installPlugin(source, this.#installed, taken, { models: this.#o.library.dir })
-    this.#listed.delete(manifest.id)
     // A new version of an installed plugin replaced the files its process runs.
     await this.load(manifest.id)
     return manifest.name
   }
 
-  /** Installed plugin `id` when an agent wrote it: its folder and version, and the version waiting for consent, if any. */
-  generated(id: string): { dir: string; version: string; staged?: string } | undefined {
+  /** Installed plugin `id` when an agent wrote it: its folder and version. */
+  generated(id: string): { dir: string; version: string } | undefined {
     const found = this.#found.find((p) => p.manifest.id === id)
     if (!found?.manifest.meta || dirname(found.dir) !== this.#installed) return undefined
-    const staged = this.#staged.get(id)?.manifest.version
-    return { dir: found.dir, version: found.manifest.version, ...(staged ? { staged } : {}) }
+    return { dir: found.dir, version: found.manifest.version }
   }
 
   /**
-   * Puts the plugin folder the kernel wrote at `source`, a new version of an installed plugin an agent wrote, beside it
-   * to wait for the user's consent, in place of one that waited before. The installed version keeps running until the
-   * user allows the new one, and goes on running if they never do. `changes` are what the new version changes, which
-   * the consent dialog lists. Returns the plugin's name.
+   * Puts the plugin folder the kernel wrote at `source`, a new version of an installed plugin an agent wrote, in place of
+   * that one and starts it; the version it replaces comes back should the new one not start. Returns its name.
    */
-  stage(source: string, changes: string[]): Promise<string> {
-    return this.#serially(async () => {
-      await mkdir(join(this.#o.dataDir, 'plugin-staging'), { recursive: true })
-      const work = await mkdtemp(join(this.#o.dataDir, 'plugin-staging', STAGED))
-      try {
-        const manifest = await installPlugin(source, work, new Set(), { models: this.#o.library.dir })
-        const found = this.#found.find((p) => p.manifest.id === manifest.id)
-        if (!found || !this.generated(manifest.id)) throw new KernelError('not-found', `没有由 Agent 编写的已安装插件 ${manifest.id}`)
-        // Its first version is not allowed yet: the user is asked about the one they would run, not two.
-        if (this.#pending.has(manifest.id)) throw new KernelError('conflict', `「${found.manifest.name}」还在等待确认，确认后才能更新`)
-        await this.#unstage(manifest.id)
-        this.#staged.set(manifest.id, { work, manifest, changes })
-        this.#o.changed(this.info())
-        return manifest.name
-      } catch (error) {
-        await rm(work, { recursive: true, force: true })
-        throw error
-      }
-    })
+  async replaceGenerated(source: string): Promise<string> {
+    await mkdir(join(this.#o.dataDir, 'plugin-staging'), { recursive: true })
+    const work = await mkdtemp(join(this.#o.dataDir, 'plugin-staging', 'update-'))
+    try {
+      const manifest = await installPlugin(source, work, new Set(), { models: this.#o.library.dir })
+      if (!this.generated(manifest.id)) throw new KernelError('not-found', `没有由 Agent 编写的已安装插件 ${manifest.id}`)
+      await this.#serially(() => this.#swapIn(manifest.id, join(work, manifest.id), join(work, 'previous')))
+      return manifest.name
+    } finally {
+      await rm(work, { recursive: true, force: true })
+    }
   }
 
-  /**
-   * Deletes the working folders of the versions staged when the kernel last stopped, before anything is staged here: a
-   * staged version is kept in memory only, so its copy would otherwise stay in the data folder for good.
-   */
-  async #sweepStaged(): Promise<void> {
-    const staging = join(this.#o.dataDir, 'plugin-staging')
-    const names = await readdir(staging).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    })
-    for (const name of names) if (name.startsWith(STAGED)) await rm(join(staging, name), { recursive: true, force: true })
-    this.#swept = true
-  }
-
-  async #unstage(id: string): Promise<void> {
-    const staged = this.#staged.get(id)
-    this.#staged.delete(id)
-    if (staged) await rm(staged.work, { recursive: true, force: true })
-  }
-
-  /** What the catalog offers, each plugin against the copy found here and what the user allowed that copy. */
+  /** What the catalog offers, each plugin against the copy found here. */
   catalog(): PluginCatalogInfo {
     const { catalog } = this.#o
     const generated = catalog.generated()
@@ -1032,19 +884,14 @@ export class PluginManager {
         const installed = found?.manifest.version
         // A `--plugins` copy is the developer's own, which `updatePlugin` leaves alone.
         const updatable = found !== undefined && (this.#isBuiltIn(found.dir) || dirname(found.dir) === this.#installed)
-        // A built-in plugin counts as allowed what it declares; host code is not in the catalog, so only capabilities count.
-        const allowed = this.#bundled.get(entry.id) ?? (found && this.#isBuiltIn(found.dir) ? found.manifest : undefined)
-        const asked = this.#trust.needsConsent(entry, allowed && { capabilities: allowed.capabilities })
         return {
           id: entry.id,
           name: plain(entry.name, 64),
           version: entry.version,
           ...(entry.license ? { license: entry.license } : {}),
           size: entry.size,
-          capabilities: shown(capabilityLines(entry.capabilities ?? {})),
           ...(installed ? { installed } : {}),
           update: updatable && !blocked && newer(entry.version, found.manifest.version),
-          added: shown(asked?.capabilities ?? []),
           ...(blocked ? { blocked: plain(blocked, 200) } : {}),
         }
       }),
@@ -1052,7 +899,7 @@ export class PluginManager {
     }
   }
 
-  /** Installs plugin `id` from the catalog; returns its name. It then waits for the user's consent. */
+  /** Installs plugin `id` from the catalog; returns its name. It runs at once unless the user turned it off. */
   installFromCatalog(id: string): Promise<string> {
     const found = this.#found.find((p) => p.manifest.id === id)
     if (found) return Promise.reject(new KernelError('conflict', `已经装有「${found.manifest.name}」`))
@@ -1060,8 +907,7 @@ export class PluginManager {
   }
 
   /**
-   * Updates installed or built-in plugin `id` to the catalog's newer version; returns its name. It waits for consent
-   * only when it asks for more than the user allowed, or than the built-in version declares.
+   * Updates installed or built-in plugin `id` to the catalog's newer version; returns its name.
    */
   updatePlugin(id: string): Promise<string> {
     const found = this.#found.find((p) => p.manifest.id === id)
@@ -1077,7 +923,7 @@ export class PluginManager {
   /**
    * Fetches plugin `id`'s archive from the catalog into a staging folder in the data folder, beside the installed
    * plugins so that moving it in is one rename, and checks that it is what the catalog lists: the SHA-256, then the
-   * id, version and capabilities of its manifest. Returns its name.
+   * id and version of its manifest. Returns its name.
    */
   async #fromCatalog(id: string): Promise<string> {
     const { catalog, dataDir } = this.#o
@@ -1112,7 +958,6 @@ export class PluginManager {
     this.#hosts.delete(id)
     this.#closeGate(id)
     await this.#stopHost(id, host)
-    const listed = this.#listed.get(id)
     const had = await rename(target, previous).then(
       () => true,
       (error: NodeJS.ErrnoException) => {
@@ -1126,9 +971,8 @@ export class PluginManager {
       await this.#discover()
       const found = this.#found.find((p) => p.manifest.id === id)
       if (found?.dir !== target) throw new Error(this.#problems.find((p) => p.dir === target)?.reason ?? `${id} 装好后没有被找到`)
-      this.#listed.set(id, found.manifest.version)
       await this.#start(id)
-      // Absent while it waits for consent, is off or has no host code: then nothing of it runs that could fail.
+      // Absent while it is off or has no host code: then nothing of it runs that could fail.
       const status = await this.#hosts.get(id)?.settled(SETTLE_MS)
       if (status && status.state !== 'active')
         throw new Error(
@@ -1139,84 +983,12 @@ export class PluginManager {
       this.#hosts.delete(id)
       this.#closeGate(id)
       await this.#stopHost(id, started)
-      if (listed === undefined) this.#listed.delete(id)
-      else this.#listed.set(id, listed)
       await rm(target, { recursive: true, force: true })
       if (had) await rename(previous, target)
       await this.#discover()
       await this.#start()
       throw error
     }
-  }
-
-  /**
-   * What the user reads before allowing installed plugin `id` to run, for the admin channel: everything it declares,
-   * what it adds to what was allowed when it was allowed before, and the fixed notices. Text the plugin wrote comes
-   * as plain single lines.
-   */
-  pending(id: string): PendingConsent {
-    const found = this.#found.find((p) => p.manifest.id === id)
-    const staged = this.#staged.get(id)
-    // A staged version is asked about as a whole: what it changes, and what it declares beyond what was allowed.
-    const asked = staged ? (this.#trust.needsConsent(staged.manifest) ?? { capabilities: [], host: false }) : this.#pending.get(id)
-    if (!found || !asked) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
-    const manifest = staged?.manifest ?? found.manifest
-    // Credentials are kept by plugin id, so whatever plugin now has the id gets those saved before, such as a trial's key.
-    const keys = this.credentialsInfo(id)
-      .filter((c) => c.saved)
-      .map((c) => plain(c.title, 64))
-    return {
-      plugin: { id, name: plain(manifest.name, 64), version: manifest.version },
-      capabilities: shown(capabilityLines(manifest.capabilities ?? {})),
-      ...(staged || this.#trust.known(id) || this.#bundled.has(id) ? { added: shown(asked.capabilities), addedHost: asked.host } : {}),
-      ...(staged ? { update: { from: found.manifest.version, changes: staged.changes.map((c) => plain(c, 200)) } } : {}),
-      notices: [
-        ...(manifest.host ? ['代码插件以你的权限运行，不是沙箱'] : []),
-        ...(manifest.capabilities?.ui ? ['插件界面在页面里运行，拥有与应用相同的全部权限，远程连接的每个浏览器也会运行它'] : []),
-        ...(manifest.meta ? [`由 Agent 根据文档编写：${plain(manifest.meta.docs, 200)}`] : []),
-        ...(keys.length ? [`允许后，插件会拿到已保存的凭据：${keys.join('、')}`] : []),
-        ...(this.#listed.get(id) === manifest.version ? [] : ['未经目录审查']),
-      ],
-    }
-  }
-
-  /**
-   * Records the user's consent to installed plugin `id` as its manifest is now, whatever the caller thinks it allows,
-   * and starts it; a version staged for it is put in place of the installed one first. With `version`, the version the
-   * user read about, a different one waiting is refused: it took that one's place after they were asked. Only the admin
-   * channel calls this, after the user confirmed.
-   */
-  consent(id: string, version?: string): Promise<void> {
-    return this.#serially(async () => {
-      const found = this.#found.find((p) => p.manifest.id === id)
-      const staged = this.#staged.get(id)
-      const waiting = staged?.manifest ?? (this.#pending.has(id) ? found?.manifest : undefined)
-      if (!found || !waiting) throw new KernelError('not-found', `插件 ${id} 没有等待确认`)
-      if (version !== undefined && version !== waiting.version)
-        throw new KernelError('conflict', `插件 ${id} 等待确认的已是 ${waiting.version} 版，请重新确认`)
-      await this.#trust.grant(waiting)
-      if (!staged) {
-        await this.#discover()
-        await this.#start()
-        return
-      }
-      this.#staged.delete(id)
-      try {
-        // Allowed first, so the new version starts in the swap and comes back out should it not activate.
-        await this.#swapIn(id, join(staged.work, id), join(staged.work, 'previous'))
-      } catch (error) {
-        // The version back in place is allowed what the user allowed it, not what the new one declared, and runs
-        // again even where the new one declared less.
-        await this.#trust.grant(found.manifest)
-        await this.#discover()
-        await this.#start()
-        throw error
-      } finally {
-        await rm(staged.work, { recursive: true, force: true })
-      }
-      // No catalog listed it, whatever the swap recorded.
-      this.#listed.delete(id)
-    })
   }
 
   async remove(id: string): Promise<void> {
@@ -1231,13 +1003,9 @@ export class PluginManager {
       this.#hosts.delete(id)
       this.#closeGate(id)
       await this.#stopHost(id, host)
-      await this.#unstage(id)
       this.#o.health?.forget(id)
       // The built-in plugin it replaced comes back, and uses the same environments.
       if (!this.#bundled.has(id)) await this.#o.envs.uninstalled(id)
-      // Before the files go: should deleting fail, the plugin left behind waits for consent rather than keeping it.
-      await this.#trust.revoke(id)
-      this.#listed.delete(id)
       await rm(plugin.dir, { recursive: true, force: true })
       await this.#discover()
       await this.#start()

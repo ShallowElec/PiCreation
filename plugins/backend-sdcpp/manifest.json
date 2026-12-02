@@ -7,14 +7,6 @@
   "engines": {
     "@picreation/plugin-api": "^0.6.0"
   },
-  "capabilities": {
-    "net": {
-      "hosts": ["github.com", "loopback"],
-      "reason": "从 GitHub 下载 stable-diffusion.cpp 引擎，并连接它在本机运行的 sd-server"
-    },
-    "process": { "reason": "运行 stable-diffusion.cpp 的 sd-server 引擎，并用 FFmpeg 编码视频" },
-    "fs": { "read": ["models"], "reason": "让 stable-diffusion.cpp 加载模型库中的模型" }
-  },
   "host": "host/index.ts",
   "contributes": {
     "backends": [

@@ -1,12 +1,11 @@
 /**
  * The model sites in force: the site files the enabled plugins list under `contributes.sites`, read each time the
- * contributions index changes, and the offers the kernel made from them. A site is kept only when its plugin's `net`
- * capability allows its hosts, subdomains included, since every request and download of the site goes to them. A download names an offer's files by id, so
+ * contributions index changes, and the offers the kernel made from them. A download names an offer's files by id, so
  * an offer is kept until it is downloaded from or goes stale. A site whose rule has `hook` makes its offers in its
  * plugin's process (`siteHook`).
  */
 import { readFile } from 'node:fs/promises'
-import { allowsHost, readSite, type Site } from '@picreation/plugin-api'
+import { readSite, type Site } from '@picreation/plugin-api'
 import type { Contributions } from '../contributions'
 import type { InvokeOptions } from '../pluginHost'
 import type { HookCall, KitOffer } from './kit'
@@ -46,7 +45,7 @@ export class SiteRegistry {
   }
 
   /** Reads the site files of the plugins turned on, in index order; of two sites with one id, the first is kept. */
-  read(index: Pick<Contributions, 'list' | 'fileOf' | 'capabilitiesOf'>): void {
+  read(index: Pick<Contributions, 'list' | 'fileOf'>): void {
     const declared = index.list('sites', { enabled: true }).map(({ plugin, data }) => ({ plugin, file: data.file }))
     const reading = Promise.all(
       declared.map(async ({ plugin, file }) => ({ plugin, file, read: await parse(await index.fileOf(plugin, file)) })),
@@ -54,11 +53,7 @@ export class SiteRegistry {
       const sites: SiteEntry[] = []
       for (const { plugin, file, read } of files) {
         const taken = typeof read === 'string' ? undefined : sites.find((s) => s.rule.id === read.id)
-        const allowed = index.capabilitiesOf(plugin).net?.hosts ?? []
-        const beyond = typeof read === 'string' ? [] : read.hosts.filter((h) => !allowsHost(allowed, `*.${h}`))
         if (typeof read === 'string') this.#log(`${plugin}: ${file}: ${read}`)
-        else if (beyond.length)
-          this.#log(`${plugin}: ${file}: site ${read.id} is on ${beyond.join(', ')}, which the plugin’s net capability does not allow`)
         else if (taken) this.#log(`${plugin}: ${file}: site ${read.id} is already declared by ${taken.plugin}`)
         else sites.push({ plugin, rule: read })
       }

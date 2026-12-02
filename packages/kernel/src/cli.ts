@@ -1,8 +1,7 @@
 /**
  * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
  * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
- * `--data`, `picreation-kernel pair …` makes a code a device pairs with, and `picreation-kernel plugins consent …`
- * allows an installed plugin to run, all through its admin channel. `picreation-kernel mcp` is an external agent's MCP
+ * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel. `picreation-kernel mcp` is an external agent's MCP
  * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`).
  *
  * `--host` and `--port` are where the kernel always listens; turning on remote access through the admin channel adds a
@@ -16,17 +15,15 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
-import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { version } from '../package.json'
-import { adminSecret, pairCommand, pluginsCommand, publishAdmin, tokensCommand } from './admin'
+import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
-import { PLUGIN_PERMISSIONS } from './pluginPermissions'
 
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
@@ -40,27 +37,16 @@ export type ShellMessage = { type: 'shutdown' }
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>]
-  [--allow-unlisted-plugins] [--plugin-permissions enforce|audit|off] [--plugin-catalog <url|path>]
+  [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
-picreation-kernel plugins consent --data <dir> <id>
 picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
 
 HTTPS with Tailscale, either way:
   tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
     (renewed files are picked up without a restart);
   or keep the kernel on 127.0.0.1 and put tailscale serve <port> in front of it, which brings its own certificate.`
-
-/** Asks in the terminal; an input that ends before an answer rejects, which allows nothing. */
-async function ask(question: string): Promise<string> {
-  const terminal = createInterface({ input: stdin, output: stdout })
-  try {
-    return await terminal.question(question)
-  } finally {
-    terminal.close()
-  }
-}
 
 const named = process.argv[2]
 if (named === 'mcp') {
@@ -79,11 +65,11 @@ if (named === 'mcp') {
   }
 }
 
-const subcommands = { tokens: tokensCommand, pair: pairCommand, plugins: pluginsCommand }
+const subcommands = { tokens: tokensCommand, pair: pairCommand }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
-    await subcommand(process.argv.slice(3), (line) => console.log(line), ask)
+    await subcommand(process.argv.slice(3), (line) => console.log(line))
     process.exit(0)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
@@ -105,8 +91,6 @@ const { values } = parseArgs({
     plugins: { type: 'string', multiple: true, default: [] },
     'sample-board': { type: 'string' },
     'allow-unlisted-plugins': { type: 'boolean', default: false },
-    // A plugin's process reaches only what its capabilities declare; `audit` and `off` are for developing a plugin.
-    'plugin-permissions': { type: 'string', default: 'enforce' },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
     'plugin-catalog-key': { type: 'string' },
     'fake-backend': { type: 'boolean', default: false },
@@ -118,8 +102,7 @@ const { values } = parseArgs({
 const report = (message: KernelReport) =>
   new Promise<void>((resolve) => (process.send ? process.send(message, undefined, {}, () => resolve()) : resolve()))
 
-const permissions = PLUGIN_PERMISSIONS.find((mode) => mode === values['plugin-permissions'])
-if (!values.data || !values.projects || !values['tls-cert'] !== !values['tls-key'] || !permissions) {
+if (!values.data || !values.projects || !values['tls-cert'] !== !values['tls-key']) {
   console.error(USAGE)
   process.exit(2)
 }
@@ -144,7 +127,6 @@ try {
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
     allowUnlistedPlugins: values['allow-unlisted-plugins'],
-    pluginPermissions: permissions,
     pluginCatalog: values['plugin-catalog'],
     ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),
     version: values['app-version'] ?? version,

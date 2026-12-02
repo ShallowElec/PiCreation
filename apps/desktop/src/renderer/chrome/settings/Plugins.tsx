@@ -1,30 +1,15 @@
 /**
  * The 插件 place: the plugins on this machine and the ones the catalog offers, a tab each, and a page of its own for each
- * plugin and for 外部 Agent, which heads the installed list. A plugin's page says where it stands, what it reaches, its
- * settings with the sections it declares, what it brings, the programs it runs, and its version.
+ * plugin and for 外部 Agent, which heads the installed list. A plugin's page says where it stands, its settings with the
+ * sections it declares, what it brings, the programs it runs, and its version.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, PluginProcess, Plugins } from '@picreation/kernel/shared/api'
-import type { CapabilityLine, Kind } from '@picreation/plugin-api'
+import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import {
-  Back,
-  Coin,
-  Download,
-  Engine,
-  Folder,
-  FolderOpen,
-  Globe,
-  IconButton,
-  Log,
-  People,
-  Plugin,
-  Settings,
-  Sheet,
-  Trash,
-} from '../../icons'
+import { Back, Close, Download, Engine, FolderOpen, IconButton, People, Trash } from '../../icons'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { shell } from '../../shell'
@@ -45,7 +30,6 @@ export const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   struck: '已停用：插件进程多次崩溃',
   off: '已停用',
   idle: '无需运行',
-  'needs-consent': '需要确认后才能运行',
   blocked: '已被插件目录封禁',
 }
 
@@ -57,7 +41,6 @@ const STATE_TONE: Record<PluginInfo['state'], Tone> = {
   struck: 'danger',
   off: 'neutral',
   idle: 'neutral',
-  'needs-consent': 'warn',
   blocked: 'danger',
 }
 
@@ -78,7 +61,7 @@ const PROCESS_TONE: Record<PluginProcess['state'], Tone> = {
 }
 
 /** The states in which a plugin runs nothing, or not as it should, which its row and the 已安装 tab mark. */
-const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'needs-consent', 'blocked'])
+const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'blocked'])
 
 const troubled = (p: PluginInfo) => p.repair !== undefined || BAD.has(p.state)
 
@@ -91,50 +74,6 @@ function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): strin
 
 /** Why it does not run as it should, under its state: for a provider an agent wrote, what the platform said last. */
 const whyText = (p: PluginInfo): string | undefined => (p.repair ? p.repair.errors.at(-1) : p.reason)
-
-const CAPABILITY_ICON: Record<CapabilityLine['key'], () => ReactNode> = {
-  net: Globe,
-  process: Log,
-  fs: Folder,
-  project: Sheet,
-  spend: Coin,
-  env: Settings,
-  ui: Plugin,
-}
-
-/** What a plugin declares it reaches, in a list row: an icon each, with its line and the plugin's reason on hover. */
-function CapabilityIcons({ lines }: { lines: CapabilityLine[] }) {
-  if (!lines.length) return null
-  return (
-    <span className="caps">
-      {lines.map((line) => {
-        const tip = `${line.text}（${line.reason}）`
-        const Icon = CAPABILITY_ICON[line.key]
-        return (
-          <span key={line.key} className="cap" role="img" aria-label={tip} data-tip={tip}>
-            <Icon />
-          </span>
-        )
-      })}
-    </span>
-  )
-}
-
-/** What a plugin declares it reaches, where there is room: a chip each saying what, with the plugin's reason on hover. */
-function CapabilityChips({ lines }: { lines: CapabilityLine[] }) {
-  return (
-    <span className="cap-chips">
-      {lines.map((line) => {
-        const Icon = CAPABILITY_ICON[line.key]
-        return (
-          <span key={line.key} className="cap-chip" data-tip={line.reason}>
-            <Chip icon={<Icon />}>{line.text}</Chip>
-          </span>
-        )
-      })}
-    </span>
-  )
-}
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
@@ -167,51 +106,21 @@ function catalogRows(catalog: PluginCatalogInfo): { updates: Map<string, Catalog
   }
 }
 
-/**
- * How the user allows a plugin that waits for consent, or a new version waiting for it: a native dialog the shell
- * opens, or, in a browser, which no page may let grant it, the command to run where the kernel runs.
- */
-export function Consent({ plugin }: { plugin: Pick<PluginInfo, 'id' | 'name' | 'update'> }) {
-  if (!shell) return <span className="path">在运行内核的电脑上执行 picreation-kernel plugins consent --data &lt;dir&gt; {plugin.id}</span>
-  return (
-    <button className="link" onClick={() => void act.allowPlugin(plugin)}>
-      {plugin.update ? '确认更新…' : '需要确认…'}
-    </button>
-  )
-}
-
-/**
- * What can be done about where a plugin stands, beside its state: allow it or the version waiting for consent, or have
- * the agent repair it.
- */
+/** What can be done about where a plugin stands, beside its state: have the agent repair it. */
 function PluginActions({ store, plugin: p }: { store: Store; plugin: PluginInfo }) {
-  if (p.state !== 'needs-consent' && !p.update && !p.repair) return null
+  if (!p.repair) return null
   return (
     <span className="links">
-      {(p.state === 'needs-consent' || p.update) && <Consent plugin={p} />}
-      {/* Beside a repair waiting too: another proposal takes its place, as after the person said no. */}
-      {p.repair && <RepairLink store={store} plugin={{ ...p, repair: p.repair }} />}
+      <RepairLink store={store} plugin={{ ...p, repair: p.repair }} />
     </span>
   )
 }
 
-/**
- * The catalog's update for a plugin, with what it asks to reach beyond what was allowed, which the person reads before
- * taking it, so it is offered on the plugin's page.
- */
+/** The catalog's update for a plugin, offered on the plugin's page. */
 function UpdateRow({ store, plugin: p, update }: { store: Store; plugin: PluginInfo; update: CatalogPlugin | undefined }) {
   const installing = useStore(store, (s) => s.installing.has(p.id))
   return (
-    <Row
-      label="版本"
-      note={p.update ? `新版本 v${p.update} 等待确认。` : update ? `插件目录有新版本 v${update.version}。` : undefined}
-      detail={
-        update &&
-        update.added.length > 0 && (
-          <small className="caps-added">{`v${update.version} 新增权限：${update.added.map((a) => a.text).join('；')}`}</small>
-        )
-      }
-    >
+    <Row label="版本" note={update ? `插件目录有新版本 v${update.version}。` : undefined}>
       <span className="links">
         <span className="ui-mono">{`v${p.version}`}</span>
         {update &&
@@ -318,9 +227,10 @@ const BackLink = ({ onClick }: { onClick(): void }) => (
 )
 
 /**
- * 已安装: 外部 Agent first, then each plugin on this machine, a row each that opens its page, with its state and its
- * switch; the folders that look like plugins but cannot be read; and, for a kernel that allows it, installing from a
- * folder or an archive.
+ * 已安装: once a plugin not built in is on, the notice that it has the app's rights, until the person has read it; then
+ * 外部 Agent, then each plugin on this machine, a row each that opens its page, with its state and its switch; the
+ * folders that look like plugins but cannot be read; and, for a kernel that allows it, installing from a folder or an
+ * archive.
  */
 function InstalledTab({
   store,
@@ -334,11 +244,22 @@ function InstalledTab({
   agents?: SectionDef
 }) {
   const { plugins, problems, allowsUnlisted } = info
+  const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
   const open = (where: Where) => store.set({ place: where })
   const install = (kind: 'folder' | 'archive') =>
     void act.installPlugin(kind).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
     <>
+      {/* Nothing holds a plugin back from what the app can do, so the person reads it once, as one is first turned on. */}
+      {!noticed && plugins.some((p) => !p.builtIn && p.enabled) && (
+        <Group>
+          <Row label="第三方插件拥有和应用相同的权限，只安装信任的插件。">
+            <IconButton label="知道了" onClick={() => act.savePreferences(store, { pluginsNoticed: true })}>
+              <Close />
+            </IconButton>
+          </Row>
+        </Group>
+      )}
       <Group>
         <ul className="library">
           {agents && (
@@ -361,7 +282,6 @@ function InstalledTab({
                   <span className="library-name">
                     {p.name}
                     <Chip>{p.builtIn ? '内置' : `v${p.version}`}</Chip>
-                    <CapabilityIcons lines={p.capabilities} />
                   </span>
                   {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
                 </button>
@@ -450,18 +370,15 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
                 {e.blocked ? (
                   <small className="bad">已封禁：{e.blocked}</small>
                 ) : (
-                  <>
-                    {e.capabilities.length > 0 && <CapabilityChips lines={e.capabilities} />}
-                    <span className="library-facts">
-                      <Stat label="标识" mono>
-                        {e.id}
-                      </Stat>
-                      {e.license && <Stat label="许可证">{e.license}</Stat>}
-                      <Stat label="大小" mono>
-                        {bytes(e.size)}
-                      </Stat>
-                    </span>
-                  </>
+                  <span className="library-facts">
+                    <Stat label="标识" mono>
+                      {e.id}
+                    </Stat>
+                    {e.license && <Stat label="许可证">{e.license}</Stat>}
+                    <Stat label="大小" mono>
+                      {bytes(e.size)}
+                    </Stat>
+                  </span>
                 )}
               </div>
               {!e.blocked &&
@@ -524,7 +441,7 @@ function brought(
   return models.size ? [{ label: '能跑的模型', count: models.size, names: [] }, ...kinds] : kinds
 }
 
-/** One plugin's page: where it stands, what it reaches, its settings, what it brings, its programs and its version. */
+/** One plugin's page: where it stands, its settings, what it brings, its programs and its version. */
 function PluginPage({
   store,
   plugin: p,
@@ -572,11 +489,6 @@ function PluginPage({
           <Switch checked={p.enabled} label={`启用「${p.name}」`} onChange={(on) => enable(p, on)} />
         </span>
       </header>
-      <Group title="能力" note="代码插件只能访问它声明的文件夹和网络，以及应用交给它的文件；它启动的引擎子进程不受此限制。">
-        <div className="plugin-part">
-          {p.capabilities.length ? <CapabilityChips lines={p.capabilities} /> : <span className="quiet">不访问网络、文件和项目。</span>}
-        </div>
-      </Group>
       {sections.map((s) => s.Component && <s.Component key={s.id} store={store} />)}
       {(settings.length + credentials.length > 0 || elsewhere) && (
         <Group title={sections.length ? '其他设置' : '设置'}>

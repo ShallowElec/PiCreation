@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import type { Capabilities, GenerateRequest } from '@picreation/plugin-api'
+import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
 import { Backends, type BackendCalls, type Call } from './backend'
 import { codec } from './codec'
@@ -88,13 +87,6 @@ export function activate(context) {
   context.handle('read', (path) => readFileSync(path, 'utf8'))
 }`
 
-/** PICKS, which asks for the GPUs as it activates, so a test can act while the process starts. */
-const HOLDS = `import { readFileSync } from 'node:fs'
-export async function activate(context) {
-  await context.gpu.devices()
-  context.handle('read', (path) => readFileSync(path, 'utf8'))
-}`
-
 /**
  * Handles `add`, `send`, `burst` and `flood` for the page, and handled `gone` only until it stopped. `send(kind, topic)`
  * emits `topic` with a payload of `kind`: `fits` is a string of exactly 256 KB as JSON, `over` one byte more, `deep`
@@ -137,8 +129,7 @@ export function activate(context) {
 
 /**
  * A manager over a plugin `test.<name>` with each of `sources` as its host code, where `a` and `b` declare backends of
- * those names and `proc` the process capability, in a `--plugins` folder unless `options` say otherwise; resolves once
- * all are active.
+ * those names, in a `--plugins` folder unless `options` say otherwise; resolves once all are active.
  */
 async function start(
   sources = BACKENDS,
@@ -170,7 +161,6 @@ async function start(
               : name === 'picks'
                 ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
                 : {},
-      ...(name === 'proc' ? { capabilities: { process: { reason: '运行测试程序' } } } : {}),
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -251,7 +241,6 @@ async function start(
     read: () => {
       throw new Error('no plugin here reads the document')
     },
-    effectOf: () => undefined,
     agentTools: { execute: () => undefined },
     changed: () => {},
     event: (event) => events.push(event),
@@ -281,9 +270,9 @@ async function publish(folders: string[], { blocked = [] as unknown[], edit = (e
     const name = `${manifest.id}-${manifest.version}.tar.gz`
     execFileSync('tar', ['-czf', join(out, name), '-C', folder, '.'])
     const bytes = await readFile(join(out, name))
-    const { id, version, capabilities } = manifest
+    const { id, version } = manifest
     const sha256 = createHash('sha256').update(bytes).digest('hex')
-    plugins.push(edit({ id, name: manifest.name, version, capabilities, size: bytes.length, sha256, url: name }))
+    plugins.push(edit({ id, name: manifest.name, version, size: bytes.length, sha256, url: name }))
   }
   const generated = new Date(Date.UTC(2026, 0, 1) + ++published * 1000).toISOString()
   const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, generated, plugins, blocked }))
@@ -581,115 +570,12 @@ export function activate(context) {
     expect(picks?.settings).toMatchObject([{ key: 'workflows', value: [join(dir, 'flows')] }])
   })
 
-  describe('paths picked in a plugin’s own settings, under enforce', () => {
-    /** Folders `a` and `b` outside every folder the plugin is given, each with a workflow file, and the manager. */
-    async function picking(sources = { picks: PICKS }, options: Partial<PluginManagerOptions> = {}) {
-      const outside = join(dir, 'outside')
-      for (const name of ['a', 'b']) {
-        await mkdir(join(outside, name), { recursive: true })
-        await writeFile(join(outside, name, 'w.json'), name)
-      }
-      const started = await start(sources, { permissions: 'enforce', ...options })
-      /** Picks `folders` as the person does, and waits for the process to start with them. */
-      const pick = async (...folders: string[]) => {
-        await started.plugins.saveSetting('test.picks', 'workflows', folders)
-        await started.plugins.settled('test.picks')
-      }
-      const read = (path: string) => started.plugins.pluginCall('test.picks', 'read', [path])
-      return { ...started, pick, read, a: join(outside, 'a'), b: join(outside, 'b') }
-    }
-
-    it('lets the plugin read a file in a folder picked in its settings', async () => {
-      const { pick, read, a } = await picking()
-      await pick(a)
-      expect(await read(join(a, 'w.json'))).toBe('a')
-    })
-
-    it('still denies the plugin a folder beside the one picked', async () => {
-      const { pick, read, a, b } = await picking()
-      await pick(a)
-      await read(join(a, 'w.json'))
-      await expect(read(join(b, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(b, 'w.json')}`)
-      expect(states()['test.picks']).toBe('failed')
-    })
-
-    it('takes the old folder away and grants the new one once the setting changes', async () => {
-      const { pick, read, a, b } = await picking()
-      await pick(a)
-      await read(join(a, 'w.json'))
-      await pick(b)
-      expect(await read(join(b, 'w.json'))).toBe('b')
-      await expect(read(join(a, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(a, 'w.json')}`)
-    })
-
-    it('takes away a folder removed while the process restarts for the removal before it', { timeout: 20_000 }, async () => {
-      let starts = 0
-      /** Runs as the next process activates, inside the restart that started it. */
-      let during: (() => Promise<void>) | undefined
-      const devices = async () => {
-        starts++
-        const run = during
-        during = undefined
-        await run?.()
-        return []
-      }
-      const { pick, read, a, b, plugins } = await picking({ picks: HOLDS }, { gpu: { devices } })
-      await pick(a, b)
-      during = () => plugins.saveSetting('test.picks', 'workflows', [])
-      await plugins.saveSetting('test.picks', 'workflows', [b])
-      // Started at load, with a and b, with b, and with neither.
-      await expect.poll(() => starts, { timeout: 10_000 }).toBe(4)
-      await plugins.settled('test.picks')
-      await expect(read(join(b, 'w.json'))).rejects.toThrow(`没有声明的访问：读取 ${join(b, 'w.json')}`)
-    })
-
-    it.each([
-      ['inside the kernel’s data folder', () => join(dir, 'data', 'picked'), '内核的数据文件夹'],
-      ['of another plugin’s calls', () => requests.of('test.other'), '插件调用的文件夹'],
-    ])('does not grant a picked folder %s, and logs why', async (_, folder, why) => {
-      const { pick, read, logs } = await picking()
-      const add = vi.spyOn(logs, 'add')
-      await mkdir(folder(), { recursive: true })
-      await writeFile(join(folder(), 'w.json'), '')
-      await pick(folder())
-      await expect(read(join(folder(), 'w.json'))).rejects.toThrow('没有声明的访问')
-      expect(add).toHaveBeenCalledWith('kernel', 'warn', `不让插件「test.picks」读取设置「工作流文件夹」中的 ${folder()}：它与${why}重叠`)
-    })
-
-    it('keeps the ComfyUI plugin running while it reads the workflow folder picked for it', { timeout: 20_000 }, async () => {
-      const workflows = join(dir, 'workflows')
-      await mkdir(workflows)
-      // A workflow saved in ComfyUI's editor format, which the plugin reads, then logs as not in API format.
-      const file = join(workflows, 'edited.json')
-      await writeFile(file, JSON.stringify({ nodes: [], links: [] }))
-      // Nothing listens at the address, so the plugin reads the folder without reaching a ComfyUI on this machine.
-      const vault = { load: async () => ({ 'picreation.comfyui': { url: 'http://127.0.0.1:9' } }), save: async () => {} }
-      const { plugins, logs } = await start({}, { permissions: 'enforce', vault })
-      await plugins.loadSecrets()
-      await mkdir(join(dir, 'plugins'))
-      await symlink(fileURLToPath(new URL('../../../plugins/backend-comfyui', import.meta.url)), join(dir, 'plugins', 'comfyui'))
-      await plugins.load()
-      await expect.poll(() => states()['picreation.comfyui'], { timeout: 10_000 }).toBe('active')
-      const add = vi.spyOn(logs, 'add')
-      await plugins.saveSetting('picreation.comfyui', 'workflows', [workflows])
-      const skipped = () =>
-        add.mock.calls.some(([source, , line]) => source === 'picreation.comfyui' && line.startsWith(`skipped workflow ${file}:`))
-      await expect.poll(skipped, { timeout: 10_000 }).toBe(true)
-      expect(states()['picreation.comfyui']).toBe('active')
-    })
-  })
-
-  describe('consent', () => {
+  describe('installing', () => {
     /** Answers `ping`, and runs page code that does nothing. */
     const PINGS = `export function activate(context) { context.handle('ping', () => 'pong') }`
-    const NET = { net: { hosts: ['api.example.com'], reason: '调用接口' } }
-    const WIDER = { ...NET, process: { reason: '运行程序' } }
 
-    /**
-     * A folder of version `version` of plugin `acme.tool`, declaring `capabilities` and a page module, and with host
-     * code unless `host` is false; returns its path.
-     */
-    async function source(version: string, capabilities: Capabilities, host = true): Promise<string> {
+    /** A folder of version `version` of plugin `acme.tool`, with host code and a page module; returns its path. */
+    async function source(version: string): Promise<string> {
       const at = join(dir, 'src', version)
       await mkdir(join(at, 'ui'), { recursive: true })
       const manifest = {
@@ -698,9 +584,8 @@ export function activate(context) {
         version,
         name: '工具',
         engines: { '@picreation/plugin-api': '^0.6.0' },
-        ...(host ? { host: 'host.mjs' } : {}),
+        host: 'host.mjs',
         ui: 'ui/index.js',
-        capabilities: { ...capabilities, ui: { reason: '显示面板' } },
       }
       await writeFile(join(at, 'manifest.json'), JSON.stringify(manifest))
       await writeFile(join(at, 'host.mjs'), PINGS)
@@ -710,129 +595,31 @@ export function activate(context) {
 
     const stateOf = () => states()['acme.tool']
 
-    it('an unconsented plugin is not started, and starts once consented', async () => {
+    it('an installed plugin runs at once, with its page module served', async () => {
       const { plugins } = await start({}, { allowUnlisted: true })
-      await plugins.install(await source('1.0.0', NET))
-      expect(stateOf()).toBe('needs-consent')
-      await expect(plugins.pluginCall('acme.tool', 'ping', [])).rejects.toMatchObject({ code: 'refused' })
-      expect(await plugins.pluginFile('acme.tool', 'index.js')).toBeNull()
-      expect(plugins.pending('acme.tool').capabilities.map((l) => l.key)).toEqual(['net', 'ui'])
-      await plugins.consent('acme.tool')
+      await plugins.install(await source('1.0.0'))
       await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
       expect(await plugins.pluginCall('acme.tool', 'ping', [])).toBe('pong')
-    })
-
-    /** A manager where version 1.0.0 of `acme.tool`, declaring NET, was installed and allowed, and is running. */
-    async function allowed(): Promise<PluginManager> {
-      const { plugins } = await start({}, { allowUnlisted: true })
-      await plugins.install(await source('1.0.0', NET))
-      await plugins.consent('acme.tool')
-      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-      return plugins
-    }
-
-    it('an update that widens capabilities stops the plugin and asks again, for only what was added', async () => {
-      const plugins = await allowed()
-      await plugins.install(await source('2.0.0', WIDER))
-      expect(stateOf()).toBe('needs-consent')
-      expect(plugins.running('acme.tool')).toBe(false)
-      expect(plugins.pending('acme.tool').added?.map((l) => l.key)).toEqual(['process'])
-    })
-
-    it('an update that adds host code to a plugin allowed without it asks again', async () => {
-      const { plugins } = await start({}, { allowUnlisted: true })
-      await plugins.install(await source('1.0.0', NET, false))
-      await plugins.consent('acme.tool')
-      await plugins.install(await source('2.0.0', NET))
-      expect(stateOf()).toBe('needs-consent')
-      expect(plugins.pending('acme.tool')).toMatchObject({ added: [], addedHost: true })
-    })
-
-    it('a plugin removed and installed again waits for consent again', async () => {
-      const plugins = await allowed()
-      await plugins.remove('acme.tool')
-      await plugins.install(await source('1.0.0', NET))
-      expect(stateOf()).toBe('needs-consent')
-      expect(plugins.pending('acme.tool').added).toBeUndefined()
-    })
-
-    it('an update that narrows capabilities keeps the consent', async () => {
-      const plugins = await allowed()
-      await plugins.install(await source('2.0.0', {}))
-      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-    })
-
-    it('consent records the manifest’s capabilities in trust.json', async () => {
-      const { plugins } = await start({}, { allowUnlisted: true })
-      await plugins.install(await source('1.0.0', NET))
-      await plugins.consent('acme.tool')
-      const records = JSON.parse(await readFile(join(dir, 'data', 'trust.json'), 'utf8')) as Record<string, unknown>
-      expect(records).toEqual({
-        'acme.tool': { version: '1.0.0', capabilities: { ...NET, ui: { reason: '显示面板' } }, host: true, at: expect.any(Number) },
-      })
+      expect(await plugins.pluginFile('acme.tool', 'index.js')).toBe(join(dir, 'data', 'installed-plugins', 'acme.tool', 'ui', 'index.js'))
     })
 
     it('unlisted installs need the startup flag', async () => {
       const { plugins } = await start({})
       // The page offers none without it.
       expect(plugins.info().allowsUnlisted).toBe(false)
-      await expect(plugins.install(await source('1.0.0', NET))).rejects.toThrow('只能从插件目录安装')
+      await expect(plugins.install(await source('1.0.0'))).rejects.toThrow('只能从插件目录安装')
       await expect(access(join(dir, 'data', 'installed-plugins'))).rejects.toMatchObject({ code: 'ENOENT' })
     })
 
-    it('a folder the kernel wrote installs without the startup flag and waits for consent', async () => {
+    it('a folder the kernel wrote installs without the startup flag', async () => {
       const { plugins } = await start({})
-      await plugins.install(await source('1.0.0', NET), { written: true })
-      expect(stateOf()).toBe('needs-consent')
-    })
-
-    it('a plugin an agent wrote says so, with its docs, in what the user reads before allowing it', async () => {
-      const { plugins } = await start({})
-      const at = await source('1.0.0', NET)
-      const manifest = JSON.parse(await readFile(join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
-      await writeFile(
-        join(at, 'manifest.json'),
-        JSON.stringify({ ...manifest, meta: { generatedBy: 'agent', docs: 'https://docs.example.com/api' } }),
-      )
-      await plugins.install(at, { written: true })
-      expect(plugins.pending('acme.tool').notices).toContain('由 Agent 根据文档编写：https://docs.example.com/api')
-    })
-
-    /** Plugin `acme.tool` declaring an API key, with host code that answers `key` with the one it was given. */
-    async function keyed(): Promise<string> {
-      const at = await source('1.0.0', NET)
-      const manifest = JSON.parse(await readFile(join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
-      const contributes = { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
-      await writeFile(join(at, 'manifest.json'), JSON.stringify({ ...manifest, contributes }))
-      await writeFile(
-        join(at, 'host.mjs'),
-        `export function activate(context) { context.handle('key', () => context.credentials.get('apiKey')) }`,
-      )
-      return at
-    }
-
-    it('a key saved while a plugin waits for consent reaches it once allowed, and not before', async () => {
-      const { plugins } = await start({})
-      await plugins.install(await keyed(), { written: true })
-      await plugins.saveCredential('acme.tool', 'apiKey', 'sk-1')
-      expect(plugins.credentialsInfo('acme.tool')).toMatchObject([{ key: 'apiKey', saved: true }])
-      expect(plugins.running('acme.tool')).toBe(false)
-      await plugins.consent('acme.tool')
+      await plugins.install(await source('1.0.0'), { written: true })
       await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-      expect(await plugins.pluginCall('acme.tool', 'key', [])).toBe('sk-1')
-    })
-
-    it('what the user reads before allowing a plugin names the saved keys it will get', async () => {
-      const { plugins } = await start({})
-      await plugins.install(await keyed(), { written: true })
-      expect(plugins.pending('acme.tool').notices).not.toContain('允许后，插件会拿到已保存的凭据：API 密钥')
-      await plugins.saveCredential('acme.tool', 'apiKey', 'sk-1')
-      expect(plugins.pending('acme.tool').notices).toContain('允许后，插件会拿到已保存的凭据：API 密钥')
     })
 
     /** Version `version` of `acme.tool` as an agent writes it, whose host code answers `version` with its version. */
     async function written(version: string): Promise<string> {
-      const at = await source(version, NET)
+      const at = await source(version)
       const manifest = JSON.parse(await readFile(join(at, 'manifest.json'), 'utf8')) as Record<string, unknown>
       const meta = { generatedBy: 'agent', docs: 'https://docs.example.com/api' }
       await writeFile(join(at, 'manifest.json'), JSON.stringify({ ...manifest, meta }))
@@ -840,93 +627,46 @@ export function activate(context) {
       return at
     }
 
-    const CHANGE = '改动 operations.image.submit.url："images" → "v2/images"'
-
-    /** A manager running version 1.0.0 of `acme.tool` as an agent wrote it, allowed, with a repair 1.0.1 staged. */
-    async function repaired(): Promise<PluginManager> {
+    /** A manager running version 1.0.0 of `acme.tool` as an agent wrote it. */
+    async function generated(): Promise<PluginManager> {
       const { plugins } = await start({})
       await plugins.install(await written('1.0.0'), { written: true })
-      await plugins.consent('acme.tool')
       await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-      await plugins.stage(await written('1.0.1'), [CHANGE])
       return plugins
     }
 
-    it('a repair waits beside the version running, which runs on until the user allows the repair', async () => {
-      const plugins = await repaired()
-      expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.0', state: 'active', update: '1.0.1' })
-      expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
-      expect(plugins.pending('acme.tool')).toMatchObject({
-        plugin: { version: '1.0.1' },
-        added: [],
-        update: { from: '1.0.0', changes: [CHANGE] },
-      })
-      await plugins.consent('acme.tool', '1.0.1')
+    it('a repair takes the place of the version an agent wrote, and runs', async () => {
+      const plugins = await generated()
+      await plugins.replaceGenerated(await written('1.0.1'))
       expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.1', state: 'active' })
-      expect(plugins.info().plugins[0]).not.toHaveProperty('update')
       expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.1')
     })
 
-    it('consent to a repair refuses a version other than the one the user read about', async () => {
-      const plugins = await repaired()
-      await expect(plugins.consent('acme.tool', '1.0.2')).rejects.toMatchObject({ code: 'conflict' })
-      expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
-    })
-
-    it('a repair allowed that does not start gives way to the version before, with only what it was allowed', async () => {
-      const { plugins } = await start({})
-      await plugins.install(await written('1.0.0'), { written: true })
-      await plugins.consent('acme.tool')
-      await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-      const trust = join(dir, 'data', 'trust.json')
-      const before = JSON.parse(await readFile(trust, 'utf8')) as Record<string, unknown>
+    it('a repair that does not start gives way to the version before', async () => {
+      const plugins = await generated()
       const broken = await written('1.0.1')
-      const manifest = JSON.parse(await readFile(join(broken, 'manifest.json'), 'utf8')) as { capabilities: Capabilities }
-      await writeFile(join(broken, 'manifest.json'), JSON.stringify({ ...manifest, capabilities: { ...manifest.capabilities, ...WIDER } }))
       await writeFile(join(broken, 'host.mjs'), `export function activate() { throw new Error('broken') }`)
-      await plugins.stage(broken, [CHANGE])
-      await expect(plugins.consent('acme.tool', '1.0.1')).rejects.toThrow('broken')
+      await expect(plugins.replaceGenerated(broken)).rejects.toThrow('broken')
       expect(plugins.info().plugins[0]).toMatchObject({ version: '1.0.0' })
       await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
       expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('1.0.0')
-      const after = JSON.parse(await readFile(trust, 'utf8')) as Record<string, { at: number }>
-      expect(after).toEqual({ 'acme.tool': { ...(before['acme.tool'] as object), at: expect.any(Number) } })
-    })
-
-    it('a repair is refused while the version it repairs still waits for consent', async () => {
-      const { plugins } = await start({})
-      await plugins.install(await written('1.0.0'), { written: true })
-      await expect(plugins.stage(await written('1.0.1'), [CHANGE])).rejects.toMatchObject({ code: 'conflict' })
-      expect(plugins.info().plugins[0]).not.toHaveProperty('update')
-    })
-
-    it('a kernel started again deletes the copy of a repair that waited when it stopped', async () => {
-      await (await repaired()).stop()
-      // The staged copy is all that is left of the plugin, so the next kernel has nothing to wait for as it starts.
-      await rm(join(dir, 'data', 'installed-plugins'), { recursive: true })
-      await start({})
-      expect((await readdir(join(dir, 'data', 'plugin-staging'))).filter((name) => name.startsWith('update_'))).toEqual([])
     })
 
     describe('from the catalog', () => {
-      it('a catalog plugin installs without the startup flag and waits for consent, not marked unreviewed', async () => {
+      it('a catalog plugin installs without the startup flag and runs at once', async () => {
         const { plugins, catalog } = await start({})
-        await publish([await source('1.0.0', NET)])
+        await publish([await source('1.0.0')])
         await catalog.refresh()
         expect(await plugins.installFromCatalog('acme.tool')).toBe('工具')
-        expect(stateOf()).toBe('needs-consent')
-        expect(plugins.pending('acme.tool').notices).not.toContain('未经目录审查')
-        await plugins.consent('acme.tool')
         await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
       })
 
       it.each([
         ['an archive whose SHA-256 is not the catalog’s', (e: CatalogEntry) => ({ ...e, sha256: '0'.repeat(64) }), 'SHA-256'],
         ['another version than the catalog lists', (e: CatalogEntry) => ({ ...e, version: '1.0.1' }), '插件目录里列的是'],
-        ['other capabilities than the catalog lists', (e: CatalogEntry) => ({ ...e, capabilities: WIDER }), '权限'],
       ])('%s installs nothing', async (_, edit, message) => {
         const { plugins, catalog } = await start({})
-        await publish([await source('1.0.0', NET)], { edit })
+        await publish([await source('1.0.0')], { edit })
         await catalog.refresh()
         await expect(plugins.installFromCatalog('acme.tool')).rejects.toThrow(message)
         expect(stateOf()).toBeUndefined()
@@ -934,21 +674,22 @@ export function activate(context) {
         expect(await readdir(join(dir, 'data', 'plugin-staging'))).toEqual([])
       })
 
-      it.each([
-        ['the same capabilities runs at once', NET, 'active'],
-        ['more capabilities waits for consent', WIDER, 'needs-consent'],
-      ])('an update asking for %s', async (_, capabilities, state) => {
-        const { plugins, catalog } = await start({})
-        await publish([await source('1.0.0', NET)])
+      /** Installs acme.tool 1.0.0 from the catalog. */
+      const installed = async (plugins: PluginManager, catalog: PluginCatalog) => {
+        await publish([await source('1.0.0')])
         await catalog.refresh()
         await plugins.installFromCatalog('acme.tool')
-        await plugins.consent('acme.tool')
+      }
+
+      it('an update runs at once', async () => {
+        const { plugins, catalog } = await start({})
+        await installed(plugins, catalog)
         await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-        await publish([await source('2.0.0', capabilities)])
+        await publish([await written('2.0.0')])
         await catalog.refresh()
         await plugins.updatePlugin('acme.tool')
-        await expect.poll(stateOf, { timeout: 10_000 }).toBe(state)
-        expect(plugins.info().plugins.find((p) => p.id === 'acme.tool')?.version).toBe('2.0.0')
+        await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
+        expect(await plugins.pluginCall('acme.tool', 'version', [])).toBe('2.0.0')
       })
 
       it.each([
@@ -960,12 +701,9 @@ export function activate(context) {
         ],
       ])('an update that %s leaves the previous version in place and running', async (_, breakIt, message) => {
         const { plugins, catalog } = await start({})
-        await publish([await source('1.0.0', NET)])
-        await catalog.refresh()
-        await plugins.installFromCatalog('acme.tool')
-        await plugins.consent('acme.tool')
+        await installed(plugins, catalog)
         await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
-        const broken = await source('2.0.0', NET)
+        const broken = await source('2.0.0')
         await breakIt(broken)
         await publish([broken])
         await catalog.refresh()
@@ -975,41 +713,27 @@ export function activate(context) {
         expect(await plugins.pluginCall('acme.tool', 'ping', [])).toBe('pong')
       })
 
-      /** Installs acme.tool 1.0.0, declaring NET, from the catalog, and allows it. */
-      const installed = async (plugins: PluginManager, catalog: PluginCatalog) => {
-        await publish([await source('1.0.0', NET)])
-        await catalog.refresh()
-        await plugins.installFromCatalog('acme.tool')
-        await plugins.consent('acme.tool')
-      }
       const inPluginsFolder = async (plugins: PluginManager) => {
-        await cp(await source('1.0.0', NET), join(dir, 'plugins', 'tool'), { recursive: true })
+        await cp(await source('1.0.0'), join(dir, 'plugins', 'tool'), { recursive: true })
         await plugins.load()
       }
       const BLOCKED = [{ id: 'acme.tool', versions: '2.0.0', reason: '含恶意代码' }]
-      const ALL = ['net', 'process', 'ui']
 
       it.each([
-        ['not installed', async () => {}, [], { update: false, added: ALL }],
-        ['installed at an older version', installed, [], { installed: '1.0.0', update: true, added: ['process'] }],
-        [
-          'installed, its newer version blocked',
-          installed,
-          BLOCKED,
-          { installed: '1.0.0', update: false, added: ['process'], blocked: '含恶意代码' },
-        ],
-        ['in a --plugins folder', inPluginsFolder, [], { installed: '1.0.0', update: false, added: ALL }],
-      ])('the catalog lists version 2.0.0 of a plugin %s with whether it updates and what it adds', async (_, setup, blocked, listed) => {
+        ['not installed', async () => {}, [], { update: false }],
+        ['installed at an older version', installed, [], { installed: '1.0.0', update: true }],
+        ['installed, its newer version blocked', installed, BLOCKED, { installed: '1.0.0', update: false, blocked: '含恶意代码' }],
+        ['in a --plugins folder', inPluginsFolder, [], { installed: '1.0.0', update: false }],
+      ])('the catalog lists version 2.0.0 of a plugin %s with whether it updates', async (_, setup, blocked, listed) => {
         const { plugins, catalog } = await start({})
         await setup(plugins, catalog)
-        await publish([await source('2.0.0', WIDER)], { blocked })
+        await publish([await source('2.0.0')], { blocked })
         await catalog.refresh()
         const entry = plugins.catalog().plugins.find((p) => p.id === 'acme.tool')
         expect(entry?.version).toBe('2.0.0')
-        const { installed: version, update, added, blocked: reason } = entry!
-        expect({ installed: version, update, added: added.map((l) => l.key).sort(), blocked: reason }).toEqual(listed)
+        const { installed: version, update, blocked: reason } = entry!
+        expect({ installed: version, update, blocked: reason }).toEqual(listed)
       })
-
       it('a blocked plugin is stopped and cannot be turned on, and the others keep running', async () => {
         const { plugins, calls, catalog } = await start(BACKENDS, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
         const pid = await pidOf(calls)
@@ -1040,35 +764,24 @@ export function activate(context) {
         expect(b()).toMatchObject({ version: '1.0.0', builtIn: true })
       })
 
-      it('a catalog copy of a built-in plugin goes, with its consent, once the app comes with that version', async () => {
+      it('a catalog copy of a built-in plugin goes once the app comes with that version', async () => {
         const { plugins, catalog, logs } = await start({ b: WAITS_FOR_MODELS }, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
         const bundled = join(dir, 'plugins', 'b', 'manifest.json')
         const newer = join(dir, 'src', 'b')
         await cp(join(dir, 'plugins', 'b'), newer, { recursive: true })
         const manifest = JSON.parse(await readFile(bundled, 'utf8')) as Record<string, unknown>
-        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0', capabilities: WIDER }))
+        await writeFile(join(newer, 'manifest.json'), JSON.stringify({ ...manifest, version: '1.1.0' }))
         await publish([newer])
         await catalog.refresh()
         await plugins.updatePlugin('test.b')
-        await plugins.consent('test.b')
         const b = () => plugins.info().plugins.find((p) => p.id === 'test.b')
         await expect.poll(() => b()?.state, { timeout: 10_000 }).toBe('active')
         await writeFile(bundled, JSON.stringify({ ...manifest, version: '1.1.0' }))
         await plugins.load()
         expect(b()).toMatchObject({ version: '1.1.0', builtIn: true })
         await expect(access(join(dir, 'data', 'installed-plugins', 'test.b'))).rejects.toMatchObject({ code: 'ENOENT' })
-        const records = JSON.parse(await readFile(join(dir, 'data', 'trust.json'), 'utf8')) as Record<string, unknown>
-        expect(records).not.toHaveProperty('test.b')
         expect(logs.state().entries.filter((e) => e.level === 'warn')).toEqual([])
       })
-    })
-
-    it.each([
-      ['built in', (plugins: string) => ({ builtIn: plugins, pluginDirs: [] })],
-      ['in a --plugins folder', (plugins: string) => ({ pluginDirs: [plugins] })],
-    ])('a plugin %s needs no consent', async (_, options) => {
-      await start({ proc: PROC }, options(join(dir, 'plugins')))
-      expect(states()).toEqual({ 'test.proc': 'active' })
     })
   })
 })

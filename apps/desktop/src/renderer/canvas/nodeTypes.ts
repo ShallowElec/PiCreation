@@ -20,8 +20,6 @@ export type NodeTypeView =
   /** No plugin found has the type's plugin id. */
   | { kind: 'missing'; title: string; plugin: string }
   | { kind: 'off'; title: string; plugin: string; name: string }
-  /** The plugin was installed, or updated to ask for more, and runs only once the user allows it. */
-  | { kind: 'consent'; title: string; plugin: string; name: string }
   /** The plugin is on, but nothing on the page draws its type. */
   | { kind: 'undrawn'; title: string; name: string }
 
@@ -35,6 +33,5 @@ export function resolveNodeType(
   const plugin = pluginOf(type)
   const found = plugins.find((p) => p.id === plugin)
   if (!found) return { kind: 'missing', title, plugin }
-  if (found.state === 'needs-consent') return { kind: 'consent', title, plugin, name: found.name }
   return found.enabled ? { kind: 'undrawn', title, name: found.name } : { kind: 'off', title, plugin, name: found.name }
 }

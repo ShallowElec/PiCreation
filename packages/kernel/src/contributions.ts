@@ -2,7 +2,7 @@
  * The one index of what the app and its plugins contribute, by kind: the kernel's parts and the pages read every
  * declaration from here rather than from manifests.
  */
-import { KINDS, type Capabilities, type Kind, type Manifest } from '@picreation/plugin-api'
+import { KINDS, type Kind, type Manifest } from '@picreation/plugin-api'
 import { fileInside } from './plugins'
 import type { Contribution, ContributionsState } from './shared/api'
 
@@ -27,7 +27,6 @@ export class Contributions {
   readonly #onChange: (state: ContributionsState) => void
   #entries: Contribution[]
   #dirs = new Map<string, string>()
-  #capabilities = new Map<string, Capabilities>()
 
   /** `app` is the app's own manifest, indexed before every plugin, so no plugin can take an id it declares. */
   constructor(app: Manifest, onChange: (state: ContributionsState) => void) {
@@ -41,7 +40,6 @@ export class Contributions {
     const { entries, problems } = this.#index(plugins)
     this.#entries = entries
     this.#dirs = new Map(plugins.flatMap(({ manifest, dir }) => (dir ? [[manifest.id, dir] as const] : [])))
-    this.#capabilities = new Map(plugins.map(({ manifest }) => [manifest.id, manifest.capabilities ?? {}]))
     this.#onChange(this.state())
     return problems
   }
@@ -93,11 +91,6 @@ export class Contributions {
   async fileOf(plugin: string, file: string): Promise<string | undefined> {
     const dir = this.#dirs.get(plugin)
     return dir === undefined ? undefined : fileInside(dir, file)
-  }
-
-  /** What a plugin's manifest declares it needs; none for a plugin not found, such as the app. */
-  capabilitiesOf(plugin: string): Capabilities {
-    return this.#capabilities.get(plugin) ?? {}
   }
 
   state(): ContributionsState {

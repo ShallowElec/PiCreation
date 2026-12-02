@@ -4,7 +4,6 @@
   "version": "1.0.0",
   "name": "界面插件",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
-  "capabilities": { "ui": { "reason": "在设置里显示计数器" } },
   "host": "host.ts",
   "ui": "ui/index.js",
   "contributes": {

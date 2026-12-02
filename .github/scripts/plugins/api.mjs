@@ -16,4 +16,4 @@ registerHooks({
   },
 })
 
-export const { allowsHost, readManifest } = await import('../../../packages/plugin-api/src/index.ts')
+export const { readManifest } = await import('../../../packages/plugin-api/src/index.ts')

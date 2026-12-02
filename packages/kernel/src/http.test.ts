@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -99,14 +99,13 @@ beforeAll(async () => {
       },
     }),
   )
-  // Plugins with a page module and nothing else: one declaring ui and that it writes the project, with files beside its
-  // ui folder and links out of it, one to turn off, one that only reads the project, and one that does not declare ui.
+  // Plugins with a page module and nothing else, with files beside its ui folder and links out of it: one to use, one to
+  // turn off, and one whose manifest does not declare the module.
   await writeFile(join(dir, 'outside.js'), 'export const outside = true\n')
-  for (const [name, ui, access] of [
-    ['ui-panel', true, 'write'],
-    ['ui-off', true, 'write'],
-    ['ui-reader', true, 'read'],
-    ['ui-undeclared', false, 'write'],
+  for (const [name, ui] of [
+    ['ui-panel', true],
+    ['ui-off', true],
+    ['ui-undeclared', false],
   ] as const) {
     const plugin = join(dir, 'plugins', name)
     await mkdir(join(plugin, 'ui'), { recursive: true })
@@ -118,11 +117,7 @@ beforeAll(async () => {
         version: '0.1.0',
         name: '面板',
         engines: { '@picreation/plugin-api': '^0.6.0' },
-        ui: 'ui/index.js',
-        capabilities: {
-          project: { access, reason: '在画布上添加便签' },
-          ...(ui ? { ui: { reason: '在步骤面板里显示控件' } } : {}),
-        },
+        ...(ui ? { ui: 'ui/index.js' } : {}),
       }),
     )
     await writeFile(join(plugin, 'ui', 'index.js'), 'export const Panel = () => null\n')
@@ -634,7 +629,6 @@ describe('plugin page modules', () => {
   })
 
   it.each([
-    ['only reads the project', 'acme.ui-reader', 422],
     ['does not declare ui', 'acme.ui-undeclared', 422],
     ['is not there', 'acme.missing', 404],
   ])('a plugin that %s cannot edit the document from the page', async (_, plugin, status) => {
@@ -858,16 +852,6 @@ describe('tokens and their scopes', () => {
   it('offers pages no call that makes a token', async () => {
     const request = { name: '页面', kind: 'person', scopes: ['view'], ttlMs: null }
     expect((await call('tokens.create', request)).status).toBe(404)
-  })
-
-  it('no page call or launch token allows a plugin, and the admin channel takes no capabilities from its caller', async () => {
-    const asked = { id: 'acme.ui-panel', capabilities: { process: { reason: '运行程序' } } }
-    expect((await call('plugins.consent', { id: asked.id })).status).toBe(404)
-    const admin = (headers: Record<string, string>, body: unknown) =>
-      fetch(`${base}/admin/plugins.consent`, { method: 'POST', headers, body: JSON.stringify([body]) })
-    expect((await admin(auth, { id: asked.id })).status).toBe(403)
-    expect((await admin({ authorization: `Admin ${ADMIN}` }, asked)).status).toBe(400)
-    await expect(access(join(dir, 'data', 'trust.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 

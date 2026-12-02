@@ -5,9 +5,6 @@
   "license": "Apache-2.0",
   "name": "LiblibAI",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
-  "capabilities": {
-    "net": { "hosts": ["*.liblib.art", "*.liblib.ai", "*.liblib.cloud"], "reason": "打开 LiblibAI 的模型页面，并下载页面开始的模型文件" }
-  },
   "contributes": {
     "sites": ["sites/liblib.json"]
   }

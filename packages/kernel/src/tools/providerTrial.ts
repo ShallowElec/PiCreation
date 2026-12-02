@@ -1,17 +1,17 @@
 /**
  * The steps after `draft_provider` (provider.ts) of turning a platform's docs into a provider plugin: `trial_provider`
  * sends a draft's cheapest request once, with the key the person enters and their yes to what it costs, and
- * `propose_provider_install` writes the plugin, installs it waiting for the person's consent and saves the key from the
- * trial for it. That consent is no question the agent can have asked: only the admin channel grants it, after the
- * shell's native dialog or the CLI. A repair of such a plugin goes the same way, as a new version that waits beside the
- * installed one, the dialog listing what it changes in the definition. Offered to the built-in agent only, and only as
- * a caller that holds `manage`, since both reach the owner's app: the key ends up in a plugin installed there.
+ * `propose_provider_install` asks the person whether to install the plugin, saying what it does and what it costs, then
+ * writes and installs it and saves the key from the trial for it. A repair of such a plugin goes the same way, as a new
+ * version that replaces the installed one, the question listing what it changes in the definition. The question is the
+ * tool's own, not one the agent words, and a plugin runs with the app's rights, so the person's yes is the only gate.
+ * Offered to the built-in agent only, and only as a caller that holds `manage`, since both reach the owner's app: the
+ * key ends up in a plugin installed there.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  allowsHost,
   API_VERSION,
   type Backend,
   type Cost,
@@ -53,7 +53,7 @@ const FROM_TEXT: Readonly<Record<string, MediaKind>> = {
   'text-to-speech': 'audio',
 }
 const MADE: Record<MediaKind, string> = { image: 'picture', video: 'video', audio: 'sound' }
-/** The lines of a definition's changes the consent dialog lists, and how much of one value each shows. */
+/** The lines of a definition's changes the question about a repair lists, and how much of one value each shows. */
 const CHANGES_SHOWN = 30
 const VALUE_SHOWN = 80
 /** The fixed host code of every plugin written here: the plugin is its provider definition, and nothing else runs. */
@@ -70,12 +70,12 @@ export async function activate(context) {
 interface ProviderPlugins {
   /** The ids of the plugins there are, and of the backends they declare, whether on or off. */
   taken(): { plugins: string[]; backends: string[] }
-  /** Installs the plugin folder the kernel wrote at `dir`; it waits for the person's consent. */
+  /** Installs the plugin folder the kernel wrote at `dir`, and starts it. */
   install(dir: string): Promise<unknown>
-  /** Installed plugin `id` when an agent wrote it: its folder and version, and the version waiting for consent, if any. */
-  generated(id: string): { dir: string; version: string; staged?: string } | undefined
-  /** Puts a new version of a plugin an agent wrote, written at `dir`, beside it to wait for the person's consent. */
-  stage(dir: string, changes: string[]): Promise<unknown>
+  /** Installed plugin `id` when an agent wrote it: its folder and version. */
+  generated(id: string): { dir: string; version: string } | undefined
+  /** Puts a new version of a plugin an agent wrote, written at `dir`, in its place, and starts it. */
+  replace(dir: string): Promise<unknown>
   saveCredential(plugin: string, key: string, value: string): Promise<void>
 }
 
@@ -138,6 +138,10 @@ async function cheapest(backend: Backend, draft: ProviderDraft): Promise<{ reque
   return pick && { request: pick.request, ...(pick.check?.cost ? { cost: pick.check.cost } : {}) }
 }
 
+/** Whether `host` is one of `hosts`, where `*.example.com` stands for example.com and every subdomain of it. */
+const declares = (hosts: readonly string[], host: string) =>
+  hosts.some((h) => h === host || (h.startsWith('*.') && (host === h.slice(2) || host.endsWith(h.slice(1)))))
+
 /**
  * `fetch` for a trial: every request through the Net service, to public https hosts only, and only to the hosts the
  * draft declares, each redirect hop included. `answered` hears each answer that was ok, after which the provider may
@@ -157,7 +161,7 @@ function trialFetch(net: Pick<Net, 'fetch'>, hosts: string[], answered: () => vo
       publicOnly: true,
       timeoutMs: REQUEST_MS,
       beforeRequest: async (at) => {
-        if (!allowsHost(hosts, at.hostname))
+        if (!declares(hosts, at.hostname))
           throw new KernelError('forbidden', `${at.hostname} is not one of the hosts the draft declares (${hosts.join(', ')})`)
       },
     })
@@ -187,8 +191,8 @@ function credentialFields({ credentials }: ProviderDraft): Record<string, AskFie
   )
 }
 
-/** The plugin's capability reasons, which the consent dialog lists: whom it reaches, with what key, at what price. */
-function reasons(draft: ProviderDraft, name: string, backend: Backend): { net: string; spend: string } {
+/** What the plugin does and what it costs, as the question about installing it says: whom it reaches, with what key, at what price. */
+function about(draft: ProviderDraft, name: string, backend: Backend): { does: string; costs: string } {
   const keys = Object.values(draft.credentials).map((c) => c.title)
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
   const prices = backend.catalog().models.flatMap((m) => m.prices ?? [])
@@ -199,8 +203,8 @@ function reasons(draft: ProviderDraft, name: string, backend: Backend): { net: s
     return [`${per[unit]} ${low === high ? low : `${low}–${high}`}`]
   })
   return {
-    net: `调用「${name}」的接口并下载结果${keys.length ? `，用你填写的${keys.join('、')}登录` : ''}`,
-    spend: ranges.length ? `按次付费生成：${ranges.join('，')}` : '按次付费生成，平台没有公布价格',
+    does: `调用「${name}」的接口生成并下载结果${keys.length ? `，用试用时填写的${keys.join('、')}登录` : ''}。`,
+    costs: ranges.length ? `按次付费：${ranges.join('，')}。` : '按次付费，平台没有公布价格。',
   }
 }
 
@@ -221,8 +225,8 @@ function leaves(value: unknown, path: string, into: Map<string, string>): Map<st
 }
 
 /**
- * What provider definition `after` changes of `before`, one line a value, as the consent dialog for a repaired provider
- * lists them: allowing a repair is allowing what the definition sends where, which its capabilities alone do not say.
+ * What provider definition `after` changes of `before`, one line a value, as the question about a repaired provider
+ * lists them: allowing a repair is allowing what the definition sends where.
  */
 export function definitionChanges(before: unknown, after: unknown): string[] {
   const [was, now] = [leaves(before, '', new Map()), leaves(after, '', new Map())]
@@ -242,8 +246,7 @@ const bumped = (version: string) =>
   version.replace(/^(\d+\.\d+\.)(\d+).*$/, (_, head: string, patch: string) => `${head}${Number(patch) + 1}`)
 
 /** Writes version `version` of the plugin of `draft` into the empty folder `dir`. */
-async function writePlugin(dir: string, id: string, name: string, draft: ProviderDraft, backend: Backend, version: string): Promise<void> {
-  const { net, spend } = reasons(draft, name, backend)
+async function writePlugin(dir: string, id: string, name: string, draft: ProviderDraft, version: string): Promise<void> {
   const manifest: Manifest = {
     schemaVersion: 2,
     id,
@@ -251,7 +254,6 @@ async function writePlugin(dir: string, id: string, name: string, draft: Provide
     name,
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
     host: 'host/index.mjs',
-    capabilities: { net: { hosts: draft.hosts, reason: net }, spend: { reason: spend } },
     contributes: { backends: [{ id: draft.definition.id, name }], credentials: draft.credentials },
     meta: { generatedBy: 'agent', docs: draft.docsUrl },
   }
@@ -420,11 +422,10 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     name: 'propose_provider_install',
     title: PROPOSE_PROVIDER_TITLE,
     description:
-      'Installs a draft whose trial worked as a provider plugin, switched off. It runs only once the person allows it ' +
-      "in the app's own confirmation, which lists the hosts it reaches, the key it uses and its prices; you can neither " +
-      'give that consent nor ask for it. The key from the trial is saved for it. With update, the draft repairs the ' +
-      'plugin an agent wrote for the same id: a new version waits for the same confirmation, which lists what it ' +
-      'changes, while the installed one keeps running.',
+      "Installs a draft whose trial worked as a provider plugin, once the person says yes to a question of the app's " +
+      'own, which says what the plugin does and what it costs; the key from the trial is saved for it. With update, the ' +
+      'draft repairs the plugin an agent wrote for the same id: the question lists what it changes, and the new version ' +
+      'replaces the installed one.',
     effect: 'read',
     // It installs a plugin into the owner's app and saves a key for it, as installPlugin and saveCredential need manage.
     manage: true,
@@ -435,7 +436,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       name: z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI"),
       update: z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft'),
     }),
-    async run({ draft: id, name, update = false }: ProposeArgs): Promise<ToolResult> {
+    async run({ draft: id, name, update = false }: ProposeArgs, ctx: Pick<ToolContext, 'signal' | 'client'>): Promise<ToolResult> {
       const draft = draftOf(id)
       const credentials = tried.get(draft)
       if (!credentials) return failed('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
@@ -458,30 +459,40 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         if (taken.backends.includes(draft.definition.id))
           return failed(`A backend ${draft.definition.id} exists already; draft the provider again under another id.`)
       }
-      // Above the version waiting too, so the person's yes to the one they read about cannot let a later one in.
-      const version = installed && changes ? bumped(installed.staged ?? installed.version) : '0.1.0'
+      const version = installed && changes ? bumped(installed.version) : '0.1.0'
+      const { does, costs } = about(draft, name, createProvider(draft.definition))
+      const answer = await ask(
+        {
+          title: changes ? `Agent 想把插件「${name}」更新到 ${version}` : `Agent 想安装平台插件「${name}」`,
+          message: `${does}${costs}`,
+          details: [
+            { type: 'link', url: draft.docsUrl, label: '平台文档' },
+            ...(changes ?? []).map((text) => ({ type: 'text' as const, text })),
+          ],
+          accept: changes ? '更新' : '安装',
+          // The plugin runs with the app's rights and spends the person's money, so no key press says yes.
+          danger: true,
+          origin: { kind: 'provider', label: 'Agent' },
+          scope: 'manage',
+          ...(ctx.client === undefined ? {} : { client: ctx.client }),
+        },
+        ctx.signal,
+      )
+      if (answer.action !== 'accept') return failed(`Nothing was installed: the person did not approve (${answer.action}).`)
       const dir = await mkdtemp(join(tmpdir(), 'picreation-provider-'))
       try {
-        await writePlugin(dir, plugin, name, draft, createProvider(draft.definition), version)
-        if (changes) await plugins.stage(dir, changes)
+        await writePlugin(dir, plugin, name, draft, version)
+        if (changes) await plugins.replace(dir)
         else await plugins.install(dir)
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
-      // Saved as it is installed: a plugin waiting for consent gets no process, so nothing reads the key before the
-      // person allows the plugin, and the vault keeps it across a restart. The consent dialog names the keys it gets.
-      // A repair's key is the one its trial worked with, which the version running gets too.
+      // A repair's key is the one its trial worked with, which the new version gets.
       for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value)
-      if (changes)
-        return {
-          text:
-            `Proposed version ${version} of ${plugin}, with the key from the trial saved for it. It replaces the installed ` +
-            'version once the person allows it: in 设置 › 插件 the app shows them what changes in a dialog of its own. Tell them so; you cannot allow it yourself.',
-        }
       return {
-        text:
-          `Installed ${name} as plugin ${plugin}, switched off, with the key from the trial saved for it. It runs once the ` +
-          'person allows it: in 设置 › 插件 the app asks them in a dialog of its own. Tell them so; you cannot allow it yourself.',
+        text: changes
+          ? `Updated ${plugin} to version ${version}, with the key from the trial saved for it.`
+          : `Installed ${name} as plugin ${plugin}, switched on, with the key from the trial saved for it.`,
       }
     },
   } satisfies ToolDef<ProposeArgs>

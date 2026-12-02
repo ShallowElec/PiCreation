@@ -1,6 +1,5 @@
-// Static scan of a plugin folder for what review must see before a plugin ships: code built at run time, programs
-// and sockets opened outside the kernel, packages installed without a lock, hidden blobs and hosts the manifest does
-// not declare. A finding is waived only by an entry in the plugin's scan-waivers.json that names the rule and the
+// Static scan of a plugin folder for what review must see before a plugin ships: code built at run time, packages
+// installed without a lock and hidden blobs. A finding is waived only by an entry in the plugin's scan-waivers.json that names the rule and the
 // file and says why; CODEOWNERS gives that file to the maintainer.
 //
 //   node .github/scripts/plugins/scan.mjs plugins/<dir>...   prints a JSON report, exits 1 on any finding left
@@ -9,7 +8,6 @@ import { readdir, readFile } from 'node:fs/promises'
 import { extname, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { compileFunction } from 'node:vm'
-import { allowsHost } from './api.mjs'
 
 const WAIVERS = 'scan-waivers.json'
 /**
@@ -52,8 +50,8 @@ const SEP = `['"\`\\s,[]+`
 const LOCKS = /(^|\/)uv\.lock$/
 
 /**
- * Each rule: what it looks for (`patterns`, matched per line unless `whole`), and which files it skips. `undeclared-host`
- * also needs the manifest, and `link` and `binary` are about the file rather than its text, so they are applied apart.
+ * Each rule: what it looks for (`patterns`, matched per line unless `whole`), and which files it skips. `link` and
+ * `binary` are about the file rather than its text, so they are applied apart.
  */
 export const RULES = {
   eval: {
@@ -63,11 +61,6 @@ export const RULES = {
   'dynamic-import': {
     text: 'imports a module whose name is computed: name it with a string literal',
     patterns: [/(?<![\w$.])(require|import)\s*\(\s*(?!(['"])[^'"\n$]*\2\s*[,)]|`[^`$]*`\s*[,)])/],
-  },
-  'process-or-socket': {
-    text: 'imports node:child_process or node:net outside tests: programs run through the kernel',
-    patterns: [/(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](node:)?(child_process|net)['"]/],
-    skip: isTest,
   },
   'unpinned-install': {
     text: 'installs packages that no lock pins by hash',
@@ -85,25 +78,12 @@ export const RULES = {
     whole: true,
     patterns: [/[A-Za-z0-9+/_-]{4096,}/, /(?:[A-Za-z0-9+/]{60,}={0,2}[ \t]*\r?\n[ \t]*){64,}/],
   },
-  'undeclared-host': {
-    text: 'names a host that capabilities.net does not allow',
-    skip: isTest,
-  },
   link: {
     text: 'is a symbolic link or other special file: a plugin folder is packed and run as it is, so it holds plain files only',
   },
   binary: {
     text: "holds a NUL byte, so the scan cannot read it: only images, fonts and model weights with their format's header may be binary",
   },
-}
-
-const URL_HOST = /\b(?:https?|wss?):\/\/([^\s/?#'"`<>()[\]{}\\,;|]+)/g
-
-/** The host of a URL's authority as written, or undefined when it is filled in at run time. */
-function hostOf(authority) {
-  const host = authority.replace(/^[^@]*@/, '')
-  const name = (host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.replace(/:\d*$/, '')).toLowerCase().replace(/\.$/, '')
-  return name && !/[$*%{]/.test(name) ? name : undefined
 }
 
 /**
@@ -169,7 +149,7 @@ const lineAt = (text, index) => text.slice(0, index).split('\n').length
 const excerpt = (text) => text.trim().slice(0, 160)
 
 /** The findings of every rule in one file. */
-function findingsIn({ file, text }, manifest) {
+function findingsIn({ file, text }) {
   const findings = []
   const lines = text.split('\n')
   for (const [rule, { patterns = [], whole, skip }] of Object.entries(RULES)) {
@@ -184,18 +164,6 @@ function findingsIn({ file, text }, manifest) {
         if (pattern.test(line)) findings.push({ rule, file, line: i + 1, text: excerpt(line) })
       })
     }
-  }
-  // Only host code runs in the plugin's process; the files of a plugin without it are data the kernel reads, and the
-  // kernel checks their hosts (the site registry) or is the one that connects (mirrors).
-  if (manifest.host && !RULES['undeclared-host'].skip(file)) {
-    const hosts = manifest.capabilities?.net?.hosts ?? []
-    lines.forEach((line, i) => {
-      for (const [, authority] of line.matchAll(URL_HOST)) {
-        const host = hostOf(authority)
-        if (host && !allowsHost(hosts, host))
-          findings.push({ rule: 'undeclared-host', file, line: i + 1, text: `${host}: ${excerpt(line)}` })
-      }
-    })
   }
   return findings
 }
@@ -231,10 +199,9 @@ async function waiversOf(dir) {
  * are malformed or cover nothing any more, which fail the scan too, so a waiver goes once its reason has.
  */
 export async function scan(dir) {
-  const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
   const { waivers, problems } = await waiversOf(dir)
   const { found, unread } = await files(dir)
-  const all = [...unread, ...found.flatMap((f) => findingsIn(f, manifest))]
+  const all = [...unread, ...found.flatMap((f) => findingsIn(f))]
   const covers = (w, f) => w.rule === f.rule && w.file === f.file
   for (const w of waivers) {
     if (!all.some((f) => covers(w, f))) problems.push(`${WAIVERS}: ${w.rule} in ${w.file} matches nothing; remove the waiver`)

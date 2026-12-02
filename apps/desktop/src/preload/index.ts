@@ -28,7 +28,6 @@ const shell: Shell = {
     setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),
     pair: (request) => ipcRenderer.invoke(shellChannels.pair, request),
     createToken: (request) => ipcRenderer.invoke(shellChannels.createToken, request),
-    consentPlugin: (id) => ipcRenderer.invoke(shellChannels.consentPlugin, id),
   },
 }
 

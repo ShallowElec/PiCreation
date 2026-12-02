@@ -27,7 +27,6 @@ const plugin = (patch: Partial<PluginInfo>): PluginInfo => ({
   settings: [],
   credentials: [],
   processes: [],
-  capabilities: [],
   ...patch,
 })
 

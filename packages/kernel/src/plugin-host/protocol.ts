@@ -26,8 +26,6 @@ export interface HostedPlugin {
   agentTools: string[]
   /** The component ids its manifest declares and the index kept, none of the app's; it may provide only these. */
   components: string[]
-  /** The environment variables its manifest declares (`capabilities.env`), which its process gets besides the usual. */
-  env: string[]
 }
 
 /**
@@ -112,9 +110,3 @@ export type HostMessage =
   | { type: 'api'; request?: number; call?: number; method: string; args: unknown[] }
   /** Something for the plugin's pages under `topic`, which the kernel checks, throttles and puts on the `plugin` channel. */
   | { type: 'emit'; topic: string; payload: unknown }
-  /**
-   * An access the process's permission flags do not allow, the first of its kind, denied in enforce mode and only
-   * noted in audit mode: `scope` is Node's `node:permission-model:<scope>` channel, such as `fs` or `child`, and
-   * `resource` what was accessed, for an addon the module that loads it.
-   */
-  | { type: 'audit'; scope: string; permission: string; resource: string }

@@ -3,7 +3,6 @@ import type { Broadcast, Invocation, ProjectDocument } from '@picreation/core'
 import type {
   BackendCatalog,
   Capability,
-  CapabilityLine,
   ComponentId,
   ContributionData,
   Cost,
@@ -227,6 +226,8 @@ export interface Preferences {
   agent: AgentPreferences
   /** The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its keys. */
   keys: Record<string, string[]>
+  /** The person has read that a plugin not built in has the app's rights, which the 插件 place says until then. */
+  pluginsNoticed: boolean
 }
 
 export interface AgentPreferences {
@@ -246,8 +247,6 @@ export interface PluginInfo {
   version: string
   /** Its licence, an SPDX expression, when its manifest gives one. */
   license?: string
-  /** What its manifest declares it reaches, as the user reads it. */
-  capabilities: CapabilityLine[]
   /** Its folder, to open for the user. */
   dir: string
   /** Comes with the app; it can be turned off but not removed. */
@@ -256,10 +255,9 @@ export interface PluginInfo {
   /**
    * `off` is turned off by the user; `crashed` waits to restart after its process exited, and `struck` is left off
    * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code);
-   * `needs-consent` was installed, or updated to allow more, and runs nothing until the user allows it natively;
    * `blocked` is a version the plugin catalog blocks, which runs nothing and cannot be turned on, `reason` saying why.
    */
-  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'needs-consent' | 'blocked'
+  state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'blocked'
   reason?: string
   /** While `crashed`: in how many milliseconds, counted from when it crashed, its process starts again. */
   restartIn?: number
@@ -268,8 +266,6 @@ export interface PluginInfo {
    * in providerHealth.ts): what the platform said, oldest first. An agent's turn can repair it, never by itself.
    */
   repair?: { docs: string; errors: string[] }
-  /** A new version the kernel wrote, such as a repair, that waits for the user's consent while this one runs. */
-  update?: string
   settings: PluginSetting[]
   credentials: CredentialInfo[]
   /** The programs the kernel keeps running for it (`context.process`). */
@@ -307,13 +303,10 @@ export interface CatalogPlugin {
   license?: string
   /** Of its archive, in bytes. */
   size: number
-  capabilities: CapabilityLine[]
   /** The version on this machine, built in or installed. */
   installed?: string
   /** The catalog's version is newer than the one installed, and not blocked; never for a `--plugins` copy. */
   update: boolean
-  /** What installing or updating to the catalog's version asks the user to allow beyond what they allowed. */
-  added: CapabilityLine[]
   /** Why the catalog's version is blocked. */
   blocked?: string
 }

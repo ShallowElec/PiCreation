@@ -2467,8 +2467,7 @@ input.number {
   overflow-wrap: anywhere;
 }
 
-.ask-steps,
-.ask-capabilities {
+.ask-steps {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2494,14 +2493,12 @@ input.number {
   height: 16px;
 }
 
-.ask-capabilities li,
 .ask-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.ask-capabilities small,
 .ask-field small {
   color: var(--sr-t4);
 }
@@ -4336,44 +4333,11 @@ input.number {
   gap: 8px;
 }
 
-/* What a plugin reaches, beside its name: quiet icons, each saying what on hover. */
-.caps {
-  display: inline-flex;
-  gap: 6px;
-  margin-left: 10px;
-  vertical-align: -2px;
-}
-
-.cap {
-  position: relative;
-  display: inline-flex;
-  color: var(--sr-t4);
-}
-
-.cap:hover {
-  color: var(--sr-t2);
-}
-
-.cap svg {
-  width: 14px;
-  height: 14px;
-}
-
-/* Where there is room, each thing a plugin reaches or brings is a chip; a capability's reason shows on hover. */
+/* Where there is room, each thing a plugin brings is a chip. */
 .cap-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.cap-chip {
-  position: relative;
-  display: inline-flex;
-}
-
-/* What an update asks for beyond what the user allowed, before they take it. */
-.caps-added {
-  color: var(--sr-warn);
 }
 
 /* 插件: its tabs under the place's heading, then the tab's lists. */
@@ -4435,7 +4399,7 @@ input.number {
   font-size: 13.5px;
 }
 
-/* A part of a plugin's page that is not a row of settings, such as its capabilities or its own component. */
+/* A part of a plugin's page that is not a row of settings, such as its own component. */
 .plugin-part {
   padding: 16px 22px;
 }

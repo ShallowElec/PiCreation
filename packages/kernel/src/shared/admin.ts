@@ -3,7 +3,6 @@
  * the shell, after a native confirmation, and the CLI call them, as `POST /admin/<name>` from this machine with the
  * secret in `<data>/admin.secret`; they are not in `CALLS`, so no page and no plugin's page code can.
  */
-import type { CapabilityLine } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
@@ -66,45 +65,6 @@ export interface RemoteState extends RemoteSettings {
   urls: string[]
 }
 
-/** What the user reads before allowing an installed plugin to run, in a native dialog or a terminal. */
-export interface PendingConsent {
-  plugin: { id: string; name: string; version: string }
-  /** Everything it declares. */
-  capabilities: CapabilityLine[]
-  /** What a new version adds to what the user allowed before; absent when nothing was allowed yet. */
-  added?: CapabilityLine[]
-  /** With `added`: whether the new version brings host code where the version allowed before had none. */
-  addedHost?: boolean
-  /** A new version the kernel wrote that waits beside the installed one, `from`: what it changes, one line each. */
-  update?: { from: string; changes: string[] }
-  /** Fixed lines on what a plugin can do whatever it declares, and that no catalog review saw it. */
-  notices: string[]
-}
-
-/**
- * `pending` as the shell's native dialog and the CLI put it: a question, then one line per capability to allow (only
- * what was added, for a new version) and the notices.
- */
-export function consentText({ plugin, capabilities, added, addedHost, update, notices }: PendingConsent): {
-  question: string
-  lines: string[]
-} {
-  const asked = [...(addedHost ? ['运行插件自带的代码'] : []), ...(added ?? capabilities).map((l) => `${l.text}（${l.reason}）`)]
-  if (update)
-    return {
-      question: `把插件「${plugin.name}」（${plugin.id}）从 ${update.from} 更新到 ${plugin.version}？`,
-      lines: [...update.changes, ...asked.map((line) => `新增：${line}`), ...notices],
-    }
-  return {
-    question: added
-      ? `插件「${plugin.name}」${plugin.version}（${plugin.id}）需要更多权限，允许吗？`
-      : `允许运行插件「${plugin.name}」${plugin.version}（${plugin.id}）？`,
-    lines: [...(asked.length ? asked : ['没有声明额外的能力']), ...notices],
-  }
-}
-
-const pluginId = z.strictObject({ id: z.string() })
-
 // The scope is never checked here: whoever holds the admin secret is the owner at this machine.
 export const ADMIN_CALLS = {
   /**
@@ -119,13 +79,6 @@ export const ADMIN_CALLS = {
   'remote.get': call('manage').returns<RemoteState>(),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
   'remote.set': call('manage', remoteSettingsSchema.partial()).returns<RemoteState>(),
-  /** What installed plugin `id` waits for the user to allow; refused when it waits for nothing. */
-  'plugins.pending': call('manage', pluginId).returns<PendingConsent>(),
-  /**
-   * Allows plugin `id` what its manifest declares now, never what the caller says, and starts it; with `version`, the
-   * one `plugins.pending` named, only that version.
-   */
-  'plugins.consent': call('manage', pluginId.extend({ version: z.string().optional() })).returns(),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('manage', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]

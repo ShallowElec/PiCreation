@@ -52,7 +52,6 @@ beforeAll(async () => {
     version: '0.1.0',
     name: 'Cap',
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
-    capabilities: { net: { hosts: ['*.cap.example'], reason: '读取模型网站' } },
     contributes: { sites: ['sites/cap.json'] },
   }
   await writeFile(join(plugin, 'manifest.json'), JSON.stringify(manifest))

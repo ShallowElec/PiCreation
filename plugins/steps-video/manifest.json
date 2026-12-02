@@ -6,9 +6,6 @@
   "name": "视频编辑",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
-  "capabilities": {
-    "process": { "reason": "用 FFmpeg 读取视频信息、剪切和拼接视频、配上声音和生成封面" }
-  },
   "contributes": {
     "editSteps": [
       {

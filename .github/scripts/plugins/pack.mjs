@@ -104,7 +104,6 @@ export async function pack({ plugins, out, published, key, publicKey, baseUrl, g
       version: manifest.version,
       license: manifest.license,
       engines: manifest.engines,
-      capabilities: manifest.capabilities,
       size: bytes.length,
       sha256,
       url: `${baseUrl}/${name}`,
