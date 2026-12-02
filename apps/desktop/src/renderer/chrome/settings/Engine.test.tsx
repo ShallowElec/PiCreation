@@ -142,6 +142,18 @@ it('opened for an engine’s plugin, as from 插件, its card shows its address 
   expect(shown.text()).toContain('ComfyUI 地址')
 })
 
+it.each<[string, Partial<CredentialInfo>, { name: string; href: string }[]]>([
+  [
+    'links to the platform’s key page as 获取密钥',
+    { getKeyUrl: 'https://acme.example/keys' },
+    [{ name: '获取密钥', href: 'https://acme.example/keys' }],
+  ],
+  ['has no such link when the plugin names no page', {}, []],
+])('a platform card waiting for its key %s', (_, patch, links) => {
+  const shown = place({ cloud: true, missing: 'API 密钥' }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false, ...patch }])
+  expect(shown.links()).toEqual(links)
+})
+
 it('a pasted key is saved, then checked', async () => {
   const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
   const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid', balance: { amount: 1, currency: 'USD' } })

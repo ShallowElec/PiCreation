@@ -162,6 +162,19 @@ it.each<[string, boolean, RegExp]>([
   expect(text.match(/印章样式/g)).toHaveLength(1)
 })
 
+it.each<[string, string | undefined, { titled: boolean; img: string[] }]>([
+  ['the app’s icon it names', 'globe', { titled: true, img: [] }],
+  ['its own icon file', 'icons/look.svg', { titled: true, img: ['/plugins/acme.stamp/icons/icons/look.svg'] }],
+  ['no icon when it names none', undefined, { titled: false, img: [] }],
+])('a plugin’s section on its page is titled with %s', async (_, icon, drawn) => {
+  const look = { name: '外观', group: '扩展', intro: '印章的样子。', ...(icon && { icon }) }
+  const shown = await place(storeFor([plugin()], { entries: [contribution('settingsSections', 'look', look)] }), PAGE)
+  expect(shown.text()).toContain('外观印章的样子。')
+  // An icon title holds the app's icon unless it holds the plugin's file.
+  const titled = shown.tagged('span').some((a) => a.class === 'icon-title')
+  expect({ titled, img: shown.tagged('img').map((a) => a.src) }).toEqual(drawn)
+})
+
 it('a plugin’s page slides in beside the list, which stays drawn until it has slid out', async () => {
   const store = storeFor([plugin()])
   const shown = await place(store, INSTALLED)
@@ -227,6 +240,34 @@ it('an installed plugin the catalog has newer offers the update on its page', as
   expect(shown.said()).toContain('更新到 v2.0.0')
 })
 
+const ABOUT = { description: '给图片盖上印章。', homepage: 'https://stamp.example', repository: 'https://stamp.example/src' }
+
+it.each<[string, Partial<PluginInfo>, string | undefined, { name: string; href: string }[]]>([
+  [
+    'what it does, and its homepage and source as links',
+    ABOUT,
+    '给图片盖上印章。',
+    [
+      { name: '主页', href: 'https://stamp.example' },
+      { name: '源代码', href: 'https://stamp.example/src' },
+    ],
+  ],
+  ['neither when its manifest gives none', {}, undefined, []],
+])('a plugin’s page shows %s', async (_, patch, description, links) => {
+  const shown = await place(storeFor([plugin(patch)]), PAGE)
+  expect(shown.text()).toMatch(description ? /v1\.0\.0给图片盖上印章。/ : /v1\.0\.0启用/)
+  expect(shown.links()).toEqual(links)
+})
+
+it.each<[string, Partial<PluginInfo>, string]>([
+  ['what it does while it runs', ABOUT, 'v1.0.0给图片盖上印章。运行中'],
+  ['why it does not run rather than what it does', { ...ABOUT, state: 'failed', reason: '缺少依赖' }, 'v1.0.0缺少依赖启动失败'],
+  ['nothing without a description', {}, 'v1.0.0运行中'],
+])('a plugin’s row says %s on its second line', async (_, patch, said) => {
+  const shown = await place(storeFor([plugin(patch)]), INSTALLED)
+  expect(shown.text()).toContain(said)
+})
+
 const NOTICE = '第三方插件拥有和应用相同的权限，只安装信任的插件。'
 
 it.each<[string, PluginInfo[], boolean, boolean]>([
@@ -261,6 +302,15 @@ it('the catalog’s plugins not on this machine are offered to install, except a
   )
   expect(shown.said().filter((s) => s === '安装')).toHaveLength(1)
   expect(shown.text()).toContain('已封禁：会删除文件')
+})
+
+it('a catalog row says what the plugin does under its name', async () => {
+  const catalog = {
+    plugins: [entry({ id: 'acme.new', name: '新插件', description: '给图片盖上印章。' })],
+    generated: '2026-11-20T00:00:00.000Z',
+  }
+  const shown = await place(storeFor([], { catalog }), CATALOG)
+  expect(shown.text()).toContain('新插件v2.0.0给图片盖上印章。')
 })
 
 it.each<[string, () => void, string]>([

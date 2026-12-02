@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "ModelScope",
+  "description": "在魔搭 ModelScope 浏览模型并直接下载到模型库。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/site-modelscope",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "contributes": {
     "sites": ["sites/modelscope.json"],

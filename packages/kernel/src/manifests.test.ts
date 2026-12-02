@@ -21,8 +21,11 @@ describe('built-in plugin manifests', () => {
     return existsSync(sites) ? readdirSync(sites).map((file) => `${folder}/sites/${file}`) : []
   })
 
-  it.each(siteRules)('every built-in site rule is valid: %s', (file) => {
-    expect(readSite(JSON.parse(readFileSync(new URL(file, pluginsDir), 'utf8')))).toMatchObject({ ok: true })
+  it.each(siteRules)('every built-in site rule is valid, with the icon it names: %s', (file) => {
+    const read = readSite(JSON.parse(readFileSync(new URL(file, pluginsDir), 'utf8')))
+    expect(read).toMatchObject({ ok: true })
+    const icon = read.ok ? read.site.icon : undefined
+    expect(icon === undefined || existsSync(new URL(`${file.split('/')[0]}/${icon}`, pluginsDir))).toBe(true)
   })
 
   it('the app’s own manifest is valid for this plugin-api', () => {

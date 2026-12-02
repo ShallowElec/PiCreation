@@ -124,14 +124,15 @@ export function useFieldMarks(store: Store, plugin: string): (key: string) => Ma
 }
 
 /**
- * A section a plugin declares, on the plugin's page: its name and sentence, the settings and credentials it names in that
- * order, then the component of its page module it names.
+ * A section a plugin declares, on the plugin's page: its icon and name and its sentence, the settings and credentials it
+ * names in that order, then the component of its page module it names.
  */
 export function DeclaredSection({
   store,
   plugin,
   name,
   intro,
+  icon,
   fields,
   component,
 }: {
@@ -139,13 +140,22 @@ export function DeclaredSection({
   plugin: string
   name: string
   intro: string
+  icon?: ReactNode
   fields: readonly string[]
   component?: string
 }) {
   const info = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
   const mark = useFieldMarks(store, plugin)
+  const title = icon ? (
+    <span className="icon-title">
+      {icon}
+      {name}
+    </span>
+  ) : (
+    name
+  )
   return (
-    <Group title={name} note={intro}>
+    <Group title={title} note={intro}>
       {info &&
         fields.map((key) => {
           const setting = info.settings.find((s) => s.key === key)

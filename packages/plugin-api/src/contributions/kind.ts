@@ -21,6 +21,15 @@ export function byKey<D>(value: Record<string, D>): { id: string; data: D }[] {
 /** Whether a path a manifest names stays inside the plugin's folder: relative, and never climbing out with `..`. */
 export const insidePlugin = (path: string) => !/^([\\/]|[A-Za-z]:)/.test(path) && !path.split(/[\\/]/).includes('..')
 
+/** An address a manifest gives for people to open: https only, as the desktop app opens no other in the browser. */
+export const httpsUrl = z.url({ protocol: /^https$/ })
+
+/** A picture inside the plugin folder that the app shows as an icon, such as a site's: an SVG or a PNG. */
+export const pluginImage = z
+  .string()
+  .regex(/\.(svg|png)$/, 'an icon file is a .svg or .png file')
+  .refine(insidePlugin, 'an icon file must be inside the plugin folder')
+
 /** Whether every entry of a kind declared as a list has an id of its own. */
 export const uniqueIds = (list: { id: string }[]) => new Set(list.map((e) => e.id)).size === list.length
 

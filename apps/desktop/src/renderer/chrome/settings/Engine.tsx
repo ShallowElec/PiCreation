@@ -523,7 +523,7 @@ function PlatformCard({ store, b, plugin }: { store: Store; b: BackendSummary; p
             </IconButton>
           </div>
         ) : (
-          <KeyField title={secret.title} hint={secret.description} save={save} />
+          <KeyField title={secret.title} hint={secret.description} getKeyUrl={secret.getKeyUrl} save={save} />
         ))}
       {others.length > 0 && (
         <div className="engine-details">
@@ -536,11 +536,28 @@ function PlatformCard({ store, b, plugin }: { store: Store; b: BackendSummary; p
   )
 }
 
+/** The platform's page where a person gets a key, opened in the browser. */
+export const GetKey = ({ href }: { href: string }) => (
+  <a className="link" href={href} target="_blank" rel="noreferrer">
+    获取密钥
+  </a>
+)
+
 /**
  * Where a key is pasted: a paste is saved and checked at once, as a key is pasted far more often than typed; typed, it
- * waits for Enter. `hint` is the plugin's sentence on where to get one.
+ * waits for Enter. `hint` is the plugin's sentence on where to get one, and `getKeyUrl` the page where it is got.
  */
-function KeyField({ title, hint, save }: { title: string; hint?: string; save(value: string): void }) {
+function KeyField({
+  title,
+  hint,
+  getKeyUrl,
+  save,
+}: {
+  title: string
+  hint?: string | undefined
+  getKeyUrl?: string | undefined
+  save(value: string): void
+}) {
   const [draft, setDraft] = useState('')
   const paste = (e: ClipboardEvent<HTMLInputElement>) => {
     const text = e.clipboardData.getData('text/plain')
@@ -567,7 +584,12 @@ function KeyField({ title, hint, save }: { title: string; hint?: string; save(va
           }
         }}
       />
-      {hint && <small>怎么获取密钥：{hint}</small>}
+      {(hint || getKeyUrl) && (
+        <span className="platform-key-help">
+          {hint && <small>怎么获取密钥：{hint}</small>}
+          {getKeyUrl && <GetKey href={getKeyUrl} />}
+        </span>
+      )}
     </div>
   )
 }

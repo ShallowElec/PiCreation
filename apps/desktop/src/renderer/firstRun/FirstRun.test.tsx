@@ -57,6 +57,8 @@ interface Machine {
   alternatives?: { name: string; vramGb: number; bytes: number }[]
   /** The app came with a sample board. */
   sampleBoard?: boolean
+  /** The platform's page for a key, as its plugin's credential names it. */
+  getKeyUrl?: string
 }
 
 /**
@@ -73,6 +75,7 @@ function firstRun({
   free,
   alternatives = [],
   sampleBoard = true,
+  getKeyUrl,
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
@@ -106,7 +109,14 @@ function firstRun({
     envs: [],
     downloads: { downloads, upstreams: [] },
     plugins: {
-      plugins: [{ id: 'cloud', credentials: [{ plugin: 'cloud', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }] }],
+      plugins: [
+        {
+          id: 'cloud',
+          credentials: [
+            { plugin: 'cloud', key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false, ...(getKeyUrl && { getKeyUrl }) },
+          ],
+        },
+      ],
     },
     components: [],
     models: { models: [], found: left },
@@ -222,6 +232,19 @@ it('a pasted key is saved and then checked with the platform', async () => {
   await page.fire('paste', '云的API 密钥', { clipboardData: { getData: () => 'sk-1' }, preventDefault: none })
   expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-1')
   expect(check).toHaveBeenCalledWith('cloud')
+})
+
+it.each([
+  [
+    'links to the platform’s key page as 获取密钥',
+    'https://cloud.example/keys',
+    [{ name: '获取密钥', href: 'https://cloud.example/keys' }],
+  ],
+  ['has no such link when the plugin names no page', undefined, []],
+])('a platform waiting for its key %s', async (_, getKeyUrl, links) => {
+  const page = mount(<FirstRun store={firstRun({ ...(getKeyUrl && { getKeyUrl }) })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.links().filter((l) => l.name === '获取密钥')).toEqual(links)
 })
 
 it('a key the platform refused says why and asks for another, and the map waits for a way that works', async () => {

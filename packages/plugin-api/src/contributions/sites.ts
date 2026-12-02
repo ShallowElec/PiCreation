@@ -12,7 +12,7 @@
  */
 import { z } from 'zod'
 import { TEMPLATE_EXPRESSION, TEMPLATE_FILTER, TEMPLATE_FILTERS } from '../template'
-import { jsonFiles } from './kind'
+import { httpsUrl, jsonFiles, pluginImage } from './kind'
 
 // plugin-api is built for no particular runtime; URLPattern is global in Node 24+, Electron and the browsers.
 declare const URLPattern: new (init: Record<string, string>) => object
@@ -30,7 +30,6 @@ const id = z.string().regex(/^[a-z0-9-]+$/, 'an id is lower case letters, digits
 /** What a template can name: no dashes or dots, which a path reads differently, and never `__proto__`. */
 const name = z.string().regex(/^[A-Za-z]\w*$/, 'a name is letters, digits and _, starting with a letter')
 const hostname = z.string().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/, 'a host is a domain name in lower case, such as civitai.com')
-const httpsUrl = z.url({ protocol: /^https$/ })
 const path = z.string().regex(/^[\w$-]+(\[\])?(\.[\w$-]+(\[\])?)*$/, 'a path is dotted keys, with [] for each item of an array')
 const template = z.string()
 const scalar = z.union([z.string(), z.number(), z.boolean()])
@@ -236,6 +235,8 @@ const siteSchema = z
     /** Also the library's folder for its files: `<id>/`. */
     id,
     name: z.string().min(1),
+    /** What the app shows the site by, a file of the plugin's named from the plugin folder; its initial without one. */
+    icon: pluginImage.optional(),
     home: httpsUrl,
     /** The site's own hosts, subdomains included: the only hosts its files, requests and sign-in tokens may be on. */
     hosts: z.array(hostname).min(1),

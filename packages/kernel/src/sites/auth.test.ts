@@ -18,6 +18,7 @@ const rule = (id: keyof typeof TOKENS) => ({
   schemaVersion: 1,
   id,
   name: id,
+  ...(id === 'gated' ? { icon: 'icons/gated site.svg' } : {}),
   home: `https://${id}.example/`,
   hosts: [`${id}.example`],
   auth: { credential: 'token', header: 'Authorization', value: 'Bearer {{token}}', help: `https://${id}.example/tokens` },
@@ -174,6 +175,12 @@ describe('a site’s API token', () => {
       credential: 'token',
       help: 'https://gated.example/tokens',
     })
+  })
+
+  it('gives a site’s icon as its address on the kernel, and no icon for a site without one', async () => {
+    const rules = await kernel.siteRules()
+    expect(rules.find((s) => s.id === 'gated')?.icon).toBe('/plugins/test.gated/icons/icons/gated%20site.svg')
+    expect(rules.find((s) => s.id === 'other')).not.toHaveProperty('icon')
   })
 
   it('clearSiteLogin removes only that site’s token, and the kernel then reads the site signed out', async () => {

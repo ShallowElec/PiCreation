@@ -108,6 +108,13 @@ export function mount(first: ReactNode) {
   const buttons = () => elements().filter((n) => n.nodeName === 'BUTTON')
   const name = (button: FakeNode) => button.attrs['aria-label'] ?? button.textContent
   const said = () => buttons().map(name)
+  /** The attributes of each element of tag `tag` (`a`, `img`, `svg`…), to tell what is drawn and where it points. */
+  const tagged = (tag: string) => elements().flatMap((n) => (n.nodeName.toLowerCase() === tag ? [n.attrs] : []))
+  /** Each link, by what it is read out as, with its address. */
+  const links = () =>
+    elements()
+      .filter((n) => n.nodeName === 'A')
+      .map((a) => ({ name: name(a), href: a.attrs.href }))
   const text = () => page.textContent
   const click = (label: string) =>
     act(async () => {
@@ -129,5 +136,5 @@ export function mount(first: ReactNode) {
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, text, click, fire, settle, scrolled }
+  return { show, said, links, tagged, text, click, fire, settle, scrolled }
 }

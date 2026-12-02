@@ -68,6 +68,15 @@ it('lists the enabled sites, in a browser each a link to its home in a new tab',
   expect(html).not.toContain('<button')
 })
 
+it.each<[string, string | undefined, string, string]>([
+  ['its icon', '/plugins/acme.hub/icons/hub.svg', '<img class="plugin-image" src="/plugins/acme.hub/icons/hub.svg"', 'site-glyph'],
+  ['the first letter of its name', undefined, '<span class="site-glyph" aria-hidden="true">H</span>', '<img'],
+])('shows a site by %s', (_, icon, shown, absent) => {
+  const html = renderToStaticMarkup(<SiteIcons sites={[{ ...rule('hub', 'hub', 'https://hub.example/'), ...(icon && { icon }) }]} />)
+  expect(html).toContain(shown)
+  expect(html).not.toContain(absent)
+})
+
 it('shows the files of a pasted model page and queues the one clicked', async () => {
   const siteOffer = vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
   const downloadModel = vi.spyOn(api, 'downloadModel').mockResolvedValue({ queued: ['d1'], already: [] })

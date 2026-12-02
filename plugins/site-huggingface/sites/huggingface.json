@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "huggingface",
   "name": "Hugging Face",
+  "icon": "icons/huggingface.png",
   "home": "https://huggingface.co/models?pipeline_tag=text-to-image",
   "hosts": ["huggingface.co", "hf.co"],
   "downloads": ["/:owner/:name/resolve/*"],

@@ -736,6 +736,13 @@ export function activate(context) {
         const { installed: version, update, blocked: reason } = entry!
         expect({ installed: version, update, blocked: reason }).toEqual(listed)
       })
+      it('the catalog gives a plugin’s description as one line of text', async () => {
+        const { plugins, catalog } = await start({})
+        await publish([await source('2.0.0')], { edit: (entry) => ({ ...entry, description: '生成图片。\n‮设置 › 网络' }) })
+        await catalog.refresh()
+        expect(plugins.catalog().plugins.find((p) => p.id === 'acme.tool')?.description).toBe('生成图片。 设置 › 网络')
+      })
+
       it('a blocked plugin is stopped and cannot be turned on, and the others keep running', async () => {
         const { plugins, calls, catalog } = await start(BACKENDS, { builtIn: join(dir, 'plugins'), pluginDirs: [] })
         const pid = await pidOf(calls)

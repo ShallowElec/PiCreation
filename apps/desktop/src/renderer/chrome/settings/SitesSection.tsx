@@ -5,6 +5,7 @@
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import * as act from '../../actions'
+import { PluginImage } from '../../icons'
 import { placeAt } from '../../places/places'
 import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
@@ -21,7 +22,14 @@ import { Group, Row } from './primitives'
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
   const help = site.token?.help
   return (
-    <Group title={site.name}>
+    <Group
+      title={
+        <span className="icon-title">
+          {site.icon && <PluginImage src={site.icon} />}
+          {site.name}
+        </span>
+      }
+    >
       <Row
         label="网站"
         note={shell ? '在网站窗口中打开，模型页上可以直接下载到模型库。' : '在新标签页中打开，用浏览器扩展把模型发送到 PiCreation。'}

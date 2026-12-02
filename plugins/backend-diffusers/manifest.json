@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "Diffusers 本地引擎",
+  "description": "在本机用 Diffusers 运行模型生成图片，首次使用时按显卡推荐要下载的引擎和模型。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-diffusers",
   "engines": {
     "@picreation/plugin-api": "^0.6.0"
   },

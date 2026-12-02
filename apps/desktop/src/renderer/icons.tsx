@@ -2,6 +2,7 @@
  * The app's icons: thin round strokes on a 24-unit grid, in the text colour. Drawn here because the app needs a dozen
  * and a dozen paths are shorter than a dependency.
  */
+import type { SectionIcon } from '@picreation/plugin-api'
 import type { MouseEvent, ReactNode } from 'react'
 
 function Icon({ children, size = 18, filled }: { children: ReactNode; size?: number; filled?: boolean }) {
@@ -402,6 +403,36 @@ export const Sweep = () => (
   </Icon>
 )
 
+/** Source code: a pair of angle brackets, for where a plugin's source is. */
+export const Code = () => (
+  <Icon>
+    <path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5" />
+  </Icon>
+)
+
+/** An icon file of a plugin's, by its address on the kernel (`pluginIconUrl`), drawn the size of the app's icons. */
+export const PluginImage = ({ src }: { src: string }) => <img className="plugin-image" src={src} alt="" width={18} height={18} />
+
+/** The icons a plugin's settings section may name (plugin-api's SECTION_ICONS), each the app's own. */
+export const SECTION_ICON: Record<SectionIcon, () => ReactNode> = {
+  download: Download,
+  engine: Engine,
+  eye: Eye,
+  folder: Folder,
+  globe: Globe,
+  layers: Layers,
+  log: Log,
+  models: Models,
+  people: People,
+  plugin: Plugin,
+  queue: Queue,
+  recipe: Recipe,
+  search: Search,
+  settings: Settings,
+  share: Share,
+  spark: Spark,
+}
+
 /** A round button showing only an icon; its name is read out and shown as a tip on hover. */
 export function IconButton({
   label,
@@ -431,6 +462,13 @@ export function IconButton({
     </button>
   )
 }
+
+/** IconButton's look for a link to a page on the web, which the desktop app opens in the browser. */
+export const IconLink = ({ label, href, children }: { label: string; href: string; children: ReactNode }) => (
+  <a className="icon-button small" href={href} target="_blank" rel="noreferrer" aria-label={label} data-tip={label}>
+    {children}
+  </a>
+)
 
 /**
  * The run button for a picture: its word (生成, 再生成一张, 重新生成, 重试) is its name, the icon says first or again.

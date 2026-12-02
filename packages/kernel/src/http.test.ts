@@ -125,7 +125,13 @@ beforeAll(async () => {
     await writeFile(join(plugin, 'secret.js'), 'export const secret = true\n')
     await symlink(join(plugin, 'secret.js'), join(plugin, 'ui', 'linked.js'))
     await symlink(join(dir, 'outside.js'), join(plugin, 'ui', 'escape.js'))
+    // Icons anywhere in the plugin folder, and links that pass a script or a file outside it off as one.
+    await mkdir(join(plugin, 'icons'))
+    await writeFile(join(plugin, 'icons', 'site.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    await symlink(join(plugin, 'secret.js'), join(plugin, 'icons', 'secret.svg'))
+    await symlink(join(dir, 'outside.svg'), join(plugin, 'icons', 'escape.svg'))
   }
+  await writeFile(join(dir, 'outside.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
   await mkdir(join(dir, 'web'))
   await writeFile(join(dir, 'web', 'index.html'), '<!doctype html><title>PiCreation</title>')
   kernel = await createKernel({
@@ -612,11 +618,32 @@ describe('plugin page modules', () => {
     expect(await statusOf(`/plugins/acme.ui-panel/ui/${typeof path === 'string' ? path : path()}`)).toBe(404)
   })
 
+  it('an icon file of a plugin is served with its type, whether or not the plugin has a page module', async () => {
+    await backendReady
+    const res = await fetch(`${base}/plugins/acme.ui-undeclared@0.1.0/icons/icons/site.svg`, { headers: auth })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('image/svg+xml')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  })
+
+  it.each([
+    ['a script', 'secret.js'],
+    ['an HTML page', 'ui/page.html'],
+    ['a parent step', '..%2foutside.svg'],
+    ['a link to a script', 'icons/secret.svg'],
+    ['a link out of the plugin', 'icons/escape.svg'],
+  ])('the icons route serves no other file of the plugin: %s', async (_, path) => {
+    await backendReady
+    expect(await statusOf(`/plugins/acme.ui-panel/icons/${path}`)).toBe(404)
+  })
+
   it('files of disabled plugins are not served', { timeout: 20_000 }, async () => {
     await backendReady
     expect(await statusOf('/plugins/acme.ui-off/ui/index.js')).toBe(200)
+    expect(await statusOf('/plugins/acme.ui-off/icons/icons/site.svg')).toBe(200)
     expect((await call('enablePlugin', 'acme.ui-off', false)).status).toBe(200)
     expect(await statusOf('/plugins/acme.ui-off/ui/index.js')).toBe(404)
+    expect(await statusOf('/plugins/acme.ui-off/icons/icons/site.svg')).toBe(404)
     expect((await infoOf('acme.ui-off'))?.ui).toBeUndefined()
   })
 
