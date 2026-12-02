@@ -855,6 +855,26 @@ describe('Backends', () => {
       expect(check).not.toHaveBeenCalled()
     })
 
+    it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
+      const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
+      backends.catalog('local', null)
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '没有可用的后端能「去除背景」' })
+    })
+
+    it('a run of a model no backend offers fails at once, without waiting, once a backend that never reported has dropped out', async () => {
+      const backends = tasks({ active: [r], cloud: [] }, {})
+      backends.catalog('local', null)
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      // Waiting for the dropped backend would take START_WAIT_MS, past the test's own time limit.
+      await expect(backends.runner(files).generate(job([], { model: 'z' }), hooks)).rejects.toThrow('没有后端提供模型「z」')
+    })
+
     it('a task gives the backend copies of its files in its plugin’s own folder, and moves what it makes into the folder it is given', async () => {
       const dir = await mkdtemp(join(tmpdir(), 'picreation-task-'))
       try {

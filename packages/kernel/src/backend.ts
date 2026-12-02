@@ -1064,7 +1064,7 @@ export class Backends {
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}，但${ready}`
     }
     if (blocked) return blocked
-    if (!this.#calls || !this.#declared.every((d) => this.#catalogs.has(d.id))) return `后端还在启动，还不知道哪个能「${verb}」`
+    if (this.#starting()) return `后端还在启动，还不知道哪个能「${verb}」`
     return `没有可用的后端能「${verb}」`
   }
 
@@ -1092,7 +1092,7 @@ export class Backends {
       const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
       return `「${this.#nameOf(model)}」可以在${names}运行，请先在「运行于」中选一处`
     }
-    if (!this.#calls || !this.#declared.every((d) => this.#reported.has(d.id))) return '后端还在启动'
+    if (this.#starting()) return '后端还在启动'
     return `没有后端提供模型「${model}」`
   }
 
@@ -1134,8 +1134,7 @@ export class Backends {
   async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has reported, the one that offers the model may still be starting.
-    const waiting = () => !found() && !this.#declared.every((d) => this.#catalogs.has(d.id))
-    while ((!this.#calls || waiting()) && Date.now() < deadline && !signal.aborted) {
+    while ((!this.#calls || (!found() && this.#starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)
