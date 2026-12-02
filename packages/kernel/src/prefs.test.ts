@@ -15,11 +15,11 @@ afterEach(async () => {
 
 it('update keeps other preferences and writes the file', async () => {
   const file = join(dir, 'prefs.json')
-  await writeFile(file, JSON.stringify({ backend: 'moss', disabledPlugins: ['a.b'] }))
+  await writeFile(file, JSON.stringify({ lastProject: '/a', disabledPlugins: ['a.b'] }))
   const prefs = new PrefsStore(new Workspace(dir, file))
   await prefs.load()
-  await prefs.update({ backend: 'fake' })
-  const expected = { backend: 'fake', disabledPlugins: ['a.b'] }
+  await prefs.update({ lastProject: '/b' })
+  const expected = { lastProject: '/b', disabledPlugins: ['a.b'] }
   expect(prefs.value).toEqual(expected)
   expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(expected)
 })

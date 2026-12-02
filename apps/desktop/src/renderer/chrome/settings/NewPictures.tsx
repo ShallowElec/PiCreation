@@ -22,12 +22,11 @@ export function NewPictures({ store }: { store: Store }) {
   const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
   const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
-  // One row per backend that offers models, its own first; a cloud backend says so, and what it still needs.
+  // One row per backend that offers models; a cloud backend says so, and what it still needs.
   const groups = backend.backends.flatMap((b) => {
     const models = pictures.filter((m) => m.backend === b.id)
     return models.length ? [{ b, models }] : []
   })
-  groups.sort((x, y) => Number(y.b.id === backend.id) - Number(x.b.id === backend.id))
   return (
     <Group title="默认参数">
       {groups.length ? (

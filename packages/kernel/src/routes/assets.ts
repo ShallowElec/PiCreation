@@ -6,7 +6,7 @@ import { fetchPicture } from '../fetchPicture'
 import type { KernelParts } from '../parts'
 import { Project } from '../project'
 import type { assetsCalls } from '../shared/calls/assets'
-import { ASSET_ID, defaultRecipe } from '../shared/image'
+import { ASSET_ID, defaultRecipe, offersFor } from '../shared/image'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type Handlers } from '../shared/rpc'
 
@@ -33,7 +33,8 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
       const backend = backends.info()
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
       const base = { ...defaultRecipe(settings(), backend), width: fit(width), height: fit(height) }
-      const found = await embeddedRecipe(formats, path, PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? '', base, backend)
+      const type = PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? ''
+      const found = await embeddedRecipe(formats, path, type, base, offersFor(backend, base.model))
       if (!found) return { width, height, recipe: null }
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },

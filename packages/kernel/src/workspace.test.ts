@@ -14,11 +14,13 @@ afterEach(async () => {
 
 describe('Workspace.prefs', () => {
   it('keeps preferences saved before a newer one existed', async () => {
-    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences: { wheel: 'pan', sky: false }, backend: 'moss' }))
-    expect(await new Workspace(dir, join(dir, 'prefs.json')).prefs()).toEqual({
-      preferences: { wheel: 'pan', sky: false },
-      backend: 'moss',
-    })
+    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences: { wheel: 'pan', sky: false } }))
+    expect(await new Workspace(dir, join(dir, 'prefs.json')).prefs()).toEqual({ preferences: { wheel: 'pan', sky: false } })
+  })
+
+  it('ignores the main backend an older version saved, keeping where each model runs', async () => {
+    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ backend: 'moss', runsOn: { xl: 'comfyui' } }))
+    expect(await new Workspace(dir, join(dir, 'prefs.json')).prefs()).toEqual({ runsOn: { xl: 'comfyui' } })
   })
 
   it.each([true, false])('reads a minimap saved as on or off (%s) as auto, keeping the other preferences', async (minimap) => {

@@ -135,26 +135,17 @@ export interface BackendSummary {
 }
 
 /**
- * The home backend, with its state, settings, credentials and library, and the models of every backend: the home
- * one's, then those of each other one that is ready. A model several backends offer is listed once for each, the one
- * it runs on first (`placeOf`).
+ * Every backend, and the models of each that has reported, in the order the plugins declare them; none comes first. A
+ * model several backends offer is listed once for each, the one it runs on first (`placeOf`).
  */
-export interface BackendInfo extends Omit<BackendCatalog, 'models'> {
-  id: string
-  name: string
+export interface BackendInfo {
   models: BackendModel[]
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: Record<string, string>
   backends: BackendSummary[]
-  /** The settings of the plugin the backend comes from. */
-  settings: PluginSetting[]
-  /** The credentials that plugin asks for. */
-  credentials: CredentialInfo[]
-  /** The engines and models it offers to download, when it has any. */
-  library?: LibraryState
   /**
-   * The plugins are still being found, or the home backend has not reported yet: which models can run is not known,
-   * so none offered is no sign that none can.
+   * The plugins are still being found, or a backend has not reported yet: which models can run is not known, so none
+   * offered is no sign that none can.
    */
   starting?: true
 }

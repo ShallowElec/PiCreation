@@ -132,11 +132,8 @@ export interface KernelOptions {
   pluginCatalogKey?: string
   /** The app's version, written into every project saved and shown to the user. */
   version: string
-  /**
-   * The home backend, which the 引擎 section shows, as tests make the demo backend with `fake`; MOSS when left out. The
-   * built-in demo backend is loaded only when this names it.
-   */
-  backend?: string
+  /** Loads the built-in demo backend, which tests make pictures with; no user meets it otherwise. */
+  fakeBackend?: boolean
   /** The built-in agent's models instead of those of the login providers, as tests do with a scripted one. */
   agentModels?(providers: readonly LoginProvider[]): AgentModels
   /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless the shell has a keychain to offer. */
@@ -214,8 +211,7 @@ export interface Kernel extends Api {
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
 const COMPONENT_CHECK_MS = 6 * 60 * 60 * 1000
-/** The demo backend that tests make pictures with, and the built-in plugin that brings it. */
-const FAKE_BACKEND = 'fake'
+/** The built-in plugin that brings the demo backend tests make pictures with. */
 const FAKE_PLUGIN = 'picreation.fake-backend'
 
 /**
@@ -259,8 +255,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
   const backends = new Backends(
-    options.backend ?? 'moss',
-    (plugin) => plugins.settingsOf(plugin),
     (plugin) => plugins.credentialsOf(plugin),
     (info) => {
       emit('backend', info)
@@ -425,7 +419,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dataDir,
     builtIn: options.builtInPlugins,
     // The demo backend paints the same canned pictures whatever is asked: a user who met it would take it for the app.
-    ...(options.backend === FAKE_BACKEND ? {} : { withheld: new Set([FAKE_PLUGIN]) }),
+    ...(options.fakeBackend ? {} : { withheld: new Set([FAKE_PLUGIN]) }),
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
@@ -768,8 +762,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await prefs.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
-  const { runsOn, backend: legacy, projects: folder, lastProject: last } = prefs.value
-  backends.remember(runsOn ?? {}, legacy, (choices) => prefs.update({ runsOn: choices, backend: undefined }))
+  const { runsOn, projects: folder, lastProject: last } = prefs.value
+  backends.remember(runsOn ?? {}, (choices) => prefs.update({ runsOn: choices }))
   if (folder) workspace.projects = folder
   let opened = false
   if (last) {

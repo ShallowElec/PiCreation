@@ -22,21 +22,14 @@ afterEach(() => {
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const sketch = (backend: string) => ({ id: 'sketch', name: 'sketch', backend, tiers: ['high'], capabilities: ['text-to-image'] })
 
-/** `sketch`, offered by the home backend `local` and the platform `cloud`, run where `runsOn` says. */
+/** `sketch`, offered by the backend `local` and the platform `cloud`, run where `runsOn` says. */
 const offering = (runsOn: Record<string, string>) =>
   ({
-    id: 'local',
-    name: '本地',
-    ready: true,
-    capabilities: [],
-    ...offered,
     models: [sketch('local'), sketch('cloud')],
     backends: [
       { id: 'local', name: '本地', plugin: 'p', ready: true, offers: offered },
       { id: 'cloud', name: '云端', plugin: 'q', ready: true, cloud: true, offers: offered },
     ],
-    settings: [],
-    credentials: [],
     runsOn,
   }) as unknown as BackendInfo
 

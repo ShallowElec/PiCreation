@@ -109,14 +109,11 @@ describe('estimated', () => {
 })
 
 describe('Backends', () => {
-  it('shows each backend’s library with that backend, and sends a library call to the one it names, else the home one', async () => {
+  it('shows each backend’s library with that backend, and sends a library call to the one it names', async () => {
     const libraryCall = vi.fn(async () => {})
-    const shown: (LibraryState | undefined)[] = []
     const backends = new Backends(
-      'moss',
-      () => [],
       () => ({ fields: [], values: {} }),
-      (info) => shown.push(info.library),
+      () => undefined,
       requests,
     )
     backends.attach(
@@ -128,11 +125,9 @@ describe('Backends', () => {
     )
     const state: LibraryState = { items: [] }
     backends.library('fake', state)
-    expect(backends.info().library).toBeUndefined()
     expect(backends.info().backends.map((b) => b.library)).toEqual([undefined, state])
     backends.library('moss', state)
-    expect(shown.at(-1)).toBe(state)
-    await backends.libraryCall('download', ['engine:cu13'])
+    await backends.libraryCall('download', ['engine:cu13'], 'moss')
     await backends.libraryCall('download', ['engine:v1'], 'fake')
     expect(libraryCall.mock.calls).toEqual([
       ['moss', 'download', ['engine:cu13']],
@@ -140,11 +135,9 @@ describe('Backends', () => {
     ])
   })
 
-  it('lists the models of every ready backend after the home one’s, and checks a run on the backend whose model it uses', async () => {
+  it('lists the models of every backend in the order they are declared, ready or not, and checks a run on the backend whose model it uses', async () => {
     const check = vi.fn(async () => ({ ok: true }))
     const backends = new Backends(
-      'local',
-      () => [],
       (plugin): PluginCredentials =>
         plugin === 'q' ? { fields: [], values: { apiKey: 'k' } } : { fields: [], values: {}, missing: 'API 密钥' },
       () => undefined,
@@ -176,6 +169,7 @@ describe('Backends', () => {
     expect(info.models.map((m) => [m.id, m.backend, m.capabilities])).toEqual([
       ['m', 'local', ['text-to-image']],
       ['cloud:cloud:c', 'cloud', ['text-to-image']],
+      ['x', 'off', ['text-to-image']],
     ])
     expect(info.backends.map((b) => [b.id, b.cloud, b.missing])).toEqual([
       ['local', undefined, 'API 密钥'],
@@ -186,7 +180,7 @@ describe('Backends', () => {
     expect(check).toHaveBeenCalledWith('cloud', expect.objectContaining({ model: 'c' }), { apiKey: 'k' })
   })
 
-  describe('the models of other backends', () => {
+  describe('the models of every backend', () => {
     const offering = (id: string) => ({
       ready: true,
       models: [{ id, name: id, tiers: ['standard'] }],
@@ -203,28 +197,28 @@ describe('Backends', () => {
     ]
     const make = () =>
       new Backends(
-        'local',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
       )
     const listed = (backends: Backends) => backends.info().models.map((m) => m.id)
 
-    it('are held back until the home backend has reported', () => {
+    it('are listed as each backend reports, none waiting for another, and leave with a backend that drops out', () => {
       const backends = make()
       backends.attach(declared, {} as BackendCalls)
       backends.catalog('cloud', offering('c'))
-      expect(listed(backends)).toEqual([])
+      expect(listed(backends)).toEqual(['c'])
       backends.catalog('local', offering('m'))
       expect(listed(backends)).toEqual(['m', 'c'])
+      backends.catalog('local', null)
+      expect(listed(backends)).toEqual(['c'])
     })
 
     const found = (b: Backends) => b.attach(declared, {} as BackendCalls)
     it.each<[string, (b: Backends) => void, boolean]>([
       ['before the plugins are found', () => undefined, true],
       [
-        'until the home backend has reported, though another has',
+        'until every backend has reported, though one has',
         (b) => {
           found(b)
           b.catalog('cloud', offering('c'))
@@ -232,10 +226,20 @@ describe('Backends', () => {
         true,
       ],
       [
-        'no more once the home backend has reported, even when it dropped out since',
+        'no more once every backend has reported, even one that dropped out since',
         (b) => {
           found(b)
+          b.catalog('cloud', offering('c'))
           b.catalog('local', offering('m'))
+          b.catalog('local', null)
+        },
+        false,
+      ],
+      [
+        'no more once a backend whose plugin failed before it reported dropped out',
+        (b) => {
+          found(b)
+          b.catalog('cloud', offering('c'))
           b.catalog('local', null)
         },
         false,
@@ -245,29 +249,10 @@ describe('Backends', () => {
       arrange(backends)
       expect(backends.info().starting === true).toBe(starting)
     })
-
-    it.each([
-      ['the home backend is not declared', (b: Backends) => b.attach(declared.slice(1), {} as BackendCalls)],
-      [
-        'the home backend reported and then dropped out',
-        (b: Backends) => {
-          b.attach(declared, {} as BackendCalls)
-          b.catalog('local', offering('m'))
-          b.catalog('local', null)
-        },
-      ],
-    ])('are shown when %s', (_, arrange) => {
-      const backends = make()
-      arrange(backends)
-      backends.catalog('cloud', offering('c'))
-      expect(listed(backends)).toEqual(['c'])
-    })
   })
 
   it('gives each model the hash and family the library knows for its file, and each backend its own offers', () => {
     const backends = new Backends(
-      'local',
-      () => [],
       () => ({ fields: [], values: {} }),
       () => undefined,
       requests,
@@ -329,8 +314,6 @@ describe('Backends', () => {
 
   it('says a job is made by the backend owning its model, with its plugin’s version, its engine and the hashes of the files it uses', () => {
     const backends = new Backends(
-      'local',
-      () => [],
       () => ({ fields: [], values: {} }),
       () => undefined,
       requests,
@@ -386,8 +369,6 @@ describe('Backends', () => {
 
   it('names what a job runs with: its files on this machine, or a platform’s model by its id in the 模型库', () => {
     const backends = new Backends(
-      'local',
-      () => [],
       () => ({ fields: [], values: {} }),
       () => undefined,
       requests,
@@ -417,8 +398,6 @@ describe('Backends', () => {
   it('shows a page what a job would send with no path or credential of the kernel’s machine, in the request or the backend’s own form of it', async () => {
     const workflow = 'workflow:/home/me/flows/flux.json'
     const backends = new Backends(
-      'comfy',
-      () => [],
       () => ({ fields: [], values: { apiKey: 'sk-live-123456' } }),
       () => undefined,
       requests,
@@ -461,8 +440,6 @@ describe('Backends', () => {
 
   it('refuses to run until the plugin’s credentials are filled in', async () => {
     const backends = new Backends(
-      'cloud',
-      () => [],
       () => ({ fields: [], values: {}, missing: 'API 密钥' }),
       () => undefined,
       requests,
@@ -496,8 +473,6 @@ describe('Backends', () => {
     ])('under %s starts the update of the build in use %j and shows it as %s', (policy, started, shown) => {
       const libraryCall = vi.fn(async () => {})
       const backends = new Backends(
-        'local',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
@@ -516,8 +491,6 @@ describe('Backends', () => {
       const libraryCall = vi.fn(async () => {})
       let policy: UpdatePolicy = 'notify'
       const backends = new Backends(
-        'local',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
@@ -538,8 +511,6 @@ describe('Backends', () => {
     const setup = (balance: () => Promise<Cost | null>) => {
       let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
       const backends = new Backends(
-        'cloud',
-        () => [],
         () => ({ fields: [], values }),
         () => undefined,
         requests,
@@ -612,17 +583,15 @@ describe('Backends', () => {
       schedulers: [],
       controls: [],
     })
-    /** The home backend `a` and the backend `b`, offering what `offers` says, with `choices` saved. */
+    /** The backends `a` and `b`, offering what `offers` says, with `choices` saved. */
     function places(offers: { a: string[]; b: string[]; bReady?: boolean }, choices: Record<string, string> = {}) {
       const check = vi.fn(async (_backend: string) => ({ ok: true }))
       const backends = new Backends(
-        'a',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
       )
-      backends.remember(choices, undefined, async () => undefined)
+      backends.remember(choices, async () => undefined)
       backends.attach(
         [
           { id: 'a', name: 'A', plugin: 'pa', version: '1.0.0' },
@@ -637,7 +606,7 @@ describe('Backends', () => {
 
     it.each<[string, Parameters<typeof places>, string]>([
       ['its only backend, with no question', [{ a: [], b: ['m'] }], 'b'],
-      ['the backend chosen for it, over the home one', [{ a: ['m'], b: ['m'] }, { m: 'b' }], 'b'],
+      ['the backend chosen for it, over the one declared first', [{ a: ['m'], b: ['m'] }, { m: 'b' }], 'b'],
       [
         'the backend chosen for it, though another is the only one that offers it now',
         [{ a: ['m'], b: [] }, { m: 'b' }],
@@ -663,41 +632,11 @@ describe('Backends', () => {
     it('keeps the backend chosen for a model, and refuses one that does not offer it', async () => {
       const { backends } = places({ a: ['m'], b: ['m'] })
       const save = vi.fn(async () => undefined)
-      backends.remember({}, undefined, save)
+      backends.remember({}, save)
       await backends.runOn('m', 'b')
       expect(save).toHaveBeenCalledWith({ m: 'b' })
       expect(backends.info().runsOn).toEqual({ m: 'b' })
       await expect(backends.runOn('n', 'b')).rejects.toThrow('「B」没有模型「n」')
-    })
-
-    it.each<[string, string, Record<string, string> | undefined]>([
-      [
-        'gives each model the backend once picked for every model when that one is ready, keeping a choice made since',
-        'b',
-        { m: 'b', n: 'a' },
-      ],
-      ['forgets a backend once picked for every model whose plugin is gone', 'gone', { n: 'a' }],
-    ])('%s', (_, legacy, saved) => {
-      const save = vi.fn(async () => undefined)
-      const backends = new Backends(
-        'a',
-        () => [],
-        () => ({ fields: [], values: {} }),
-        () => undefined,
-        requests,
-      )
-      backends.remember({ n: 'a' }, legacy, save)
-      backends.attach(
-        [
-          { id: 'a', name: 'A', plugin: 'pa', version: '1.0.0' },
-          { id: 'b', name: 'B', plugin: 'pb', version: '1.0.0' },
-        ],
-        {} as BackendCalls,
-      )
-      backends.catalog('b', catalogOf(['m', 'n'], false))
-      backends.catalog('b', catalogOf(['m', 'n']))
-      expect(save.mock.calls).toEqual([[saved]])
-      expect(backends.info().runsOn).toEqual(saved)
     })
   })
 
@@ -732,8 +671,6 @@ describe('Backends', () => {
     const fileOf = (backend: string, path: string) => (backend === 'a1111' ? { fileName: path.replace(/^.*\//, '') } : { file: path })
     function three(check = vi.fn(async () => ({ ok: true })), save = vi.fn(async () => {})) {
       const backends = new Backends(
-        'diffusers',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
@@ -743,7 +680,7 @@ describe('Backends', () => {
         { check } as unknown as BackendCalls,
       )
       backends.libraryModels(library)
-      backends.remember({ 'sdxl.safetensors': 'comfyui' }, undefined, save)
+      backends.remember({ 'sdxl.safetensors': 'comfyui' }, save)
       for (const [backend, own] of Object.entries(named))
         backends.catalog(backend, {
           ...empty,
@@ -790,8 +727,6 @@ describe('Backends', () => {
         outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
       }))
       const backends = new Backends(
-        'diffusers',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
@@ -839,7 +774,7 @@ describe('Backends', () => {
   describe('engine tasks', () => {
     /** A model that cuts subjects out, named as its id in capitals. */
     const cut = (id: string): ModelChoice => ({ id, name: id.toUpperCase(), tiers: ['standard'], capabilities: ['remove-background'] })
-    // The recipe's model `r` lives on the home backend and only draws from words.
+    // The recipe's model `r` lives on backend `active` and only draws from words.
     const r: ModelChoice = { id: 'r', name: 'R', tiers: ['high'], capabilities: ['text-to-image'] }
     const call = (overrides: Partial<TaskCall> = {}): TaskCall => ({
       task: 'remove-background',
@@ -859,8 +794,6 @@ describe('Backends', () => {
       keyless?: string,
     ) {
       const backends = new Backends(
-        'active',
-        () => [],
         (plugin) => (plugin === keyless ? { fields: [], values: {}, missing: 'API 密钥' } : { fields: [], values: {} }),
         () => undefined,
         requests,
@@ -966,8 +899,6 @@ describe('Backends', () => {
       controls: ControlChoice[] = [],
     ) {
       const backends = new Backends(
-        'cloud',
-        () => [],
         () => ({ fields: [], values: { apiKey: 'k' } }),
         () => undefined,
         requests,
@@ -1163,8 +1094,6 @@ describe('the errors of a provider an agent wrote', () => {
   ])('count towards a repair: %s', async (_, outcomes, generated, failing) => {
     const health = new ProviderHealth(() => {})
     const backends = new Backends(
-      'pix',
-      () => [],
       () => ({ fields: [], values: { apiKey: KEY } }),
       () => {},
       requests,

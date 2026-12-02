@@ -32,18 +32,15 @@ const picture = (model: string): ImageParams => {
   return p
 }
 
-/** The home backend, with only what a step's check reads of it and its downloads. */
+/** The one backend, with only what a step's check reads of it and its downloads. */
 const backend = (
   change: { ready?: boolean; missing?: string; downloading?: number; runsOn?: Record<string, string> } = {},
 ): BackendInfo => {
   const { ready = true, missing, downloading = 0, runsOn = {} } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
   return {
-    id: 'moss',
-    ready,
     models: ready ? [{ id: 'm', backend: 'moss' }] : [],
-    backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, ...(missing ? { missing } : {}) }],
-    library,
+    backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(missing ? { missing } : {}) }],
     runsOn,
   } as unknown as BackendInfo
 }
@@ -155,10 +152,10 @@ const removal = {
   data: { name: '去背景', needs: ['remove-background'] },
 } as unknown as Contribution<'editSteps'>
 
-/** Backends `fal` and `local`, with model `m` of `fal` able to do `task`; `ready` is whether the active one is. */
-const offering = (task: string, fal: { missing?: string } = {}, ready = true): Pick<BackendInfo, 'ready' | 'models' | 'backends'> =>
+/** Backends `fal` and `local`, with model `m` of `fal` able to do `task`; `starting` while one has not reported yet. */
+const offering = (task: string, fal: { missing?: string } = {}, starting = false): Pick<BackendInfo, 'starting' | 'models' | 'backends'> =>
   ({
-    ready,
+    ...(starting ? { starting } : {}),
     models: [
       { id: 'm', backend: 'fal', capabilities: [task] },
       { id: 'sd', backend: 'local', capabilities: ['text-to-image', 'inpaint'] },
@@ -167,7 +164,7 @@ const offering = (task: string, fal: { missing?: string } = {}, ready = true): P
       { id: 'fal', name: 'fal', ready: true, ...fal },
       { id: 'local', name: '本机', ready: true },
     ],
-  }) as unknown as Pick<BackendInfo, 'ready' | 'models' | 'backends'>
+  }) as unknown as Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 it.each([
   ['no backend offers it', offering('segment'), '没有可用的后端能「去除背景」'],
@@ -180,8 +177,8 @@ it.each([
   expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)
 })
 
-it('no step is marked unavailable while the active backend is still starting', () => {
-  expect(availability([removal], offering('segment', {}, false)).size).toBe(0)
+it('no step is marked unavailable while a backend is still starting', () => {
+  expect(availability([removal], offering('segment', {}, true)).size).toBe(0)
 })
 
 it('a step whose tasks a ready backend offers, or that needs none, is available', () => {

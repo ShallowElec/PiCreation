@@ -437,7 +437,7 @@ function Refreshed({ library, backend }: { library: LibraryState; backend: strin
 }
 
 /** The engine's node packs: those installed, and those its workflows need, to install. */
-export function NodePacks({ library, backend }: { library: LibraryState; backend?: string }) {
+export function NodePacks({ library, backend }: { library: LibraryState; backend: string }) {
   const packs = library.items.filter((i) => i.kind === 'node')
   if (!packs.length) return null
   return (

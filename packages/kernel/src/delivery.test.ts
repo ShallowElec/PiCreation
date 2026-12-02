@@ -26,12 +26,12 @@ beforeAll(async () => {
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
     version: '1.0.0',
-    backend: 'fake',
+    fakeBackend: true,
   })
   const formats = new Promise<void>((resolve) =>
     kernel.on('plugins', ({ plugins }) => plugins.some((p) => p.id === 'picreation.formats-basic' && p.state === 'active') && resolve()),
   )
-  const ready = new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.ready && resolve(b)))
+  const ready = new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
   ;[backend] = await Promise.all([ready, formats])
 })
 

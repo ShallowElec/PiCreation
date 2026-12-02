@@ -9,7 +9,7 @@
 import type { NodeRecord } from '@picreation/core'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
 import { recipeFromFields } from '../embedded'
-import { nameFromPrompt, nodeRect, readImage, type ImageParams, type Offering, type Recipe } from '../shared/image'
+import { nameFromPrompt, nodeRect, offersFor, readImage, type ImageParams, type Offering, type Recipe } from '../shared/image'
 import { autoV2 } from '../shared/models'
 import { applyRefs } from '../shared/refs'
 import { KernelError } from '../shared/rpc'
@@ -56,7 +56,7 @@ const refOf = ({ kind, name, sha256, autov2, weight }: KitResource): ModelRef =>
 
 /** The example's recipe built on `base`, with each of `resources` that a choice here answers to put in place. */
 export function exampleRecipe(example: KitExample, resources: KitResource[], base: Recipe, info: Offering, models: ModelEntry[]): Recipe {
-  return applyRefs(recipeFromFields(example.fields, resources.map(refOf), base, info), info, models)
+  return applyRefs(recipeFromFields(example.fields, resources.map(refOf), base, offersFor(info, base.model)), info, models)
 }
 
 /**

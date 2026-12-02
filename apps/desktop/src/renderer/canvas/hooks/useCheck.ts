@@ -42,8 +42,6 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         recipe,
         others,
         inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
-        backend.id,
-        backend.ready,
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
       ])
     : ''

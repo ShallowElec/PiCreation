@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readFrame } from '@picreation/kernel/shared/frame'
-import { money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { anyCanRun, money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import { tidyMoves } from '@picreation/kernel/shared/tidy'
@@ -101,7 +101,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair || p.update))
   const starTip = asking ? '菜单：有询问等待回答' : repair ? '菜单：有插件需要处理' : '菜单'
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
-  const backend = useStore(store, (s) => s.backend)
+  // While the backends are starting none is known to be unable to run.
+  const noBackend = useStore(store, (s) => !s.backend.starting && !anyCanRun(s.backend))
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })
@@ -229,11 +230,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ...(stalled ? { bad: true } : {}),
     },
     engines: {
-      label: backend.ready ? PLACE_NAMES.engines : `${PLACE_NAMES.engines}：${backend.problem ?? '不可用'}`,
+      label: noBackend ? `${PLACE_NAMES.engines}：没有可用的引擎或平台` : PLACE_NAMES.engines,
       icon: <icon.Engine />,
       onClick: () => again('engines'),
       on: place === 'engines',
-      ...(backend.ready ? {} : { mark: '!' }),
+      ...(noBackend ? { mark: '!' } : {}),
     },
     plugins: {
       label: repair ? `${PLACE_NAMES.plugins}：有插件需要处理` : PLACE_NAMES.plugins,

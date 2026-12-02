@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
 import type { BackendInfo } from './api'
 import {
+  anyCanRun,
   connectBlocker,
   fitRecipe,
   freshness,
@@ -180,12 +181,9 @@ const localOffers = {
 }
 const cloudOffers = { vaes: [], loras: [], samplers: ['flow'], schedulers: [], controls: [] }
 const two: Parameters<typeof fitRecipe>[1] = {
-  id: 'local',
-  capabilities: ['text-to-image'],
-  ...localOffers,
   models: [
     { id: 'xl', name: 'xl', tiers: ['high'], capabilities: ['text-to-image', 'image-to-image', 'control'], backend: 'local', ...sdxl },
-    { id: 'flux', name: 'flux', tiers: ['high'], backend: 'local', family: 'flux' },
+    { id: 'flux', name: 'flux', tiers: ['high'], capabilities: ['text-to-image'], backend: 'local', family: 'flux' },
     { id: 'cloud', name: 'cloud', tiers: ['high'], capabilities: ['text-to-image', 'control'], backend: 'cloud' },
   ],
   backends: [
@@ -275,8 +273,6 @@ describe('modelBlocker', () => {
 describe('offersFor', () => {
   const offers = (sampler: string) => ({ vaes: [], loras: [], samplers: [sampler], schedulers: [], controls: [] })
   const info = {
-    id: 'local',
-    ...offers('active'),
     models: [
       { id: 'both', backend: 'local' },
       { id: 'cloud-only', backend: 'cloud' },
@@ -289,11 +285,22 @@ describe('offersFor', () => {
   } as unknown as BackendInfo
 
   it.each([
-    ['the active backend’s for a model it runs', 'both', 'euler'],
-    ['another backend’s for a model only it runs', 'cloud-only', 'cloud-sampler'],
-    ['the active backend’s for a model no backend offers', 'gone', 'euler'],
-  ])('are %s', (_, model, sampler) => {
-    expect(offersFor(info, model).samplers).toEqual([sampler])
+    ['the first listed backend’s for a model several offer', 'both', ['euler']],
+    ['another backend’s for a model only it runs', 'cloud-only', ['cloud-sampler']],
+    ['none for a model no backend offers', 'gone', []],
+  ])('are %s', (_, model, samplers) => {
+    expect(offersFor(info, model).samplers).toEqual(samplers)
+  })
+})
+
+describe('anyCanRun', () => {
+  const b = (id: string, ready: boolean, missing?: string) => ({ id, ready, ...(missing ? { missing } : {}) })
+  it.each([
+    ['a platform with its key, though no engine on this machine is', [b('moss', false), b('cloud', true)], true],
+    ['an engine on this machine', [b('moss', true), b('cloud', true, 'API 密钥')], true],
+    ['no backend that is ready and has its credentials', [b('moss', false), b('cloud', true, 'API 密钥')], false],
+  ])('says some backend can run with %s', (_, backends, can) => {
+    expect(anyCanRun({ backends } as unknown as Pick<BackendInfo, 'backends'>)).toBe(can)
   })
 })
 

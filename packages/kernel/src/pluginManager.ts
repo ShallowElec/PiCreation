@@ -892,7 +892,6 @@ export class PluginManager {
     host?.settings(values)
     // The pages show a plugin's settings from its info, so they hear of the new value as they do of a saved credential.
     this.#o.changed(this.info())
-    this.#o.backends.refresh()
   }
 
   async saveCredential(plugin: string, key: string, value: string): Promise<void> {

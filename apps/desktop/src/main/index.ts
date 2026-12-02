@@ -126,7 +126,6 @@ async function startKernel(token: string): Promise<number> {
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
-  const backend = process.env['PICREATION_BACKEND']
   const args = [
     ...['--host', '127.0.0.1'],
     // In development the dev server forwards the kernel's routes to a fixed port; see electron.vite.config.ts.
@@ -145,8 +144,9 @@ async function startKernel(token: string): Promise<number> {
     ...(process.env['PICREATION_PLUGIN_CATALOG'] ? ['--plugin-catalog', process.env['PICREATION_PLUGIN_CATALOG']] : []),
     // and check it with their own key.
     ...(process.env['PICREATION_PLUGIN_CATALOG_KEY'] ? ['--plugin-catalog-key', process.env['PICREATION_PLUGIN_CATALOG_KEY']] : []),
-    ...(backend ? ['--backend', backend] : []),
-    // Tests run the agent on a scripted model, as they run pictures on the fake backend.
+    // Tests make pictures on the demo backend,
+    ...(process.env['PICREATION_FAKE_BACKEND'] === '1' ? ['--fake-backend'] : []),
+    // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...['--app-version', app.getVersion()],
   ]

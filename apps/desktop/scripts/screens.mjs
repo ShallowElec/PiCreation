@@ -57,8 +57,8 @@ async function link(window, from, to, at, role) {
 /** Clicks empty canvas, so the canvas has the keys and nothing is selected. */
 const clearSelection = (window) => window.mouse.click(40, HEIGHT / 2)
 
-// The demo backend keeps no library, so it never shows the first-run constellation; MOSS does.
-await desktop({ PICREATION_BACKEND: 'moss' }, async (window) => {
+// Without the demo backend nothing here can make a picture yet, so the first-run constellation shows.
+await desktop({ PICREATION_FAKE_BACKEND: '' }, async (window) => {
   await window.getByRole('region', { name: '开始使用' }).waitFor()
   await shot(window, 'onboarding')
 })

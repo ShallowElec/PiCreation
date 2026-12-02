@@ -24,7 +24,7 @@ body:
     id: packaged
     attributes:
       label: 安装包
-      description: 用最近一次 nightly.yml 或 release.yml 运行产出的安装包。用 `PICREATION_BACKEND=fake` 启动即使用演示后端。
+      description: 用最近一次 nightly.yml 或 release.yml 运行产出的安装包。用 `PICREATION_FAKE_BACKEND=1` 启动即使用演示后端。
       options:
         - label: Windows：安装后能打开，用演示后端生成一张图，能正常退出
         - label: macOS：安装后能打开，用演示后端生成一张图，能正常退出
