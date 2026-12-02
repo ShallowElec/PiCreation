@@ -90,14 +90,7 @@ const model = (id: string, backend: string, capabilities: string[]): BackendMode
 })
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const info: BackendInfo = {
-  id: 'moss',
   runsOn: {},
-  name: 'MOSS',
-  ready: true,
-  capabilities: [],
-  ...offers,
-  settings: [],
-  credentials: [],
   models: [model('moss-image-sft', 'moss', ['text-to-image', 'image-to-image']), model('nano', 'cloudy', ['text-to-image', 'inpaint'])],
   backends: [
     { id: 'moss', name: 'MOSS', plugin: 'moss', ready: true, offers },

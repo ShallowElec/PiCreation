@@ -1,6 +1,5 @@
 import type { ModelEntry } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { nothing } from './backend'
 import { libraryModels, type Holdings } from './modelQuery'
 import type { BackendInfo, BackendModel } from './shared/api'
 
@@ -41,14 +40,9 @@ const holdings: Holdings = {
   entries: [lora],
   about: () => ({}),
   info: {
-    ...nothing(''),
-    id: 'keyed',
-    name: 'keyed',
     models: [offered('keyed', 'clip-maker'), offered('keyless', 'other-maker')],
     runsOn: {},
     backends: [backend('keyed'), backend('keyless', 'API Key')],
-    settings: [],
-    credentials: [],
   },
   libraries: [],
   incoming: [{ path: '/data/models/new.safetensors', name: 'New', kind: 'lora', bytes: 4, size: 8 }],

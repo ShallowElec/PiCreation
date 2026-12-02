@@ -133,7 +133,7 @@ export async function start(home = newHome(), env: Record<string, string> = {}) 
       ...base,
       PICREATION_HOME: home,
       PICREATION_MOCK_STEP_MS: '0',
-      PICREATION_BACKEND: 'fake',
+      PICREATION_FAKE_BACKEND: '1',
       PICREATION_PLUGIN_CATALOG: catalogIn(home),
       ...env,
     },
@@ -154,7 +154,7 @@ export function startKernel(home: string, args: string[] = []): Promise<{ kernel
     [
       join(workspace, 'packages/kernel/dist/cli.js'),
       ...['--data', join(home, 'user-data'), '--projects', join(home, 'projects')],
-      ...['--web', join(workspace, 'apps/desktop/out/renderer'), '--builtin-plugins', join(workspace, 'plugins'), '--backend', 'fake'],
+      ...['--web', join(workspace, 'apps/desktop/out/renderer'), '--builtin-plugins', join(workspace, 'plugins'), '--fake-backend'],
       ...['--plugin-catalog', catalogIn(home)],
       ...args,
     ],

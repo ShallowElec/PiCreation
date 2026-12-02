@@ -93,7 +93,8 @@ export type KernelMessage =
 /** host → kernel. `activating` comes before the plugin's other messages. */
 export type HostMessage =
   | { type: 'status'; state: 'activating' }
-  | { type: 'status'; state: 'activated' }
+  /** `unregistered`: the declared backends the plugin had not registered by the end of its activation. */
+  | { type: 'status'; state: 'activated'; unregistered: string[] }
   | { type: 'status'; state: 'failed'; reason: string }
   | { type: 'log'; level: LogLevel; message: string }
   | { type: 'progress'; call: number; kind: ProgressKind; value: unknown }

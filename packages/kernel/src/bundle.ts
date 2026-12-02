@@ -18,7 +18,7 @@ import { extract } from './extract'
 import { LEDGER } from './ledger'
 import { FORMAT, type RawProject } from './formats'
 import { parseProjectFile } from './project'
-import type { BackendInfo, Contribution, NeededModel } from './shared/api'
+import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { ASSET_ID, offersFor, readImage } from './shared/image'
 import { autoV2, entryFor } from './shared/models'
@@ -100,8 +100,8 @@ function refsOf(document: ProjectDocument): Ref[] {
 /** Whether this machine has `model`: a file of its hash in the library, or, when its hash is not known, a backend offering it. */
 export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256'>, info: BackendInfo, library: ModelEntry[]): boolean {
   if (model.sha256) return library.some((e) => e.sha256 === model.sha256)
-  const offers = [info, ...info.backends.map((b) => b.offers)]
-  return info.models.some((m) => m.id === model.ref) || offers.some((o) => [...o.loras, ...o.vaes].some((c) => c.id === model.ref))
+  const offered = (o: Offers) => [...o.loras, ...o.vaes].some((c) => c.id === model.ref)
+  return info.models.some((m) => m.id === model.ref) || info.backends.some((b) => offered(b.offers))
 }
 
 /** What the document's recipes need, told from the backends' choices and the model library's entries for their files. */

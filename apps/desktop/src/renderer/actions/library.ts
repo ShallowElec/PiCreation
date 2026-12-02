@@ -6,18 +6,14 @@ import { api } from '../bridge'
 import { pickPath, pickPaths } from '../shell'
 import { failed } from './commands'
 
-/**
- * What the user can do in a backend's library, the home backend's when none is named; its state comes with the backend
- * (`state.backend.backends[].library`).
- */
-const libraryCall = (method: LibraryMethod, args: string[], backend: string | undefined) =>
-  api.libraryCall(method, args, backend).catch(failed)
+/** What the user can do in a backend's library; its state comes with the backend (`state.backend.backends[].library`). */
+const libraryCall = (method: LibraryMethod, args: string[], backend: string) => api.libraryCall(method, args, backend).catch(failed)
 export const library = {
-  download: (id: string, backend?: string) => libraryCall('download', [id], backend),
-  cancel: (id: string, backend?: string) => libraryCall('cancel', [id], backend),
-  remove: (id: string, backend?: string) => libraryCall('remove', [id], backend),
-  use: (id: string, backend?: string) => libraryCall('use', [id], backend),
-  refresh: (backend?: string) => libraryCall('refresh', [], backend),
+  download: (id: string, backend: string) => libraryCall('download', [id], backend),
+  cancel: (id: string, backend: string) => libraryCall('cancel', [id], backend),
+  remove: (id: string, backend: string) => libraryCall('remove', [id], backend),
+  use: (id: string, backend: string) => libraryCall('use', [id], backend),
+  refresh: (backend: string) => libraryCall('refresh', [], backend),
 }
 
 /** The app's model library (`state.models`), and the 模型库 searched whole. `importPaths` asks for the files or folders first. */

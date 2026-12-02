@@ -927,7 +927,6 @@ describe('Session.fillRefs', () => {
   const choice = (id: string, name: string) => ({ id, name, file: `/models/${name}.safetensors` })
   /** What the backend offers: model `other` while it is `up`, and the downloaded files once they have `landed`. */
   const offering = (landed: boolean, up = true): Offering => ({
-    id: 'local',
     capabilities: ['text-to-image'],
     ...none,
     models: [

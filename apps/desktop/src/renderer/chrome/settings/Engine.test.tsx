@@ -27,7 +27,7 @@ const LIBRARY: LibraryState = {
 }
 
 it('groups the node packs under 节点包, to install or remove, without the engines', () => {
-  const html = renderToStaticMarkup(<NodePacks library={LIBRARY} />)
+  const html = renderToStaticMarkup(<NodePacks library={LIBRARY} backend="comfyui" />)
   expect(html).toContain('<h3>节点包</h3>')
   expect([...html.matchAll(/class="library-name">([^<]+)/g)].map((m) => m[1])).toEqual(['comfyui-kjnodes', 'ComfyUI-VideoHelperSuite'])
   expect([...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1])).toEqual(['删除', '安装'])

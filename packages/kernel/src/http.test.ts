@@ -139,10 +139,10 @@ beforeAll(async () => {
     // Built in, so there is a plugin that cannot be removed.
     builtInPlugins: join(dir, 'plugins'),
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
     token: TOKEN,
   })
-  backendReady = new Promise((resolve) => kernel.on('backend', (backend) => backend.ready && resolve(backend)))
+  backendReady = new Promise((resolve) => kernel.on('backend', (backend) => backend.backends.some((b) => b.ready) && resolve(backend)))
   server = await serve(kernel, { host: '127.0.0.1', port: 0, adminSecret: ADMIN, webRoot: join(dir, 'web') })
   base = `http://127.0.0.1:${server.port}`
 })

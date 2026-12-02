@@ -22,7 +22,7 @@ import type {
 } from '@picreation/plugin-api'
 import { capabilityLines } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendCalls, Backends, DeclaredBackend, PluginCredentials } from './backend'
+import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
 import type { Components } from './components'
 import type { Gpu } from './gpu/probe'
 import type { Contributions } from './contributions'
@@ -633,6 +633,8 @@ export class PluginManager {
       }
       this.#hosts.set(id, new PluginHost(plugin, name, this.#events, { mode, flags }))
     }
+    // The backends of a plugin with no code to run never report, and the app would wait for them for ever.
+    for (const { id, plugin } of this.#declared) if (!wanted.has(plugin)) backends.catalog(id, nothing('插件没有可运行的代码'))
     backends.attach(this.#declared, this.#calls)
     this.#o.changed(this.info())
   }
@@ -892,7 +894,6 @@ export class PluginManager {
     host?.settings(values)
     // The pages show a plugin's settings from its info, so they hear of the new value as they do of a saved credential.
     this.#o.changed(this.info())
-    this.#o.backends.refresh()
   }
 
   async saveCredential(plugin: string, key: string, value: string): Promise<void> {

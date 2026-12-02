@@ -411,6 +411,11 @@ export class PluginHost {
         if (message.state === 'activating') this.#setStatus({ state: 'starting' })
         else if (message.state === 'activated') {
           this.#events.log('kernel', 'info', `activated plugin ${id}`)
+          // A backend not registered by now may never report; saying so ends the wait for it, and registering it later
+          // reports over this. Only the plugin's own count, as its process says what it likes.
+          const unregistered: unknown = message.unregistered
+          const silent = Array.isArray(unregistered) ? this.#plugin.backends.filter((b) => unregistered.includes(b)) : []
+          for (const backend of silent) this.#events.catalog(backend, nothing('插件没有注册这个后端'))
           this.#setStatus({ state: 'active' })
         } else {
           this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${message.reason}`)

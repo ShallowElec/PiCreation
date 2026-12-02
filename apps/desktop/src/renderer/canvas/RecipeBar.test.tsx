@@ -21,17 +21,10 @@ vi.hoisted(() => {
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: ['high'], capabilities: ['text-to-image'] })
 
-/** The active backend `local` before it has reported, which offers nothing yet. */
+/** The backend `local` before it has reported, which offers nothing yet. */
 const starting = {
-  id: 'local',
-  name: '本地',
-  ready: false,
-  capabilities: [],
-  ...offered,
   models: [],
   backends: [{ id: 'local', name: '本地', plugin: 'p', ready: false, offers: offered }],
-  settings: [],
-  credentials: [],
   runsOn: {},
   starting: true,
 } as unknown as BackendInfo
@@ -41,7 +34,6 @@ const reported = (ready: boolean) =>
   ({
     ...starting,
     starting: undefined,
-    ready,
     models: [...(ready ? [model('sketch', 'local')] : []), model('cloud-a', 'cloud')],
     backends: [
       { id: 'local', name: '本地', plugin: 'p', ready, offers: offered },

@@ -24,7 +24,7 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
     proxyChanged,
   })
   try {
@@ -54,7 +54,7 @@ it.each([
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
     mcpLaunch: () => launch,
   })
   try {
@@ -67,10 +67,9 @@ it.each([
 })
 
 it.each([
-  ['no backend is named', {}, false],
-  ['another backend is named', { backend: 'moss' }, false],
-  ['it is named', { backend: 'fake' }, true],
-])('comes with the demo backend only when it is named to use: %s', async (_, named, loaded) => {
+  ['it is not asked for', {}, false],
+  ['it is asked for', { fakeBackend: true }, true],
+])('comes with the demo backend only when %s', async (_, named, loaded) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   await mkdir(join(dir, 'plugins'))
   await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
@@ -90,9 +89,91 @@ it.each([
   }
 })
 
+it('has no main backend: a backend named moss that has not reported holds back no other, and a run goes where its model is', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  /** A plugin of backend `id`, which registers it with `register` as the body of its activate. */
+  const plugin = async (id: string, register: string) => {
+    const manifest = {
+      schemaVersion: 2,
+      id: `test.${id}`,
+      version: '0.1.0',
+      name: id,
+      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+      host: 'host.mjs',
+      contributes: { backends: [{ id, name: id }] },
+    }
+    await mkdir(join(dir, 'plugins', id), { recursive: true })
+    await writeFile(join(dir, 'plugins', id, 'manifest.json'), JSON.stringify(manifest))
+    await writeFile(join(dir, 'plugins', id, 'host.mjs'), `export function activate(context) { ${register} }`)
+  }
+  await plugin('moss', '')
+  await plugin(
+    'cloud',
+    `context.backends.register({
+      id: 'cloud',
+      catalog: () => ({ ready: true, cloud: true, models: [{ id: 'c', name: 'C', tiers: ['high'] }], capabilities: ['text-to-image'],
+        vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+      onCatalog: () => () => {},
+      check: async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } }),
+      generate: async () => { throw new Error('不出图') },
+    })`,
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    const offered = new Promise<void>((resolve) => kernel.on('backend', (info) => info.models.length > 0 && !info.starting && resolve()))
+    await offered
+    const { backend } = await kernel.session()
+    expect(backend.models.map((m) => [m.id, m.backend])).toEqual([['cloud:cloud:c', 'cloud']])
+    expect(backend.backends.find((b) => b.id === 'moss')?.problem).toBe('插件没有注册这个后端')
+    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    expect(await kernel.check((outcome.result as { id: string }).id)).toEqual({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('is not starting for ever when a plugin declares a backend but has no code to run it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.disk',
+    version: '0.1.0',
+    name: 'disk',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    contributes: { backends: [{ id: 'disk', name: 'disk' }] },
+  }
+  await mkdir(join(dir, 'plugins', 'disk'), { recursive: true })
+  await writeFile(join(dir, 'plugins', 'disk', 'manifest.json'), JSON.stringify(manifest))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    // The plugins may have been found before the kernel was handed over, with nothing more to tell.
+    const settled = new Promise<void>((resolve) => kernel.on('backend', (info) => !info.starting && resolve()))
+    if ((await kernel.session()).backend.starting) await settled
+    const { backend } = await kernel.session()
+    expect(backend.backends.map((b) => [b.id, b.problem])).toEqual([['disk', '插件没有可运行的代码']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('keeps the agent preferences saved, and refuses a prompt while no provider is logged in', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' }
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true }
   const agent = {
     provider: 'anthropic',
     model: 'claude-opus-5-5',
@@ -117,7 +198,7 @@ it('keeps the agent preferences saved, and refuses a prompt while no provider is
 
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const close = vi.spyOn(Session.prototype, 'close')
     await Promise.all([kernel.openProject(join(dir, 'a')), kernel.openProject(join(dir, 'b'))])
@@ -131,7 +212,7 @@ it('closes a different session for each of two project switches that overlap', a
 
 it('reads the ledger of the project it opens only once the session before has closed', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const order: string[] = []
     const { close } = Session.prototype
@@ -172,7 +253,7 @@ it('classifies models by the families an enabled plugin declares', async () => {
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
   })
   try {
     const named = await new Promise<ModelEntry>((resolve) =>
@@ -208,7 +289,7 @@ it('offers the tool folders an enabled plugin declares', async () => {
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
   })
   try {
     const offered = await new Promise<FoundFolder>((resolve) =>
@@ -249,7 +330,7 @@ async function withEnvs(test: (kernel: Kernel, data: string) => Promise<void>, p
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     version: '1.2.3',
-    backend: 'fake',
+    fakeBackend: true,
   })
   try {
     await test(kernel, join(dir, 'data'))
@@ -289,7 +370,7 @@ it('deletes the Python environments of a plugin it uninstalls', () =>
 it('records the app versions it ran as with their project format', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const start = (version: string) =>
-    createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version, backend: 'fake' })
+    createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version, fakeBackend: true })
   try {
     const first = await start('1.0.0')
     expect(await first.installs()).toBeNull()
@@ -307,7 +388,7 @@ it('records the app versions it ran as with their project format', async () => {
 
 it('closes the open project it takes down, so a later change cannot save it in the newer format again', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
   try {
     let taken: { dir: string }[] = []
@@ -328,7 +409,7 @@ it('closes the open project it takes down, so a later change cannot save it in t
 
 it('renames a project that is not open in its own file, and leaves the open one as it is', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const first = (await kernel.session()).project.dir
     await kernel.newProject()
@@ -347,7 +428,7 @@ it.each<[string, (kernel: Kernel, dir: string) => Promise<unknown>]>([
   ['exporting', (kernel, dir) => kernel.exportProject({ folder: dir, dir })],
 ])('refuses %s a folder that holds no project, and makes none there', async (_, call) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const empty = join(dir, 'empty')
     await mkdir(empty)
@@ -364,7 +445,7 @@ describe('unused files', () => {
   let kernel: Kernel
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', backend: 'fake' })
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   })
   afterEach(async () => {
     await kernel.close()
@@ -474,7 +555,6 @@ describe('a picture waiting on the models it names', () => {
       projectsDir: join(dir, 'projects'),
       pluginDirs: [join(dir, 'plugins')],
       version: '1.2.3',
-      backend: 'lands',
     })
     await new Promise<void>((resolve) =>
       kernel.on('plugins', ({ plugins }) => {
@@ -585,7 +665,7 @@ describe('a plugin command', () => {
       projectsDir: join(dir, 'projects'),
       pluginDirs: [join(dir, 'plugins')],
       version: '1.2.3',
-      backend: 'fake',
+      fakeBackend: true,
     })
     await notesRunning(kernel)
     return kernel

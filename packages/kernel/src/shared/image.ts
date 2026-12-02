@@ -7,7 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendInfo, Offers } from './api'
+import type { BackendInfo, BackendSummary, Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 
 export const IMAGE = 'image'
@@ -45,18 +45,21 @@ const makers: Record<MediaKind, Capability[]> = {
   audio: ['text-to-audio'],
 }
 
-type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'>
-
 /**
  * What a recipe is fitted to and checked against: one backend's catalog, or the page's view of them all (`BackendInfo`),
- * which also says which backend runs each model and what each backend offers.
+ * where each model says the backend it is listed for and what it can do, and each backend what it offers.
  */
-export type Offering = Pick<BackendCatalog, 'capabilities'> &
-  Offers & { id?: string; models: (ModelChoice & { backend?: string })[]; backends?: { id: string; offers: Offers }[] }
+export type Offering = (Pick<BackendCatalog, 'capabilities'> & Offers & { models: (ModelChoice & { backend?: string })[] }) | AllOffered
 
-/** What a model can do: its own capabilities, or the backend's. */
+/** Every backend's models, each with the backend it is listed for and what it can do, and what each backend offers. */
+type AllOffered = { models: (ModelChoice & { backend: string; capabilities: Capability[] })[]; backends: { id: string; offers: Offers }[] }
+
+/** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
+type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered
+
+/** What a model can do: its own capabilities, or its backend's. */
 export const capabilitiesOf = (catalog: Catalog, model: string): Capability[] =>
-  catalog.models.find((m) => m.id === model)?.capabilities ?? catalog.capabilities
+  catalog.models.find((m) => m.id === model)?.capabilities ?? ('capabilities' in catalog ? catalog.capabilities : [])
 
 /** Whether a model can make `output`. */
 export const canMake = (catalog: Catalog, model: string, output: MediaKind): boolean =>
@@ -364,7 +367,7 @@ export function connectBlocker(
  */
 export function defaultRecipe(
   settings: Pick<Recipe, 'model' | 'tier' | 'width' | 'height' | 'count'>,
-  backend: Pick<BackendCatalog, 'models' | 'capabilities' | 'samplers' | 'schedulers' | 'controls'>,
+  backend: Pick<BackendCatalog, 'models' | 'capabilities' | 'samplers' | 'schedulers' | 'controls'> | AllOffered,
   prompt = '',
 ): Recipe {
   const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
@@ -373,6 +376,7 @@ export function defaultRecipe(
   const tiers = model?.tiers ?? []
   const tier = tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? settings.tier)
   const pick = (options: string[], wanted: string) => (options.includes(wanted) ? wanted : (options[0] ?? wanted))
+  const offers = 'backends' in backend ? offersFor(backend, model?.id ?? '') : backend
   return {
     output: 'image',
     prompt,
@@ -381,8 +385,8 @@ export function defaultRecipe(
     tier,
     vae: '',
     loras: [],
-    sampler: pick(backend.samplers, 'euler'),
-    scheduler: pick(backend.schedulers, 'moss'),
+    sampler: pick(offers.samplers, 'euler'),
+    scheduler: pick(offers.schedulers, 'moss'),
     steps: 30,
     cfg: 3,
     shift: 5,
@@ -393,14 +397,20 @@ export function defaultRecipe(
     duration: 5,
     fps: 24,
     strength: 0.6,
-    control: { adapter: '', kind: backend.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
+    control: { adapter: '', kind: offers.controls[0]?.kinds[0] ?? 'depth', strength: 1, start: 0, end: 1 },
     refs: [],
   }
 }
 
-/** The models of `info` that can run now: the backend that runs each is ready and has every credential it needs. */
+/** Whether a backend can run now: it is ready and has every credential it needs. */
+const canRun = (b: Pick<BackendSummary, 'ready' | 'missing'>): boolean => b.ready && !b.missing
+
+/** The models of `info` that can run now: the backend that runs each can. */
 export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>
-  info.models.filter((m) => info.backends.some((b) => b.id === m.backend && b.ready && !b.missing))
+  info.models.filter((m) => info.backends.some((b) => b.id === m.backend && canRun(b)))
+
+/** Whether any backend can run now, a platform with its key as much as an engine on this machine. */
+export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.backends.some(canRun)
 
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
@@ -487,13 +497,16 @@ export function fitRecipe(recipe: Recipe, catalog: Offering): Recipe {
 
 /**
  * The VAEs, LoRAs, samplers, schedulers and control adapters a recipe of `model` picks from: those of the backend that
- * runs it, as the kernel picks that backend, else the active one's.
+ * runs it, as the kernel picks that backend; none when no backend offers the model.
  */
 export function offersFor(info: Offering, model: string): Offers {
+  if (!('backends' in info)) {
+    const { vaes, loras, samplers, schedulers, controls } = info
+    return { vaes, loras, samplers, schedulers, controls }
+  }
   // The entry of the backend a model runs on comes first, so a model two backends offer is that one's, as a run is.
-  const owner = info.models.find((m) => m.id === model)?.backend ?? info.id
-  const { vaes, loras, samplers, schedulers, controls } = info.backends?.find((b) => b.id === owner)?.offers ?? info
-  return { vaes, loras, samplers, schedulers, controls }
+  const owner = info.models.find((m) => m.id === model)?.backend
+  return info.backends.find((b) => b.id === owner)?.offers ?? { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 }
 
 /** Costs summed per currency, in the order the currencies first appear. */

@@ -151,7 +151,7 @@ beforeAll(async () => {
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
     version: '1.0.0',
-    backend: 'fake',
+    fakeBackend: true,
     secrets: { load: async () => ({}), save: async () => undefined },
   })
   kernel.on('models', (state) => (latest = state))

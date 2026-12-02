@@ -41,7 +41,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>]
   [--allow-unlisted-plugins] [--plugin-permissions enforce|audit|off] [--plugin-catalog <url|path>]
-  [--plugin-catalog-key <public-key.pem>] [--backend <id>] [--fake-agent] [--app-version <version>]
+  [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel plugins consent --data <dir> <id>
@@ -109,7 +109,7 @@ const { values } = parseArgs({
     'plugin-permissions': { type: 'string', default: 'enforce' },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
     'plugin-catalog-key': { type: 'string' },
-    backend: { type: 'string' },
+    'fake-backend': { type: 'boolean', default: false },
     'fake-agent': { type: 'boolean', default: false },
     'app-version': { type: 'string' },
   },
@@ -148,7 +148,7 @@ try {
     pluginCatalog: values['plugin-catalog'],
     ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),
     version: values['app-version'] ?? version,
-    ...(values.backend ? { backend: values.backend } : {}),
+    fakeBackend: values['fake-backend'],
     ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),
     token,
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
