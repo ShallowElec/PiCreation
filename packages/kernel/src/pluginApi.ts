@@ -25,13 +25,13 @@ import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { absolutePath } from './shared/rpc'
 import { costSchema, sizeBlocker } from './shared/steps'
-import type { Spend, SpendGate } from './spend'
+import type { Spend, Spender, SpendGate } from './spend'
 
 /**
  * Hands a spend to the budget gate as whoever pays for it, such as the agent whose tool call the plugin answers, and
- * settles once it is done; refuses when the gate does.
+ * settles once it is done; refuses when the gate does. Once `signal` aborts, a question about it ends as `cancel`.
  */
-export type Payer = (spend: Spend) => Promise<unknown>
+export type Payer = (spend: Spend & Pick<Spender, 'signal'>) => Promise<unknown>
 
 export interface PluginCaller {
   id: string
@@ -41,6 +41,11 @@ export interface PluginCaller {
   turn?: string
   /** Who pays for what the plugin spends while answering that call; the plugin itself when left out. */
   payer?: Payer
+  /**
+   * Aborts once nobody waits for the answer to that call any more: it was answered, cancelled or ran out of time. A
+   * spend made in it and still asked about then ends unasked, and one approved after spends nothing.
+   */
+  signal?: AbortSignal
 }
 
 /** Why the facade refused a call, so the plugin can tell a mistake of its own from a failure of the work. */
@@ -573,22 +578,25 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         const entry = { begun: false, end }
         own.set(handle, entry)
         const turn = caller.turn === undefined ? {} : { turn: caller.turn }
-        const pay = caller.payer ?? ((spend: Spend) => s.spend.run({ ...spend, actor: caller.actor, ...turn }))
+        const pay: Payer = caller.payer ?? ((spend) => s.spend.run({ ...spend, actor: caller.actor, ...turn }))
         const spend: Spend = {
           kind: 'spend',
           title,
           estimate: async () => [estimate],
           spend: async () => {
-            // Approved after its process ended, the plugin is not there to spend anything.
-            if (!own.has(handle)) return []
+            // Approved after its process ended, or after the call it was made in, nobody is there to spend anything.
+            if (!own.has(handle) || caller.signal?.aborted) return []
             entry.begun = true
             started()
             const cost = await ended
-            return cost ? [cost] : undefined
+            // Nothing spent is nothing to put down.
+            return cost ? (cost.amount > 0 ? [cost] : []) : undefined
           },
         }
         // A payer may refuse at once, before it hands anything to the gate.
-        const paid = (async () => pay(spend))().finally(() => own.delete(handle))
+        const paid = (async () => pay({ ...spend, ...(caller.signal ? { signal: caller.signal } : {}) }))().finally(() =>
+          own.delete(handle),
+        )
         // Once begun, nothing is left to fail but the ledger's write, which the gate reports itself.
         paid.catch(() => undefined)
         try {
@@ -596,6 +604,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         } catch (error) {
           throw new PluginApiError('refused', error instanceof Error ? error.message : String(error))
         }
+        if (!entry.begun) throw new PluginApiError('refused', '调用已经结束，没有花费')
         return handle
       },
     },

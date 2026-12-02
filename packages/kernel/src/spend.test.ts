@@ -34,7 +34,8 @@ function picture(id: string, spent?: number) {
 /**
  * A project of pictures a, b and s, where making a or b costs ¥1, running a's edit steps ¥0.3, a planned picture ¥1
  * for each it makes, and s has spent `spent`; `going` are queued, calls to language models cost `llm`, and the runs under
- * way have put `charged` down in the ledger, by node. `entries` are what the gate put in the ledger.
+ * way have put `charged` down in the ledger, by node. `entries` are what the gate put in the ledger, and `weighed` what
+ * each picture's edit steps were started with.
  */
 function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Record<string, Cost[]> = {}) {
   const document: ProjectDocument = {
@@ -46,6 +47,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
   const origins = new Map<string, RunOrigin>()
   const costs: Record<string, Cost[]> = { 'generate:a': [yuan(1)], 'generate:b': [yuan(1)], 'steps:a': [yuan(0.3)] }
   const entries: LedgerEntry[] = []
+  const weighed = new Map<string, Cost[]>()
   const session: Spending = {
     bus: { document },
     runs: {
@@ -66,9 +68,12 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     },
     estimate: async (node: string, kind: RunKind, planned?: Recipe) => (planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? [])),
     charged: (node) => charged[node] ?? [],
-    runSteps: (node) => queued.push(`steps:${node}`),
+    runSteps: (node, _origin, cost) => {
+      queued.push(`steps:${node}`)
+      weighed.set(node, cost)
+    },
   }
-  return { session, queued, entries }
+  return { session, queued, entries, weighed }
 }
 
 /** A gate over `session` with `budget` (in yuan) whose questions get `answer`, and the questions it asked. */
@@ -174,6 +179,17 @@ describe('SpendGate', () => {
     const { spend } = gate(session, 0.1, answer)
     await expect(spend.run(user(['a'], { kind: 'steps' }))).rejects.toMatchObject({ code: 'refused', message: reason })
     expect(queued).toEqual([])
+  })
+
+  it.each([
+    ['as weighed for an agent', agent(['a', 'b']), null, [yuan(0.3)]],
+    ['as nothing for the person with no budget, who is not weighed', user(['a', 'b']), null, []],
+    ['as weighed for the person past the budget, once they agree', user(['a', 'b']), 0.1, [yuan(0.3)]],
+  ] as const)('starts each picture’s edit steps with what they were weighed at, %s', async (_, request, budget, a) => {
+    const { session, weighed } = project()
+    const { spend } = gate(session, budget)
+    await spend.run({ ...request, kind: 'steps' }, allowance(10))
+    expect(Object.fromEntries(weighed)).toEqual({ a, b: [] })
   })
 
   it('starts nothing when another project opened while the person was asked', async () => {

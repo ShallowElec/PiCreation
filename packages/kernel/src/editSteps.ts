@@ -34,7 +34,7 @@ import type { RequestFolders } from './requestFolders'
 import type { RunOrigin } from './runs'
 import { sumCosts, type Recipe } from './shared/image'
 import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
-import type { SpendGate } from './spend'
+import { unpaid, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
 export interface ContributedStep {
@@ -70,8 +70,13 @@ export interface StepJob {
 /** What a run of steps reports and where their outputs go. */
 export interface StepHooks {
   signal: AbortSignal
-  /** Who started the run, who pays for the engine calls a step makes beyond its plan; the person when left out. */
+  /** Who started the run, who pays for its engine calls past what it was weighed at; the person when left out. */
   origin?: RunOrigin
+  /**
+   * What the budget gate weighed the run at, which its engine calls use up as they are made; none when it was not
+   * weighed, as a run of the person's with no budget is not.
+   */
+  weighed?: Cost[]
   progress(progress: RunProgress): void
   /**
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
@@ -113,7 +118,7 @@ export interface EditStepsDeps {
   assetPath(asset: string): string | null
   /** Where a run's folder is made, in its plugin's folder of calls. */
   requests: Pick<RequestFolders, 'folder'>
-  /** The budget gate, which an engine call a step makes beyond its plan goes through. */
+  /** The budget gate, which each engine call a step makes goes through. */
   spend: Pick<SpendGate, 'run'>
 }
 
@@ -199,9 +204,8 @@ interface RunScope {
   spent: Cost[]
   /** The step's name, for the person. */
   name: string
-  /** How many engine calls its plan makes, and how many it has made: those beyond the plan are weighed on their own. */
-  planned: number
-  calls: number
+  /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
+  room: { left: Cost[] }
   origin: RunOrigin
 }
 
@@ -251,6 +255,7 @@ export class EditSteps implements StepRuns {
   async run(job: StepJob & { input: StepInput }, hooks: StepHooks): Promise<void> {
     const steps = job.steps.filter((s) => s.on)
     let input = job.input
+    const room = { left: hooks.weighed ?? [] }
     for (const [i, step] of steps.entries()) {
       const path = this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
@@ -276,8 +281,7 @@ export class EditSteps implements StepRuns {
         progress,
         spent: [],
         name: prepared.contribution.name,
-        planned: plan.data.calls.length,
-        calls: 0,
+        room,
         origin: hooks.origin ?? { actor: 'user' },
       }
       this.#runs.set(run, scope)
@@ -288,7 +292,8 @@ export class EditSteps implements StepRuns {
           signal: hooks.signal,
           progress: (kind, value) => kind === 'progress' && progress(value as Progress),
           // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are.
-          spend: (spend) => this.#d.spend.run({ ...scope.origin, signal: scope.signal, ...spend }),
+          spend: ({ signal, ...spend }) =>
+            this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal }),
         })
         const valid = validMade(made, dir)
         const ran = { ...step, version: prepared.version, settings: prepared.settings }
@@ -321,7 +326,7 @@ export class EditSteps implements StepRuns {
       ...(r.mask ? { mask: r.mask } : {}),
       ...(r.model ? { model: r.model } : {}),
     }
-    const drawn = await this.#counted(scope, call, () =>
+    const drawn = await this.#paid(scope, call, () =>
       r.mode === 'instruct'
         ? this.#d.backends.instruct(scope.recipe, r.model, ask, codec, scope.signal, scope.progress)
         : this.#d.backends.redraw(
@@ -369,26 +374,31 @@ export class EditSteps implements StepRuns {
       ...(call.duration === undefined ? {} : { duration: call.duration }),
       ...(r.model ? { model: r.model } : {}),
     }
-    const made = await this.#counted(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress))
+    const made = await this.#paid(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress))
     if (made.cost) scope.spent.push(made.cost)
     return made
   }
 
   /**
-   * Makes engine call `call` of a run by `work`, counted against the run's plan. A call beyond the plan was in no
-   * estimate, so it goes through the budget gate first, as the run's starter's: past the budget or what they may spend,
-   * the person is asked, and a no fails the run with why. What it cost the run records, as for any of its calls.
+   * Makes engine call `call` of a run by `work`, through the budget gate as the run's starter's. The call is checked as
+   * it is made, not as its plan said, since the plugin is not trusted to keep to the plan; what it costs is taken out of
+   * what the run was weighed at, and only what is past that is weighed on its own: past the budget or what the starter
+   * may spend, the person is asked, and a no fails the run with why. It is checked only when the gate weighs it, as the
+   * person with no budget is held to nothing. What it cost the run records, as for any of its calls.
    */
-  async #counted<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
-    scope.calls++
-    if (scope.calls <= scope.planned) return work()
+  async #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
     await this.#d.spend.run({
       ...scope.origin,
       kind: 'spend',
-      title: `${scope.name}再调用一次模型`,
+      title: `${scope.name}调用估算之外的模型`,
       signal: scope.signal,
-      estimate: async () => callCost(call, await this.#price(call, scope.recipe, runFiles(scope), scope.input.kind)),
+      estimate: async () => {
+        const cost = callCost(call, await this.#price(call, scope.recipe, runFiles(scope), scope.input.kind))
+        const past = unpaid(cost, scope.room.left)
+        scope.room.left = unpaid(scope.room.left, cost)
+        return past
+      },
       spend: async () => {
         done = { value: await work() }
         return []

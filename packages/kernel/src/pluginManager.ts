@@ -237,8 +237,7 @@ export class PluginManager {
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
-      api: async (plugin, method, args, call, payer) =>
-        api.call({ ...this.#caller(plugin, call), ...(payer ? { payer } : {}) }, method, args),
+      api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
       // A crash too: the programs and transfers of a process that is gone are nobody's, and a restarted one starts its own.
       exited: (plugin) => {

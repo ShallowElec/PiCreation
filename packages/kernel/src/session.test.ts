@@ -25,6 +25,8 @@ import { SpendGate, type SpendOptions } from './spend'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
+/** What the last run of edit steps was weighed at, as it was handed it. */
+let weighed: Cost[] | undefined
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 /** A call to a language model an agent made in turn `t`. */
@@ -68,6 +70,7 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
       }))
     },
     run: async (job: StepJob & { input: StepInput }, hooks: StepHooks) => {
+      weighed = hooks.weighed
       let input = job.input
       for (const step of job.steps.filter((s) => s.on)) {
         if (step.kind === BLOCKED) throw new Error('尚未涂抹需要重绘的区域')
@@ -116,6 +119,7 @@ let dir: string
 const sessions: Session[] = []
 beforeEach(async () => {
   edits = []
+  weighed = undefined
   dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
 })
 afterEach(async () => {
@@ -852,6 +856,19 @@ describe('Session', () => {
       },
     )
 
+    it('hands a run of steps what the budget gate weighed it at, which its engine calls use up', async () => {
+      const { session, id, idle } = await edited([step('u', PAID)])
+      const spend = new SpendGate({
+        session: () => session,
+        budget: () => yuan(1),
+        ask: () => expect.fail('asked'),
+        warn: (m) => expect.fail(m),
+      })
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id] })
+      await idle()
+      expect(weighed).toEqual([yuan(0.5)])
+    })
+
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
       const { run, runs, image } = await edited([step('a'), step('b', BLOCKED)])
       await run()
@@ -928,15 +945,16 @@ describe('Session', () => {
   })
 
   it.each([
-    ['puts what it cost in the ledger once the person agrees', 'accept', 1, [yuan(0.6)]],
-    ['selects nothing when they decline', 'decline', 0, []],
-  ] as const)('a selection on a model that charges past the budget asks first, and %s', async (_, answer, selects, spent) => {
+    ['puts what it cost in the ledger once the person agrees', 'accept', yuan(0.6), 1, [yuan(0.6)]],
+    ['puts its estimate in the ledger once they agree, when the model does not say what it cost', 'accept', undefined, 1, [yuan(0.5)]],
+    ['selects nothing when they decline', 'decline', yuan(0.6), 0, []],
+  ] as const)('a selection on a model that charges past the budget asks first, and %s', async (_, answer, cost, selects, spent) => {
     const segment = vi.fn<SessionBackends['task']>(async (_call, out) => {
       const file = join(out, 'mask.png')
       await sharp({ create: { width: 40, height: 30, channels: 3, background: '#fff' } })
         .png()
         .toFile(file)
-      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 40, height: 30 }], cost: yuan(0.6) }
+      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 40, height: 30 }], ...(cost ? { cost } : {}) }
     })
     const priced = { ...backends, task: segment, checkTask: async () => ({ ok: true as const, cost: yuan(0.5) }) }
     const { session } = await open(APP_NODE_TYPES, priced)

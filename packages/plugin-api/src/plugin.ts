@@ -113,7 +113,8 @@ export interface PluginContext extends PluginServices {
      * platform charged when the platform says; otherwise the estimate is recorded as spent. The spender is whoever
      * the plugin's code is answering: the agent whose tool call it runs (only a tool of effect `run` may spend), the
      * person who ran its command of effect `run`, or whoever started the run of its edit step. At any other time it is
-     * the plugin, whose every priced spend the person is asked about.
+     * the plugin, whose every priced spend the person is asked about. A spend made while answering a call of the app's
+     * ends with that call: answered, cancelled or out of time first, it rejects and `fn` never runs.
      */
     run<T>(spend: { title: string; estimate: Cost }, fn: (report: (cost: Cost) => void) => Promise<T>): Promise<T>
   }

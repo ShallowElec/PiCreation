@@ -1,6 +1,6 @@
 import { EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
-import type { Spend } from '../spend'
+import type { Payer } from '../pluginApi'
 import type { pluginsCalls } from '../shared/calls/plugins'
 import type { Handlers } from '../shared/rpc'
 
@@ -24,7 +24,8 @@ export function pluginsRoutes({
       requireScope(ctx.principal, EFFECT_SCOPE[command.data.effect])
       // A command that may spend spends as the person who ran it, as a run they start does; the money of any other is
       // the plugin's, which the person is asked about.
-      const payer = command.data.effect === 'run' ? (s: Spend) => spend.run({ ...s, actor: 'user', client: ctx.client }) : undefined
+      const payer: Payer | undefined =
+        command.data.effect === 'run' ? (s) => spend.run({ ...s, actor: 'user', client: ctx.client }) : undefined
       return plugins.runCommand(command, args, payer)
     },
     pluginCall: (plugin, method, args) => plugins.pluginCall(plugin, method, args),

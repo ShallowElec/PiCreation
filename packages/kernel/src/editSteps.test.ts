@@ -114,7 +114,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
 
 /**
  * Plans the step's output at its input's size, with no engine calls, unless `handlers` say otherwise; the engine calls
- * a run makes beyond its plan go through `spend`.
+ * a run makes go through `spend`.
  */
 function editSteps(
   handlers: Record<string, Handler>,
@@ -439,14 +439,28 @@ describe('EditSteps.run', () => {
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
   })
 
+  const refused = '没有抠图调用估算之外的模型：没有同意这笔花费'
   it.each([
-    ['the person past the budget, who agrees', 'user', 0.4, 'accept', 1, 'done'],
-    ['the person past the budget, who declines', 'user', 0.4, 'decline', 1, '没有抠图再调用一次模型：没有同意这笔花费'],
-    ['the person within the budget, without asking', 'user', 1, 'decline', 0, 'done'],
-    ['an agent with nothing allowed, once the person agrees', 'agent:a', null, 'accept', 1, 'done'],
-  ] as const)('weighs an engine call beyond the plan on its own, for %s', async (_, actor, budget, answer, asks, outcome) => {
+    ['two calls of a run weighed for one, by the person past the budget, who agrees', 'user', 0.4, 'accept', [usd(0.5)], 2, 1, 'done'],
+    ['two calls of a run weighed for one, by the person past the budget, who declines', 'user', 0.4, 'decline', [usd(0.5)], 2, 1, refused],
+    ['two calls of a run weighed for one, by the person within the budget, without asking', 'user', 1, 'decline', [usd(0.5)], 2, 0, 'done'],
+    [
+      'two calls of a run weighed for one, by an agent with nothing allowed, once the person agrees',
+      'agent:a',
+      null,
+      'accept',
+      [usd(0.5)],
+      2,
+      1,
+      'done',
+    ],
+    ['two calls of a run weighed for both, by an agent, without asking', 'agent:a', null, 'decline', [usd(1)], 2, 0, 'done'],
+    ['a call on a priced model in a run weighed as free, by the person past the budget', 'user', 0.4, 'decline', [], 1, 1, refused],
+  ] as const)('weighs what %s costs past what the run was weighed at', async (_, actor, budget, answer, weighed, calls, asks, outcome) => {
+    // Planned as one call on a free model, whatever it makes then.
     const plan: Handler = () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] })
     const task = vi.fn(async (): Promise<Made> => ({ outputs: [], cost: usd(0.3) }))
+    const checkTask = async (c: { model?: string }) => ({ ok: true as const, ...(c.model === 'cloud' ? { cost: usd(0.5) } : {}) })
     const { gate, asked } = budgeted(budget, answer)
     const store = storing()
     const steps: EditSteps = editSteps(
@@ -454,24 +468,24 @@ describe('EditSteps.run', () => {
         'cut.plan': plan,
         'cut.run': async (args) => {
           const { run } = args[1] as StepRunScope
-          // Planned as one call, it makes two.
-          for (const _call of [1, 2]) await steps.engine(PLUGIN, run, 'remove-background', {})
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' })
           return doubles(args)
         },
       },
-      { task, checkTask: async () => ({ ok: true, cost: usd(0.5) }) },
+      { task, checkTask },
       gate,
     )
-    const ran = steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: { actor } })
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store, origin: { actor }, weighed: [...weighed] }
     expect(
-      await ran.then(
+      await steps.run(job([step('s')]), hooks).then(
         () => 'done',
         (error: Error) => error.message,
       ),
     ).toBe(outcome)
-    expect([asked.length, task.mock.calls.length]).toEqual([asks, outcome === 'done' ? 2 : 1])
-    // What the run spent is what the session records, the call beyond the plan with the rest.
-    expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.6)] : undefined)
+    const made = outcome === 'done' ? calls : calls - 1
+    expect([asked.length, task.mock.calls.length]).toEqual([asks, made])
+    // What the run spent is what the session records, the calls past what it was weighed at with the rest.
+    expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.3 * calls)] : undefined)
   })
 
   it.each([

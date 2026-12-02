@@ -425,6 +425,14 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     spend: {
       run: async (spend, fn) => {
         const handle = await request('spend.begin', { title: spend.title, estimate: spend.estimate })
+        // The kernel may say yes just as the call this spend is made in is cancelled or runs out of time; then the
+        // answer is no longer wanted, and nothing is spent.
+        const call = answering.getStore()
+        const over = call === undefined ? undefined : calls.get(call)?.signal
+        if (over?.aborted) {
+          notify('spend.end', handle, { ...spend.estimate, amount: 0 })
+          over.throwIfAborted()
+        }
         let cost: Cost | null = null
         try {
           return await fn((charged) => {

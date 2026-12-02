@@ -47,9 +47,10 @@ export interface ToolContext extends CallerContext {
   grant(command: string): string
   /**
    * Starts runs, or does a spend outside them, through the budget gate as the caller, in its turn, weighed against its
-   * allowance; only a `run` call may. Refuses with the reason when the person says no.
+   * allowance; only a `run` call may. Refuses with the reason when the person says no. A question about it ends when
+   * the call is cancelled, or when the request's own `signal` aborts.
    */
-  spend(request: Omit<SpendRequest, keyof Spender> | Spend): Promise<{ grant?: string }>
+  spend(request: (Omit<SpendRequest, keyof Spender> | Spend) & Pick<Spender, 'signal'>): Promise<{ grant?: string }>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
 }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
 import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
-import { PluginApiError, type Payer } from './pluginApi'
+import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
 import { KernelError } from './shared/rpc'
 
@@ -50,10 +50,10 @@ export interface HostEvents {
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
   shared(): SharedState
   /**
-   * The plugin calls the kernel's facade (pluginApi.ts), while answering the kernel's `invoke` `call` if one is given,
-   * whose `payer` pays for what it spends.
+   * The plugin calls the kernel's facade (pluginApi.ts), while answering the kernel's `invoke` `call` if one is given:
+   * `during` is who pays for what it spends then, and the signal that ends with that call.
    */
-  api(plugin: string, method: string, args: unknown[], call?: number, payer?: Payer): Promise<unknown>
+  api(plugin: string, method: string, args: unknown[], call?: number, during?: Pick<PluginCaller, 'payer' | 'signal'>): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
   /** The plugin's process exited, stopped or crashed; the programs run for it end with it. */
@@ -117,6 +117,8 @@ interface Pending {
   reject(error: Error): void
   progress?: InvokeOptions['progress']
   spend?: Payer
+  /** Aborts once the call is answered, cancelled or out of time. */
+  over: AbortSignal
 }
 
 /**
@@ -238,7 +240,12 @@ export class PluginHost {
         reject(new Error('插件没有在运行'))
         return
       }
-      const abort = () => this.#send({ type: 'cancel', call })
+      // Ends what the plugin asks while answering, such as a question about a spend, once nobody waits for the answer.
+      const over = new AbortController()
+      const abort = () => {
+        over.abort()
+        this.#send({ type: 'cancel', call })
+      }
       signal?.addEventListener('abort', abort, { once: true })
       const late =
         timeoutMs === null
@@ -254,6 +261,7 @@ export class PluginHost {
         (v: T) => {
           clearTimeout(late)
           signal?.removeEventListener('abort', abort)
+          over.abort()
           this.#pending.delete(call)
           // A cancelled call ends as cancelled, whatever the plugin said on its way out.
           if (signal?.aborted) reject(signal.reason as Error)
@@ -264,6 +272,7 @@ export class PluginHost {
         reject: done(reject),
         ...(progress ? { progress } : {}),
         ...(spend ? { spend } : {}),
+        over: over.signal,
       })
       this.#send({ type: 'invoke', call, target, method, args })
     })
@@ -351,9 +360,9 @@ export class PluginHost {
    */
   #api(from: ChildProcess, { request, call, method, args }: Extract<HostMessage, { type: 'api' }>): void {
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
-    const during = call !== undefined && this.#pending.has(call) ? call : undefined
-    const payer = during === undefined ? undefined : this.#pending.get(during)?.spend
-    this.#events.api(this.#plugin.id, method, args, during, payer).then(
+    const pending = call === undefined ? undefined : this.#pending.get(call)
+    const during = pending && { signal: pending.over, ...(pending.spend ? { payer: pending.spend } : {}) }
+    this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during).then(
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
