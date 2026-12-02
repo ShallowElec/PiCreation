@@ -25,8 +25,6 @@ import { SpendGate, type SpendOptions } from './spend'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
-/** How many times the edit steps were checked. */
-let checked = 0
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 /** A call to a language model an agent made in turn `t`. */
@@ -63,7 +61,6 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
   return {
     contribution: (kind) => (NAMES[kind] ? ({ name: NAMES[kind] } as EditStepContribution) : null),
     check: async (job: StepJob) => {
-      checked++
       return job.steps.map((s) => ({
         id: s.id,
         costs: s.kind === PAID ? [yuan(0.5)] : [],
@@ -106,6 +103,7 @@ const backends: SessionBackends = {
   priced: (model) => model === 'cloud',
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
+  checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
   newRecipe: () => params().recipe!,
   current: () => undefined,
   provenance: () => undefined,
@@ -118,7 +116,6 @@ let dir: string
 const sessions: Session[] = []
 beforeEach(async () => {
   edits = []
-  checked = 0
   dir = await mkdtemp(join(tmpdir(), 'picreation-session-'))
 })
 afterEach(async () => {
@@ -160,6 +157,14 @@ const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageP
   steps: [],
   outputs: {},
 })
+
+/** A 40×30 photo in `session`'s project, by its asset. */
+async function photo(session: Session): Promise<string> {
+  const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#368' } })
+    .png()
+    .toBuffer()
+  return session.project.putAsset(new Uint8Array(png))
+}
 
 async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
   let ids = 0
@@ -409,7 +414,7 @@ describe('Session', () => {
     /** A session with a ¥0.4 budget, whose gate asks with `ask`, and a priced picture of two that costs ¥0.5. */
     async function gated(ask: SpendOptions['ask']) {
       const opened = await open()
-      const spend = new SpendGate({ session: () => opened.session, budget: () => yuan(0.4), ask })
+      const spend = new SpendGate({ session: () => opened.session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
       return { ...opened, spend, id: opened.create(params({ model: 'cloud' })) }
     }
 
@@ -817,14 +822,35 @@ describe('Session', () => {
     })
 
     it.each([
-      ['as checkSteps costs them for a priced model', 'cloud', [yuan(0.5)], 1],
-      ['nothing for a model with no price, without checking them', 'moss-image-sft', [], 0],
-    ])('estimates the steps for the budget %s', async (_, model, expected, checks) => {
+      ['a priced model', 'cloud'],
+      ['a model with no price, as a step may draw on a priced model of its own', 'moss-image-sft'],
+    ])('estimates the steps for the budget as checkSteps costs them, for a picture on %s', async (_, model) => {
       const { session, id } = await edited([step('u', PAID)], { model })
-      checked = 0
-      expect(await session.estimate(id, 'steps')).toEqual(expected)
-      expect(checked).toBe(checks)
+      expect(await session.estimate(id, 'steps')).toEqual([yuan(0.5)])
     })
+
+    it.each([
+      ['the person past the budget, running nothing when they decline', 'user', 'decline', [], []],
+      [
+        'an agent with nothing allowed, putting what they cost in the ledger once the person agrees',
+        'agent:a',
+        'accept',
+        ['u'],
+        [yuan(0.5)],
+      ],
+    ] as const)(
+      'asks before running priced steps of a picture whose own model has no price, for %s',
+      async (_, actor, answer, ran, ledger) => {
+        const { session, id, idle } = await edited([step('u', PAID)], { model: 'moss-image-sft' })
+        edits = []
+        const ask = vi.fn(async () => (answer === 'accept' ? { action: answer, values: {} } : { action: answer }))
+        const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
+        await spend.run({ actor, turn: 't', kind: 'steps', nodes: [id] }).catch(() => undefined)
+        await idle()
+        expect([ask.mock.calls.length, edits.map((e) => e.split('<')[0])]).toEqual([1, ran])
+        expect(session.ledger.turn('t').total).toEqual(ledger)
+      },
+    )
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
       const { run, runs, image } = await edited([step('a'), step('b', BLOCKED)])
@@ -879,14 +905,15 @@ describe('Session', () => {
       return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 20, height: 15 }] }
     }
     const { session } = await open(APP_NODE_TYPES, { ...backends, task: segment })
-    const photo = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#368' } })
-      .png()
-      .toBuffer()
-    const asset = await session.project.putAsset(new Uint8Array(photo))
-    const mask = await session.selectObject(asset, [
-      { x: 0.25, y: 0.5, include: true },
-      { x: 0.75, y: 0.5, include: false },
-    ])
+    const asset = await photo(session)
+    const mask = await session.selectObject(
+      asset,
+      [
+        { x: 0.25, y: 0.5, include: true },
+        { x: 0.75, y: 0.5, include: false },
+      ],
+      (spend) => spend.spend(),
+    )
     expect(asked).toEqual({
       media: [session.project.assetPath(asset)],
       points: [
@@ -898,6 +925,34 @@ describe('Session', () => {
     expect(await sharp(file).metadata()).toMatchObject({ width: 40, height: 30, channels: 1 })
     const data = await sharp(file).toColourspace('b-w').raw().toBuffer()
     expect([data[15 * 40 + 5], data[15 * 40 + 35]]).toEqual([255, 0])
+  })
+
+  it.each([
+    ['puts what it cost in the ledger once the person agrees', 'accept', 1, [yuan(0.6)]],
+    ['selects nothing when they decline', 'decline', 0, []],
+  ] as const)('a selection on a model that charges past the budget asks first, and %s', async (_, answer, selects, spent) => {
+    const segment = vi.fn<SessionBackends['task']>(async (_call, out) => {
+      const file = join(out, 'mask.png')
+      await sharp({ create: { width: 40, height: 30, channels: 3, background: '#fff' } })
+        .png()
+        .toFile(file)
+      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 40, height: 30 }], cost: yuan(0.6) }
+    })
+    const priced = { ...backends, task: segment, checkTask: async () => ({ ok: true as const, cost: yuan(0.5) }) }
+    const { session } = await open(APP_NODE_TYPES, priced)
+    const ask = vi.fn(async () => (answer === 'accept' ? { action: answer, values: {} } : { action: answer }))
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
+    const selected = session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], (s) =>
+      spend.run({ ...s, actor: 'user' }),
+    )
+    expect(
+      await selected.then(
+        () => 'mask',
+        (error: { code: string }) => error.code,
+      ),
+    ).toBe(selects ? 'mask' : 'refused')
+    expect([ask.mock.calls.length, segment.mock.calls.length]).toEqual([1, selects])
+    expect(spend.spent()).toEqual(spent)
   })
 
   it('saves every change to the project folder', async () => {

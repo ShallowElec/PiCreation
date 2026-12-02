@@ -54,6 +54,7 @@ const backends: SessionBackends = {
   priced: (model) => model !== 'local',
   steps: { check: unused, run: unused, contribution: unused },
   task: unused,
+  checkTask: unused,
   newRecipe: unused,
   current: () => undefined,
   provenance: () => undefined,
@@ -150,7 +151,7 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     source: 'builtin',
     run: async (_args, ctx) => ({ text: nodes.map((id) => ctx.handles.of('p', id)).join(' ') }),
   })
-  const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask })
+  const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask, warn: unused })
   const plans = new Plans()
   registerRunTools(registry, {
     spend,

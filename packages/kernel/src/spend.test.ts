@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import type { RunKind, RunOrigin } from './runs'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
-import { SpendGate, type Allowance, type SpendRequest, type Spending } from './spend'
+import type { LedgerEntry } from './ledger'
+import { SpendGate, type Allowance, type OutsideSpend, type SpendRequest, type Spending } from './spend'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 const recipe = (count: number): Recipe =>
@@ -33,7 +34,7 @@ function picture(id: string, spent?: number) {
 /**
  * A project of pictures a, b and s, where making a or b costs ¥1, running a's edit steps ¥0.3, a planned picture ¥1
  * for each it makes, and s has spent `spent`; `going` are queued, calls to language models cost `llm`, and the runs under
- * way have put `charged` down in the ledger, by node.
+ * way have put `charged` down in the ledger, by node. `entries` are what the gate put in the ledger.
  */
 function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Record<string, Cost[]> = {}) {
   const document: ProjectDocument = {
@@ -44,6 +45,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
   /** Who started each run queued here. */
   const origins = new Map<string, RunOrigin>()
   const costs: Record<string, Cost[]> = { 'generate:a': [yuan(1)], 'generate:b': [yuan(1)], 'steps:a': [yuan(0.3)] }
+  const entries: LedgerEntry[] = []
   const session: Spending = {
     bus: { document },
     runs: {
@@ -56,12 +58,17 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       },
       origin: (node) => origins.get(node),
     },
-    ledger: { outsideRuns: () => llm },
+    ledger: {
+      outsideRuns: () => [...llm, ...entries.flatMap((e) => e.cost)],
+      add: async (entry) => {
+        entries.push(entry)
+      },
+    },
     estimate: async (node: string, kind: RunKind, planned?: Recipe) => (planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? [])),
     charged: (node) => charged[node] ?? [],
     runSteps: (node) => queued.push(`steps:${node}`),
   }
-  return { session, queued }
+  return { session, queued, entries }
 }
 
 /** A gate over `session` with `budget` (in yuan) whose questions get `answer`, and the questions it asked. */
@@ -70,6 +77,7 @@ function gate(session: Spending, budget: number | null, answer: AskAnswer['actio
   const spend = new SpendGate({
     session: () => session,
     budget: () => (budget === null ? null : yuan(budget)),
+    warn: (message) => expect.fail(message),
     ask: async (request) => {
       asked.push(request)
       return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
@@ -87,6 +95,19 @@ const user = (nodes: string[], more: Partial<SpendRequest> = {}): SpendRequest =
 })
 const agent = (nodes: string[]): SpendRequest => ({ actor: 'agent:built-in' as Actor, kind: 'generate', nodes })
 const allowance = (cap: number, used = 0): Allowance => ({ cap: yuan(cap), used: () => [yuan(used)] })
+/** A spend outside runs by `actor` that is expected to cost `estimate` yuan and costs `actual`; `done` counts it. */
+function outside(actor: Actor, estimate: number, actual: Cost[] | undefined, done = { count: 0 }): OutsideSpend {
+  return {
+    actor,
+    kind: 'spend',
+    title: '生成配音',
+    estimate: async () => [yuan(estimate)],
+    spend: async () => {
+      done.count++
+      return actual
+    },
+  }
+}
 
 describe('SpendGate', () => {
   it.each([
@@ -161,6 +182,7 @@ describe('SpendGate', () => {
     const spend = new SpendGate({
       session: () => open,
       budget: () => yuan(0.1),
+      warn: (message) => expect.fail(message),
       ask: async () => {
         open = project().session
         return { action: 'accept', values: {} }
@@ -254,6 +276,7 @@ describe('SpendGate', () => {
     const spend = new SpendGate({
       session: () => session,
       budget: () => yuan(1.5),
+      warn: (message) => expect.fail(message),
       ask: (request) => {
         asked.push(request)
         if (asked.length > 1) return Promise.resolve({ action: 'decline' })
@@ -294,6 +317,7 @@ describe('SpendGate', () => {
     const spend = new SpendGate({
       session: () => slow,
       budget: () => yuan(2),
+      warn: (message) => expect.fail(message),
       ask: (request) => {
         asked.push(request)
         if (asked.length > 1) return Promise.resolve({ action: 'decline' })
@@ -311,6 +335,47 @@ describe('SpendGate', () => {
     release()
     await expect(second).rejects.toMatchObject({ code: 'refused' })
     expect(queued).toEqual(['b', 'a'])
+  })
+
+  it.each([
+    ['for the person within the budget without asking', 'user', 2, undefined, [yuan(0.4)], 0, false],
+    ['for an agent with nothing allowed once the person agrees', 'agent:built-in', null, undefined, [yuan(0.4)], 1, false],
+    ['at its estimate when what it cost is not known', 'user', 2, undefined, undefined, 0, true],
+    ['at what it cost within what the agent is allowed', 'agent:built-in', 2, allowance(1), [yuan(0.6)], 0, false],
+  ] as const)('does a spend outside runs %s, and puts it in the ledger', async (_, actor, budget, allowed, actual, asks, estimated) => {
+    const { session, entries } = project()
+    const { spend, asked } = gate(session, budget)
+    const done = { count: 0 }
+    await spend.run(outside(actor, 0.5, actual && [...actual], done), allowed)
+    expect([done.count, asked.length]).toEqual([1, asks])
+    expect(entries).toEqual([expect.objectContaining({ actor, kind: 'tool', title: '生成配音', cost: actual ?? [yuan(0.5)], estimated })])
+  })
+
+  it.each([
+    ['the person past the budget', 'user', 0.4],
+    ['an agent with nothing allowed', 'agent:built-in', null],
+  ] as const)('does and records nothing of a spend outside runs by %s that the person declines', async (_, actor, budget) => {
+    const { session, entries } = project()
+    const { spend, asked } = gate(session, budget, 'decline')
+    const done = { count: 0 }
+    await expect(spend.run(outside(actor, 0.5, [yuan(0.5)], done))).rejects.toMatchObject({
+      code: 'refused',
+      message: '没有生成配音：没有同意这笔花费',
+    })
+    expect([done.count, asked.length, entries]).toEqual([0, 1, []])
+  })
+
+  it('counts a spend outside runs still under way at its estimate against a run weighed meanwhile', async () => {
+    const { session, queued } = project()
+    const { spend, asked } = gate(session, 1.2, 'decline')
+    let finish = () => {}
+    const finished = new Promise<undefined>((resolve) => (finish = () => resolve(undefined)))
+    const voice = spend.run({ ...outside('user', 0.5, undefined), spend: () => finished })
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'refused' })
+    finish()
+    await voice
+    expect(asked).toEqual([expect.objectContaining({ title: '生成后会超出预算' })])
+    expect(queued).toEqual([])
   })
 
   it('asks again for a run with a grant when it would cost more than was approved', async () => {

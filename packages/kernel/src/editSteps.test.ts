@@ -11,7 +11,10 @@ import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, ty
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
+import type { LedgerEntry } from './ledger'
+import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
+import { SpendGate, type Spending } from './spend'
 
 const PLUGIN = 'acme.steps'
 /** The project's assets: the picture edited, a mask and another picture, 8×6 each. */
@@ -77,8 +80,47 @@ function invoker(handlers: Record<string, Handler>): StepInvoke {
   }
 }
 
-/** Plans the step's output at its input's size, with no engine calls, unless `handlers` say otherwise. */
-function editSteps(handlers: Record<string, Handler>, backends: Partial<EditStepsDeps['backends']> = {}): EditSteps {
+/** A budget gate that lets every spend through, as the person's with no budget. */
+const NO_BUDGET: EditStepsDeps['spend'] = {
+  run: async (request) => {
+    if (request.kind === 'spend') await request.spend()
+    return {}
+  },
+}
+
+/** A budget gate over an empty project with a budget of `budget` USD, whose questions get `answer`. */
+function budgeted(budget: number | null, answer: AskAnswer['action']) {
+  const asked: AskRequest[] = []
+  const entries: LedgerEntry[] = []
+  const project: Spending = {
+    bus: { document: { nodes: {}, edges: {} } },
+    runs: { states: () => [], start: () => {}, origin: () => undefined },
+    ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), add: async (entry) => void entries.push(entry) },
+    estimate: async () => [],
+    charged: () => [],
+    runSteps: () => {},
+  }
+  const gate = new SpendGate({
+    session: () => project,
+    budget: () => (budget === null ? null : { amount: budget, currency: 'USD' }),
+    ask: async (request) => {
+      asked.push(request)
+      return answer === 'accept' ? { action: answer, values: {} } : { action: answer }
+    },
+    warn: (message) => expect.fail(message),
+  })
+  return { gate, asked, entries }
+}
+
+/**
+ * Plans the step's output at its input's size, with no engine calls, unless `handlers` say otherwise; the engine calls
+ * a run makes beyond its plan go through `spend`.
+ */
+function editSteps(
+  handlers: Record<string, Handler>,
+  backends: Partial<EditStepsDeps['backends']> = {},
+  spend: EditStepsDeps['spend'] = NO_BUDGET,
+): EditSteps {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const manifest = {
     schemaVersion: 2 as const,
@@ -100,6 +142,7 @@ function editSteps(handlers: Record<string, Handler>, backends: Partial<EditStep
     codec,
     assetPath: (asset) => join(ROOT, asset),
     requests,
+    spend,
   })
 }
 
@@ -394,6 +437,72 @@ describe('EditSteps.run', () => {
     )
     await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store })
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
+  })
+
+  it.each([
+    ['the person past the budget, who agrees', 'user', 0.4, 'accept', 1, 'done'],
+    ['the person past the budget, who declines', 'user', 0.4, 'decline', 1, '没有抠图再调用一次模型：没有同意这笔花费'],
+    ['the person within the budget, without asking', 'user', 1, 'decline', 0, 'done'],
+    ['an agent with nothing allowed, once the person agrees', 'agent:a', null, 'accept', 1, 'done'],
+  ] as const)('weighs an engine call beyond the plan on its own, for %s', async (_, actor, budget, answer, asks, outcome) => {
+    const plan: Handler = () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] })
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [], cost: usd(0.3) }))
+    const { gate, asked } = budgeted(budget, answer)
+    const store = storing()
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': plan,
+        'cut.run': async (args) => {
+          const { run } = args[1] as StepRunScope
+          // Planned as one call, it makes two.
+          for (const _call of [1, 2]) await steps.engine(PLUGIN, run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, cost: usd(0.5) }) },
+      gate,
+    )
+    const ran = steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: { actor } })
+    expect(
+      await ran.then(
+        () => 'done',
+        (error: Error) => error.message,
+      ),
+    ).toBe(outcome)
+    expect([asked.length, task.mock.calls.length]).toEqual([asks, outcome === 'done' ? 2 : 1])
+    // What the run spent is what the session records, the call beyond the plan with the rest.
+    expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.6)] : undefined)
+  })
+
+  it.each([
+    ['the person past the budget, who declines', 'user', 0.4, 'decline', '没有生成配音：没有同意这笔花费', []],
+    ['an agent with nothing allowed, once the person agrees', 'agent:a', null, 'accept', 'done', [usd(0.6)]],
+  ] as const)('weighs what a step spends on its own platform as the run’s, for %s', async (_, actor, budget, answer, outcome, cost) => {
+    const { gate, asked, entries } = budgeted(budget, answer)
+    const dub = { kind: 'spend', title: '生成配音', estimate: async () => [usd(0.5)], spend: async () => [usd(0.6)] } as const
+    const steps = editSteps(
+      {
+        'cut.run': async (args, options) => {
+          await options?.spend?.(dub)
+          return doubles(args)
+        },
+      },
+      {},
+      gate,
+    )
+    const ran = steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      origin: { actor },
+    })
+    expect(
+      await ran.then(
+        () => 'done',
+        (error: Error) => error.message,
+      ),
+    ).toBe(outcome)
+    expect([asked.length, entries.flatMap((e) => (e.actor === actor ? e.cost : []))]).toEqual([1, cost])
   })
 
   it.each([

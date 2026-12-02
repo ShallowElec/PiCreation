@@ -217,6 +217,7 @@ async function start(
       codec,
       assetPath: () => null,
       requests,
+      spend: { run: () => Promise.reject(new Error('not used')) },
     }),
     processes: new ProcessSupervisor({
       log: (source, level, message) => logs.add(source, level, message),
@@ -235,6 +236,7 @@ async function start(
     network: net,
     net: () => DEFAULT_NET,
     ask: async () => ({ action: 'unavailable' }),
+    spend: { run: () => Promise.reject(new Error('not used')) },
     execute: () => {
       throw new Error('no plugin here edits a document')
     },

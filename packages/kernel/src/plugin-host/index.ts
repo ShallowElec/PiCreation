@@ -6,6 +6,7 @@ import type {
   Backend,
   Bitmap,
   ComponentId,
+  Cost,
   Credentials,
   DocumentSnapshot,
   DownloadInfo,
@@ -421,6 +422,20 @@ function contextFor(plugin: HostedPlugin): PluginContext {
       }
     },
     events: { emit: (topic, payload) => send({ type: 'emit', topic, payload }) },
+    spend: {
+      run: async (spend, fn) => {
+        const handle = await request('spend.begin', { title: spend.title, estimate: spend.estimate })
+        let cost: Cost | null = null
+        try {
+          return await fn((charged) => {
+            cost = charged
+          })
+        } finally {
+          // A failure to end it is the kernel's to log: what `fn` did stands, and the estimate counts until the process exits.
+          notify('spend.end', handle, cost)
+        }
+      },
+    },
     backends: {
       register: (backend) => {
         if (!plugin.backends.includes(backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)

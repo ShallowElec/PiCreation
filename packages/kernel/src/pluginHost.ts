@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
 import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
-import { PluginApiError } from './pluginApi'
+import { PluginApiError, type Payer } from './pluginApi'
 import { pluginEnvironment } from './processes'
 import { KernelError } from './shared/rpc'
 
@@ -49,8 +49,11 @@ export interface HostEvents {
   log(source: string, level: LogLevel, message: string): void
   /** What a process starts with: the model library, the download queue and the proxy, as they are now. */
   shared(): SharedState
-  /** The plugin calls the kernel's facade (pluginApi.ts), while answering the kernel's `invoke` `call` if one is given. */
-  api(plugin: string, method: string, args: unknown[], call?: number): Promise<unknown>
+  /**
+   * The plugin calls the kernel's facade (pluginApi.ts), while answering the kernel's `invoke` `call` if one is given,
+   * whose `payer` pays for what it spends.
+   */
+  api(plugin: string, method: string, args: unknown[], call?: number, payer?: Payer): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
   /** The plugin's process exited, stopped or crashed; the programs run for it end with it. */
@@ -92,6 +95,11 @@ export interface InvokeOptions {
   progress?(kind: ProgressKind, value: unknown): void
   /** How long the plugin has to answer before the call is cancelled and rejected: 60 s when left out, never when null. */
   timeoutMs?: number | null
+  /**
+   * Who pays for what the plugin spends through `context.spend` while it answers the call; left out, the plugin itself,
+   * whose every priced spend is asked about.
+   */
+  spend?: Payer
 }
 
 /** Where a plugin given to its host stands. */
@@ -108,6 +116,7 @@ interface Pending {
   resolve(value: unknown): void
   reject(error: Error): void
   progress?: InvokeOptions['progress']
+  spend?: Payer
 }
 
 /**
@@ -215,7 +224,7 @@ export class PluginHost {
     target: string,
     method: string,
     args: unknown[],
-    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS }: InvokeOptions = {},
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
     return new Promise((resolve, reject) => {
@@ -250,7 +259,12 @@ export class PluginHost {
           if (signal?.aborted) reject(signal.reason as Error)
           else settle(v)
         }
-      this.#pending.set(call, { resolve: done(resolve), reject: done(reject), ...(progress ? { progress } : {}) })
+      this.#pending.set(call, {
+        resolve: done(resolve),
+        reject: done(reject),
+        ...(progress ? { progress } : {}),
+        ...(spend ? { spend } : {}),
+      })
       this.#send({ type: 'invoke', call, target, method, args })
     })
   }
@@ -338,7 +352,8 @@ export class PluginHost {
   #api(from: ChildProcess, { request, call, method, args }: Extract<HostMessage, { type: 'api' }>): void {
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
     const during = call !== undefined && this.#pending.has(call) ? call : undefined
-    this.#events.api(this.#plugin.id, method, args, during).then(
+    const payer = during === undefined ? undefined : this.#pending.get(during)?.spend
+    this.#events.api(this.#plugin.id, method, args, during, payer).then(
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)

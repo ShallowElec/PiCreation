@@ -360,6 +360,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     codec,
     assetPath: (asset) => session?.project.assetPath(asset) ?? null,
     requests,
+    spend: { run: (request, allowance) => spend.run(request, allowance) },
   })
   const formats = new ImageFormats({
     contributions,
@@ -437,6 +438,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     read: () => ({ document: current().bus.document, rev: current().bus.rev }),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
     ask: (request, signal) => asks.ask(request, signal),
+    spend: { run: (request, allowance) => spend.run(request, allowance) },
     changed: (info) => {
       // A plugin's tools are offered while its process runs, which is what changed here, and edit_picture lists the
       // edit steps of the plugins turned on.
@@ -463,6 +465,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     session: current,
     budget: () => preferences().budget,
     ask: (request, signal, via) => asks.ask(request, signal, via),
+    warn: (message) => logs.add('kernel', 'warn', message),
   })
   const tools = new ToolRegistry()
   const pluginTools = new PluginTools({

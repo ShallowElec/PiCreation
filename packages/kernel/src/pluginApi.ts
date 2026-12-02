@@ -4,10 +4,11 @@
  * between the processes stays as it is. The process is not trusted: every argument is checked here, and the caller is
  * the plugin the kernel started the process for, never what the process says it is.
  */
+import { randomUUID } from 'node:crypto'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import type { Invocation, Outcome } from '@picreation/core'
-import type { BackendCatalog, DocumentSnapshot, LibraryState } from '@picreation/plugin-api'
+import type { BackendCatalog, Cost, DocumentSnapshot, LibraryState } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import { pluginRuntime, type Components } from './components'
 import { netFileSchema, requestSchema, within, type Downloads } from './downloads'
@@ -23,7 +24,14 @@ import { unready, type PythonEnvs } from './pythonEnvs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { absolutePath } from './shared/rpc'
-import { sizeBlocker } from './shared/steps'
+import { costSchema, sizeBlocker } from './shared/steps'
+import type { Spend, SpendGate } from './spend'
+
+/**
+ * Hands a spend to the budget gate as whoever pays for it, such as the agent whose tool call the plugin answers, and
+ * settles once it is done; refuses when the gate does.
+ */
+export type Payer = (spend: Spend) => Promise<unknown>
 
 export interface PluginCaller {
   id: string
@@ -31,6 +39,8 @@ export interface PluginCaller {
   actor: `plugin:${string}`
   /** The turn of the kernel's call the plugin's code was answering, which the commands it runs then join. */
   turn?: string
+  /** Who pays for what the plugin spends while answering that call; the plugin itself when left out. */
+  payer?: Payer
 }
 
 /** Why the facade refused a call, so the plugin can tell a mistake of its own from a failure of the work. */
@@ -87,6 +97,8 @@ export interface PluginApiServices {
   queue: Downloads
   /** The edit-step runs under way; a plugin's redraws and engine calls go to the run they name. */
   steps: StepRuns
+  /** The budget gate, which a plugin's spends that no caller pays for go through as the plugin's own. */
+  spend: Pick<SpendGate, 'run'>
   /** Whether `plugin`'s manifest declares `backend`; a plugin reports for those only. */
   declares(plugin: string, backend: string): boolean
   /** The open project's document and its revision. */
@@ -236,6 +248,11 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
   const leases = new Map<string, Map<string, { abort: AbortController; lease?: Lease }>>()
   /** Each plugin's questions waiting for the person, called off when its process ends, as nobody waits for the answer. */
   const asking = new Map<string, Set<AbortController>>()
+  /**
+   * Each plugin's spends, from `spend.begin` until what they cost is in the ledger, by handle: whether each is under way
+   * yet, and how to end it with what it cost.
+   */
+  const spending = new Map<string, Map<string, { begun: boolean; end(cost: Cost | null): void }>>()
   /** Each plugin's `context.net` transfers under way, by handle, and the files being downloaded. */
   const transfers = new Map<string, Map<string, AbortController>>()
   const downloading = new Set<string>()
@@ -541,6 +558,56 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         return python
       },
     },
+    // The gate weighs the spend and asks the person when it must; it is under way, its estimate held as spent, from
+    // the answer until `spend.end` says what it cost.
+    'spend.begin': {
+      args: z.tuple([z.strictObject({ title: oneLine(40), estimate: costSchema })]),
+      run: async (caller, [{ title, estimate }]) => {
+        const own = spending.get(caller.id) ?? new Map<string, { begun: boolean; end(cost: Cost | null): void }>()
+        spending.set(caller.id, own)
+        const handle = randomUUID()
+        let started!: () => void
+        const begun = new Promise<void>((resolve) => (started = resolve))
+        let end!: (cost: Cost | null) => void
+        const ended = new Promise<Cost | null>((resolve) => (end = resolve))
+        const entry = { begun: false, end }
+        own.set(handle, entry)
+        const turn = caller.turn === undefined ? {} : { turn: caller.turn }
+        const pay = caller.payer ?? ((spend: Spend) => s.spend.run({ ...spend, actor: caller.actor, ...turn }))
+        const spend: Spend = {
+          kind: 'spend',
+          title,
+          estimate: async () => [estimate],
+          spend: async () => {
+            // Approved after its process ended, the plugin is not there to spend anything.
+            if (!own.has(handle)) return []
+            entry.begun = true
+            started()
+            const cost = await ended
+            return cost ? [cost] : undefined
+          },
+        }
+        // A payer may refuse at once, before it hands anything to the gate.
+        const paid = (async () => pay(spend))().finally(() => own.delete(handle))
+        // Once begun, nothing is left to fail but the ledger's write, which the gate reports itself.
+        paid.catch(() => undefined)
+        try {
+          await Promise.race([begun, paid])
+        } catch (error) {
+          throw new PluginApiError('refused', error instanceof Error ? error.message : String(error))
+        }
+        return handle
+      },
+    },
+    // Left out, what it cost is the estimate.
+    'spend.end': {
+      args: z.tuple([z.string(), costSchema.nullable()]),
+      run: ({ id }, [handle, cost]) => {
+        const entry = spending.get(id)?.get(handle)
+        if (!entry?.begun) throw new PluginApiError('not-found', `没有进行中的花费 ${handle}`)
+        entry.end(cost)
+      },
+    },
     'models.classify': { args: z.tuple([ruleSchema]), run: (_, [rule]) => s.library.classify(rule) },
     // Listing a file makes the library, and every backend that reads it, read the file.
     'models.register': {
@@ -555,6 +622,11 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     exited: (plugin) => {
       for (const abort of transfers.get(plugin)?.values() ?? []) abort.abort()
       for (const abort of asking.get(plugin) ?? []) abort.abort()
+      // A process gone mid-spend says no more what it cost, so its estimate counts; one still asked about spends nothing.
+      const spends = spending.get(plugin)
+      for (const entry of spends?.values() ?? []) entry.end(null)
+      spends?.clear()
+      spending.delete(plugin)
       leases.delete(plugin)
       s.arbiter.exited(plugin)
       s.components.unregister(plugin)

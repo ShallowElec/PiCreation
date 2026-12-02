@@ -8,7 +8,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { AskVia } from '../ask'
 import type { Session } from '../session'
-import type { SpendRequest } from '../spend'
+import type { Spend, Spender, SpendRequest } from '../spend'
 import type { AskRequest } from '../shared/ask'
 import { KernelError } from '../shared/rpc'
 import { HANDLE_KEYWORD, type Handles, unreachedHandle } from './handles'
@@ -46,10 +46,10 @@ export interface ToolContext extends CallerContext {
   /** A single-use bus grant for `command`; only a destructive call the person or the turn's plan approved gets one. */
   grant(command: string): string
   /**
-   * Starts runs through the budget gate as the caller, in its turn, weighed against its allowance; only a `run` call
-   * may. Refuses with the reason when the person says no.
+   * Starts runs, or does a spend outside them, through the budget gate as the caller, in its turn, weighed against its
+   * allowance; only a `run` call may. Refuses with the reason when the person says no.
    */
-  spend(request: Omit<SpendRequest, 'actor' | 'client' | 'turn' | 'via' | 'signal'>): Promise<{ grant?: string }>
+  spend(request: Omit<SpendRequest, keyof Spender> | Spend): Promise<{ grant?: string }>
   /** Starts a task of the caller's named `title` in the open project and gives its handle; see `start_task`. */
   startTask(title: string): string
 }

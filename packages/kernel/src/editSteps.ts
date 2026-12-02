@@ -13,6 +13,7 @@ import {
   assetFields,
   fieldBlocker,
   settingsSchema,
+  type CheckResult,
   type Cost,
   type Drawn,
   type EditStepContribution,
@@ -30,8 +31,10 @@ import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
+import type { RunOrigin } from './runs'
 import { sumCosts, type Recipe } from './shared/image'
 import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
+import type { SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
 export interface ContributedStep {
@@ -67,6 +70,8 @@ export interface StepJob {
 /** What a run of steps reports and where their outputs go. */
 export interface StepHooks {
   signal: AbortSignal
+  /** Who started the run, who pays for the engine calls a step makes beyond its plan; the person when left out. */
+  origin?: RunOrigin
   progress(progress: RunProgress): void
   /**
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
@@ -108,6 +113,8 @@ export interface EditStepsDeps {
   assetPath(asset: string): string | null
   /** Where a run's folder is made, in its plugin's folder of calls. */
   requests: Pick<RequestFolders, 'folder'>
+  /** The budget gate, which an engine call a step makes beyond its plan goes through. */
+  spend: Pick<SpendGate, 'run'>
 }
 
 /** A plan or a migration is quick work; a plugin that takes longer is stuck, and its card says so. */
@@ -140,6 +147,8 @@ const planSchema = z.object({
       }),
   ),
 })
+/** One engine call of a plan. */
+type PlannedCall = z.infer<typeof planSchema>['calls'][number]
 const madeSchema = z.object({
   outputs: z
     .array(
@@ -188,6 +197,12 @@ interface RunScope {
   progress(progress: Progress): void
   /** What its engine calls cost so far. */
   spent: Cost[]
+  /** The step's name, for the person. */
+  name: string
+  /** How many engine calls its plan makes, and how many it has made: those beyond the plan are weighed on their own. */
+  planned: number
+  calls: number
+  origin: RunOrigin
 }
 
 export class EditSteps implements StepRuns {
@@ -260,6 +275,10 @@ export class EditSteps implements StepRuns {
         signal: AbortSignal.any([hooks.signal, ended.signal]),
         progress,
         spent: [],
+        name: prepared.contribution.name,
+        planned: plan.data.calls.length,
+        calls: 0,
+        origin: hooks.origin ?? { actor: 'user' },
       }
       this.#runs.set(run, scope)
       try {
@@ -268,6 +287,8 @@ export class EditSteps implements StepRuns {
           timeoutMs: null,
           signal: hooks.signal,
           progress: (kind, value) => kind === 'progress' && progress(value as Progress),
+          // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are.
+          spend: (spend) => this.#d.spend.run({ ...scope.origin, signal: scope.signal, ...spend }),
         })
         const valid = validMade(made, dir)
         const ran = { ...step, version: prepared.version, settings: prepared.settings }
@@ -292,16 +313,25 @@ export class EditSteps implements StepRuns {
     const files = runFiles(scope)
     const [input, mask] = await Promise.all([codec.read(readable(files, r.input)), r.mask ? codec.read(readable(files, r.mask)) : null])
     const ask = { input, mask, prompt: r.prompt, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
-    const drawn =
+    const call: PlannedCall = {
+      task: r.mode === 'instruct' ? INSTRUCT : r.mask ? 'inpaint' : 'image-to-image',
+      width: input.width,
+      height: input.height,
+      ...(r.count ? { count: r.count } : {}),
+      ...(r.mask ? { mask: r.mask } : {}),
+      ...(r.model ? { model: r.model } : {}),
+    }
+    const drawn = await this.#counted(scope, call, () =>
       r.mode === 'instruct'
-        ? await this.#d.backends.instruct(scope.recipe, r.model, ask, codec, scope.signal, scope.progress)
-        : await this.#d.backends.redraw(
+        ? this.#d.backends.instruct(scope.recipe, r.model, ask, codec, scope.signal, scope.progress)
+        : this.#d.backends.redraw(
             r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
             scope.progress,
-          )
+          ),
+    )
     scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
     scope.signal.throwIfAborted()
     return Promise.all(
@@ -332,9 +362,40 @@ export class EditSteps implements StepRuns {
       ...((r.duration ?? scope.input.duration) === undefined ? {} : { duration: r.duration ?? scope.input.duration }),
       ...(r.seed === undefined ? {} : { seed: r.seed }),
     }
-    const made = await this.#d.backends.task(call, dir, scope.signal, scope.progress)
+    const planned: PlannedCall = {
+      task,
+      width: call.width,
+      height: call.height,
+      ...(call.duration === undefined ? {} : { duration: call.duration }),
+      ...(r.model ? { model: r.model } : {}),
+    }
+    const made = await this.#counted(scope, planned, () => this.#d.backends.task(call, dir, scope.signal, scope.progress))
     if (made.cost) scope.spent.push(made.cost)
     return made
+  }
+
+  /**
+   * Makes engine call `call` of a run by `work`, counted against the run's plan. A call beyond the plan was in no
+   * estimate, so it goes through the budget gate first, as the run's starter's: past the budget or what they may spend,
+   * the person is asked, and a no fails the run with why. What it cost the run records, as for any of its calls.
+   */
+  async #counted<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
+    scope.calls++
+    if (scope.calls <= scope.planned) return work()
+    let done: { value: T } | undefined
+    await this.#d.spend.run({
+      ...scope.origin,
+      kind: 'spend',
+      title: `${scope.name}再调用一次模型`,
+      signal: scope.signal,
+      estimate: async () => callCost(call, await this.#price(call, scope.recipe, runFiles(scope), scope.input.kind)),
+      spend: async () => {
+        done = { value: await work() }
+        return []
+      },
+    })
+    if (!done) throw new Error('这次编辑已经结束')
+    return done.value
   }
 
   async read(plugin: string, run: string, path: string): Promise<Bitmap> {
@@ -398,35 +459,9 @@ export class EditSteps implements StepRuns {
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
     const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
-      const results = await Promise.all(
-        plan.calls.map(async (c) => {
-          if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
-            // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
-            let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
-            if (mask && (mask.width !== c.width || mask.height !== c.height)) mask = await this.#d.codec.resize(mask, c.width, c.height)
-            const region = mask ?? c.region ?? null
-            // As `redraw` runs it: an instruction edit at the size its model draws, any other on the call's model or
-            // else the recipe's, with the tiles it would draw.
-            if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(job.recipe, c.model, c, region)
-            const recipe = c.model ? { ...job.recipe, model: c.model } : job.recipe
-            return this.#d.backends.checkRedraw(recipe, c, region, !!region || !!c.masked || c.task === 'inpaint')
-          }
-          return this.#d.backends.checkTask({
-            task: c.task,
-            recipe: job.recipe,
-            kind,
-            width: c.width,
-            height: c.height,
-            ...(c.model ? { model: c.model } : {}),
-            ...(c.duration === undefined ? {} : { duration: c.duration }),
-          })
-        }),
-      )
+      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, files, kind)))
       const refused = results.find((r) => !r.ok)
-      // A call that makes several variants at once is charged for each of them.
-      const costs = sumCosts(
-        results.flatMap((r, i) => (r.cost ? [{ ...r.cost, amount: r.cost.amount * (plan.calls[i]?.count ?? 1) }] : [])),
-      )
+      const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
       const runs = [...new Set(results.flatMap((r) => (r.runs ? [r.runs] : [])))].join('、')
       const note = [...new Set(results.flatMap((r) => ('note' in r && r.note ? [r.note] : [])))].join('；')
       return {
@@ -442,6 +477,38 @@ export class EditSteps implements StepRuns {
     } catch (error) {
       return { check: { ...base, blocker: messageOf(error), costs: [] }, output }
     }
+  }
+
+  /**
+   * Engine call `c` checked as a run makes it, drawing with `recipe` on media of `kind` and reading `files`: whether it
+   * can run, and what it costs once.
+   */
+  async #price(
+    c: PlannedCall,
+    recipe: Recipe,
+    files: { paths: string[]; dir?: string },
+    kind: StepMedia['kind'],
+  ): Promise<CheckResult & { runs?: string; note?: string }> {
+    if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
+      // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
+      let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null
+      if (mask && (mask.width !== c.width || mask.height !== c.height)) mask = await this.#d.codec.resize(mask, c.width, c.height)
+      const region = mask ?? c.region ?? null
+      // As `redraw` runs it: an instruction edit at the size its model draws, any other on the call's model or else the
+      // recipe's, with the tiles it would draw.
+      if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(recipe, c.model, c, region)
+      const on = c.model ? { ...recipe, model: c.model } : recipe
+      return this.#d.backends.checkRedraw(on, c, region, !!region || !!c.masked || c.task === 'inpaint')
+    }
+    return this.#d.backends.checkTask({
+      task: c.task,
+      recipe,
+      kind,
+      width: c.width,
+      height: c.height,
+      ...(c.model ? { model: c.model } : {}),
+      ...(c.duration === undefined ? {} : { duration: c.duration }),
+    })
   }
 
   /**
@@ -515,6 +582,10 @@ function splitKind(kind: string): [string, string] {
   const at = kind.indexOf(':')
   return at < 0 ? [kind, ''] : [kind.slice(0, at), kind.slice(at + 1)]
 }
+
+/** What engine call `c` costs by its check: a call that makes several variants at once is charged for each of them. */
+const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
+  checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
 
 /** The files a run may hand to an engine: its input, the files its settings name, and any in its folder. */
 const runFiles = (scope: RunScope) => ({ paths: [scope.input.path, ...scope.assets], dir: scope.dir })

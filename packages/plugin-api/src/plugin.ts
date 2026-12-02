@@ -1,4 +1,4 @@
-import type { Backend } from './backend'
+import type { Backend, Cost } from './backend'
 import type { AgentToolHandler } from './contributions/agentTools'
 import type { Exporter } from './contributions/exporters'
 import type { Importer } from './contributions/importers'
@@ -103,6 +103,19 @@ export interface PluginContext extends PluginServices {
      * newest payload.
      */
     emit(topic: string, payload: Json): void
+  }
+  readonly spend: {
+    /**
+     * Spends money outside the app's own engine calls, such as a call to the plugin's own platform. `title` says what
+     * it is for the person, in Chinese, in one line of at most 40 characters (「生成配音」). The app weighs `estimate`
+     * against the budget and what the spender may spend, asks the person when it must, and calls `fn` only once it may;
+     * otherwise it rejects with why, in words for the person, and `fn` never runs. `fn` passes `report` what the
+     * platform charged when the platform says; otherwise the estimate is recorded as spent. The spender is whoever
+     * the plugin's code is answering: the agent whose tool call it runs (only a tool of effect `run` may spend), the
+     * person who ran its command of effect `run`, or whoever started the run of its edit step. At any other time it is
+     * the plugin, whose every priced spend the person is asked about.
+     */
+    run<T>(spend: { title: string; estimate: Cost }, fn: (report: (cost: Cost) => void) => Promise<T>): Promise<T>
   }
   /** Programs the kernel runs for the plugin (see process.ts). */
   readonly process: ProcessService
