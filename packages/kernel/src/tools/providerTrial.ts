@@ -24,6 +24,7 @@ import {
 import { createProvider } from '@picreation/provider-kit'
 import { z } from 'zod'
 import { masked } from '../masked'
+import { plain } from '../plain'
 import type { Net } from '../net/service'
 import type { Project } from '../project'
 import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
@@ -191,9 +192,12 @@ function credentialFields({ credentials }: ProviderDraft): Record<string, AskFie
   )
 }
 
-/** What the plugin does and what it costs, as the question about installing it says: whom it reaches, with what key, at what price. */
+/**
+ * What the plugin does and what it costs, as the question about installing it says: which hosts it reaches, which keys
+ * it sends them, at what price. Nothing holds an installed plugin to its hosts, so the person's yes is to these.
+ */
 function about(draft: ProviderDraft, name: string, backend: Backend): { does: string; costs: string } {
-  const keys = Object.values(draft.credentials).map((c) => c.title)
+  const keys = Object.values(draft.credentials).map((c) => plain(c.title, 40))
   const per = { run: '每次', second: '每秒', megapixel: '每百万像素' } as const
   const prices = backend.catalog().models.flatMap((m) => m.prices ?? [])
   const ranges = (Object.keys(per) as (keyof typeof per)[]).flatMap((unit) => {
@@ -203,7 +207,7 @@ function about(draft: ProviderDraft, name: string, backend: Backend): { does: st
     return [`${per[unit]} ${low === high ? low : `${low}–${high}`}`]
   })
   return {
-    does: `调用「${name}」的接口生成并下载结果${keys.length ? `，用试用时填写的${keys.join('、')}登录` : ''}。`,
+    does: `调用「${name}」的接口生成并下载结果，会访问 ${draft.hosts.join('、')}${keys.length ? `，并把试用时填写的${keys.join('、')}发给它们` : ''}。`,
     costs: ranges.length ? `按次付费：${ranges.join('，')}。` : '按次付费，平台没有公布价格。',
   }
 }
@@ -436,7 +440,10 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       name: z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI"),
       update: z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft'),
     }),
-    async run({ draft: id, name, update = false }: ProposeArgs, ctx: Pick<ToolContext, 'signal' | 'client'>): Promise<ToolResult> {
+    async run({ draft: id, name: given, update = false }: ProposeArgs, ctx: Pick<ToolContext, 'signal' | 'client'>): Promise<ToolResult> {
+      // The agent words the name, and the question is the only gate, so no character of it may reorder or split a line.
+      const name = plain(given, 40)
+      if (!name) return failed("Give the platform's name in printable characters.")
       const draft = draftOf(id)
       const credentials = tried.get(draft)
       if (!credentials) return failed('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
@@ -467,7 +474,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           message: `${does}${costs}`,
           details: [
             { type: 'link', url: draft.docsUrl, label: '平台文档' },
-            ...(changes ?? []).map((text) => ({ type: 'text' as const, text })),
+            // Values from the docs page, which nobody vouches for.
+            ...(changes ?? []).map((text) => ({ type: 'text' as const, text: plain(text, 300) })),
           ],
           accept: changes ? '更新' : '安装',
           // The plugin runs with the app's rights and spends the person's money, so no key press says yes.

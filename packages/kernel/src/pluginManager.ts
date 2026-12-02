@@ -27,6 +27,7 @@ import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
+import { plain } from './plain'
 import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
@@ -78,15 +79,6 @@ const HINT_MIN_LENGTH = 12
 const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
-
-/** Characters that could break a line of the app's own, reorder its text or send escape codes. */
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu
-
-/** Text a plugin wrote, as one line of at most `max` characters, so it cannot pass for the app's own lines. */
-function plain(text: string, max: number): string {
-  const chars = [...text.replace(UNPRINTABLE, ' ').trim()]
-  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
-}
 
 /** Throws unless an archive's manifest is the catalog entry's plugin, at its version. */
 function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {

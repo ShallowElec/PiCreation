@@ -158,8 +158,8 @@ async function setup(
   const ctx = { signal: new AbortController().signal, client: 'tab-1', handles, progress: () => undefined, session: { project } }
   const id = handles.id('d', 'd1', 'draft')
   const trial = (cap?: unknown) => tools.trialProvider.run(tools.trialProvider.input.parse({ draft: id, ...(cap ? { cap } : {}) }), ctx)
-  const install = (update?: boolean) =>
-    tools.proposeProviderInstall.run(tools.proposeProviderInstall.input.parse({ draft: id, name: 'Pix AI', update }), ctx)
+  const install = (update?: boolean, name = 'Pix AI') =>
+    tools.proposeProviderInstall.run(tools.proposeProviderInstall.input.parse({ draft: id, name, update }), ctx)
   const answerNext = (next: AskValues | AskAnswer['action']) => (reply = next)
   return { sent, questions, installed, replaced, saved, tools, trial, install, answerNext, project }
 }
@@ -372,6 +372,8 @@ describe('propose_provider_install', () => {
       scope: 'manage',
       client: 'tab-1',
     })
+    // Nothing holds the installed plugin to its hosts, so the question names where the key goes.
+    expect(questions.at(-1)?.message).toContain('会访问 api.pix.example、cdn.pix.example，并把试用时填写的API 密钥发给它们')
     expect(installed).toHaveLength(count)
     expect(saved).toHaveLength(count)
     expect(result.isError).toBe(count === 0 ? true : undefined)
@@ -425,6 +427,18 @@ describe('propose_provider_install', () => {
     await trial()
     expect((await install(true)).text).toContain(why)
     expect(replaced).toEqual([])
+  })
+
+  it.each([
+    ['the name the agent gives', 'Pix\u202e AI', false],
+    ['a value of the definition a repair changes', 'Pix AI', true],
+  ])('asks without characters that reorder or split lines in %s', async (_, name, repair) => {
+    const generated = repair ? await installedAt('0.1.0', { models: [model('pix-1', { name: 'PIX\u20281\u202e' })] }) : undefined
+    const { trial, install, questions } = await setup(undefined, answers(), undefined, undefined, {}, generated)
+    await trial()
+    await install(repair, name)
+    expect(questions.at(-1)?.accept).toBe(repair ? '更新' : '安装')
+    expect(JSON.stringify(questions.at(-1))).not.toMatch(/[\u202e\u2028]/)
   })
 
   it('saves the key the trial worked with for the plugin it installs', async () => {
