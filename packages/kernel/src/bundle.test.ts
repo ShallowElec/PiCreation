@@ -2,15 +2,19 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Backends, type BackendCalls } from './backend'
 import { hasModel, neededModels } from './bundle'
 import { FORMAT } from './formats'
 import { serve } from './http'
 import { createKernel, type Kernel } from './kernel'
+import { RequestFolders } from './requestFolders'
 import type { BackendInfo } from './shared/api'
 import type { Principal } from './shared/auth'
-import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
+import { defaultRecipe, IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
+import { readiness } from './shared/readiness'
 import { ZipWriter } from './zip'
 
 const TOKEN = 'test-token'
@@ -268,6 +272,72 @@ describe('the sample board', () => {
 
   it('cannot be opened when the app came without one', async () => {
     await expect(kernel.openSampleBoard()).rejects.toMatchObject({ code: 'unavailable' })
+  })
+
+  it('the shipped board lacks only SDXL base, by its file’s hash, and every recipe runs once that file is downloaded', async () => {
+    const shipped = fileURLToPath(new URL('../../../apps/desktop/resources/sample-board.picreation', import.meta.url))
+    // sd_xl_base_1.0.safetensors, as Hugging Face lists it.
+    const sha256 = '31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b'
+    const app = await createKernel({
+      dataDir: join(dir, 'app'),
+      projectsDir: projects(),
+      version: '1.2.3',
+      backend: 'fake',
+      sampleBoard: shipped,
+    })
+    const requests = await RequestFolders.create()
+    try {
+      const report = await app.openSampleBoard()
+      expect(report.models).toEqual([expect.objectContaining({ name: 'stabilityai/stable-diffusion-xl-base-1.0', sha256, present: false })])
+      // What the download leaves: the file in the library under the hash the queue checked, and diffusers offering it by its path.
+      const file = '/models/sd_xl_base_1.0.safetensors'
+      const library: ModelEntry[] = [
+        {
+          id: `sha256:${sha256}`,
+          sha256,
+          path: file,
+          copies: [],
+          kind: 'model',
+          architecture: 'sdxl',
+          format: 'safetensors',
+          size: 1,
+          modified: 0,
+          downloaded: true,
+          source: {},
+          card: { name: 'sd_xl_base_1.0' },
+        },
+      ]
+      const backends = new Backends(
+        'diffusers',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach(
+        [{ id: 'diffusers', name: 'Diffusers', plugin: 'picreation.backend-diffusers', version: '0.1.0' }],
+        {} as BackendCalls,
+      )
+      backends.libraryModels(library)
+      backends.catalog('diffusers', {
+        ready: true,
+        models: [{ id: file, name: 'sd_xl_base_1.0', tiers: ['standard'], file, family: 'sdxl' }],
+        capabilities: ['text-to-image'],
+        vaes: [],
+        loras: [],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      })
+      const info = backends.info()
+      expect(report.models.map((m) => hasModel(m, info, library))).toEqual([true])
+      const recipes = Object.values((await app.session()).document.nodes).map((n) => readImage(n)?.recipe)
+      expect(recipes.length).toBeGreaterThan(0)
+      for (const recipe of recipes) expect(recipe && readiness(recipe, info, library, [])).toEqual({ ready: true })
+    } finally {
+      await app.close()
+      await requests.close()
+    }
   })
 })
 
