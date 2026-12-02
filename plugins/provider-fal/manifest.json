@@ -4,12 +4,20 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "fal.ai",
+  "description": "用 fal.ai 上的 FLUX、Kling 和 Wan 生成图片和视频，也为去背景等编辑步骤提供模型。按次付费，需要 API 密钥。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/provider-fal",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "fal", "name": "fal.ai" }],
     "credentials": {
-      "apiKey": { "type": "secret", "title": "API 密钥", "description": "在 fal.ai 控制台的 Keys 页面创建。" }
+      "apiKey": {
+        "type": "secret",
+        "title": "API 密钥",
+        "description": "在 fal.ai 控制台的 Keys 页面创建。",
+        "getKeyUrl": "https://fal.ai/dashboard/keys"
+      }
     }
   }
 }

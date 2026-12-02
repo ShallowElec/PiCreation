@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "视频编辑",
+  "description": "视频编辑步骤：剪切、插帧、放大、续写、配乐和配音。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-video",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {

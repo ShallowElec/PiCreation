@@ -104,6 +104,18 @@ it('lists each plugin with the hash and size of its archive', async () => {
   ])
 })
 
+it('carries what a manifest tells people about the plugin', async () => {
+  const about = {
+    description: '整理画布上的图片。',
+    author: 'Acme',
+    homepage: 'https://acme.example',
+    repository: 'https://acme.example/src',
+  }
+  await write({ 'tool/manifest.json': JSON.stringify({ ...JSON.parse(manifest()), ...about }) })
+  await packInto('out')
+  expect((await catalogOf('out')).plugins[0]).toMatchObject(about)
+})
+
 it('uploads only the versions the published catalog does not have', async () => {
   await packInto('first')
   const published = await catalogOf('first')

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { contributesSchema } from './contributions'
-import { insidePlugin } from './contributions/kind'
+import { httpsUrl, insidePlugin } from './contributions/kind'
 
 /**
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
@@ -20,6 +20,13 @@ export const manifestSchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/, 'id must be publisher.name in lower case, e.g. picreation.nodes'),
   version: z.string().regex(version, 'version must be major.minor.patch'),
   name: z.string().min(1),
+  /** What the plugin does, in one or two sentences for people, which the plugin's page and its rows show. */
+  description: z.string().min(1).optional(),
+  /** Who made it. */
+  author: z.string().min(1).optional(),
+  /** Its own page, and where its source is: links on the plugin's page. */
+  homepage: httpsUrl.optional(),
+  repository: httpsUrl.optional(),
   /**
    * The SPDX licence expression the plugin is under. The app runs a plugin without one; the plugins in this
    * repository need one (plugins/README.md).

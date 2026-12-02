@@ -78,6 +78,8 @@ export async function siteAnswer(response: Response, failure: (status: number) =
 export interface SiteShellRule {
   id: string
   name: string
+  /** The address of its icon on the kernel (`pluginIconUrl`), when its rule names one. */
+  icon?: string
   home: string
   hosts: string[]
   signIn: string[]

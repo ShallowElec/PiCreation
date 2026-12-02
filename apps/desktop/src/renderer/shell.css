@@ -2391,6 +2391,19 @@ input.number {
   font-weight: 600;
 }
 
+/* A plugin's own icon file, kept to the box of the app's icons whatever its own size. */
+.plugin-image {
+  flex: none;
+  object-fit: contain;
+}
+
+/* A name after its icon: a site's in the 网站 tab, a plugin's section's on its page. */
+.icon-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* The title with 连接浏览器扩展 at its end, whose tooltip opens below it to the left: above or centred, the panel's
    edges would cut it off. */
 .flyout .sites-head {
@@ -4217,6 +4230,18 @@ input.number {
   line-height: 1.6;
 }
 
+/* Where to get a key: the plugin's sentence, then the link to the page. */
+.platform-key-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.platform-key-help .link {
+  font-size: 12.5px;
+}
+
 .engines-budget {
   width: 240px;
 }
@@ -4400,6 +4425,14 @@ input.number {
 
 .plugin-page-title small.bad {
   color: var(--sr-err);
+}
+
+/* What the plugin does, in its own words. */
+.plugin-page-title .plugin-about {
+  margin: 0;
+  color: var(--sr-t2);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .plugin-switch {

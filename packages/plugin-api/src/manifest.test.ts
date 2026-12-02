@@ -57,6 +57,23 @@ describe('readManifest', () => {
     },
   )
 
+  const section = (icon: string) => ({ settingsSections: [{ id: 's', name: '分区', group: '扩展', intro: '说明。', icon }] })
+
+  it.each([
+    ['a description', { ...valid, description: '把图片发到云端平台生成。' }],
+    ['an author', { ...valid, author: 'PiCreation' }],
+    ['a homepage', { ...valid, homepage: 'https://example.com/nodes' }],
+    ['a repository', { ...valid, repository: 'https://github.com/example/nodes' }],
+    [
+      'a credential’s key page',
+      contributing({ credentials: { apiKey: { type: 'secret', title: 'API 密钥', getKeyUrl: 'https://example.com/keys' } } }),
+    ],
+    ['a section icon the app has', contributing(section('globe'))],
+    ['a section icon file of the plugin', contributing(section('icons/section.svg'))],
+  ])('accepts %s', (_, manifest) => {
+    expect(readManifest(manifest)).toEqual({ ok: true, manifest })
+  })
+
   it.each([
     ['an id without a publisher', { ...valid, id: 'nodes' }, 'publisher.name'],
     ['a host entry outside the plugin', { ...valid, host: '../other/index.ts' }, 'inside the plugin folder'],
@@ -95,6 +112,16 @@ describe('readManifest', () => {
       },
       'schemaVersion',
     ],
+    ['a homepage that is not https', { ...valid, homepage: 'http://example.com' }, 'homepage'],
+    ['a repository that is no address', { ...valid, repository: 'github.com/example/nodes' }, 'repository'],
+    [
+      'a key page that opens a script',
+      contributing({ credentials: { apiKey: { type: 'secret', title: 'API 密钥', getKeyUrl: 'javascript:alert(1)' } } }),
+      'getKeyUrl',
+    ],
+    ['a section icon the app does not have', contributing(section('rocket')), 'an icon is one of'],
+    ['a section icon file outside the plugin', contributing(section('../other/icon.svg')), 'an icon is one of'],
+    ['a section icon file that is no picture', contributing(section('icons/section.js')), 'an icon is one of'],
     ['a licence that is not an SPDX expression', { ...valid, license: 'Apache 2' }, 'SPDX'],
     ['a licence with an operator in lower case', { ...valid, license: 'MIT or Apache-2.0' }, 'SPDX'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],

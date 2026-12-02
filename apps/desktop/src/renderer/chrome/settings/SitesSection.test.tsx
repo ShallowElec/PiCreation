@@ -40,6 +40,15 @@ it('shows the site’s token as its API token, with a link to where the site mak
   expect(html).toContain('在哪里创建')
 })
 
+it.each([
+  ['with its icon before its name', { icon: '/plugins/acme.hub/icons/hub.svg' }, true],
+  ['by its name alone without one', {}, false],
+])('titles a site %s', (_, patch, drawn) => {
+  const html = renderToStaticMarkup(<SiteLogin site={{ ...SITE, ...patch }} token={undefined} />)
+  expect(html).toContain('Hugging Face')
+  expect(html.includes('<img class="plugin-image" src="/plugins/acme.hub/icons/hub.svg"')).toBe(drawn)
+})
+
 it('opens the site’s window from its card in the 网站 tab', async () => {
   const page = mount(<SiteLogin site={SITE} token={undefined} />)
   await page.click('打开网站')

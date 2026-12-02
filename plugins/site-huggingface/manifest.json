@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "Hugging Face",
+  "description": "在 Hugging Face 浏览模型并直接下载到模型库，包括 Diffusers 文件夹和分片权重。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/site-huggingface",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "contributes": {
     "sites": ["sites/huggingface.json"],

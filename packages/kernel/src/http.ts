@@ -610,12 +610,15 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     return !!html && [...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => m[1] && new URL(m[1], 'http://kernel/').pathname === path)
   }
 
-  /** A file of a plugin's page module folder, `<id>[@<tag>]/ui/<path>`; 404 for any the kernel does not allow. */
+  /**
+   * A file of a plugin's page module folder, `<id>[@<tag>]/ui/<path>`, or an icon file of its folder,
+   * `<id>[@<tag>]/icons/<path>`; 404 for any the kernel does not allow.
+   */
   async function pluginFile(res: ServerResponse, rest: string) {
     // An id has no `@`; what follows it only gives the page an address of its own (`PluginInfo.ui`).
-    const [, id, path] = rest.match(/^([^/@]+)(?:@[^/]*)?\/ui\/(.+)$/) ?? []
+    const [, id, folder, path] = rest.match(/^([^/@]+)(?:@[^/]*)?\/(ui|icons)\/(.+)$/) ?? []
     const name = path === undefined ? null : decoded(path)
-    const file = id && name !== null ? await kernel.pluginFile(id, name) : null
+    const file = id && name !== null ? await (folder === 'icons' ? kernel.pluginIcon(id, name) : kernel.pluginFile(id, name)) : null
     const bytes =
       file &&
       (await readFile(file).catch((error: unknown) => {

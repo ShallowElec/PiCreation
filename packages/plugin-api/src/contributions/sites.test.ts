@@ -32,6 +32,10 @@ describe('readSite', () => {
     expect(readSite(site({ hook: true, pages: [page({ offer: undefined })] })).ok).toBe(true)
   })
 
+  it.each(['icons/hub.svg', 'hub.png'])('accepts the icon file %s', (icon) => {
+    expect(readSite(site({ icon })).ok).toBe(true)
+  })
+
   it.each([
     [
       'an after that names an unknown request',
@@ -107,6 +111,8 @@ describe('readSite', () => {
       site({ updates: { requests: { m: { url: 'https://hub.example/x' } }, page: '{{m.page}}' } }),
       'updates.version',
     ],
+    ['an icon outside the plugin', site({ icon: '../other/hub.svg' }), 'inside the plugin folder'],
+    ['an icon that is no SVG or PNG', site({ icon: 'icons/hub.ico' }), 'a .svg or .png file'],
   ])('refuses %s, naming the problem', (_, json, message) => {
     const read = readSite(json)
     expect(read.ok).toBe(false)

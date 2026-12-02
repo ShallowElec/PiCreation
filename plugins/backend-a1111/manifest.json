@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "AUTOMATIC1111 / Forge",
+  "description": "连接以 --api 启动的 AUTOMATIC1111 或 Forge WebUI，用它生成图片。插件不负责安装和启动 WebUI。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-a1111",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "host": "host/index.ts",
   "contributes": {

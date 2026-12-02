@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "下载镜像",
+  "description": "Hugging Face、GitHub、PyPI、PyTorch、CUDA 和 Node.js 等下载源的镜像规则，供下载时测速和换源。",
+  "author": "PiCreation",
+  "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/mirrors",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
   "contributes": {
     "mirrors": [

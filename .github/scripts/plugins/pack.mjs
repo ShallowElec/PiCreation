@@ -103,6 +103,11 @@ export async function pack({ plugins, out, published, key, publicKey, baseUrl, g
       name: manifest.name,
       version: manifest.version,
       license: manifest.license,
+      // What people read about a plugin before installing it; JSON leaves out the ones a manifest does not give.
+      description: manifest.description,
+      author: manifest.author,
+      homepage: manifest.homepage,
+      repository: manifest.repository,
       engines: manifest.engines,
       size: bytes.length,
       sha256,

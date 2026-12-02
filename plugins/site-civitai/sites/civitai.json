@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "civitai",
   "name": "Civitai",
+  "icon": "icons/civitai.png",
   "home": "https://civitai.com/models",
   "hosts": ["civitai.com"],
   "signIn": ["accounts.google.com", "github.com", "discord.com", "reddit.com"],
