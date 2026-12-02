@@ -9,6 +9,7 @@
 /plugins/fake-backend/ @xycld
 /plugins/formats-basic/ @xycld
 /plugins/mirrors/ @xycld
+/plugins/models-basic/ @xycld
 /plugins/provider-ark/ @xycld
 /plugins/provider-bfl/ @xycld
 /plugins/provider-fal/ @xycld
