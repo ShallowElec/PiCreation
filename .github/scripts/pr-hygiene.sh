@@ -6,6 +6,7 @@
 #   In added comments outside tests: phrases that pass off unfinished work ("for now", "in a real
 #   implementation", "placeholder", "simplified version", "for simplicity").
 #   New Markdown files outside the allowlist: summaries and reports do not belong in the repository.
+#   In the whole tree: JS/TS module paths that differ only by letter case once the extension is dropped.
 #
 #   BASE     base commit of the pull request
 #   HEAD     head commit of the pull request
@@ -48,6 +49,17 @@ while IFS= read -r -d '' added_file; do
     failed=1
   fi
 done < <(git -c core.quotePath=false diff -z --name-only --diff-filter=A "$BASE...$HEAD")
+
+# Windows and macOS file systems ignore letter case, so there an import of `./Receipt` can load `receipt.ts` beside
+# `Receipt.tsx`, and the build breaks only on those systems. Checks the whole tree, since either file may be the old one.
+while IFS= read -r clash; do
+  echo "::error file=${clash%% *}::Module paths differ only by letter case, which Windows and macOS treat as one file: $clash"
+  failed=1
+done < <(git -c core.quotePath=false ls-tree -r --name-only "$HEAD" | grep -E '\.([cm]?[jt]s|[jt]sx)$' | awk '{
+  stem = $0; sub(/\.[^.\/]*$/, "", stem); key = tolower(stem)
+  if (!((key, stem) in seen)) { seen[key, stem] = 1; stems[key]++ }
+  files[key] = files[key] " " $0
+} END { for (key in stems) if (stems[key] > 1) print substr(files[key], 2) }')
 
 if ((failed)); then
   echo "Diff hygiene failed. See AGENTS.md."

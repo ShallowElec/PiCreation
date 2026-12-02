@@ -14,7 +14,7 @@ import { duration } from '../motion'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
 import { ReceiptCard } from './Receipt'
-import { shownReceipt, spendText, walk } from './receipt'
+import { shownReceipt, spendText, walk } from './receiptText'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
