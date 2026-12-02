@@ -1,5 +1,6 @@
 /** Calls of the first run: what this machine offers to start with, and starting the plan picked. */
 import { z } from 'zod'
+import type { ImportReport } from '../api'
 import type { FirstRunInfo } from '../firstRun'
 import { call, type CallTable } from '../rpc'
 
@@ -19,4 +20,9 @@ export const firstRunCalls = {
    * environment in the background, unless it is ready; resolves once the files are queued.
    */
   startStarter: call('manage', z.string()).returns(),
+  /**
+   * Opens the sample board the app came with as a new project of the projects folder, a copy each time, so the board
+   * itself never changes. Fails with `unavailable` when the app came without one.
+   */
+  openSampleBoard: call('manage').returns<ImportReport>(),
 } satisfies CallTable

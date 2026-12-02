@@ -2,11 +2,13 @@
  * The first run, as a star map in the middle of the empty canvas: three ways to start side by side, each under its
  * star, and where pictures and models go. Several ways can be under way at once; once one can make a picture the map
  * asks for the double-click that makes one, and once a backend has made it the stars drift up into the sky with the
- * camera. Downloads go on in the background and the canvas stays usable throughout.
+ * camera. Downloads go on in the background and the canvas stays usable throughout. Beside the folders, the sample
+ * board the app came with opens as a project of its own, to look at and play with before anything can run.
  */
 import { useEffect, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
+import * as icon from '../icons'
 import { duration } from '../motion'
 import { sparkle } from '../sparkle'
 import { useStore, type Store } from '../store'
@@ -22,6 +24,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const downloading = useStore(store, (s) => s.downloads.downloads.some((d) => d.state === 'running'))
   const [lookup, setLookup] = useState<Lookup>()
   const [stage, setStage] = useState<Stage>(CHOOSE)
+  const [opening, setOpening] = useState(false)
   const { cloud, local, made } = factsOf(backend, doc)
 
   useEffect(() => {
@@ -51,6 +54,15 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   }
 
   useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
+
+  /** The page loads anew once the board is open; until then a second press would open a second copy. */
+  const openSample = () => {
+    setOpening(true)
+    act.projects.openSampleBoard().catch((error: unknown) => {
+      setOpening(false)
+      act.failed(error)
+    })
+  }
 
   const leaving = stage.at === 'done'
   useEffect(() => {
@@ -88,7 +100,15 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         <LocalPath store={store} lookup={lookup} recheck={recheck} />
         <FoundPath store={store} lookup={lookup} />
       </div>
-      <Folders store={store} lookup={lookup} movedModels={movedModels} />
+      <div className="first-run-foot">
+        <Folders store={store} lookup={lookup} movedModels={movedModels} />
+        {lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
+          <button className="first-run-sample" disabled={opening} onClick={openSample}>
+            <icon.Sheet />
+            先看看示例画板
+          </button>
+        )}
+      </div>
       {downloading && <p className="first-run-note">下载在后台进行，期间可以继续使用画布。</p>}
     </div>
   )

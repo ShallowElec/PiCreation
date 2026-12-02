@@ -2,6 +2,7 @@ import { totalmem } from 'node:os'
 import type { Contribution } from '../shared/api'
 import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
 import type { KernelParts } from '../parts'
+import type { bundleCalls } from '../shared/calls/bundle'
 import type { firstRunCalls } from '../shared/calls/firstRun'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { StarterPlan } from '../shared/firstRun'
@@ -9,6 +10,7 @@ import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
+type BundleHandlers = Pick<Handlers<typeof bundleCalls>, 'importProject'>
 type Plan = Contribution<'starterPlans'>
 
 const planId = (plan: Plan) => `${plan.plugin}/${plan.id}`
@@ -21,12 +23,15 @@ export function firstRunRoutes(
     envs,
     network,
     logs,
+    sampleBoard,
   }: Pick<KernelParts, 'library' | 'contributions' | 'logs'> & {
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
     network: Pick<KernelParts['network'], 'upstreamOf'>
+    /** The project bundle of the sample board the app came with; see KernelOptions. */
+    sampleBoard?: string | undefined
   },
-  sites: SiteHandlers,
+  calls: SiteHandlers & BundleHandlers,
   ramBytes: () => number = totalmem,
 ): Handlers<typeof firstRunCalls> {
   /**
@@ -35,7 +40,7 @@ export function firstRunRoutes(
    */
   async function queued(plan: Plan, ctx: CallContext): Promise<{ offer: string; group: SiteFileGroup }> {
     const { name, page } = plan.data
-    const step = await sites.siteOffer(page, ctx)
+    const step = await calls.siteOffer(page, ctx)
     if (!('offer' in step)) throw new KernelError('unavailable', `没有读到「${name}」的文件，请检查网络后重试`)
     const { offer } = step
     const group = offer.groups.find((g) => g.name === offer.card.name)
@@ -89,6 +94,7 @@ export function firstRunRoutes(
         plans,
         found,
         disk: { path: library.dir, ...disk },
+        sampleBoard: sampleBoard !== undefined,
       }
     },
 
@@ -110,7 +116,13 @@ export function firstRunRoutes(
         void envs
           .install(plugin, env)
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not build ${plugin}/${env}: ${String(error)}`))
-      await sites.downloadModel({ offer, group: group.id }, ctx)
+      await calls.downloadModel({ offer, group: group.id }, ctx)
+    },
+
+    async openSampleBoard(ctx) {
+      if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例画板')
+      // Unpacked as any project file is, into a folder of its own that never lands on one already there.
+      return calls.importProject({ path: sampleBoard }, ctx)
     },
   }
 }
