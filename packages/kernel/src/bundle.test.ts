@@ -282,7 +282,7 @@ describe('the sample board', () => {
       dataDir: join(dir, 'app'),
       projectsDir: projects(),
       version: '1.2.3',
-      backend: 'fake',
+      fakeBackend: true,
       sampleBoard: shipped,
     })
     const requests = await RequestFolders.create()
@@ -308,8 +308,6 @@ describe('the sample board', () => {
         },
       ]
       const backends = new Backends(
-        'diffusers',
-        () => [],
         () => ({ fields: [], values: {} }),
         () => undefined,
         requests,
