@@ -82,6 +82,13 @@ describe('stepping', () => {
     const stepped = next(opened(FOUR), FOUR)
     expect(change(stepped).stepped).toBe(stepped.stepped)
   })
+
+  it('a step in the grid moves only the highlight, so closing the grid slides no strip for it', () => {
+    const grid = toggleGrid(next(opened(FOUR), FOUR))
+    const stepped = next(grid, FOUR)
+    expect(shownAt(stepped, FOUR)).toBe(2)
+    expect(toggleGrid(stepped).stepped).toBe(grid.stepped)
+  })
 })
 
 describe('stripTravel', () => {

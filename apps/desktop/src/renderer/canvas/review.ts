@@ -67,12 +67,14 @@ export const next = (r: Review, stacks: Stacks): Review => step(r, stacks, 1)
 /** The previous result shown, the last before the first. */
 export const prev = (r: Review, stacks: Stacks): Review => step(r, stacks, -1)
 
-// The step keeps the key's way also where the index wraps round, so the strip moves the way the key points.
+// The step keeps the key's way also where the index wraps round, so the strip moves the way the key points. In the grid
+// a step only moves the highlight: no strip slides for it, then or once the grid closes.
 function step(r: Review, stacks: Stacks, by: 1 | -1): Review {
   const from = currentOf(r, stacks)
   const count = shownOf(r, stacks).length
   if (r.leaving || !from) return r
-  return { ...r, index: (Math.min(r.index, count - 1) + by + count) % count, stepped: { from, toward: by } }
+  const index = (Math.min(r.index, count - 1) + by + count) % count
+  return { ...r, index, stepped: r.grid ? r.stepped : { from, toward: by } }
 }
 
 /**
