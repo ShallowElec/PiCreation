@@ -4,15 +4,19 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
 import { toast } from '../../toast'
 import { SiteLogin } from './SitesSection'
 
-// The page in the desktop app, whose preload set the shell before the page's modules read it at import.
-const clearSiteSession = vi.hoisted(() => {
+// The page in the desktop app, whose preload set the shell before the page's modules read it at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+const { clearSiteSession, openSite } = vi.hoisted(() => {
   const clear = vi.fn((_site: string) => Promise.resolve())
-  vi.stubGlobal('window', { picreationShell: { clearSiteSession: clear } })
+  const open = vi.fn((_site: string) => Promise.resolve())
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { clearSiteSession: clear, openSite: open } })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
-  return clear
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return { clearSiteSession: clear, openSite: open }
 })
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -34,6 +38,12 @@ it('shows the site’s token as its API token, with a link to where the site mak
   expect(html).toContain('API 令牌')
   expect(html).toContain('href="https://huggingface.co/settings/tokens"')
   expect(html).toContain('在哪里创建')
+})
+
+it('opens the site’s window from its card in the 网站 tab', async () => {
+  const page = mount(<SiteLogin site={SITE} token={undefined} />)
+  await page.click('打开网站')
+  expect(openSite).toHaveBeenCalledWith('huggingface')
 })
 
 it('clears the login in the kernel and the shell', async () => {
