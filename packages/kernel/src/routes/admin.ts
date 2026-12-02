@@ -5,7 +5,7 @@ import type { Handlers } from '../shared/rpc'
 
 /** `saved` waits for the open project's last save, if a project is open; `mcpLaunch` is `KernelOptions.mcpLaunch`. */
 export function adminRoutes(
-  { plugins, principals, projects, remote }: KernelParts,
+  { principals, projects, remote }: KernelParts,
   saved: () => Promise<void>,
   mcpLaunch?: () => McpLaunch,
 ): Handlers<typeof ADMIN_CALLS> {
@@ -22,8 +22,6 @@ export function adminRoutes(
     }),
     'remote.get': () => remote.get(),
     'remote.set': (change) => remote.set(change),
-    'plugins.pending': ({ id }) => plugins.pending(id),
-    'plugins.consent': ({ id, version }) => plugins.consent(id, version),
     async 'projects.downgrade'({ to, force = false }) {
       // What the open project would lose is read from its file, so a save still on its way must land first.
       await saved()

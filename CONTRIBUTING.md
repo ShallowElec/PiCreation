@@ -31,6 +31,8 @@ You need Node (the version in `.nvmrc`; the kernel needs at least that), pnpm, a
 3. CI checks the title, the size and a few common slop patterns. People and AI tools review the PR.
 4. It is squash-merged, so the title becomes the commit on `main`.
 
+A plugin comes in the same way. Plugins run with the app's rights and the app asks nothing when one is installed, so this review, the signed catalog and its block list are what keep users safe; [plugins/README.md](plugins/README.md) says what a plugin needs.
+
 ## Versions and releases
 
 - The app's version is the one in `apps/desktop/package.json`. A project file carries its own format number; a change to what it holds adds the next number and a migration step from the previous one.

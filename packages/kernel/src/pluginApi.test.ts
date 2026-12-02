@@ -1,13 +1,12 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { z } from 'zod'
 import { builtinCommands, CommandBus } from '@picreation/core'
-import type { Capabilities, DocumentSnapshot } from '@picreation/plugin-api'
+import type { DocumentSnapshot } from '@picreation/plugin-api'
 import type { Backends } from './backend'
 import type { Components } from './components'
 import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
-import { definePluginApi, pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
+import { pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
@@ -15,13 +14,8 @@ import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { GpuArbiter } from './gpu/arbiter'
 
-/** A caller from plugin `id`, in /plugins/<id>, that declares `capabilities`. */
-const from = (id: string, capabilities: Capabilities = {}): PluginCaller => ({
-  id,
-  actor: `plugin:${id}`,
-  dir: `/plugins/${id}`,
-  capabilities,
-})
+/** A caller from plugin `id`. */
+const from = (id: string): PluginCaller => ({ id, actor: `plugin:${id}` })
 const caller = from('test.a')
 /** The runs of edit steps, with run `r1` of `test.a` under way and nothing else done. */
 const STEP_RUNS: StepRuns = {
@@ -69,7 +63,6 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     read: () => {
       throw new Error('a refused call ran')
     },
-    effectOf: () => 'edit',
     ...overrides,
   }
 }
@@ -145,47 +138,17 @@ describe('pluginApi', () => {
     expect(write).toHaveBeenCalledTimes(outcome === 'written' ? 1 : 0)
   })
 
-  const R = '理由'
   const PROGRAM = { name: 'engine', command: 'engine', args: [] }
-  it.each<[string, string, unknown[], Capabilities, string]>([
-    ['components.need', 'without process', ['uv'], {}, 'process'],
-    ['components.need', 'with process', ['uv'], { process: { reason: R } }, 'ran'],
-    ['process.supervise', 'without process', ['h', PROGRAM], {}, 'process'],
-    ['process.supervise', 'with process', ['h', PROGRAM], { process: { reason: R } }, 'ran'],
-    ['process.run', 'without process', ['h', PROGRAM], {}, 'process'],
-    ['process.run', 'with process', ['h', PROGRAM], { process: { reason: R } }, 'ran'],
-    ['document.execute', 'without project', ['node.create', {}], {}, 'project.access: write'],
-    ['document.execute', 'with project read', ['node.create', {}], { project: { access: 'read', reason: R } }, 'project.access: write'],
-    ['document.execute', 'with project write', ['node.create', {}], { project: { access: 'write', reason: R } }, 'ran'],
-    ['document.execute', 'of a run without spend', ['picture.run', {}], { project: { access: 'write', reason: R } }, 'spend'],
-    [
-      'document.execute',
-      'of a run with spend',
-      ['picture.run', {}],
-      { project: { access: 'write', reason: R }, spend: { reason: R } },
-      'ran',
-    ],
-    ['document.read', 'without project', [], {}, 'project.access: read'],
-    ['document.read', 'with project read', [], { project: { access: 'read', reason: R } }, 'ran'],
-    ['models.register', 'of a library file without fs', [{ path: '/models/a.safetensors' }], {}, 'fs.read: models'],
-    ['models.register', 'of a file of its own folder', [{ path: '/plugins/test.a/a.safetensors' }], {}, 'ran'],
-    ['models.register', 'of a file of its data folder', [{ path: '/data/plugins/test.a/a.safetensors' }], {}, 'ran'],
-    [
-      'models.register',
-      'of a file of another plugin’s data folder',
-      [{ path: '/data/plugins/test.b/a.safetensors' }],
-      {},
-      'fs.read: models',
-    ],
-    ['models.register', 'of a path beside its folder', [{ path: '/plugins/test.a-x/a.safetensors' }], {}, 'fs.read: models'],
-    [
-      'models.register',
-      'of a library file with fs models',
-      [{ path: '/models/a.safetensors' }],
-      { fs: { read: ['models'], reason: R } },
-      'ran',
-    ],
-  ])('%s %s runs only when the caller declares what it needs', async (method, _, args, capabilities, outcome) => {
+  // A plugin runs with the app's rights: no call waits for something its manifest declares.
+  it.each<[string, unknown[]]>([
+    ['components.need', ['uv']],
+    ['process.supervise', ['h', PROGRAM]],
+    ['process.run', ['h', PROGRAM]],
+    ['document.execute', ['picture.run', {}]],
+    ['document.read', []],
+    ['models.register', [{ path: '/models/a.safetensors' }]],
+    ['models.register', [{ path: '/data/plugins/test.b/a.safetensors' }]],
+  ])('%s %j runs for a plugin whose manifest declares nothing', async (method, args) => {
     const ran = vi.fn(() => ({ ok: true, result: null }))
     const api = pluginApi(
       services({
@@ -193,7 +156,6 @@ describe('pluginApi', () => {
         library: { register: ran } as unknown as ModelLibrary,
         execute: ran as unknown as PluginApiServices['execute'],
         read: ran as unknown as PluginApiServices['read'],
-        effectOf: (command) => (command === 'picture.run' ? 'run' : 'edit'),
         processes: {
           get: () => undefined,
           supervise: () => (ran(), { onLine: () => {}, onState: () => {} }),
@@ -201,12 +163,8 @@ describe('pluginApi', () => {
         } as unknown as ProcessSupervisor,
       }),
     )
-    const settled = await api.call(from('test.a', capabilities), method, args).then(
-      () => 'ran',
-      (error: PluginApiError) => (error.code === 'capability' ? error.message : `${error.code}: ${error.message}`),
-    )
-    expect(settled).toBe(outcome === 'ran' ? 'ran' : `插件未声明能力「${outcome}」`)
-    expect(ran).toHaveBeenCalledTimes(outcome === 'ran' ? 1 : 0)
+    await api.call(caller, method, args)
+    expect(ran).toHaveBeenCalledTimes(1)
   })
 
   it('refuses a write sent with the revision the plugin read once a record it changes was written since', async () => {
@@ -215,7 +173,7 @@ describe('pluginApi', () => {
     const api = pluginApi(
       services({ read: () => ({ document: bus.document, rev: bus.rev }), execute: (invocation) => bus.execute(invocation) }),
     )
-    const writer = from('test.a', { project: { access: 'write', reason: '整理便签' } })
+    const writer = caller
     const { rev } = (await api.call(writer, 'document.read', [])) as DocumentSnapshot
     bus.execute({ command: 'node.move', args: { moves: [{ id: 'n1', position: { x: 5, y: 5 } }] }, actor: 'user' })
     const write = api.call(writer, 'document.execute', ['node.move', { moves: [{ id: 'n1', position: { x: 9, y: 9 } }] }, { baseRev: rev }])
@@ -232,8 +190,7 @@ describe('pluginApi', () => {
 })
 
 describe('context.gpu at the facade', () => {
-  const R = '运行显卡上的程序'
-  const runs = (id: string) => from(id, { process: { reason: R } })
+  const runs = from
   /** The facade over an arbiter with room for anything, and the plugins as their turns began. */
   function leases() {
     const arbiter = new GpuArbiter({
@@ -324,7 +281,6 @@ describe('context.ask at the facade', () => {
 })
 
 describe('context.net at the facade', () => {
-  const R = '理由'
   const library = { dir: '/models', unreachable: async () => undefined } as unknown as ModelLibrary
   const FILE = { urls: ['https://hub.example/a.bin'] }
 
@@ -340,7 +296,7 @@ describe('context.net at the facade', () => {
   ])('a download into %s is %s', async (_, file, outcome) => {
     const download = vi.fn(async (_request: { target: string }) => ({ url: FILE.urls[0]! }))
     const api = pluginApi(services({ library, net: { download } as unknown as PluginApiServices['net'] }))
-    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const hub = caller
     const settled = await api.call(hub, 'net.download', ['h', FILE, file]).then(
       () => 'done',
       (error: PluginApiError) => error.code,
@@ -353,7 +309,7 @@ describe('context.net at the facade', () => {
     const download = vi.fn()
     const gone = { dir: '/models', unreachable: async () => '下载位置 /models 不存在' } as unknown as ModelLibrary
     const api = pluginApi(services({ library: gone, net: { download } as unknown as PluginApiServices['net'] }))
-    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const hub = caller
     await expect(api.call(hub, 'net.download', ['h', FILE, '/models/a.bin'])).rejects.toMatchObject({
       code: 'refused',
       message: '下载位置 /models 不存在',
@@ -366,7 +322,7 @@ describe('context.net at the facade', () => {
     const download = vi.fn(async () => {})
     download.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)))
     const api = pluginApi(services({ library, net: { download } as unknown as PluginApiServices['net'] }))
-    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const hub = caller
     const first = api.call(hub, 'net.download', ['h1', FILE, '/models/a.bin'])
     await expect(api.call(hub, 'net.download', ['h2', FILE, '/models/a.bin'])).rejects.toMatchObject({ code: 'refused' })
     finish()
@@ -383,39 +339,12 @@ describe('context.net at the facade', () => {
       return new Promise<void>(() => {})
     })
     const api = pluginApi(services({ library, net: { download } as unknown as PluginApiServices['net'] }))
-    const hosts = { net: { hosts: ['hub.example'], reason: R } }
-    void api.call(from('test.a', hosts), 'net.download', ['h', FILE, '/models/a.bin'])
-    void api.call(from('test.b', hosts), 'net.download', ['h', FILE, '/models/b.bin'])
+    void api.call(from('test.a'), 'net.download', ['h', FILE, '/models/a.bin'])
+    void api.call(from('test.b'), 'net.download', ['h', FILE, '/models/b.bin'])
     api.exited('test.a')
     // The kernel checks the folder before it starts either.
     await vi.waitFor(() => expect(signals).toHaveLength(2))
     expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
-  })
-
-  it.each<[string, unknown[], string[], string]>([
-    ['net.download', ['h', FILE, '/models/a.bin'], ['hub.example'], 'ran'],
-    ['net.download', ['h', FILE, '/models/a.bin'], ['other.example'], 'net: hub.example'],
-    [
-      'net.download',
-      ['h', { urls: ['https://other.example/a', 'https://hub.example/a'] }, '/models/a.bin'],
-      ['*.hub.example'],
-      'net: other.example',
-    ],
-    ['net.fetch', ['h', 'https://cdn.hub.example/a.json', {}], ['*.hub.example'], 'ran'],
-    ['net.fetch', ['h', 'https://hub.example.evil/a.json', {}], ['*.hub.example'], 'net: hub.example.evil'],
-    ['net.fetch', ['h', 'http://127.0.0.1:8188/object_info', {}], ['loopback'], 'ran'],
-    ['net.resolve', ['https://hub.example/a.bin', 'file'], ['hub.example'], 'ran'],
-    ['net.resolve', ['https://pypi.org/simple', 'index'], ['hub.example'], 'net: pypi.org'],
-  ])('%s %j with net hosts %j runs only for hosts the plugin declares', async (method, args, hosts, outcome) => {
-    const ran = vi.fn(async () => new Response('{}'))
-    const net = { download: ran, fetch: ran, resolve: ran } as unknown as PluginApiServices['net']
-    const api = pluginApi(services({ library, net }))
-    const settled = await api.call(from('test.a', { net: { hosts, reason: R } }), method, args).then(
-      () => 'ran',
-      (error: PluginApiError) => `${error.code}: ${error.message}`,
-    )
-    expect(settled).toBe(outcome === 'ran' ? 'ran' : `capability: 插件未声明能力「${outcome}」`)
-    expect(ran).toHaveBeenCalledTimes(outcome === 'ran' ? 1 : 0)
   })
 
   it.each([
@@ -433,7 +362,7 @@ describe('context.net at the facade', () => {
       },
     })
     const net = { fetch: async () => new Response(body) } as unknown as PluginApiServices['net']
-    const hub = from('test.a', { net: { hosts: ['hub.example'], reason: R } })
+    const hub = caller
     const settled = await pluginApi(services({ net }))
       .call(hub, 'net.fetch', ['h', 'https://hub.example/big', {}])
       .then(
@@ -446,7 +375,7 @@ describe('context.net at the facade', () => {
 
 describe('context.python at the facade', () => {
   const PYTHON = '/envs/test.a/torch-0123456789ab/bin/python'
-  const runner = from('test.a', { process: { reason: '运行 Python 服务' } })
+  const runner = caller
 
   /** test.a's environment `torch`, absent until an install, which builds it or fails for `problem`. */
   function envs(problem?: string) {
@@ -494,11 +423,10 @@ describe('context.python at the facade', () => {
     })
   })
 
-  it.each([
-    ['another plugin', from('test.b', { process: { reason: '运行 Python 服务' } }), 'not-found'],
-    ['a plugin without the process capability', from('test.a'), 'capability'],
-  ])('refuses %s the environment', async (_, who, code) => {
-    await expect(pluginApi(services({ envs: envs() })).call(who, 'python.ready', ['torch'])).rejects.toMatchObject({ code })
+  it('refuses another plugin the environment', async () => {
+    await expect(pluginApi(services({ envs: envs() })).call(from('test.b'), 'python.ready', ['torch'])).rejects.toMatchObject({
+      code: 'not-found',
+    })
   })
 
   it('tells the plugin once the Python its environment gives changed, not at the first look', async () => {
@@ -511,17 +439,6 @@ describe('context.python at the facade', () => {
     await env.install()
     api.envs(env.list())
     expect(told).toEqual([['test.a', 'python.changed', { id: 'torch' }]])
-  })
-})
-
-describe('definePluginApi', () => {
-  it.each([
-    [undefined, 'ran'],
-    ['project', 'capability: 插件未声明能力「project」'],
-  ])('runs a method only when the caller has its capability (missing: %s)', async (missing, outcome) => {
-    const api = definePluginApi({ 'document.read': { args: z.tuple([]), capability: () => missing, run: () => 'ran' } })
-    const settled = await api.call(caller, 'document.read', []).catch((error: PluginApiError) => `${error.code}: ${error.message}`)
-    expect(settled).toBe(outcome)
   })
 })
 

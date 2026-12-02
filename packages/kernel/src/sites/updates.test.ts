@@ -82,7 +82,6 @@ beforeAll(async () => {
     version: '0.1.0',
     name: 'Hub',
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
-    capabilities: { net: { hosts: ['*.hub.example'], reason: '读取模型网站' } },
     contributes: { sites: ['sites/hub.json'] },
   }
   await writeFile(join(plugin, 'manifest.json'), JSON.stringify(manifest))

@@ -39,7 +39,6 @@ import type { KernelParts } from './parts'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { PluginManager } from './pluginManager'
-import type { PluginPermissions } from './pluginPermissions'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
@@ -113,13 +112,8 @@ export interface KernelOptions {
    * its own; without it none is offered.
    */
   sampleBoard?: string
-  /** Lets `installPlugin` install from a folder or an archive, each plugin still waiting for consent. */
+  /** Lets `installPlugin` install from a folder or an archive. */
   allowUnlistedPlugins?: boolean
-  /**
-   * How plugins' processes run under Node's permission model; `off` when left out. Only the one starting the kernel
-   * sets it: no pref or call changes it.
-   */
-  pluginPermissions?: PluginPermissions
   /**
    * Where the plugin catalog is read from, a URL or a path. Without it the kernel reads none and uses the copy it kept;
    * the CLI always gives one, CATALOG_URL unless `--plugin-catalog` says otherwise.
@@ -325,8 +319,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       emit('models', { ...state, updates: updates.current() })
       backends.libraryModels(state.models)
       plugins.models(library.dir, state.models)
-      // Its folders are what plugins that declare them may read.
-      plugins.renew()
     },
     (message) => logs.add('kernel', 'warn', message),
     contributions,
@@ -422,7 +414,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...(options.fakeBackend ? {} : { withheld: new Set([FAKE_PLUGIN]) }),
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
-    ...(options.pluginPermissions ? { permissions: options.pluginPermissions } : {}),
     project: () => session?.project.dir ?? null,
     health,
     requests,
@@ -444,7 +435,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     net,
     execute: (invocation) => current().bus.execute(invocation),
     read: () => ({ document: current().bus.document, rev: current().bus.rev }),
-    effectOf: (command) => current().effectOf(command),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
     ask: (request, signal) => asks.ask(request, signal),
     changed: (info) => {
@@ -500,7 +490,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       taken: () => ({ plugins: plugins.info().plugins.map((p) => p.id), backends: contributions.list('backends').map((b) => b.id) }),
       install: (dir) => plugins.install(dir, { written: true }),
       generated: (id) => plugins.generated(id),
-      stage: (dir, changes) => plugins.stage(dir, changes),
+      replace: (dir) => plugins.replaceGenerated(dir),
       saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
     },
   })
@@ -602,8 +592,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
     opened.fillRefs(backends.info(), library.list())
-    // Its folder is what plugins that take its pictures may read, and no longer the one open before.
-    plugins.renew()
     await other?.close()
     await projects.opened(dir)
   }

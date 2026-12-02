@@ -1,5 +1,4 @@
 import type { Actor, Effect } from '@picreation/core'
-import type { Capabilities } from '@picreation/plugin-api'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -338,13 +337,12 @@ describe('a plugin tool through the plugin host', () => {
     const plugin = fileURLToPath(new URL('../../../../plugins/fake-backend/', import.meta.url))
     const manifest = JSON.parse(await readFile(join(plugin, 'manifest.json'), 'utf8')) as {
       id: string
-      capabilities: Capabilities
       contributes: { agentTools: { name: string; title: string; description: string; effect: Effect; input: Record<string, never> }[] }
     }
     const [tool] = manifest.contributes.agentTools.map(({ name, ...data }) => ({ ...declared(name, data.effect, manifest.id), data }))
     // The facade as the kernel runs it, for the one method a tool's writes take.
     const api = pluginApi({ agentTools: { execute: (...args) => tools.execute(...args) } } as PluginApiServices)
-    const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const, dir: plugin, capabilities: manifest.capabilities }
+    const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const }
     const events: HostEvents = {
       catalog: () => {},
       library: () => {},
@@ -369,7 +367,6 @@ describe('a plugin tool through the plugin host', () => {
         commands: [],
         agentTools: [tool!.id],
         components: [],
-        env: [],
       },
       'Test',
       events,

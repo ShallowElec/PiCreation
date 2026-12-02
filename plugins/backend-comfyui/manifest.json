@@ -5,11 +5,6 @@
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
-  "capabilities": {
-    "net": { "hosts": ["*"], "reason": "连接设置中填写的 ComfyUI 地址，默认是本机" },
-    "process": { "reason": "在应用管理的 Python 环境中运行 ComfyUI" },
-    "fs": { "read": ["models"], "reason": "让 ComfyUI 直接使用模型库中的模型" }
-  },
   "host": "host/index.ts",
   "contributes": {
     "backends": [{ "id": "comfyui", "name": "ComfyUI" }],

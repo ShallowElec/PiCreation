@@ -37,13 +37,17 @@ const valid = {
       region: { type: 'text', title: '区域', optional: true },
     },
   },
-  capabilities: { net: { hosts: ['api.example.com', '*.example.net', 'loopback'], reason: '调用平台的接口' } },
 }
 const contributing = (contributes: object) => ({ ...valid, contributes: { ...valid.contributes, ...contributes } })
 
 describe('readManifest', () => {
   it('accepts a complete manifest', () => {
     expect(readManifest(valid)).toEqual({ ok: true, manifest: valid })
+  })
+
+  it('loads a manifest that still declares capabilities, which it leaves out', () => {
+    const old = { ...valid, capabilities: { net: { hosts: ['api.example.com'], reason: '调用平台的接口' }, camera: {} } }
+    expect(readManifest(old)).toEqual({ ok: true, manifest: valid })
   })
 
   it.each(['MIT', 'GPL-2.0+', 'Apache-2.0 WITH LLVM-exception', '(MIT OR Apache-2.0) AND LicenseRef-Own'])(
@@ -91,10 +95,6 @@ describe('readManifest', () => {
       },
       'schemaVersion',
     ],
-    ['a net host with a scheme', { ...valid, capabilities: { net: { hosts: ['https://example.com'], reason: '下载' } } }, 'host name'],
-    ['a net host in upper case', { ...valid, capabilities: { net: { hosts: ['Example.com'], reason: '下载' } } }, 'host name'],
-    ['a capability the format does not know', { ...valid, capabilities: { camera: { reason: '拍照' } } }, 'camera'],
-    ['an environment variable name with a space', { ...valid, capabilities: { env: { names: ['A B'], reason: '读取' } } }, 'environment'],
     ['a licence that is not an SPDX expression', { ...valid, license: 'Apache 2' }, 'SPDX'],
     ['a licence with an operator in lower case', { ...valid, license: 'MIT or Apache-2.0' }, 'SPDX'],
     ['a plugin-api range this app does not satisfy', { ...valid, engines: { '@picreation/plugin-api': '^9.0.0' } }, '^9.0.0'],
@@ -102,28 +102,5 @@ describe('readManifest', () => {
     const result = readManifest(manifest)
     expect(result.ok).toBe(false)
     expect(result.ok ? '' : result.reason).toContain(reason)
-  })
-})
-
-describe('capability reasons', () => {
-  const entries = {
-    net: { hosts: ['api.example.com'] },
-    process: {},
-    fs: { read: ['models'] },
-    project: { access: 'read' },
-    spend: {},
-    env: { names: ['MOSS_SERVER'] },
-    ui: {},
-  }
-
-  it.each(Object.entries(entries))('a %s capability without a reason makes the manifest invalid, saying so', (key, entry) => {
-    const result = readManifest({ ...valid, capabilities: { [key]: entry } })
-    expect(result.ok ? '' : result.reason).toContain('every capability needs a reason')
-    expect(result.ok ? '' : result.reason).toContain(`capabilities.${key}.reason`)
-  })
-
-  it.each(['', '   ', 'download models'])('a reason the user cannot read in Chinese makes the manifest invalid: %j', (reason) => {
-    const result = readManifest({ ...valid, capabilities: { spend: { reason } } })
-    expect(result.ok ? '' : result.reason).toContain('in Chinese')
   })
 })

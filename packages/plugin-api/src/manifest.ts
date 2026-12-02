@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { capabilitiesSchema } from './capabilities'
 import { contributesSchema } from './contributions'
 import { insidePlugin } from './contributions/kind'
 
@@ -30,17 +29,10 @@ export const manifestSchema = z.strictObject({
     '@picreation/plugin-api': z.string().regex(caretRange, 'the plugin-api range must be a caret range such as ^0.1.0'),
   }),
   host: z.string().min(1).refine(insidePlugin, 'host must be a path inside the plugin folder').optional(),
-  /**
-   * Its page module, an ES module the app's page imports. The page may load the files of its folder, which only a
-   * plugin declaring `capabilities.ui` gets served.
-   */
+  /** Its page module, an ES module the app's page imports. The page may load the files of its folder. */
   ui: z.string().min(1).refine(insidePlugin, 'ui must be a path inside the plugin folder').optional(),
   contributes: contributesSchema.optional(),
-  capabilities: capabilitiesSchema.optional(),
-  /**
-   * Where the plugin came from, which the user reads before allowing it: `generatedBy: 'agent'` for one an agent
-   * wrote from the platform's docs at `docs`.
-   */
+  /** Where the plugin came from: `generatedBy: 'agent'` for one an agent wrote from the platform's docs at `docs`. */
   meta: z.strictObject({ generatedBy: z.literal('agent'), docs: z.url({ protocol: /^https$/ }) }).optional(),
 })
 
@@ -59,9 +51,19 @@ export function satisfiesCaret(range: string, candidate: string): boolean {
 
 export type ManifestResult = { ok: true; manifest: Manifest } | { ok: false; reason: string }
 
+/**
+ * `json` without `capabilities`, which manifests declared while plugins ran under a permission model. Plugins now run
+ * with the app's rights, so it is read by nothing, and dropped rather than refused so that those manifests still load.
+ */
+function withoutCapabilities(json: unknown): unknown {
+  if (typeof json !== 'object' || json === null || !('capabilities' in json)) return json
+  const { capabilities: _, ...rest } = json
+  return rest
+}
+
 /** Validates a parsed manifest.json and checks that this plugin-api version satisfies it. */
 export function readManifest(json: unknown): ManifestResult {
-  const parsed = manifestSchema.safeParse(json)
+  const parsed = manifestSchema.safeParse(withoutCapabilities(json))
   if (!parsed.success) return { ok: false, reason: z.prettifyError(parsed.error) }
   const range = parsed.data.engines['@picreation/plugin-api']
   if (!satisfiesCaret(range, API_VERSION)) {

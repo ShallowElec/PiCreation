@@ -113,7 +113,7 @@ const messageOf = (error: unknown): string =>
 const failed = (text: string): ToolResult => ({ text, isError: true })
 
 const label = '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
-/** A host on the internet, by name; `*.` for it and its subdomains. No `*` or `loopback`, which a plugin may declare. */
+/** A host on the internet, by name; `*.` for it and its subdomains. No bare `*`: the person is shown each host by name. */
 const HOST = new RegExp(`^(\\*\\.)?${label}(\\.${label})+$`)
 
 /** Why `host` cannot be one a draft reaches, or undefined when it can. */
@@ -259,7 +259,10 @@ function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[]
     const url = URL.parse(raw)
     if (url?.protocol !== 'https:') return issues.push(`${at}: ${raw} is not an https address`)
     const problem = hostProblem(url.hostname)
-    if (problem) return issues.push(`${at}: ${problem}; write the host out, as access is granted by host`)
+    if (problem)
+      return issues.push(
+        `${at}: ${problem}; write the host out, as the trial reaches only the hosts listed and the person approves the install by them`,
+      )
     hosts.add(url.hostname)
   }
   if (typeof d.baseUrl === 'string') address('baseUrl', d.baseUrl)

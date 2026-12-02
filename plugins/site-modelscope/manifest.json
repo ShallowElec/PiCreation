@@ -5,7 +5,6 @@
   "license": "Apache-2.0",
   "name": "ModelScope",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
-  "capabilities": { "net": { "hosts": ["*.modelscope.cn"], "reason": "读取 ModelScope 上的模型信息并下载模型" } },
   "contributes": {
     "sites": ["sites/modelscope.json"],
     "credentials": {

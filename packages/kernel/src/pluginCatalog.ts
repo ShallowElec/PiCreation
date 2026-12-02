@@ -1,6 +1,6 @@
 /**
- * The plugin catalog the repository publishes (`.github/scripts/plugins/pack.mjs`): each plugin's version, what it
- * declares and its archive pinned by SHA-256, and the block list. It is signed with Ed25519 and checked against the
+ * The plugin catalog the repository publishes (`.github/scripts/plugins/pack.mjs`): each plugin's version and its
+ * archive pinned by SHA-256, and the block list. It is signed with Ed25519 and checked against the
  * public key in `catalog-public-key.pem`, so a mirror cannot change a byte of it or of an archive it pins. A mirror can
  * still withhold a newer catalog, and with it a block, by serving the one in use; so the origin is asked first, and the
  * mirrors only when it cannot be reached. The last good copy is kept as `<data>/catalog.json` with its signature in
@@ -10,7 +10,7 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { capabilitiesSchema, manifestSchema, satisfiesCaret } from '@picreation/plugin-api'
+import { manifestSchema, satisfiesCaret } from '@picreation/plugin-api'
 import { z } from 'zod'
 import catalogPublicKey from './catalog-public-key.pem?raw'
 import { sha256Of } from './download'
@@ -26,7 +26,6 @@ const entrySchema = z.object({
   name: manifestSchema.shape.name,
   version: manifestSchema.shape.version,
   license: manifestSchema.shape.license,
-  capabilities: capabilitiesSchema.optional(),
   size: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   /** Absolute, or relative to the catalog's own address. */

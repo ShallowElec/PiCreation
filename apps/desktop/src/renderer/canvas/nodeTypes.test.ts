@@ -22,7 +22,6 @@ const plugin = (id: string, name: string, enabled: boolean, state: PluginInfo['s
   settings: [],
   credentials: [],
   processes: [],
-  capabilities: [],
 })
 const app = [declared('picreation.app', 'image', '图'), declared('picreation.app', 'frame', '分组')]
 
@@ -43,13 +42,6 @@ describe('resolveNodeType', () => {
       [declared('someone.notes', 'note', '便签', false)],
       [plugin('someone.notes', '便签本', false)],
       { kind: 'off', title: '便签', plugin: 'someone.notes', name: '便签本' },
-    ],
-    [
-      'a type of a plugin that waits for consent',
-      'someone.notes/note',
-      [declared('someone.notes', 'note', '便签', false)],
-      [plugin('someone.notes', '便签本', true, 'needs-consent')],
-      { kind: 'consent', title: '便签', plugin: 'someone.notes', name: '便签本' },
     ],
     [
       'a type of a plugin not installed',

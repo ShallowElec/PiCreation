@@ -7,7 +7,7 @@ import type { NodeRecord } from '@picreation/core'
 import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { Consent, PLUGIN_STATE } from '../chrome/settings/Plugins'
+import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import type { NodeTypeView } from './nodeTypes'
@@ -18,8 +18,6 @@ const say = (view: NodeTypeView): string => {
       return `缺少插件「${view.plugin}」`
     case 'off':
       return `插件「${view.name}」已停用`
-    case 'consent':
-      return `插件「${view.name}」需要确认后才能运行`
     case 'undrawn':
       return `插件「${view.name}」未提供界面`
     case 'builtin':
@@ -50,9 +48,7 @@ export function MissingNode({
         <strong>{view.title}</strong>
         <span>{say(view)}</span>
         <span className="missing-actions">
-          {(view.kind === 'missing' || view.kind === 'consent' || view.kind === 'off') && (
-            <PluginOffer store={store} plugin={view.plugin} />
-          )}
+          {(view.kind === 'missing' || view.kind === 'off') && <PluginOffer store={store} plugin={view.plugin} />}
           <button className="link" onClick={() => void act.remove([id])}>
             删除
           </button>
@@ -89,12 +85,11 @@ export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin:
 
 /**
  * What a card offers for plugin `plugin`, which does not run the card's part, by the plugin's state as the page lists
- * it: installing it when it is not there, allowing it when it waits for consent, turning it on when it is off.
+ * it: installing it when it is not there, turning it on when it is off.
  */
 function PluginOffer({ store, plugin }: { store: Store; plugin: string }) {
   const found = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
   if (!found) return <CatalogInstall store={store} plugin={plugin} />
-  if (found.state === 'needs-consent') return <Consent plugin={found} />
   if (found.enabled) return null
   return (
     <button className="link" onClick={() => void api.enablePlugin(plugin, true).catch(act.failed)}>

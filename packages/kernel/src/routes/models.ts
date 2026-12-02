@@ -1,8 +1,8 @@
+import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
-import { fenced, readRefusal } from '../pluginPermissions'
 import type { modelsCalls } from '../shared/calls/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 import { systemFolders } from '../toolFolders'
@@ -20,6 +20,47 @@ const configFolders = (home: string): string[] =>
     process.env['ProgramData'],
     ...(process.platform === 'darwin' ? [join(home, 'Library')] : []),
   ].filter((p): p is string => p !== undefined && p !== '')
+
+/** A path, its real one when that differs; undefined when it does not exist. */
+function forms(path: string): string[] | undefined {
+  if (!existsSync(path)) return undefined
+  return [...new Set([resolve(path), realpathSync(path)])]
+}
+
+/**
+ * `path` and the real path of where it would be: that of its nearest folder that exists, with the rest joined on, as a
+ * guarded folder may not exist yet and still sit under a link, as the system's temporary folder does on macOS.
+ */
+function fenced(path: string): string[] {
+  let at = resolve(path)
+  let rest = ''
+  while (!existsSync(at) && dirname(at) !== at) {
+    rest = join(basename(at), rest)
+    at = dirname(at)
+  }
+  return [...new Set([resolve(path), join(realpathSync(at), rest)])]
+}
+
+/** A folder models may not go into, with why, as the user is told. */
+interface Guarded {
+  path: string
+  why: string
+}
+
+const overlap = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
+
+/**
+ * Why models may not go into the folder `path`, which need not exist yet, as written and as its real path, so a link
+ * cannot lead there: a root, the home folder or one above it, or one that overlaps any of `guarded`.
+ */
+function placeRefusal(path: string, guarded: readonly Guarded[]): string | undefined {
+  const paths = fenced(path)
+  if (paths.some((p) => parse(p).root === p)) return '它是根目录'
+  const home = forms(homedir()) ?? []
+  if (paths.some((p) => home.some((h) => h === p || h.startsWith(p + sep)))) return '它是用户主目录或包含它'
+  const fences = guarded.flatMap(({ path: at, why }) => fenced(at).map((f) => ({ at: f, why: `它与${why}重叠` })))
+  return fences.find(({ at }) => paths.some((p) => overlap(p, at)))?.why
+}
 
 /** Whether `dir`, as written or real, is in a hidden folder of the home folder, such as ~/.config, ~/.local or ~/.ssh. */
 const inHidden = (dir: string, home: string) =>
@@ -66,15 +107,15 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, dataD
         throw new KernelError('conflict', '还有模型正在下载到现在的文件夹，等下载完成或取消后再改位置')
       const dir = resolve(path)
       const home = homedir()
-      // Plugins that read the library read this folder, and those that download write it; the default one is in the
-      // data folder, and nothing else there is, which is itself among programs' settings, as the app's is on every system.
+      // Plugins that download write this folder; the default one is in the data folder, and nothing else there is,
+      // which is itself among programs' settings, as the app's is on every system.
       const own = join(dataDir, 'models')
       const ours = dir === own || dir.startsWith(own + sep)
       const { folders, found } = library.state()
       const why =
         !ours && inHidden(dir, home)
           ? '它在用户主目录下的隐藏文件夹里，那里放的是程序的设置'
-          : readRefusal(dir, [
+          : placeRefusal(dir, [
               ...(ours
                 ? []
                 : [

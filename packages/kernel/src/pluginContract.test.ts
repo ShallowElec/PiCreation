@@ -1,6 +1,6 @@
 // The contract between a plugin's manifest and its host code: activated, a plugin registers only the backends, edit
 // steps, exporters, importers, commands and agent tools its manifest declares and the hooks its site files ask for, and
-// asks the kernel's facade only for what its capabilities allow. Each plugin is activated here in this process, against a context that records instead of serving.
+// asks the kernel's facade nothing it refuses. Each plugin is activated here in this process, against a context that records instead of serving.
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -84,7 +84,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     components: { need: async () => join(dataDir, 'component') },
     changed: () => {},
   })
-  // The facade as the kernel runs it, over services that do nothing: only its schemas and capability checks matter.
+  // The facade as the kernel runs it, over services that do nothing: only its schemas and checks matter.
   const api = pluginApi({
     dataDir,
     backends: { catalog: () => {}, library: () => {} } as unknown as Backends,
@@ -97,7 +97,6 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     declares: (_, backend) => declared.backend.includes(backend),
     execute: () => ({ ok: true, result: null, rev: 0 }),
     read: () => ({ document: { nodes: {}, edges: {} }, rev: 0 }),
-    effectOf: () => 'edit',
     agentTools: { execute: () => ({ ok: true, result: null, rev: 0 }) },
     ask: async () => ({ action: 'unavailable' }),
     name: (plugin) => plugin,
@@ -117,7 +116,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     net: { download: offline, fetch: offline, env: offline, resolve: offline },
     tell: () => {},
   })
-  const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const, dir: plugin.dir, capabilities: manifest.capabilities ?? {} }
+  const caller = { id: manifest.id, actor: `plugin:${manifest.id}` as const }
   /** A request to the facade, which rejects for the plugin as it would in its process. */
   const request = async (method: string, ...args: unknown[]) => {
     try {
@@ -142,7 +141,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
     },
     notify,
   })
-  // `context.net` as a plugin's process has it, so the facade checks the hosts it asks for.
+  // `context.net` as a plugin's process has it, so the facade checks what it asks for.
   const net = netClient({ request, notify })
   const none = () => () => {}
   const context: PluginContext = {
@@ -219,7 +218,7 @@ const builtIn = await discoverPlugins([fileURLToPath(new URL('../../../plugins/'
 const hosted = builtIn.plugins.filter((p) => p.entry).map((p) => [basename(p.dir), p] as const)
 
 // Named after the plugin's folder first, so CI checks one plugin with -t "^<folder> ".
-it.each(hosted)('%s registers only what it declares and asks the kernel only for what its capabilities allow', async (_, plugin) => {
+it.each(hosted)('%s registers only what it declares and asks the kernel nothing it refuses', async (_, plugin) => {
   expect(await contractOf(plugin)).toEqual({ undeclared: [], refused: [] })
 })
 
@@ -233,21 +232,6 @@ it.each([
     'hooks a site its site files do not give a hook',
     "export function activate(c) { c.sites.hook('other', { offer: () => null }) }",
     { undeclared: ['site hook other'] },
-  ],
-  [
-    'asks for a runtime without the process capability',
-    "export async function activate(c) { await c.components.need('uv').catch(() => {}) }",
-    { undeclared: [], refused: ['components.need: 插件未声明能力「process」'] },
-  ],
-  [
-    'supervises a program without the process capability',
-    "export function activate(c) { c.process.supervise({ name: 'x', command: 'x', args: [] }) }",
-    { undeclared: [], refused: ['process.supervise: 插件未声明能力「process」'] },
-  ],
-  [
-    'fetches from a host it does not declare',
-    "export async function activate(c) { await c.net.fetch('https://example.com/a.json').catch(() => {}) }",
-    { undeclared: [], refused: ['net.fetch: 插件未声明能力「net: example.com」'] },
   ],
 ])('the contract catches a plugin that %s', async (_, source, broken) => {
   // A folder of its own each time, since a module once imported stays loaded.

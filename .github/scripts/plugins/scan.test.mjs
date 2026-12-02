@@ -12,9 +12,9 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** A plugin with host code that may reach api.example.com, and these files; `{ link }` makes a symbolic link. */
+/** A plugin with host code and these files; `{ link }` makes a symbolic link. */
 async function plugin(files) {
-  const manifest = { host: 'host/index.ts', capabilities: { net: { hosts: ['api.example.com'], reason: '调用接口' } } }
+  const manifest = { host: 'host/index.ts' }
   for (const [file, text] of Object.entries({ 'manifest.json': JSON.stringify(manifest), ...files })) {
     await mkdir(dirname(join(dir, file)), { recursive: true })
     await (Object.hasOwn(text, 'link') ? symlink(text.link, join(dir, file)) : writeFile(join(dir, file), text))
@@ -34,21 +34,6 @@ const cases = [
   ['eval', ['assets/icon.png', 'eval(source)'], ['assets/icon.png', bytes(`${PNG} eval(source)`)]],
   ['dynamic-import', ['host/index.ts', 'const m = await import(name)'], ['host/index.ts', "const m = await import('./other.ts')"]],
   ['dynamic-import', ['host/index.ts', 'const m = require(`./${name}`)'], ['host/index.ts', "const m = require('node:fs')"]],
-  [
-    'process-or-socket',
-    ['host/index.ts', "import { spawn } from 'node:child_process'"],
-    ['host/index.test.ts', "import { spawn } from 'node:child_process'"],
-  ],
-  [
-    'process-or-socket',
-    ['host/port.ts', "import { createServer } from 'net'"],
-    ['test/fake.ts', "import { createServer } from 'node:net'"],
-  ],
-  [
-    'process-or-socket',
-    ['host/fixtures/run.ts', "import { spawn } from 'node:child_process'"],
-    ['test/fixtures/run.ts', "import { spawn } from 'node:child_process'"],
-  ],
   [
     'unpinned-install',
     ['host/index.ts', "run(uv, ['pip', 'install', '-r', 'requirements.txt'])"],
@@ -74,11 +59,6 @@ const cases = [
   ['binary', ['assets/icon.gif', "GIF89a\nimport 'node:fs' // \0"], ['assets/icon.gif', bytes('GIF89a\x10\0\x10\0\xf0\0\0')]],
   ['binary', ['model.pt', bytes('\x80\x04\x95\0')], ['model.safetensors', bytes('\x02\0\0\0\0\0\0\0{}')]],
   ['link', ['host/link.ts', { link: '../../outside.ts' }], ['host/link.ts', 'export {}']],
-  [
-    'undeclared-host',
-    ['host/index.ts', "fetch('https://evil.example.org/x')"],
-    ['host/index.ts', "fetch('https://api.example.com/x'); fetch(`https://${host}/x`)"],
-  ],
 ]
 
 describe('scan', () => {
