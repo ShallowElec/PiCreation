@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import type { Settings, UpdatePolicy } from './api'
+import type { CurrentIds } from './models'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -80,6 +81,15 @@ export function defaultSettings(models: { id: string; tiers: string[] }[]): Sett
     height: 768,
     count: 1,
   }
+}
+
+/**
+ * `settings` with the default model named by its id now (`current`), as a project's recipes are once a backend names a
+ * file its own way no more or the library hashes it; `settings` itself when it already is, or no backend knows it.
+ */
+export function renamedSettings(settings: Settings, current: CurrentIds): Settings {
+  const model = settings.model && current('model', settings.model)
+  return model && model !== settings.model ? { ...settings, model } : settings
 }
 
 export const updatePolicySchema = z.enum(['notify', 'auto', 'pinned'] as const satisfies readonly UpdatePolicy[])

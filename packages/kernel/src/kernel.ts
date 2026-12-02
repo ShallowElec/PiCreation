@@ -83,7 +83,7 @@ import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type History, type Settings } from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
 import type { NetSettings } from './shared/models'
-import { DEFAULT_NET, defaultPreferences, defaultSettings } from './shared/prefs'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
@@ -264,6 +264,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (plugin) => plugins.credentialsOf(plugin),
     (info) => {
       emit('backend', info)
+      // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
+      session?.renameModels()
+      renameDefaultModel()
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
     },
@@ -272,6 +275,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
   )
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(runnableModels(backends.info()))
+  /** The default model for new pictures follows its id as the backends' choices of where models run do (`Backends.current`). */
+  const renameDefaultModel = () => {
+    const chosen = prefs.value.settings
+    const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id))
+    if (renamed === chosen) return
+    prefs
+      .update({ settings: renamed })
+      .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
+  }
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
   const network = new Net({
     rules: () => mirrorRules.rules(),
@@ -593,7 +605,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A switch that finished meanwhile has its session closed rather than left running.
     const other = session
     session = opened
-    // Files that finished downloading while another project was open.
+    // Projects made before a model's id followed its file, and files that finished downloading while another was open.
+    opened.renameModels()
     opened.fillRefs(backends.info(), library.list())
     // Its folder is what plugins that take its pictures may read, and no longer the one open before.
     plugins.renew()

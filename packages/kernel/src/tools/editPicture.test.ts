@@ -42,6 +42,7 @@ const backends: SessionBackends = {
   },
   task: unused,
   newRecipe: unused,
+  current: () => undefined,
   provenance: () => undefined,
   used: () => undefined,
   embed: unused,

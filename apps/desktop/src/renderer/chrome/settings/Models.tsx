@@ -7,7 +7,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, 
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { money } from '@picreation/kernel/shared/image'
 import {
-  cloudModelId,
   LIBRARY_FAMILIES,
   MODEL_FORMATS,
   type Facet,
@@ -123,9 +122,7 @@ const priceOf = (m: LibraryModel) => {
 export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | null {
   const kind = m.kind === 'video' ? 'model' : m.kind
   if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || m.state === 'downloading' || m.state === 'unrecognised') return null
-  const runs = info.models.find((c) =>
-    m.source === 'cloud' ? cloudModelId(c.backend, c.id) === m.id : c.file !== undefined && m.locations.includes(c.file),
-  )
+  const runs = info.models.find((c) => c.id === m.id)
   const sha256 = m.entry?.sha256
   return {
     ref: { kind, name: m.name, ...(sha256 ? { sha256 } : {}), ...(m.architecture ? { family: m.architecture } : {}) },

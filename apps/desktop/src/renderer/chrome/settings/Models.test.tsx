@@ -115,14 +115,14 @@ it.each([
 
 const choice = (id: string, file: string) => ({ id, name: id, file })
 const offers = { vaes: [], loras: [choice('detail-lora', '/models/loras/detail.safetensors')], samplers: [], schedulers: [], controls: [] }
-/** ComfyUI, ready, running `sdxl-base` (the default, as the first) and `flux-dev` from their files, with one LoRA. */
+/** ComfyUI, ready, running SDXL (the default, as the first) and Flux from their files, named by their entries, with one LoRA. */
 const INFO = {
   id: 'comfyui',
   name: 'ComfyUI',
   ready: true,
   capabilities: ['text-to-image'],
   ...offers,
-  models: [choice('sdxl-base', '/models/sdxl.safetensors'), choice('flux-dev', '/models/flux.safetensors')].map((c) => ({
+  models: [choice('sha256:sdxl', '/models/sdxl.safetensors'), choice('sha256:flux', '/models/flux.safetensors')].map((c) => ({
     ...c,
     backend: 'comfyui',
     tiers: ['high'],
@@ -151,11 +151,11 @@ function storeWith(info: BackendInfo) {
 }
 
 it.each([
-  ['a model a backend runs drafts with that backend’s model', {}, { model: 'flux-dev', refs: [] }],
+  ['a model a backend runs drafts with that model', { id: 'sha256:flux' }, { model: 'sha256:flux', refs: [] }],
   [
     'a LoRA drafts the default model with it',
     { kind: 'lora', name: 'detail', locations: ['/models/loras/detail.safetensors'] },
-    { model: 'sdxl-base', loras: [{ id: 'detail-lora', strength: 1 }], refs: [] },
+    { model: 'sha256:sdxl', loras: [{ id: 'detail-lora', strength: 1 }], refs: [] },
   ],
   [
     'a model no backend runs keeps its name and ref',

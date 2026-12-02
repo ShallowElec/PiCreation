@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { Capability, ControlChoice, Cost, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { KeyCheck, UpdatePolicy } from './shared/api'
-import type { Input, Recipe } from './shared/image'
+import { placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
 import { ProviderHealth } from './providerHealth'
@@ -175,14 +175,14 @@ describe('Backends', () => {
     const info = backends.info()
     expect(info.models.map((m) => [m.id, m.backend, m.capabilities])).toEqual([
       ['m', 'local', ['text-to-image']],
-      ['c', 'cloud', ['text-to-image']],
+      ['cloud:cloud:c', 'cloud', ['text-to-image']],
     ])
     expect(info.backends.map((b) => [b.id, b.cloud, b.missing])).toEqual([
       ['local', undefined, 'API 密钥'],
       ['cloud', true, undefined],
       ['off', undefined, undefined],
     ])
-    await backends.check(job([], { model: 'c' }), files)
+    await backends.check(job([], { model: 'cloud:cloud:c' }), files)
     expect(check).toHaveBeenCalledWith('cloud', expect.objectContaining({ model: 'c' }), { apiKey: 'k' })
   })
 
@@ -316,8 +316,8 @@ describe('Backends', () => {
     backends.libraryModels(library)
     const info = backends.info()
     expect(info.models.map((m) => [m.id, m.sha256, m.family])).toEqual([
-      ['hashed', 'ab', 'sd1'],
-      ['unhashed', undefined, 'sdxl'],
+      ['sha256:ab', 'ab', 'sd1'],
+      ['path:/m/b.safetensors', undefined, 'sdxl'],
       ['named', undefined, undefined],
       ['flux', undefined, 'flux'],
     ])
@@ -369,15 +369,15 @@ describe('Backends', () => {
       })),
     )
     const loras = [
-      { id: 'detail', strength: 1 },
+      { id: 'sha256:1', strength: 1 },
       { id: 'unlisted', strength: 1 },
     ]
-    expect(backends.provenance(job([input('control', 'c.png')], { model: 'sdxl', loras, vae: 'fix' }))).toEqual({
+    expect(backends.provenance(job([input('control', 'c.png')], { model: 'sha256:0', loras, vae: 'fix' }))).toEqual({
       backend: { id: 'comfy', plugin: 'q', version: '2.3.0' },
       engine: { name: 'ComfyUI', version: '0.45.0' },
       models: [
-        { kind: 'model', id: 'sdxl', name: 'SDXL', sha256: '0'.repeat(64) },
-        { kind: 'lora', id: 'detail', name: '细节', sha256: '1'.repeat(64) },
+        { kind: 'model', id: 'sha256:0', name: 'SDXL', sha256: '0'.repeat(64) },
+        { kind: 'lora', id: 'sha256:1', name: '细节', sha256: '1'.repeat(64) },
         { kind: 'vae', id: 'fix', name: 'VAE fix' },
         { kind: 'control', id: 'depth', name: '深度' },
       ],
@@ -411,7 +411,7 @@ describe('Backends', () => {
       files: ['/m/sdxl.safetensors', '/m/detail.safetensors'],
       ids: [],
     })
-    expect(backends.uses(job([], { model: 'seedream' }))).toEqual({ files: [], ids: ['cloud:cloud:seedream'] })
+    expect(backends.uses(job([], { model: 'cloud:cloud:seedream' }))).toEqual({ files: [], ids: ['cloud:cloud:seedream'] })
   })
 
   it('shows a page what a job would send with no path or credential of the kernel’s machine, in the request or the backend’s own form of it', async () => {
@@ -701,6 +701,141 @@ describe('Backends', () => {
     })
   })
 
+  describe('one file', () => {
+    const SDXL = `sha256:${'a'.repeat(64)}`
+    const INK = `sha256:${'b'.repeat(64)}`
+    const entry = (id: string, path: string, kind: ModelEntry['kind']): ModelEntry => ({
+      id,
+      sha256: id.slice('sha256:'.length),
+      path,
+      copies: [],
+      kind,
+      format: 'safetensors',
+      size: 1,
+      modified: 0,
+      downloaded: false,
+      source: {},
+      card: { name: path },
+    })
+    const library = [entry(SDXL, '/models/sdxl.safetensors', 'model'), entry(INK, '/models/loras/ink.safetensors', 'lora')]
+    const empty = { capabilities: ['text-to-image' as const], vaes: [], samplers: [], schedulers: [], controls: [] }
+    /**
+     * The same SDXL file and LoRA as three backends name them: diffusers by path, the ComfyUI the app runs by its file
+     * name in its folders, which are the library's, and a WebUI elsewhere by the file name without its extension.
+     */
+    const named = {
+      diffusers: { model: '/models/sdxl.safetensors', lora: '/models/loras/ink.safetensors' },
+      comfyui: { model: 'sdxl.safetensors', lora: 'ink.safetensors' },
+      a1111: { model: 'sdxl', lora: 'ink' },
+    }
+    /** How each backend tells the app which file a choice is. */
+    const fileOf = (backend: string, path: string) => (backend === 'a1111' ? { fileName: path.replace(/^.*\//, '') } : { file: path })
+    function three(check = vi.fn(async () => ({ ok: true })), save = vi.fn(async () => {})) {
+      const backends = new Backends(
+        'diffusers',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach(
+        Object.keys(named).map((id) => ({ id, name: id, plugin: id, version: '1.0.0' })),
+        { check } as unknown as BackendCalls,
+      )
+      backends.libraryModels(library)
+      backends.remember({ 'sdxl.safetensors': 'comfyui' }, undefined, save)
+      for (const [backend, own] of Object.entries(named))
+        backends.catalog(backend, {
+          ...empty,
+          ready: true,
+          models: [{ id: own.model, name: 'SDXL', tiers: [], ...fileOf(backend, '/models/sdxl.safetensors') }],
+          loras: [{ id: own.lora, name: 'Ink', ...fileOf(backend, '/models/loras/ink.safetensors') }],
+        })
+      return { backends, check, save }
+    }
+
+    it('is one model, which every backend that has it runs', () => {
+      const info = three().backends.info()
+      expect([...new Set(info.models.map((m) => m.id))]).toEqual([SDXL])
+      // The one chosen for it first.
+      expect(placesOf(info, SDXL)).toEqual(['comfyui', 'diffusers', 'a1111'])
+      expect(info.backends.map((b) => b.offers.loras.map((l) => l.id))).toEqual([[INK], [INK], [INK]])
+    })
+
+    it.each(Object.entries(named))('runs on %s with its model and LoRA as that backend names them', async (backend, own) => {
+      const { backends, check } = three()
+      await backends.runOn(SDXL, backend)
+      await backends.check(job([], { model: SDXL, loras: [{ id: INK, strength: 0.5 }] }), files)
+      expect(check).toHaveBeenCalledWith(
+        backend,
+        expect.objectContaining({ model: own.model, loras: [{ id: own.lora, strength: 0.5 }] }),
+        {},
+      )
+    })
+
+    it.each([
+      ['model', 'diffusers’ path', '/models/sdxl.safetensors', SDXL],
+      ['model', 'ComfyUI’s file name', 'sdxl.safetensors', SDXL],
+      ['model', 'the WebUI’s name', 'sdxl', SDXL],
+      ['model', 'the library’s id before the file was hashed', 'path:/models/sdxl.safetensors', SDXL],
+      ['model', 'its id now', SDXL, SDXL],
+      ['lora', 'ComfyUI’s file name', 'ink.safetensors', INK],
+      ['model', 'a file no backend has', 'gone.safetensors', undefined],
+    ] as const)('names a %s that a recipe named by %s by its entry', (kind, _, id, now) => {
+      expect(three().backends.current(kind, id)).toBe(now)
+    })
+
+    it('runs a job queued while its files were being hashed, with them as its backend names them, and says what it ran', async () => {
+      const generate = vi.fn(async (_backend: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image' as const, file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }))
+      const backends = new Backends(
+        'diffusers',
+        () => [],
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', version: '1.0.0' }], {
+        generate,
+      } as unknown as BackendCalls)
+      const unhashed = library.map(({ sha256: _, ...e }) => ({ ...e, id: `path:${e.path}` }))
+      backends.libraryModels(unhashed)
+      backends.catalog('diffusers', {
+        ...empty,
+        ready: true,
+        models: [{ id: named.diffusers.model, name: 'SDXL', tiers: [], file: '/models/sdxl.safetensors' }],
+        loras: [{ id: named.diffusers.lora, name: 'Ink', file: '/models/loras/ink.safetensors' }],
+      })
+      const queued = job([], {
+        model: 'path:/models/sdxl.safetensors',
+        loras: [{ id: 'path:/models/loras/ink.safetensors', strength: 0.5 }],
+        count: 1,
+      })
+      backends.libraryModels(library)
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      await backends.runner(files).generate(queued, hooks)
+      expect(generate).toHaveBeenCalledWith(
+        'diffusers',
+        expect.objectContaining({ model: named.diffusers.model, loras: [{ id: named.diffusers.lora, strength: 0.5 }] }),
+        expect.anything(),
+      )
+      expect(backends.provenance(queued)?.models.map((m) => `${m.id} ${m.name}`)).toEqual([`${SDXL} SDXL`, `${INK} Ink`])
+    })
+
+    it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {
+      const { backends, save } = three()
+      expect(backends.info().runsOn).toEqual({ [SDXL]: 'comfyui' })
+      expect(save).toHaveBeenLastCalledWith({ [SDXL]: 'comfyui' })
+    })
+  })
+
   describe('engine tasks', () => {
     /** A model that cuts subjects out, named as its id in capitals. */
     const cut = (id: string): ModelChoice => ({ id, name: id.toUpperCase(), tiers: ['standard'], capabilities: ['remove-background'] })
@@ -754,7 +889,7 @@ describe('Backends', () => {
     }
 
     it.each([
-      ['the step’s model', { active: [r, cut('a')], local: [], cloud: [cut('c')] }, { model: 'c' }, '云端 · C'],
+      ['the step’s model', { active: [r, cut('a')], local: [], cloud: [cut('c')] }, { model: 'cloud:cloud:c' }, '云端 · C'],
       ['the recipe’s model', { active: [cut('a')], local: [cut('l')], cloud: [] }, { recipe: { ...recipe, model: 'l' } }, '本机 · L'],
       ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, '当前 · A'],
       ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, '本机 · L'],
@@ -1058,7 +1193,7 @@ describe('the errors of a provider an agent wrote', () => {
       const hooks = { signal: stop.signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
       await backends
         .runner(files)
-        .generate(job([], { model: 'm', count: 1 }), hooks)
+        .generate(job([], { model: 'cloud:pix:m', count: 1 }), hooks)
         .catch(() => undefined)
     }
     expect(health.failing('agent.pix', declared.version)).toEqual(failing)

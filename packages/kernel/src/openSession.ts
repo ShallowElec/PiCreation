@@ -38,7 +38,9 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         gpuRunner(backends.runner(assetPath), {
           model: (id) => {
             const info = backends.info()
-            const model = info.models.find((m) => m.id === id)
+            // A run kept from before its model's id changed names it by the id it had.
+            const now = backends.current('model', id) ?? id
+            const model = info.models.find((m) => m.id === now)
             if (!model) return undefined
             const cloud = !!info.backends.find((b) => b.id === model.backend)?.cloud
             return { cloud, ...(model.limits ? { limits: model.limits } : {}) }
@@ -46,6 +48,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           settings: (plugin) => parts.plugins.settingsOf(plugin),
           gpu: () => parts.gpuMonitor.state(),
         }),
+      current: (kind, id) => backends.current(kind, id),
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
       steps: parts.steps,

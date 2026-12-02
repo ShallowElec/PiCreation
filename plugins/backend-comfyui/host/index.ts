@@ -252,10 +252,10 @@ export class ComfyBackend implements Backend {
 
   catalog(): BackendCatalog {
     const offers = this.#offers
-    // Another ComfyUI's folders cannot be told from here, so its files stay unnamed.
+    // Another ComfyUI's folders cannot be told from here, so its files go by their names, which the library matches.
     const file = (folder: string, name: string) => {
       const path = this.#managed ? this.#runner?.file(folder, name) : undefined
-      return path === undefined ? {} : { file: path }
+      return path === undefined ? { fileName: name.replace(/^.*[\\/]/, '') } : { file: path }
     }
     const models: ModelChoice[] = [
       ...(offers?.checkpoints ?? []).map((name) => ({
