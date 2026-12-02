@@ -1,8 +1,9 @@
 /**
  * What a model file is, told from the file itself where it can be: a safetensors file starts with a JSON header naming
  * every tensor, and the names give away the kind and the family (a LoRA has lora_down, SDXL has label_emb, Flux has
- * double_blocks…). GGUF and pickled files are not opened; the folder they sit in (ComfyUI's loras/, A1111's VAE/) says
- * what they are, or they stay `other`, still usable by a plugin that knows better.
+ * double_blocks…). Which names make which family is the plugins' (`modelFamilies`). GGUF and pickled files are not
+ * opened; the folder they sit in, when a plugin's `toolFolders` names it (ComfyUI's loras/, A1111's VAE/), says what
+ * they are, or they stay `other`, still usable by a plugin that knows better.
  */
 import { open } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
@@ -66,44 +67,32 @@ async function readHeader(path: string): Promise<{ names: string[]; metadata: Re
   }
 }
 
-/** A family as the classifier tries it; a contributed one is one. */
-export type Family = Pick<ModelFamily, 'id' | 'kind' | 'diffusersClass' | 'signature'>
+/** A family as the classifier tries it: a contributed one with its signatures as a list, whether it had one or several. */
+export interface Family {
+  id: string
+  kind: ModelFamily['kind']
+  diffusersClass?: string
+  signatures: string[][]
+  metadata: string[]
+  usualParts: boolean
+}
 
 /**
- * The classifier's own families, the most specific first. A safetensors file is of the first family whose `signature`
- * parts are all among its tensor names, a diffusers folder of the first whose `diffusersClass` starts its pipeline's
- * class name. A family with several signatures has a row for each.
- */
-const TABLE: Family[] = [
-  { id: 'hunyuan-video', kind: 'video', diffusersClass: 'HunyuanVideo', signature: ['double_blocks', 'txt_in.individual_token_refiner'] },
-  { id: 'wan', kind: 'video', diffusersClass: 'Wan', signature: ['patch_embedding', 'text_embedding'] },
-  { id: 'ltx', kind: 'video', diffusersClass: 'LTX', signature: ['patchify_proj', 'adaln_single'] },
-  { id: 'flux', kind: 'image', diffusersClass: 'Flux', signature: ['double_blocks'] },
-  { id: 'flux', kind: 'image', signature: ['single_transformer_blocks'] },
-  { id: 'sd3', kind: 'image', diffusersClass: 'StableDiffusion3', signature: ['joint_blocks'] },
-  { id: 'sdxl', kind: 'image', diffusersClass: 'StableDiffusionXL', signature: ['input_blocks', 'label_emb'] },
-  { id: 'sdxl', kind: 'image', signature: ['conditioner.embedders.1'] },
-  { id: 'sdxl', kind: 'image', signature: ['lora_te2_'] },
-  { id: 'sdxl', kind: 'image', signature: ['text_encoder_2'] },
-  { id: 'sd2', kind: 'image', signature: ['cond_stage_model.model.transformer'] },
-  { id: 'sd1', kind: 'image', diffusersClass: 'StableDiffusion', signature: ['input_blocks'] },
-  { id: 'sd1', kind: 'image', signature: ['lora_te_'] },
-]
-
-/**
- * The families in the order they are tried: the table, then the contributed ones as the contributions index lists them
- * (the app's own first), each just before the first row of the family it names as `before`, or last. A `before` may
- * name another contributed family, wherever it is listed. Only what the classifier reads is kept, so the order stands
- * for what it would do.
+ * The families in the order they are tried: the contributed ones as the contributions index lists them, each just
+ * before the family it names as `before`, or last. A `before` may name another contributed family, wherever it is
+ * listed. Only what the classifier reads is kept, so the order stands for what it would do.
  */
 export function familyOrder(contributed: ModelFamily[]): Family[] {
-  const pick = ({ id, kind, diffusersClass, signature }: ModelFamily): Family => ({
+  const one = (signature: string[] | string[][]): signature is string[] => signature.every((part) => typeof part === 'string')
+  const pick = ({ id, kind, diffusersClass, signature, metadata, usualParts }: ModelFamily): Family => ({
     id,
     kind,
     ...(diffusersClass === undefined ? {} : { diffusersClass }),
-    ...(signature === undefined ? {} : { signature }),
+    signatures: signature === undefined ? [] : one(signature) ? [signature] : signature,
+    metadata: metadata ?? [],
+    usualParts: usualParts === true,
   })
-  const order: Family[] = [...TABLE, ...contributed.filter((f) => f.before === undefined).map(pick)]
+  const order: Family[] = contributed.filter((f) => f.before === undefined).map(pick)
   for (const family of contributed) {
     if (family.before === undefined) continue
     const at = order.findIndex((f) => f.id === family.before)
@@ -130,28 +119,14 @@ const BUNDLED: { part: Part; tensors: string[]; folders: string[] }[] = [
 ]
 
 /**
- * The parts none of `names` starts as, for a model of `family`; undefined when metadata named the family, which is
- * always one of the table's. Only the table's families are known to keep their parts where BUNDLED says: a contributed
- * one may keep them elsewhere or need none, so nothing is said of what it lacks.
+ * The parts none of `names` starts as, for a model of `family`. Only a family with `usualParts` is known to keep its
+ * parts where BUNDLED says: another may keep them elsewhere or need none, so nothing is said of what it lacks.
  */
-function lacking(names: string[], where: 'tensors' | 'folders', family: Family | undefined): { lacks?: Part[] } {
-  if (family && !TABLE.includes(family)) return {}
+function lacking(names: string[], where: 'tensors' | 'folders', family: Family): { lacks?: Part[] } {
+  if (!family.usualParts) return {}
   const lacks = BUNDLED.filter((b) => !names.some((n) => b[where].some((prefix) => n.startsWith(prefix)))).map((b) => b.part)
   return lacks.length ? { lacks } : {}
 }
-
-/** What kohya's and the model spec's metadata call a family, by the start of the value. */
-const METADATA: [prefix: string, architecture: string][] = [
-  ['stable-diffusion-xl', 'sdxl'],
-  ['sdxl', 'sdxl'],
-  ['stable-diffusion-v1', 'sd1'],
-  ['sd_v1', 'sd1'],
-  ['stable-diffusion-v2', 'sd2'],
-  ['sd_v2', 'sd2'],
-  ['stable-diffusion-3', 'sd3'],
-  ['sd3', 'sd3'],
-  ['flux', 'flux'],
-]
 
 /**
  * Kinds that say nothing of a family on their own, tried before families since a LoRA or a ControlNet carries the
@@ -173,30 +148,13 @@ const PARTS: { kind: ModelKind; any: string[]; architecture?: string }[] = [
   { kind: 'text-encoder', any: ['model.layers.', 'embed_tokens'] },
 ]
 
-/** The folder names ComfyUI, A1111 and Forge keep each kind in. */
-const FOLDERS: Record<string, ModelKind> = {
-  checkpoints: 'model',
-  'stable-diffusion': 'model',
-  diffusion_models: 'model',
-  unet: 'model',
-  loras: 'lora',
-  lora: 'lora',
-  lycoris: 'lora',
-  vae: 'vae',
-  text_encoders: 'text-encoder',
-  clip: 'text-encoder',
-  controlnet: 'control',
-  t2i_adapter: 'control',
-  embeddings: 'embedding',
-  upscale_models: 'upscaler',
-  esrgan: 'upscaler',
-  realesrgan: 'upscaler',
-}
+/** The kinds tools keep in folders of these names, in lower case, as the plugins' `toolFolders` name them. */
+export type FolderKinds = ReadonlyMap<string, ModelKind>
 
 /** The kind the folders around `path` hold, nearest first, when one of them is a tool's folder for a kind. */
-function kindByFolder(path: string): ModelKind | undefined {
+function kindByFolder(path: string, folders: FolderKinds): ModelKind | undefined {
   for (let dir = dirname(path), depth = 0; depth < 3 && dir !== dirname(dir); dir = dirname(dir), depth++) {
-    const kind = FOLDERS[basename(dir).toLowerCase()]
+    const kind = folders.get(basename(dir).toLowerCase())
     if (kind) return kind
   }
   return undefined
@@ -217,24 +175,23 @@ function classifyTensors(
   rules: ClassifierRule[],
   families: Family[],
 ): Omit<Classified, 'format'> {
-  const found = byTable(names, metadata, families)
+  const found = byFamily(names, metadata, families)
   if (found.architecture) return found
   const rule = rules.find((r) => r.tensors && hasAll(names, r.tensors))
   return rule ? ruled(rule) : found
 }
 
-function byTable(names: string[], metadata: Record<string, string>, families: Family[]): Omit<Classified, 'format'> {
+function byFamily(names: string[], metadata: Record<string, string>, families: Family[]): Omit<Classified, 'format'> {
   const said = (metadata['modelspec.architecture'] ?? metadata['ss_base_model_version'] ?? '').toLowerCase()
-  // Metadata only ever names image families.
-  const named = METADATA.find(([prefix]) => said.startsWith(prefix))?.[1]
-  const matched = named ? undefined : families.find((f) => f.signature && hasAll(names, f.signature))
-  const family = named ?? matched?.id
+  const family =
+    families.find((f) => f.metadata.some((prefix) => said.startsWith(prefix))) ??
+    families.find((f) => f.signatures.some((signature) => hasAll(names, signature)))
   const of = (architecture: string | undefined) => (architecture ? { architecture } : {})
   const addOn = ADD_ONS.find(
     (a) => (a.any && hasAny(names, a.any)) || (a.only && names.length > 0 && names.every((n) => a.only!.includes(n))),
   )
-  if (addOn) return { kind: addOn.kind, ...of(addOn.kind === 'upscaler' ? undefined : (addOn.architecture ?? family)) }
-  if (family) return { kind: matched ? kindOf(matched) : 'model', architecture: family, ...lacking(names, 'tensors', matched) }
+  if (addOn) return { kind: addOn.kind, ...of(addOn.kind === 'upscaler' ? undefined : (addOn.architecture ?? family?.id)) }
+  if (family) return { kind: kindOf(family), architecture: family.id, ...lacking(names, 'tensors', family) }
   const part = PARTS.find((p) => hasAny(names, p.any))
   return part ? { kind: part.kind, ...of(part.architecture) } : { kind: 'other' }
 }
@@ -261,12 +218,17 @@ export async function classifyFolder(
 }
 
 /** What the model file at `path` is; null when it is not a model file the library lists. */
-export async function classifyFile(path: string, rules: ClassifierRule[] = [], families: Family[]): Promise<Classified | null> {
+export async function classifyFile(
+  path: string,
+  rules: ClassifierRule[],
+  families: Family[],
+  folders: FolderKinds,
+): Promise<Classified | null> {
   const format = MODEL_FORMATS[extname(path).toLowerCase()]
   if (!format) return null
   const header = format === 'safetensors' ? await readHeader(path) : null
   const found = header ? classifyTensors(header.names, header.metadata, rules, families) : { kind: 'other' as const }
   // A plugin's rule of kind other still names what the file is, such as a model that cuts out a picture's subject.
   if (found.kind !== 'other' || found.architecture) return { ...found, format }
-  return { kind: kindByFolder(path) ?? 'other', format }
+  return { kind: kindByFolder(path, folders) ?? 'other', format }
 }

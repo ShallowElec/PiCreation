@@ -1,7 +1,9 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { API_VERSION, type Contributes, type Manifest, type ModelEntry } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
@@ -40,7 +42,19 @@ async function safetensors(path: string, names: string[], extra = ''): Promise<s
   return path
 }
 
-async function open(index = new Contributions(APP_MANIFEST, () => {}), pending?: (folder: string) => boolean): Promise<ModelLibrary> {
+/** The built-in plugin that names the common families, which the library knows nothing of without. */
+const MODELS_BASIC = fileURLToPath(new URL('../../../plugins/models-basic', import.meta.url))
+
+/** The index of the app's and the common families' declarations, as a kernel with its built-in plugins has it. */
+function withBasic(): Contributions {
+  const index = new Contributions(APP_MANIFEST, () => {})
+  index.rebuild([
+    { manifest: JSON.parse(readFileSync(join(MODELS_BASIC, 'manifest.json'), 'utf8')) as Manifest, builtIn: true, enabled: true },
+  ])
+  return index
+}
+
+async function open(index = withBasic(), pending?: (folder: string) => boolean): Promise<ModelLibrary> {
   const library = new ModelLibrary(
     join(dir, 'data/library.json'),
     join(dir, 'data/models'),
@@ -205,6 +219,23 @@ describe('ModelLibrary', () => {
       const again = new Contributions(APP_MANIFEST, () => {})
       again.rebuild([plugin(true)])
       expect((await open(again)).list()).toMatchObject([{ path: folder, architecture: 'kept' }])
+    })
+
+    it('names a file it does not open again once a plugin names the folder it is in', async () => {
+      const file = join(dir, 'data/models/loras/style.ckpt')
+      await mkdir(join(file, '..'), { recursive: true })
+      await writeFile(file, 'not read')
+      const index = new Contributions(APP_MANIFEST, () => {})
+      const library = await open(index)
+      expect(library.list()).toMatchObject([{ path: file, kind: 'other' }])
+      const tool: Manifest = {
+        ...plugin(true).manifest,
+        contributes: { toolFolders: [{ id: 't', name: 'T', tool: 'T', folderKinds: { loras: 'lora' }, installs: { marks: ['t.py'] } }] },
+      }
+      index.rebuild([{ manifest: tool, builtIn: false, enabled: true }])
+      library.declarationsChanged()
+      await library.idle()
+      expect(library.list()).toMatchObject([{ path: file, kind: 'lora' }])
     })
   })
 
@@ -385,7 +416,14 @@ describe('the 模型库 query', () => {
    * every file, which gives a file its lasting id and lists its copies with it.
    */
   async function start(imported: string[] = []): Promise<Kernel> {
-    const k = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+    await mkdir(join(dir, 'built-in'))
+    await symlink(MODELS_BASIC, join(dir, 'built-in', 'models-basic'))
+    const k = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      pluginDirs: [join(dir, 'built-in')],
+      version: '1.2.3',
+    })
     kernel = k
     if (imported.length) await k.importModels(imported)
     await k.rescanModels()

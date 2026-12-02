@@ -118,7 +118,11 @@ beforeAll(async () => {
     name: 'Hub',
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
     capabilities: { net: { hosts: ['*.hub.example'], reason: '读取模型网站' } },
-    contributes: { sites: ['sites/hub.json'], credentials: { token: { type: 'secret', title: 'API 令牌', optional: true } } },
+    contributes: {
+      sites: ['sites/hub.json'],
+      credentials: { token: { type: 'secret', title: 'API 令牌', optional: true } },
+      modelFamilies: [{ id: 'sdxl', name: 'SDXL', kind: 'image', diffusersClass: 'StableDiffusionXL' }],
+    },
   }
   await writeFile(join(plugin, 'manifest.json'), JSON.stringify(manifest))
   const respond = (req: IncomingMessage, res: ServerResponse) => {

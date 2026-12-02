@@ -223,8 +223,8 @@ export function listedCloudModels(info: Pick<BackendInfo, 'backends' | 'models'>
 }
 
 /**
- * The names of the families the library tells apart itself, by the id it gives them (classify.ts); a family a plugin
- * contributes (`modelFamilies`) brings its own name.
+ * The names of the common families and of the text encoders classify.ts names, by id, for a model said to be of one
+ * while no plugin turned on contributes it; a family a plugin contributes (`modelFamilies`) brings its own name.
  */
 export const LIBRARY_FAMILIES: Record<string, string> = {
   sd1: 'SD 1.5',

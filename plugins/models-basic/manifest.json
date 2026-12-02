@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 2,
+  "id": "picreation.models-basic",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "name": "常见模型",
+  "engines": { "@picreation/plugin-api": "^0.6.0" },
+  "contributes": {
+    "modelFamilies": [
+      {
+        "id": "hunyuan-video",
+        "name": "HunyuanVideo",
+        "kind": "video",
+        "diffusersClass": "HunyuanVideo",
+        "signature": ["double_blocks", "txt_in.individual_token_refiner"],
+        "usualParts": true
+      },
+      {
+        "id": "wan",
+        "name": "Wan",
+        "kind": "video",
+        "diffusersClass": "Wan",
+        "signature": ["patch_embedding", "text_embedding"],
+        "usualParts": true
+      },
+      {
+        "id": "ltx",
+        "name": "LTX-Video",
+        "kind": "video",
+        "diffusersClass": "LTX",
+        "signature": ["patchify_proj", "adaln_single"],
+        "usualParts": true
+      },
+      {
+        "id": "flux",
+        "name": "Flux",
+        "kind": "image",
+        "diffusersClass": "Flux",
+        "signature": [["double_blocks"], ["single_transformer_blocks"]],
+        "metadata": ["flux"],
+        "usualParts": true
+      },
+      {
+        "id": "sd3",
+        "name": "SD 3",
+        "kind": "image",
+        "diffusersClass": "StableDiffusion3",
+        "signature": ["joint_blocks"],
+        "metadata": ["stable-diffusion-3", "sd3"],
+        "usualParts": true
+      },
+      {
+        "id": "sdxl",
+        "name": "SDXL",
+        "kind": "image",
+        "diffusersClass": "StableDiffusionXL",
+        "signature": [["input_blocks", "label_emb"], ["conditioner.embedders.1"], ["lora_te2_"], ["text_encoder_2"]],
+        "metadata": ["stable-diffusion-xl", "sdxl"],
+        "usualParts": true
+      },
+      {
+        "id": "sd2",
+        "name": "SD 2",
+        "kind": "image",
+        "signature": ["cond_stage_model.model.transformer"],
+        "metadata": ["stable-diffusion-v2", "sd_v2"],
+        "usualParts": true
+      },
+      {
+        "id": "sd1",
+        "name": "SD 1.5",
+        "kind": "image",
+        "diffusersClass": "StableDiffusion",
+        "signature": [["input_blocks"], ["lora_te_"]],
+        "metadata": ["stable-diffusion-v1", "sd_v1"],
+        "usualParts": true
+      },
+      { "id": "cogvideox", "name": "CogVideoX", "kind": "video", "diffusersClass": "CogVideoX" },
+      {
+        "id": "ltx2",
+        "name": "LTX-2",
+        "kind": "video",
+        "diffusersClass": "LTX2",
+        "before": "ltx",
+        "signature": ["audio_patchify_proj", "audio_adaln_single"]
+      },
+      {
+        "id": "hunyuan-video-1.5",
+        "name": "HunyuanVideo 1.5",
+        "kind": "video",
+        "diffusersClass": "HunyuanVideo15",
+        "before": "hunyuan-video",
+        "signature": ["double_blocks", "byt5_in.", "cond_type_embedding"]
+      }
+    ],
+    "toolFolders": [
+      {
+        "id": "invoke",
+        "name": "Invoke",
+        "tool": "Invoke",
+        "folders": [
+          { "path": "~/invokeai/models", "holds": ["model", "lora", "vae", "control", "embedding", "text-encoder", "upscaler"] },
+          {
+            "path": "$INVOKEAI_ROOT/models",
+            "os": ["linux", "darwin"],
+            "holds": ["model", "lora", "vae", "control", "embedding", "text-encoder", "upscaler"]
+          },
+          {
+            "path": "%INVOKEAI_ROOT%/models",
+            "os": ["win32"],
+            "holds": ["model", "lora", "vae", "control", "embedding", "text-encoder", "upscaler"]
+          }
+        ]
+      },
+      {
+        "id": "huggingface-cache",
+        "name": "Hugging Face 缓存",
+        "tool": "Hugging Face 缓存",
+        "folders": [
+          { "path": "~/.cache/huggingface/hub", "holds": ["model", "video", "lora", "vae", "control", "text-encoder", "upscaler"] },
+          {
+            "path": "$HF_HUB_CACHE",
+            "os": ["linux", "darwin"],
+            "holds": ["model", "video", "lora", "vae", "control", "text-encoder", "upscaler"]
+          },
+          { "path": "%HF_HUB_CACHE%", "os": ["win32"], "holds": ["model", "video", "lora", "vae", "control", "text-encoder", "upscaler"] },
+          {
+            "path": "$HF_HOME/hub",
+            "os": ["linux", "darwin"],
+            "holds": ["model", "video", "lora", "vae", "control", "text-encoder", "upscaler"]
+          },
+          { "path": "%HF_HOME%/hub", "os": ["win32"], "holds": ["model", "video", "lora", "vae", "control", "text-encoder", "upscaler"] }
+        ]
+      }
+    ]
+  }
+}

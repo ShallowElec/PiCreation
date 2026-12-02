@@ -55,6 +55,70 @@
         "description": "已在运行的 ComfyUI 的地址。留空时使用在「设置 › 引擎」中安装、由 PiCreation 运行的 ComfyUI；没有安装时使用 http://127.0.0.1:8188。",
         "optional": true
       }
-    }
+    },
+    "toolFolders": [
+      {
+        "id": "comfyui",
+        "name": "ComfyUI",
+        "tool": "ComfyUI",
+        "folders": [
+          { "path": "~/ComfyUI/models/checkpoints", "holds": ["model", "video"] },
+          { "path": "~/ComfyUI/models/diffusion_models", "holds": ["model", "video"] },
+          { "path": "~/ComfyUI/models/loras", "holds": ["lora"] },
+          { "path": "~/ComfyUI/models/vae", "holds": ["vae"] },
+          { "path": "~/ComfyUI/models/text_encoders", "holds": ["text-encoder"] },
+          { "path": "~/ComfyUI/models/controlnet", "holds": ["control"] },
+          { "path": "~/ComfyUI/models/upscale_models", "holds": ["upscaler"] },
+          { "path": "~/ComfyUI/models/embeddings", "holds": ["embedding"] }
+        ],
+        "installs": {
+          "marks": ["main.py", "folder_paths.py"],
+          "nested": ["ComfyUI"],
+          "models": ["models"],
+          "configs": [{ "file": "extra_model_paths.yaml", "format": "extra-model-paths" }]
+        },
+        "folderKinds": {
+          "checkpoints": "model",
+          "diffusion_models": "model",
+          "unet": "model",
+          "loras": "lora",
+          "vae": "vae",
+          "text_encoders": "text-encoder",
+          "clip": "text-encoder",
+          "controlnet": "control",
+          "t2i_adapter": "control",
+          "embeddings": "embedding",
+          "upscale_models": "upscaler"
+        }
+      },
+      {
+        "id": "comfyui-desktop",
+        "name": "ComfyUI 桌面版",
+        "tool": "ComfyUI Desktop",
+        "folders": [
+          { "path": "~/Documents/ComfyUI/models/checkpoints", "os": ["win32", "darwin"], "holds": ["model", "video"] },
+          { "path": "~/Documents/ComfyUI/models/diffusion_models", "os": ["win32", "darwin"], "holds": ["model", "video"] },
+          { "path": "~/Documents/ComfyUI/models/loras", "os": ["win32", "darwin"], "holds": ["lora"] },
+          { "path": "~/Documents/ComfyUI/models/vae", "os": ["win32", "darwin"], "holds": ["vae"] },
+          { "path": "~/Documents/ComfyUI/models/text_encoders", "os": ["win32", "darwin"], "holds": ["text-encoder"] },
+          { "path": "~/Documents/ComfyUI/models/controlnet", "os": ["win32", "darwin"], "holds": ["control"] },
+          { "path": "~/Documents/ComfyUI/models/upscale_models", "os": ["win32", "darwin"], "holds": ["upscaler"] },
+          { "path": "~/Documents/ComfyUI/models/embeddings", "os": ["win32", "darwin"], "holds": ["embedding"] }
+        ],
+        "installs": {
+          "marks": ["config.json"],
+          "places": [
+            { "path": "$XDG_CONFIG_HOME/ComfyUI", "os": ["linux"] },
+            { "path": "~/.config/ComfyUI", "os": ["linux"] },
+            { "path": "~/Library/Application Support/ComfyUI", "os": ["darwin"] },
+            { "path": "%APPDATA%/ComfyUI", "os": ["win32"] }
+          ],
+          "configs": [
+            { "file": "config.json", "format": "json", "keys": { "basePath": "models" } },
+            { "file": "extra_models_config.yaml", "format": "extra-model-paths" }
+          ]
+        }
+      }
+    ]
   }
 }
