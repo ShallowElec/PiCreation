@@ -49,7 +49,7 @@ export interface CanvasKeys {
   closeDepth(): void
   leaveLibrary(): void
   deselect(): void
-  /** Copies or cuts the selection; not called while a field or the settings have the keys. */
+  /** Copies or cuts the selection; not called while a field or the settings have the keys, or text is selected. */
   copy(e: ClipboardEvent, cut: boolean): void
   paste(e: ClipboardEvent): void
 }
@@ -104,11 +104,15 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       }
     }
     const ours = (e: ClipboardEvent) => !covered() && !isTyping(e.target)
+    // Text selected on the page, such as a line of the log, is what a copy takes, as on any page, even while pictures
+    // are selected too.
+    const textSelected = () => getSelection()?.isCollapsed === false
+    const copying = (e: ClipboardEvent) => ours(e) && !textSelected()
     const onCopy = (e: ClipboardEvent) => {
-      if (ours(e)) latest.current.copy(e, false)
+      if (copying(e)) latest.current.copy(e, false)
     }
     const onCut = (e: ClipboardEvent) => {
-      if (ours(e)) latest.current.copy(e, true)
+      if (copying(e)) latest.current.copy(e, true)
     }
     const onPaste = (e: ClipboardEvent) => {
       if (ours(e)) latest.current.paste(e)
