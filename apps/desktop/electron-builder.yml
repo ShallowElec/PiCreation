@@ -25,6 +25,9 @@ extraResources:
       - '!**/test/**'
       - '!**/tsconfig.json'
       - '!**/package.json'
+  # The sample board the first run offers to open, a project file the kernel unpacks into a new project.
+  - from: resources/sample-board.picreation
+    to: sample-board.picreation
   # The kernel with sharp, and the Node it runs on; scripts/runtime.mjs puts both in dist/ before packaging.
   - from: dist/kernel
     to: kernel

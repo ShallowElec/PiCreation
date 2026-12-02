@@ -39,6 +39,7 @@ export type ShellMessage = { type: 'shutdown' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
+  [--sample-board <file.picreation>]
   [--allow-unlisted-plugins] [--plugin-permissions enforce|audit|off] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--backend <id>] [--fake-agent] [--app-version <version>]
 picreation-kernel tokens create|list|revoke --data <dir> ...
@@ -102,6 +103,7 @@ const { values } = parseArgs({
     web: { type: 'string' },
     'builtin-plugins': { type: 'string' },
     plugins: { type: 'string', multiple: true, default: [] },
+    'sample-board': { type: 'string' },
     'allow-unlisted-plugins': { type: 'boolean', default: false },
     // A plugin's process reaches only what its capabilities declare; `audit` and `off` are for developing a plugin.
     'plugin-permissions': { type: 'string', default: 'enforce' },
@@ -140,6 +142,7 @@ try {
     projectsDir: resolve(values.projects),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
+    ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
     allowUnlistedPlugins: values['allow-unlisted-plugins'],
     pluginPermissions: permissions,
     pluginCatalog: values['plugin-catalog'],

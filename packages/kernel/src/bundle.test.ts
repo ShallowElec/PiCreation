@@ -244,6 +244,33 @@ describe('a project bundle', () => {
   })
 })
 
+describe('the sample board', () => {
+  it('opens as a new project each time and stays as the app shipped it', async () => {
+    const board = await bundleOf(entries())
+    const shipped = await readFile(board)
+    const app = await createKernel({
+      dataDir: join(dir, 'app'),
+      projectsDir: projects(),
+      version: '1.2.3',
+      backend: 'fake',
+      sampleBoard: board,
+    })
+    try {
+      const one = await app.openSampleBoard()
+      const two = await app.openSampleBoard()
+      expect([one.dir, two.dir]).toEqual([join(projects(), '带来的'), join(projects(), '带来的 2')])
+      expect((await app.session()).project.dir).toBe(two.dir)
+      expect(await readFile(board)).toEqual(shipped)
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('cannot be opened when the app came without one', async () => {
+    await expect(kernel.openSampleBoard()).rejects.toMatchObject({ code: 'unavailable' })
+  })
+})
+
 describe('the models a bundle names', () => {
   const file = '/models/flux.safetensors'
   const entry: ModelEntry = {

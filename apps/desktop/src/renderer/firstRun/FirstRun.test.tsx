@@ -38,6 +38,7 @@ const INFO: FirstRunInfo = {
   ],
   found: FOUND.map((f) => ({ ...f, count: 3 })),
   disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
+  sampleBoard: true,
 }
 
 interface Machine {
@@ -54,6 +55,8 @@ interface Machine {
   free?: number
   /** Plans offered after the recommended one, with the bytes their model sites answer. */
   alternatives?: { name: string; vramGb: number; bytes: number }[]
+  /** The app came with a sample board. */
+  sampleBoard?: boolean
 }
 
 /**
@@ -61,13 +64,23 @@ interface Machine {
  * with `downloads` under way, the other tools' folders of FOUND, of which `left` are not shared yet, and the plan's
  * model site answering `site`.
  */
-function firstRun({ local = [], downloads = [], platform = {}, left = FOUND, site = 7e9, free, alternatives = [] }: Machine = {}) {
+function firstRun({
+  local = [],
+  downloads = [],
+  platform = {},
+  left = FOUND,
+  site = 7e9,
+  free,
+  alternatives = [],
+  sampleBoard = true,
+}: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
   vi.spyOn(api, 'firstRun').mockResolvedValue({
     ...INFO,
     plans: [...INFO.plans, ...others],
     disk: { ...INFO.disk, ...(free === undefined ? {} : { freeBytes: free }) },
+    sampleBoard,
   })
   vi.spyOn(api, 'starterSize').mockImplementation((id) => {
     const other = alternatives.find((a) => `diffusers/${a.name}` === id)
@@ -234,4 +247,19 @@ it('a find already shared stays on the map as used', async () => {
   await page.settle()
   expect(page.text()).toContain('已使用')
   expect(page.said()).not.toContain('使用选中的')
+})
+
+it.each([true, false])('offers the sample board only when the app came with one: %s', async (sampleBoard) => {
+  const page = mount(<FirstRun store={firstRun({ sampleBoard })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.said().includes('先看看示例画板')).toBe(sampleBoard)
+})
+
+it('先看看示例画板 opens one copy of the board however often it is pressed while it opens', async () => {
+  const open = vi.spyOn(api, 'openSampleBoard').mockReturnValue(new Promise(() => {}))
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('先看看示例画板')
+  await page.click('先看看示例画板')
+  expect(open).toHaveBeenCalledTimes(1)
 })
