@@ -108,6 +108,11 @@ export interface KernelOptions {
   builtInPlugins?: string
   /** More folders of plugins, such as ones being developed. */
   pluginDirs?: string[]
+  /**
+   * The project bundle of the sample board that comes with the app, which the first run offers to open as a project of
+   * its own; without it none is offered.
+   */
+  sampleBoard?: string
   /** Lets `installPlugin` install from a folder or an archive, each plugin still waiting for consent. */
   allowUnlistedPlugins?: boolean
   /**
@@ -655,20 +660,21 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     download: async (request) => siteHandlers.downloadModel(request, {}),
   }))
     tools.register(tool)
+  const bundleHandlers = bundleRoutes(parts, prepared)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
-    ...bundleRoutes(parts, prepared),
+    ...bundleHandlers,
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
-    ...firstRunRoutes(parts, siteHandlers),
+    ...firstRunRoutes({ ...parts, sampleBoard: options.sampleBoard }, { ...siteHandlers, ...bundleHandlers }),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
     ...askRoutes(parts),

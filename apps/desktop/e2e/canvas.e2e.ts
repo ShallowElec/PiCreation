@@ -4,6 +4,17 @@ import { fileURLToPath } from 'node:url'
 import { expect, type Page, type Route } from '@playwright/test'
 import { cameraOf, draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
+/** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
+const PROBING = [
+  'picreation.a1111',
+  'picreation.backend-diffusers',
+  'picreation.backend-moss',
+  'picreation.backend-sdcpp',
+  'picreation.comfyui',
+]
+/** The pictures of the sample board the app comes with (resources/sample-board.picreation). */
+const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地红狐', '雨夜小巷', '白瓷花瓶']
+
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
   const first = await launch(home)
@@ -28,14 +39,7 @@ test('a first run with nothing installed makes no picture, and a new picture say
   // available nor gets a picture to make; the platforms stay, without their keys.
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
-  const probing = [
-    'picreation.a1111',
-    'picreation.backend-diffusers',
-    'picreation.backend-moss',
-    'picreation.backend-sdcpp',
-    'picreation.comfyui',
-  ]
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: probing }))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const app = await launch(home, { PICREATION_BACKEND: '' })
   try {
     const window = await app.firstWindow()
@@ -62,14 +66,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
   // As the test above, with a platform of the test's own beside the built-in ones, all without their keys.
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
-  const probing = [
-    'picreation.a1111',
-    'picreation.backend-diffusers',
-    'picreation.backend-moss',
-    'picreation.backend-sdcpp',
-    'picreation.comfyui',
-  ]
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: probing }))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const platform = fileURLToPath(new URL('./fixtures/platform', import.meta.url))
   const app = await launch(home, { PICREATION_BACKEND: '', PICREATION_PLUGIN_DIRS: platform })
   try {
@@ -92,6 +89,23 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await expect(node(window, '雾中灯塔')).toBeVisible()
     // A picture a backend made ends the map: its stars rise into the sky.
     await expect(map).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the first run opens the sample board as a project of its own, its pictures on the canvas with nothing to run them', async () => {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const app = await launch(home, { PICREATION_BACKEND: '' })
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '先看看示例画板' }).click()
+    // The page loads anew with the board.
+    await expect(window.getByText('已导入「示例画板」')).toBeVisible()
+    for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
+    await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
   } finally {
     await app.close()
   }

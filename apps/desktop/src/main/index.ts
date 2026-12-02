@@ -78,14 +78,17 @@ const applyProxy = trackSessions(app, () => session.defaultSession)
 // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
 const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
 /**
- * Where the kernel, its Node and the built-in plugins are: in an installed app its resources folder (scripts/runtime.mjs
- * puts the kernel and Node there); run from source, the workspace beside this app, and the Node in PICREATION_NODE or on
- * the PATH.
+ * Where the kernel, its Node, the built-in plugins and the sample board are: in an installed app its resources folder
+ * (scripts/runtime.mjs puts the kernel and Node there); run from source, the workspace beside this app, and the Node in
+ * PICREATION_NODE or on the PATH.
  */
 const workspace = (...path: string[]) => join(app.getAppPath(), '..', '..', ...path)
 const resources = (...path: string[]) => join(process.resourcesPath, ...path)
+/** The sample board the first run offers, a project file in the app's resources. */
+const SAMPLE_BOARD = 'sample-board.picreation'
 const kernelEntry = () => (app.isPackaged ? resources('kernel', 'dist', 'cli.js') : workspace('packages', 'kernel', 'dist', 'cli.js'))
 const builtInPlugins = () => (app.isPackaged ? resources('plugins') : workspace('plugins'))
+const sampleBoard = () => (app.isPackaged ? resources(SAMPLE_BOARD) : workspace('apps', 'desktop', 'resources', SAMPLE_BOARD))
 const nodeBinary = () =>
   app.isPackaged
     ? resources('node', process.platform === 'win32' ? 'node.exe' : join('bin', 'node'))
@@ -132,6 +135,7 @@ async function startKernel(token: string): Promise<number> {
     ...['--projects', home ? join(home, 'projects') : join(app.getPath('documents'), 'PiCreation')],
     ...['--web', webRoot()],
     ...['--builtin-plugins', builtInPlugins()],
+    ...['--sample-board', sampleBoard()],
     ...extra.flatMap((dir) => ['--plugins', dir]),
     // From the shell's own environment only: the page cannot set it, so a page cannot open installs to any folder.
     ...(process.env['PICREATION_ALLOW_UNLISTED_PLUGINS'] === '1' ? ['--allow-unlisted-plugins'] : []),

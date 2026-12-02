@@ -29,12 +29,17 @@ function keep(report: ImportReport): void {
   }
 }
 
-/** Imports a project file, one dropped on the page or one on the kernel's machine; the page then loads anew with it. */
-async function importFrom(source: { file: File } | { path: string }): Promise<void> {
-  const from = 'file' in source ? { upload: await uploadProject(source.file) } : source
-  const imported = api.importProject(from).then(keep)
+/** Waits for a project file being imported, keeping its report for the page that then loads anew with the project. */
+async function opened(importing: Promise<ImportReport>): Promise<void> {
+  const imported = importing.then(keep)
   reloadAfter(imported)
   await imported
+}
+
+/** Imports a project file, one dropped on the page or one on the kernel's machine. */
+async function importFrom(source: { file: File } | { path: string }): Promise<void> {
+  const from = 'file' in source ? { upload: await uploadProject(source.file) } : source
+  await opened(api.importProject(from))
 }
 
 let report: ImportReport | null | undefined
@@ -96,6 +101,9 @@ export const projects = {
   },
 
   importFile: (file: File): Promise<void> => importFrom({ file }),
+
+  /** Opens the sample board the app came with as a new project. */
+  openSampleBoard: (): Promise<void> => opened(api.openSampleBoard()),
 
   /** Asks for a project file on the kernel's machine and imports it. */
   async importPicked(): Promise<void> {

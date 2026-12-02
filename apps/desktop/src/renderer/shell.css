@@ -6032,7 +6032,8 @@ input.frame-name {
 
 .first-run-head .link,
 .first-run-path,
-.first-run-folders {
+.first-run-folders,
+.first-run-sample {
   pointer-events: auto;
 }
 
@@ -6242,6 +6243,30 @@ button.first-run-row {
 
 .first-run-space {
   width: 200px;
+}
+
+.first-run-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.first-run-sample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  background: oklch(0.975 0.014 85 / 0.04);
+  color: var(--sr-t1);
+  font-size: 13.5px;
+  transition: background var(--sr-slow);
+}
+
+.first-run-sample:hover:not(:disabled) {
+  background: oklch(0.975 0.014 85 / 0.08);
 }
 
 .first-run-note {

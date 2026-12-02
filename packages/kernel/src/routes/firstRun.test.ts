@@ -52,13 +52,22 @@ function serve({
   devices,
   site = 'answers',
   manifest = MANIFEST,
-}: { env?: EnvInfo['state']; groups?: SiteFileGroup[]; devices?: GpuDevice[]; site?: 'answers' | 'silent'; manifest?: Manifest } = {}) {
+  sampleBoard,
+}: {
+  env?: EnvInfo['state']
+  groups?: SiteFileGroup[]
+  devices?: GpuDevice[]
+  site?: 'answers' | 'silent'
+  manifest?: Manifest
+  sampleBoard?: string
+} = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   contributions.rebuild([{ manifest, builtIn: true, enabled: true }])
   const step: SiteStep = { offer: { id: 'offer-1', site: 'huggingface', page: PAGE, card: { name: 'SDXL Turbo' }, files: [], groups } }
   const sites = {
     siteOffer: vi.fn(() => (site === 'silent' ? new Promise<SiteStep>(() => {}) : Promise.resolve(step))),
     downloadModel: vi.fn(async () => ({ queued: [], already: [] })),
+    importProject: vi.fn(),
   }
   const envs = {
     info: vi.fn((): EnvInfo => ({ plugin: 'picreation.local', id: 'torch', name: '运行环境', state: env, previous: false })),
@@ -76,6 +85,7 @@ function serve({
       gpuMonitor: { devices: () => devices ?? [{ index: 0, name: 'RTX 4070', vendor: 'nvidia', totalBytes: 12 * GiB }] },
       envs,
       network: { upstreamOf: async () => 'huggingface' },
+      sampleBoard,
     },
     sites,
     () => 32 * GiB,
@@ -99,6 +109,14 @@ it('tells the plans, the folders found and the disk while the model site does no
     found: [{ tool: 'ComfyUI' }],
     disk: { path: tmpdir() },
   })
+})
+
+it.each([
+  ['/app/resources/sample-board.picreation', true],
+  [undefined, false],
+])('offers the sample board only when the app came with one: %s', async (sampleBoard, offered) => {
+  const { routes } = serve(sampleBoard === undefined ? {} : { sampleBoard })
+  expect(await routes.firstRun({})).toMatchObject({ sampleBoard: offered })
 })
 
 it.each<[string, EnvInfo['state'], boolean]>([
