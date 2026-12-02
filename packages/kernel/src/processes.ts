@@ -15,9 +15,10 @@ import type { PluginProcess } from './shared/api'
 /**
  * Never passed: the token is the kernel's, and lets whoever holds it act as the user over the kernel's API without a
  * token of their own; NODE_OPTIONS sets up the kernel's own Node, such as a debugger's port, which another process
- * would take as its own.
+ * would take as its own. The Python ones come from the user's shell (a conda or ROS setup) and would put other packages
+ * before a managed runtime's locked ones, or another Python's library in place of its own.
  */
-const WITHHELD = new Set(['PICREATION_TOKEN', 'NODE_OPTIONS'])
+const WITHHELD = new Set(['PICREATION_TOKEN', 'NODE_OPTIONS', 'PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP', 'VIRTUAL_ENV', 'CONDA_PREFIX'])
 
 type Env = Record<string, string | undefined>
 

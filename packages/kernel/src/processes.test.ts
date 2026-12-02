@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
 import { jsonLines } from './plugin-host/process'
-import { ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
+import { pluginEnvironment, ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
 
 let dir: string
 let supervisor: ProcessSupervisor | undefined
@@ -286,6 +286,14 @@ describe('ProcessSupervisor', () => {
     expect(seen['LD_LIBRARY_PATH']?.split(':')[0]).toBe('/opt/cuda-12/lib')
     expect([seen['PICREATION_TOKEN'], seen['SOME_SETTING']]).toEqual([undefined, 'the user’s'])
   })
+
+  it.each(['NODE_OPTIONS', 'PYTHONHOME', 'PYTHONPATH', 'PYTHONSTARTUP', 'VIRTUAL_ENV', 'CONDA_PREFIX'])(
+    'a plugin and the programs run for it do not get %s from the kernel’s environment',
+    (name) => {
+      vi.stubEnv(name, '/somewhere/else')
+      expect(pluginEnvironment()).not.toHaveProperty(name)
+    },
+  )
 
   it('ready takes a line that looks like a pattern as plain text', async () => {
     const program = start().supervise(A, 'h', lines({ ready: { line: ['never', 'line:(go)'] } }))
