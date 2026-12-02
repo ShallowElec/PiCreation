@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
-import { receiptCounts, receiptLine, shownReceipt, spendText, walk } from './receipt'
+import { receiptCounts, receiptLine, shownReceipt, spendText, walk } from './receiptText'
 
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 const cny = (amount: number) => ({ amount, currency: 'CNY' })

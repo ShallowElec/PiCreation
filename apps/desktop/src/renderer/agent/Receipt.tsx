@@ -15,7 +15,7 @@ import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge } from '../ui/labels'
-import { costsText, receiptCounts, receiptLine } from './receipt'
+import { costsText, receiptCounts, receiptLine } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
 
 /** What one action cost, in words; nothing for one that cost nothing. */
