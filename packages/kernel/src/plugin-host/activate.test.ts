@@ -42,6 +42,7 @@ const context = (log: (line: string) => void): PluginContext => ({
   },
   archive: { extract: async () => {} },
   ask: async () => false,
+  spend: { run: (_, fn) => fn(() => {}) },
   process: {
     supervise: () => {
       throw new Error('not used here')

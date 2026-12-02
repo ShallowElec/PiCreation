@@ -6,12 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
+import type { LedgerEntry } from './ledger'
 import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
-import { pluginApi, PluginApiError, type PluginApiServices } from './pluginApi'
+import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
 import { PluginError, PluginHost, type HostEvents } from './pluginHost'
+import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
+import { SpendGate, type Spending } from './spend'
 
 let dir: string
 let host: PluginHost | undefined
@@ -286,6 +289,56 @@ export function deactivate() { off = true; report(); log('deactivated') }`
         .poll(() => said, { timeout: 10_000 })
         .toEqual(['backend:b generate did not answer within 60 s, so it was cancelled', 'aborted'])
     })
+  })
+
+  it('ends the question about a spend once the call it is made in runs out of time, so a later yes spends nothing', async () => {
+    const source = `export function activate(context) {
+  context.commands.register('dub', () =>
+    context.spend
+      .run({ title: '生成配音', estimate: { amount: 0.5, currency: 'CNY' } }, async () => context.log('spent'))
+      .catch((error) => context.log(error.message)))
+}`
+    const entries: LedgerEntry[] = []
+    const project: Spending = {
+      bus: { document: { nodes: {}, edges: {} } },
+      runs: { states: () => [], start: () => {}, origin: () => undefined },
+      ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), add: async (entry) => void entries.push(entry) },
+      estimate: async () => [],
+      charged: () => [],
+      runSteps: () => {},
+    }
+    let accept: (() => void) | undefined
+    const gate = new SpendGate({
+      session: () => project,
+      budget: () => ({ amount: 0.4, currency: 'CNY' }),
+      // As the app's questions do, one ends as cancelled once its signal aborts.
+      ask: (_, signal) =>
+        new Promise<AskAnswer>((resolve) => {
+          accept = () => resolve({ action: 'accept', values: {} })
+          signal?.addEventListener('abort', () => resolve({ action: 'cancel' }), { once: true })
+        }),
+      warn: (message) => expect.fail(message),
+    })
+    const api = pluginApi({ spend: gate } as Partial<PluginApiServices> as PluginApiServices)
+    const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
+    const said: string[] = []
+    const on = events({
+      api: (_, method, args, _call, during) => api.call({ ...caller, ...during }, method, args),
+      log: (from, _, line) => from === 'test.c' && said.push(line),
+    })
+    const host = await start(source, on, { commands: ['dub'] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const payer: Payer = (spend) => gate.run({ ...spend, actor: 'user' })
+    const running = host.invoke('command:dub', 'run', [{}], { spend: payer })
+    const failed = expect(running).rejects.toMatchObject({ code: 'unavailable' })
+    await expect.poll(() => accept, { timeout: 10_000 }).toBeDefined()
+    vi.advanceTimersByTime(60_000)
+    await failed
+    accept?.()
+    await expect.poll(() => said, { timeout: 10_000 }).toContain('没有生成配音：询问花费时取消了')
+    expect(said).not.toContain('spent')
+    expect(entries).toEqual([])
   })
 
   describe('edit steps', () => {

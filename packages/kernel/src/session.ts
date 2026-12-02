@@ -38,6 +38,7 @@ import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
+import type { Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
@@ -71,6 +72,8 @@ export interface SessionBackends {
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
   task(call: TaskCall, dir: string): Promise<Made>
+  /** Whether `task` would run `call`, and what it would cost. */
+  checkTask(call: TaskCall): Promise<CheckResult>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   /** A request of `job` made results the session kept, so the models it ran with were used now. */
@@ -96,13 +99,15 @@ export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
   readonly project: Project
-  /** What actors other than the person spent here, which the document does not record. */
+  /** What actors other than the person spent here, and what anyone spent outside runs: what the document does not record. */
   readonly ledger: Ledger
   #closed = false
   /** Closed with its runs kept for the next start, so what they still do is kept too. */
   #keeping = false
   /** What each run under way has put down in the ledger so far, by its node, which runs one thing at a time. */
   readonly #charged = new Map<string, Cost[]>()
+  /** What the budget gate weighed a run of edit steps at, by its node, from when it is started until its job is made. */
+  readonly #weighed = new Map<string, Cost[]>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -288,11 +293,20 @@ export class Session {
     return renamed
   }
 
-  /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
-  runSteps(node: string, origin?: RunOrigin): void {
+  /**
+   * Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. `weighed`
+   * is what the budget gate weighed them at, which their engine calls use up; what they cost past it is weighed again.
+   */
+  runSteps(node: string, origin?: RunOrigin, weighed: Cost[] = []): void {
     const p = readImage(this.bus.document.nodes[node])
     if (p && staleSteps(stepChain(p)).length === 0) return
-    this.runs.start([node], 'steps', origin)
+    // The queue makes the run's job at once, which takes what it was weighed at from here.
+    this.#weighed.set(node, weighed)
+    try {
+      this.runs.start([node], 'steps', origin)
+    } finally {
+      this.#weighed.delete(node)
+    }
   }
 
   /** Whether `node` would run as it is now, or with `recipe` instead of its own, by the backend's own check. */
@@ -306,8 +320,9 @@ export class Session {
    * About what a run of `node` would cost now, for the budget to weigh: making it, by the backend's check times the
    * pictures it makes (with `recipe` in place of its own, for a picture about to be added with `node`'s inputs); its
    * edit steps, what `checkSteps` says the steps out of date would cost, up to the first that cannot run, where the run
-   * stops. Only a priced model is checked, since a check can take seconds (an engine still loading) and a free run
-   * cannot take the spend anywhere. A check that fails adds nothing: the run itself reports what goes wrong.
+   * stops. For making it, only a priced model is checked, since a check can take seconds (an engine still loading) and
+   * a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced model of its
+   * own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
    */
   async estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]> {
     if (kind === 'generate') {
@@ -316,8 +331,7 @@ export class Session {
       return cost ? [cost] : []
     }
     const p = readImage(this.bus.document.nodes[node])
-    // An imported picture's steps draw with the recipe a new picture would get.
-    if (!p || !this.#backends.priced((p.recipe ?? this.#backends.newRecipe()).model)) return []
+    if (!p) return []
     const stale = new Set(staleSteps(stepChain(p)).map((l) => l.step.id))
     const costs: Cost[] = []
     for (const check of await this.checkSteps(node).catch(() => [])) {
@@ -356,28 +370,43 @@ export class Session {
   /**
    * A mask of the object at `points` in picture `asset`, as the engine task `segment` selects it, stored as a new asset:
    * white on black, gray, at the picture's size. Nothing is kept between calls: each click of a selection sends all its
-   * points again, and a backend whose model encodes the picture once keeps that itself.
+   * points again, and a backend whose model encodes the picture once keeps that itself. The model may be a cloud one
+   * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate.
    */
-  async selectObject(asset: string, points: readonly ObjectPoint[]): Promise<string> {
+  async selectObject(asset: string, points: readonly ObjectPoint[], pay: (spend: Spend) => Promise<unknown>): Promise<string> {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
     const { width, height } = await pictureSize(path)
+    const call: TaskCall = {
+      task: 'segment',
+      // No picture's recipe: the model that selects is the one the app picks for the task.
+      recipe: this.#backends.newRecipe(),
+      media: [path],
+      // The page points in shares of what it shows; the task takes the picture's pixels.
+      params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },
+      width,
+      height,
+    }
     const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
     try {
-      const made = await this.#backends.task(
-        {
-          task: 'segment',
-          // No picture's recipe: the model that selects is the one the app picks for the task.
-          recipe: this.#backends.newRecipe(),
-          media: [path],
-          // The page points in shares of what it shows; the task takes the picture's pixels.
-          params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },
-          width,
-          height,
+      let made: Made | undefined
+      let priced = false
+      await pay({
+        kind: 'spend',
+        title: '选择物体',
+        estimate: async () => {
+          const checked = await this.#backends.checkTask(call)
+          priced = checked.ok && !!checked.cost
+          return checked.ok && checked.cost ? [checked.cost] : []
         },
-        dir,
-      )
-      const mask = made.outputs.find((o) => o.kind === 'image')
+        spend: async () => {
+          made = await this.#backends.task(call, dir)
+          // A priced model that does not say what it charged is put down at its estimate. One not weighed is not checked
+          // for a price here either, as a check can take seconds and a click must not wait for it.
+          return made.cost ? [made.cost] : priced ? undefined : []
+        },
+      })
+      const mask = made?.outputs.find((o) => o.kind === 'image')
       if (!mask) throw new Error('后端没有给出物体的遮罩')
       return await this.project.putAsset(await grayMask(mask.file, width, height))
     } finally {
@@ -580,12 +609,15 @@ export class Session {
     const steps = staleSteps(links).map((l) => l.step)
     // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
     const saved = new Map(steps.map((s) => [s.id, s]))
+    const weighed = this.#weighed.get(node) ?? []
     return async (signal, progress) => {
       await this.#backends.steps.run(
         { ...this.#stepJob(p, input, steps), input },
         {
           signal,
           progress,
+          ...(origin ? { origin } : {}),
+          weighed,
           store: async (step, made, from, spent) => {
             // A step the engine made spent its cost, even one whose output comes too late to be kept.
             this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)

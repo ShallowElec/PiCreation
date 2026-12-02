@@ -1,4 +1,5 @@
 import type { Actor, Effect } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,12 +14,14 @@ import { pluginApi, type PluginApiServices } from '../pluginApi'
 import { PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
+import { SpendGate } from '../spend'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
 import { PluginTools, type PluginToolsOptions } from './pluginTools'
 import { ToolRegistry } from './registry'
 
+const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 const unused = () => {
   throw new Error('not used by these tests')
 }
@@ -28,6 +31,7 @@ const backends: SessionBackends = {
   priced: () => false,
   steps: { check: unused, run: unused, contribution: unused },
   task: unused,
+  checkTask: unused,
   newRecipe: unused,
   current: () => undefined,
   provenance: () => undefined,
@@ -112,17 +116,18 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
   tools.sync()
   const asked: AskRequest[] = []
   const plans = new Plans()
+  const ask = async (request: AskRequest): Promise<AskAnswer> => {
+    asked.push(request)
+    const action = o.answer ?? 'accept'
+    return action === 'accept' ? { action, values: {} } : { action }
+  }
   const dispatcher = new Dispatcher({
     registry,
     session: () => session,
     grants,
     plans,
-    spend: { run: unused },
-    ask: async (request) => {
-      asked.push(request)
-      const action = o.answer ?? 'accept'
-      return action === 'accept' ? { action, values: {} } : { action }
-    },
+    spend: new SpendGate({ session: () => session, budget: () => null, ask, warn: (message) => expect.fail(message) }),
+    ask,
     error: () => undefined,
     newId: unused,
   })
@@ -206,6 +211,29 @@ describe('PluginTools', () => {
       asked: expected !== 'runs' && effect === 'destructive',
       isError: expected === 'refused',
     })
+  })
+
+  it.each<[string, Effect, AskAnswer['action'], string, Cost[]]>([
+    ['as the calling agent’s, once the person agrees', 'run', 'accept', 'spent', [yuan(0.6)]],
+    ['as nothing when the person declines', 'run', 'decline', '没有生成配音：没有同意这笔花费', []],
+    ['as nothing for a tool that may not spend', 'edit', 'accept', 'paint_dub is not a run tool', []],
+  ])('puts what a plugin tool spends through the budget gate %s', async (_, effect, answer, said, ledger) => {
+    let spent = false
+    const { call, asked } = await setup({
+      tools: [declared('dub', effect)],
+      answer,
+      invoke: async (_plugin, _target, _method, _args, options) => {
+        const dub = { kind: 'spend' as const, title: '生成配音', estimate: async () => [yuan(0.5)] }
+        const outcome = await options.spend?.({ ...dub, spend: async () => ((spent = true), [yuan(0.6)]) }).then(
+          () => 'spent',
+          (error: Error) => error.message,
+        )
+        return { text: outcome ?? 'no payer' }
+      },
+    })
+    expect((await call('paint_dub', { items: ['p1'] })).text).toBe(said)
+    expect([spent, asked.map((a) => a.title)]).toEqual([said === 'spent', effect === 'run' ? ['Agent想生成配音'] : []])
+    expect(session.ledger.turn('t1').total).toEqual(ledger)
   })
 
   it('puts what the plugin writes in the calling turn, so one undo takes back the turn with it', async () => {

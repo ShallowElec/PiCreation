@@ -188,7 +188,7 @@ export class Dispatcher {
             ...turnOf(caller),
             ...(caller.client ? { client: caller.client } : {}),
             ...(caller.via ? { via: caller.via } : {}),
-            signal: caller.signal,
+            signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
           },
           allowance,
         )

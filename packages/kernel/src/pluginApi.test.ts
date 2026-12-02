@@ -6,13 +6,14 @@ import type { Components } from './components'
 import type { Downloads } from './downloads'
 import type { StepRuns } from './editSteps'
 import type { ModelLibrary } from './modelLibrary'
-import { pluginApi, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
+import { pluginApi, type Payer, type PluginApiError, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { PluginManager } from './pluginManager'
 import type { PrefsStore } from './prefs'
 import type { ProcessSupervisor } from './processes'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { GpuArbiter } from './gpu/arbiter'
+import type { OutsideSpend, SpendRequest } from './spend'
 
 /** A caller from plugin `id`. */
 const from = (id: string): PluginCaller => ({ id, actor: `plugin:${id}` })
@@ -54,6 +55,7 @@ function services(overrides: Partial<PluginApiServices> = {}): PluginApiServices
     net: untouched as PluginApiServices['net'],
     tell: () => {},
     ask: untouched as PluginApiServices['ask'],
+    spend: untouched as PluginApiServices['spend'],
     name: (plugin) => plugin,
     invoke: untouched as PluginApiServices['invoke'],
     declares: (plugin, backend) => plugin === 'test.a' && backend === 'a',
@@ -277,6 +279,52 @@ describe('context.ask at the facade', () => {
     await vi.waitFor(() => expect(signal).toBeDefined())
     api.exited(caller.id)
     await expect(answer).resolves.toBe(false)
+  })
+})
+
+describe('context.spend at the facade', () => {
+  const DUB = { title: '生成配音', estimate: { amount: 0.5, currency: 'CNY' } }
+  /** Whoever paid for each spend, and what the spend said it cost once done. */
+  function paying() {
+    const paid: { by: string; cost: unknown }[] = []
+    const pay = (by: string) => async (spend: Pick<OutsideSpend, 'spend'>) => {
+      paid.push({ by, cost: await spend.spend() })
+      return {}
+    }
+    return { paid, pay }
+  }
+
+  it.each([
+    ['the caller’s payer', true, 'payer'],
+    ['the plugin itself, in the call’s turn, with no payer', false, 'plugin:test.a plugin:test.a:7'],
+  ])('hands a spend to %s, done once the plugin says what it cost', async (_, withPayer, by) => {
+    const { paid, pay } = paying()
+    const gate = { run: (s: SpendRequest | OutsideSpend) => pay(`${s.actor} ${s.turn}`)(s as OutsideSpend) }
+    const api = pluginApi(services({ spend: gate }))
+    const from = { ...caller, turn: 'plugin:test.a:7', ...(withPayer ? { payer: pay('payer') } : {}) }
+    const handle = await api.call(from, 'spend.begin', [DUB])
+    expect(paid).toEqual([])
+    await api.call(from, 'spend.end', [handle, { amount: 0.6, currency: 'CNY' }])
+    await vi.waitFor(() => expect(paid).toEqual([{ by, cost: [{ amount: 0.6, currency: 'CNY' }] }]))
+  })
+
+  it('counts the estimate of a spend whose process exits before it says what it cost', async () => {
+    const { paid, pay } = paying()
+    const api = pluginApi(services())
+    await api.call({ ...caller, payer: pay('payer') }, 'spend.begin', [DUB])
+    api.exited(caller.id)
+    await vi.waitFor(() => expect(paid).toEqual([{ by: 'payer', cost: undefined }]))
+  })
+
+  it('refuses to begin a spend its payer refuses, with why', async () => {
+    const payer: Payer = async () => {
+      throw new Error('没有生成配音：没有同意这笔花费')
+    }
+    const api = pluginApi(services())
+    await expect(api.call({ ...caller, payer }, 'spend.begin', [DUB])).rejects.toMatchObject({
+      code: 'refused',
+      message: '没有生成配音：没有同意这笔花费',
+    })
   })
 })
 

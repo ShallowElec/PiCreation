@@ -1,6 +1,7 @@
 /**
- * What the actors other than the person spent in a project, action by action: each model call of an agent, each run an
- * actor started, each tool that spent outside a run. It lives beside the project, one entry a line in
+ * What the actors other than the person spent in a project, action by action, and what anyone spent outside runs: each
+ * model call of an agent, each run an actor started, each tool or other spend outside a run, such as a plugin's call to
+ * its own platform. It lives beside the project, one entry a line in
  * `agent/ledger.jsonl`, appended and never rewritten. It is not part of the document, so undo never takes an entry
  * back: money spent stays spent.
  */
@@ -23,8 +24,8 @@ export interface LedgerEntry {
   turn?: string
   /**
    * `llm`, a call to a language model; `run`, what a run the actor started spent on one request or edit step; `tool`, a
-   * tool call, with what it spent outside any run. A tool that starts runs leaves their cost to the runs' own entries,
-   * so nothing is counted twice.
+   * tool call or another spend outside any run, with what it spent. A tool that starts runs leaves their cost to the
+   * runs' own entries, so nothing is counted twice.
    */
   kind: 'llm' | 'tool' | 'run'
   /** What was done, in words for the person. */

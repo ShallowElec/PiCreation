@@ -54,6 +54,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
+      checkTask: (call) => backends.checkTask(call),
       newRecipe: () => newPictureRecipe(parts.settings(), backends.info()),
       provenance: (job) => {
         const made = backends.provenance(job)

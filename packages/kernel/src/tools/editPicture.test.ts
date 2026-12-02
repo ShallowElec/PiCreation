@@ -41,6 +41,7 @@ const backends: SessionBackends = {
     contribution: () => null,
   },
   task: unused,
+  checkTask: unused,
   newRecipe: unused,
   current: () => undefined,
   provenance: () => undefined,
@@ -160,7 +161,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
   const views = { of: unused, active: unused, command: unused }
   for (const tool of editTools({ views, catalog: unused, newRecipe: unused, runOn: unused, newId, steps: () => steps }))
     registry.register(tool)
-  const spend = new SpendGate({ session: () => session, budget: () => null, ask })
+  const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })
   const dispatcher = new Dispatcher({
     registry,
     session: () => session,

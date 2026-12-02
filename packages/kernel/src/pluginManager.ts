@@ -28,7 +28,7 @@ import type { StepRuns } from './editSteps'
 import type { Logs } from './logs'
 import type { ModelLibrary } from './modelLibrary'
 import { plain } from './plain'
-import { pluginApi, type PluginApiServices, type PluginCaller } from './pluginApi'
+import { pluginApi, type Payer, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
@@ -168,6 +168,8 @@ export interface PluginManagerOptions {
   agentTools: PluginApiServices['agentTools']
   /** Puts a plugin's question to the person (`context.ask`). */
   ask: PluginApiServices['ask']
+  /** The budget gate that what a plugin spends goes through (`context.spend`). */
+  spend: PluginApiServices['spend']
   /** The plugins or where one stands changed. */
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
@@ -218,6 +220,7 @@ export class PluginManager {
       steps,
       execute,
       read: options.read,
+      spend: options.spend,
       processes,
       envs,
       net: network,
@@ -234,7 +237,7 @@ export class PluginManager {
       status: () => options.changed(this.info()),
       log: (source, level, message) => logs.add(source, level, message),
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
-      api: async (plugin, method, args, call) => api.call(this.#caller(plugin, call), method, args),
+      api: async (plugin, method, args, call, during) => api.call({ ...this.#caller(plugin, call), ...during }, method, args),
       emit: (plugin, topic, payload) => this.#emit(plugin, topic, payload),
       // A crash too: the programs and transfers of a process that is gone are nobody's, and a restarted one starts its own.
       exited: (plugin) => {
@@ -662,15 +665,16 @@ export class PluginManager {
 
   /**
    * Runs a plugin's command in the plugin's process; what its handler changes in the document is the plugin's doing
-   * (pluginApi.ts). A plugin that is off runs nothing, and one with no handler for it cannot run it.
+   * (pluginApi.ts), and what it spends `payer` pays for. A plugin that is off runs nothing, and one with no handler for
+   * it cannot run it.
    */
-  async runCommand(entry: Contribution<'commands'>, args: unknown): Promise<unknown> {
+  async runCommand(entry: Contribution<'commands'>, args: unknown, payer?: Payer): Promise<unknown> {
     const name = this.#found.find((p) => p.manifest.id === entry.plugin)?.manifest.name ?? entry.plugin
     if (!entry.enabled) throw new KernelError('refused', `插件「${name}」已停用`)
     const host = this.#hosts.get(entry.plugin)
     if (!host) throw new KernelError('unavailable', `插件「${name}」没有在运行`)
     try {
-      return await host.invoke(`command:${entry.id}`, 'run', [args])
+      return await host.invoke(`command:${entry.id}`, 'run', [args], payer ? { spend: payer } : {})
     } catch (error) {
       if (error instanceof NoTarget) throw new KernelError('unavailable', `插件「${name}」没有处理「${entry.data.title}」的代码`)
       throw error
