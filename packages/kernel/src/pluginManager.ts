@@ -3,7 +3,7 @@
  * host code runs in. The kernel's other parts reach those processes only through this.
  */
 import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
-import { basename, delimiter, dirname, extname, join } from 'node:path'
+import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentSecrets } from '@picreation/agent'
 import type { Invocation, Outcome } from '@picreation/core'
@@ -335,7 +335,11 @@ export class PluginManager {
   }
 
   #isBuiltIn(dir: string): boolean {
-    return this.#o.builtIn !== undefined && dir.startsWith(this.#o.builtIn)
+    if (this.#o.builtIn === undefined) return false
+    // A separator after the folder, so that a sibling sharing its name as a prefix, such as `plugins-dev`, is not built in.
+    const root = resolve(this.#o.builtIn)
+    const at = resolve(dir)
+    return at === root || at.startsWith(root + sep)
   }
 
   /** The settings a plugin declares, with what the user set. */
@@ -1218,6 +1222,8 @@ export class PluginManager {
     const plugin = this.#found.find((p) => p.manifest.id === id)
     if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
     if (this.#isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')
+    // A plugin from a `--plugins` or PICREATION_PLUGIN_DIRS folder is a developer's source, which the app did not write.
+    if (dirname(plugin.dir) !== this.#installed) throw new KernelError('refused', '开发文件夹中的插件无法卸载，可将其停用')
     await this.#serially(async () => {
       // Its process and programs stop first, so none of its files is in use while the folder is deleted (Windows refuses that).
       const host = this.#hosts.get(id)

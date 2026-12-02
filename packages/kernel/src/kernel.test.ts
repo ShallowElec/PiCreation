@@ -239,13 +239,14 @@ async function withEnvs(test: (kernel: Kernel, data: string) => Promise<void>, p
     engines: { '@picreation/plugin-api': `^${API_VERSION}` },
     contributes: { pythonEnvs: [env] },
   }
-  await cp(fileURLToPath(new URL('../test/fixtures/envs', import.meta.url)), join(dir, 'plugins/envs/python'), { recursive: true })
-  await writeFile(join(dir, 'plugins/envs/manifest.json'), JSON.stringify(manifest))
+  // Installed rather than in a `--plugins` folder, as only an installed plugin can be uninstalled.
+  const plugin = join(dir, 'data/installed-plugins/test.envs')
+  await cp(fileURLToPath(new URL('../test/fixtures/envs', import.meta.url)), join(plugin, 'python'), { recursive: true })
+  await writeFile(join(plugin, 'manifest.json'), JSON.stringify(manifest))
   await prepare(join(dir, 'data'))
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
-    pluginDirs: [join(dir, 'plugins')],
     version: '1.2.3',
     backend: 'fake',
   })

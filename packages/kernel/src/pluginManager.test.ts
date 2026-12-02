@@ -472,6 +472,17 @@ export function activate(context) {
     expect(plugins.credentialHint(plugin, key)).toBeNull()
   })
 
+  it('a plugin in a folder whose name only starts with the built-in folder’s is not built in', async () => {
+    const { plugins } = await start({ b: WAITS_FOR_MODELS }, { builtIn: join(dir, 'plug') })
+    expect(plugins.info().plugins).toMatchObject([{ id: 'test.b', builtIn: false }])
+  })
+
+  it('removing a plugin from a development folder is refused and leaves its folder', async () => {
+    const { plugins } = await start({ b: WAITS_FOR_MODELS })
+    await expect(plugins.remove('test.b')).rejects.toMatchObject({ code: 'refused', message: '开发文件夹中的插件无法卸载，可将其停用' })
+    await expect(access(join(dir, 'plugins', 'b', 'manifest.json'))).resolves.toBeUndefined()
+  })
+
   describe('the page’s calls and events', () => {
     it('pluginCall answers what the plugin’s handler returns', async () => {
       const { plugins } = await start({ ui: UI })
