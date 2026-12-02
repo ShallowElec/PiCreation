@@ -86,6 +86,49 @@ export function stripTravel(toward: 1 | -1, from: Pick<Rect, 'x' | 'w'>, to: Pic
   return toward > 0 ? Math.max(width - to.x, from.x + from.w) : Math.max(to.x + to.w, width - from.x)
 }
 
+/** A result drawn on the strip, as element `key`: `offset` along the strip from where it lies when it is the one shown. */
+export interface OnStrip {
+  key: string
+  item: ReviewItem
+  offset: number
+}
+
+/** The strip a step slides: the result shown, at its own place, and those it left behind that may still show. */
+export interface Strip {
+  shown: OnStrip
+  trail: OnStrip[]
+}
+
+/** The element key of a result as it is first drawn. */
+export const keyOf = (i: ReviewItem) => `${i.node}:${i.result}`
+
+/**
+ * The strip after a step `toward` one way to `to`, from results laid out at `laid` in a window `width` wide, and how far
+ * the strip moved under them (`shift`), which the view makes up for at once and then slides away. The result stepped to
+ * comes from where it already lies ahead on the strip, as on a step back while the strip still slides; else from just
+ * past the window's edge the key points to, also when an earlier copy of it, round the end of the results, is still
+ * going out the other way. Everything already on the strip keeps its place on it, so nothing that shows vanishes.
+ */
+export function stepStrip(
+  strip: Strip,
+  to: ReviewItem,
+  toward: 1 | -1,
+  laid: (item: ReviewItem) => Pick<Rect, 'x' | 'w'>,
+  width: number,
+): Strip & { shift: number } {
+  const all = [strip.shown, ...strip.trail]
+  const ahead = all.find((e) => same(e.item, to) && e.offset * toward > 0)
+  const shift = ahead ? -ahead.offset : -toward * stripTravel(toward, laid(strip.shown.item), laid(to), width)
+  const taken = new Set(all.map((e) => e.key))
+  let key = keyOf(to)
+  for (let copy = 1; taken.has(key); copy++) key = `${keyOf(to)}#${copy}`
+  return {
+    shown: ahead ? { ...ahead, offset: 0 } : { key, item: to, offset: 0 },
+    trail: all.filter((e) => e !== ahead).map((e) => ({ ...e, offset: e.offset + shift })),
+    shift,
+  }
+}
+
 export const toggleGrid = (r: Review): Review => (r.leaving ? r : { ...r, grid: !r.grid })
 
 /**
