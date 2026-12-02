@@ -257,7 +257,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     options.backend ?? 'moss',
     (plugin) => plugins.settingsOf(plugin),
     (plugin) => plugins.credentialsOf(plugin),
-    (info) => emit('backend', info),
+    (info) => {
+      emit('backend', info)
+      // A download that finished shows here once the library has its file and a backend offers it.
+      session?.fillRefs(info, library.list())
+    },
     requests,
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
@@ -584,6 +588,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A switch that finished meanwhile has its session closed rather than left running.
     const other = session
     session = opened
+    // Files that finished downloading while another project was open.
+    opened.fillRefs(backends.info(), library.list())
     // Its folder is what plugins that take its pictures may read, and no longer the one open before.
     plugins.renew()
     await other?.close()

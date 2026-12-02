@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
+import { API_VERSION, type ModelEntry, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger } from './ledger'
 import { Session } from './session'
-import { IMAGE } from './shared/image'
+import { IMAGE, newPictureRecipe, readImage } from './shared/image'
 import type { FoundFolder } from './shared/models'
+import { defaultSettings } from './shared/prefs'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -421,6 +422,118 @@ describe('unused files', () => {
     await writeFile(join(other, 'trash', '20261101000000', asset), bytes)
     expect(await kernel.adoptAssets(other, [asset])).toEqual([])
     expect(await readFile(kernel.assetPath(asset)!)).toEqual(Buffer.from(bytes))
+  })
+})
+
+describe('a picture waiting on the models it names', () => {
+  /** A reproduced picture's refs, by the names an example gave its model and LoRA. */
+  const refs: ModelRef[] = [
+    { kind: 'model', name: 'Base' },
+    { kind: 'lora', name: 'Ink', strength: 0.7 },
+  ]
+
+  /**
+   * A kernel whose backend offers model Base and LoRA Ink once its plugin's command land has run, as once their files
+   * have downloaded; resolves once the plugin runs.
+   */
+  async function withLanding(dir: string) {
+    const manifest = {
+      schemaVersion: 2,
+      id: 'test.lands',
+      version: '0.1.0',
+      name: 'Lands',
+      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+      host: 'host.mjs',
+      contributes: { backends: [{ id: 'lands', name: 'Lands' }], commands: [{ id: 'land', title: '下载完成', effect: 'read' }] },
+    }
+    const host = `export function activate(context) {
+      let landed = false
+      const listeners = new Set()
+      context.backends.register({
+        id: 'lands',
+        catalog: () => ({
+          ready: true,
+          models: landed ? [{ id: 'base', name: 'Base', tiers: ['high'] }] : [],
+          capabilities: ['text-to-image'],
+          vaes: [],
+          loras: landed ? [{ id: 'ink', name: 'Ink' }] : [],
+          samplers: ['euler'],
+          schedulers: ['normal'],
+          controls: [],
+        }),
+        onCatalog: (listener) => { listeners.add(listener); return () => listeners.delete(listener) },
+        generate: async () => { throw new Error('不出图') },
+      })
+      context.commands.register('land', () => { landed = true; for (const listener of listeners) listener() })
+    }`
+    await mkdir(join(dir, 'plugins/lands'), { recursive: true })
+    await writeFile(join(dir, 'plugins/lands/manifest.json'), JSON.stringify(manifest))
+    await writeFile(join(dir, 'plugins/lands/host.mjs'), host)
+    const kernel = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      pluginDirs: [join(dir, 'plugins')],
+      version: '1.2.3',
+      backend: 'lands',
+    })
+    await new Promise<void>((resolve) =>
+      kernel.on('plugins', ({ plugins }) => {
+        if (plugins.some((p) => p.id === 'test.lands' && p.state === 'active')) resolve()
+      }),
+    )
+    return kernel
+  }
+
+  /** Lands the files, and resolves once the backend offers them and the kernel has heard so. */
+  async function land(kernel: Kernel) {
+    const offered = new Promise<void>((resolve) =>
+      kernel.on('backend', (info) => {
+        if (info.models.some((m) => m.id === 'base')) resolve()
+      }),
+    )
+    await kernel.runPluginCommand('test.lands.land')
+    await offered
+  }
+
+  async function create(kernel: Kernel): Promise<string> {
+    const recipe = { ...newPictureRecipe(defaultSettings([]), (await kernel.session()).backend), model: 'Base', refs }
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    return (outcome.result as { id: string }).id
+  }
+
+  const recipeOf = async (kernel: Kernel, id: string) => readImage((await kernel.session()).document.nodes[id])?.recipe
+
+  it('takes the model and LoRA in place once the backend offers their files, as no step to undo', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withLanding(dir)
+    try {
+      const id = await create(kernel)
+      const { history } = await kernel.session()
+      await land(kernel)
+      expect(await recipeOf(kernel, id)).toMatchObject({ model: 'base', loras: [{ id: 'ink', strength: 0.7 }], refs: [] })
+      expect((await kernel.session()).history).toEqual(history)
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('takes them in place in a project opened after they landed while another was open', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const kernel = await withLanding(dir)
+    try {
+      const first = (await kernel.session()).project.dir
+      const id = await create(kernel)
+      await kernel.newProject()
+      await land(kernel)
+      await kernel.openProject(first)
+      expect(await recipeOf(kernel, id)).toMatchObject({ model: 'base', loras: [{ id: 'ink', strength: 0.7 }], refs: [] })
+    } finally {
+      await kernel.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
