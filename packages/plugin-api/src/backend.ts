@@ -63,6 +63,11 @@ export interface Choice {
    * library and tell its hash and family without the plugin reading the file.
    */
   file?: string
+  /**
+   * Its file's name, for a backend that knows the file only by name, such as a server whose folders may be on another
+   * machine: the app takes it to be the model library's one file of that name, if exactly one has it.
+   */
+  fileName?: string
   /** The base-model family it is or is made for (sd1, sdxl, flux, moss-image…), when the plugin knows without a file. */
   family?: string
 }

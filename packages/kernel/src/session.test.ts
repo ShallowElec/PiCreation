@@ -993,3 +993,37 @@ describe('Session.fillRefs', () => {
     expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('base')
   })
 })
+
+describe('Session.renameModels', () => {
+  const SDXL = `sha256:${'a'.repeat(64)}`
+  /** The ids recipes name models and LoRAs by now, for the ids a backend once gave them. */
+  const now = new Map([
+    ['model sdxl.safetensors', SDXL],
+    ['lora ink.safetensors', 'sha256:ink'],
+  ])
+  const current = (kind: 'model' | 'lora', id: string) => now.get(`${kind} ${id}`)
+
+  it('names each picture’s models by their ids now, in its recipe and its results, so it stays current, as no step to undo', async () => {
+    const { session, create } = await open()
+    const { recipe, ...rest } = params({ model: 'sdxl.safetensors', loras: [{ id: 'ink.safetensors', strength: 0.5 }] })
+    if (!recipe) throw new Error('no recipe')
+    const result = { asset: `${'c'.repeat(64)}.png`, width: 96, height: 64, made: { recipe, inputs: [], seed: 7 } }
+    const id = create({ ...rest, recipe, results: [result] })
+    const history = session.history()
+    session.renameModels(current)
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.recipe).toMatchObject({ model: SDXL, loras: [{ id: 'sha256:ink', strength: 0.5 }] })
+    expect(p?.results[0]?.made?.recipe).toEqual(p?.recipe)
+    expect(freshness(session.bus.document, id)).toBe('fresh')
+    expect(session.history()).toEqual(history)
+  })
+
+  it('leaves an id no backend has as it was, so the picture shows the model it needs', async () => {
+    const { session, create } = await open()
+    const id = create(params({ model: 'gone.safetensors' }))
+    const before = session.bus.document
+    session.renameModels(current)
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('gone.safetensors')
+    expect(session.bus.document).toBe(before)
+  })
+})

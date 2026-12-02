@@ -124,6 +124,14 @@ describe('readiness', () => {
       { needs: [{ kind: 'model', ref: { kind: 'model', name: 'Flux Pro', sha256: KEPT }, here: 'library' }] },
     ],
     [
+      'a model named by its file’s hash, made elsewhere, which the library has and no backend offers',
+      recipe({ model: `sha256:${KEPT}` }),
+      info,
+      undefined,
+      plugins,
+      { needs: [{ kind: 'model', ref: { kind: 'model', name: `sha256:${KEPT}`, sha256: KEPT }, here: 'library' }] },
+    ],
+    [
       'the plugin of the backend that made it, not installed',
       recipe({ model: 'cloud:flux' }),
       info,

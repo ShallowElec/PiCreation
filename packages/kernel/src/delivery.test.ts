@@ -258,6 +258,16 @@ describe('recipe files', () => {
     expect(file?.pictures[0]?.model).toEqual({ id: 'moss-image', name: 'MOSS Image' })
   })
 
+  it('carry a model named by its file’s hash, with its name, so a machine whose backends lack it finds the file by the hash', async () => {
+    const sha256 = 'e'.repeat(64)
+    const model = `sha256:${sha256}`
+    const a = await picture('甲', { ...recipe('甲', 2), model })
+    const file = recipeFile((await kernel.session()).document, [a], [{ id: model, name: 'Juggernaut XL' }], maskOnly)
+    const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    expect(plan.nodes[0]?.params.recipe).toMatchObject({ model, refs: [{ kind: 'model', name: 'Juggernaut XL', sha256 }] })
+  })
+
   it('leave out an inpaint mask, which is a picture and not a setting', async () => {
     const mask = await kernel.importImage(
       new Uint8Array(

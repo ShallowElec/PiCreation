@@ -168,7 +168,8 @@ export class WebUiBackend implements Backend {
       const named = models.map((m) => ({ ...m, id: m.filename.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '') }))
       const ids = named.map((m) => (named.filter((o) => o.id === m.id).length > 1 ? m.model_name : m.id))
       listed = {
-        models: ids.map((id) => ({ id, name: id, tiers: [] })),
+        // The WebUI may run on another machine, so its files go by their names, which the library matches.
+        models: ids.map((id, i) => ({ id, name: id, tiers: [], fileName: models[i]!.filename.replace(/^.*[\\/]/, '') })),
         titles: new Map(ids.map((id, i) => [id, models[i]!.title])),
         samplers,
         schedulers,

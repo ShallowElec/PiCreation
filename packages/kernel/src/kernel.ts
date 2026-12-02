@@ -264,6 +264,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (plugin) => plugins.credentialsOf(plugin),
     (info) => {
       emit('backend', info)
+      // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
+      session?.renameModels((kind, id) => backends.current(kind, id))
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
     },
@@ -593,7 +595,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A switch that finished meanwhile has its session closed rather than left running.
     const other = session
     session = opened
-    // Files that finished downloading while another project was open.
+    // Projects made before a model's id followed its file, and files that finished downloading while another was open.
+    opened.renameModels((kind, id) => backends.current(kind, id))
     opened.fillRefs(backends.info(), library.list())
     // Its folder is what plugins that take its pictures may read, and no longer the one open before.
     plugins.renew()

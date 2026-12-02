@@ -8,7 +8,8 @@
  * { app: 'PiCreation', kind: 'recipes', version: 2, exported: ISO date,
  *   pictures: [{
  *     name, size (width on the canvas), position (its top-left corner, from the middle of all of them),
- *     model: { id, name? } — the name the backend gave the model, for a reader whose backend does not have it,
+ *     model: { id, name? } — the model's id, which for a hashed file is `sha256:<hex>` and so finds the same file on
+ *            another machine, and the name a backend gave it, for a reader whose backends do not have it,
  *     recipe: the whole recipe (what it makes, description, what must not appear, model id, tier, sampler, scheduler,
  *             steps, CFG, shift, seed, size, count, a video's length and frame rate, LoRAs, VAE, redraw strength,
  *             layout control); one written before videos reads as a picture's,
@@ -23,7 +24,8 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, type ImageParams } from './image'
+import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, type ImageParams, type Recipe } from './image'
+import { refHash } from './models'
 import { migrateStep } from './stepMigration'
 import { stepSchema, withoutFiles } from './steps'
 
@@ -121,6 +123,16 @@ export function recipeFile(
   }
 }
 
+/**
+ * `recipe` with its model, when the id names the file's hash, also a ref by the name the file gives it, so a machine
+ * whose backends do not offer that file shows the model by its name and finds it by its hash.
+ */
+function named(recipe: Recipe, name: string | undefined): Recipe {
+  const sha256 = refHash(recipe.model)
+  if (!sha256 || name === undefined || recipe.refs.some((r) => r.kind === 'model')) return recipe
+  return { ...recipe, refs: [{ kind: 'model', name, sha256 }, ...recipe.refs] }
+}
+
 /** The arguments of `canvas.paste` that add the pictures of a recipe file centred on `at`, or why the text is not one. */
 export function importRecipes(
   text: string,
@@ -148,7 +160,7 @@ export function importRecipes(
       key: String(i),
       type: IMAGE,
       position: { x: at.x + p.position.x, y: at.y + p.position.y },
-      params: { name: p.name, recipe: p.recipe, results: [], current: 0, size: p.size, steps: p.edits, outputs: {} },
+      params: { name: p.name, recipe: named(p.recipe, p.model.name), results: [], current: 0, size: p.size, steps: p.edits, outputs: {} },
     })),
     edges: pictures.flatMap((p, i) =>
       p.inputs.flatMap((input) =>

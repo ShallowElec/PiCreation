@@ -17,6 +17,45 @@ export const MODEL_FORMATS: Record<string, Exclude<ModelFormat, 'folder'>> = {
 export const entryFor = (models: ModelEntry[], file: string): ModelEntry | undefined =>
   models.find((m) => m.path === file || m.copies.includes(file))
 
+/** The 模型库's id of model `model` of platform `backend`, which has no file to be known by. */
+const cloudModelId = (backend: string, model: string) => `cloud:${backend}:${model}`
+
+/** A path's last part, with either separator, as a server on another system may write it. */
+const baseName = (path: string) => path.replace(/^.*[\\/]/, '')
+
+/**
+ * The library's entry a backend's choice is: the one of the file it names, else, for a backend that knows its file
+ * only by name, the one entry with a file of that name. Two of one name could be either, so neither is taken.
+ */
+export function entryOf(choice: Choice, models: ModelEntry[]): ModelEntry | undefined {
+  if (choice.file !== undefined) return entryFor(models, choice.file)
+  const name = choice.fileName
+  if (name === undefined) return undefined
+  const named = models.filter((m) => [m.path, ...m.copies].some((p) => baseName(p) === name))
+  return named.length === 1 ? named[0] : undefined
+}
+
+/**
+ * What a recipe names a backend's choice by, the same whichever backend runs it: the library's entry of its file, a
+ * platform's model by its 模型库 id, else the backend's own id, for a choice that is no file the library holds, such as
+ * a workflow.
+ */
+export const modelRef = (backend: string, cloud: boolean, choice: Choice, models: ModelEntry[]): string =>
+  entryOf(choice, models)?.id ?? (cloud ? cloudModelId(backend, choice.id) : choice.id)
+
+/**
+ * The other ids a recipe made before may name a choice by: the backend's own, and the library's ids of its file before
+ * it was hashed, which the entry's `sha256:` id replaces.
+ */
+export function formerRefs(choice: Choice, models: ModelEntry[]): string[] {
+  const entry = entryOf(choice, models)
+  const paths = [...(choice.file === undefined ? [] : [choice.file]), ...(entry ? [entry.path, ...entry.copies] : [])]
+  return [choice.id, ...paths.map((p) => `path:${p}`)]
+}
+
+/** The SHA-256 a model id names, when it is a library entry's id of a hashed file. */
+export const refHash = (ref: string): string | undefined => /^sha256:([0-9a-f]{64})$/.exec(ref)?.[1]
+
 /** A SHA-256 as A1111 and Civitai write it in a picture's infotext (AutoV2): its first 10 hex digits, lowercase. */
 export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCase()
 
@@ -24,8 +63,7 @@ export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCas
  * The family a backend's choice is or is made for: what the library worked out for its file, which every backend that
  * uses the file then agrees on, else what the backend says.
  */
-export const familyOf = (choice: Choice, models: ModelEntry[]): string | undefined =>
-  (choice.file === undefined ? undefined : entryFor(models, choice.file)?.architecture) ?? choice.family
+export const familyOf = (choice: Choice, models: ModelEntry[]): string | undefined => entryOf(choice, models)?.architecture ?? choice.family
 
 /** Another tool's models folder found on this machine and not used yet. */
 export interface FoundFolder {
@@ -212,9 +250,6 @@ export interface MissingPart {
   kind: 'vae' | 'text-encoder'
   offers: { backend: string; item: string; name: string; size?: number }[]
 }
-
-/** The 模型库's id of model `model` of platform `backend`, which has no file to be known by. */
-export const cloudModelId = (backend: string, model: string) => `cloud:${backend}:${model}`
 
 /** The platforms' models the 模型库 lists: those of each platform the person has a key for, which have no file. */
 export function listedCloudModels(info: Pick<BackendInfo, 'backends' | 'models'>): BackendModel[] {

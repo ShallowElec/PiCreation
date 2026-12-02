@@ -30,7 +30,7 @@ import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, PluginSetting, UpdatePolicy } from './shared/api'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, cloudModelId, entryFor, familyOf } from './shared/models'
+import { autoV2, entryOf, familyOf, formerRefs, modelRef } from './shared/models'
 import { KernelError } from './shared/rpc'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
@@ -351,8 +351,25 @@ function validOutputs(made: Made, dir: string): Made {
   return made
 }
 
+/** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
+interface Names {
+  /** The backend's own id of each. */
+  own: Map<string, string>
+  /** The id recipes name each by, for that id and every id a recipe made before may name it by (`formerRefs`). */
+  current: Map<string, string>
+}
+
 export class Backends {
+  /** Each backend's catalog as it reported it, in its own ids. */
+  readonly #reportedCatalogs = new Map<string, BackendCatalog>()
+  /**
+   * Each backend's catalog with its models and LoRAs named as recipes name them (`modelRef`), so one file is one model
+   * whichever backend runs it. Everything but the requests sent to a backend (`#inOwnIds`) goes by these.
+   */
   readonly #catalogs = new Map<string, BackendCatalog>()
+  readonly #names = new Map<string, { models: Names; loras: Names }>()
+  /** Models whose id changed while a backend was chosen for them, by the id they had, so a recipe follows that backend. */
+  readonly #renamed = new Map<string, string>()
   /** The backends that have reported at least once; one that later drops out is not starting again. */
   readonly #reported = new Set<string>()
   /** Each backend's library as it reported it, before its update policy is applied (`#shownLibrary`). */
@@ -405,7 +422,14 @@ export class Backends {
   /** The backends the plugins declare, and how to reach them, once the plugins are found. */
   attach(declared: DeclaredBackend[], calls: BackendCalls): void {
     this.#declared = declared
-    this.#calls = calls
+    // Every request leaves in the ids of the backend it goes to, whichever of the kernel's paths made it.
+    this.#calls = {
+      check: (backend, request, credentials) => calls.check(backend, this.#inOwnIds(backend, request), credentials),
+      describe: (backend, request) => calls.describe(backend, this.#inOwnIds(backend, request)),
+      generate: (backend, request, call) => calls.generate(backend, this.#inOwnIds(backend, request), call),
+      balance: (backend, credentials) => calls.balance(backend, credentials),
+      libraryCall: (backend, method, args) => calls.libraryCall(backend, method, args),
+    }
     // A backend whose plugin is gone runs no model any more, so no model is given it.
     if (this.#legacy !== undefined && !declared.some((d) => d.id === this.#legacy)) this.#migrated({})
     this.#emit()
@@ -419,6 +443,7 @@ export class Backends {
     this.#choices = choices
     this.#legacy = legacy
     this.#save = save
+    this.#rekey()
     this.#emit()
   }
 
@@ -444,13 +469,82 @@ export class Backends {
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
     if (catalog) {
-      this.#catalogs.set(backend, catalog)
+      this.#reportedCatalogs.set(backend, catalog)
       this.#reported.add(backend)
-      // Only once it is ready: one that is starting, or lacks its engine, lists none or only some of its models.
-      if (catalog.ready && backend === this.#legacy) this.#migrated(Object.fromEntries(catalog.models.map((m) => [m.id, backend])))
-    } else this.#catalogs.delete(backend)
+    } else this.#reportedCatalogs.delete(backend)
+    this.#unify(backend)
+    const models = this.#catalogs.get(backend)?.models ?? []
+    // Only once it is ready: one that is starting, or lacks its engine, lists none or only some of its models.
+    if (catalog?.ready && backend === this.#legacy) this.#migrated(Object.fromEntries(models.map((m) => [m.id, backend])))
+    this.#rekey()
     for (const wake of this.#waiting) wake()
     this.#emit()
+  }
+
+  /** `backend`'s catalog as recipes name its models and LoRAs, from what it reported and what the library holds now. */
+  #unify(backend: string): void {
+    const reported = this.#reportedCatalogs.get(backend)
+    if (!reported) {
+      this.#catalogs.delete(backend)
+      this.#names.delete(backend)
+      return
+    }
+    const names: { models: Names; loras: Names } = {
+      models: { own: new Map(), current: new Map() },
+      loras: { own: new Map(), current: new Map() },
+    }
+    const named = <C extends Choice>(choices: C[], { own, current }: Names): C[] =>
+      choices.flatMap((c) => {
+        const id = modelRef(backend, !!reported.cloud, c, this.#files)
+        for (const former of formerRefs(c, this.#files)) if (!current.has(former)) current.set(former, id)
+        current.set(id, id)
+        // Copies of one file that a backend lists apart are one model, run as the first it lists.
+        if (own.has(id)) return []
+        own.set(id, c.id)
+        return [{ ...c, id }]
+      })
+    this.#catalogs.set(backend, { ...reported, models: named(reported.models, names.models), loras: named(reported.loras, names.loras) })
+    this.#names.set(backend, names)
+  }
+
+  /** `request` with its model and LoRAs as `backend` names them. */
+  #inOwnIds(backend: string, request: GenerateRequest): GenerateRequest {
+    const names = this.#names.get(backend)
+    if (!names) return request
+    return {
+      ...request,
+      model: names.models.own.get(request.model) ?? request.model,
+      loras: request.loras.map((l) => ({ ...l, id: names.loras.own.get(l.id) ?? l.id })),
+    }
+  }
+
+  /**
+   * The id recipes name a model or LoRA by now, for an id a recipe made before may name it by; undefined while no listed
+   * backend has it. When several backends had it under one id, it follows the backend chosen for it, else the first.
+   */
+  current(kind: 'model' | 'lora', id: string): string | undefined {
+    const names = this.#listed().flatMap((b) => this.#names.get(b)?.[kind === 'model' ? 'models' : 'loras'] ?? [])
+    if (names.some((n) => n.own.has(id))) return id
+    if (kind === 'model' && this.#renamed.has(id)) return this.#renamed.get(id)
+    return names.find((n) => n.current.has(id))?.current.get(id)
+  }
+
+  /** Where models run as chosen under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  #rekey(): void {
+    const moved: Record<string, string> = {}
+    const kept: Record<string, string> = {}
+    for (const [id, backend] of Object.entries(this.#choices)) {
+      const now = this.#names.get(backend)?.models.current.get(id) ?? id
+      if (now === id) kept[id] = backend
+      else {
+        moved[now] = backend
+        this.#renamed.set(id, now)
+      }
+    }
+    if (!Object.keys(moved).length) return
+    // A choice already made under the new id stands.
+    this.#choices = { ...moved, ...kept }
+    this.#save(this.#choices).catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
   }
 
   /** A backend's library changed; `null` when it is gone. Every backend's shows in the 引擎与平台 place. */
@@ -498,6 +592,9 @@ export class Backends {
   /** The app's model library changed. */
   libraryModels(models: ModelEntry[]): void {
     this.#files = models
+    // A file found, hashed or gone changes what its models are named by.
+    for (const backend of this.#reportedCatalogs.keys()) this.#unify(backend)
+    this.#rekey()
     this.#emit()
   }
 
@@ -519,7 +616,7 @@ export class Backends {
     const choices = [model, ...r.loras.map((l) => catalog.loras.find((c) => c.id === l.id)), catalog.vaes.find((c) => c.id === r.vae)]
     return {
       files: choices.flatMap((c) => (c?.file === undefined ? [] : [c.file])),
-      ids: catalog.cloud && model && model.file === undefined ? [cloudModelId(backend, model.id)] : [],
+      ids: catalog.cloud && model && model.file === undefined ? [model.id] : [],
     }
   }
 
@@ -575,7 +672,7 @@ export class Backends {
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
       return c.models.map((m) => {
-        const sha256 = m.file === undefined ? undefined : entryFor(this.#files, m.file)?.sha256
+        const sha256 = entryOf(m, this.#files)?.sha256
         const family = familyOf(m, this.#files)
         return {
           ...m,
@@ -643,7 +740,7 @@ export class Backends {
     const used = (kind: Provenance['models'][number]['kind'], choices: Choice[], id: string): Provenance['models'] => {
       const choice = choices.find((c) => c.id === id)
       if (!choice) return []
-      const sha256 = choice.file === undefined ? undefined : entryFor(this.#files, choice.file)?.sha256
+      const sha256 = entryOf(choice, this.#files)?.sha256
       return [{ kind, id, name: choice.name, ...(sha256 ? { sha256 } : {}) }]
     }
     const r = job.recipe
@@ -672,7 +769,8 @@ export class Backends {
   ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
     const owner = this.#placeOf(job.recipe.model)
     const declared = this.#declared.find((d) => d.id === owner)
-    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#home), assetPath, join(this.#requests.root, 'run'))
+    const asked = requestFor(job, 0, this.#catalogOf(owner ?? this.#home), assetPath, join(this.#requests.root, 'run'))
+    const request = owner === undefined ? asked : this.#inOwnIds(owner, asked)
     const made = this.provenance(job)
     const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
     const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []

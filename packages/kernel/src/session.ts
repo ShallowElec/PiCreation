@@ -220,6 +220,34 @@ export class Session {
     return this.#generated.get(turn) ?? 0
   }
 
+  /**
+   * Names each picture's model and LoRAs, in its recipe and in the recipes its results were made with, by the ids that
+   * `current` gives for the ids they had: those of a project made while each backend named a file its own way, or before
+   * the library hashed the file. An id `current` does not know stays, so the recipe shows the model it needs. It is the
+   * app's doing, not a step to undo, and changes nothing once every id is current. Results' recipes change with it, so a
+   * picture that was current stays current.
+   */
+  renameModels(current: (kind: 'model' | 'lora', id: string) => string | undefined): void {
+    /** `r` itself when every id in it is current. */
+    const renamed = (r: Recipe): Recipe => {
+      const model = (r.model && current('model', r.model)) || r.model
+      const loras = r.loras.map((l) => ({ ...l, id: current('lora', l.id) ?? l.id }))
+      return model === r.model && loras.every((l, i) => l.id === r.loras[i]?.id) ? r : { ...r, model, loras }
+    }
+    for (const [id, node] of Object.entries(this.bus.document.nodes)) {
+      const p = readImage(node)
+      if (!p?.recipe) continue
+      const recipe = renamed(p.recipe)
+      const results = p.results.map((r) => {
+        const made = r.made && renamed(r.made.recipe)
+        return r.made && made && made !== r.made.recipe ? { ...r, made: { ...r.made, recipe: made } } : r
+      })
+      if (recipe === p.recipe && results.every((r, i) => r === p.results[i])) continue
+      const outcome = this.bus.execute({ command: 'node.setParams', args: { id, params: { recipe, results } }, actor: 'system' })
+      if (!outcome.ok) throw new Error(outcome.message)
+    }
+  }
+
   /** Runs picture `node`'s edit steps that are out of date, for `origin`; when none is, there is nothing to do. */
   runSteps(node: string, origin?: RunOrigin): void {
     const p = readImage(this.bus.document.nodes[node])

@@ -22,7 +22,7 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { cloudModelId, entryFor } from '@picreation/kernel/shared/models'
+import { entryOf } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
@@ -102,21 +102,18 @@ const VIDEO = '视频'
 const groupOf = (m: BackendModel) =>
   m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video') ? VIDEO : m.family ? familyName(m.family) : '其他'
 
-/** The models the person marked as favourites in the 模型库, by the backend's ids for them. */
-function useFavourites(info: BackendInfo): Set<string> {
+/** The models the person marked as favourites in the 模型库, which go by the same ids as the backends' models. */
+function useFavourites(): Set<string> {
   const [ids, setIds] = useState<Set<string>>(new Set())
   useEffect(() => {
     let live = true
     api.queryModels({ facets: { favourite: ['yes'] }, limit: 1000 }).then((page) => {
-      // The library knows a file by where it is, a platform's model by its id there.
-      const marked = (m: BackendModel) =>
-        page.models.some((l) => (m.file !== undefined ? l.locations.includes(m.file) : l.id === cloudModelId(m.backend, m.id)))
-      if (live) setIds(new Set(info.models.filter(marked).map((m) => m.id)))
+      if (live) setIds(new Set(page.models.map((l) => l.id)))
     }, act.failed)
     return () => {
       live = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once as the picker opens: favourites change in the 模型库, not while it is open
+    // Asked once as the picker opens: favourites change in the 模型库, not while it is open.
   }, [])
   return ids
 }
@@ -143,7 +140,7 @@ function ModelPicker({
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
-  const favourites = useFavourites(info)
+  const favourites = useFavourites()
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   const listed = rows(info, recipe, roles)
   // The recipe's own model stays in sight, so the picker always shows what is picked.
@@ -283,7 +280,7 @@ export function PlaceChooser({
         const blocker = placeBlocker(info, model, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         const s = seconds.get(m.backend)
-        const size = m.file === undefined ? undefined : entryFor(library, m.file)?.size
+        const size = entryOf(m, library)?.size
         return (
           <div key={m.backend} className="place-row">
             <button

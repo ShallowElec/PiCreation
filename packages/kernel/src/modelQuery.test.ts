@@ -19,7 +19,14 @@ const lora: ModelEntry = {
   card: { name: 'Film' },
 }
 
-const offered = (backend: string, id: string): BackendModel => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-video'] })
+/** A platform's model, which the backends' catalogs name by its 模型库 id. */
+const offered = (backend: string, id: string): BackendModel => ({
+  id: `cloud:${backend}:${id}`,
+  name: id,
+  backend,
+  tiers: [],
+  capabilities: ['text-to-video'],
+})
 const backend = (id: string, missing?: string): BackendInfo['backends'][number] => ({
   id,
   name: id,
@@ -60,7 +67,7 @@ describe('libraryModels', () => {
   it('offers a part a model lacks only from the backends that run it, and none once the person calls it a LoRA', () => {
     const flux: ModelEntry = { ...lora, id: 'sha256:bb', path: '/data/models/flux.safetensors', kind: 'model', architecture: 'flux' }
     const vae = { id: 'ae', kind: 'vae' as const, name: 'AE', state: 'available' as const }
-    const local: BackendModel = { id: 'flux', name: 'Flux', backend: 'local', tiers: [], capabilities: [], file: flux.path }
+    const local: BackendModel = { id: flux.id, name: 'Flux', backend: 'local', tiers: [], capabilities: [], file: flux.path }
     const lacking: Holdings = {
       ...holdings,
       entries: [flux],

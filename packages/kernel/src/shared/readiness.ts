@@ -5,6 +5,7 @@
  */
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
 import type { PluginInfo } from './api'
+import { refHash } from './models'
 import { applyRefs, libraryFile, resolveRefs } from './refs'
 import type { Offering, Provenance, Recipe } from './image'
 
@@ -66,7 +67,9 @@ export function readiness(
   const owner = used && made ? pluginNeed(made.backend.plugin, plugins) : undefined
   if (owner === 'starting') return { checking: true }
   if (lacking && !owner && !refs.some((r) => r.kind === 'model')) {
-    refs.unshift({ kind: 'model', name: used?.name ?? recipe.model, ...(used?.sha256 ? { sha256: used.sha256 } : {}) })
+    // A model named by its file's hash is found by it on another machine, made here or not.
+    const sha256 = used?.sha256 ?? refHash(recipe.model)
+    refs.unshift({ kind: 'model', name: used?.name ?? recipe.model, ...(sha256 ? { sha256 } : {}) })
   }
   const { unresolved } = resolveRefs(refs, info, models, recipe.model)
   const files = refs.map((ref): FileNeed => ({
