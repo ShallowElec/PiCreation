@@ -118,6 +118,21 @@ async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   return window.getByRole('region', { name: '设置' })
 }
 
+test('a setting found by search in another section is brought into view once its section has slid in', async () => {
+  const app = await launch()
+  try {
+    const place = await shortSettings(app)
+    await place.getByRole('searchbox', { name: '搜索设置' }).fill('星光粒子')
+    await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
+    await expect(place.getByRole('heading', { level: 2, name: '外观与动画', exact: true })).toBeVisible()
+    const row = place.locator('.pref[data-setting="still.sparkle"]')
+    await expect(row).toHaveAttribute('data-found', 'true')
+    await expect(row).toBeInViewport()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a section scrolled down slides out from where it shows when another is chosen', async () => {
   const app = await launch()
   try {
