@@ -237,6 +237,33 @@ describe('ModelLibrary', () => {
       await library.idle()
       expect(library.list()).toMatchObject([{ path: file, kind: 'lora' }])
     })
+
+    it('opens again only the files of no family when the folders of a kind change', async () => {
+      const sdxl = await safetensors(join(dir, 'data/models/styles/xl.safetensors'), ['input_blocks.0.weight', 'label_emb.0.weight'])
+      const ckpt = join(dir, 'data/models/styles/style.ckpt')
+      await writeFile(ckpt, 'not read')
+      const index = withBasic()
+      const library = await open(index)
+      const read: string[] = []
+      reading.wait = async (path) => void read.push(path)
+      const tool: Manifest = {
+        ...plugin(true).manifest,
+        contributes: { toolFolders: [{ id: 't', name: 'T', tool: 'T', folderKinds: { styles: 'lora' }, installs: { marks: ['t.py'] } }] },
+      }
+      index.rebuild([
+        { manifest: JSON.parse(readFileSync(join(MODELS_BASIC, 'manifest.json'), 'utf8')) as Manifest, builtIn: true, enabled: true },
+        { manifest: tool, builtIn: false, enabled: true },
+      ])
+      library.declarationsChanged()
+      await library.idle()
+      expect({ read, kinds: library.list().map((e) => [e.path, e.kind]) }).toEqual({
+        read: [ckpt],
+        kinds: expect.arrayContaining([
+          [sdxl, 'model'],
+          [ckpt, 'lora'],
+        ]) as unknown,
+      })
+    })
   })
 
   it('lists a finished download with where it came from, the mirror that served it and the card its asker gave it', async () => {

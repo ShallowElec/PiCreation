@@ -74,31 +74,41 @@ export interface Family {
   diffusersClass?: string
   signatures: string[][]
   metadata: string[]
+  embeddingTensors: string[]
   usualParts: boolean
 }
 
 /**
  * The families in the order they are tried: the contributed ones as the contributions index lists them, each just
- * before the family it names as `before`, or last. A `before` may name another contributed family, wherever it is
- * listed. Only what the classifier reads is kept, so the order stands for what it would do.
+ * before the family it names as `before`, wherever that one is listed, so a chain of them keeps its order; one whose
+ * `before` names no family turned on goes last. Only what the classifier reads is kept, so the order stands for what it
+ * would do.
  */
 export function familyOrder(contributed: ModelFamily[]): Family[] {
   const one = (signature: string[] | string[][]): signature is string[] => signature.every((part) => typeof part === 'string')
-  const pick = ({ id, kind, diffusersClass, signature, metadata, usualParts }: ModelFamily): Family => ({
+  const pick = ({ id, kind, diffusersClass, signature, metadata, embeddingTensors, usualParts }: ModelFamily): Family => ({
     id,
     kind,
     ...(diffusersClass === undefined ? {} : { diffusersClass }),
     signatures: signature === undefined ? [] : one(signature) ? [signature] : signature,
     metadata: metadata ?? [],
+    embeddingTensors: embeddingTensors ?? [],
     usualParts: usualParts === true,
   })
   const order: Family[] = contributed.filter((f) => f.before === undefined).map(pick)
-  for (const family of contributed) {
-    if (family.before === undefined) continue
-    const at = order.findIndex((f) => f.id === family.before)
-    order.splice(at < 0 ? order.length : at, 0, pick(family))
+  let waiting = contributed.filter((f) => f.before !== undefined)
+  // A family can go in once the one it names is in, which may itself be waiting for another.
+  for (let placed = true; placed;) {
+    placed = false
+    for (const family of waiting) {
+      const at = order.findIndex((f) => f.id === family.before)
+      if (at < 0) continue
+      order.splice(at, 0, pick(family))
+      placed = true
+    }
+    waiting = waiting.filter((f) => !order.some((o) => o.id === f.id))
   }
-  return order
+  return [...order, ...waiting.map(pick)]
 }
 
 const kindOf = (family: Family): ModelKind => (family.kind === 'video' ? 'video' : 'model')
@@ -130,13 +140,12 @@ function lacking(names: string[], where: 'tensors' | 'folders', family: Family):
 
 /**
  * Kinds that say nothing of a family on their own, tried before families since a LoRA or a ControlNet carries the
- * names of the model it is for. `any`: one of the name parts is there; `only`: every name is one of these.
+ * names of the model it is for: one of the name parts is there.
  */
-const ADD_ONS: { kind: ModelKind; any?: string[]; only?: string[]; architecture?: string }[] = [
+const ADD_ONS: { kind: ModelKind; any: string[] }[] = [
   { kind: 'lora', any: ['lora_up.', 'lora_down.', 'lora_A.', 'lora_B.', 'lora.up.', 'lora.down.', '.hada_w1', '.lokr_w1'] },
   { kind: 'control', any: ['control_model.', 'input_hint_block', 'controlnet_'] },
   { kind: 'embedding', any: ['emb_params', 'string_to_param'] },
-  { kind: 'embedding', only: ['clip_l', 'clip_g'], architecture: 'sdxl' },
   { kind: 'upscaler', any: ['conv_first.', 'RRDB_trunk.', '.RDB1.', '.rdb1.'] },
 ]
 
@@ -187,10 +196,12 @@ function byFamily(names: string[], metadata: Record<string, string>, families: F
     families.find((f) => f.metadata.some((prefix) => said.startsWith(prefix))) ??
     families.find((f) => f.signatures.some((signature) => hasAll(names, signature)))
   const of = (architecture: string | undefined) => (architecture ? { architecture } : {})
-  const addOn = ADD_ONS.find(
-    (a) => (a.any && hasAny(names, a.any)) || (a.only && names.length > 0 && names.every((n) => a.only!.includes(n))),
+  const addOn = ADD_ONS.find((a) => hasAny(names, a.any))
+  if (addOn) return { kind: addOn.kind, ...of(addOn.kind === 'upscaler' ? undefined : family?.id) }
+  const embedding = families.find(
+    (f) => f.embeddingTensors.length > 0 && names.length > 0 && names.every((n) => f.embeddingTensors.includes(n)),
   )
-  if (addOn) return { kind: addOn.kind, ...of(addOn.kind === 'upscaler' ? undefined : (addOn.architecture ?? family?.id)) }
+  if (embedding) return { kind: 'embedding', architecture: embedding.id }
   if (family) return { kind: kindOf(family), architecture: family.id, ...lacking(names, 'tensors', family) }
   const part = PARTS.find((p) => hasAny(names, p.any))
   return part ? { kind: part.kind, ...of(part.architecture) } : { kind: 'other' }

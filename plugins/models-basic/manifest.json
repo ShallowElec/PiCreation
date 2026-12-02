@@ -12,6 +12,7 @@
         "name": "HunyuanVideo",
         "kind": "video",
         "diffusersClass": "HunyuanVideo",
+        "before": "flux",
         "signature": ["double_blocks", "txt_in.individual_token_refiner"],
         "usualParts": true
       },
@@ -45,6 +46,7 @@
         "name": "SD 3",
         "kind": "image",
         "diffusersClass": "StableDiffusion3",
+        "before": "sd1",
         "signature": ["joint_blocks"],
         "metadata": ["stable-diffusion-3", "sd3"],
         "usualParts": true
@@ -54,14 +56,17 @@
         "name": "SDXL",
         "kind": "image",
         "diffusersClass": "StableDiffusionXL",
+        "before": "sd1",
         "signature": [["input_blocks", "label_emb"], ["conditioner.embedders.1"], ["lora_te2_"], ["text_encoder_2"]],
         "metadata": ["stable-diffusion-xl", "sdxl"],
+        "embeddingTensors": ["clip_l", "clip_g"],
         "usualParts": true
       },
       {
         "id": "sd2",
         "name": "SD 2",
         "kind": "image",
+        "before": "sd1",
         "signature": ["cond_stage_model.model.transformer"],
         "metadata": ["stable-diffusion-v2", "sd_v2"],
         "usualParts": true
@@ -94,6 +99,162 @@
       }
     ],
     "toolFolders": [
+      {
+        "id": "comfyui",
+        "name": "ComfyUI",
+        "tool": "ComfyUI",
+        "folders": [
+          { "path": "~/ComfyUI/models/checkpoints", "holds": ["model", "video"] },
+          { "path": "~/ComfyUI/models/diffusion_models", "holds": ["model", "video"] },
+          { "path": "~/ComfyUI/models/loras", "holds": ["lora"] },
+          { "path": "~/ComfyUI/models/vae", "holds": ["vae"] },
+          { "path": "~/ComfyUI/models/text_encoders", "holds": ["text-encoder"] },
+          { "path": "~/ComfyUI/models/controlnet", "holds": ["control"] },
+          { "path": "~/ComfyUI/models/upscale_models", "holds": ["upscaler"] },
+          { "path": "~/ComfyUI/models/embeddings", "holds": ["embedding"] }
+        ],
+        "installs": {
+          "marks": ["main.py", "folder_paths.py"],
+          "nested": ["ComfyUI"],
+          "models": ["models"],
+          "configs": [{ "file": "extra_model_paths.yaml", "format": "extra-model-paths" }]
+        },
+        "folderKinds": {
+          "checkpoints": "model",
+          "diffusion_models": "model",
+          "unet": "model",
+          "loras": "lora",
+          "vae": "vae",
+          "text_encoders": "text-encoder",
+          "clip": "text-encoder",
+          "controlnet": "control",
+          "t2i_adapter": "control",
+          "embeddings": "embedding",
+          "upscale_models": "upscaler"
+        }
+      },
+      {
+        "id": "comfyui-desktop",
+        "name": "ComfyUI 桌面版",
+        "tool": "ComfyUI Desktop",
+        "folders": [
+          { "path": "~/Documents/ComfyUI/models/checkpoints", "os": ["win32", "darwin"], "holds": ["model", "video"] },
+          { "path": "~/Documents/ComfyUI/models/diffusion_models", "os": ["win32", "darwin"], "holds": ["model", "video"] },
+          { "path": "~/Documents/ComfyUI/models/loras", "os": ["win32", "darwin"], "holds": ["lora"] },
+          { "path": "~/Documents/ComfyUI/models/vae", "os": ["win32", "darwin"], "holds": ["vae"] },
+          { "path": "~/Documents/ComfyUI/models/text_encoders", "os": ["win32", "darwin"], "holds": ["text-encoder"] },
+          { "path": "~/Documents/ComfyUI/models/controlnet", "os": ["win32", "darwin"], "holds": ["control"] },
+          { "path": "~/Documents/ComfyUI/models/upscale_models", "os": ["win32", "darwin"], "holds": ["upscaler"] },
+          { "path": "~/Documents/ComfyUI/models/embeddings", "os": ["win32", "darwin"], "holds": ["embedding"] }
+        ],
+        "installs": {
+          "marks": ["config.json"],
+          "places": [
+            { "path": "$XDG_CONFIG_HOME/ComfyUI", "os": ["linux"] },
+            { "path": "~/.config/ComfyUI", "os": ["linux"] },
+            { "path": "~/Library/Application Support/ComfyUI", "os": ["darwin"] },
+            { "path": "%APPDATA%/ComfyUI", "os": ["win32"] }
+          ],
+          "configs": [
+            { "file": "config.json", "format": "json", "keys": { "basePath": "models" } },
+            { "file": "extra_models_config.yaml", "format": "extra-model-paths" }
+          ]
+        }
+      },
+      {
+        "id": "forge",
+        "name": "Forge",
+        "tool": "Forge",
+        "installs": {
+          "marks": ["launch.py", "webui.py", "modules_forge"],
+          "nested": ["webui"],
+          "models": ["models"],
+          "configs": [
+            {
+              "file": "webui-user.sh",
+              "format": "commandline-args",
+              "keys": {
+                "ckpt-dir": "",
+                "lora-dir": "",
+                "vae-dir": "",
+                "text-encoder-dir": "",
+                "unet-dir": "",
+                "models-dir": "",
+                "data-dir": "models"
+              }
+            },
+            {
+              "file": "webui-user.bat",
+              "format": "commandline-args",
+              "keys": {
+                "ckpt-dir": "",
+                "lora-dir": "",
+                "vae-dir": "",
+                "text-encoder-dir": "",
+                "unet-dir": "",
+                "models-dir": "",
+                "data-dir": "models"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "a1111",
+        "name": "Stable Diffusion WebUI",
+        "tool": "Stable Diffusion WebUI",
+        "folders": [
+          { "path": "~/stable-diffusion-webui/models/Stable-diffusion", "holds": ["model"] },
+          { "path": "~/stable-diffusion-webui/models/Lora", "holds": ["lora"] },
+          { "path": "~/stable-diffusion-webui/models/VAE", "holds": ["vae"] },
+          { "path": "~/stable-diffusion-webui/models/ControlNet", "holds": ["control"] },
+          { "path": "~/stable-diffusion-webui/models/ESRGAN", "holds": ["upscaler"] },
+          { "path": "~/stable-diffusion-webui/embeddings", "holds": ["embedding"] }
+        ],
+        "installs": {
+          "marks": ["launch.py", "webui.py"],
+          "nested": ["webui"],
+          "models": ["models"],
+          "configs": [
+            {
+              "file": "webui-user.sh",
+              "format": "commandline-args",
+              "keys": {
+                "ckpt-dir": "",
+                "lora-dir": "",
+                "vae-dir": "",
+                "text-encoder-dir": "",
+                "unet-dir": "",
+                "models-dir": "",
+                "data-dir": "models"
+              }
+            },
+            {
+              "file": "webui-user.bat",
+              "format": "commandline-args",
+              "keys": {
+                "ckpt-dir": "",
+                "lora-dir": "",
+                "vae-dir": "",
+                "text-encoder-dir": "",
+                "unet-dir": "",
+                "models-dir": "",
+                "data-dir": "models"
+              }
+            }
+          ]
+        },
+        "folderKinds": {
+          "stable-diffusion": "model",
+          "lora": "lora",
+          "lycoris": "lora",
+          "vae": "vae",
+          "controlnet": "control",
+          "embeddings": "embedding",
+          "esrgan": "upscaler",
+          "realesrgan": "upscaler"
+        }
+      },
       {
         "id": "invoke",
         "name": "Invoke",

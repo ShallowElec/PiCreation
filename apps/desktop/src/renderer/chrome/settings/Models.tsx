@@ -408,7 +408,7 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
 
 type Result = { page: ModelsPage; offset: number } | { error: string } | null
 
-/** The families' names by id: the library's own, and those the plugins turned on contribute. */
+/** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
 export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
   new Map([
     ...Object.entries(LIBRARY_FAMILIES),

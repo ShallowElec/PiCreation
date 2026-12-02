@@ -10,7 +10,7 @@ import { findToolFolders, webuiFlags, yamlFolders } from './toolFolders'
 const declaredBy = (folder: string): ToolFolders[] =>
   (JSON.parse(readFileSync(new URL(`../../../plugins/${folder}/manifest.json`, import.meta.url), 'utf8')) as Manifest).contributes
     ?.toolFolders ?? []
-const BUILT_IN = [...declaredBy('backend-comfyui'), ...declaredBy('backend-a1111'), ...declaredBy('models-basic')]
+const BUILT_IN = declaredBy('models-basic')
 
 let dir: string
 beforeEach(async () => {
@@ -31,7 +31,7 @@ async function put(path: string, text = ''): Promise<void> {
 }
 
 describe('findToolFolders', () => {
-  it('finds a ComfyUI install by the ComfyUI plugin’s rule, with its models folder and the folders its yaml adds', async () => {
+  it('finds a ComfyUI install by the common models plugin’s rule, with its models folder and the folders its yaml adds', async () => {
     await put('apps/ComfyUI/main.py')
     await put('apps/ComfyUI/folder_paths.py')
     await mkdir(join(dir, 'apps/ComfyUI/models'))
@@ -46,7 +46,7 @@ describe('findToolFolders', () => {
   it.each([
     ['Forge', true],
     ['Stable Diffusion WebUI', false],
-  ])('finds %s by the A1111 plugin’s rules, and the folders its webui-user.sh points to', async (tool, forge) => {
+  ])('finds %s by the common models plugin’s rules, and the folders its webui-user.sh points to', async (tool, forge) => {
     await put('sd/webui/launch.py')
     await put('sd/webui/webui.py')
     if (forge) await mkdir(join(dir, 'sd/webui/modules_forge'))
@@ -61,12 +61,78 @@ describe('findToolFolders', () => {
     ])
   })
 
-  it('finds the models of ComfyUI Desktop from its config, in the profile folder the ComfyUI plugin names', async () => {
+  it('finds the models of ComfyUI Desktop from its config, in the profile folder the common models plugin names', async () => {
     await mkdir(join(dir, 'base/models'), { recursive: true })
     const profile = { linux: '.config/ComfyUI', darwin: 'Library/Application Support/ComfyUI' }[process.platform as string] ?? 'ComfyUI'
     vi.stubEnv('APPDATA', dir)
     await put(`${profile}/config.json`, JSON.stringify({ basePath: join(dir, 'base') }))
     expect(await findToolFolders([], BUILT_IN)).toEqual([{ path: join(dir, 'base/models'), tool: 'ComfyUI Desktop' }])
+  })
+
+  it('finds the ComfyUI inside a portable build’s folder', async () => {
+    await put('apps/ComfyUI_windows_portable/ComfyUI/main.py')
+    await put('apps/ComfyUI_windows_portable/ComfyUI/folder_paths.py')
+    await mkdir(join(dir, 'apps/ComfyUI_windows_portable/ComfyUI/models'))
+    expect(await findToolFolders([join(dir, 'apps')], BUILT_IN)).toEqual([
+      { path: join(dir, 'apps/ComfyUI_windows_portable/ComfyUI/models'), tool: 'ComfyUI' },
+    ])
+  })
+
+  it('finds the LoRA folder a webui-user.bat names with --lora-dir', async () => {
+    await put('sd/webui/launch.py')
+    await put('sd/webui/webui.py')
+    await mkdir(join(dir, 'loras'))
+    await put('sd/webui/webui-user.bat', `@echo off\nset COMMANDLINE_ARGS=--api --lora-dir "${join(dir, 'loras')}"\ncall webui.bat\n`)
+    expect(await findToolFolders([dir], BUILT_IN)).toEqual([{ path: join(dir, 'loras'), tool: 'Stable Diffusion WebUI' }])
+  })
+
+  it('finds the folders ComfyUI Desktop’s extra_models_config.yaml adds', async () => {
+    const profile = { linux: '.config/ComfyUI', darwin: 'Library/Application Support/ComfyUI' }[process.platform as string] ?? 'ComfyUI'
+    vi.stubEnv('APPDATA', dir)
+    await mkdir(join(dir, 'base/models'), { recursive: true })
+    await mkdir(join(dir, 'A1111/models/Lora'), { recursive: true })
+    await put(`${profile}/config.json`, JSON.stringify({ basePath: join(dir, 'base') }))
+    await put(`${profile}/extra_models_config.yaml`, `a1111:\n  base_path: ${join(dir, 'A1111')}\n  loras: models/Lora\n`)
+    expect(await findToolFolders([], BUILT_IN)).toEqual([
+      { path: join(dir, 'base/models'), tool: 'ComfyUI Desktop' },
+      { path: join(dir, 'A1111/models/Lora'), tool: 'ComfyUI Desktop' },
+    ])
+  })
+
+  it.each([
+    ['in the home folder', '.cache/huggingface/hub', undefined],
+    ['where HF_HOME says', 'hf/hub', 'hf'],
+  ])('finds the Hugging Face cache %s', async (_, hub, home) => {
+    await mkdir(join(dir, hub), { recursive: true })
+    if (home) vi.stubEnv('HF_HOME', join(dir, home))
+    expect(await findToolFolders([], BUILT_IN)).toEqual([{ path: join(dir, hub), tool: 'Hugging Face 缓存' }])
+  })
+
+  it('keeps the folder below a flag inside the folder the flag names, whatever a declaration says', async () => {
+    await put('tool/run.py')
+    await put('tool/run.sh', `COMMANDLINE_ARGS="--ckpt-dir ${join(dir, 'tool/ckpt')}"\n`)
+    await mkdir(join(dir, 'tool/ckpt'))
+    // The manifest's schema refuses this declaration; the kernel does not lean on that alone.
+    const climbing: ToolFolders = {
+      id: 'tool',
+      name: 'Tool',
+      tool: 'Tool',
+      installs: { marks: ['run.py'], configs: [{ file: 'run.sh', format: 'commandline-args', keys: { 'ckpt-dir': '../..' } }] },
+    }
+    expect(await findToolFolders([dir], [climbing])).toEqual([])
+  })
+
+  const root = process.platform === 'win32' ? 'C:\\' : '/'
+  const system = process.platform === 'win32' ? (process.env['SystemRoot'] ?? 'C:\\Windows') : '/usr'
+  it.each([
+    ['a relative folder', '.', ''],
+    ['the root', root, ''],
+    ['a system folder', system, ''],
+    ['a folder inside a system folder', system, '/share'],
+  ])('leaves out a folder whose variable names %s', async (_, value, rest) => {
+    vi.stubEnv('PICREATION_TEST_PLACE', value)
+    const folder = { path: `$PICREATION_TEST_PLACE${rest}`, holds: ['model' as const] }
+    expect(await findToolFolders([], [{ id: 'tool', name: 'Tool', tool: 'Tool', folders: [folder] }])).toEqual([])
   })
 
   it('finds the install of a tool a third plugin says how to find, at the places it names', async () => {

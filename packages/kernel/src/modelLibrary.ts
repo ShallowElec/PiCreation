@@ -89,6 +89,8 @@ interface Saved {
   hidden: string[]
   /** The families `known` was worked out with, as a hash; with other families, folders and safetensors are read again. */
   families?: string
+  /** The tools' folders of a kind `known` was worked out with, as a hash; with others, files of no family are read again. */
+  folderKinds?: string
 }
 
 /** A file or folder model a scan came across. */
@@ -658,13 +660,20 @@ export class ModelLibrary {
           seen.push({ path: root.path, folder: false, size: info.size, modified: info.mtimeMs })
       }
       // A family or a tool's folder of a kind added or gone, with a plugin turned on or off or of a new version, may
-      // name them otherwise: the families any folder or safetensors file, the folders any file the families do not name.
-      const families = createHash('sha256')
-        .update(JSON.stringify([order, [...folders]]))
-        .digest('hex')
+      // name them otherwise: the families any folder or safetensors file; the folders only a file the families leave
+      // without a family, as a file whose header names one is never told by its folder.
+      const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+      const families = hash(order)
       if (this.#saved.families !== families) {
-        for (const path of Object.keys(this.#saved.known)) reread.add(path)
+        for (const [path, kept] of Object.entries(this.#saved.known))
+          if (kept.format === 'folder' || kept.format === 'safetensors') reread.add(path)
         this.#saved.families = families
+      }
+      const kinds = hash([...folders])
+      if (this.#saved.folderKinds !== kinds) {
+        for (const [path, kept] of Object.entries(this.#saved.known))
+          if (kept.format !== 'folder' && kept.architecture === undefined) reread.add(path)
+        this.#saved.folderKinds = kinds
       }
       const known: Record<string, Known> = {}
       for (const s of seen) {
