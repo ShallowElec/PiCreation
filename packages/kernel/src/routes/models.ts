@@ -5,27 +5,7 @@ import type { KernelParts } from '../parts'
 import { fenced, readRefusal } from '../pluginPermissions'
 import type { modelsCalls } from '../shared/calls/models'
 import { KernelError, type Handlers } from '../shared/rpc'
-
-/** The system's own folders, which no download goes into. */
-const systemFolders = (): string[] =>
-  process.platform === 'win32'
-    ? [process.env['SystemRoot'], process.env['ProgramFiles'], process.env['ProgramFiles(x86)']].filter((p) => p !== undefined)
-    : [
-        '/bin',
-        '/boot',
-        '/dev',
-        '/etc',
-        '/lib',
-        '/lib32',
-        '/lib64',
-        '/proc',
-        '/sbin',
-        '/sys',
-        '/usr',
-        '/System',
-        '/Library',
-        '/Applications',
-      ]
+import { systemFolders } from '../toolFolders'
 
 /**
  * Where programs keep their settings and what starts with the system or a session, as far as the environment or the

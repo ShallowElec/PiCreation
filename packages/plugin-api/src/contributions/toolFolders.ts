@@ -37,11 +37,18 @@ const within = z.string().min(1).refine(insidePlugin, 'a path of an install is r
  * A file of the install that names more model folders: `extra-model-paths` is ComfyUI's extra_model_paths.yaml shape,
  * `commandline-args` the `COMMANDLINE_ARGS` line of a shell or batch script, whose flags (by name without the dashes)
  * name folders relative to the install, and `json` an object whose keys hold absolute folders. `keys` maps each flag or
- * key to the folder below the one it names that holds models (empty for that folder itself).
+ * key to the folder below the one it names that holds models (empty for that folder itself), which never leaves it.
  */
 const config = z.union([
   z.strictObject({ file: within, format: z.literal('extra-model-paths') }),
-  z.strictObject({ file: within, format: z.enum(['commandline-args', 'json']), keys: z.record(z.string().min(1), z.string()) }),
+  z.strictObject({
+    file: within,
+    format: z.enum(['commandline-args', 'json']),
+    keys: z.record(
+      z.string().min(1),
+      z.string().refine(insidePlugin, 'a folder below the one a key names is relative and stays inside it'),
+    ),
+  }),
 ])
 
 /**
@@ -56,7 +63,14 @@ const installs = z.strictObject({
     .array(z.strictObject({ path: place, os }))
     .min(1)
     .optional(),
-  nested: z.array(z.string().regex(/^[^\\/]+$/, 'a nested folder is one name')).optional(),
+  nested: z
+    .array(
+      z
+        .string()
+        .regex(/^[^\\/]+$/, 'a nested folder is one name')
+        .refine((name) => name !== '.' && name !== '..', 'a nested folder is one below the install'),
+    )
+    .optional(),
   models: z.array(within).optional(),
   configs: z.array(config).optional(),
 })

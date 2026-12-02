@@ -6,7 +6,7 @@
  */
 import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 import type { ToolFolders } from '@picreation/plugin-api'
 import type { FolderKinds } from './classify'
 import type { FoundFolder } from './shared/models'
@@ -85,6 +85,18 @@ export function webuiFlags(text: string): Map<string, string> {
 
 type Install = NonNullable<ToolFolders['installs']>
 
+/** Whether `path` is `folder` or in it, compared without case on Windows, whose paths ignore it. */
+function within(path: string, folder: string): boolean {
+  const [p, f] = process.platform === 'win32' ? [path.toLowerCase(), folder.toLowerCase()] : [path, folder]
+  return p === f || p.startsWith(f.endsWith(sep) ? f : f + sep)
+}
+
+/** `path` below `folder`, or nothing when it would lead out of it, which the manifest's schema already refuses. */
+const below = (folder: string, path: string): string[] => {
+  const full = join(folder, path)
+  return within(full, folder) ? [full] : []
+}
+
 /** The folders that one of an install's own files at `dir` names, by its format. */
 async function configFolders(dir: string, config: NonNullable<Install['configs']>[number]): Promise<string[]> {
   const file = join(dir, config.file)
@@ -93,7 +105,7 @@ async function configFolders(dir: string, config: NonNullable<Install['configs']
   const keys = Object.entries(config.keys)
   if (config.format === 'commandline-args') {
     const flags = webuiFlags(text)
-    return keys.flatMap(([flag, below]) => (flags.has(flag) ? [join(resolve(dir, flags.get(flag)!), below)] : []))
+    return keys.flatMap(([flag, inner]) => (flags.has(flag) ? below(resolve(dir, flags.get(flag)!), inner) : []))
   }
   let json: unknown
   try {
@@ -102,27 +114,54 @@ async function configFolders(dir: string, config: NonNullable<Install['configs']
     return [] // a config the tool is halfway through writing names nothing yet
   }
   const values = json && typeof json === 'object' ? (json as Record<string, unknown>) : {}
-  return keys.flatMap(([key, below]) => {
+  return keys.flatMap(([key, inner]) => {
     const value = values[key]
-    return typeof value === 'string' && isAbsolute(value) ? [join(value, below)] : []
+    return typeof value === 'string' && isAbsolute(value) ? below(value, inner) : []
   })
 }
 
 /** The model folders of `tool` installed at `dir`, with its name; nothing when its marks are not all there. */
 async function installedAt(dir: string, tool: string, install: Install): Promise<FoundFolder[]> {
   for (const mark of install.marks) if (!(await exists(join(dir, mark)))) return []
-  const folders = (install.models ?? []).map((folder) => join(dir, folder))
+  const folders = (install.models ?? []).flatMap((folder) => below(dir, folder))
   for (const config of install.configs ?? []) folders.push(...(await configFolders(dir, config)))
   return folders.map((path) => ({ path, tool }))
 }
 
-/** A declared folder's path on this machine, with its `~`, `$NAME` or `%NAME%` filled in; null when the variable is not set. */
+/** The system's own folders, which no tool keeps models in and nothing declared or downloaded may lead into. */
+export const systemFolders = (): string[] =>
+  process.platform === 'win32'
+    ? [process.env['SystemRoot'], process.env['ProgramFiles'], process.env['ProgramFiles(x86)']].filter((p) => p !== undefined)
+    : [
+        '/bin',
+        '/boot',
+        '/dev',
+        '/etc',
+        '/lib',
+        '/lib32',
+        '/lib64',
+        '/proc',
+        '/sbin',
+        '/sys',
+        '/usr',
+        '/System',
+        '/Library',
+        '/Applications',
+      ]
+
+/**
+ * A declared folder's path on this machine, with its `~`, `$NAME` or `%NAME%` filled in. Null when the variable is not
+ * set, or the folder it names is not absolute, is a root (as `/` or `C:\`), or is a system folder or in one: a variable
+ * set to any of these would let a plugin name what the schema keeps it from naming.
+ */
 function expand(path: string): string | null {
   const start = /^(?:~|%([A-Za-z_]\w*)%|\$([A-Za-z_]\w*))/.exec(path)
   if (!start) return null
   const name = start[1] ?? start[2]
   const base = name === undefined ? homedir() : process.env[name]
-  return base ? join(base, path.slice(start[0].length)) : null
+  if (!base || !isAbsolute(base) || parse(resolve(base)).root === resolve(base)) return null
+  const full = join(base, path.slice(start[0].length))
+  return systemFolders().some((folder) => within(full, folder)) ? null : full
 }
 
 /** Whether a declared path is meant for this system. */
