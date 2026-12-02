@@ -4,7 +4,7 @@
  */
 import type { Choice, ModelEntry, ModelRef } from '@picreation/plugin-api'
 import { offersFor, type Offering, type Recipe } from './image'
-import { autoV2, familyOf } from './models'
+import { autoV2, entryOf, familyOf } from './models'
 
 export interface Resolved {
   model?: string
@@ -35,7 +35,7 @@ export const libraryFile = (ref: ModelRef, models: ModelEntry[]): ModelEntry | u
  */
 function pick(ref: ModelRef, choices: Choice[], models: ModelEntry[]): Choice | undefined {
   const entry = libraryFile(ref, models)
-  const byHash = entry && choices.find((c) => c.file !== undefined && (c.file === entry.path || entry.copies.includes(c.file)))
+  const byHash = entry && choices.find((c) => entryOf(c, models) === entry)
   if (byHash) return byHash
   const exact = choices.find((c) => namesOf(c).includes(ref.name))
   if (exact || ref.family === undefined) return exact

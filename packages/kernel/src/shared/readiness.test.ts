@@ -33,7 +33,7 @@ const entry = (path: string, sha256: string): ModelEntry => ({
   source: {},
   card: { name: path },
 })
-const library = [entry('/models/base.safetensors', SHA), entry('/models/kept.safetensors', KEPT)]
+const library = [entry('/models/base.safetensors', SHA), { ...entry('/models/kept.safetensors', KEPT), card: { name: 'Kept' } }]
 const base = defaultRecipe({ model: 'local:base', tier: '', width: 1024, height: 1024, count: 1 }, info)
 const recipe = (patch: Partial<Recipe>): Recipe => ({ ...base, ...patch })
 
@@ -122,6 +122,14 @@ describe('readiness', () => {
       made('picreation.cloud-on', KEPT),
       plugins,
       { needs: [{ kind: 'model', ref: { kind: 'model', name: 'Flux Pro', sha256: KEPT }, here: 'library' }] },
+    ],
+    [
+      'a model named by its file’s hash, made elsewhere, which the library has and no backend offers',
+      recipe({ model: `sha256:${KEPT}` }),
+      info,
+      undefined,
+      plugins,
+      { needs: [{ kind: 'model', ref: { kind: 'model', name: 'Kept', sha256: KEPT }, here: 'library' }] },
     ],
     [
       'the plugin of the backend that made it, not installed',

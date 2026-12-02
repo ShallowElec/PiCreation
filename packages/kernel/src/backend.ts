@@ -30,7 +30,7 @@ import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, PluginSetting, UpdatePolicy } from './shared/api'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, cloudModelId, entryFor, familyOf } from './shared/models'
+import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe } from './shared/models'
 import { KernelError } from './shared/rpc'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
@@ -351,8 +351,25 @@ function validOutputs(made: Made, dir: string): Made {
   return made
 }
 
+/** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
+interface Names {
+  /** The backend's own id of each. */
+  own: Map<string, string>
+  /** The id recipes name each by, for that id and every id a recipe made before may name it by (`formerRefs`). */
+  current: Map<string, string>
+}
+
 export class Backends {
+  /** Each backend's catalog as it reported it, in its own ids. */
+  readonly #reportedCatalogs = new Map<string, BackendCatalog>()
+  /**
+   * Each backend's catalog with its models and LoRAs named as recipes name them (`modelRef`), so one file is one model
+   * whichever backend runs it. Everything but the requests sent to a backend (`#inOwnIds`) goes by these.
+   */
   readonly #catalogs = new Map<string, BackendCatalog>()
+  readonly #names = new Map<string, { models: Names; loras: Names }>()
+  /** Models whose id changed while a backend was chosen for them, by the id they had, so a recipe follows that backend. */
+  readonly #renamed = new Map<string, string>()
   /** The backends that have reported at least once; one that later drops out is not starting again. */
   readonly #reported = new Set<string>()
   /** Each backend's library as it reported it, before its update policy is applied (`#shownLibrary`). */
@@ -405,7 +422,14 @@ export class Backends {
   /** The backends the plugins declare, and how to reach them, once the plugins are found. */
   attach(declared: DeclaredBackend[], calls: BackendCalls): void {
     this.#declared = declared
-    this.#calls = calls
+    // Every request leaves in the ids of the backend it goes to, whichever of the kernel's paths made it.
+    this.#calls = {
+      check: (backend, request, credentials) => calls.check(backend, this.#inOwnIds(backend, request), credentials),
+      describe: (backend, request) => calls.describe(backend, this.#inOwnIds(backend, request)),
+      generate: (backend, request, call) => calls.generate(backend, this.#inOwnIds(backend, request), call),
+      balance: (backend, credentials) => calls.balance(backend, credentials),
+      libraryCall: (backend, method, args) => calls.libraryCall(backend, method, args),
+    }
     // A backend whose plugin is gone runs no model any more, so no model is given it.
     if (this.#legacy !== undefined && !declared.some((d) => d.id === this.#legacy)) this.#migrated({})
     this.#emit()
@@ -419,6 +443,7 @@ export class Backends {
     this.#choices = choices
     this.#legacy = legacy
     this.#save = save
+    this.#rekey()
     this.#emit()
   }
 
@@ -444,13 +469,95 @@ export class Backends {
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
     if (catalog) {
-      this.#catalogs.set(backend, catalog)
+      this.#reportedCatalogs.set(backend, catalog)
       this.#reported.add(backend)
-      // Only once it is ready: one that is starting, or lacks its engine, lists none or only some of its models.
-      if (catalog.ready && backend === this.#legacy) this.#migrated(Object.fromEntries(catalog.models.map((m) => [m.id, backend])))
-    } else this.#catalogs.delete(backend)
+    } else this.#reportedCatalogs.delete(backend)
+    this.#unify(backend)
+    const models = this.#catalogs.get(backend)?.models ?? []
+    // Only once it is ready: one that is starting, or lacks its engine, lists none or only some of its models.
+    if (catalog?.ready && backend === this.#legacy) this.#migrated(Object.fromEntries(models.map((m) => [m.id, backend])))
+    this.#rekey()
     for (const wake of this.#waiting) wake()
     this.#emit()
+  }
+
+  /** `backend`'s catalog as recipes name its models and LoRAs, from what it reported and what the library holds now. */
+  #unify(backend: string): void {
+    const reported = this.#reportedCatalogs.get(backend)
+    if (!reported) {
+      this.#catalogs.delete(backend)
+      this.#names.delete(backend)
+      return
+    }
+    const names: { models: Names; loras: Names } = {
+      models: { own: new Map(), current: new Map() },
+      loras: { own: new Map(), current: new Map() },
+    }
+    const named = <C extends Choice>(choices: C[], { own, current }: Names): C[] =>
+      choices.flatMap((c) => {
+        const id = modelRef(backend, !!reported.cloud, c, this.#files)
+        for (const former of formerRefs(c, this.#files)) if (!current.has(former)) current.set(former, id)
+        current.set(id, id)
+        // Copies of one file that a backend lists apart are one model, run as the first it lists.
+        if (own.has(id)) return []
+        own.set(id, c.id)
+        return [{ ...c, id }]
+      })
+    this.#catalogs.set(backend, { ...reported, models: named(reported.models, names.models), loras: named(reported.loras, names.loras) })
+    this.#names.set(backend, names)
+  }
+
+  /** `request` with its model and LoRAs as `backend` names them. */
+  #inOwnIds(backend: string, request: GenerateRequest): GenerateRequest {
+    const names = this.#names.get(backend)
+    if (!names) return request
+    return {
+      ...request,
+      model: names.models.own.get(this.#now('model', request.model)) ?? request.model,
+      loras: request.loras.map((l) => ({ ...l, id: names.loras.own.get(this.#now('lora', l.id)) ?? l.id })),
+    }
+  }
+
+  /**
+   * The id recipes name a model or LoRA by now, for an id a recipe made before may name it by; undefined while no listed
+   * backend has it. When several backends had it under one id, it follows the backend chosen for it, else the first.
+   */
+  current(kind: 'model' | 'lora', id: string): string | undefined {
+    const names = this.#listed().flatMap((b) => this.#names.get(b)?.[kind === 'model' ? 'models' : 'loras'] ?? [])
+    if (names.some((n) => n.own.has(id))) return id
+    if (kind === 'model' && this.#renamed.has(id)) return this.#renamed.get(id)
+    return names.find((n) => n.current.has(id))?.current.get(id)
+  }
+
+  /**
+   * `recipe` named as recipes name its model and LoRAs now. A run takes its recipe when it is queued, or before a
+   * restart, so by the time it runs or keeps what it made, a file may have been hashed or an id brought up to date.
+   */
+  currentRecipe(recipe: Recipe): Recipe {
+    return renamedRecipe(recipe, (kind, id) => this.current(kind, id))
+  }
+
+  /** `id`'s id now, or `id` itself while no listed backend has it. */
+  #now(kind: 'model' | 'lora', id: string): string {
+    return this.current(kind, id) ?? id
+  }
+
+  /** Where models run as chosen under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  #rekey(): void {
+    const moved: Record<string, string> = {}
+    const kept: Record<string, string> = {}
+    for (const [id, backend] of Object.entries(this.#choices)) {
+      const now = this.#names.get(backend)?.models.current.get(id) ?? id
+      if (now === id) kept[id] = backend
+      else {
+        moved[now] = backend
+        this.#renamed.set(id, now)
+      }
+    }
+    if (!Object.keys(moved).length) return
+    // A choice already made under the new id stands.
+    this.#choices = { ...moved, ...kept }
+    this.#save(this.#choices).catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
   }
 
   /** A backend's library changed; `null` when it is gone. Every backend's shows in the 引擎与平台 place. */
@@ -498,6 +605,9 @@ export class Backends {
   /** The app's model library changed. */
   libraryModels(models: ModelEntry[]): void {
     this.#files = models
+    // A file found, hashed or gone changes what its models are named by.
+    for (const backend of this.#reportedCatalogs.keys()) this.#unify(backend)
+    this.#rekey()
     this.#emit()
   }
 
@@ -511,15 +621,15 @@ export class Backends {
    * its LoRAs and its VAE, and, of a platform, its model's id in the 模型库.
    */
   uses(job: Job): { files: string[]; ids: string[] } {
-    const backend = this.#placeOf(job.recipe.model)
+    const r = this.currentRecipe(job.recipe)
+    const backend = this.#placeOf(r.model)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (backend === undefined || !catalog) return { files: [], ids: [] }
-    const r = job.recipe
     const model = catalog.models.find((c) => c.id === r.model)
     const choices = [model, ...r.loras.map((l) => catalog.loras.find((c) => c.id === l.id)), catalog.vaes.find((c) => c.id === r.vae)]
     return {
       files: choices.flatMap((c) => (c?.file === undefined ? [] : [c.file])),
-      ids: catalog.cloud && model && model.file === undefined ? [cloudModelId(backend, model.id)] : [],
+      ids: catalog.cloud && model && model.file === undefined ? [model.id] : [],
     }
   }
 
@@ -560,12 +670,14 @@ export class Backends {
 
   /** The listed backends that offer `model`: the places it can be run, as a page offers them. */
   #offering(model: string): string[] {
-    return this.#listed().filter((id) => this.#catalogs.get(id)?.models.some((m) => m.id === model))
+    const now = this.#now('model', model)
+    return this.#listed().filter((id) => this.#catalogs.get(id)?.models.some((m) => m.id === now))
   }
 
-  /** The backend `model` runs on; see resolvePlace. */
+  /** The backend `model` runs on, under any id a recipe may name it by; see resolvePlace. */
   #placeOf(model: string): string | undefined {
-    return resolvePlace(this.#offering(model), this.#choices[model])
+    const now = this.#now('model', model)
+    return resolvePlace(this.#offering(now), this.#choices[now])
   }
 
   info(): BackendInfo {
@@ -575,7 +687,7 @@ export class Backends {
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
       return c.models.map((m) => {
-        const sha256 = m.file === undefined ? undefined : entryFor(this.#files, m.file)?.sha256
+        const sha256 = entryOf(m, this.#files)?.sha256
         const family = familyOf(m, this.#files)
         return {
           ...m,
@@ -636,17 +748,17 @@ export class Backends {
    * its recipe uses, hashed when the library has them. Undefined when that backend is not known or gone.
    */
   provenance(job: Job): Omit<Provenance, 'app'> | undefined {
-    const backend = this.#placeOf(job.recipe.model)
+    const r = this.currentRecipe(job.recipe)
+    const backend = this.#placeOf(r.model)
     const declared = this.#declared.find((d) => d.id === backend)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (!declared || !catalog) return undefined
     const used = (kind: Provenance['models'][number]['kind'], choices: Choice[], id: string): Provenance['models'] => {
       const choice = choices.find((c) => c.id === id)
       if (!choice) return []
-      const sha256 = choice.file === undefined ? undefined : entryFor(this.#files, choice.file)?.sha256
+      const sha256 = entryOf(choice, this.#files)?.sha256
       return [{ kind, id, name: choice.name, ...(sha256 ? { sha256 } : {}) }]
     }
-    const r = job.recipe
     // The adapter a request gets, as requestFor picks it: only a run with a layout input uses one.
     const adapter = job.inputs.some((i) => i.role === 'control') ? r.control.adapter || catalog.controls[0]?.id : undefined
     return {
@@ -672,7 +784,8 @@ export class Backends {
   ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
     const owner = this.#placeOf(job.recipe.model)
     const declared = this.#declared.find((d) => d.id === owner)
-    const request = requestFor(job, 0, this.#catalogOf(owner ?? this.#home), assetPath, join(this.#requests.root, 'run'))
+    const asked = requestFor(job, 0, this.#catalogOf(owner ?? this.#home), assetPath, join(this.#requests.root, 'run'))
+    const request = owner === undefined ? asked : this.#inOwnIds(owner, asked)
     const made = this.provenance(job)
     const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
     const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []
@@ -733,7 +846,8 @@ export class Backends {
   /** What `model` draws well and at most, as its catalog says. */
   #limits(model: string): EngineLimits {
     const catalog = this.#catalogs.get(this.#placeOf(model) ?? this.#home)
-    return engineLimits(catalog?.models.find((m) => m.id === model)?.limits)
+    const now = this.#now('model', model)
+    return engineLimits(catalog?.models.find((m) => m.id === now)?.limits)
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
@@ -754,7 +868,8 @@ export class Backends {
     masked = mask !== null,
   ): Promise<CheckResult & { runs?: string }> {
     const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
-    const blocker = redrawBlocker(catalog, recipe.model, masked)
+    const model = this.#now('model', recipe.model)
+    const blocker = redrawBlocker(catalog, model, masked)
     if (blocker) return { ok: false, reason: blocker }
     const bitmap = mask && 'data' in mask ? mask : null
     if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
@@ -778,7 +893,7 @@ export class Backends {
         n,
       })),
     )
-    const runs = this.#runs(backend, catalog.models.find((m) => m.id === recipe.model)?.name ?? recipe.model)
+    const runs = this.#runs(backend, catalog.models.find((m) => m.id === model)?.name ?? model)
     const refused = results.find(({ result }) => !result.ok)
     if (refused) return { ...refused.result, runs }
     // One redraw's calls all go to one model, which charges in one currency.
@@ -799,7 +914,7 @@ export class Backends {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') return { ok: false, reason: chosen }
     const { ready, model } = chosen
-    const request = taskRequest(call, ready.catalog, model, join(this.#requests.root, 'check'))
+    const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
   }
 
@@ -901,7 +1016,7 @@ export class Backends {
       const started = Date.now()
       let last = 0
       const request = taskRequest(
-        { ...call, ...(media ? { media } : {}), ...(references ? { references } : {}) },
+        { ...this.#currentCall(call), ...(media ? { media } : {}), ...(references ? { references } : {}) },
         ready.catalog,
         model,
         out,
@@ -949,7 +1064,8 @@ export class Backends {
    * can on a ready local backend, then on a ready cloud one. A string says why there is none:
    * what a backend able to do it lacks, that backends are still starting, or that none offers it.
    */
-  #choose(call: TaskCall): { ready: Ready; model: ModelChoice } | string {
+  #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
+    const call = this.#currentCall(asked)
     const verb = capabilityVerb(call.task)
     /** The first model of `backend` that can do the task, or model `id` when it can. */
     const able = (backend: string | undefined, id?: string) => {
@@ -986,13 +1102,19 @@ export class Backends {
     return `没有可用的后端能「${verb}」`
   }
 
+  /** `call` with its model and its recipe's named as recipes name them now (`currentRecipe`). */
+  #currentCall(call: TaskCall): TaskCall {
+    return { ...call, recipe: this.currentRecipe(call.recipe), ...(call.model ? { model: this.#now('model', call.model) } : {}) }
+  }
+
   /** The backend `model` runs on, ready to take a request; the reason, thrown, when there is none or it is not ready. */
   #ready(model: string): Ready {
     const place = this.#placeOf(model)
     if (place === undefined) throw new Error(this.#unplaced(model))
     const ready = this.#reach(place)
-    if (!ready.catalog.models.some((m) => m.id === model)) {
-      throw new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(model)}」`)
+    const now = this.#now('model', model)
+    if (!ready.catalog.models.some((m) => m.id === now)) {
+      throw new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(now)}」`)
     }
     return ready
   }
@@ -1062,9 +1184,10 @@ export class Backends {
     if (signal.aborted) throw signal.reason as Error
   }
 
-  async #generate(job: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
+  async #generate(asked: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
     const { signal } = hooks
-    const { backend, catalog, calls, credentials } = await this.#started(signal, job.recipe.model)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe.model)
+    const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {
@@ -1109,7 +1232,7 @@ export class Backends {
     progress: (progress: Progress) => void,
   ): Promise<Redrawn> {
     const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
-    const blocker = redrawBlocker(catalog, recipe.model, !!mask)
+    const blocker = redrawBlocker(catalog, this.#now('model', recipe.model), !!mask)
     if (blocker) throw new Error(blocker)
     const dir = await this.#folder(backend, 'edit')
     try {

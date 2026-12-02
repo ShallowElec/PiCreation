@@ -107,6 +107,7 @@ const backends: SessionBackends = {
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   newRecipe: () => params().recipe!,
+  current: () => undefined,
   provenance: () => undefined,
   used: () => undefined,
   pipeline: () => Promise.reject(new Error('no session test asks for a pipeline')),
@@ -991,5 +992,109 @@ describe('Session.fillRefs', () => {
     const id = create(params({ model: 'base' }))
     session.fillRefs(offering(true), downloaded)
     expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('base')
+  })
+})
+
+describe('Session.renameModels', () => {
+  const SDXL = `sha256:${'a'.repeat(64)}`
+  /** The ids recipes name models and LoRAs by now, for the ids a backend once gave them. */
+  const now = new Map([
+    ['model sdxl.safetensors', SDXL],
+    ['lora ink.safetensors', 'sha256:ink'],
+  ])
+  const renaming: SessionBackends = { ...backends, current: (kind, id) => now.get(`${kind} ${id}`) }
+  const made = `${'c'.repeat(64)}.png`
+
+  it('names each picture’s models by their ids now, in its recipe and its results, so it stays current, as no step to undo', async () => {
+    const { session, create } = await open(APP_NODE_TYPES, renaming)
+    const { recipe, ...rest } = params({ model: 'sdxl.safetensors', loras: [{ id: 'ink.safetensors', strength: 0.5 }] })
+    if (!recipe) throw new Error('no recipe')
+    const provenance = {
+      app: '0.1.0',
+      backend: { id: 'comfyui', plugin: 'comfyui', version: '1.0.0' },
+      models: [
+        { kind: 'model' as const, id: 'sdxl.safetensors', name: 'SDXL' },
+        { kind: 'lora' as const, id: 'ink.safetensors', name: 'Ink' },
+        { kind: 'vae' as const, id: 'clear', name: '清透' },
+      ],
+    }
+    const id = create({
+      ...rest,
+      recipe,
+      results: [{ asset: made, width: 96, height: 64, made: { recipe, inputs: [], seed: 7, provenance } }],
+    })
+    const history = session.history()
+    session.renameModels()
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.recipe).toMatchObject({ model: SDXL, loras: [{ id: 'sha256:ink', strength: 0.5 }] })
+    expect(p?.results[0]?.made?.recipe).toEqual(p?.recipe)
+    // The model it was made with is found by the recipe's id, to name it and its plugin when no backend offers it.
+    expect(p?.results[0]?.made?.provenance?.models.map((m) => m.id)).toEqual([SDXL, 'sha256:ink', 'clear'])
+    expect(freshness(session.bus.document, id)).toBe('fresh')
+    expect(session.history()).toEqual(history)
+  })
+
+  it('leaves an id no backend has as it was, so the picture shows the model it needs', async () => {
+    const { session, create } = await open(APP_NODE_TYPES, renaming)
+    const id = create(params({ model: 'gone.safetensors' }))
+    const before = session.bus.document
+    session.renameModels()
+    expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('gone.safetensors')
+    expect(session.bus.document).toBe(before)
+  })
+
+  it.each([
+    ['names by its id now a model', 'sdxl.safetensors', SDXL],
+    ['leaves as it was a model no backend has', 'gone.safetensors', 'gone.safetensors'],
+  ])('%s that an edit step and its output name, keeping the output current', async (_, model, renamed) => {
+    const field = { type: 'model', title: '模型', task: 'upscale' }
+    const steps = { ...stepsOf(), contribution: () => ({ name: '放大', settings: { model: field } }) as unknown as EditStepContribution }
+    const { session, create } = await open(APP_NODE_TYPES, { ...renaming, steps })
+    const { recipe, ...rest } = params()
+    if (!recipe) throw new Error('no recipe')
+    const call = { kind: PAID, version: 1, settings: { model } }
+    const id = create({
+      ...rest,
+      recipe,
+      results: [{ asset: made, width: 96, height: 64, made: { recipe, inputs: [], seed: 7 } }],
+      steps: [{ id: 's', on: true, ...call }],
+      outputs: { s: { asset: `${'d'.repeat(64)}.png`, width: 96, height: 64, made: { input: made, step: call } } },
+    })
+    session.renameModels()
+    const p = readImage(session.bus.document.nodes[id])!
+    expect(p.steps[0]?.settings['model']).toBe(renamed)
+    expect(p.outputs['s']?.made.step.settings['model']).toBe(renamed)
+    expect(stepChain(p).map((l) => l.fresh)).toEqual([true])
+  })
+
+  it('keeps a result current whose model’s id changed while it ran', async () => {
+    const OLD = 'path:/models/sdxl.safetensors'
+    const ids = new Map<string, string>()
+    let started!: () => void
+    const running = new Promise<void>((resolve) => (started = resolve))
+    let release!: () => void
+    const hashed = new Promise<void>((resolve) => (release = resolve))
+    const using: SessionBackends = {
+      ...backends,
+      current: (kind, id) => ids.get(`${kind} ${id}`),
+      runner: (assetPath) => ({
+        generate: async (job, hooks) => {
+          started()
+          await hashed
+          await backends.runner(assetPath).generate(job, hooks)
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using)
+    const id = create(params({ model: OLD, count: 1 }))
+    session.runs.start([id])
+    await running
+    ids.set(`model ${OLD}`, SDXL)
+    session.renameModels()
+    release()
+    await idle()
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.results[0]?.made?.recipe.model).toBe(SDXL)
+    expect(freshness(session.bus.document, id)).toBe('fresh')
   })
 })
