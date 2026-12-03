@@ -581,7 +581,12 @@ export class Machine {
 
   /** The mirror choice here changed: a connected worker follows it now, any other once connected. */
   async mirrorsChanged(): Promise<void> {
-    if (this.#client) await this.#mirror(this.#client)
+    try {
+      if (this.#client) await this.#mirror(this.#client)
+    } catch (error) {
+      // The choice here is saved all the same, and the next connection sends it.
+      if (!(error instanceof Unreachable)) throw error
+    }
   }
 
   /** Makes call `name` of the worker's while connected; refused, saying why, otherwise. */

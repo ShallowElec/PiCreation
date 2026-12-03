@@ -12,6 +12,7 @@ import type { KeyProtection, MachineInfo } from '../shared/calls/machines'
 import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
+import { Unreachable } from './client'
 import { Machine, type MachineDeps, type MachineRecord } from './machine'
 import { transportOf, type SshDeps } from './transport'
 
@@ -189,10 +190,17 @@ export class Machines {
     return true
   }
 
-  /** Drops the ended downloads of each connected machine from its list, as `clearDownloads` does here. */
+  /**
+   * Drops the ended downloads of each connected machine from its list, as `clearDownloads` does here. One that cannot
+   * be reached now keeps them, as one not connected does.
+   */
   async clearDownloads(): Promise<void> {
     if (!this.#on) return
-    await Promise.all([...this.#machines.values()].filter((m) => m.connected).map((m) => m.call('clearDownloads', [])))
+    const clear = (m: Machine) =>
+      m.call('clearDownloads', []).catch((error: unknown) => {
+        if (!(error instanceof Unreachable)) throw error
+      })
+    await Promise.all([...this.#machines.values()].filter((m) => m.connected).map(clear))
   }
 
   /** The mirror choice here changed: each connected machine's downloads follow it. */

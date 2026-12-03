@@ -928,6 +928,20 @@ it('has the worker’s downloads go through mirrors only while this machine’s 
   expect(await mirrors()).toBe('auto')
 })
 
+it.each([
+  ['a changed mirror choice', (c: Client) => c.machines.mirrorsChanged()],
+  ['clearing the ended downloads', (c: Client) => c.machines.clearDownloads()],
+])('takes %s as done here while a connected machine stops answering', async (_, act) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  c.mirrors = 'off'
+  // Cut before the client has heard the connection go: the call goes out, and fails to reach the worker.
+  relay.cut()
+  expect(c.machines.list().find((m) => m.id === machine.id)?.state.state).toBe('connected')
+  await expect(act(c)).resolves.toBeUndefined()
+})
+
 it('forgets a model the worker no longer lists once the machine connects again', async () => {
   relay = await startRelay(server.port)
   const c = await client('A')
