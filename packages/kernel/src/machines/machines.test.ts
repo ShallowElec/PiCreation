@@ -463,6 +463,25 @@ it('tells the worker of the cap again after its settings change while the machin
   }
 })
 
+it('sends the worker idle settings the person set while the first were still on their way', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  let release = () => {}
+  liar.hold['/rpc/idleSettings'] = new Promise<void>((resolve) => (release = resolve))
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c)
+    await vi.waitFor(() => expect(liar.calls).toContain('/rpc/idleSettings'), WAIT)
+    // Not connected yet, so nothing is sent from here; the connection must send what is set now.
+    await c.machines.settings(machine.id, { idleShutdown: true })
+    delete liar.hold['/rpc/idleSettings']
+    release()
+    await vi.waitFor(() => expect(liar.calls.filter((call) => call === '/rpc/idleSettings')).toHaveLength(2), WAIT)
+  } finally {
+    await liar.close()
+  }
+})
+
 it('keeps the session of a machine whose shutdown never happened once the connection is back, showing why', async () => {
   const c = await client('A')
   const liar = await lyingWorker([])
@@ -916,6 +935,8 @@ async function lyingWorker(outputs: unknown[]): Promise<{
   fetched: string[]
   /** The calls made to it, in order. */
   calls: string[]
+  /** A call answered only once its promise is settled. */
+  hold: Record<string, Promise<void>>
   answers: Record<string, unknown>
   send(type: string, data: unknown): void
   close(): Promise<void>
@@ -924,6 +945,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const fetched: string[] = []
   const calls: string[] = []
+  const hold: Record<string, Promise<void>> = {}
   const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
   const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
   const answers: Record<string, unknown> = {
@@ -951,7 +973,11 @@ async function lyingWorker(outputs: unknown[]): Promise<{
     req.resume()
     const url = req.url ?? ''
     if (url.startsWith('/rpc/')) calls.push(url)
-    if (url in answers) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers[url]))
+    if (url in answers) {
+      const answer = () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers[url]))
+      const held = hold[url]
+      return held ? void held.then(answer) : answer()
+    }
     if (url === '/events') {
       streams.add(res.writeHead(200, { 'content-type': 'text/event-stream' }))
       res.on('close', () => streams.delete(res))
@@ -976,6 +1002,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{
     url: `http://127.0.0.1:${(http.address() as { port: number }).port}`,
     fetched,
     calls,
+    hold,
     answers,
     send: (type, data) => {
       for (const res of streams) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)

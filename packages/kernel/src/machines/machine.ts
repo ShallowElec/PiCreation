@@ -795,7 +795,8 @@ export class Machine {
         this.#heardDownloads(state.downloads.downloads, state.downloads.net)
         await this.#mirror(client)
         this.#idle = checked(idleSchema.nullable(), state.idle ?? null)
-        await this.#idleSettings(client)
+        // Settings changed while one was on its way are not sent by `settings` (there is no client yet), so send again.
+        while (!(await this.#idleSettings(client))) continue
       }
       this.#client = client
       this.#set({ state: 'connected' })
@@ -1005,15 +1006,18 @@ export class Machine {
    * Tells the worker whether and when to shut the machine down once idle, as the person set it here. That undoes a
    * shutdown at the cap, so the cap is told again by the next `#capCheck` if the machine is still at it.
    */
-  async #idleSettings(client: WorkerClient): Promise<void> {
+  async #idleSettings(client: WorkerClient): Promise<boolean> {
     const settings = { shutdown: this.#record.idleShutdown === true, minutes: this.#record.idleMinutes ?? IDLE_MINUTES }
     try {
       await client.call('idleSettings', [settings])
       this.#capTold = false
+      // Whether they are still what the person set once the worker has them.
+      return settings.shutdown === (this.#record.idleShutdown === true) && settings.minutes === (this.#record.idleMinutes ?? IDLE_MINUTES)
     } catch (error) {
       // The machine still runs pictures; it is not shut down when idle, which its card shows, and the next connect tries again.
       if (!(error instanceof KernelError)) throw error
       this.#d.log(`machine ${this.id}: the worker refused the idle settings: ${error.message}`)
+      return true
     }
   }
 
