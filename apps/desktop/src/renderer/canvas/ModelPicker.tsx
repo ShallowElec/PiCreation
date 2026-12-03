@@ -51,18 +51,19 @@ function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceB
 }
 
 /**
- * Why a recipe of `model` cannot run now for where it runs: no backend chosen while several offer it, or the chosen
- * one cannot run it. Null when it can, and when no backend offers the model, which the recipe's readiness explains.
+ * Why a recipe of `model` cannot run now for where it runs: no backend chosen while several offer it, or only a billed
+ * one does (`resolvePlace`), or the chosen one cannot run it. Null when it can, and when no backend offers the model,
+ * which the recipe's readiness explains.
  */
 export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | null {
   if (!model || info.starting) return null
   const at = placeOf(info, model)
   if (at !== undefined) return placeBlocker(info, model, at)
-  return placesOf(info, model).length > 1 ? { reason: '请先选择在哪里运行', fix: 'choose' } : null
+  return placesOf(info, model).length ? { reason: '请先选择在哪里运行', fix: 'choose' } : null
 }
 
-/** Whether `model` asks where it runs before it is used: several backends offer it and none was chosen. */
-const asksWhere = (info: BackendInfo, model: string): boolean => placeOf(info, model) === undefined && placesOf(info, model).length > 1
+/** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */
+const asksWhere = (info: BackendInfo, model: string): boolean => placeOf(info, model) === undefined && placesOf(info, model).length > 0
 
 /** The name `backend` is shown by, and whether it is a platform over the network. */
 export function placeName(info: BackendInfo, backend: string): { name: string; cloud: boolean } {

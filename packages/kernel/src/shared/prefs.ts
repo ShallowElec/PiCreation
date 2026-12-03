@@ -32,6 +32,7 @@ export const preferencesSchema = z.object({
   }),
   keys: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
   pluginsNoticed: z.boolean(),
+  remoteMachines: z.boolean(),
 })
 
 /**
@@ -70,6 +71,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
     keys: {},
     pluginsNoticed: false,
+    remoteMachines: false,
   }
 }
 
