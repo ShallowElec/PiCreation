@@ -64,17 +64,21 @@ function workerPlugins(home: string): string {
  * Adds the worker on `port` as machine 测试机 and answers its id. The test reaches its worker directly, as a tunnel the
  * person keeps open would; adding over SSH needs a real host.
  */
-function addMachine(window: Page, port: number): Promise<string> {
-  return window.evaluate(async (url) => {
-    const machine = { name: '测试机', transport: { kind: 'direct', url, token: 'machines-e2e-token' }, billed: false }
-    const res = await fetch('/rpc/machinesAdd', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify([machine]),
-    })
-    if (!res.ok) throw new Error(await res.text())
-    return ((await res.json()) as { id: string }).id
-  }, `http://127.0.0.1:${port}`)
+function addMachine(window: Page, port: number, rate?: { amount: number; currency: string }): Promise<string> {
+  return window.evaluate(
+    async ({ url, rate }) => {
+      const transport = { kind: 'direct', url, token: 'machines-e2e-token' }
+      const machine = { name: '测试机', transport, billed: rate !== undefined, ...(rate ? { rate } : {}) }
+      const res = await fetch('/rpc/machinesAdd', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([machine]),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      return ((await res.json()) as { id: string }).id
+    },
+    { url: `http://127.0.0.1:${port}`, rate },
+  )
 }
 
 /** Turns remote machines on in 设置, as a person does, and goes back to the canvas. */
@@ -191,6 +195,41 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await expect(away).toContainText('连接中断，任务在远程继续')
     await expect(away).toContainText('测试机')
     await expect(away).toContainText('已重试')
+  } finally {
+    await app.close()
+    await stopWorker(worker)
+  }
+})
+
+test('a machine paid for by the time shows a pill beside ✦ with its cost and idle countdown, kept on from there, leading to its card', async () => {
+  const home = newHome()
+  const port = await freePort()
+  const worker = await startWorker(join(home, 'worker'), workerPlugins(home), port)
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    await turnOnMachines(window)
+    const machine = await addMachine(window, port, { amount: 6, currency: 'CNY' })
+    // With idle shutdown on the pill counts down, and quitting the app asks nothing: the worker shuts the machine down.
+    await window.evaluate(async (id) => {
+      const res = await fetch('/rpc/machineSettings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([id, { idleShutdown: true, idleMinutes: 15 }]),
+      })
+      if (!res.ok) throw new Error(await res.text())
+    }, machine)
+
+    const pill = window.locator('.billing-pill', { hasText: '测试机' })
+    await expect(pill).toContainText('¥0.')
+    await expect(pill).toContainText('15 分钟')
+    await pill.getByRole('button', { name: '保持开机 +15 分钟' }).click()
+    await expect(pill).toContainText('30 分钟')
+
+    await pill.locator('.billing-pill-main').click()
+    const card = window.getByRole('region', { name: '引擎与平台' }).locator('.machine-card', { hasText: '测试机' })
+    await expect(card).toBeInViewport()
+    await expect(card).toContainText('计费中')
   } finally {
     await app.close()
     await stopWorker(worker)

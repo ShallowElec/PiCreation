@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { Meter, SegmentedProgress, Sparkline } from './meters'
+import { Meter, Ring, SegmentedProgress, Sparkline } from './meters'
 
 const numbers = (html: string, pattern: RegExp) => [...html.matchAll(pattern)].map((m) => Number(m[1]))
 const fills = (html: string) => numbers(html, /width:([\d.]+)%/g)
@@ -84,4 +84,13 @@ it.each<[string, number[], number[]]>([
 ])('a sparkline draws %s', (_, values, heights) => {
   const d = /d="([^"]+)"/.exec(renderToStaticMarkup(<Sparkline values={values} />))?.[1] ?? ''
   expect([...d.matchAll(/[ML][\d.]+ ([\d.]+)/g)].map((m) => Number(m[1]))).toEqual(heights)
+})
+
+it.each([
+  ['a quarter of its whole', 15, 60, 0.25],
+  ['all of it once past its whole', 90, 60, 1],
+  ['none of it below nothing', -5, 60, 0],
+])('a ring fills %s', (_, value, max, share) => {
+  const [, filled, around] = renderToStaticMarkup(<Ring value={value} max={max} />).match(/stroke-dasharray="([\d.]+) ([\d.]+)"/) ?? []
+  expect(Number(filled) / Number(around)).toBeCloseTo(share, 2)
 })

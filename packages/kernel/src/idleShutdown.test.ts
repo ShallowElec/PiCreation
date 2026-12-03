@@ -87,6 +87,32 @@ it('shuts down right after the job running when the machine reached its cap', as
   expect(halts).toEqual([5 * MINUTE])
 })
 
+it('shuts down after the jobs when asked to with idle shutdown off, unless it is set again before', async () => {
+  const { idle, halts, job } = await idleAfter(15)
+  await idle.set({ shutdown: false, minutes: 15 })
+  const end = job()
+  idle.soon()
+  await idle.set({ shutdown: false, minutes: 15 })
+  end()
+  await vi.advanceTimersByTimeAsync(60 * MINUTE)
+  expect(halts).toEqual([])
+  idle.soon()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(halts).toEqual([60 * MINUTE])
+})
+
+it('waits the idle minutes again once the settings are set after the cap was reached, as when the cap was raised', async () => {
+  const { idle, halts, job } = await idleAfter(15)
+  const end = job()
+  idle.soon()
+  await idle.set({ shutdown: true, minutes: 15 })
+  end()
+  await vi.advanceTimersByTimeAsync(15 * MINUTE - 1)
+  expect(halts).toEqual([])
+  await vi.advanceTimersByTimeAsync(1)
+  expect(halts).toEqual([15 * MINUTE])
+})
+
 it('says why a shutdown failed and tries again each time its idle minutes pass', async () => {
   const { idle, halts } = await idleAfter(15, () => Promise.reject(new Error('Access denied')))
   await vi.advanceTimersByTimeAsync(15 * MINUTE)

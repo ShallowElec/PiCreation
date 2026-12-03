@@ -59,6 +59,8 @@ export interface OutsideSpend extends Spender {
   targets?: string[]
   /** About what it will cost; asked for only when the spend is weighed, as a run's estimate is. */
   estimate(): Promise<Cost[]>
+  /** What the estimate is made of, such as a machine's start and its idle wait, which a question lists in its place. */
+  parts?: { label: string; cost: Cost[] }[]
   /**
    * Does it, once approved, and answers what it cost, which the ledger records: undefined when that is not known, for
    * the estimate, and none when something else records it, as a run records its own engine calls.
@@ -352,7 +354,7 @@ export class SpendGate {
           rows: [
             ...(spent.length ? [{ label: '已花费', cost: sumCosts(spent) }] : []),
             ...(under.length ? [{ label: '进行中', cost: sumCosts(under) }] : []),
-            { label: `这次${verb}`, cost: sumCosts(adds) },
+            ...(request.kind === 'spend' && request.parts ? request.parts : [{ label: `这次${verb}`, cost: sumCosts(adds) }]),
           ],
           total: sumCosts([...spent, ...under, ...adds]),
         },

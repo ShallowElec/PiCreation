@@ -170,6 +170,16 @@ describe('SpendGate', () => {
     expect(queued).toEqual(['b', 'a'])
   })
 
+  it('lists the parts an outside spend past the budget is made of in place of one row', async () => {
+    const { spend, asked } = gate(project([], 0.5).session, 1)
+    const parts = [
+      { label: '连接（约 2 分钟）', cost: [yuan(0.2)] },
+      { label: '空闲等待（10 分钟）', cost: [yuan(1)] },
+    ]
+    await spend.run({ ...outside('user', 1.2, []), parts })
+    expect(asked[0]?.details).toEqual([{ type: 'costs', rows: [{ label: '已花费', cost: [yuan(0.5)] }, ...parts], total: [yuan(1.7)] }])
+  })
+
   it.each([
     ['declined', 'decline', '没有运行：没有同意这笔花费'],
     ['not answered in time', 'timeout', '没有运行：询问花费时没有人回答'],

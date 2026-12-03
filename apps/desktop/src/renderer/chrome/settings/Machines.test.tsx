@@ -134,3 +134,45 @@ it('keeps a list the kernel told while its own ask was under way', async () => {
   await shown.settle(() => answer({ keyProtection: 'keychain', machines: [MACHINE] }))
   expect(store.state.machines).toBe(told)
 })
+
+it('shows a billed machine’s session cost against its cap, how long it ran, and why its shutdown failed', async () => {
+  const billing: MachineInfo = {
+    ...MACHINE,
+    cap: { amount: 30, currency: 'CNY' },
+    session: { startedAt: 0, runSeconds: 0, standingSeconds: 3 * 3600, cost: { amount: 7.8, currency: 'CNY' } },
+    state: { state: 'lost', retries: 0, retryAt: 0 },
+    idle: { since: 0, shutdownAt: null, shutdown: { at: 0, failed: 'poweroff: Access denied' } },
+    budgetCounted: false,
+  }
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [billing] })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('¥7.80 / ¥30.00')
+  expect(shown.text()).toContain('3 小时')
+  expect(shown.text()).toContain('计费中')
+  expect(shown.text()).toContain('不计入项目预算')
+  expect(shown.text()).toContain('关机失败：poweroff: Access denied')
+})
+
+type Shown = ReturnType<typeof place>['shown']
+
+/** Types `text` into the card's field `label` and presses Enter. */
+const typeIn = (label: string, text: string) => async (shown: Shown) => {
+  await shown.type(label, text)
+  await shown.fire('keydown', label, { key: 'Enter' })
+}
+
+it.each<[string, (shown: Shown) => Promise<void>, object]>([
+  ['a rate typed', typeIn('每小时费用', '3.2'), { rate: { amount: 3.2, currency: 'CNY' } }],
+  ['the rate taken away, and with it the cap', typeIn('每小时费用', ''), { rate: null, cap: null }],
+  ['a cap typed, in the rate’s currency', typeIn('花费上限', '50'), { cap: { amount: 50, currency: 'CNY' } }],
+  ['idle shutdown turned on', (shown) => shown.click('空闲时关机'), { idleShutdown: true }],
+  ['five idle minutes more', (shown) => shown.click('多 5 分钟'), { idleMinutes: 20 }],
+])('saves %s on the card', async (_, change, saved) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  const settings = vi.spyOn(api, 'machineSettings').mockResolvedValue(undefined)
+  const { shown } = place()
+  await shown.settle()
+  await change(shown)
+  expect(settings).toHaveBeenCalledExactlyOnceWith(MACHINE.id, saved)
+})

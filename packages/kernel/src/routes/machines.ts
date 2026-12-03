@@ -19,5 +19,6 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machineUpload: (machine, model) => machineModels.upload(machine, model),
     machineSettings: (machine, changes) => machines.settings(machine, changes),
     machineKeep: (machine, minutes) => machines.keep(machine, minutes),
+    machineShutdown: (machine) => machines.shutdown(machine),
   }
 }

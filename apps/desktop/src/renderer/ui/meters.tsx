@@ -1,7 +1,7 @@
 /**
  * Amounts as bars: one value or the parts of a whole (Meter), a download in parts, each filling at its own pace
- * (SegmentedProgress), and a rate over time as a line (Sparkline). Figures come from separate looks and can run past
- * their whole, so every width is cut to fit.
+ * (SegmentedProgress), a rate over time as a line (Sparkline), and what is left of a span of time as a ring (Ring).
+ * Figures come from separate looks and can run past their whole, so every width is cut to fit.
  */
 import type { ReactNode } from 'react'
 import { StatusDot, type Tone } from './labels'
@@ -134,6 +134,30 @@ export function Sparkline({ values, width = 80, height = 22 }: { values: readonl
   return (
     <svg className="ui-sparkline" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
       <path d={d} />
+    </svg>
+  )
+}
+
+/**
+ * `value` out of `max` as a ring filled from the top clockwise, such as the minutes left before a machine shuts down.
+ * It shows a figure printed beside it, so screen readers skip it.
+ */
+export function Ring({ value, max, size = 26 }: { value: number; max: number; size?: number }) {
+  const r = size / 2 - 3
+  const around = 2 * Math.PI * r
+  const filled = max > 0 ? (clamp(value, max) / max) * around : 0
+  const c = size / 2
+  return (
+    <svg className="ui-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <circle className="ui-ring-track" cx={c} cy={c} r={r} />
+      <circle
+        className="ui-ring-fill"
+        cx={c}
+        cy={c}
+        r={r}
+        strokeDasharray={`${+filled.toFixed(2)} ${+around.toFixed(2)}`}
+        transform={`rotate(-90 ${c} ${c})`}
+      />
     </svg>
   )
 }

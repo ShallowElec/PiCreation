@@ -142,6 +142,12 @@ export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardw
 }
 
 /**
+ * Whether machine `m` goes on billing once the app is closed: paid for by the time, in a session, and with nothing to
+ * shut it down when idle, as its worker then does by itself.
+ */
+export const staysBilling = (m: MachineInfo): boolean => m.billed && m.session !== undefined && m.idleShutdown !== true
+
+/**
  * Where the app's SSH key and the workers' tokens are kept: the OS keychain the shell offers, or else the kernel's own
  * vault file, which anyone who can run programs as this user can read.
  */
@@ -273,6 +279,11 @@ export const machinesCalls = {
   ).returns(),
   /** Keeps machine `machine` on `minutes` longer than idle shutdown would: the billing pill's 「保持开机 +15 分钟」. */
   machineKeep: call('manage', machineId, minutes).returns(),
+  /**
+   * Shuts machine `machine` down as soon as no job runs or waits there, whether or not idle shutdown is on: what the
+   * person chooses on quitting the app while the machine would go on billing (`staysBilling`).
+   */
+  machineShutdown: call('manage', machineId).returns(),
   /**
    * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
    * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.

@@ -538,6 +538,10 @@ export class Machine {
           kind: 'spend',
           title: `连接「${name}」`,
           estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
+          parts: [
+            { label: `连接（约 ${STARTING_MINUTES} 分钟）`, cost: [costOf(rate, STARTING_MINUTES * 60)] },
+            { label: `空闲等待（${idleMinutes} 分钟）`, cost: [costOf(rate, idleMinutes * 60)] },
+          ],
           spend: async () => {
             // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
             if (asked === this.#stops) this.start(takeOver)
@@ -791,11 +795,14 @@ export class Machine {
         this.#heardDownloads(state.downloads.downloads, state.downloads.net)
         await this.#mirror(client)
         this.#idle = checked(idleSchema.nullable(), state.idle ?? null)
-        await this.#idleSettings(client)
+        // Settings changed while one was on its way are not sent by `settings` (there is no client yet), so send again.
+        while (!(await this.#idleSettings(client))) continue
       }
       this.#client = client
       this.#set({ state: 'connected' })
       this.#began()
+      // The idle settings just sent undid a shutdown at the cap the worker was told of in this session.
+      this.#capCheck()
       const update = this.#update
       if (update) void this.#prepare(update)
       await follow
@@ -995,15 +1002,22 @@ export class Machine {
     return this.#billing.end(at)
   }
 
-  /** Tells the worker whether and when to shut the machine down once idle, as the person set it here. */
-  async #idleSettings(client: WorkerClient): Promise<void> {
+  /**
+   * Tells the worker whether and when to shut the machine down once idle, as the person set it here. That undoes a
+   * shutdown at the cap, so the cap is told again by the next `#capCheck` if the machine is still at it.
+   */
+  async #idleSettings(client: WorkerClient): Promise<boolean> {
     const settings = { shutdown: this.#record.idleShutdown === true, minutes: this.#record.idleMinutes ?? IDLE_MINUTES }
     try {
       await client.call('idleSettings', [settings])
+      this.#capTold = false
+      // Whether they are still what the person set once the worker has them.
+      return settings.shutdown === (this.#record.idleShutdown === true) && settings.minutes === (this.#record.idleMinutes ?? IDLE_MINUTES)
     } catch (error) {
       // The machine still runs pictures; it is not shut down when idle, which its card shows, and the next connect tries again.
       if (!(error instanceof KernelError)) throw error
       this.#d.log(`machine ${this.id}: the worker refused the idle settings: ${error.message}`)
+      return true
     }
   }
 
@@ -1034,6 +1048,14 @@ export class Machine {
   /** Keeps the machine on `minutes` longer than idle shutdown would; refused while it is not connected. */
   async keep(minutes: number): Promise<void> {
     await this.call('idleKeep', [minutes])
+  }
+
+  /**
+   * Has the worker shut the machine down as soon as no job runs or waits there, idle shutdown on or not, as the person
+   * asks when quitting the app would leave it billing; refused while it is not connected.
+   */
+  async shutdown(): Promise<void> {
+    await this.call('idleShutdown', [])
   }
 
   /** Once the session reached its cap, a worker that shuts down when idle does so after its jobs; told once a session. */

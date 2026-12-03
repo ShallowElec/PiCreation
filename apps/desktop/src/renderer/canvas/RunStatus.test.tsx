@@ -102,6 +102,23 @@ it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run'
   expect(page.said()).not.toContain('改用 768×768')
 })
 
+it('takes the page to the cap of a machine whose cap refused the run, instead of asking the kernel to fix it', async () => {
+  const fix = vi.fn()
+  const store = storeWith(['view', 'edit', 'run', 'manage'])
+  const capped: RunState = {
+    node: 'n',
+    state: 'failed',
+    message: '机房 已到花费上限（¥30.00）',
+    fixes: [{ label: '提高上限', machine: 'm-aaaaaaaaaa' }],
+  }
+  const page = mount(
+    <RunStatus store={store} status={{ text: capped.message, bad: true }} run={capped} className="bar-status" onFix={fix} />,
+  )
+  await page.click('提高上限')
+  expect(fix).not.toHaveBeenCalled()
+  expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: 'm-aaaaaaaaaa.cap' })
+})
+
 const NOW = 1_000_000
 
 afterEach(() => {
