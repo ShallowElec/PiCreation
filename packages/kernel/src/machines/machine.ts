@@ -88,8 +88,10 @@ export interface MachineRecord
   /** The folder of the project that last ran something on it, which its standing time is charged to. */
   lastProject?: string
   /**
-   * The open session as last saved: at its start, at each increment charged and as the kernel stops, so the next start
-   * continues or ends it (`Machine`'s constructor) after a crash too, missing at most one increment.
+   * The open session as last saved: at its start, at each increment charged, as each run ends and as the kernel stops,
+   * so the next start continues or ends it (`Machine`'s constructor) after a crash too, missing at most one increment.
+   * A run still under way at a crash is not in it, so its time up to the crash is charged as standing time when the
+   * session continues; its GPU time counts once it ends, which makes that up only out of standing time charged later.
    */
   session?: SavedSession
 }
@@ -1388,10 +1390,13 @@ export class Machine {
       return billed && rate ? { ...made, cost: costOf(rate, gpuSeconds) } : made
     } finally {
       this.#billing.runEnded(gpuSeconds, this.#d.project())
-      if (this.#billing.project !== this.#record.lastProject) {
-        this.#record = { ...this.#record, ...(this.#billing.project === undefined ? {} : { lastProject: this.#billing.project }) }
-        this.#d.changed()
-      }
+      const { project } = this.#billing
+      const moved = project !== undefined && project !== this.#record.lastProject
+      if (moved) this.#record = { ...this.#record, lastProject: project }
+      // A kernel that crashes resumes the session as saved: without this run's GPU time, it would charge that time again
+      // as standing time.
+      if (this.#billing.snapshot()) this.#saveSession()
+      else if (moved) this.#d.changed()
       this.#capCheck()
       this.#d.shown()
     }
