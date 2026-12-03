@@ -931,6 +931,28 @@ it('cancels an upload from the downloads list, and sends none twice that is stil
   expect(await worker.dispatch('storeHas', [[model.sha256]], {})).toEqual([])
 })
 
+it('keeps a cancelled upload cancelled when progress arrives late, and sends the file again under a new id', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const file = join(c.folder, 'film15.safetensors')
+  const model = entry(15, {}, { path: file })
+  const on = c.machines.machine(machine.id)
+  let late: ((bytes: number) => void) | undefined
+  vi.spyOn(on, 'put').mockImplementation((_client, _sha256, _file, _size, signal, sent) => {
+    late = sent
+    return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('stopped'))))
+  })
+  const send = () => on.upload({ sha256: model.sha256 ?? '', file, size: model.size, name: 'Film 15' }, async () => undefined)
+  const id = send()
+  const state = () => downloadsOn(c, machine.id).find((d) => d.id === id)?.state
+  await c.machines.forward('cancelDownload', id)
+  await vi.waitFor(() => expect(state()).toBe('cancelled'), WAIT)
+  late?.(1)
+  expect(state()).toBe('cancelled')
+  expect(send()).not.toBe(id)
+})
+
 it('sends an upload that failed again once it is resumed', async () => {
   relay = await startRelay(server.port)
   const c = await client('A')

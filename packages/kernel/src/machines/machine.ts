@@ -680,7 +680,10 @@ export class Machine {
       this.#uploads.set(id, upload)
       this.#uploadsChanged(true)
       const started = performance.now()
+      // The read stream can still deliver a chunk after the upload ended; that must not bring a dead row back to running.
+      let over = false
       const sent = (bytes: number) => {
+        if (over) return
         const seconds = (performance.now() - started) / 1000
         // Over its first second it has not said how fast it goes, as the first bytes only fill buffers.
         const speed = seconds >= 1 ? bytes / seconds : this.uploadSpeed
@@ -688,6 +691,7 @@ export class Machine {
         this.#uploadsChanged(false)
       }
       const ended = (group: DownloadGroup) => {
+        over = true
         upload.group = group
         this.#uploadsChanged(true)
       }
