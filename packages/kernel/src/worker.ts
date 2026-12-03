@@ -152,8 +152,8 @@ export function workerRoutes({
   }
   return {
     async workerHello() {
-      const { bavail, bsize } = await statfs(dataDir)
-      return { protocol: WORKER_PROTOCOL, version, gpus: await gpu.devices(), free: bavail * bsize }
+      const { bavail, blocks, bsize } = await statfs(dataDir)
+      return { protocol: WORKER_PROTOCOL, version, gpus: await gpu.devices(), free: bavail * bsize, size: blocks * bsize }
     },
     workerClaim: (client, name, takeOver) => jobs.claim(client, name, takeOver),
     workerState: state,

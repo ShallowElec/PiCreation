@@ -107,6 +107,13 @@ export const SETTINGS = {
     synonyms: ['更新', '升级'],
     ...preference('autoUpdate'),
   },
+  remoteMachines: {
+    section: 'general',
+    label: '远程机器（试用）',
+    note: '在你自己的或租用的 Linux 机器上用它的显卡生成，在「引擎与平台」中添加；计费功能尚未完成，不会记录远程机器的花费。',
+    synonyms: ['远程', 'SSH', '服务器', '租用', 'GPU'],
+    ...preference('remoteMachines'),
+  },
   projects: {
     section: 'general',
     label: '新项目位置',

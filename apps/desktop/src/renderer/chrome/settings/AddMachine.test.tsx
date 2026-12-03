@@ -1,0 +1,175 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo, MachineInstallStep, MachineProbe } from '@picreation/kernel/shared/calls/machines'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
+import { Store } from '../../store'
+import { AddMachine, installOptions } from './AddMachine'
+
+// The page in a browser on the kernel's machine: the page's modules read the window and location at import.
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const FORM = { dataDir: '/workspace/picreation', rate: '', cap: '', currency: 'CNY', idleMinutes: 15 }
+const PLAIN = { dataDir: '/workspace/picreation', idleMinutes: 15 }
+
+it.each([
+  ['no rate: not billed', {}, PLAIN],
+  ['a rate: billed at it', { rate: '2.6' }, { ...PLAIN, rate: { amount: 2.6, currency: 'CNY' } }],
+  [
+    'a rate and a cap: both in the currency chosen',
+    { rate: '２.6', cap: '30', currency: 'USD' },
+    { ...PLAIN, rate: { amount: 2.6, currency: 'USD' }, cap: { amount: 30, currency: 'USD' } },
+  ],
+  ['a cap without a rate: none, as only a billed machine has one', { cap: '30' }, PLAIN],
+  ['a folder that is not absolute: nothing to install', { dataDir: 'picreation' }, null],
+  ['a rate that is no number: nothing to install', { rate: '两块' }, null],
+])('install options with %s', (_, patch, options) => {
+  expect(installOptions({ ...FORM, ...patch })).toEqual(options)
+})
+
+const TARGET = { host: 'gpu.example.com', port: 10309, user: 'root' }
+const COMMAND = 'ssh -p 10309 root@gpu.example.com'
+const DRAFT = 'm-bbbbbbbbbb'
+const KEYS = { draft: DRAFT, keys: [{ type: 'ED25519', fingerprint: 'SHA256:pinnedkey' }] }
+const PROBE: MachineProbe = {
+  arch: 'x86_64',
+  kernel: '5.15.0',
+  glibc: '2.35',
+  gpus: [{ name: 'RTX A6000', memoryMiB: 49140, driver: '550.54', computeCap: '8.6' }],
+  cuda: '12.4',
+  disks: [{ filesystem: 'overlay', mount: '/workspace', size: 500e9, free: 318e9, writable: true }],
+  python: null,
+  torch: null,
+  uv: null,
+  urls: [],
+  dataDir: '/workspace/picreation',
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+})
+afterEach(() => vi.useRealTimers())
+
+/** 添加机器 with the kernel's answers for a machine that is reached, whose keys are read and that is trusted and probed. */
+function adding() {
+  const calls = {
+    parse: vi.spyOn(api, 'machineParse').mockResolvedValue(TARGET),
+    scan: vi.spyOn(api, 'machineScan').mockResolvedValue(KEYS),
+    trust: vi.spyOn(api, 'machineTrust').mockResolvedValue(undefined),
+    probe: vi.spyOn(api, 'machineProbe').mockResolvedValue(PROBE),
+  }
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    llmSpent: [],
+    backend: { models: [], backends: [] },
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    components: [],
+    envs: [],
+    gpu: { devices: [] },
+    preferences: { remoteMachines: true },
+    principal: { scopes: ['manage'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const shown = mount(<AddMachine store={store} onDone={() => undefined} />)
+  /** Types `text` as the ssh command and waits past the pause after which the machine's keys are read. */
+  const command = async (text: string) => {
+    await shown.type('ssh -p 10309 root@主机', text)
+    await shown.settle(() => vi.advanceTimersByTime(600))
+  }
+  /** Trusts the machine `COMMAND` reaches, with `password`. */
+  const trust = async (password: string) => {
+    await command(COMMAND)
+    await shown.type('登录密码，不会保存', password)
+    await shown.click('指纹和服务商页面上的一致')
+    await shown.click('信任并连接')
+  }
+  return { shown, calls, command, trust }
+}
+
+it('keeps the host keys read when an edit of the command reaches the same machine', async () => {
+  const { shown, calls, command } = adding()
+  await command(COMMAND)
+  await command(`${COMMAND} `)
+  expect(shown.text()).toContain('SHA256:pinnedkey')
+  expect(calls.scan).toHaveBeenCalledOnce()
+})
+
+it('reads the host keys again from 重试 after a reading failed', async () => {
+  const { shown, calls, command } = adding()
+  calls.scan.mockRejectedValueOnce(new Error('连不上 gpu.example.com:10309'))
+  await command(COMMAND)
+  expect(shown.text()).toContain('连不上 gpu.example.com:10309')
+  await shown.click('重试')
+  expect(shown.text()).toContain('SHA256:pinnedkey')
+})
+
+it('sends the password to trust the machine once, and opens 检查 with the disks the machine has', async () => {
+  const { shown, calls, trust } = adding()
+  await trust('hunter2')
+  expect(calls.trust).toHaveBeenCalledExactlyOnceWith(DRAFT, 'hunter2')
+  expect(shown.text()).toContain('/workspace')
+  await shown.click('返回')
+  await shown.click('信任并连接')
+  expect(calls.trust).toHaveBeenLastCalledWith(DRAFT, undefined)
+})
+
+it('keeps the host keys read when going back from 检查 to 连接', async () => {
+  const { shown, calls, trust } = adding()
+  await trust('hunter2')
+  await shown.click('返回')
+  await shown.settle(() => vi.advanceTimersByTime(600))
+  expect(calls.scan).toHaveBeenCalledOnce()
+  expect(shown.text()).toContain('SHA256:pinnedkey')
+})
+
+it('shows a refused trust in the kernel’s words on 连接 and keeps 检查 closed', async () => {
+  const { shown, calls, trust } = adding()
+  calls.trust.mockRejectedValue(new Error('这台机器还不认识这台电脑的密钥，需要输入一次密码'))
+  await trust('')
+  expect(shown.text()).toContain('这台机器还不认识这台电脑的密钥，需要输入一次密码')
+  expect(calls.probe).not.toHaveBeenCalled()
+  expect(shown.said()).not.toContain('安装')
+})
+
+it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {
+  const heard = new Set<(part: MachineInstallStep) => void>()
+  vi.spyOn(api, 'on').mockImplementation(((channel: string, listener: (part: MachineInstallStep) => void) => {
+    if (channel !== 'machineInstall') return () => undefined
+    heard.add(listener)
+    return () => heard.delete(listener)
+  }) as typeof api.on)
+  let finish = (_: MachineInfo) => undefined as void
+  vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+  const { shown, trust } = adding()
+  await shown.type('比如：A6000 租用', '机房')
+  await trust('hunter2')
+  await shown.click('安装')
+  const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))
+  await tell({ step: 'node', state: 'done', seconds: 12 })
+  await tell({ step: 'bundle', state: 'running' })
+  expect(Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])).toBe(50)
+  expect(shown.text()).toContain('12 秒')
+  await shown.settle(() =>
+    finish({
+      id: DRAFT,
+      name: '机房',
+      transport: { kind: 'ssh', ...TARGET, dataDir: '/workspace/picreation' },
+      billed: false,
+      idleMinutes: 15,
+      state: { state: 'connected' },
+      engines: [],
+      models: 0,
+      gpus: [],
+    }),
+  )
+  expect(shown.text()).toContain('机房')
+  expect(shown.said()).toContain('完成')
+})

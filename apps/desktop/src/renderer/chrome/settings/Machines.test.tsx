@@ -1,0 +1,126 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo, MachineState, MachinesState } from '@picreation/kernel/shared/calls/machines'
+import { expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
+import { Store } from '../../store'
+import { Engines } from './Engine'
+import { machineLook } from './Machines'
+
+// The page in a browser on the kernel's machine: the page's modules read the window and location at import.
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const NOW = 1_000_000
+
+it.each<[MachineState, string, string]>([
+  [{ state: 'connecting' }, 'info', '正在连接'],
+  [{ state: 'connected' }, 'ok', '已连接'],
+  [{ state: 'disconnected' }, 'neutral', '已断开'],
+  [{ state: 'failed', reason: '主机密钥变了' }, 'danger', '连接失败'],
+  [{ state: 'in_use', by: '书房电脑' }, 'warn', '正在被 书房电脑 使用'],
+  [{ state: 'lost', retries: 0, retryAt: NOW + 1500 }, 'warn', '连接中断（下次 2 秒后）'],
+  [{ state: 'lost', retries: 3, retryAt: NOW + 8000 }, 'warn', '连接中断（重试 3 次，下次 8 秒后）'],
+  [{ state: 'lost', retries: 3, retryAt: NOW - 200 }, 'warn', '连接中断（重试 3 次，正在重连）'],
+])('a machine %j shows as %s 「%s」', (state, tone, label) => {
+  expect(machineLook(state, NOW)).toEqual({ tone, label })
+})
+
+const MACHINE: MachineInfo = {
+  id: 'm-aaaaaaaaaa',
+  name: '机房',
+  transport: { kind: 'ssh', host: 'gpu.example.com', port: 10309, user: 'root', dataDir: '/workspace/picreation' },
+  billed: true,
+  rate: { amount: 2.6, currency: 'CNY' },
+  state: { state: 'connected' },
+  engines: [{ id: 'fake@m-aaaaaaaaaa', name: '演示后端', ready: true }],
+  models: 14,
+  gpus: [{ index: 0, name: 'RTX A6000', totalBytes: 48 * 2 ** 30, usedBytes: 21 * 2 ** 30 }],
+  disk: { free: 318e9, size: 500e9 },
+}
+
+/** The 引擎与平台 place with remote machines turned on as `remoteMachines` says, and a backend of `MACHINE`'s. */
+function place(remoteMachines = true) {
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    llmSpent: [],
+    backend: {
+      models: [],
+      backends: [{ id: 'fake@m-aaaaaaaaaa', name: '演示后端（机房）', plugin: 'fake', machine: MACHINE.id, ready: true, offers: {} }],
+    },
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    components: [],
+    envs: [],
+    gpu: { devices: [] },
+    preferences: { remoteMachines },
+    principal: { scopes: ['view', 'edit', 'run', 'manage'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return { store, shown: mount(<Engines store={store} />) }
+}
+
+it('asks for the machines once and shows each with its engines, and a machine’s backends not as this machine’s engines', async () => {
+  const list = vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  const { shown } = place()
+  await shown.settle()
+  expect(list).toHaveBeenCalledOnce()
+  expect(shown.text()).toContain('机房')
+  expect(shown.text()).toContain('已连接')
+  expect(shown.text()).toContain('¥2.60/时')
+  expect(shown.text()).not.toContain('演示后端（机房）')
+  expect(shown.text()).not.toContain('密钥未放进系统钥匙串')
+})
+
+it('shows no machine while remote machines are off', async () => {
+  const list = vi.spyOn(api, 'machinesList').mockClear()
+  const { shown } = place(false)
+  await shown.settle()
+  expect(list).not.toHaveBeenCalled()
+  expect(shown.said()).not.toContain('添加机器')
+})
+
+it('warns on each card when the keys are not in the system keychain', async () => {
+  const state: MachinesState = { keyProtection: 'vault', machines: [MACHINE] }
+  vi.spyOn(api, 'machinesList').mockResolvedValue(state)
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('密钥未放进系统钥匙串')
+})
+
+it('removes a machine only once its card asked again', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  const removed = vi.spyOn(api, 'machinesRemove').mockResolvedValue(undefined)
+  const { shown } = place()
+  await shown.settle()
+  await shown.click('移除')
+  expect(removed).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('移除后，在这台机器上运行的任务会被取消')
+  await shown.click('移除')
+  expect(removed).toHaveBeenCalledExactlyOnceWith(MACHINE.id)
+})
+
+it('shows the list the kernel tells after its own ask was refused, not the refusal', async () => {
+  vi.spyOn(api, 'machinesList').mockRejectedValue(new Error('远程机器没有打开'))
+  const { store, shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('读不到远程机器：远程机器没有打开')
+  await shown.settle(() => store.set({ machines: { keyProtection: 'keychain', machines: [MACHINE] } }))
+  expect(shown.text()).not.toContain('读不到远程机器')
+  expect(shown.text()).toContain('机房')
+})
+
+it('keeps a list the kernel told while its own ask was under way', async () => {
+  let answer = (_: MachinesState) => undefined as void
+  vi.spyOn(api, 'machinesList').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+  const { store, shown } = place()
+  const told: MachinesState = { keyProtection: 'keychain', machines: [{ ...MACHINE, name: '新名字' }] }
+  await shown.settle(() => store.set({ machines: told }))
+  await shown.settle(() => answer({ keyProtection: 'keychain', machines: [MACHINE] }))
+  expect(store.state.machines).toBe(told)
+})

@@ -191,6 +191,7 @@ sleep 600 & wait
       downloadsChanged: () => undefined,
       name: 'A',
       enabled: () => true,
+      emit: () => undefined,
       log: () => undefined,
       retryMs: () => 50,
     })

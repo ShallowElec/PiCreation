@@ -1,0 +1,656 @@
+/**
+ * Adding a machine over SSH, in 引擎与平台: three screens side by side, each opening once the one before is done.
+ * 连接 reads the pasted ssh command as it is typed, shows the machine's host keys to compare, and trusts it with the
+ * password once; 检查 shows what the machine has and takes the data folder, the rate and the idle time; 安装 follows the
+ * worker's install until the machine is added. Each step's error shows on that step, in the kernel's words.
+ */
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { HostKeyInfo, MachineInfo, MachineInstallStep, MachineProbe, SshTarget } from '@picreation/kernel/shared/calls/machines'
+import { money } from '@picreation/kernel/shared/image'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { Choice } from '../../canvas/controls'
+import { Back, Check, Engine as EngineIcon, Folder, IconButton, Terminal } from '../../icons'
+import { useStore, type Store } from '../../store'
+import { Switch } from '../../ui/inputs'
+import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Meter, SegmentedProgress } from '../../ui/meters'
+import { bytes, typedAmount } from './primitives'
+
+type Step = 'connect' | 'check' | 'install' | 'done'
+const ORDER: Step[] = ['connect', 'check', 'install', 'done']
+
+/** How long a typed command waits for the next key before its machine's host keys are read. */
+const SCAN_AFTER_MS = 600
+
+/** The install's parts, in the order the kernel goes through them, with their names. */
+const PARTS: { step: MachineInstallStep['step']; name: string }[] = [
+  { step: 'node', name: '下载 Node' },
+  { step: 'bundle', name: '上传运行包' },
+  { step: 'start', name: '启动' },
+]
+
+const MiB = 2 ** 20
+
+/** What the person chose in 检查 for `machineInstall`. */
+type InstallOptions = Parameters<typeof api.machineInstall>[1]
+
+/** The parts of an install as the kernel last told each. */
+type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
+
+export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
+  const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
+  const [step, setStep] = useState<Step>('connect')
+  const [name, setName] = useState('')
+  const [target, setTarget] = useState<(SshTarget & { note?: string }) | null>(null)
+  const [scan, setScan] = useState<{ draft: string; keys: HostKeyInfo[] } | null>(null)
+  const [probe, setProbe] = useState<MachineProbe | null>(null)
+  const [added, setAdded] = useState<MachineInfo | null>(null)
+  const [installing, setInstalling] = useState<InstallOptions | null>(null)
+  const [installError, setInstallError] = useState<string | null>(null)
+  const [steps, setSteps] = useState<InstallSteps>({})
+  const reached = (s: Step) => ORDER.indexOf(step) >= ORDER.indexOf(s)
+  // Heard from the start, as the first part may be told before the install's card is drawn.
+  const draft = scan?.draft
+  useEffect(
+    () =>
+      api.on('machineInstall', (part) => {
+        if (part.draft === draft) setSteps((before) => ({ ...before, [part.step]: part }))
+      }),
+    [draft],
+  )
+
+  const install = (draft: string, options: InstallOptions) => {
+    setInstalling(options)
+    setInstallError(null)
+    setSteps({})
+    setStep('install')
+    api.machineInstall(draft, options).then(
+      (machine) => {
+        // The name typed after the host keys were read is the one the person means.
+        const wanted = name.trim()
+        if (wanted && wanted !== machine.name) void api.machinesRename(machine.id, wanted).catch(act.failed)
+        setAdded({ ...machine, name: wanted || machine.name })
+        setStep('done')
+      },
+      (error: unknown) => setInstallError(act.reason(error)),
+    )
+  }
+  return (
+    <section className="add-machine" aria-label="添加机器">
+      <header className="add-machine-head">
+        <IconButton label="返回引擎与平台" onClick={onDone}>
+          <Back />
+        </IconButton>
+        <h3>添加机器</h3>
+      </header>
+      <div className="add-machine-steps">
+        <Connect
+          open={step === 'connect'}
+          name={name}
+          setName={setName}
+          target={target}
+          setTarget={setTarget}
+          scan={scan}
+          setScan={setScan}
+          keychain={keyProtection === 'keychain'}
+          onCancel={onDone}
+          onTrusted={(found) => {
+            setProbe(found)
+            setStep('check')
+          }}
+        />
+        {reached('check') && scan && probe ? (
+          <Survey
+            open={step === 'check'}
+            draft={scan.draft}
+            probe={probe}
+            setProbe={setProbe}
+            onBack={() => setStep('connect')}
+            onInstall={(options) => install(scan.draft, options)}
+          />
+        ) : (
+          <Later n={2} title="检查" text="信任这台机器后，在这里看到它的显卡、磁盘和能连上的下载源，并选择数据文件夹。" />
+        )}
+        {reached('install') && scan && installing ? (
+          <Install
+            steps={steps}
+            added={added}
+            probe={probe}
+            error={installError}
+            onRetry={() => install(scan.draft, installing)}
+            onBack={() => setStep('check')}
+            onDone={onDone}
+          />
+        ) : (
+          <Later n={3} title="安装" text="在这台机器上下载 Node、上传运行包并启动，之后就能在上面生成图片。" />
+        )}
+      </div>
+    </section>
+  )
+}
+
+/** A step's card: its number and title, then what it holds. */
+function StepCard({ n, title, open, children }: { n: number; title: string; open: boolean; children: ReactNode }) {
+  return (
+    <Card className={open ? 'add-step open' : 'add-step'}>
+      <h4 className="add-step-title">
+        <span className="add-step-n">{n}</span>
+        {title}
+      </h4>
+      {children}
+    </Card>
+  )
+}
+
+/** A step not reached yet: what it will do. */
+const Later = ({ n, title, text }: { n: number; title: string; text: string }) => (
+  <StepCard n={n} title={title} open={false}>
+    <p className="quiet">{text}</p>
+  </StepCard>
+)
+
+/** An error the kernel gave, on the step it belongs to. */
+const Problem = ({ text }: { text: string | null }) => (text ? <p className="engine-problem bad">{text}</p> : null)
+
+/** A value read from what was typed or found, with its label above and a check once it is good. */
+const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+  <span className="add-field">
+    <span className="add-field-label">
+      {label}
+      <Check />
+    </span>
+    <span className="ui-mono">{children}</span>
+  </span>
+)
+
+function Connect({
+  open,
+  name,
+  setName,
+  target,
+  setTarget,
+  scan,
+  setScan,
+  keychain,
+  onCancel,
+  onTrusted,
+}: {
+  open: boolean
+  name: string
+  setName(name: string): void
+  target: (SshTarget & { note?: string }) | null
+  setTarget(target: (SshTarget & { note?: string }) | null): void
+  scan: { draft: string; keys: HostKeyInfo[] } | null
+  setScan(scan: { draft: string; keys: HostKeyInfo[] } | null): void
+  keychain: boolean
+  onCancel(): void
+  onTrusted(probe: MachineProbe): void
+}) {
+  const [command, setCommand] = useState('')
+  const [parseError, setParseError] = useState<string | null>(null)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [password, setPassword] = useState('')
+  const [same, setSame] = useState(false)
+  const [trusting, setTrusting] = useState(false)
+  const [trustError, setTrustError] = useState<string | null>(null)
+  // Only the answer to the latest command counts: an earlier one may come back after it.
+  const typed = useRef(0)
+  // The machine whose host keys are shown or being read, so an edit that reaches the same one keeps them; and the latest
+  // reading, as only its answer counts.
+  const scanned = useRef<string | null>(null)
+  const scanning = useRef(0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const scanKeys = (found: SshTarget) => {
+    const at = ++scanning.current
+    setScanError(null)
+    api.machineScan({ name: name.trim() || found.host, host: found.host, port: found.port, user: found.user }).then(
+      (keys) => at === scanning.current && setScan(keys),
+      (error: unknown) => at === scanning.current && setScanError(act.reason(error)),
+    )
+  }
+
+  /** Reads the host keys of the machine `found` names once typing has paused on it, unless they are those of the last one. */
+  const reach = (found: SshTarget | null) => {
+    const machine = found && `${found.user}@${found.host}:${found.port}`
+    if (machine !== null && machine === scanned.current) return
+    scanned.current = machine
+    scanning.current++
+    clearTimeout(timer.current)
+    setScan(null)
+    setSame(false)
+    setScanError(null)
+    if (found) timer.current = setTimeout(() => scanKeys(found), SCAN_AFTER_MS)
+  }
+
+  const read = (text: string) => {
+    setCommand(text)
+    const at = ++typed.current
+    if (!text.trim()) {
+      setTarget(null)
+      setParseError(null)
+      reach(null)
+      return
+    }
+    api.machineParse(text).then(
+      (found) => {
+        if (at !== typed.current) return
+        setTarget(found)
+        setParseError(null)
+        reach(found)
+      },
+      (error: unknown) => {
+        if (at !== typed.current) return
+        setTarget(null)
+        setParseError(act.reason(error))
+        reach(null)
+      },
+    )
+  }
+
+  const trust = () => {
+    if (!scan) return
+    setTrusting(true)
+    setTrustError(null)
+    api
+      .machineTrust(scan.draft, password || undefined)
+      .then(() => {
+        // Used once, as the key logs in from now on.
+        setPassword('')
+        return api.machineProbe(scan.draft)
+      })
+      .then(onTrusted, (error: unknown) => setTrustError(act.reason(error)))
+      .finally(() => setTrusting(false))
+  }
+
+  return (
+    <StepCard n={1} title="连接" open={open}>
+      <label className="add-input">
+        <span className="add-field-label">机器名称</span>
+        <input
+          value={name}
+          placeholder={target?.host ?? '比如：A6000 租用'}
+          maxLength={80}
+          disabled={!open}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label className="add-input">
+        <span className="add-field-label">粘贴连接命令</span>
+        <span className="add-input-box">
+          <Terminal />
+          <input
+            className="ui-mono"
+            value={command}
+            placeholder="ssh -p 10309 root@主机"
+            spellCheck={false}
+            autoComplete="off"
+            disabled={!open || trusting}
+            onChange={(e) => read(e.target.value)}
+          />
+        </span>
+      </label>
+      <Problem text={parseError} />
+      {target && (
+        <span className="add-fields">
+          <Field label="主机">{target.host}</Field>
+          <Field label="端口">{target.port}</Field>
+          <Field label="用户">{target.user}</Field>
+        </span>
+      )}
+      {target?.note && <p className="quiet">{target.note}</p>}
+      {target && (
+        <label className="add-input">
+          <span className="add-field-label">密码</span>
+          <span className="add-input-box">
+            <input
+              type="password"
+              value={password}
+              placeholder="登录密码，不会保存"
+              autoComplete="off"
+              disabled={!open}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <Chip>只用一次</Chip>
+          </span>
+        </label>
+      )}
+      {target && (
+        <div className="add-keys">
+          <span className="add-field-label">主机指纹</span>
+          {scan ? (
+            <span className="engine-chips">
+              {scan.keys.map((k) => (
+                <Chip key={k.fingerprint}>
+                  <span>{k.type}</span>
+                  <span className="ui-mono">{k.fingerprint}</span>
+                </Chip>
+              ))}
+            </span>
+          ) : scanError ? (
+            <div className="add-scan-failed">
+              <Problem text={scanError} />
+              <button className="link" disabled={!open} onClick={() => scanKeys(target)}>
+                重试
+              </button>
+            </div>
+          ) : (
+            <p className="quiet">正在读取主机指纹…</p>
+          )}
+        </div>
+      )}
+      <div className="add-keys">
+        <span className="add-field-label">之后的登录方式</span>
+        <span className="engine-chips">
+          <Chip>ed25519 密钥</Chip>
+          {keychain ? <Chip tone="ok">存在系统钥匙串</Chip> : <Chip tone="warn">密钥未放进系统钥匙串</Chip>}
+        </span>
+      </div>
+      {open && (
+        <>
+          <label className="add-confirm">
+            <Switch checked={same} label="指纹和服务商页面上的一致" disabled={!scan} onChange={setSame} />
+            指纹和服务商页面上的一致
+          </label>
+          <Problem text={trustError} />
+          <div className="add-actions">
+            <button className="pill primary" disabled={!scan || !same || trusting} onClick={trust}>
+              {trusting ? '正在连接…' : '信任并连接'}
+            </button>
+            <button className="pill" onClick={onCancel}>
+              取消
+            </button>
+          </div>
+        </>
+      )}
+    </StepCard>
+  )
+}
+
+/** A disk's mount, with the room it has left: the data folder goes on a writable one. */
+function Disk({ disk, chosen, onChoose }: { disk: MachineProbe['disks'][number]; chosen: boolean; onChoose(): void }) {
+  return (
+    <button className={chosen ? 'add-disk chosen' : 'add-disk'} disabled={!disk.writable} aria-pressed={chosen} onClick={onChoose}>
+      <span className="ui-mono">{disk.mount}</span>
+      <Meter
+        max={disk.size}
+        label={disk.writable ? '剩余' : '只读'}
+        valueText={`${bytes(disk.free)} / ${bytes(disk.size)}`}
+        segments={[{ value: disk.free, tone: disk.free < disk.size / 10 ? 'warn' : 'ok' }]}
+      />
+    </button>
+  )
+}
+
+/** Where a probe's source is, as its chip names it. */
+const hostName = (url: string) => {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+/** The folder the worker keeps everything in, on a disk: the one the kernel suggests or the person picked. */
+const folderOn = (mount: string) => `${mount.replace(/\/$/, '')}/picreation`
+
+/**
+ * What 检查's fields ask `machineInstall` for, or null while one of them cannot be taken: a folder that is not absolute,
+ * or an amount that is not a positive number. An empty amount is none; a cap belongs to a billed machine, so it needs a
+ * rate.
+ */
+export function installOptions(form: {
+  dataDir: string
+  rate: string
+  cap: string
+  currency: string
+  idleMinutes: number
+}): InstallOptions | null {
+  const rate = typedAmount(form.rate)
+  const cap = typedAmount(form.cap)
+  if (!form.dataDir.startsWith('/') || rate === undefined || cap === undefined) return null
+  const { dataDir, idleMinutes, currency } = form
+  if (rate === null) return { dataDir, idleMinutes }
+  return { dataDir, idleMinutes, rate: { amount: rate, currency }, ...(cap !== null && { cap: { amount: cap, currency } }) }
+}
+
+/** 检查: what the machine has, and where and at what rate its worker is installed. */
+function Survey({
+  open,
+  draft,
+  probe,
+  setProbe,
+  onBack,
+  onInstall,
+}: {
+  open: boolean
+  draft: string
+  probe: MachineProbe
+  setProbe(probe: MachineProbe): void
+  onBack(): void
+  onInstall(options: InstallOptions): void
+}) {
+  const [dataDir, setDataDir] = useState(probe.dataDir ?? '')
+  const [rate, setRate] = useState('')
+  const [currency, setCurrency] = useState('CNY')
+  const [cap, setCap] = useState('')
+  const [idle, setIdle] = useState(15)
+  const [error, setError] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const amount = typedAmount(rate)
+  const options = installOptions({ dataDir, rate, cap, currency, idleMinutes: idle })
+  const gpu = probe.gpus[0]
+
+  const again = () => {
+    setChecking(true)
+    setError(null)
+    api
+      .machineProbe(draft)
+      .then(setProbe, (e: unknown) => setError(act.reason(e)))
+      .finally(() => setChecking(false))
+  }
+
+  return (
+    <StepCard n={2} title="检查" open={open}>
+      <span className="add-fields">
+        <Field label="架构">{probe.arch}</Field>
+        <Field label="glibc">{probe.glibc ?? '未知'}</Field>
+        <Field label="系统内核">{probe.kernel}</Field>
+      </span>
+      {gpu ? (
+        <span className="engine-chips">
+          <Chip tone="ok" icon={<EngineIcon />}>
+            {gpu.name}
+          </Chip>
+          <Chip>{bytes(gpu.memoryMiB * MiB)}</Chip>
+          {probe.cuda && <Chip>CUDA {probe.cuda}</Chip>}
+          {probe.gpus.length > 1 && <Chip>共 {probe.gpus.length} 块显卡</Chip>}
+        </span>
+      ) : (
+        <Chip tone="warn">没有找到 NVIDIA 显卡</Chip>
+      )}
+      <div className="add-keys">
+        <span className="add-field-label">磁盘</span>
+        {probe.disks.map((d) => (
+          <Disk
+            key={d.mount}
+            disk={d}
+            chosen={dataDir.startsWith(folderOn(d.mount))}
+            onChoose={() => open && setDataDir(folderOn(d.mount))}
+          />
+        ))}
+      </div>
+      <div className="add-keys">
+        <span className="add-field-label">运行环境</span>
+        <span className="engine-chips">
+          <Chip icon={<StatusDot tone={probe.python ? 'ok' : 'neutral'} />}>Python {probe.python ?? '未安装'}</Chip>
+          <Chip icon={<StatusDot tone={probe.uv ? 'ok' : 'neutral'} />}>uv {probe.uv ?? '未安装'}</Chip>
+          <Chip icon={<StatusDot tone={probe.torch ? 'ok' : 'neutral'} />}>torch {probe.torch?.version ?? '未安装'}</Chip>
+        </span>
+      </div>
+      {probe.urls.length > 0 && (
+        <div className="add-keys">
+          <span className="add-field-label">下载源</span>
+          <span className="engine-chips">
+            {probe.urls.map((u) => (
+              <Chip key={u.url} icon={<StatusDot tone={u.reachable ? 'ok' : 'danger'} />}>
+                {hostName(u.url)}
+                {!u.reachable && <span>连不上</span>}
+              </Chip>
+            ))}
+          </span>
+        </div>
+      )}
+      <label className="add-input">
+        <span className="add-field-label">数据文件夹</span>
+        <span className="add-input-box">
+          <Folder />
+          <input className="ui-mono" value={dataDir} spellCheck={false} disabled={!open} onChange={(e) => setDataDir(e.target.value)} />
+        </span>
+      </label>
+      <div className="add-row">
+        <label className="add-input">
+          <span className="add-field-label">每小时费用，可不填</span>
+          <span className="add-input-box">
+            <input value={rate} inputMode="decimal" placeholder="不计费" disabled={!open} onChange={(e) => setRate(e.target.value)} />
+            <span className="quiet">/时</span>
+          </span>
+        </label>
+        <Choice value={currency} options={['CNY', 'USD'].map((c) => ({ value: c, label: c }))} onChange={setCurrency} />
+      </div>
+      {amount != null && (
+        <label className="add-input">
+          <span className="add-field-label">花费上限，可不填</span>
+          <input value={cap} inputMode="decimal" placeholder="不限" disabled={!open} onChange={(e) => setCap(e.target.value)} />
+        </label>
+      )}
+      <div className="add-row">
+        <span className="add-field-label">空闲关机</span>
+        <span className="add-stepper">
+          <IconButton label="少 5 分钟" small disabled={!open || idle <= 5} onClick={() => setIdle(idle - 5)}>
+            −
+          </IconButton>
+          <span className="ui-mono">{idle} 分钟</span>
+          <IconButton label="多 5 分钟" small disabled={!open || idle >= 240} onClick={() => setIdle(idle + 5)}>
+            +
+          </IconButton>
+        </span>
+      </div>
+      <Problem text={error} />
+      {open && (
+        <div className="add-actions">
+          <button className="pill primary" disabled={!options} onClick={() => options && onInstall(options)}>
+            安装
+          </button>
+          <button className="pill" disabled={checking} onClick={again}>
+            重新检查
+          </button>
+          <button className="pill" onClick={onBack}>
+            返回
+          </button>
+        </div>
+      )}
+    </StepCard>
+  )
+}
+
+/** 安装: each part as the kernel tells it, then the machine added; a failure offers to try again or go back to 检查. */
+function Install({
+  steps,
+  added,
+  probe,
+  error,
+  onRetry,
+  onBack,
+  onDone,
+}: {
+  steps: InstallSteps
+  added: MachineInfo | null
+  probe: MachineProbe | null
+  error: string | null
+  onRetry(): void
+  onBack(): void
+  onDone(): void
+}) {
+  const failed = error !== null || PARTS.some((p) => steps[p.step]?.state === 'failed')
+  const tone = (s: MachineInstallStep | undefined): Tone => (s?.state === 'failed' ? 'danger' : s?.state === 'done' ? 'ok' : 'info')
+  // The kernel tells when a part begins and ends, not how far it is: one under way shows half done.
+  const progress = (s: MachineInstallStep | undefined) => (s === undefined ? 0 : s.state === 'running' ? 0.5 : 1)
+  const parts = PARTS.map((p) => ({ key: p.step, size: 1, progress: progress(steps[p.step]), legend: p.name, tone: tone(steps[p.step]) }))
+  if (added)
+    return (
+      <StepCard n={3} title="安装" open>
+        <Card className="add-done">
+          <header className="engine-card-head">
+            <h4>
+              <Check />
+              {added.name}
+            </h4>
+            <Status tone="ok">完成</Status>
+          </header>
+          <span className="engine-stats">
+            {PARTS.map((p) => (
+              <Stat key={p.step} label={p.name} mono>
+                {seconds(steps[p.step]?.seconds)}
+              </Stat>
+            ))}
+          </span>
+          <span className="engine-chips">
+            {probe?.gpus[0] && <Chip icon={<EngineIcon />}>{probe.gpus[0].name}</Chip>}
+            {added.rate && <Chip tone="warn">{money(added.rate)}/时</Chip>}
+            {added.idleMinutes !== undefined && <Chip>空闲 {added.idleMinutes} 分钟关机</Chip>}
+          </span>
+          <p className="quiet">引擎在第一次用到时安装。</p>
+          <div className="add-actions">
+            <button className="pill primary" onClick={onDone}>
+              完成
+            </button>
+          </div>
+        </Card>
+      </StepCard>
+    )
+  return (
+    <StepCard n={3} title="安装" open>
+      <Status tone={failed ? 'danger' : 'info'}>{failed ? '安装失败' : '正在安装'}</Status>
+      <SegmentedProgress parts={parts} label="安装进度" />
+      {PARTS.map((p) => {
+        const s = steps[p.step]
+        return (
+          <div key={p.step} className="add-install-part">
+            <span className="add-field-label">
+              {s?.state === 'done' ? <Check /> : <StatusDot tone={s ? tone(s) : 'neutral'} />}
+              {p.name}
+            </span>
+            <span className="engine-stats">
+              {s?.size !== undefined && (
+                <Stat label="大小" mono>
+                  {bytes(s.size)}
+                </Stat>
+              )}
+              {s?.seconds !== undefined && (
+                <Stat label="用时" mono>
+                  {seconds(s.seconds)}
+                </Stat>
+              )}
+            </span>
+          </div>
+        )
+      })}
+      <Problem text={error} />
+      {error && (
+        <div className="add-actions">
+          <button className="pill primary" onClick={onRetry}>
+            重试
+          </button>
+          <button className="pill" onClick={onBack}>
+            返回
+          </button>
+        </div>
+      )}
+    </StepCard>
+  )
+}
+
+const seconds = (n: number | undefined) => (n === undefined ? '—' : `${Math.max(1, Math.round(n))} 秒`)

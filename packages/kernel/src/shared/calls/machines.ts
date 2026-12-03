@@ -3,6 +3,7 @@
  * refused while the preference `remoteMachines` is off.
  */
 import { z } from 'zod'
+import type { GpuState } from '../api'
 import { call, type CallTable } from '../rpc'
 
 /** A machine's id: `m-` and 10 base32 digits the kernel picks, so renaming a machine changes no place a recipe runs on. */
@@ -54,22 +55,47 @@ export type NewMachine = z.infer<typeof newMachineSchema>
 /**
  * Where the kernel is with a machine: reaching it, connected, connection lost and being tried again, disconnected by
  * the person, failed for a reason trying again would not mend, or working for another computer (`by`), which the person
- * may take it over from.
+ * may take it over from. A lost connection has been tried `retries` times since it went, and is tried next at
+ * `retryAt`, in ms since the epoch.
  */
 export type MachineState =
-  { state: 'connecting' | 'connected' | 'lost' | 'disconnected' } | { state: 'failed'; reason: string } | { state: 'in_use'; by: string }
+  | { state: 'connecting' | 'connected' | 'disconnected' }
+  | { state: 'lost'; retries: number; retryAt: number }
+  | { state: 'failed'; reason: string }
+  | { state: 'in_use'; by: string }
 
 /** A billed machine's limit, in money or in hours since it was started; RC billing stops it there. */
 const capSchema = z.union([money, z.strictObject({ hours: z.number().positive() })])
 
+/** A machine's hardware as its worker last told it, which pages show while it is not connected too. */
+export interface MachineHardware {
+  gpus?: GpuState['devices']
+  /** The disk of the worker's data folder, in bytes, as it was when the machine was last connected. */
+  disk?: { free: number; size: number }
+}
+
+/** A backend of a machine's worker, by its id here (`<backend>@<machine>`), with its name on the worker. */
+export interface MachineEngine {
+  id: string
+  name: string
+  /** Runs pictures now: the machine is connected and the backend ready there. */
+  ready: boolean
+  /** Why it is not ready on the worker, in words for the user. */
+  problem?: string
+}
+
 /** A machine as pages see it: its transport without the token. */
-export interface MachineInfo extends Omit<NewMachine, 'transport'> {
+export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardware {
   id: string
   transport: { kind: 'direct'; url: string } | ({ kind: 'ssh'; dataDir: string } & SshTarget)
   cap?: z.infer<typeof capSchema>
   /** Minutes without a job after which a billed machine is shut down. */
   idleMinutes?: number
   state: MachineState
+  /** Its worker's backends, as last heard. */
+  engines: MachineEngine[]
+  /** How many models its worker holds, as last heard. */
+  models: number
 }
 
 /**
@@ -77,6 +103,12 @@ export interface MachineInfo extends Omit<NewMachine, 'transport'> {
  * vault file, which anyone who can run programs as this user can read.
  */
 export type KeyProtection = 'keychain' | 'vault'
+
+/** The machines, as `machinesList` answers and the channel `machines` tells after any of them changed. */
+export interface MachinesState {
+  keyProtection: KeyProtection
+  machines: MachineInfo[]
+}
 
 /** A step of installing the worker on a machine being added, as `machineInstall` goes through them. */
 export interface MachineInstallStep {
@@ -135,7 +167,7 @@ const remoteFolder = z
   .regex(/^\/[^\0\n\r]*$/, 'not an absolute folder')
 
 export const machinesCalls = {
-  machinesList: call('manage').returns<{ keyProtection: KeyProtection; machines: MachineInfo[] }>(),
+  machinesList: call('manage').returns<MachinesState>(),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
   machinesAdd: call('manage', newMachineSchema).returns<MachineInfo>(),
   /** Disconnects from a machine and forgets it; the models chosen to run there run where the app finds them again. */

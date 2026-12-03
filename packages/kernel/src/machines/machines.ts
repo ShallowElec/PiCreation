@@ -8,7 +8,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
 import { writeAtomic } from '../project'
-import type { KeyProtection, MachineInfo } from '../shared/calls/machines'
+import type { KeyProtection, MachineInfo, MachinesState } from '../shared/calls/machines'
 import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
@@ -54,6 +54,8 @@ export interface MachinesDeps {
   name: string
   /** Whether the preference `remoteMachines` is on. */
   enabled(): boolean
+  /** Tells pages the machines after any of them changed: none while the preference is off. */
+  emit(state: MachinesState): void
   log(message: string): void
   retryMs?: (attempt: number) => number
 }
@@ -66,6 +68,8 @@ export class Machines {
   #saving: Promise<void> = Promise.resolve()
   /** The tokens as the vault has them, so a save that changed none of them does not write it. */
   #savedTokens = '{}'
+  /** Pages are told the machines once a change is done, not once per part of it. */
+  #telling = false
 
   constructor(deps: MachinesDeps) {
     this.#d = deps
@@ -78,9 +82,25 @@ export class Machines {
     this.#on = on
     if (!on) {
       await Promise.all([...this.#machines.values()].map((machine) => machine.hide('远程机器已关闭')))
+      this.#tell()
       return
     }
     for (const machine of await this.#load()) machine.start()
+    this.#tell()
+  }
+
+  /** Tells pages the machines as they are once the current change is done. */
+  #tell(): void {
+    if (this.#telling) return
+    this.#telling = true
+    queueMicrotask(() => {
+      this.#telling = false
+      this.#d.emit({ keyProtection: this.#d.keyProtection, machines: this.#on ? this.#infos() : [] })
+    })
+  }
+
+  #infos(): MachineInfo[] {
+    return [...this.#machines.values()].map((machine) => machine.info())
   }
 
   /** The machines, once read from their file, which this kernel's id is made in the first time. */
@@ -124,6 +144,7 @@ export class Machines {
       client: { id: this.#file?.client ?? '', name: this.#d.name },
       transport: (config) => transportOf(config, record.id, this.#d.ssh),
       changed: () => void this.#save(),
+      shown: () => this.#tell(),
       log: this.#d.log,
       retryMs: this.#d.retryMs ?? backoff,
     })
@@ -166,7 +187,7 @@ export class Machines {
 
   list(): MachineInfo[] {
     this.#enabled()
-    return [...this.#machines.values()].map((machine) => machine.info())
+    return this.#infos()
   }
 
   /** Machine `id`; refused while machines are off, or when there is none. */
@@ -236,11 +257,13 @@ export class Machines {
     const machine = this.#get(id)
     await machine.hide('远程机器已移除', true)
     this.#machines.delete(id)
+    this.#tell()
     await this.#save()
     await rm(this.#d.ssh.home.knownHosts(id), { force: true })
   }
 
   async rename(id: string, name: string): Promise<void> {
+    // Renaming declares the machine's backends again under the new name, which tells pages.
     this.#get(id).rename(name)
     await this.#save()
   }

@@ -13,6 +13,8 @@ export interface WorkerHello {
   gpus: GpuDevice[]
   /** Bytes free on the disk of the worker's data folder, where models, inputs and outputs go. */
   free: number
+  /** The size of that disk, in bytes. */
+  size: number
 }
 
 /**
