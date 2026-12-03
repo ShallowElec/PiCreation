@@ -7,8 +7,8 @@ import { Remote } from './Remote'
 import { Storage } from './Storage'
 
 /**
- * 通用: the app and its updates, where projects go, the kernel's port on this machine, remote access, and the features
- * still on trial. A page that may not manage sees only the app's version, as the others change the machine.
+ * 通用: the app and its updates, where projects go, the kernel's port on this machine, remote access, and remote
+ * machines. A page that may not manage sees only the app's version, as the others change the machine.
  */
 export function General({ store }: { store: Store }) {
   const manage = useStore(store, (s) => holds(s, 'manage'))
@@ -18,18 +18,18 @@ export function General({ store }: { store: Store }) {
       {manage && <Storage store={store} />}
       {manage && <LocalConnection />}
       {manage && <Remote />}
-      {manage && <Trials store={store} />}
+      {manage && <RemoteCompute store={store} />}
     </>
   )
 }
 
-/** Features that work but are not finished, each off until turned on here. */
-function Trials({ store }: { store: Store }) {
+/** Remote machines are on by default; the switch stays so a person who has none can hide them from the canvas and agent. */
+function RemoteCompute({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
   return (
-    <Group title="试用功能">
+    <Group title="远程算力">
       <Setting store={store} id="remoteMachines">
-        <Switch checked={preferences.remoteMachines} label="远程机器（试用）" onChange={(remoteMachines) => save({ remoteMachines })} />
+        <Switch checked={preferences.remoteMachines} label="远程机器" onChange={(remoteMachines) => save({ remoteMachines })} />
       </Setting>
     </Group>
   )
