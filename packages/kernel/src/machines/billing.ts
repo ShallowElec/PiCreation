@@ -49,7 +49,7 @@ export interface BillingDeps {
   log(message: string): void
 }
 
-interface Session {
+export interface Session {
   startedAt: number
   runSeconds: number
   /** The standing seconds charged so far. */
@@ -67,9 +67,15 @@ export class MachineBilling {
   /** The charge under way, which the next one waits for, so no standing second is charged twice. */
   #charging: Promise<void> = Promise.resolve()
 
-  constructor(deps: BillingDeps, project?: string) {
+  constructor(deps: BillingDeps, project?: string, session?: Session) {
     this.#d = deps
     this.#project = project
+    if (session) this.#session = { startedAt: session.startedAt, runSeconds: session.runSeconds, charged: session.charged }
+  }
+
+  /** The session as it is, to be continued by a billing made from it; null while none is open. */
+  snapshot(): Session | null {
+    return this.#session && { ...this.#session }
   }
 
   get project(): string | undefined {

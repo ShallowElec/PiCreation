@@ -133,6 +133,9 @@ interface Client {
   project: string | undefined
   weighed: Cost[][]
   refuse: boolean
+  /** Holds each answer of the spend gate until it settles, and how many it let through. */
+  hold: Promise<void> | undefined
+  approved: number
   /** The standing time charged, to which project. */
   charged: { project: string | undefined; title: string; cost: Cost[] }[]
   budget: Cost | null
@@ -204,8 +207,10 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
     approve: async (spend) => {
       made.weighed.push(await spend.estimate())
+      await made.hold
       if (made.refuse) throw new KernelError('refused', '没有连接：没有同意这笔花费')
       await spend.spend()
+      made.approved++
     },
     budget: () => made.budget,
     downloadsChanged: () => undefined,
@@ -240,6 +245,8 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     project: undefined,
     weighed: [],
     refuse: false,
+    hold: undefined,
+    approved: 0,
     charged: [],
     budget: null,
     async close() {
@@ -420,17 +427,120 @@ it('refuses a new run on a machine at its cap, offering to raise the cap on its 
   await expect(refused).rejects.toMatchObject({ fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: machine.id } }] })
 })
 
-it('ends the session and stops connecting once the machine its worker shut down at the cap goes', async () => {
+it('keeps trying to reach a machine its worker began to shut down once the connection goes, not calling it disconnected', async () => {
   relay = await startRelay(server.port)
   const c = await client('A')
   const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' }, idleShutdown: true })
   await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown).toBeDefined(), WAIT)
-  // Up until it is gone, as the shutdown may yet fail.
-  expect(c.machines.list()[0]?.session).toBeDefined()
   relay.cut()
-  await reaches(c, machine.id, 'disconnected')
-  expect(c.machines.list()[0]?.session).toBeUndefined()
-  await vi.waitFor(() => expect(c.charged).toEqual([expect.objectContaining({ title: '机房 空闲和准备' })]), WAIT)
+  await reaches(c, machine.id, 'lost')
+  expect(c.machines.list()[0]?.session).toBeDefined()
+})
+
+it('keeps the session of a machine whose shutdown never happened once the connection is back, showing why', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c)
+    await reaches(c, machine.id, 'connected')
+    const { startedAt } = c.machines.list()[0]?.session ?? {}
+    liar.send('idle', { since: 0, shutdownAt: 0, shutdown: { at: 1 } })
+    await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown?.at).toBe(1), WAIT)
+    relay.cut()
+    await reaches(c, machine.id, 'lost')
+    const state = liar.answers['/rpc/workerState'] as object
+    liar.answers['/rpc/workerState'] = { ...state, idle: { since: 0, shutdownAt: 2, shutdown: { at: 1, failed: 'Access denied' } } }
+    relay.restore()
+    await reaches(c, machine.id, 'connected')
+    expect(c.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+    expect(c.machines.list()[0]?.idle?.shutdown?.failed).toBe('Access denied')
+  } finally {
+    await liar.close()
+  }
+})
+
+it('does not connect a billed machine whose spend gate is answered after the preference was turned off', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  await billedMachine(first)
+  await first.close()
+  let on = false
+  const again = await client('A', first.folder, () => on)
+  let release = () => {}
+  again.hold = new Promise<void>((resolve) => (release = resolve))
+  on = true
+  await again.machines.sync()
+  const [machine] = again.machines.list()
+  const held = again.machines.machine(machine?.id ?? '')
+  await vi.waitFor(() => expect(again.weighed).toHaveLength(1), WAIT)
+  on = false
+  await again.machines.sync()
+  release()
+  await vi.waitFor(() => expect(again.approved).toBe(1), WAIT)
+  expect(held.info().state).toEqual({ state: 'disconnected' })
+})
+
+it('continues the session of a machine left on while the kernel was stopped, charging the gap to its project', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client('A')
+    const machine = await billedMachine(first)
+    await reaches(first, machine.id, 'connected')
+    const { startedAt } = first.machines.list()[0]?.session ?? {}
+    await first.close()
+    // The project that last ran something there, as a run on it would have noted.
+    const file = join(first.folder, 'machines.json')
+    const saved = JSON.parse(await readFile(file, 'utf8')) as { machines: object[] }
+    await writeFile(file, JSON.stringify({ ...saved, machines: saved.machines.map((m) => ({ ...m, lastProject: '/proj' })) }))
+    vi.setSystemTime(3 * HOUR)
+    const again = await client('A', first.folder)
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+    await reaches(again, machine.id, 'connected')
+    // ¥6 an hour for the 3 hours, as the machine stayed up the whole time.
+    await vi.waitFor(() => expect(again.charged).toEqual([expect.objectContaining({ project: '/proj' })]), WAIT)
+    expect(again.charged[0]?.cost[0]?.amount).toBeCloseTo(18, 1)
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+it('ends the session of a machine that started again while the kernel was stopped where it was last heard, and begins a new one', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client('A')
+    const machine = await billedMachine(first)
+    await reaches(first, machine.id, 'connected')
+    const { startedAt } = first.machines.list()[0]?.session ?? {}
+    vi.setSystemTime(HOUR / 4)
+    liar.send('idle', { since: 1, shutdownAt: null })
+    await vi.waitFor(() => expect(first.machines.list()[0]?.idle?.since).toBe(1), WAIT)
+    vi.setSystemTime(HOUR)
+    relay.cut()
+    await first.close()
+    const again = await client('A', first.folder)
+    // Kept while it is not known whether the machine ran on, as far as it was heard: ¥6 an hour for the 15 minutes.
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+    expect(again.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(1.5)
+    vi.setSystemTime(5 * HOUR)
+    const hello = liar.answers['/rpc/workerHello'] as object
+    liar.answers['/rpc/workerHello'] = { ...hello, bootedAt: 4 * HOUR, now: 5 * HOUR }
+    relay.restore()
+    await reaches(again, machine.id, 'connected')
+    expect(again.machines.list()[0]?.session?.startedAt).toBeGreaterThanOrEqual(5 * HOUR)
+    expect(again.charged.every((charge) => (charge.cost[0]?.amount ?? 0) < 0.01)).toBe(true)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
 })
 
 it('keeps the session of a machine its worker could not shut down', async () => {

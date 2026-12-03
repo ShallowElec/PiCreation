@@ -49,7 +49,7 @@ import {
 import { KernelError } from '../shared/rpc'
 import type { Spend } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
-import { checkCap, costOf, INCREMENT_MS, MachineBilling } from './billing'
+import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import type { Transport, WorkerUpdates } from './transport'
@@ -87,6 +87,14 @@ export interface MachineRecord
   upload?: number
   /** The folder of the project that last ran something on it, which its standing time is charged to. */
   lastProject?: string
+  /** The session open as the kernel stopped, which the next start continues or ends (`Machine`'s constructor). */
+  session?: SavedSession
+}
+
+/** A billing session as the kernel left it: what it had, when the machine was last known up, and which start it was of. */
+interface SavedSession extends BillingSession {
+  heardAt: number
+  bootedAt: number | null
 }
 
 /** Idle minutes a machine is added with, and assumed for one that has none. */
@@ -404,12 +412,18 @@ export class Machine {
   #offset = 0
   /** When the machine started, on the worker's clock, as its last hello told: a later start means it was down between. */
   #bootedAt: number | null = null
-  /** The worker began shutting its machine down over this connection, so the connection ending is the machine going down. */
-  #halting = false
+  /** How often the machine was stopped or hidden, which a connect waiting for the spend gate checks it was not since. */
+  #stops = 0
 
   constructor(record: MachineRecord, deps: MachineDeps) {
-    this.#record = record
+    const { session, ...kept } = record
+    this.#record = kept
     this.#d = deps
+    if (session) {
+      // Known up as far as it was heard; the machine's next hello tells whether it ran on since (`#hello`).
+      this.#heardAt = session.heardAt
+      this.#bootedAt = session.bootedAt
+    }
     this.#billing = new MachineBilling(
       {
         now: Date.now,
@@ -419,6 +433,7 @@ export class Machine {
         log: (message) => this.#d.log(`machine ${this.id}: ${message}`),
       },
       record.lastProject,
+      session,
     )
   }
 
@@ -438,6 +453,7 @@ export class Machine {
       logins: _logins,
       upload: _upload,
       lastProject: _project,
+      session: _saved,
       transport: t,
       ...shown
     } = this.#record
@@ -515,19 +531,27 @@ export class Machine {
   async connect(takeOver = false, client?: string): Promise<void> {
     const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
     if (!billed || !rate || this.#loop) return this.start(takeOver)
-    await this.#d.approve(
-      {
-        kind: 'spend',
-        title: `连接「${name}」`,
-        estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
-        spend: async () => {
-          this.start(takeOver)
-          // What the machine costs is charged as it runs (`billing.ts`), not here.
-          return []
+    const asked = this.#stops
+    try {
+      await this.#d.approve(
+        {
+          kind: 'spend',
+          title: `连接「${name}」`,
+          estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
+          spend: async () => {
+            // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
+            if (asked === this.#stops) this.start(takeOver)
+            // What the machine costs is charged as it runs (`billing.ts`), not here.
+            return []
+          },
         },
-      },
-      client,
-    )
+        client,
+      )
+    } catch (error) {
+      // A session the kernel left open ends where the machine was last known up, as it is not to be connected.
+      if (!this.#loop) await this.#endSession(this.#upTo())
+      throw error
+    }
   }
 
   /** Connects, and keeps the connection up until `stop`; with `takeOver`, also when another computer uses the worker. */
@@ -545,6 +569,7 @@ export class Machine {
    * if the connection went: a run waits for the machine to come back, and what it would have told the worker waits too.
    */
   async stop(state: MachineState = { state: 'disconnected' }): Promise<void> {
+    this.#stops++
     const upTo = this.#upTo()
     this.#loop?.abort(new Unreachable(problemOf(state)))
     this.#loop = null
@@ -559,7 +584,9 @@ export class Machine {
     this.#transport = null
     await transport?.close()
     this.#idle = null
-    await this.#endSession(upTo)
+    // The kernel stopping leaves the session open: the machine runs on without it (`close`).
+    if (this.#closing) clearInterval(this.#increments)
+    else await this.#endSession(upTo)
     this.#d.shown()
   }
 
@@ -569,6 +596,7 @@ export class Machine {
    * more: each ends saying `reason`. What the worker could not be told now waits with the machine for its next connection.
    */
   async hide(reason: string, forget = false): Promise<void> {
+    this.#stops++
     this.#gone = reason
     const client = this.#client
     const cancels = [...this.#following].map((job): Pending => ({ op: 'cancel', job }))
@@ -594,9 +622,16 @@ export class Machine {
     this.#heardDownloads([])
   }
 
-  /** Stops as the kernel stops: the runs on it that it picks up at the next start do not cancel their jobs. */
+  /**
+   * Stops as the kernel stops: the runs on it that it picks up at the next start do not cancel their jobs, and its
+   * session stays open, kept in the record. A machine left on goes on being billed by its provider, so the next start
+   * continues the session if it is the same boot, and ends it where the machine was last known up if not.
+   */
   async close(): Promise<void> {
     this.#closing = true
+    await this.#billing.settle()
+    const session = this.#billing.snapshot()
+    if (session) this.#record = { ...this.#record, session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } }
     await this.stop()
   }
 
@@ -671,11 +706,6 @@ export class Machine {
         attempt = 0
       } catch (error) {
         if (signal.aborted) return
-        // The connection went with the machine its worker was shutting down: the session ends, and so does connecting.
-        if (error instanceof Unreachable && this.#halting) {
-          if (this.#loop?.signal === signal) await this.stop()
-          return
-        }
         if (!(error instanceof Unreachable)) {
           const reason = error instanceof Error ? error.message : String(error)
           this.#d.log(`machine ${this.id}: ${reason}`)
@@ -704,7 +734,6 @@ export class Machine {
     }
     const { baseUrl, token } = await this.#transport.connect()
     const client = new WorkerClient(baseUrl, token, signal)
-    this.#halting = false
     const sent = Date.now()
     const hello = await client.call<WorkerHello>('workerHello', [])
     this.#hello(hello, sent)
@@ -913,9 +942,13 @@ export class Machine {
 
   /** A session begins once the worker is first reached after a connect, with its standing time charged as it goes. */
   #began(): void {
-    if (this.#billing.info()) return
+    // A session the kernel left open has no increments yet; `begin` leaves it as it is.
+    if (this.#increments !== undefined && this.#billing.info()) return
     this.#capTold = false
+    // One the kernel left open was up through the gap, which is standing time charged now.
+    const resumed = this.#billing.info() !== undefined
     this.#billing.begin()
+    if (resumed) void this.#billing.settle()
     this.#capCheck()
     this.#increments = setInterval(() => {
       void this.#billing.settle()
@@ -925,14 +958,8 @@ export class Machine {
     this.#d.shown()
   }
 
-  /**
-   * The worker's idle time changed. An attempt at shutting the machine down is told again with each later change, so
-   * only one of another time is new; the machine is going down until the attempt failed or something runs there again.
-   */
+  /** The worker's idle time changed. */
   #idleHeard(idle: IdleState): void {
-    const attempt = idle.shutdown
-    if (attempt && attempt.at !== this.#idle?.shutdown?.at) this.#halting = attempt.failed === undefined
-    else if (attempt?.failed !== undefined || idle.since === null) this.#halting = false
     this.#idle = idle
     this.#d.shown()
   }
