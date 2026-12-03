@@ -3,8 +3,8 @@
  * each can be taken out or put back. The description stays the only place they live, so an exported prompt reads as
  * any other tool would write it.
  */
-import type { Choice, ModelEntry } from '@picreation/plugin-api'
-import { entryFor } from './models'
+import type { Choice } from '@picreation/plugin-api'
+import { entryFor, type LibraryEntry } from './models'
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u
 
@@ -68,13 +68,13 @@ export function dropTriggers(prompt: string, words: readonly string[]): string {
 }
 
 /** The trigger words the library's card gives LoRA `id`, found through the file its backend runs it from. */
-export function loraTriggers(loras: readonly Choice[], library: ModelEntry[], id: string): string[] {
+export function loraTriggers(loras: readonly Choice[], library: LibraryEntry[], id: string): string[] {
   const file = loras.find((l) => l.id === id)?.file
   return (file === undefined ? undefined : entryFor(library, file)?.card.triggerWords) ?? []
 }
 
 /** Every trigger word of the LoRAs a recipe `uses`, once each, in their order. */
-export const recipeTriggers = (loras: readonly Choice[], library: ModelEntry[], uses: readonly { id: string }[]): string[] =>
+export const recipeTriggers = (loras: readonly Choice[], library: LibraryEntry[], uses: readonly { id: string }[]): string[] =>
   distinct(uses.flatMap((u) => loraTriggers(loras, library, u.id)))
 
 /**
@@ -83,7 +83,7 @@ export const recipeTriggers = (loras: readonly Choice[], library: ModelEntry[], 
  */
 export function droppedTriggers(
   loras: readonly Choice[],
-  library: ModelEntry[],
+  library: LibraryEntry[],
   before: readonly { id: string }[],
   after: readonly { id: string }[],
 ): string[] {

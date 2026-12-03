@@ -2,9 +2,8 @@
  * What the model sites say of one model in the library, under its name: the newer version its site has, with 更新;
  * for a model from no site, 从网站识别, which shows what a site found before anything is changed; and its page there.
  */
-import type { ModelUpdate } from '@picreation/kernel/shared/models'
+import type { LibraryEntry, ModelUpdate } from '@picreation/kernel/shared/models'
 import type { SiteOffer } from '@picreation/kernel/shared/sites'
-import type { ModelEntry } from '@picreation/plugin-api'
 import { useState } from 'react'
 import * as act from '../../actions'
 import { Status } from '../../ui/labels'
@@ -13,7 +12,7 @@ import { OfferFiles } from '../SitesFlyout'
 /** What the row shows below the links: a site being asked, the files to update from, what was found, or why not. */
 type Shown = 'asking' | { pick: SiteOffer } | { found: SiteOffer } | { problem: string } | null
 
-export function ModelSiteInfo({ model, update }: { model: ModelEntry; update?: ModelUpdate | undefined }) {
+export function ModelSiteInfo({ model, update }: { model: LibraryEntry; update?: ModelUpdate | undefined }) {
   const [shown, setShown] = useState<Shown>(null)
   const { source } = model
   const ask = <T,>(asked: Promise<T>, then: (answer: T) => Shown) => {

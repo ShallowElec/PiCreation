@@ -30,6 +30,7 @@ const backoff = (attempt: number) => Math.min(30_000, 1000 * 2 ** (attempt - 1))
 export interface MachinesDeps {
   file: string
   backends: MachineDeps['backends'] & Pick<Backends, 'pinPlaces'>
+  held: MachineDeps['held']
   /** This computer's name, which another computer that finds a machine in use reads. */
   name: string
   /** Whether the preference `remoteMachines` is on. */
@@ -77,6 +78,7 @@ export class Machines {
   #machine(record: MachineRecord): Machine {
     return new Machine(record, {
       backends: this.#d.backends,
+      held: this.#d.held,
       client: { id: this.#file?.client ?? '', name: this.#d.name },
       transport: transportOf,
       changed: () => void this.#save(),

@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { API_VERSION, type ModelEntry, type ModelRef } from '@picreation/plugin-api'
+import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger } from './ledger'
 import { Session } from './session'
 import { IMAGE, newPictureRecipe, readImage } from './shared/image'
-import type { FoundFolder } from './shared/models'
+import type { FoundFolder, LibraryEntry } from './shared/models'
 import { defaultSettings } from './shared/prefs'
 
 afterEach(() => {
@@ -256,7 +256,7 @@ it('classifies models by the families an enabled plugin declares', async () => {
     fakeBackend: true,
   })
   try {
-    const named = await new Promise<ModelEntry>((resolve) =>
+    const named = await new Promise<LibraryEntry>((resolve) =>
       kernel.on('models', ({ models }) => {
         const entry = models.find((m) => m.architecture === 'mochi')
         if (entry) resolve(entry)

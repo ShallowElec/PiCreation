@@ -21,7 +21,6 @@ import type {
   Made,
   MediaKind,
   ModelChoice,
-  ModelEntry,
   Output,
   Progress,
   RequestDescription,
@@ -30,7 +29,7 @@ import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe } from './shared/models'
+import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe, type LibraryEntry } from './shared/models'
 import { KernelError } from './shared/rpc'
 import type { Box, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
@@ -394,7 +393,7 @@ export class Backends {
   readonly #keyChecks = new Map<string, { of: string; check: KeyCheck }>()
   readonly #updates: (backend: string) => UpdatePolicy
   /** The app's model library, which tells the hash and family of a model whose file a backend names. */
-  #files: ModelEntry[] = []
+  #files: LibraryEntry[] = []
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
@@ -656,7 +655,7 @@ export class Backends {
   }
 
   /** The app's model library changed. */
-  libraryModels(models: ModelEntry[]): void {
+  libraryModels(models: LibraryEntry[]): void {
     this.#files = models
     // A file found, hashed or gone changes what its models are named by.
     for (const backend of this.#reportedCatalogs.keys()) this.#unify(backend)

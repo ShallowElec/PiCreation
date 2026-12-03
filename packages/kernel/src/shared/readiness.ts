@@ -3,9 +3,9 @@
  * backend made it when that plugin is not installed, turned off or not running. Each need says what gets it, so a
  * picture brought in from elsewhere says what it takes instead of failing when it runs.
  */
-import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
+import type { ModelRef } from '@picreation/plugin-api'
 import type { PluginInfo } from './api'
-import { refHash } from './models'
+import { refHash, type LibraryEntry } from './models'
 import { applyRefs, libraryFile, resolveRefs } from './refs'
 import type { Offering, Provenance, Recipe } from './image'
 
@@ -55,7 +55,7 @@ function pluginNeed(id: string, plugins: readonly PluginState[]): PluginNeed | '
 export function readiness(
   recipe: Recipe,
   info: Offering,
-  models: ModelEntry[],
+  models: LibraryEntry[],
   plugins: readonly PluginState[],
   made?: Provenance,
 ): Readiness {

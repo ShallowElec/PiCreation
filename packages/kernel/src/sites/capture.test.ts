@@ -3,9 +3,10 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
+import { API_VERSION } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from '../kernel'
+import type { LibraryEntry } from '../shared/models'
 
 const SITE = 'https://cap.example'
 // The title in the address is not the model's folder, its id is.
@@ -85,8 +86,8 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const listed = (found: (m: ModelEntry) => boolean) =>
-  new Promise<ModelEntry>((resolve) =>
+const listed = (found: (m: LibraryEntry) => boolean) =>
+  new Promise<LibraryEntry>((resolve) =>
     kernel.on('models', ({ models }) => {
       const entry = models.find(found)
       if (entry) resolve(entry)

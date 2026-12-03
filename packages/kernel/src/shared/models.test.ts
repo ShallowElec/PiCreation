@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ModelEntry } from '@picreation/plugin-api'
-import { autoV2, entryFor } from './models'
+import type { Choice, ModelEntry } from '@picreation/plugin-api'
+import { autoV2, entryFor, entryOf, type LibraryEntry } from './models'
 
 const entry = (path: string, copies: string[] = []): ModelEntry => ({
   id: `path:${path}`,
@@ -24,6 +24,25 @@ describe('entryFor', () => {
     ['no file it lists', '/elsewhere/a.safetensors', undefined],
   ])('finds an entry by %s', (_, file, path) => {
     expect(entryFor(models, file)?.path).toBe(path)
+  })
+})
+
+describe('entryOf', () => {
+  const [a, b, remote] = ['a', 'b', 'c'].map((c) => c.repeat(64))
+  const models: LibraryEntry[] = [
+    { ...entry('/models/a.safetensors'), id: `sha256:${a}`, sha256: a },
+    { ...entry('/models/b.safetensors'), id: `sha256:${b}`, sha256: b },
+    { ...entry(''), path: undefined, id: `sha256:${remote}`, sha256: remote, machines: { 'm-a': { present: true, checkedAt: 0 } } },
+  ]
+
+  it.each<[string, Omit<Choice, 'id' | 'name'>, string | undefined]>([
+    ['its SHA-256 over the path it names', { sha256: b, file: '/models/a.safetensors' }, b],
+    ['a SHA-256 only a remote machine holds', { sha256: remote }, remote],
+    ['the path it names when no entry has its SHA-256', { sha256: 'd'.repeat(64), file: '/models/a.safetensors' }, a],
+    ['the path it names over its file name', { file: '/models/a.safetensors', fileName: 'b.safetensors' }, a],
+    ['its file name when it names no path', { fileName: 'b.safetensors' }, b],
+  ])('takes %s', (_, choice, sha256) => {
+    expect(entryOf({ id: 'x', name: 'x', ...choice }, models)?.sha256).toBe(sha256)
   })
 })
 

@@ -90,7 +90,6 @@ export type LibraryMethod = Exclude<keyof Library, 'state' | 'onChange'>
 export interface BackendModel extends ModelChoice {
   backend: string
   capabilities: Capability[]
-  sha256?: string
 }
 
 /** What a backend offers to go with its models. */

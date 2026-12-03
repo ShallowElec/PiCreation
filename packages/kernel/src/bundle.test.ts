@@ -409,6 +409,18 @@ describe('the models a bundle names', () => {
     expect(needed.map((m) => hasModel(m, info, []))).toEqual([false, true])
   })
 
+  it.each([
+    ['a model', 'remote-model'],
+    ['a LoRA', 'ink'],
+  ])('counts %s that only a remote machine’s backend offers as not there', (_, ref) => {
+    const remote: BackendInfo = {
+      models: [{ id: 'remote-model', name: 'remote', tiers: [], backend: 'comfy@m-a', capabilities: [] }],
+      runsOn: {},
+      backends: [{ id: 'comfy@m-a', name: 'ComfyUI（机房）', plugin: 'acme.comfy', ready: true, offers, machine: 'm-a' }],
+    }
+    expect(hasModel({ ref }, remote, [])).toBe(false)
+  })
+
   it('counts a model as there when the library holds another format of it that the bundle lists', () => {
     const folder: ModelEntry = { ...entry, id: `sha256:${'f'.repeat(64)}`, sha256: 'f'.repeat(64), path: '/models/flux', format: 'folder' }
     const needed = { ref: `sha256:${'a'.repeat(64)}`, sha256: 'a'.repeat(64), alternates: [folder.id] }
