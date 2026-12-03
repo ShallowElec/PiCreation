@@ -81,18 +81,6 @@ function addMachine(window: Page, port: number, rate?: { amount: number; currenc
   )
 }
 
-/** Turns remote machines on in 设置, as a person does, and goes back to the canvas. */
-async function turnOnMachines(window: Page) {
-  await window.getByRole('button', { name: '菜单' }).click()
-  await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
-  const toggle = window.getByRole('switch', { name: '远程机器（试用）' })
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-checked', 'true')
-  await window.keyboard.press('Escape')
-  // The canvas takes no double-click until 设置 has slid away.
-  await expect(window.locator('.place')).toHaveCount(0)
-}
-
 /** Opens 引擎与平台 from the ✦ row, which stays unfolded after coming back from a place, and returns the place. */
 async function engines(window: Page) {
   const menu = window.getByRole('button', { name: '菜单' })
@@ -109,7 +97,6 @@ test('a machine added with remote machines on shows connected with its engine, l
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    await turnOnMachines(window)
     const place = await engines(window)
     await expect(place.getByRole('button', { name: '添加机器' })).toBeVisible()
     await addMachine(window, port)
@@ -133,7 +120,6 @@ test('adding a machine reads a pasted ssh command into its host, port and user',
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await turnOnMachines(window)
     const place = await engines(window)
     await place.getByRole('button', { name: '添加机器' }).click()
     const adding = window.getByRole('region', { name: '添加机器' })
@@ -158,12 +144,9 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    await turnOnMachines(window)
+    // The machine is added from the page, which must have loaded first.
+    await window.locator('.canvas').waitFor()
     const machine = await addMachine(window, port)
-    // The ✦ row stays unfolded after 设置, and a click on the canvas first folds it.
-    const menu = window.getByRole('button', { name: '菜单' })
-    await menu.click()
-    await expect(menu).toHaveAttribute('aria-expanded', 'false')
     await draftAt(window, [0.5, 0.4])
     const bar = window.locator('.bar')
     await bar.locator('.chip', { hasText: '运行于' }).click()
@@ -208,7 +191,7 @@ test('a machine paid for by the time shows a pill beside ✦ with its cost and i
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    await turnOnMachines(window)
+    await window.locator('.canvas').waitFor()
     const machine = await addMachine(window, port, { amount: 6, currency: 'CNY' })
     // With idle shutdown on the pill counts down, and quitting the app asks nothing: the worker shuts the machine down.
     await window.evaluate(async (id) => {

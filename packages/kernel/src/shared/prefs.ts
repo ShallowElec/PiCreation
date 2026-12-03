@@ -71,7 +71,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     agent: { provider: null, model: null, effort: 'medium', turnCap: { amount: 1, currency: 'USD' } },
     keys: {},
     pluginsNoticed: false,
-    remoteMachines: false,
+    remoteMachines: true,
   }
 }
 

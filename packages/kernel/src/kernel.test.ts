@@ -196,6 +196,26 @@ it('keeps the agent preferences saved, and refuses a prompt while no provider is
   }
 })
 
+it.each([
+  ['offers remote machines when the person never chose', {}, true],
+  ['keeps remote machines off when the person turned them off', { remoteMachines: false }, false],
+])('%s', async (_, preferences, offered) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await mkdir(join(dir, 'data'), { recursive: true })
+  await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ preferences }))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const listed = await kernel.machinesList().then(
+      () => true,
+      () => false,
+    )
+    expect(listed).toBe(offered)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
