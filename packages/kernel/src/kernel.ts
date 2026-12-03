@@ -21,6 +21,7 @@ import { codec } from './codec'
 import { Components } from './components'
 import { Contributions } from './contributions'
 import { Downloads } from './downloads'
+import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
@@ -96,13 +97,13 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
+import { workerDispatch, workerRoutes } from './worker'
+import { workerCalls } from './shared/calls/worker'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
-export interface KernelOptions {
+interface CommonOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
   dataDir: string
-  /** Where new projects go until the user picks another folder. */
-  projectsDir: string
   /** The plugins that come with the app: they can be turned off but not removed. */
   builtInPlugins?: string
   /** More folders of plugins, such as ones being developed. */
@@ -151,8 +152,27 @@ export interface KernelOptions {
   mcpLaunch?: () => McpLaunch
 }
 
+export type KernelOptions = CommonOptions &
+  (
+    | {
+        /** Where new projects go until the user picks another folder. */
+        projectsDir: string
+        worker?: false
+      }
+    | {
+        /**
+         * Runs as a worker (see `worker.ts`): no project is opened, only the calls `workerDispatch` lets through are
+         * answered, the requests' folders are kept under `<data>/requests`, and `files` is its store.
+         */
+        worker: true
+        projectsDir?: never
+      }
+  )
+
 export interface Kernel extends Api {
   readonly version: string
+  /** A worker's file store, `<data>/store`; null for a kernel that is not a worker, which `serve` gives no files routes. */
+  readonly files: FileStore | null
   /** Answers a call that came over HTTP, by name, with its arguments as they arrived; the calls above go through it too. */
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
@@ -216,7 +236,8 @@ const FAKE_PLUGIN = 'picreation.fake-backend'
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version } = options
-  const workspace = new Workspace(options.projectsDir, join(dataDir, 'prefs.json'))
+  // A worker opens no project, so it never makes this folder.
+  const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const emit = <C extends Channel>(channel: C, payload: Events[C]) => {
@@ -224,7 +245,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   let session: Session | null = null
-  const requests = await RequestFolders.create()
+  // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
+  const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
+  const files = options.worker ? new FileStore(join(dataDir, 'store')) : null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
@@ -683,6 +706,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...viewRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
+  const answer = files
+    ? workerDispatch(bindCalls(workerCalls, workerRoutes({ version, dataDir, gpu, files })).dispatch, dispatch)
+    : dispatch
   const admin = bindCalls(
     ADMIN_CALLS,
     adminRoutes(parts, async () => session?.project.saved(), options.mcpLaunch),
@@ -697,7 +723,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return () => set.delete(listener)
     },
     ...calls,
-    dispatch,
+    files,
+    dispatch: answer,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
     connect: (client, principal) => clients.connect(client, principal),
@@ -759,17 +786,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { runsOn, projects: folder, lastProject: last } = prefs.value
   backends.remember(runsOn ?? {}, (choices) => prefs.update({ runsOn: choices }))
   if (folder) workspace.projects = folder
-  let opened = false
-  if (last) {
-    try {
-      await openProject(last, basename(last))
-      opened = true
-    } catch (error) {
-      logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
-      notice = `上次的项目「${basename(last)}」打不开（${error instanceof Error ? error.message : String(error)}），先打开了默认项目。`
+  // A worker has no project to open.
+  if (!options.worker) {
+    let opened = false
+    if (last) {
+      try {
+        await openProject(last, basename(last))
+        opened = true
+      } catch (error) {
+        logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
+        notice = `上次的项目「${basename(last)}」打不开（${error instanceof Error ? error.message : String(error)}），先打开了默认项目。`
+      }
     }
+    if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
   }
-  if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
 
   applyNet(parts)
   // The block list applies from the first look, offline too.

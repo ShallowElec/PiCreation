@@ -11,7 +11,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import type { ExportMeta, MediaKind } from '@picreation/plugin-api'
 import type { ProjectDocument } from '@picreation/core'
-import sharp, { type OverlayOptions, type Sharp } from 'sharp'
+import type { OverlayOptions, Sharp } from 'sharp'
 import {
   cleanName,
   day,
@@ -22,6 +22,7 @@ import {
   type PicturePick,
   type SheetOptions,
 } from './shared/delivery'
+import { loadSharp } from './loadSharp'
 import { currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
 import { callOf, withoutFiles, type StepCallRecord } from './shared/steps'
 import { ZipWriter } from './zip'
@@ -167,7 +168,7 @@ const metaOf = (p: Picture): ExportMeta => ({
 /** One picture as a file, in the format, size and with the metadata asked for; a video or sound as it is. */
 async function encode(p: Picture, o: Pick<ExportOptions, 'format' | 'quality' | 'size' | 'metadata'>, embed: Embed): Promise<Uint8Array> {
   if (p.kind !== 'image') return readFile(p.path)
-  const image = sized(sharp(p.path), p, o.size)
+  const image = sized((await loadSharp())(p.path), p, o.size)
   const encoded =
     o.format === 'png'
       ? image.png()
@@ -253,6 +254,7 @@ const SHEET_MAX = 16000
  * sans-serif, which fontconfig falls back from for Chinese.
  */
 export async function contactSheet(pictures: Picture[], o: SheetOptions, date = new Date()): Promise<Buffer> {
+  const sharp = await loadSharp()
   if (pictures.length === 0) throw new Error('没有可以拼的图')
   const theme = THEMES[o.background]
   const t = o.tile

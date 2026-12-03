@@ -4,7 +4,8 @@
  * for the same canvas.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import sharp, { type OverlayOptions, type Sharp } from 'sharp'
+import type { OverlayOptions, Sharp } from 'sharp'
+import { loadSharp } from '../loadSharp'
 import { frameBox, membersOf, readFrame, type Box, type FrameParams } from '../shared/frame'
 import { nodeRect, readImage, roles, shownResult, stillOf, type ImageParams, type Role } from '../shared/image'
 import { roleHue } from '../shared/roles'
@@ -26,8 +27,8 @@ const webp = async (image: Sharp): Promise<AgentPicture> => ({
 })
 
 /** The picture at `path` as a WebP of at most `max` pixels on its longest side, never enlarged. */
-export function downscale(path: string, max = MAX_SIDE): Promise<AgentPicture> {
-  return webp(sharp(path).resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }))
+export async function downscale(path: string, max = MAX_SIDE): Promise<AgentPicture> {
+  return webp((await loadSharp())(path).resize({ width: max, height: max, fit: 'inside', withoutEnlargement: true }))
 }
 
 export interface ScenePicture {
@@ -117,6 +118,7 @@ export async function composeView(
   thumbnail: (asset: string, width: ThumbWidth) => Promise<Uint8Array | null>,
   label: (id: string) => string,
 ): Promise<AgentPicture & { width: number; height: number }> {
+  const sharp = await loadSharp()
   const { x: vx, y: vy, width: vw, height: vh, zoom } = view.viewport
   const long = Math.max(1, Math.min(MAX_SIDE, Math.round(Math.max(vw, vh) * zoom)))
   const width = vw >= vh ? long : Math.max(1, Math.round((long * vw) / vh))
@@ -184,7 +186,7 @@ export async function composeView(
  * is scaled, so a picture zoomed far past the canvas is never enlarged whole.
  */
 async function visiblePart(bytes: Uint8Array, r: Box, on: { left: number; top: number; right: number; bottom: number }): Promise<Buffer> {
-  const source = sharp(bytes)
+  const source = (await loadSharp())(bytes)
   const { width: tw = 1, height: th = 1 } = await source.metadata()
   const cut = (from: number, to: number, start: number, size: number, of: number) => {
     const a = Math.min(of - 1, Math.max(0, Math.floor(((from - start) / size) * of)))
