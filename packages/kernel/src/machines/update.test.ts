@@ -13,6 +13,7 @@ import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { TransportConfig } from '../shared/calls/machines'
 import type { JobEvent } from '../shared/calls/worker'
+import { KernelError } from '../shared/rpc'
 import { defaultRecipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machine } from './machine'
@@ -46,6 +47,8 @@ interface Worker {
   /** The jobs submitted to it, by the run's prompt. */
   submitted: string[]
   older: boolean
+  /** Whether it lists every client's jobs when asked for no client's, as a worker built before that could not. */
+  listsAll: boolean
 }
 
 async function startWorker(version: string): Promise<Worker> {
@@ -60,10 +63,13 @@ async function startWorker(version: string): Promise<Worker> {
   const ready = new Promise<void>((resolve) => kernel.on('backend', (b) => b.backends.some((x) => x.ready) && resolve()))
   const server = await serve(kernel, { host: '127.0.0.1', port: 0 })
   await ready
-  const worker: Worker = { kernel, server, submitted: [], older: false }
+  const worker: Worker = { kernel, server, submitted: [], older: false, listsAll: true }
   const dispatch = kernel.dispatch.bind(kernel)
   vi.spyOn(kernel, 'dispatch').mockImplementation(async (name, args, ctx) => {
     if (name === 'jobsSubmit') worker.submitted.push((args as [string, { prompt: string }])[1].prompt)
+    if (name === 'jobsList' && !worker.listsAll && (args as unknown[])[0] === undefined) {
+      throw new KernelError('invalid', '✖ Invalid input: expected string, received undefined')
+    }
     const answer = await dispatch(name, args, ctx)
     return name === 'workerHello' && worker.older ? { ...(answer as object), protocol: WORKER_PROTOCOL - 1 } : answer
   })
@@ -234,4 +240,21 @@ it('holds a new run while a worker of another protocol finishes its job, then ru
 
   expect([first.made, second.made].map((m) => m.length)).toEqual([1, 1])
   expect([old.submitted, t.worker.submitted]).toEqual([['第一张'], ['第二张']])
+})
+
+it('fails a machine whose worker of another protocol cannot list every job, refusing the run it held', async () => {
+  const t = await swapping()
+  const { backends, machine } = await connected(t)
+  t.worker.listsAll = false
+  const first = generate(backends, '第一张', 40)
+  await first.handed
+
+  await appUpdated(t, machine, true)
+  const second = generate(backends, '第二张', 2)
+  await vi.waitFor(() => expect(second.phases).toContain('正在更新远程机器'), WAIT)
+
+  await expect(second.done).rejects.toThrow('没能确认远程机器上没有任务')
+  await first.done
+  expect(machine.info().state).toMatchObject({ state: 'failed', reason: expect.stringContaining('没能确认远程机器上没有任务') })
+  expect(t.worker.submitted).toEqual(['第一张'])
 })

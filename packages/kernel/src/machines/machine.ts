@@ -707,8 +707,18 @@ export class Machine {
     } catch (error) {
       update.switching = false
       this.#wake()
-      // A connection that went looks again once it is back.
-      if (!(error instanceof Unreachable)) this.#d.log(`machine ${this.id}: could not list the worker's jobs: ${String(error)}`)
+      if (this.#update !== update) return
+      if (!(error instanceof Unreachable)) {
+        // Such as a worker built before it could list every client's jobs. One of another protocol would hold new runs
+        // for ever, so the machine fails, saying why, and they are refused; one of this protocol runs on, asked again.
+        const reason = `没能确认远程机器上没有任务，所以没有更新它：${error instanceof Error ? error.message : String(error)}`
+        this.#d.log(`machine ${this.id}: ${reason}`)
+        if (update.incompatible) {
+          await this.stop({ state: 'failed', reason })
+          return
+        }
+      }
+      this.#updatePoll = setTimeout(() => void this.#tryUpdate(), UPDATE_POLL_MS).unref()
       return
     }
     if (this.#update !== update || this.#client !== client) return
